@@ -93,9 +93,6 @@ pub mod ffi {
         /// This command replaces the scene. The person is asked first what becomes of changes that are not saved.
         #[qsignal]
         fn losing(self: Pin<&mut App>, id: QString);
-        /// Everything new has been looked at.
-        #[qsignal]
-        fn looked(self: Pin<&mut App>);
         /// The object list is to show this row.
         #[qsignal]
         fn show_row(self: Pin<&mut App>, row: i32);
@@ -472,7 +469,6 @@ impl ffi::App {
         self.as_mut().make_parts();
         self.as_mut().frame();
         self.as_mut().show_work();
-        self.as_mut().looked();
         if pictures::has_broken() {
             self.as_mut().set_quit(true);
         }
@@ -1507,12 +1503,12 @@ impl ffi::App {
         pictures::set_clocks(meter.then(clocks));
         println!("{report}");
         self.as_mut().set_log(text(&report));
+        if std::env::args().any(|a| a == "--trial") {
+            self.as_mut().set_quit(true); // while the trial is on, closing asks nothing
+        }
         self.as_mut().set_trial(false);
         self.as_mut().rust_mut().look.panel = Some(Panel::Python);
-        self.as_mut().show_look();
-        if std::env::args().any(|a| a == "--trial") {
-            self.set_quit(true);
-        }
+        self.show_look();
         QList::default()
     }
 

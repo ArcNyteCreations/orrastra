@@ -114,6 +114,7 @@ ApplicationWindow {
             sure.open()
         }
     }
+    Timer { interval: 10; repeat: true; running: !!window.waiting; onTriggered: window.goOn() }
     TrialHand { window: window; view: view; canvas: nodes.canvas; settings: side.settings }
 
     Connections {
@@ -130,7 +131,12 @@ ApplicationWindow {
                 file.selectedFile = file.currentFolder + "/" + App.name + ".orrun"
             file.open()
         }
-        function onQuitChanged() { if (App.quit) window.close() }
+        function onQuitChanged() {
+            if (App.quit) {
+                window.leaving = App.trial
+                Qt.callLater(window.close) // not in the middle of a picture
+            }
+        }
         function onChangedChanged() {
             const then = window.afterSave
             if (then && !App.changed) {
@@ -141,7 +147,6 @@ ApplicationWindow {
         function onNoticeNumberChanged() { if (App.noticeBad) window.afterSave = null }
         function onFinishTyping() { root.rest() }
         function onLosing(id) { window.whenSaved(() => App.runSurely(id)) }
-        function onLooked() { window.goOn() }
     }
     function leave() { leaving = true; close() }
     onClosing: close => {

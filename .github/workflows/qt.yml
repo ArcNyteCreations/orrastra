@@ -67,7 +67,7 @@ jobs:
         run: |
           $app = Start-Process dist/orrastra-qt.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt -RedirectStandardError pictures/trial-errors.txt
           $null = $app.Handle
-          if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
+          if (-not $app.WaitForExit(240000)) { $app.Kill(); Get-Content pictures/trial.txt, pictures/trial-errors.txt; throw "the trial did not end" }
           Get-Content pictures/trial.txt, pictures/trial-errors.txt
           if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
