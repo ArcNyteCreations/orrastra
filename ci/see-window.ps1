@@ -45,7 +45,12 @@ function Wait-For($what, $seconds, [scriptblock] $test) {
 $app = Start-Process $Program -PassThru
 $null = $app.Handle  # without this its exit code is lost
 try {
-    Wait-For "no window" 60 { $app.Refresh(); if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }; $app.MainWindowHandle -ne 0 }
+    # winit has a window of its own that nobody sees and that has no name; ours comes a little later
+    Wait-For "no window" 60 {
+        $app.Refresh()
+        if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }
+        $app.MainWindowTitle -like "*Orrastra*"
+    }
     $window = $app.MainWindowHandle
     Write-Host "window: $($app.MainWindowTitle)"
     [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
