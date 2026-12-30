@@ -20,10 +20,12 @@ use orrastra_core::{
     commands,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Ui, rect, theme as t};
 use orrastra_view::{Parts, Shown};
+
+use crate::side::{is_id, title};
 
 use form::Form;
 use nodes::Nodes;
@@ -86,6 +88,11 @@ struct Inside {
     anchor: Option<usize>,
     picked: Arc<[orrastra_scene::Name]>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
+    nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
+    /// A tool that begins once the copies are there. What was picked before says when.
+    next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
+    /// The list of undo steps is on screen.
+    listing: bool,
     script: String,
     side: f32,
     list: f32,
@@ -128,8 +135,8 @@ struct Worked<T> {
 /// What came of nodes, for the panels.
 #[derive(Default)]
 struct Told {
-    /// Those without a result.
-    wrong: HashMap<Name, Wrong>,
+    /// Those without a result, and why, in words.
+    wrong: HashMap<Name, (Wrong, String)>,
     /// What the last picked node made.
     facts: Option<(Name, Facts)>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
@@ -137,7 +144,7 @@ struct Told {
 }
 
 impl Told {
-    fn of(engine: &Engine) -> Told {
+    fn of(scene: &Scene, engine: &Engine) -> Told {
         let (view, picked) = (engine.results("view"), engine.results("picked"));
         let facts = picked.all.iter().find_map(|(want, outcome)| {
             let facts = outcome
@@ -150,11 +157,27 @@ impl Told {
                 });
             Some((want.node.clone(), facts?))
         });
-        let mut wrong = view.wrong.clone();
-        wrong.extend(picked.wrong.clone());
-        let short = view.all.values().filter(|outcome| outcome.wrong.is_some());
-        let (old, none): (Vec<_>, Vec<_>) = short.partition(|outcome| outcome.data.is_some());
-        let objects = [old.len(), none.len()];
+        let words = |wrong: &Wrong| match wrong {
+            Wrong::Waits(id) => match scene.nodes().get(id) {
+                Some(node) if is_id(id) => format!("Waits for {}", title(node)),
+                Some(node) => format!("Waits for {} {id}", title(node)),
+                None => wrong.to_string(),
+            },
+            _ => wrong.to_string(),
+        };
+        let wrong = view.wrong.iter().chain(&picked.wrong);
+        let wrong = wrong
+            .map(|(node, wrong)| (node.clone(), (wrong.clone(), words(wrong))))
+            .collect();
+        let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
+        let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
+        let mut objects = [0; 2];
+        if !short.is_empty() {
+            let nodes = scene.objects().iter().filter_map(|(_, object)| object.node());
+            nodes
+                .filter_map(|node| short.get(node))
+                .for_each(|old| objects[usize::from(!old)] += 1);
+        }
         Told { wrong, facts, objects }
     }
 }
@@ -242,6 +265,9 @@ impl Window {
                 anchor: None,
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),
+                nodes_picked: now.nodes.iter().cloned().collect(),
+                next: None,
+                listing: false,
                 script: script::FIRST.into(),
                 side: 320.0,
                 list: 0.42,
@@ -329,6 +355,9 @@ impl Inside {
     fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
+            if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
+                self.nodes_picked = now.nodes.iter().cloned().collect();
+            }
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
         let reading = self.desk.reading();
@@ -342,7 +371,7 @@ impl Inside {
             let urgency = if held { Urgency::Hand } else { Urgency::View };
             engine.want("view", number, &scene, time, urgency, Parts::wants);
         }
-        let last = self.now.picked.last();
+        let last = self.now.nodes.last();
         if self.wanted.0 != number || self.wanted.1.as_ref() != last {
             let node = last.cloned();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
@@ -351,9 +380,9 @@ impl Inside {
         }
         self.wanted = (number, last.cloned());
         let version = (number, engine.number());
-        let of = engine.clone();
+        let of = (scene.clone(), engine.clone());
         self.told
-            .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of)));
+            .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
             Parts::of(&scene, &engine.results("view"), old, || job.check())
         });
@@ -361,6 +390,11 @@ impl Inside {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
             self.show_picked(ui);
+        }
+        if let Some((tool, before)) = self.next.take_if(|_| !self.desk.behind())
+            && !Arc::ptr_eq(&before, &self.now.picked)
+        {
+            self.begin_drag(ui, tool);
         }
 
         let [w, h] = ui.input.size;
@@ -406,6 +440,12 @@ impl Inside {
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
             ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
+            ("scale", _) => self.begin_drag(ui, Tool::Scale),
+            ("duplicate" | "duplicate_linked", _) => {
+                self.next = Some((Tool::Move, self.now.picked.clone()));
+                self.desk.run(command.id, []);
+            }
+            ("rename", _) if self.rename_in_list(ui) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
         }
@@ -421,6 +461,10 @@ impl Inside {
             (_, Run::Window(run)) => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
                 run(&mut self.look, &args);
+                ui.again(0.0);
+            }
+            ("adjust_last", _) => {
+                self.form = Form::of_last(&self.now);
                 ui.again(0.0);
             }
             _ if command.name.ends_with("...") => {
@@ -456,18 +500,31 @@ impl Inside {
     }
 
     /// Changes a setting, from any field that shows it.
-    fn set(&self, node: &str, setting: &str, value: Value, drag: Option<u64>) {
-        let args = [("node", node.into()), ("param", setting.into()), ("value", value)];
+    fn set(&self, of: side::Of, setting: &str, value: Value, drag: Option<u64>) {
+        let (id, owner, name) = match of {
+            side::Of::Node(name, _) => ("set_node_param", "node", name),
+            side::Of::Object(name, _) => ("set_object_param", "object", name),
+        };
+        let args = [
+            (owner, Value::Text(name.clone())),
+            ("param", setting.into()),
+            ("value", value),
+        ];
         self.desk.ask(Ask {
-            id: "set_node_param".into(),
+            id: id.into(),
             args: args.into_iter().map(|(n, v)| (n.into(), v)).collect(),
             drag,
         });
     }
 
-    fn select(&self, nodes: &[orrastra_scene::Name], how: &str) {
-        let nodes = Value::List(nodes.iter().map(|n| Value::Text(n.clone())).collect());
-        self.desk.run("select", [("nodes", nodes), ("how", how.into())]);
+    fn select(&self, objects: &[orrastra_scene::Name], how: &str) {
+        self.desk
+            .run("select", [("objects", names(objects)), ("how", how.into())]);
+    }
+
+    fn select_nodes(&self, nodes: &[orrastra_scene::Name], how: &str) {
+        self.desk
+            .run("select_nodes", [("nodes", names(nodes)), ("how", how.into())]);
     }
 
     fn with_file(&self, id: &str, path: &std::path::Path) {
@@ -546,4 +603,8 @@ impl Inside {
         all.sort_by_key(|c| c.menu.map(|m| m.1));
         all
     }
+}
+
+fn names(all: &[orrastra_scene::Name]) -> Value {
+    Value::List(all.iter().map(|n| Value::Text(n.clone())).collect())
 }

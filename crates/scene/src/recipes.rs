@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What can be told of a shape from the settings of its nodes alone: where they put it, and the box around it.
+
+use std::cell::Cell;
+
+use crate::matrix::{Matrix, V3, after, plus, sized, turned};
+use crate::{Map, Name, Scene, Value, kind};
+
+/// Nodes that only put a shape somewhere else.
+pub(crate) const PLACES: [&str; 2] = ["field_transform", "transform_geometry"];
+/// Nodes that move a shape in the course of time.
+pub(crate) const MOVES: [&str; 2] = ["field_move", "geometry_move"];
+pub(crate) const DEEPEST: usize = 200;
+/// How many nodes are looked at for one box. A shape used twice counts twice, and so on: that can grow without end.
+pub(crate) const LOOKS: usize = 20_000;
+
+/// Nodes and their wires, in a scene or in a file that is being read.
+pub(crate) trait Recipes {
+    fn node(&self, node: &str) -> Option<&Map>;
+
+    /// Where each wire into a node comes from, and into which input it goes.
+    fn wires_to<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a Name, &'a Name)>;
+
+    /// The settings of the whole scene.
+    fn general(&self) -> Option<&Map>;
+
+    fn kind(&self, node: &str) -> &str {
+        self.node(node).and_then(|n| n.text("type")).map_or("", |t| t)
+    }
+
+    /// What a node is made from first: the shape it places, cuts or bends.
+    fn first(&self, node: &str) -> Option<&Name> {
+        let known = kind(self.kind(node))?;
+        let place = |w: &(&Name, &Name)| known.inputs.iter().position(|i| i.id == *w.1).unwrap_or(99);
+        self.wires_to(node).min_by_key(place).map(|w| w.0)
+    }
+
+    fn setting(&self, node: &str, name: &str) -> Option<&Value> {
+        let own = self.node(node)?.map("params").and_then(|p| p.get(name));
+        own.or_else(|| Some(&kind(self.kind(node))?.setting(name)?.default))
+    }
+
+    fn number(&self, node: &str, name: &str) -> f64 {
+        self.setting(node, name).and_then(Value::number).unwrap_or_default()
+    }
+
+    /// Three numbers, or one three times.
+    fn three(&self, node: &str, name: &str) -> V3 {
+        let value = self.setting(node, name);
+        let one = value.and_then(Value::number).map(|x| [x; 3]);
+        one.or_else(|| value?.numbers()).unwrap_or_default()
+    }
+
+    fn word(&self, node: &str, name: &str) -> &str {
+        self.setting(node, name).and_then(Value::text).unwrap_or_default()
+    }
+
+    fn is_off(&self, node: &str) -> bool {
+        let flags = self.node(node).and_then(|n| n.map("flags"));
+        flags.and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
+    }
+
+    /// What one node does to where its shape is.
+    fn moved(&self, node: &str) -> Matrix {
+        let kind = self.kind(node);
+        if self.is_off(node) {
+            return Matrix::NONE;
+        }
+        if PLACES.contains(&kind) {
+            let (pivot, translate) = (self.three(node, "pivot"), self.three(node, "translate"));
+            let turn = after(&turned(self.three(node, "rotate")), &sized(self.three(node, "scale")));
+            let there = Matrix {
+                turn,
+                at: plus(pivot, translate),
+            };
+            return there.of(&Matrix::moved(pivot.map(|x| 0.0 - x)));
+        }
+        if MOVES.contains(&kind) {
+            let general = |name| self.general()?.get(name)?.number();
+            let long = (general("fps").unwrap_or(24.0) * self.number(node, "seconds")).max(1e-6);
+            let gone = (0.0 - self.number(node, "start_frame")) / long;
+            let on = gone.clamp(0.0, 1.0);
+            let (start, end) = (self.three(node, "start"), self.three(node, "end"));
+            let at = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * on);
+            let turn = turned(self.three(node, "turn").map(|d| d * on));
+            let there = Matrix { turn, at };
+            return there.of(&Matrix::moved(self.three(node, "pivot").map(|x| 0.0 - x)));
+        }
+        Matrix::NONE
+    }
+
+    /// The box around a shape, as the old app reckoned it where its middle was the origin. None where that takes more than
+    /// looking at its settings.
+    fn bounds(&self, node: &str, deep: usize, left: &Cell<usize>) -> Option<(V3, V3)> {
+        if deep == DEEPEST || left.replace(left.get().saturating_sub(1)) == 0 {
+            return None;
+        }
+        let kind = self.kind(node);
+        let round = |frame: &Matrix, low: V3, high: V3| {
+            let corners =
+                (0..8).map(|i| frame.point(std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] })));
+            let first = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+            corners.fold(first, |(a, b), c| {
+                (
+                    std::array::from_fn(|i| a[i].min(c[i])),
+                    std::array::from_fn(|i| b[i].max(c[i])),
+                )
+            })
+        };
+        if PLACES.contains(&kind) || MOVES.contains(&kind) {
+            let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
+            return Some(round(&self.moved(node), low, high));
+        }
+        if kind == "field_boolean" {
+            let wires = |into: &'static str| self.wires_to(node).filter(move |w| **w.1 == *into).map(|w| w.0);
+            let mut all = self.bounds(wires("a").next()?, deep + 1, left)?;
+            let mode = self.word(node, "mode");
+            for from in wires("b").filter(|_| mode != "subtract") {
+                let (low, high) = self.bounds(from, deep + 1, left)?;
+                type Two = fn(f64, f64) -> f64;
+                let (most, least): (Two, Two) = match mode {
+                    "union" => (f64::min, f64::max),
+                    _ => (f64::max, f64::min),
+                };
+                all = (
+                    std::array::from_fn(|i| most(all.0[i], low[i])),
+                    std::array::from_fn(|i| least(all.1[i], high[i])),
+                );
+            }
+            return Some(all);
+        }
+        let (r, tall) = (self.number(node, "radius"), self.number(node, "height") / 2.0);
+        let (low, high) = match kind {
+            "field_box" => both(self.three(node, "size").map(|s| s / 2.0)),
+            "field_sphere" => both([r; 3]),
+            "field_cylinder" => both([r, r, tall]),
+            "field_capsule" => both([r, r, self.number(node, "length") / 2.0 + r]),
+            "field_cone" => {
+                let r = self.number(node, "bottom_radius").max(self.number(node, "top_radius"));
+                both([r, r, tall])
+            }
+            "field_torus" => {
+                let (r, thin) = (self.number(node, "major_radius"), self.number(node, "minor_radius"));
+                both([r + thin, r + thin, thin])
+            }
+            "field_outline" if self.word(node, "copies") == "none" && self.word(node, "mirror") == "none" => {
+                let size = self.three(node, "size").map(|s| s / 2.0);
+                let points = Value::read(self.word(node, "points")).ok();
+                let points = points.as_ref().and_then(Value::list).unwrap_or_default();
+                let points: Vec<[f64; 2]> = points.iter().filter_map(Value::numbers).collect();
+                if self.word(node, "shape") != "lasso" || points.is_empty() {
+                    both(size)
+                } else {
+                    let end =
+                        |i: usize, f: fn(f64, f64) -> f64| points.iter().map(|p| p[i]).reduce(f).unwrap_or_default();
+                    (
+                        [end(0, f64::min), end(1, f64::min), -size[2]],
+                        [end(0, f64::max), end(1, f64::max), size[2]],
+                    )
+                }
+            }
+            _ => return None,
+        };
+        let own = Matrix {
+            turn: turned(self.three(node, "rotation")),
+            at: self.three(node, "center"),
+        };
+        Some(round(&own, low, high))
+    }
+}
+
+fn both(half: V3) -> (V3, V3) {
+    (half.map(|x| 0.0 - x), half)
+}
+
+impl Recipes for Scene {
+    fn node(&self, node: &str) -> Option<&Map> {
+        self.nodes().get(node).map(|n| n.all())
+    }
+
+    fn wires_to<'a>(&'a self, node: &str) -> impl Iterator<Item = (&'a Name, &'a Name)> {
+        self.wires_in(node).map(|w| (&w.from, &w.into))
+    }
+
+    fn general(&self) -> Option<&Map> {
+        match self.top("settings") {
+            Some(Value::Map(all)) => Some(all),
+            _ => None,
+        }
+    }
+}
+
+impl Scene {
+    /// The box around what a node makes, in the shape's own space, from its settings alone. None where that takes working the
+    /// shape out.
+    pub fn bounds(&self, node: &str) -> Option<(V3, V3)> {
+        Recipes::bounds(self, node, 0, &Cell::new(LOOKS))
+    }
+}

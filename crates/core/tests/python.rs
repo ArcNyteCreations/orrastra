@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::Desk;
+use orrastra_core::{Desk, Who};
 
 /// Runs a script to its end, and gives what it printed.
 fn run(desk: &Desk, code: &str) -> String {
@@ -24,11 +24,13 @@ fn a_script_is_one_step_and_a_broken_one_none() {
     let desk = Desk::open(|| {});
     let said = run(
         &desk,
-        "names = [app.add_cube() for i in range(3)]\n\
-         app.move(nodes=names, by=[0, 0, 1])\n\
-         print(names, app.get_nodes(names=names)[names[0]]['params']['center'])",
+        "ids = [app.add_cube() for i in range(3)]\n\
+         app.move(objects=ids, by=[0, 0, 1])\n\
+         all = app.get_objects(names=ids)\n\
+         print([all[i]['label'] for i in ids], all[ids[0]]['location'], all[ids[0]]['world'][11])",
     );
-    assert_eq!(said, "['field_box1', 'field_box2', 'field_box3'] [0.0, 0.0, 1.5]");
+    assert_eq!(said, "['Cube', 'Cube.001', 'Cube.002'] [0.0, 0.0, 1.5] 1.5");
+    assert_eq!(*desk.history().done, [("Script".into(), Who::Script)]);
     assert_eq!(desk.now().scene.nodes().len(), 3);
     let said = run(&desk, "app.add_sphere()\napp.move(by='far')");
     assert!(said.contains("line 2") && said.contains("By takes 3 numbers"), "{said}");
@@ -58,7 +60,9 @@ fn a_script_never_changes_what_the_person_added_meanwhile() {
         while desk.python().running() {}
     };
     let radius = |name: &str| {
-        let node = desk.now().scene.nodes().get(name).cloned().unwrap();
+        let now = desk.now();
+        let object = now.scene.objects().get(now.scene.called(name).next().unwrap()).unwrap();
+        let node = now.scene.nodes().get(object.node().unwrap()).cloned().unwrap();
         node.setting("radius").and_then(orrastra_scene::Value::number).unwrap()
     };
     meanwhile(
@@ -66,9 +70,9 @@ fn a_script_never_changes_what_the_person_added_meanwhile() {
          app.set_node_param(node=n, param='radius', value=7.0)\napp.move(by=[1, 0, 0])",
     );
     assert_eq!(desk.now().scene.nodes().len(), 2);
-    assert_eq!((radius("field_sphere1"), radius("field_sphere2")), (0.5, 7.0));
+    assert_eq!((radius("Sphere"), radius("Sphere.001")), (0.5, 7.0));
     // What it read is no longer true, so it does nothing, and says so.
-    meanwhile("import time\nall = app.list_nodes()\nprint(1)\ntime.sleep(.2)\napp.delete_nodes(nodes=all)");
+    meanwhile("import time\nall = list(app.list_objects())\nprint(1)\ntime.sleep(.2)\napp.delete(objects=all)");
     assert_eq!(desk.now().scene.nodes().len(), 3);
     assert!(desk.notice().unwrap().text.contains("Run it again"));
     desk.close();

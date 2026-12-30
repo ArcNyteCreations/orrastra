@@ -135,6 +135,26 @@ impl Value {
         }
     }
 
+    /// About how many bytes this holds that `old` does not share: what keeping both costs more than keeping one.
+    pub fn added(&self, old: Option<&Value>) -> usize {
+        let own = size_of::<Value>();
+        match (self, old) {
+            (Value::Text(a), Some(Value::Text(b))) if Arc::ptr_eq(a, b) => own,
+            (Value::List(a), Some(Value::List(b))) if Arc::ptr_eq(a, b) => own,
+            (Value::Map(a), Some(Value::Map(b))) if Arc::ptr_eq(&a.0, &b.0) => own,
+            (Value::Text(t) | Value::Odd(t), _) => own + t.len(),
+            (Value::List(l), _) => own + l.iter().map(|v| v.added(None)).sum::<usize>(),
+            (Value::Map(m), _) => {
+                let before = |name: &str| match old {
+                    Some(Value::Map(old)) => old.get(name),
+                    _ => None,
+                };
+                own + m.iter().map(|(n, v)| own + v.added(before(n))).sum::<usize>()
+            }
+            _ => own,
+        }
+    }
+
     /// Exactly `N` numbers.
     pub fn numbers<const N: usize>(&self) -> Option<[f64; N]> {
         let list: Vec<f64> = self.list()?.iter().map(Value::number).collect::<Option<_>>()?;

@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::{
-    Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, V3, turned,
+    Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
 };
 use orrastra_nodes::{Data, Outcome, Results, Want};
-use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
 
@@ -20,11 +20,19 @@ const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 pub struct Part {
     pub object: Name,
     pub node: Name,
-    /// Where it stands, in meters.
-    pub at: [f64; 3],
-    /// What it is made of. A join without a seam needs no recipe that holds both sides.
-    pub bodies: Vec<Placed>,
+    /// From the shape's space to the world, in meters, and the way back.
+    pub place: Matrix,
+    pub back: Matrix,
+    pub shape: Arc<Bodies>,
     pub color: [f32; 3],
+    /// A click can pick it.
+    pub selectable: bool,
+}
+
+/// What a node makes, as it is drawn. All objects that show the node share it.
+pub struct Bodies {
+    /// A join without a seam needs no recipe that holds both sides.
+    pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
     from: Arc<Shape>,
@@ -32,111 +40,179 @@ pub struct Part {
 
 #[derive(Clone)]
 pub struct Placed {
-    /// Where its middle stands, in meters.
+    /// Where its middle stands in the shape's space, in meters.
     pub at: [f64; 3],
     pub body: Arc<Body>,
+}
+
+/// An object without a shape. A few lines stand for it.
+#[derive(Clone)]
+pub struct Empty {
+    pub object: Name,
+    /// Where it stands and how it is turned and sized, in meters.
+    pub frame: Matrix,
+    pub display: Name,
+    /// Half as wide as its lines go, before its scale.
+    pub size: f64,
+    /// A click can pick it.
+    pub selectable: bool,
 }
 
 /// Everything there is to see in a scene.
 #[derive(Clone, Default)]
 pub struct Parts {
     pub all: Arc<[Arc<Part>]>,
-    /// By node: where in `all` it is.
+    /// By object: where in `all` it is.
     pub places: Arc<HashMap<Name, u32>>,
+    pub empties: Arc<[Empty]>,
+    /// By node.
+    shapes: Arc<HashMap<Name, Arc<Bodies>>>,
 }
 
 impl Parts {
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene) -> Vec<Want> {
-        seen(scene).map(|(_, _, node)| want(node)).collect()
+        let nodes: HashSet<&Name> = seen(scene).filter_map(|(_, object)| object.node()).collect();
+        nodes.into_iter().map(want).collect()
     }
 
     /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`. `stop`
     /// is asked now and then.
     pub fn of(scene: &Scene, results: &Results, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
-        let mut bodies: HashSet<Arc<Body>> = old.all.iter().flat_map(|p| &p.bodies).map(|b| b.body.clone()).collect();
+        let known = old.shapes.values().flat_map(|s| &s.bodies);
+        let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
-        for (i, (name, _, node)) in seen(scene).enumerate() {
+        let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
+        let mut stand = Places::new(scene);
+        for (i, (id, object)) in seen(scene).enumerate() {
             if i % 256 == 0 {
                 stop()?;
             }
-            let Some(shape) = results.all.get(&want(node)).and_then(shape) else {
+            let Some(node) = object.node() else {
+                let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
+                let display = object.setting("display_type").and_then(Value::text);
+                empties.push(Empty {
+                    object: id.clone(),
+                    frame: stand.frame(id, object),
+                    display: display.unwrap_or_default().into(),
+                    size: number(object.setting("display_size")),
+                    selectable: scene.shows(object, "selectable"),
+                });
                 continue;
             };
-            let before = old.places.get(node).map(|p| &old.all[*p as usize]);
-            if let Some(before) = before
-                && before.object == *name
-                && Arc::ptr_eq(&before.from, shape)
+            let shape = match shapes.get(node) {
+                Some(shape) => shape.clone(),
+                None => {
+                    let Some(from) = results.all.get(&want(node)).and_then(shape_of) else {
+                        continue;
+                    };
+                    let before = old.shapes.get(node).filter(|s| Arc::ptr_eq(&s.from, from));
+                    let shape = match before {
+                        Some(shape) => shape.clone(),
+                        None => Arc::new(Bodies::of(from, &mut bodies)?),
+                    };
+                    shapes.insert(node.clone(), shape.clone());
+                    shape
+                }
+            };
+            if shape.bodies.is_empty() {
+                continue;
+            }
+            let place = stand.world(id, object);
+            let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
+            let selectable = scene.shows(object, "selectable");
+            if let Some(before) = old.places.get(id).map(|p| &old.all[*p as usize])
+                && before.place == place
+                && before.node == *node
+                && before.selectable == selectable
+                && Arc::ptr_eq(&before.shape, &shape)
             {
                 all.push(before.clone());
                 continue;
             }
-            if let Some(part) = Part::of(name, node, shape, &mut bodies)? {
-                all.push(Arc::new(part));
-            }
+            all.push(Arc::new(Part {
+                object: id.clone(),
+                node: node.clone(),
+                place,
+                back,
+                shape,
+                color: color(id),
+                selectable,
+            }));
         }
-        let places = all.iter().enumerate().map(|(i, p)| (p.node.clone(), i as u32));
+        let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
         Ok(Parts {
             places: Arc::new(places.collect()),
             all: all.into(),
+            empties: empties.into(),
+            shapes: Arc::new(shapes),
         })
     }
 
-    /// The first part a ray meets, from a point in meters, and how many meters away.
-    pub fn hit(&self, from: [f64; 3], way: [f64; 3]) -> Option<(f64, &Arc<Part>)> {
-        let way32 = way.map(|x| x as f32);
-        let bodies = self
-            .all
-            .iter()
-            .flat_map(|part| part.bodies.iter().map(move |p| (part, p)));
-        let mut near: Vec<(f32, &Arc<Part>, &Body, V3)> = bodies
-            .filter_map(|(part, p)| {
-                let from: V3 = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
+    /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away.
+    pub fn hit(&self, from: V3, way: V3) -> Option<(f64, &Arc<Part>)> {
+        // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
+        type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
+        let mut near: Vec<Near> = vec![];
+        for part in self.all.iter().filter(|p| p.selectable) {
+            // followed in the shape's own space, where an uneven scale changes nothing
+            let (from, way) = (part.back.point(from), part.back.way(way));
+            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let way32 = way.map(|x| (x / long) as f32);
+            for p in &part.shape.bodies {
+                let from: [f32; 3] = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
                 let (mut enter, mut leave) = (0f32, f32::MAX);
                 for i in 0..3 {
                     let step = if way32[i].abs() < 1e-9 { 1e-9 } else { way32[i] };
                     let (a, b) = ((p.body.low[i] - from[i]) / step, (p.body.high[i] - from[i]) / step);
                     (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
                 }
-                let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
-                (enter <= leave).then_some((enter * p.body.unit, part, &*p.body, from))
-            })
-            .collect();
+                if enter <= leave {
+                    let meters = f64::from(p.body.unit) / MM / long;
+                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
+                    near.push((f64::from(enter) * meters, part, p, from, way32, meters));
+                }
+            }
+        }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, &Arc<Part>)> = None;
-        for (enter, part, body, from) in near {
+        let mut best: Option<(f64, &Arc<Part>)> = None;
+        for (enter, part, placed, from, way, meters) in near {
             if best.is_some_and(|b| b.0 < enter) {
                 break;
             }
-            if let Some(far) = body.hit(from, way32).map(|f| enter + f * body.unit)
+            if let Some(far) = placed.body.hit(from, way).map(|f| enter + f64::from(f) * meters)
                 && best.is_none_or(|b| far < b.0)
             {
                 best = Some((far, part));
             }
         }
-        best.map(|(far, part)| (f64::from(far) / MM, part))
+        best
     }
 
     /// The box around some of them, in meters.
-    pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<([f64; 3], [f64; 3])> {
-        let all = parts.flat_map(|p| &p.bodies).map(|p| {
-            let end = |v: V3| std::array::from_fn(|i| p.at[i] + f64::from(v[i] * p.body.unit) / MM);
-            (end(p.body.low), end(p.body.high))
+    pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
+        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b)));
+        let corners = all.flat_map(|(part, p)| {
+            let end = |v: [f32; 3], i: usize| p.at[i] + f64::from(v[i] * p.body.unit) / MM;
+            (0..8).map(move |k| {
+                let side = |i: usize| if k >> i & 1 == 0 { p.body.low } else { p.body.high };
+                part.place.point(std::array::from_fn(|i| end(side(i), i)))
+            })
         });
-        all.reduce(|(low, high): ([f64; 3], [f64; 3]), (a, b)| {
-            (
-                std::array::from_fn(|i| a[i].min(low[i])),
-                std::array::from_fn(|i| b[i].max(high[i])),
-            )
+        corners.fold(None, |all: Option<(V3, V3)>, c| {
+            let (low, high) = all.unwrap_or((c, c));
+            Some((
+                std::array::from_fn(|i| low[i].min(c[i])),
+                std::array::from_fn(|i| high[i].max(c[i])),
+            ))
         })
     }
 }
 
-/// The objects that are not hidden, and the node of each. By name, which is always the same order.
-fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Map, &Name)> {
+/// The objects that are not hidden. By id, which is always the same order.
+fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let all = scene.objects().iter();
-    all.filter(|(_, object)| object.get("view") != Some(&Value::Bool(false)))
-        .filter_map(|(name, object)| Some((name, &**object, object.text("node")?)))
+    all.filter(|(_, object)| scene.shows(object, "view"))
 }
 
 fn want(node: &Name) -> Want {
@@ -147,7 +223,7 @@ fn want(node: &Name) -> Want {
 }
 
 /// The first shape that came out.
-fn shape(outcome: &Outcome) -> Option<&Arc<Shape>> {
+fn shape_of(outcome: &Outcome) -> Option<&Arc<Shape>> {
     outcome
         .data
         .iter()
@@ -158,8 +234,8 @@ fn shape(outcome: &Outcome) -> Option<&Arc<Shape>> {
         })
 }
 
-impl Part {
-    fn of(object: &Name, node: &Name, from: &Arc<Shape>, bodies: &mut HashSet<Arc<Body>>) -> Result<Option<Part>> {
+impl Bodies {
+    fn of(from: &Arc<Shape>, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
         let mut making = Making {
             left: VISITS,
             partly: false,
@@ -194,16 +270,11 @@ impl Part {
                 placed.push(Placed { at, body });
             }
         }
-        let Some(first) = placed.first() else { return Ok(None) };
-        Ok(Some(Part {
-            object: object.clone(),
-            node: node.clone(),
-            at: first.at,
+        Ok(Bodies {
             bodies: placed,
-            color: color(object),
             partly: making.partly,
             from: from.clone(),
-        }))
+        })
     }
 }
 

@@ -5,22 +5,30 @@ use std::sync::Arc;
 
 use orrastra_core::RowKind;
 use orrastra_nodes::Facts;
-use orrastra_scene::{Kind, Name, Node, Setting, Value, kind};
+use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
-use crate::Inside;
 use crate::form::numeric;
 use crate::nodes::shade;
+use crate::{Inside, names};
 
 /// Steps of an object shown under each other.
 const STEPS: usize = 24;
 
+/// Whose setting it is.
+#[derive(Clone, Copy)]
+pub enum Of<'a> {
+    Node(&'a Name, &'a Arc<Node>),
+    Object(&'a Name, &'a Arc<Object>),
+}
+
 /// One line of the settings.
 enum Line<'a> {
-    Head(&'a Name, &'a Arc<Node>, bool),
-    /// A setting, or one number of one that has several.
-    Set(&'a Name, &'a Arc<Node>, &'a Setting, Option<usize>),
+    /// What folds it, its title, what is written smaller beside it, and whether it is open.
+    Head(Id, &'a str, &'a str, bool),
+    /// A setting, or one number of one that has more than three.
+    Set(Of<'a>, &'a Setting, Option<usize>),
     Note(String),
     /// One line of why a node has no result.
     Wrong(String, Color),
@@ -92,16 +100,38 @@ impl Inside {
     /// Something was picked elsewhere: its line in the list is scrolled to.
     pub fn show_picked(&mut self, ui: &mut Ui) {
         self.nodes.follow = !self.frames_nodes(ui);
-        let Some(last) = self.now.picked.last() else { return };
-        if let Some(i) = self
-            .reading
-            .rows
-            .iter()
-            .position(|r| r.node == *last && r.kind == RowKind::Object)
-        {
-            let y = i as f32 * t::ROW;
-            ui.scroll_to(Id::of("objects"), self.list_area, y, y + t::ROW);
+        self.show_active(ui);
+    }
+
+    /// Scrolls to the active object in the list. False when it is not in it.
+    fn show_active(&mut self, ui: &mut Ui) -> bool {
+        let Some(active) = &self.now.active else { return false };
+        let mut rows = self.reading.rows.iter();
+        let Some(i) = rows.position(|r| r.name == *active && r.kind != RowKind::Light) else {
+            return false;
+        };
+        let y = i as f32 * t::ROW;
+        ui.scroll_to(Id::of("objects"), self.list_area, y, y + t::ROW);
+        true
+    }
+
+    /// Has the active object's name typed where it stands in the list. False when the list doesn't show it.
+    pub fn rename_in_list(&mut self, ui: &mut Ui) -> bool {
+        let Some(active) = self.now.active.clone().filter(|_| self.look.sidebar) else {
+            return false;
+        };
+        if !self.show_active(ui) {
+            return false;
         }
+        self.begin_renaming(ui, &active);
+        true
+    }
+
+    fn begin_renaming(&mut self, ui: &mut Ui, object: &Name) {
+        self.renaming = Some(object.clone());
+        let label = self.now.scene.label(object).clone();
+        ui.begin_typing(row_id(object, false).and("name"), &label, true);
+        ui.again(0.0);
     }
 
     pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
@@ -154,18 +184,21 @@ impl Inside {
             let last = (((seen.bottom() - top) / t::ROW).ceil() as usize).min(rows.len());
             for (i, row) in rows.iter().enumerate().take(last).skip(first) {
                 let r = rect(area.x + 4.0, top + i as f32 * t::ROW, area.w - 14.0, t::ROW);
-                let id = Id::of(("row", &*row.name, row.kind == RowKind::Light));
-                let on = row.kind == RowKind::Object && self.is_picked.contains(&row.node);
+                let light = row.kind == RowKind::Light;
+                let id = row_id(&row.name, light);
+                let on = !light && self.is_picked.contains(&row.name);
+                let active = !light && self.now.active.as_ref() == Some(&row.name);
                 let mut inner = r;
                 let mut eyes = inner.cut_right(60.0);
                 let touch = ui.touch(id, inner);
                 if on {
                     ui.fill(r, t::ROW_PICKED, t::RADIUS);
-                    ui.fill(rect(r.x, r.y, 3.0, r.h), t::AMBER, 1.0);
+                    let color = if active { t::VALUE } else { t::AMBER };
+                    ui.fill(rect(r.x, r.y, 3.0, r.h), color, 1.0);
                 } else if touch.hover {
                     ui.fill(inner, t::ROW_HOVER, t::RADIUS);
                 }
-                if row.kind == RowKind::Object {
+                if !light {
                     for (what, on, icons, tip) in [
                         (
                             "toggle_view",
@@ -193,18 +226,22 @@ impl Inside {
                         ui.icon(at, icons[usize::from(!on)], 16.0, color);
                         ui.tip(me, at, touch.hover, tip);
                         if touch.clicked {
-                            let names = Value::List(vec![Value::Text(row.name.clone())].into());
-                            self.desk.run(what, [("nodes", names)]);
+                            self.desk
+                                .run(what, [("objects", names(std::slice::from_ref(&row.name)))]);
                         }
                     }
                 }
                 inner.left(8.0);
-                let icon = if row.kind == RowKind::Light {
-                    "outliner_ob_light"
-                } else {
-                    "outliner_ob_mesh"
+                let icon = match row.kind {
+                    RowKind::Light => "outliner_ob_light",
+                    RowKind::Empty => "outliner_ob_empty",
+                    RowKind::Object => "outliner_ob_mesh",
                 };
-                let color = if row.view { t::TEXT } else { t::TEXT_OFF };
+                let color = match () {
+                    () if !row.view => t::TEXT_OFF,
+                    () if active => t::VALUE,
+                    () => t::TEXT,
+                };
                 ui.icon(inner.left(20.0), icon, 16.0, if on { t::AMBER } else { color });
                 inner.left(4.0);
                 if self.renaming.as_ref() == Some(&row.name) {
@@ -218,9 +255,9 @@ impl Inside {
                         Some(Typed::Done(text) | Typed::Enter(text)) => {
                             self.renaming = None;
                             if *text != *row.label {
-                                let node = Value::Text(row.node.clone());
+                                let object = names(std::slice::from_ref(&row.name));
                                 self.desk
-                                    .run("rename", [("nodes", node), ("label", text.as_str().into())]);
+                                    .run("rename", [("objects", object), ("label", text.as_str().into())]);
                             }
                         }
                         Some(Typed::Back(_)) => self.renaming = None,
@@ -233,27 +270,25 @@ impl Inside {
                     n.set_selected(on);
                     n.add_action(Action::Click);
                 });
-                if row.kind == RowKind::Light {
+                if light {
                     continue;
                 }
                 if touch.double && self.now.picked.len() == 1 && on {
-                    self.renaming = Some(row.name.clone());
-                    ui.begin_typing(id.and("name"), &row.label, true);
-                    ui.again(0.0);
+                    self.begin_renaming(ui, &row.name);
                 } else if touch.clicked && self.renaming.is_none() {
                     let anchor = self.anchor.filter(|a| *a < rows.len()).unwrap_or(i);
                     if ui.input.shift {
                         let (a, b) = (anchor.min(i), anchor.max(i));
-                        let nodes = rows[a..=b].iter().filter(|r| r.kind == RowKind::Object);
-                        let mut nodes: Vec<Name> = nodes.map(|r| r.node.clone()).collect();
+                        let objects = rows[a..=b].iter().filter(|r| r.kind != RowKind::Light);
+                        let mut objects: Vec<Name> = objects.map(|r| r.name.clone()).collect();
                         if i < anchor {
-                            nodes.reverse(); // the last is the one whose settings show
+                            objects.reverse(); // the last is the active one
                         }
-                        self.select(&nodes, "new");
+                        self.select(&objects, "new");
                     } else {
                         self.anchor = Some(i);
                         self.select(
-                            std::slice::from_ref(&row.node),
+                            std::slice::from_ref(&row.name),
                             if ui.input.ctrl { "toggle" } else { "new" },
                         );
                     }
@@ -280,24 +315,34 @@ impl Inside {
 
     fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
         ui.fill(side, t::PANEL, t::PANEL_RADIUS);
-        let Some(last) = self.now.picked.last().cloned() else {
-            ui.centered(
-                side,
-                "Pick something to see its settings",
-                Face::Plain,
-                t::BODY,
-                t::TEXT_OFF,
-            );
-            return;
-        };
         let scene = self.now.scene.clone();
+        let object = self.now.active.as_ref();
+        let object = object.and_then(|a| scene.objects().name(a).zip(scene.objects().get(a)));
+        let node = self.now.nodes.last().cloned();
+        // A node that was picked by itself shows alone.
+        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
+        let (whose, name, icon) = match (object, &node) {
+            (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
+            (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
+            (None, Some(node)) => {
+                let title = scene.nodes().get(node).map(|n| title(n));
+                (node.clone(), title.unwrap_or_default().into(), "nodetree")
+            }
+            (None, None) => {
+                let text = "Pick something to see its settings";
+                ui.centered(side, text, Face::Plain, t::BODY, t::TEXT_OFF);
+                return;
+            }
+        };
         let mut head = side.top(36.0).shrink(10.0, 0.0);
-        let object = scene.object_of(&last);
-        let name = object.map_or(last.clone(), |o| self.label_of(o));
-        ui.icon(head.left(20.0), "outliner_ob_mesh", 16.0, t::AMBER);
+        ui.icon(head.left(20.0), icon, 16.0, t::AMBER);
         head.left(4.0);
-        if self.now.picked.len() > 1 {
-            let more = format!("and {} more", self.now.picked.len() - 1);
+        let more = match object {
+            Some((id, _)) => self.now.picked.len() - usize::from(self.is_picked.contains(id)),
+            None => self.now.nodes.len() - 1,
+        };
+        if more > 0 {
+            let more = format!("and {more} more");
             let w = ui.width(&more, Face::Plain, t::SMALL);
             ui.label(head.cut_right(w), &more, Face::Plain, t::SMALL, t::TEXT_FAINT);
         }
@@ -318,39 +363,40 @@ impl Inside {
         side.cut_bottom(4.0);
 
         let wanted = self.settings_filter.to_lowercase();
-        let (steps, told) = (self.steps(&last), self.told.get());
+        let told = self.told.get();
         let mut lines = vec![];
+        // Where it is comes first, then its shape, then what is changed less often.
+        let (first, rest): (Vec<_>, Vec<_>) = object_settings()
+            .filter(|_| object.is_some())
+            .partition(|(part, _)| matches!(*part, "Transform" | "Origin" | "Empty"));
+        for (part, all) in first {
+            self.part(&mut lines, object, part, all, &wanted);
+        }
+        let steps = node.map_or(vec![], |n| self.steps(&n));
         for (i, name) in steps.iter().enumerate() {
             let Some((name, node)) = scene.nodes().name(name).zip(scene.nodes().get(name)) else {
                 continue;
             };
-            let known = kind(&node.kind);
-            let title = known.map_or(&node.kind, |k| &k.name);
-            let fits = |s: &&Setting| {
-                wanted.is_empty() || s.name.to_lowercase().contains(&wanted) || title.to_lowercase().contains(&wanted)
-            };
-            let all: Vec<&Setting> = known.iter().flat_map(|k| &k.settings).filter(fits).collect();
+            let (known, title) = (kind(&node.kind), title(node));
+            let all: Vec<&Setting> = known
+                .iter()
+                .flat_map(|k| &k.settings)
+                .filter(|s| fits(&wanted, &s.name, title))
+                .collect();
             if !wanted.is_empty() && all.is_empty() {
                 continue;
             }
-            let open = !wanted.is_empty() || *self.folded.get(&Id::of(("open", &**name))).unwrap_or(&(i < 2));
-            lines.push(Line::Head(name, node, open));
-            if let Some(wrong) = told.wrong.get(name) {
-                let why = fitted(ui, &wrong.to_string(), side.w - 36.0);
+            let head = Id::of(("open", &**name));
+            let open = self.is_open(head, i < 2, &wanted);
+            lines.push(Line::Head(head, title, if is_id(name) { "" } else { name }, open));
+            if let Some((wrong, why)) = told.wrong.get(name) {
+                let why = fitted(ui, why, side.w - 36.0);
                 lines.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
             } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == name) {
                 lines.push(Line::Note(size(facts)));
             }
             if open {
-                for s in &all {
-                    match &s.kind {
-                        Kind::Numbers(_) => {
-                            let many = s.default.list().map_or(3, <[_]>::len);
-                            lines.extend((0..many).map(|n| Line::Set(name, node, s, Some(n))));
-                        }
-                        _ => lines.push(Line::Set(name, node, s, None)),
-                    }
-                }
+                all.iter().for_each(|s| fields(&mut lines, Of::Node(name, node), s));
                 if known.is_none() {
                     lines.push(Line::Note(
                         "Orrastra doesn't have this type yet. It is kept as it is".into(),
@@ -359,16 +405,23 @@ impl Inside {
                     lines.push(Line::Note("It has no settings".into()));
                 }
             }
+            if i == 0 && wanted.is_empty() {
+                let shapes = object.map(|(id, _)| shared(&scene, id, name));
+                lines.extend(shapes.into_iter().flatten().map(Line::Note));
+            }
             lines.push(Line::Gap);
         }
         if steps.len() == STEPS {
             lines.push(Line::Note("The steps before these are in the Node Editor".into()));
         }
+        for (part, all) in rest {
+            self.part(&mut lines, object, part, all, &wanted);
+        }
         if lines.is_empty() {
             lines.push(Line::Note("No setting has this in its name".into()));
         }
         let height = lines.iter().map(Line::height).sum();
-        ui.scroll(Id::of(("settings", &*last)), side, height, |ui, mut y| {
+        ui.scroll(Id::of(("settings", &*whose)), side, height, |ui, mut y| {
             let seen = ui.clipped();
             for line in &lines {
                 let r = rect(side.x + 8.0, y, side.w - 20.0, line.height());
@@ -378,8 +431,8 @@ impl Inside {
                     continue;
                 }
                 match line {
-                    Line::Head(name, node, open) => {
-                        let id = Id::of(("open", &***name));
+                    Line::Head(id, title, name, open) => {
+                        let id = *id;
                         let touch = ui.press(id, r);
                         ui.fill(
                             r.shrink(0.0, 2.0),
@@ -394,7 +447,6 @@ impl Inside {
                             t::TEXT,
                         );
                         inner.left(5.0);
-                        let title = kind(&node.kind).map_or(&node.kind, |k| &k.name);
                         let w = ui.label(inner, title, Face::Strong, t::BODY, t::TEXT);
                         inner.left(w + 8.0);
                         ui.label(inner, name, Face::Plain, t::SMALL, t::TEXT_OFF);
@@ -407,7 +459,7 @@ impl Inside {
                             ui.again(0.0);
                         }
                     }
-                    Line::Set(name, node, s, n) => self.setting(ui, r, name, node, s, *n),
+                    Line::Set(of, s, n) => self.setting(ui, r, *of, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
                     }
@@ -420,16 +472,64 @@ impl Inside {
         });
     }
 
-    fn setting(&mut self, ui: &mut Ui, r: Rect, name: &Name, node: &Node, s: &Setting, n: Option<usize>) {
-        let id = Id::of(("set", &**name, &*s.id, n));
-        let now = node.setting(&s.id).unwrap_or(&s.default);
+    fn is_open(&self, head: Id, usual: bool, wanted: &str) -> bool {
+        !wanted.is_empty() || *self.folded.get(&head).unwrap_or(&usual)
+    }
+
+    /// The lines of one part of an object's settings.
+    fn part<'a>(
+        &self,
+        lines: &mut Vec<Line<'a>>,
+        object: Option<(&'a Name, &'a Arc<Object>)>,
+        part: &'static str,
+        all: &'static [Setting],
+        wanted: &str,
+    ) {
+        let Some((id, record)) = object else { return };
+        // an empty has no shape its origin could be a point of
+        let empty = record.node().is_none();
+        if part == "Empty" && !empty || part == "Origin" && empty {
+            return;
+        }
+        let shown = all.iter().filter(|s| of_use(record, s) && fits(wanted, &s.name, part));
+        let all: Vec<&Setting> = shown.collect();
+        if all.is_empty() {
+            return;
+        }
+        let head = Id::of(("part", part));
+        let open = self.is_open(head, matches!(part, "Transform" | "Origin" | "Empty"), wanted);
+        lines.push(Line::Head(head, part, "", open));
+        if open {
+            all.into_iter().for_each(|s| fields(lines, Of::Object(id, record), s));
+            if wanted.is_empty() {
+                let notes = about(&self.now.scene, id, record, part);
+                lines.extend(notes.into_iter().map(Line::Note));
+            }
+        }
+        lines.push(Line::Gap);
+    }
+
+    fn setting(&mut self, ui: &mut Ui, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
+        let (name, now) = match of {
+            Of::Node(name, node) => (name, node.setting(&s.id)),
+            Of::Object(name, object) => (name, object.setting(&s.id)),
+        };
+        let id = Id::of(("set", matches!(of, Of::Node(..)), &**name, &*s.id, n));
+        let now = now.unwrap_or(&s.default);
         let mut row = r.shrink(6.0, 1.0);
-        let title = row.left(row.w * 0.42);
+        let three = matches!(s.kind, Kind::Numbers(_)) && n.is_none();
+        let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
         row.left(6.0);
-        let axis = |i: usize| ["X", "Y", "Z", "W"].get(i).map_or(i.to_string(), |a| (*a).to_owned());
+        let turn = matches!(&*s.id, "rotation_quaternion" | "rotation_axis_angle");
+        let axes = if turn {
+            ["W", "X", "Y", "Z"]
+        } else {
+            ["X", "Y", "Z", "W"]
+        };
+        let axis = |i: usize| axes.get(i).map_or(i.to_string(), |a| (*a).to_owned());
         let text = match n {
             None => s.name.to_string(),
-            Some(0) => format!("{} X", s.name),
+            Some(0) => format!("{} {}", s.name, axis(0)),
             Some(i) => axis(i),
         };
         if *now != s.default {
@@ -444,28 +544,61 @@ impl Inside {
         };
         match (&s.kind, n) {
             (Kind::Number(range), _) => {
-                self.number_area = row;
+                self.number_area = row.both(&ui.clipped());
                 let x = now.number().unwrap_or_default();
                 if let Some((x, drag)) = ui.number(id, row, &label, x, &numeric(range, &s.unit)) {
                     let x = if range.whole { Value::Int(x as i64) } else { x.into() };
-                    self.set(name, &s.id, x, drag);
+                    self.set(of, &s.id, x, drag);
+                }
+            }
+            (Kind::Numbers(range), None) => {
+                self.number_area = row.both(&ui.clipped());
+                let all: Vec<Value> = now.list().or(s.default.list()).unwrap_or_default().to_vec();
+                let w = (row.w - 8.0) / 3.0;
+                for (i, value) in all.iter().enumerate().take(3) {
+                    let (field, x) = (row.left(w), value.number().unwrap_or_default());
+                    let label = format!("{label} {}", axis(i));
+                    let new = ui.number(id.and(i), field, &label, x, &numeric(range, &s.unit));
+                    if let Some((x, drag)) = new {
+                        let mut all = all.clone();
+                        all[i] = if range.whole { Value::Int(x as i64) } else { x.into() };
+                        self.set(of, &s.id, Value::List(all.into()), drag);
+                    }
+                    row.left(4.0);
                 }
             }
             (Kind::Numbers(range), Some(n)) => {
-                self.number_area = row;
+                self.number_area = row.both(&ui.clipped());
                 let mut all: Vec<Value> = now.list().or(s.default.list()).unwrap_or_default().to_vec();
                 let x = all.get(n).and_then(Value::number).unwrap_or_default();
                 if let Some((x, drag)) = ui.number(id, row, &label, x, &numeric(range, &s.unit))
                     && n < all.len()
                 {
                     all[n] = if range.whole { Value::Int(x as i64) } else { x.into() };
-                    self.set(name, &s.id, Value::List(all.into()), drag);
+                    self.set(of, &s.id, Value::List(all.into()), drag);
                 }
             }
             (Kind::Switch, _) => {
                 let on = *now == Value::Bool(true);
                 if ui.check(id, row, &label, on) {
-                    self.set(name, &s.id, (!on).into(), None);
+                    self.set(of, &s.id, (!on).into(), None);
+                }
+            }
+            (Kind::Switches, _) => {
+                let mut all: Vec<Value> = now.list().or(s.default.list()).unwrap_or_default().to_vec();
+                let short = if *s.id == *"parent_takes" {
+                    ["Loc", "Rot", "Scale"]
+                } else {
+                    ["X", "Y", "Z"]
+                };
+                let w = (row.w - 8.0) / 3.0;
+                for (i, short) in short.into_iter().enumerate().take(all.len()) {
+                    let on = all[i] == Value::Bool(true);
+                    if ui.toggle(id.and(i), row.left(w), short, &format!("{label} {short}"), on) {
+                        all[i] = (!on).into();
+                        self.set(of, &s.id, Value::List(all.clone().into()), None);
+                    }
+                    row.left(4.0);
                 }
             }
             (Kind::Choice(all), _) => {
@@ -478,12 +611,13 @@ impl Inside {
                     .collect();
                 let at = all.iter().position(|c| Some(&**c) == now.text()).unwrap_or(all.len());
                 if let Some(i) = ui.choice(id, row, &label, &items, at) {
-                    self.set(name, &s.id, Value::Text(all[i].clone()), None);
+                    self.set(of, &s.id, Value::Text(all[i].clone()), None);
                 }
             }
             _ => {
                 // Text, and what has no field of its own yet: as it is written in the file.
                 let written = match now {
+                    Value::Text(parent) if *s.id == *"parent" => self.now.scene.label(parent).to_string(),
                     Value::Text(text) => text.to_string(),
                     Value::Null => String::new(),
                     v => v.write_short(),
@@ -497,11 +631,93 @@ impl Inside {
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
-                    let plain = matches!(now, Value::Text(_));
+                    let plain = matches!(s.kind, Kind::Text) || matches!(now, Value::Text(_));
                     let value = Value::read(&text).ok().filter(|_| !plain);
-                    self.set(name, &s.id, value.unwrap_or_else(|| text.as_str().into()), None);
+                    self.set(of, &s.id, value.unwrap_or_else(|| text.as_str().into()), None);
                 }
             }
         }
     }
+}
+
+fn row_id(name: &str, light: bool) -> Id {
+    Id::of(("row", name, light))
+}
+
+/// Whether it was drawn by chance, and so says nothing to a person.
+pub fn is_id(name: &str) -> bool {
+    name.starts_with('~')
+}
+
+/// What people call a type of node.
+pub fn title(node: &Node) -> &str {
+    kind(&node.kind).map_or(&node.kind, |k| &k.name)
+}
+
+fn fields<'a>(lines: &mut Vec<Line<'a>>, of: Of<'a>, s: &'a Setting) {
+    match &s.kind {
+        // three stand beside each other
+        Kind::Numbers(_) if s.default.list().is_none_or(|l| l.len() != 3) => {
+            let many = s.default.list().map_or(0, <[_]>::len);
+            lines.extend((0..many).map(|n| Line::Set(of, s, Some(n))));
+        }
+        _ => lines.push(Line::Set(of, s, None)),
+    }
+}
+
+fn fits(wanted: &str, name: &str, title: &str) -> bool {
+    wanted.is_empty() || name.to_lowercase().contains(wanted) || title.to_lowercase().contains(wanted)
+}
+
+/// Whether a setting says something about this object: of the three ways to write a rotation only one is in use.
+fn of_use(object: &Object, s: &Setting) -> bool {
+    let mode = object
+        .setting("rotation_mode")
+        .and_then(Value::text)
+        .unwrap_or_default();
+    match &*s.id {
+        "rotation_quaternion" => mode == "QUATERNION",
+        "rotation_axis_angle" => mode == "AXIS_ANGLE",
+        "rotation" => !matches!(mode, "QUATERNION" | "AXIS_ANGLE"),
+        "parent_takes" => object.parent().is_some(),
+        _ => true,
+    }
+}
+
+/// What the numbers of a part don't say.
+fn about(scene: &Scene, id: &Name, object: &Object, part: &str) -> Vec<String> {
+    let mut all = vec![];
+    if part == "Transform" {
+        if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
+            all.push(format!("As seen from its parent, {}", scene.label(parent)));
+        }
+        if object.transform().slant != STILL {
+            all.push("Slanted too, by a parent it had. Clear Scale takes that away".into());
+        }
+    }
+    if part == "Relations" && object.parent().is_none() {
+        all.push(format!("Type a name to have {} go along with it", scene.label(id)));
+    }
+    all
+}
+
+/// What someone who changes the shape of an object has to know.
+fn shared(scene: &Scene, id: &Name, node: &Name) -> Vec<String> {
+    let mut all = vec![];
+    let many = scene.objects_of(node).count();
+    if many > 1 {
+        all.push(format!("{many} objects share this shape and change together"));
+    }
+    if let Some(place) = scene.world(id) {
+        let size = lengths(&place.turn).map(|x| (x * 1e4).round() / 1e4);
+        if size != [1.0; 3] {
+            let [x, y, z] = size;
+            all.push(if x == y && y == z {
+                format!("Scaled: 1 m here is {x} m in the scene")
+            } else {
+                format!("Scaled: 1 m here is {x}, {y}, {z} m along X, Y, Z")
+            });
+        }
+    }
+    all
 }

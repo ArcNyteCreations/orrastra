@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
+//! here and nowhere else.
+
+mod collections;
+mod files;
+mod history;
+mod nodes;
+mod objects;
+mod parents;
+mod places;
+mod scripts;
+mod select;
+mod view;
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use anyhow::{Result, anyhow, bail};
+use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kinds, new_id};
+
+use crate::look::Look;
+use crate::{Desk, Edit, State};
+
+/// One thing a person, a script or an AI can do.
+pub struct Command {
+    /// What scripts call it. Old names stay where they fit.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// One line for the tooltip.
+    pub help: &'static str,
+    /// Other words people look for.
+    pub words: &'static str,
+    /// "Ctrl+Z"; the first is shown.
+    pub keys: &'static [&'static str],
+    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask.
+    pub menu: Option<(&'static str, u8)>,
+    /// In the tool column, with this icon.
+    pub icon: Option<&'static str>,
+    pub at: Where,
+    pub inputs: Vec<Setting>,
+    /// May take longer than a moment in a huge scene. The others are held to one millisecond by a test.
+    pub long: bool,
+    /// Why it can't be used now, in words.
+    pub refuses: fn(&State) -> Option<&'static str>,
+    pub run: Run,
+}
+
+/// What the mouse is over decides which keys count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Anywhere,
+    View,
+    Nodes,
+}
+
+/// What a command does.
+#[derive(Clone, Copy)]
+pub enum Run {
+    /// Changes the state, and depends on nothing but the state and its inputs: it can be written down and done again.
+    Change(fn(&mut Edit, &Args) -> Result<()>),
+    /// Answers a question of a script.
+    Answer(fn(&State, &Args) -> Result<Value>),
+    /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
+    Outside(fn(&Desk, &State, &Args) -> Result<()>),
+    /// Changes only what this window shows, on the window's own thread.
+    Window(fn(&mut Look, &Args)),
+}
+
+/// What a command is given, by the names of its inputs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Args(pub Map);
+
+impl FromIterator<(Name, Value)> for Args {
+    fn from_iter<I: IntoIterator<Item = (Name, Value)>>(all: I) -> Args {
+        Args(all.into_iter().collect())
+    }
+}
+
+/// The inputs that name objects, and those that name nodes. A person writes names, everything inside goes by ids.
+const OBJECTS: [&str; 3] = ["objects", "object", "to"];
+const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+
+impl Args {
+    pub(crate) fn text(&self, name: &str) -> &str {
+        self.0.get(name).and_then(Value::text).unwrap_or_default()
+    }
+
+    fn is(&self, name: &str) -> bool {
+        self.0.get(name) == Some(&Value::Bool(true))
+    }
+
+    /// Names separated by commas or in a list. None when the input was left out; an empty list is no names.
+    fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
+        let names = match self.0.get(name) {
+            None | Some(Value::Null) => return Ok(None),
+            Some(Value::Text(t)) => t
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(Name::from)
+                .collect(),
+            Some(Value::List(l)) => {
+                let one = |v: &Value| match v {
+                    Value::Text(t) => Some(t.clone()),
+                    _ => None,
+                };
+                l.iter()
+                    .map(one)
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| anyhow!("A name is a text"))?
+            }
+            Some(_) => bail!("Names are a text or a list of texts"),
+        };
+        Ok(Some(names))
+    }
+
+    /// The objects to work on: what is picked when none are named.
+    pub(crate) fn objects(&self, state: &State) -> Result<Vec<Name>> {
+        Ok(self.given("objects")?.unwrap_or_else(|| state.picked.to_vec()))
+    }
+
+    /// The same for nodes.
+    fn nodes(&self, state: &State) -> Result<Vec<Name>> {
+        Ok(self.given("nodes")?.unwrap_or_else(|| state.nodes.to_vec()))
+    }
+
+    /// The same with ids where names were written, each once.
+    fn by_id(mut self, state: &State) -> Result<Args> {
+        for input in OBJECTS.iter().chain(&NODES) {
+            let one = !["objects", "nodes"].contains(input);
+            if one && self.text(input).is_empty() {
+                continue;
+            }
+            // one name can have a comma in it, and so can the names in a list
+            let names = if one {
+                Some(vec![Name::from(self.text(input))])
+            } else {
+                self.given(input)?
+            };
+            let Some(names) = names else { continue };
+            let find = if OBJECTS.contains(input) { object } else { node };
+            let mut seen = HashSet::new();
+            let mut ids = vec![];
+            for name in &names {
+                let id = find(state, name)?;
+                if seen.insert(id.clone()) {
+                    ids.push(Value::Text(id));
+                }
+            }
+            let value = if one { ids.remove(0) } else { Value::List(ids.into()) };
+            self.0.set(input, value);
+        }
+        Ok(self)
+    }
+
+    fn three(&self, name: &str) -> [f64; 3] {
+        self.0.get(name).and_then(Value::numbers).unwrap_or_default()
+    }
+}
+
+impl Command {
+    /// The given inputs, checked, with defaults for the rest.
+    pub fn fill(&self, args: &Args) -> Result<Args> {
+        for (name, _) in args.0.iter() {
+            if !self.inputs.iter().any(|i| i.id == *name) {
+                bail!("{} has no input {name}", self.name);
+            }
+        }
+        let fill = |i: &Setting| {
+            let Some(value) = args.0.get(&i.id) else {
+                return Ok((i.id.clone(), i.default.clone()));
+            };
+            let free = matches!(i.kind, Kind::Text); // a script may give a list of names, or any value of a setting
+            match i.refuses(value).filter(|_| !free) {
+                Some(why) => Err(anyhow!(why)),
+                None => Ok((i.id.clone(), value.clone())),
+            }
+        };
+        self.inputs.iter().map(fill).collect()
+    }
+
+    /// Whether it makes something, which needs ids.
+    pub(crate) fn makes(&self) -> bool {
+        self.inputs.iter().any(|i| *i.id == *"new")
+    }
+
+    /// What was given, with a new id for what it makes unless there is one. Chance is asked here and nowhere else.
+    pub fn ready(&self, args: &Args) -> Args {
+        let mut args = args.clone();
+        if self.makes() && args.text("new").is_empty() {
+            let mut chance = [0; 16];
+            getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
+            args.0.set("new", Value::Text(new_id(u128::from_le_bytes(chance))));
+        }
+        args
+    }
+
+    /// Everything it runs with: ids for names, and defaults for what was left out.
+    pub(crate) fn inputs(&self, state: &State, args: &Args) -> Result<Args> {
+        let args = self.fill(args)?.by_id(state)?;
+        let named = |n| args.0.get(n).is_some_and(|v| *v != Value::Null);
+        match (self.refuses)(state) {
+            Some(why) if !named("objects") && !named("nodes") => bail!(why),
+            _ => Ok(args),
+        }
+    }
+}
+
+/// The object with this id, or this name. For scripts also the one that shows this node.
+fn object(state: &State, name: &Name) -> Result<Name> {
+    let scene = &state.scene;
+    if let Some((id, _)) = scene.objects().full(name) {
+        return Ok(id.clone());
+    }
+    let mut all = scene.called(name).chain(scene.objects_of(name));
+    match (all.next(), all.next()) {
+        (Some(id), None) => Ok(id.clone()),
+        (Some(_), _) => bail!("Several objects are called {name}. Use the id of the one you mean"),
+        _ => bail!("There is no object {name}"),
+    }
+}
+
+/// The node with this id, or the one an object shows.
+fn node(state: &State, name: &Name) -> Result<Name> {
+    if let Some(id) = state.scene.nodes().name(name) {
+        return Ok(id.clone());
+    }
+    let id = object(state, name).map_err(|_| anyhow!("There is no node {name}"))?;
+    let object = state.scene.objects().get(&id);
+    let node = object
+        .and_then(|o| o.node())
+        .filter(|n| state.scene.nodes().get(n).is_some());
+    node.cloned().ok_or_else(|| anyhow!("{name} has no shape, so no node"))
+}
+
+pub fn command(id: &str) -> Option<&'static Command> {
+    commands().iter().find(|c| c.id == id)
+}
+
+pub fn commands() -> &'static [Command] {
+    &ALL
+}
+
+/// Something search found: a command, with what to give it.
+pub struct Found {
+    pub command: &'static Command,
+    pub name: Name,
+    pub args: Args,
+}
+
+/// Commands and node types whose name or other words fit, the best first.
+pub fn search(query: &str) -> Vec<Found> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    // Every word has to be somewhere. Better: at the start of the name, then at the start of a word, then anywhere.
+    let rate = |name: &str, more: &str| -> Option<usize> {
+        let (name, more) = (name.to_lowercase(), more.to_lowercase());
+        let each = words.iter().map(|w| {
+            let starts = |t: &str| t.split_whitespace().any(|x| x.starts_with(w.as_str()));
+            match () {
+                () if name.starts_with(w.as_str()) => Some(0),
+                () if starts(&name) => Some(1),
+                () if starts(&more) => Some(2),
+                () if name.contains(w.as_str()) => Some(3),
+                () if more.contains(w.as_str()) => Some(4),
+                () => None,
+            }
+        });
+        Some(each.sum::<Option<usize>>()? * 100 + name.len())
+    };
+    let shown = commands().iter().filter(|c| c.menu.is_some());
+    let mut all: Vec<(usize, Found)> = shown
+        .filter_map(|c| {
+            let found = Found {
+                command: c,
+                name: c.name.into(),
+                args: Args::default(),
+            };
+            Some((rate(c.name, &format!("{} {}", c.words, c.help))?, found))
+        })
+        .collect();
+    if !words.is_empty() {
+        let add = command("add_node").expect("it is in the list");
+        all.extend(kinds().iter().filter_map(|k| {
+            let found = Found {
+                command: add,
+                name: format!("Add {}", k.name).into(),
+                args: [("type".into(), Value::Text(k.id.clone()))].into_iter().collect(),
+            };
+            Some((rate(&k.name, &format!("add node {} {}", k.group, k.id))? + 50, found))
+        }));
+    }
+    all.sort_by_key(|(rate, _)| *rate);
+    all.into_iter().map(|(_, f)| f).collect()
+}
+
+fn text(id: &str, name: &str, help: &str) -> Setting {
+    Setting {
+        id: id.into(),
+        name: name.into(),
+        help: help.into(),
+        unit: "".into(),
+        kind: Kind::Text,
+        default: "".into(),
+    }
+}
+
+fn three(id: &str, name: &str, unit: &str, usual: f64) -> Setting {
+    Setting {
+        id: id.into(),
+        name: name.into(),
+        help: "".into(),
+        unit: unit.into(),
+        kind: Kind::Numbers(Range {
+            min: -1e9,
+            max: 1e9,
+            usual: Some([-usual, usual]),
+            step: 0.01,
+            decimals: 3,
+            whole: false,
+        }),
+        default: [0.0; 3].into(),
+    }
+}
+
+fn switch(id: &str, name: &str, help: &str) -> Setting {
+    Setting {
+        kind: Kind::Switch,
+        default: false.into(),
+        ..text(id, name, help)
+    }
+}
+
+/// One of these words; the first when left out.
+fn one_of(id: &str, name: &str, help: &str, all: &[&str]) -> Setting {
+    Setting {
+        kind: Kind::Choice(all.iter().map(|c| Name::from(*c)).collect()),
+        default: all[0].into(),
+        ..text(id, name, help)
+    }
+}
+
+/// An input that may stay empty.
+fn maybe(input: Setting) -> Setting {
+    Setting {
+        default: Value::Null,
+        ..input
+    }
+}
+
+fn objects() -> Setting {
+    let help = "Names or ids with commas between; what is picked when left out";
+    maybe(text("objects", "Objects", help))
+}
+
+fn nodes() -> Setting {
+    let help = "Ids with commas between; what is picked in the node editor when left out";
+    maybe(text("nodes", "Nodes", help))
+}
+
+/// The id of the first thing a command makes; those of the others follow from it. Drawn for whoever leaves it out.
+fn new() -> Setting {
+    maybe(text("new", "New Id", ""))
+}
+
+fn how() -> Setting {
+    let help = "New: only these. More: these too. Toggle: turn each one around";
+    one_of("how", "How", help, &["new", "more", "toggle"])
+}
+
+const ALWAYS: fn(&State) -> Option<&'static str> = |_| None;
+const PICKED: fn(&State) -> Option<&'static str> = |s| s.picked.is_empty().then_some("Nothing is picked");
+const NODES_PICKED: fn(&State) -> Option<&'static str> =
+    |s| s.nodes.is_empty().then_some("No node is picked in the node editor");
+const TWO: fn(&State) -> Option<&'static str> =
+    |s| (s.picked.len() < 2).then_some("Pick two or more objects first; the active one, picked last, stays");
+
+/// A command with nothing special about it, to fill in the rest from.
+fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &'static str, run: Run) -> Command {
+    Command {
+        id,
+        name,
+        help,
+        words: "",
+        keys: &[],
+        menu: Some(menu),
+        icon: None,
+        long: false,
+        at: Where::Anywhere,
+        inputs: vec![],
+        refuses: ALWAYS,
+        run,
+    }
+}
+
+static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
+    [
+        files::list(),
+        history::list(),
+        select::list(),
+        view::list(),
+        objects::list(),
+        places::list(),
+        parents::list(),
+        collections::list(),
+        nodes::list(),
+        scripts::list(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+});

@@ -50,6 +50,11 @@ impl Numeric<'_> {
         text
     }
 
+    /// What a field begins with when it is opened to type in.
+    fn typed(&self, x: f64) -> String {
+        format!("{x:.*}", if self.whole { 0 } else { self.decimals })
+    }
+
     fn fit(&self, x: f64) -> f64 {
         let x = if self.whole { x.round() } else { x };
         x.clamp(self.low, self.high)
@@ -73,6 +78,15 @@ impl Ui {
         self.key_cap(r, touch, on);
         self.centered(r.shrink(6.0, 0.0), label, Face::Plain, t::BODY, t::TEXT);
         self.say_button(id, label, r, on.then_some(true));
+        touch.clicked
+    }
+
+    /// A small button that is on or off, with room for few letters. `label` is what a screen reader says.
+    pub fn toggle(&mut self, id: Id, r: Rect, short: &str, label: &str, on: bool) -> bool {
+        let touch = self.press(id, r);
+        self.key_cap(r, touch, on);
+        self.centered(r, short, Face::Plain, t::SMALL, t::TEXT);
+        self.say_button(id, label, r, Some(on));
         touch.clicked
     }
 
@@ -121,7 +135,9 @@ impl Ui {
                 framed: true,
             };
             return match self.text_field(id, r, "", field) {
-                Some(Typed::Done(text) | Typed::Enter(text)) => reckon(&text).map(|x| (how.fit(x), None)),
+                // left as it was offered: the exact number behind the rounded one stays
+                Some(Typed::Done(text) | Typed::Enter(text)) if text == how.typed(x) => None,
+                Some(Typed::Done(text) | Typed::Enter(text)) => reckon(&text, how.unit).map(|x| (how.fit(x), None)),
                 _ => None,
             }
             .filter(|(new, _)| *new != x);
@@ -169,8 +185,7 @@ impl Ui {
             }
         }
         if touch.clicked && scrub.as_ref().is_none_or(|s| !s.went) || touch.focus && self.key("Return") {
-            let text = format!("{x:.*}", if how.whole { 0 } else { how.decimals });
-            self.begin_typing(id, &text, true);
+            self.begin_typing(id, &how.typed(x), true);
             self.asks.again = Some(0.0);
         } else if touch.down {
             self.scrub = scrub;
@@ -190,7 +205,7 @@ impl Ui {
         }
         match self.action(id, Action::SetValue).and_then(|a| a.data) {
             Some(ActionData::NumericValue(to)) => new = Some((how.fit(to), None)),
-            Some(ActionData::Value(text)) => new = reckon(&text).map(|x| (how.fit(x), None)),
+            Some(ActionData::Value(text)) => new = reckon(&text, how.unit).map(|x| (how.fit(x), None)),
             _ => {}
         }
 
@@ -210,8 +225,13 @@ impl Ui {
             self.fill(track, t::EDGE, 1.0);
             self.fill(rect(track.x, track.y, track.w * part, 2.0), t::FILL, 1.0);
         }
-        let (mut inner, text) = (r.shrink(8.0, 0.0), how.show(shown));
-        let w = self.width(&text, Face::Mono, t::SMALL);
+        let (mut inner, mut text) = (r.shrink(6.0, 0.0), how.show(shown));
+        let mut w = self.width(&text, Face::Mono, t::SMALL);
+        if w > inner.w && !how.unit.is_empty() {
+            // the number says more than its unit
+            text = Numeric { unit: "", ..*how }.show(shown);
+            w = self.width(&text, Face::Mono, t::SMALL);
+        }
         self.label(inner.cut_right(w), &text, Face::Mono, t::SMALL, t::VALUE);
         self.say(id, Role::SpinButton, label, r, |n| {
             n.set_numeric_value(shown);

@@ -11,7 +11,7 @@ use stage::{Camera, Stage};
 /// The one node that is picked, and a setting of it.
 fn setting(s: &Stage, name: &str) -> Value {
     let now = s.now();
-    let node = now.scene.nodes().get(now.picked.last().unwrap()).unwrap();
+    let node = now.scene.nodes().get(now.nodes.last().unwrap()).unwrap();
     node.setting(name).unwrap().clone()
 }
 
@@ -43,7 +43,7 @@ fn a_tool_is_found_by_name_and_its_settings_are_typed() {
         s.go([r.middle()[0] + i as f32 * 4.0, r.middle()[1]]);
     }
     s.release();
-    let picked = s.now().picked[0].clone();
+    let picked = s.now().nodes[0].clone();
     s.until(|n| *n.scene.nodes().get(&picked).unwrap().setting("height").unwrap() != was);
     s.key("Ctrl+Z");
     s.until(|n| *n.scene.nodes().get(&picked).unwrap().setting("height").unwrap() == was);
@@ -63,9 +63,9 @@ fn every_setting_of_every_shape_is_on_screen_with_its_name() {
         "add_capsule",
     ] {
         s.window.desk().run(id, []);
-        s.until(|n| n.undo.as_deref() == command(id).map(|c| c.name));
+        s.until(|n| n.undo.as_deref() == command(id).map(|c| format!("Add {}", c.name)).as_deref());
         let now = s.now();
-        let node = now.scene.nodes().get(&now.picked[0]).unwrap();
+        let node = now.scene.nodes().get(&now.nodes[0]).unwrap();
         for setting in &kind(&node.kind).unwrap().settings {
             let names = match setting.kind {
                 Kind::Numbers(_) => ["X", "Y", "Z"].map(|a| format!("{} {a}", setting.name)).to_vec(),
@@ -93,7 +93,7 @@ fn an_input_method_writes_a_name() {
     s.key("Return"); // chooses a word: the form stays
     s.step(vec![Event::Compose(String::new(), None), Event::Text("箱".into())]);
     s.key("Return");
-    s.until(|n| n.undo.as_deref() == Some("Rename"));
+    s.until(|n| n.undo.as_deref() == Some("Rename Cube"));
     s.until(|_| true);
     assert!(s.find("箱").is_some());
 }
@@ -141,7 +141,7 @@ fn closing_asks_about_what_is_not_saved() {
     s.step(vec![]);
     s.click_on("Save");
     let file = s.window.wants_file().expect("it has no file yet");
-    let path = std::env::temp_dir().join(format!("orrastra-window-{}.orrun", std::process::id()));
+    let path = std::env::temp_dir().join(format!("orrastra-window-{}.orrastra", std::process::id()));
     s.step(vec![]);
     assert!(!s.window.closed(), "the file dialog is still open");
     s.window.chosen(file, Some(&path));
@@ -168,7 +168,7 @@ fn another_scene_takes_no_unsaved_work_away() {
     s.key("Ctrl+A");
     s.write("0.3");
     s.key("Ctrl+S");
-    let path = std::env::temp_dir().join(format!("orrastra-typed-{}.orrun", std::process::id()));
+    let path = std::env::temp_dir().join(format!("orrastra-typed-{}.orrastra", std::process::id()));
     let file = s.window.wants_file().expect("it has no file yet");
     s.window.chosen(file, Some(&path));
     s.until(|n| !n.changed());
@@ -188,11 +188,138 @@ fn another_scene_takes_no_unsaved_work_away() {
     s.step(vec![]);
     s.step(vec![]);
     s.click_on("Don't Save");
-    s.until(|n| n.undo.as_deref() == Some("Open"));
+    s.until(|n| n.undo.is_none() && !n.changed());
     assert_eq!(s.now().scene.nodes().len(), 1);
     std::fs::remove_file(path).unwrap();
     s.key("Ctrl+N");
     s.until(|n| n.scene.objects().is_empty());
+}
+
+/// The active object's setting as numbers.
+fn own<const N: usize>(s: &Stage, name: &str) -> [f64; N] {
+    let now = s.now();
+    let object = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap();
+    object.setting(name).unwrap().numbers().unwrap()
+}
+
+fn typed(s: &mut Stage, field: &str, text: &str) {
+    let steps = s.window.desk().history().done.len();
+    s.click_on(field);
+    s.key("Ctrl+A");
+    s.write(text);
+    s.key("Return");
+    let desk = s.window.desk().clone();
+    s.until(|_| desk.history().done.len() > steps);
+}
+
+#[test]
+fn an_object_is_placed_by_hand() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    typed(&mut s, "Location X", "1 m + 5 mm + 2,5cm");
+    let [x, y, z]: [f64; 3] = own(&s, "location");
+    assert!((x - 1.03).abs() < 1e-12 && y == 0.0);
+    let ground = z;
+    typed(&mut s, "Rotation Z", "720 + 90");
+    assert_eq!(own(&s, "rotation"), [0.0, 0.0, 810.0]);
+    // a field that is opened and left keeps the number behind the rounded one
+    typed(&mut s, "Location Y", "1/3");
+    s.click_on("Location Y");
+    s.key("Return");
+    typed(&mut s, "Origin X", "0.5");
+    // the shape stays, its origin moved along the turned axis
+    let after: [f64; 3] = own(&s, "location");
+    let want = [1.03, 1.0 / 3.0 + 0.5, ground];
+    assert!((0..3).all(|i| (after[i] - want[i]).abs() < 1e-11), "{after:?}");
+
+    // Y is held: the mouse only moves the others
+    s.click_on("Locks");
+    s.click_on("Lock Location Y");
+    s.until(|_| true);
+    let (_, view) = s.find("3D view, 1 objects").unwrap();
+    let [mx, my] = view.middle();
+    let drag = |s: &mut Stage, key: &str, end: &str| {
+        s.go([mx + 60.0, my]);
+        s.key(key);
+        for i in 1..6 {
+            s.go([mx + 60.0 + i as f32 * 20.0, my + i as f32 * 5.0]);
+        }
+        s.key(end);
+        s.until(|_| true);
+    };
+    let before: [f64; 3] = own(&s, "location");
+    drag(&mut s, "G", "Return");
+    let moved: [f64; 3] = own(&s, "location");
+    assert!(moved[0] != before[0] && moved[1] == before[1] && moved[2] != before[2]);
+    s.key("Ctrl+Z");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), before, "a drag is one step");
+    for end in ["Escape", "Ctrl+Z"] {
+        drag(&mut s, "S", end);
+        assert_eq!(own(&s, "scale"), [1.0; 3]);
+        assert!(s.now().redo.is_some(), "a drag that was given up takes nothing away");
+    }
+    drag(&mut s, "S", "Return");
+    let scale: [f64; 3] = own(&s, "scale");
+    assert!(scale[0] != 1.0 && scale == [scale[0]; 3]);
+    assert_eq!(own(&s, "location"), before, "it scales about its origin");
+
+    // the last thing done, with other numbers
+    s.key("F3");
+    s.write("adjust last");
+    s.key("Return");
+    s.click_on("X");
+    s.key("Ctrl+A");
+    s.write("3");
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!(own(&s, "scale"), [3.0, scale[1], scale[2]]);
+    s.click_on("Done");
+
+    // a copy follows the mouse at once; without moving it stays where it is
+    drag(&mut s, "Shift+D", "Escape");
+    assert_eq!(s.now().scene.objects().len(), 2);
+    assert_eq!(own(&s, "location"), before);
+    s.click_on("Relations");
+    typed(&mut s, "Parent", "Cube");
+    let now = s.now();
+    let child = now.active.clone().unwrap();
+    let parent = now.scene.objects().get(&child).unwrap().parent().unwrap();
+    assert_eq!(&**now.scene.label(parent), "Cube");
+    // steps to go back to
+    s.key("Ctrl+Alt+Z");
+    s.click_on("Start");
+    s.until(|n| n.scene.objects().is_empty());
+}
+
+#[test]
+fn an_empty_is_clicked_and_picks_go_by_object() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_empty", []);
+    s.window.desk().run("add_cube", []);
+    s.window.desk().run("move", [("by", [0.0, 3.0, 0.0].into())]);
+    s.window.desk().run("duplicate_linked", []);
+    s.window.desk().run("move", [("by", [0.0, 3.0, 0.0].into())]);
+    s.until(|n| n.scene.objects().len() == 3 && n.undo.as_deref().is_some_and(|u| u.starts_with("Move")));
+    let look = s.window.look().clone();
+    let (_, view) = s.find("3D view, 2 objects").unwrap();
+    let at = |p: [f64; 3]| {
+        let [x, y, _] = look.camera.place(p);
+        let half = view.h / 2.0;
+        [view.middle()[0] + x as f32 * half, view.middle()[1] - y as f32 * half]
+    };
+    for (spot, label) in [
+        ([0.2, 0.0, 0.0], "Empty"),
+        ([0.0, 3.0, 0.0], "Cube"),
+        ([0.0, 6.0, 0.0], "Cube.001"),
+    ] {
+        s.click(at(spot));
+        s.until(|n| n.picked.len() == 1 && &**n.scene.label(&n.picked[0]) == label);
+        // both cubes show the same shape, and only one of them is picked
+        assert_eq!(s.now().active.as_ref(), s.now().picked.first());
+    }
 }
 
 /// A wire is drawn from plug to plug with the mouse, and taken out again.
@@ -260,14 +387,14 @@ fn a_node_says_why_it_has_no_result() {
     s.click_on("Frame All");
     let label = |name: &Name| format!("Transform Shape {name}");
     s.click_on(&label(&second));
-    s.until(|_| true);
+    s.until(|n| n.nodes.last() == Some(&second));
     let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
     assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
-    assert_eq!(why(&s, &label(&second)).unwrap(), format!("Waits for {first}"));
+    assert_eq!(why(&s, &label(&second)).unwrap(), "Waits for Transform Shape");
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "why");
     s.click_on(&format!("Grid {grid}"));
-    s.until(|_| true);
+    s.until(|n| n.nodes.last() == Some(&grid));
     camera.save(&mut s, "facts");
     assert_eq!(why(&s, &format!("Grid {grid}")), None);
 }
@@ -278,7 +405,7 @@ fn everything_is_drawn_also_in_a_tiny_window() {
     let mut s = Stage::new();
     let mut camera = Camera::new(&s);
     s.hall();
-    s.window.desk().run("select", [("nodes", "box2".into())]);
+    s.window.desk().run("select", [("objects", "box2".into())]);
     s.click_on("Shading");
     s.until(|_| true);
     camera.save(&mut s, "shading");

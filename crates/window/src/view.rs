@@ -2,10 +2,10 @@
 //! The 3D view: the picture, what floats over it, and the mouse in it.
 
 use orrastra_core::{Camera, Drag, Pointer, Seen, Shading, Tool};
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Places, V3};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Ui, rect, theme as t};
-use orrastra_view::{Eye, Parts, Shown};
+use orrastra_view::{Empty, Eye, Parts, Shown};
 
 use crate::Inside;
 
@@ -29,14 +29,25 @@ impl Inside {
         self.now.picked.iter().filter_map(place).collect()
     }
 
-    /// Takes hold of what is picked, as G and R do. It follows the mouse until a click.
+    /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
+    fn origins(&self, most: usize) -> Vec<(V3, bool)> {
+        let (scene, active) = (&self.now.scene, self.now.active.as_ref());
+        let mut places = Places::new(scene);
+        let picked = self.now.picked.iter().take(most);
+        let one = |id: &Name| Some((places.frame(id, scene.objects().get(id)?).at, active == Some(id)));
+        picked.filter_map(one).collect()
+    }
+
+    /// Takes hold of what is picked, as G, R and S do. It follows the mouse until a click.
     pub fn begin_drag(&mut self, ui: &mut Ui, tool: Tool) {
-        let parts = self.parts.get();
-        let Some((low, high)) = Parts::bounds(self.picked_parts(&parts).into_iter()) else {
-            self.desk.tell("What is picked can't be seen in the view", true);
+        let origins = self.origins(usize::MAX);
+        if origins.is_empty() {
+            self.desk.tell("Nothing is picked", true);
             return;
-        };
-        let middle = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
+        }
+        // one object turns and scales about its own origin, several about the middle of theirs
+        let many = origins.len() as f64;
+        let middle = std::array::from_fn(|i| origins.iter().map(|o| o.0[i]).sum::<f64>() / many);
         // From a button the mouse comes from outside the view: the drag starts where it comes in.
         let from = ui.mouse().filter(|m| self.view_area.has(*m));
         let number = (1 << 62) + ui.drag;
@@ -77,7 +88,7 @@ impl Inside {
                 self.desk.ask(drag.ask(&self.look.camera, to));
             }
         }
-        if ui.key("Escape") || ui.pressed(Button::Right) {
+        if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) {
             self.desk.take_back(drag.number);
             self.drag = None;
         } else if ui.pressed(Button::Left) || ui.key("Return") {
@@ -91,8 +102,11 @@ impl Inside {
         let parts = self.parts.get();
         if self.look.frame.is_some() && !self.frames_nodes(ui) {
             let all = match self.look.frame.take() {
-                Some(Seen::Picked) => Parts::bounds(self.picked_parts(&parts).into_iter()),
-                _ => Parts::bounds(parts.all.iter()),
+                Some(Seen::Picked) => with_empties(
+                    Parts::bounds(self.picked_parts(&parts).into_iter()),
+                    parts.empties.iter().filter(|e| self.is_picked.contains(&e.object)),
+                ),
+                _ => with_empties(Parts::bounds(parts.all.iter()), parts.empties.iter()),
             };
             if let Some((low, high)) = all {
                 self.look.camera.frame(low, high);
@@ -106,6 +120,7 @@ impl Inside {
         let was_dragging = self.drag.is_some();
         self.follow(ui, view);
         ui.within(view, |ui| {
+            self.marks(ui, view, &parts);
             // words stay readable over bright things
             let top = ui.px(rect(view.x, view.y, view.w, 90.0));
             ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
@@ -140,6 +155,7 @@ impl Inside {
         let shown = Shown {
             parts: Parts::clone(&parts),
             picked: self.now.picked.clone(),
+            active: self.now.active.clone().filter(|a| self.is_picked.contains(a)),
             eye: Eye {
                 at: c.eye(),
                 axes: c.axes(),
@@ -174,18 +190,20 @@ impl Inside {
             .find(|s| near(c.turn.to_degrees(), s.0) && near(c.tilt.to_degrees(), s.1))
             .map_or("", |s| s.2);
         let kind = if c.flat { "Orthographic" } else { "Perspective" };
-        let last = self.now.picked.last();
-        let object = last.and_then(|n| Some(self.label_of(self.now.scene.object_of(n)?)));
         let mut lines = vec![format!("{side} {kind}").trim().to_owned(), self.now.name()];
-        if let Some(object) = object.or(last.cloned()) {
-            lines[1] += &format!(" | {object}");
+        if let Some(object) = &self.now.active {
+            lines[1] += &format!(" | {}", self.now.scene.label(object));
         }
         if let Some((drag, _)) = &self.drag {
             let by = ui
                 .mouse()
                 .map(|m| drag.by(&self.look.camera, pointer(ui, view, m)))
                 .unwrap_or_default();
-            let unit = if drag.tool == Tool::Move { "m" } else { "°" };
+            let unit = match drag.tool {
+                Tool::Move => "m",
+                Tool::Rotate => "°",
+                Tool::Scale => "times",
+            };
             let axis = drag.axis.map_or("", |a| [" along X", " along Y", " along Z"][a]);
             lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
             lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
@@ -206,9 +224,45 @@ impl Inside {
         }
     }
 
-    pub fn label_of(&self, object: &Name) -> Name {
-        let record = self.now.scene.objects().get(object);
-        record.and_then(|o| o.text("label")).unwrap_or(object).clone()
+    /// What has no shape: the empties, the origins of what is picked, and the 3D cursor.
+    fn marks(&self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let camera = &self.look.camera;
+        for empty in parts.empties.iter() {
+            let color = match () {
+                () if self.now.active.as_ref() == Some(&empty.object) && self.is_picked.contains(&empty.object) => {
+                    t::VALUE
+                }
+                () if self.is_picked.contains(&empty.object) => t::AMBER,
+                () => t::TEXT_FAINT,
+            };
+            for [a, b] in lines_of(empty) {
+                if let Some((a, b)) = on_screen(camera, view, a).zip(on_screen(camera, view, b)) {
+                    ui.line(a, b, 1.5, color);
+                }
+            }
+        }
+        const MOST: usize = 2000; // so many dots say nothing more
+        for (at, active) in self.origins(MOST) {
+            let Some([x, y]) = on_screen(camera, view, at) else {
+                continue;
+            };
+            let color = if active { t::VALUE } else { t::AMBER };
+            ui.fill(rect(x - 4.0, y - 4.0, 8.0, 8.0), t::APP, 4.0);
+            ui.fill(rect(x - 3.0, y - 3.0, 6.0, 6.0), color, 3.0);
+        }
+        let cursor = self.now.scene.cursor().and_then(|c| on_screen(camera, view, c.0));
+        if let Some([x, y]) = cursor {
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                ui.line(
+                    [x + dx * 5.0, y + dy * 5.0],
+                    [x + dx * 13.0, y + dy * 13.0],
+                    1.0,
+                    t::VALUE,
+                );
+            }
+            let ring = Quad::plain(ui.px(rect(x - 8.0, y - 8.0, 16.0, 16.0)), Color::NONE).round(ui.at(8.0));
+            ui.quad(ring.border(X, ui.at(1.5)));
+        }
     }
 
     /// The ball with the axes: drag it to turn the view, click an end to look from there.
@@ -320,18 +374,91 @@ impl Inside {
             _ => "new",
         };
         let found: Vec<Name> = if boxed {
-            let seen = |p: &&std::sync::Arc<orrastra_view::Part>| {
-                let ([x, y, far], half) = (camera.place(p.at), view.h / 2.0);
-                let at = [view.middle()[0] + x as f32 * half, view.middle()[1] - y as f32 * half];
-                (camera.flat || far > 0.0) && area.has(at)
+            let seen = |at| on_screen(&camera, view, at).is_some_and(|p| area.has(p));
+            let middle = |p| {
+                let (low, high) = Parts::bounds(std::iter::once(p))?;
+                Some(std::array::from_fn(|i| (low[i] + high[i]) / 2.0))
             };
-            parts.all.iter().filter(seen).map(|p| p.node.clone()).collect()
+            let shapes = parts.all.iter().filter(|p| p.selectable && middle(p).is_some_and(seen));
+            let empties = parts.empties.iter().filter(|e| e.selectable && seen(e.frame.at));
+            let shapes = shapes.map(|p| &p.object);
+            shapes.chain(empties.map(|e| &e.object)).cloned().collect()
         } else {
+            // the lines of an empty lie over everything, so they are picked first
+            let near = |e: &&Empty| {
+                e.selectable
+                    && lines_of(e).any(|[a, b]| {
+                        let line = on_screen(&camera, view, a).zip(on_screen(&camera, view, b));
+                        line.is_some_and(|(a, b)| beside(mouse, a, b) < 6.0)
+                    })
+            };
             let [from, way] = camera.ray(pointer(ui, view, mouse).at);
-            parts.hit(from, way).map(|(_, p)| p.node.clone()).into_iter().collect()
+            let empty = parts.empties.iter().rfind(near).map(|e| e.object.clone());
+            let hit = || parts.hit(from, way).map(|(_, p)| p.object.clone());
+            empty.or_else(hit).into_iter().collect()
         };
         if !(found.is_empty() && (how != "new" || self.now.picked.is_empty())) {
             self.select(&found, how);
         }
     }
+}
+
+/// Where a point of the scene is in the window. None when it is behind the person.
+fn on_screen(camera: &Camera, view: Rect, at: V3) -> Option<[f32; 2]> {
+    let ([x, y, far], half) = (camera.place(at), f64::from(view.h) / 2.0);
+    let [mx, my] = view.middle().map(f64::from);
+    (camera.flat || far > 1e-3).then_some([(mx + x * half) as f32, (my - y * half) as f32])
+}
+
+/// How far a point is from a line between two others.
+fn beside(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (way, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let long = (way[0] * way[0] + way[1] * way[1]).max(1e-6);
+    let on = ((way[0] * to[0] + way[1] * to[1]) / long).clamp(0.0, 1.0);
+    (to[0] - way[0] * on).hypot(to[1] - way[1] * on)
+}
+
+/// The lines that stand for an empty, in meters.
+fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
+    const ROUND: usize = 24;
+    let ring = |a: usize, b: usize| {
+        (0..ROUND).map(move |i| {
+            [i, i + 1].map(|i| {
+                let (sin, cos) = (i as f64 * std::f64::consts::TAU / ROUND as f64).sin_cos();
+                let mut p = [0.0; 3];
+                (p[a], p[b]) = (cos, sin);
+                p
+            })
+        })
+    };
+    let axis = |i: usize, from: f64| {
+        let end = |x: f64| std::array::from_fn(|k| if k == i { x } else { 0.0 });
+        [end(from), end(1.0)]
+    };
+    let lines: Vec<[V3; 2]> = match &*empty.display {
+        "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
+        "CUBE" => {
+            let corner = |k: usize| std::array::from_fn(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 });
+            let edges = (0..8).flat_map(|k| (0..3).filter(move |i| k >> i & 1 == 0).map(move |i| [k, k | 1 << i]));
+            edges.map(|e| e.map(corner)).collect()
+        }
+        "SPHERE" => ring(0, 1).chain(ring(1, 2)).chain(ring(0, 2)).collect(),
+        "CIRCLE" => ring(0, 2).collect(),
+        _ => (0..3).map(|i| axis(i, -1.0)).collect(),
+    };
+    let (frame, size) = (empty.frame, empty.size);
+    lines
+        .into_iter()
+        .map(move |l| l.map(|p: V3| frame.point(p.map(|x| x * size))))
+}
+
+/// A box that also holds these empties.
+fn with_empties<'a>(all: Option<(V3, V3)>, empties: impl Iterator<Item = &'a Empty>) -> Option<(V3, V3)> {
+    empties.flat_map(lines_of).flatten().fold(all, |all, p| {
+        let (low, high) = all.unwrap_or((p, p));
+        Some((
+            std::array::from_fn(|i| low[i].min(p[i])),
+            std::array::from_fn(|i| high[i].max(p[i])),
+        ))
+    })
 }

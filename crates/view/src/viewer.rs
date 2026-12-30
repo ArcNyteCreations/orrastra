@@ -6,7 +6,7 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::{Cells, Packed};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Work};
-use orrastra_scene::Name;
+use orrastra_scene::{Matrix, Name};
 
 use crate::body::Body;
 use crate::parts::{Parts, Placed};
@@ -29,7 +29,9 @@ pub struct Eye {
 #[derive(Clone)]
 pub struct Shown {
     pub parts: Parts,
+    /// The objects with a line around them.
     pub picked: Arc<[Name]>,
+    pub active: Option<Name>,
     pub eye: Eye,
     /// Each object in its own color.
     pub colors: bool,
@@ -40,6 +42,7 @@ impl Shown {
     pub fn same(&self, o: &Shown) -> bool {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.picked, &o.picked)
+            && self.active == o.active
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
     }
 }
@@ -65,6 +68,11 @@ struct Thing {
     flags: u32,
     high: [f32; 3],
     unit: f32,
+    /// From the shape's space to the world, by rows: how its axes are turned and sized. The fourth of the first row: the
+    /// smallest part of a length that is left on the way back.
+    turn: [[f32; 4]; 3],
+    /// The way back.
+    back: [[f32; 4]; 3],
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -225,14 +233,21 @@ impl Viewer {
             .parts
             .all
             .iter()
-            .flat_map(|p| p.bodies.iter().map(move |b| (p, b)))
+            .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
-            let at = from_eye(*at);
+            let at = from_eye(object.place.point(*at));
+            let rows = |m: &Matrix| m.turn.map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]);
+            let (mut turn, there) = (rows(&object.place), rows(&object.back));
+            let long: [f32; 3] = std::array::from_fn(|i| turn.iter().map(|r| r[i] * r[i]).sum::<f32>().sqrt());
+            turn[0][3] = 1.0 / long.iter().fold(0f32, |a, b| a.max(*b));
             let unit = body.unit;
             let (low, high) = (body.low.map(|x| x * unit), body.high.map(|x| x * unit));
             let reach = (0..3)
-                .map(|i| low[i].abs().max(high[i].abs()).powi(2))
+                .map(|r| {
+                    let side = |i: usize| turn[r][i].abs() * low[i].abs().max(high[i].abs());
+                    (side(0) + side(1) + side(2)).powi(2)
+                })
                 .sum::<f32>()
                 .sqrt();
             let dot = |a: [f32; 3]| (0..3).map(|i| a[i] * at[i]).sum::<f32>();
@@ -261,11 +276,18 @@ impl Viewer {
                 at,
                 color: rgb[0] | rgb[1] << 8 | rgb[2] << 16,
                 low,
-                flags: u32::from(picked.contains(&object.node)) | u32::from(body.is_round()) << 1,
+                flags: u32::from(picked.contains(&object.object))
+                    | u32::from(body.is_round()) << 1
+                    | u32::from(shown.active.as_ref() == Some(&object.object)) << 2,
                 high,
                 unit,
+                turn,
+                back: there,
             };
-            let inside = !eye.flat && (0..3).all(|i| at[i] + low[i] < 2.0 && at[i] + high[i] > -2.0);
+            // the eye in its own space, with 2 mm to spare
+            let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
+            let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
+            let inside = !eye.flat && (0..3).all(inside);
             if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
         }
         // the nearest first, so the card can skip most of what is hidden
@@ -307,7 +329,7 @@ impl Viewer {
         };
         let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
             let mut seen = std::collections::HashSet::new();
-            let all = parts.all.iter().flat_map(|p| &p.bodies).map(|b| &b.body);
+            let all = parts.all.iter().flat_map(|p| &p.shape.bodies).map(|b| &b.body);
             let new: Vec<_> = all
                 .filter(|b| !bodies.contains_key(*b) && seen.insert(*b))
                 .cloned()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A made-up scene as big as the biggest real one: a storage hall of 2,406 objects from 5,832 nodes, and 36 lamps. To try
+//! A made-up scene as big as the biggest real one: a storage hall of 2,406 objects from 5,032 nodes, and 36 lamps. To try
 //! and to measure a window with. It has no numbers from chance, so it is always the same.
 
-use orrastra_scene::{Map, Node, Scene, Value, Wire, kind};
+use orrastra_scene::{Map, Node, Object, Scene, V3, Value, Wire, kind};
 
 struct Hall {
     scene: Scene,
@@ -35,15 +35,27 @@ impl Hall {
         self.scene.add_wire(Wire::new(from, "field", to, into));
     }
 
-    fn object(&mut self, label: &str, node: &str) {
+    fn object(&mut self, label: &str, node: &str, at: V3, turned: V3) {
         let name = format!("{label} {}", self.scene.objects().len() + 1);
-        let record = [("node".into(), node.into())].into_iter().collect();
-        self.scene.set_object(&name, record);
+        let mut object = Object::new(&name, Some(node));
+        object.set("location", at.into());
+        object.set("rotation", turned.into());
+        self.scene.set_object(&name, object);
     }
 
+    /// One solid. Where it stands is given as `center` and `rotation`.
     fn one(&mut self, label: &str, id: &str, settings: Settings) {
-        let node = self.node(id, settings, 0.0);
-        self.object(label, &node);
+        let place = |name| {
+            let set = settings.iter().find(|(n, _)| *n == name);
+            set.and_then(|(_, v)| v.numbers()).unwrap_or_default()
+        };
+        let shape: Vec<_> = settings
+            .iter()
+            .filter(|(n, _)| !["center", "rotation"].contains(n))
+            .cloned()
+            .collect();
+        let node = self.node(id, &shape, 0.0);
+        self.object(label, &node, place("center"), place("rotation"));
     }
 
     /// A box with two hand holes, set down somewhere.
@@ -65,30 +77,27 @@ impl Hall {
         let cut = self.node("field_boolean", &mode, 1.0);
         self.wire(&whole, &cut, "a");
         holes.iter().for_each(|h| self.wire(h, &cut, "b"));
-        let set = [("translate", at.into()), ("rotate", [0.0, 0.0, turn].into())];
-        let there = self.node("field_transform", &set, 2.0);
-        self.wire(&cut, &there, "field");
-        self.object("Crate", &there);
+        self.object("Crate", &cut, at, [0.0, 0.0, turn]);
     }
 
-    fn barrel(&mut self, [x, y, z]: [f64; 3]) {
+    fn barrel(&mut self, at: [f64; 3]) {
         let body = [
             ("radius", 0.29.into()),
             ("height", 0.88.into()),
             ("edge_radius", 0.03.into()),
-            ("center", [x, y, z + 0.44].into()),
+            ("center", [0.0, 0.0, 0.44].into()),
         ];
         let body = self.node("field_cylinder", &body, 0.0);
         let lid = [
             ("radius", 0.25.into()),
             ("height", 0.04.into()),
-            ("center", [x, y, z + 0.88].into()),
+            ("center", [0.0, 0.0, 0.88].into()),
         ];
         let lid = self.node("field_cylinder", &lid, 0.0);
         let cut = self.node("field_boolean", &[("mode", "subtract".into())], 1.0);
         self.wire(&body, &cut, "a");
         self.wire(&lid, &cut, "b");
-        self.object("Barrel", &cut);
+        self.object("Barrel", &cut, at, [0.0; 3]);
     }
 }
 
@@ -128,6 +137,7 @@ pub fn hall() -> Scene {
             h.one("Pillar", "field_box", &block([0.3, 0.4, 8.0], [x, y, 4.0]));
         }
     }
+    let mut crates = 0;
     // 4 rows of 20 racks, 5 boards each, and 10 crates in each rack
     for row in 0..4 {
         for i in 0..20 {
@@ -139,7 +149,8 @@ pub fn hall() -> Scene {
                 let z = 0.2 + f64::from(level) * 0.95;
                 h.one("Board", "field_box", &block([2.7, 1.1, 0.05], [x, y, z]));
                 for side in [-0.65, 0.65] {
-                    let n = h.many;
+                    let n = h.many + crates; // so it looks as it did when each had a node more
+                    crates += 1;
                     let size = [0.7 + 0.4 * some(n), 0.6 + 0.3 * some(n + 1), 0.4 + 0.35 * some(n + 2)];
                     let turn = (some(n + 3) * 16.0 - 8.0).round();
                     h.crate_([x + side, y, z + 0.025 + size[2] / 2.0], size, turn);
@@ -223,6 +234,6 @@ mod tests {
     #[test]
     fn it_is_as_big_as_the_biggest_real_scene() {
         let scene = super::hall();
-        assert_eq!((scene.objects().len(), scene.nodes().len()), (2406, 5832));
+        assert_eq!((scene.objects().len(), scene.nodes().len()), (2406, 5032));
     }
 }

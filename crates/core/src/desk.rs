@@ -15,18 +15,25 @@ use orrastra_nodes::Engine;
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Store;
 
-use crate::commands::{Args, Run, command};
+use crate::commands::{Args, Command, Run, command};
 use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
 
 const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const STEPS: usize = 1000; // to undo; each costs only what it changed
+/// What all steps together may hold. The newest can always be undone, however big it is.
+const MOST_BYTES: usize = 1 << 30;
+const PICKS: usize = 100; // to go back to
 
 /// The scene and what goes with it, at one moment. It never changes: the next one replaces it.
 #[derive(Clone, Default)]
 pub struct State {
     pub scene: Scene,
-    /// The nodes that are picked; the last is the one whose settings show.
+    /// The objects that are picked, in the order they were picked.
     pub picked: Arc<[Name]>,
+    /// The one of them that others go by: its settings show, and it stays in a join. It can be one that is not picked.
+    pub active: Option<Name>,
+    /// The nodes that are picked in the node editor.
+    pub nodes: Arc<[Name]>,
     pub file: Option<PathBuf>,
     /// Which opened scene it is. All its versions share the file, also after undo.
     pub(crate) opened: u64,
@@ -37,6 +44,32 @@ pub struct State {
     /// Names what undo and redo would do now.
     pub undo: Option<Name>,
     pub redo: Option<Name>,
+    /// The last thing done, when it can be done over with other inputs.
+    pub last: Option<Arc<Last>>,
+    /// Names what Repeat Last would do.
+    pub repeat: Option<Name>,
+}
+
+/// A command that was done, and with what.
+pub struct Last {
+    pub command: &'static Command,
+    pub args: Args,
+}
+
+/// Who did something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Person,
+    Script,
+}
+
+/// The steps done, oldest first, and those undone, the next one first.
+#[derive(Clone, Default)]
+pub struct History {
+    pub done: Vec<(Name, Who)>,
+    pub undone: Vec<(Name, Who)>,
+    /// Steps before these were dropped.
+    pub dropped: bool,
 }
 
 /// Something to tell the person, in words.
@@ -95,13 +128,30 @@ struct Saved {
     turn: u64,
 }
 
+/// What is picked: the objects, the active one, the nodes.
+pub(crate) type Picked = (Arc<[Name]>, Option<Name>, Arc<[Name]>);
+
+impl State {
+    pub(crate) fn all_picked(&self) -> Picked {
+        (self.picked.clone(), self.active.clone(), self.nodes.clone())
+    }
+
+    /// Picks as it was, but for what is gone.
+    pub(crate) fn pick_again(&mut self, picked: &Picked) {
+        let mut edit = Edit::new(std::mem::take(self));
+        (edit.state.picked, edit.state.active, edit.state.nodes) = picked.clone();
+        edit.pick_what_is_left();
+        *self = edit.state;
+    }
+}
+
 /// What a script asked for, in order, to do it again on a newer scene.
 #[derive(Clone)]
 pub(crate) struct Asked {
     /// What was picked when it began. A script means that, whatever the person picks meanwhile.
-    pub picked: Arc<[Name]>,
-    /// Each command, and the names it gave to new nodes.
-    pub commands: Vec<(Name, Args, Vec<Name>)>,
+    pub picked: Picked,
+    /// Each command, with the ids it gives to what it makes.
+    pub commands: Vec<(Name, Args)>,
     /// The place among the commands, and what the question's answer was, as a number made from it.
     pub questions: Vec<(usize, Name, Args, u64)>,
 }
@@ -134,6 +184,7 @@ struct Shared {
     behind: AtomicU64, // what was asked for and is not done
     query: Mutex<Name>,
     notice: Mutex<Option<Notice>>,
+    history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
     engine: Engine,
@@ -170,6 +221,7 @@ impl Desk {
                 behind: AtomicU64::new(0),
                 query: Mutex::new("".into()),
                 notice: Mutex::default(),
+                history: Mutex::default(),
                 slowest: Mutex::default(),
                 jobs,
                 engine,
@@ -249,6 +301,11 @@ impl Desk {
     pub fn filter(&self, query: &str) {
         *lock(&self.shared.query) = query.into();
         self.read_again();
+    }
+
+    /// The steps there are to undo and redo.
+    pub fn history(&self) -> Arc<History> {
+        lock(&self.shared.history).clone()
     }
 
     pub fn notice(&self) -> Option<Notice> {
@@ -419,49 +476,42 @@ fn file_name(path: &std::path::Path) -> String {
 }
 
 /// Does what a command says to a state: the same command on the same state always gives the same. Only for those that
-/// change the scene or what is picked.
+/// change the scene or what is picked. One that makes something needs an id for it ([`Command::ready`]).
 pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
     let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
-    let args = command.fill(args)?;
-    if let Some(why) = (command.refuses)(&edit.state)
-        && args.0.get("nodes").is_none_or(|v| *v == Value::Null)
-    {
-        bail!(why);
+    let args = command.inputs(&edit.state, args)?;
+    run_change(edit, command, &args)
+}
+
+/// The same with inputs that are complete.
+fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
+    if command.makes() {
+        edit.begin(args.text("new"))?;
     }
     match command.run {
-        Run::Change(run) => run(edit, &args),
+        Run::Change(run) => run(edit, args),
         _ => bail!("{} changes nothing in the scene", command.name),
     }
 }
 
-/// Does what a script asked for on another scene. A new node can get another name there, when the person added one
-/// meanwhile, so the names of the first time are read as the new ones. What it read has to be the same, because nobody
-/// knows what it made of the answers.
+/// Does what a script asked for on another scene. What it makes has the same ids there. What it read has to be the same,
+/// because nobody knows what it made of the answers.
 fn again(state: &State, asked: &Asked) -> Result<Edit> {
     let mut edit = Edit::new(state.clone());
-    let there = |n: &&Name| state.scene.nodes().get(n).is_some();
-    let start: Arc<[Name]> = asked.picked.iter().filter(there).cloned().collect();
-    edit.state.picked = start.clone();
-    let mut names = HashMap::new();
+    edit.state.pick_again(&asked.picked);
+    let start = edit.state.all_picked();
     let mut questions = asked.questions.iter().peekable();
-    for (i, (id, args, first)) in asked.commands.iter().enumerate() {
+    for (i, (id, args)) in asked.commands.iter().enumerate() {
         while let Some((_, id, args, before)) = questions.next_if(|q| q.0 <= i) {
-            let answer = answer(&edit.state, id, &args.renamed(&names))?;
             ensure!(
-                number(&answer) == *before,
+                number(&answer(&edit.state, id, args)?) == *before,
                 "The scene changed while the script ran, and it had read what changed. Run it again"
             );
         }
-        change(&mut edit, id, &args.renamed(&names))?;
-        let made = std::mem::take(&mut edit.made);
-        ensure!(
-            made.len() == first.len(),
-            "{id} does something else on the scene as it is now"
-        );
-        names.extend(first.iter().cloned().zip(made));
+        change(&mut edit, id, args)?;
     }
-    if Arc::ptr_eq(&start, &edit.state.picked) {
-        edit.state.picked = state.picked.clone(); // it picked nothing, so the person's choice stays
+    if start == edit.state.all_picked() {
+        edit.state.pick_again(&state.all_picked()); // it picked nothing, so the person's choice stays
     }
     Ok(edit)
 }
@@ -484,8 +534,23 @@ pub(crate) fn number(answer: &Value) -> u64 {
 
 struct Step {
     name: Name,
-    drag: Option<u64>,
+    who: Who,
     before: Arc<State>,
+    /// What was done, where that was one command.
+    did: Option<Arc<Last>>,
+    bytes: usize,
+}
+
+/// A drag that goes on. Every ask of it starts from where it began.
+struct Going {
+    number: u64,
+    before: Arc<State>,
+    /// It has a step already, the last one.
+    stepped: bool,
+    /// What could be redone when it began: there again when the drag comes to nothing.
+    redo: VecDeque<Step>,
+    /// Something else changed the scene since. What the drag says then no longer counts.
+    over: bool,
 }
 
 /// Where an opened scene is on disk, and which version of it.
@@ -502,7 +567,12 @@ struct Now {
     files: Vec<File>, // of every scene opened so far
     undo: VecDeque<Step>,
     redo: VecDeque<Step>,
-    drag: Option<u64>, // the last one that began
+    dropped: bool,
+    drag: Option<Going>, // the last one that began
+    /// What was picked before, and after going back there.
+    earlier: VecDeque<Picked>,
+    later: Vec<Picked>,
+    repeat: Option<Arc<Last>>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -517,7 +587,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         state,
         undo: VecDeque::new(),
         redo: VecDeque::new(),
+        dropped: false,
         drag: None,
+        earlier: VecDeque::new(),
+        later: vec![],
+        repeat: None,
     };
     let mut line = VecDeque::new();
     desk.read_again();
@@ -566,7 +640,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 *edit.scene() = scene;
                 edit.pick(vec![]);
                 edit.state.opened = now.files.len() as u64;
-                now.take(desk, edit, "Open", None); // what was open comes back with undo
+                now.open(desk, edit);
                 now.files.push(File {
                     path: file,
                     version: now.state.version,
@@ -599,7 +673,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 };
                 let said = match made {
                     Ok(Some(edit)) => {
-                        now.take(desk, edit, "Script", None);
+                        now.take(desk, edit, "Script".into(), Who::Script, None);
                         Ok(None)
                     }
                     Ok(None) => Ok(Some(now.state.clone())),
@@ -625,10 +699,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             (state.file, state.saved) = (file.path.clone(), file.version);
         }
         if !Arc::ptr_eq(&last, &now.state) {
-            let (undo, redo) = (now.undo.back(), now.redo.back());
-            let names = (undo.map(|s| s.name.clone()), redo.map(|s| s.name.clone()));
-            let state = Arc::make_mut(&mut now.state);
-            (state.undo, state.redo) = names;
+            now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
             if last.version != now.state.version {
@@ -654,73 +725,289 @@ impl Now {
             if let Some(why) = (command.refuses)(&self.state) {
                 bail!(why);
             }
+            let args = command.fill(&ask.args)?;
             match command.id {
-                "undo" => self.back(true),
-                "redo" => self.back(false),
-                _ => run(desk, &self.state, &command.fill(&ask.args)?)?,
+                "undo" => self.back(desk, 1, true),
+                "redo" => self.back(desk, 1, false),
+                "go_to_step" => {
+                    let to = args.0.get("step").and_then(Value::number).unwrap_or(0.0) as usize;
+                    let done = self.undo.len();
+                    self.back(desk, done.abs_diff(to), to < done);
+                }
+                "select_previous" => self.pick_back(true)?,
+                "select_next" => self.pick_back(false)?,
+                "adjust_last" => return self.adjust(desk, args.0.get("inputs")),
+                "repeat_last" => return self.repeat(desk),
+                _ => run(desk, &self.state, &args)?,
             }
             return Ok(());
         }
-        let goes_on = ask.drag.is_some() && self.undo.back().is_some_and(|s| s.drag == ask.drag);
-        if ask.drag.is_some() && !goes_on && self.drag == ask.drag {
-            return Ok(()); // something else changed the scene meanwhile: the drag ended there
-        }
-        let from = match self.undo.back() {
-            Some(step) if goes_on => &step.before,
-            _ => &self.state,
+        let Some(number) = ask.drag else {
+            let args = command.inputs(&self.state, &command.ready(&ask.args))?;
+            return self.run(desk, command, args);
         };
-        let mut edit = Edit::new(State::clone(from));
-        change(&mut edit, &ask.id, &ask.args)?;
-        if edit.changed {
-            self.drag = ask.drag.or(self.drag);
+        match &self.drag {
+            Some(d) if d.number == number && d.over => return Ok(()),
+            Some(d) if d.number == number => {}
+            _ => {
+                self.drag = Some(Going {
+                    number,
+                    before: self.state.clone(),
+                    stepped: false,
+                    redo: VecDeque::new(),
+                    over: false,
+                })
+            }
         }
-        if goes_on && let Some(step) = self.undo.pop_back() {
-            desk.used(std::mem::replace(&mut self.state, step.before));
+        let going = self.drag.as_ref().expect("just put there");
+        let (before, stepped) = (going.before.clone(), going.stepped);
+        // what it makes keeps its id for the whole drag
+        let mut args = ask.args.clone();
+        if let Some(did) = self
+            .undo
+            .back()
+            .and_then(|s| s.did.as_ref())
+            .filter(|_| stepped && command.makes())
+        {
+            args.0.set("new", did.args.0.get("new").cloned().unwrap_or(Value::Null));
         }
-        self.take(desk, edit, command.name.trim_end_matches("..."), ask.drag);
+        let args = command.inputs(&before, &command.ready(&args))?;
+        let name = named(command, &args, &before);
+        let mut edit = Edit::new(State::clone(&before));
+        run_change(&mut edit, command, &args)?;
+        if stepped {
+            self.undo.pop_back();
+        }
+        desk.used(std::mem::replace(&mut self.state, before));
+        let changed = edit.changed;
+        let mut going = self.drag.take().expect("it goes on");
+        if changed {
+            if !stepped {
+                going.redo = std::mem::take(&mut self.redo);
+            }
+            self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+        } else if stepped {
+            self.redo = std::mem::take(&mut going.redo); // back where it began: as if nothing had been
+        }
+        going.stepped = changed;
+        self.drag = Some(going);
+        Ok(())
+    }
+
+    /// Runs a command on the newest state, with inputs that are complete.
+    fn run(&mut self, desk: &Desk, command: &'static Command, args: Args) -> Result<()> {
+        let mut edit = Edit::new(State::clone(&self.state));
+        run_change(&mut edit, command, &args)?;
+        if let Some(said) = &edit.said {
+            desk.tell(said, false);
+        }
+        let name = named(command, &args, &self.state);
+        self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
         Ok(())
     }
 
     /// Makes this the newest state, and a step to undo when the scene changed.
-    fn take(&mut self, desk: &Desk, mut edit: Edit, name: &str, drag: Option<u64>) {
+    fn take(&mut self, desk: &Desk, mut edit: Edit, name: Name, who: Who, did: Option<Last>) {
+        edit.state.last = None;
         if edit.changed {
+            let did = did.map(Arc::new);
+            if let Some(drag) = &mut self.drag {
+                drag.over = true;
+            }
             self.undo.push_back(Step {
-                name: name.into(),
-                drag,
+                name,
+                who,
                 before: self.state.clone(),
+                did: did.clone(),
+                bytes: edit.bytes,
             });
-            if self.undo.len() > STEPS {
+            while self.undo.len() > STEPS
+                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > MOST_BYTES
+            {
                 desk.used(self.undo.pop_front().map(|s| s.before));
+                if !std::mem::replace(&mut self.dropped, true) {
+                    desk.tell("The oldest steps can no longer be undone, to save memory", false);
+                }
             }
             desk.used(self.redo.drain(..).map(|s| s.before).collect::<Vec<_>>());
             self.versions += 1;
             edit.state.version = self.versions;
+            if did.is_some() {
+                self.repeat.clone_from(&did);
+            }
+            edit.state.last = did.filter(|d| !d.command.inputs.is_empty());
+        } else {
+            let (old, new) = (self.state.all_picked(), edit.state.all_picked());
+            if old != new {
+                self.later.clear();
+                self.earlier.push_back(old);
+                if self.earlier.len() > PICKS {
+                    self.earlier.pop_front();
+                }
+            } else {
+                edit.state.last.clone_from(&self.state.last); // nothing happened
+            }
         }
         self.state = Arc::new(edit.state);
     }
 
-    fn take_back(&mut self, desk: &Desk, drag: u64) {
-        if let Some(step) = self.undo.pop_back_if(|s| s.drag == Some(drag)) {
-            desk.used(std::mem::replace(&mut self.state, step.before));
-        }
-        if self.undo.iter().any(|s| s.drag == Some(drag)) {
-            let why = "What you had dragged so far stays, because something else changed the scene since. Undo goes back further";
-            desk.tell(why, false);
-        }
+    /// Another scene was opened. Undo stops here: it never brings back the scene of another file.
+    fn open(&mut self, desk: &Desk, edit: Edit) {
+        self.take(desk, edit, "Open".into(), Who::Person, None);
+        desk.used(self.undo.drain(..).map(|s| s.before).collect::<Vec<_>>());
+        self.dropped = false;
+        self.earlier.clear();
+        self.later.clear();
+        self.repeat = None;
+        self.drag = None;
     }
 
-    fn back(&mut self, undo: bool) {
-        let (from, to) = if undo {
-            (&mut self.undo, &mut self.redo)
-        } else {
-            (&mut self.redo, &mut self.undo)
+    /// Does the last step over with other inputs. It stays one step.
+    fn adjust(&mut self, desk: &Desk, inputs: Option<&Value>) -> Result<()> {
+        let last = self
+            .state
+            .last
+            .clone()
+            .ok_or_else(|| anyhow!("The last thing done has nothing to adjust"))?;
+        let given = match inputs {
+            Some(Value::Map(given)) => given.clone(),
+            Some(Value::Text(t)) => match Value::read(t) {
+                Ok(Value::Map(given)) => given,
+                _ => bail!("Inputs are written as {{\"by\": [1, 0, 0]}}"),
+            },
+            _ => bail!("Which inputs?"),
         };
-        let Some(step) = from.pop_back() else { return };
-        to.push_back(Step {
-            name: step.name,
-            drag: None,
-            before: self.state.clone(),
+        let mut args = last.args.clone();
+        for (name, value) in given.iter() {
+            args.0.set(name, value.clone());
+        }
+        let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
+        let before = step.before.clone();
+        let args = last.command.inputs(&before, &args)?;
+        let mut edit = Edit::new(State::clone(&before));
+        run_change(&mut edit, last.command, &args)?;
+        // also when it now changes nothing: the step stays, to adjust it further
+        edit.changed = true;
+        self.undo.pop_back();
+        desk.used(std::mem::replace(&mut self.state, before));
+        let name = named(last.command, &args, &self.state);
+        let command = last.command;
+        self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+        Ok(())
+    }
+
+    /// Does the last command again, with what is picked now.
+    fn repeat(&mut self, desk: &Desk) -> Result<()> {
+        let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
+        let mut args = last.args.clone();
+        for input in ["objects", "nodes", "new"] {
+            args.0.take(input);
+        }
+        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
+        self.run(desk, last.command, args)
+    }
+
+    fn take_back(&mut self, desk: &Desk, drag: u64) {
+        let Some(going) = self.drag.take_if(|d| d.number == drag) else {
+            return;
+        };
+        if !going.stepped {
+            return;
+        }
+        if going.over {
+            let why = "What you had dragged so far stays, because something else changed the scene since. Undo goes back further";
+            desk.tell(why, false);
+            return;
+        }
+        self.undo.pop_back();
+        self.redo = going.redo;
+        desk.used(std::mem::replace(&mut self.state, going.before));
+    }
+
+    fn back(&mut self, desk: &Desk, steps: usize, undo: bool) {
+        let mut last = None;
+        for _ in 0..steps {
+            let (from, to) = if undo {
+                (&mut self.undo, &mut self.redo)
+            } else {
+                (&mut self.redo, &mut self.undo)
+            };
+            let Some(step) = from.pop_back() else { break };
+            last = Some(step.name.clone());
+            to.push_back(Step {
+                before: self.state.clone(),
+                ..step
+            });
+            self.state = step.before;
+        }
+        let Some(name) = last else { return };
+        if let Some(drag) = &mut self.drag {
+            drag.over = true;
+        }
+        let what = if undo { "Undid" } else { "Redid" };
+        desk.tell(
+            &match steps {
+                1 => format!("{what} {name}"),
+                many => format!("{what} {many} steps"),
+            },
+            false,
+        );
+        Arc::make_mut(&mut self.state).last = None;
+    }
+
+    fn pick_back(&mut self, back: bool) -> Result<()> {
+        let next = if back {
+            self.earlier.pop_back()
+        } else {
+            self.later.pop()
+        };
+        let next = next.ok_or_else(|| anyhow!("There is no {} selection", if back { "previous" } else { "next" }))?;
+        let now = self.state.all_picked();
+        if back {
+            self.later.push(now);
+        } else {
+            self.earlier.push_back(now);
+        }
+        let state = Arc::make_mut(&mut self.state);
+        state.pick_again(&next);
+        state.last = None;
+        Ok(())
+    }
+
+    /// Writes down what undo and redo would do now.
+    fn tell_history(&mut self, desk: &Desk) {
+        let names = |s: Option<&Step>| s.map(|s| s.name.clone());
+        let (undo, redo) = (names(self.undo.back()), names(self.redo.back()));
+        let repeat = self.repeat.as_ref().map(|r| r.command.name.into());
+        let state = Arc::make_mut(&mut self.state);
+        (state.undo, state.redo, state.repeat) = (undo, redo, repeat);
+        let all = |s: &VecDeque<Step>| s.iter().map(|s| (s.name.clone(), s.who)).collect::<Vec<_>>();
+        let mut undone = all(&self.redo);
+        undone.reverse();
+        *lock(&desk.shared.history) = Arc::new(History {
+            done: all(&self.undo),
+            undone,
+            dropped: self.dropped,
         });
-        self.state = step.before;
+    }
+}
+
+/// What a step is called: the tool, and what it worked on.
+fn named(command: &Command, args: &Args, before: &State) -> Name {
+    let name = command.name.trim_end_matches("...");
+    if command.menu.is_some_and(|m| m.0 == "Add") {
+        return format!("Add {name}").into();
+    }
+    let on = match args.objects(before) {
+        Ok(all) if args.0.get("objects").is_some() => all,
+        _ => return name.into(),
+    };
+    match &on[..] {
+        [one] => match before.scene.objects().get(one).and_then(|o| o.label()) {
+            Some(label) => format!("{name} {label}").into(),
+            None => name.into(),
+        },
+        all if all.len() > 1 => format!("{name} {} objects", all.len()).into(),
+        _ => name.into(),
     }
 }

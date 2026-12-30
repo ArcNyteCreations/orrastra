@@ -20,6 +20,7 @@ fn icon(name: &str) -> &'static str {
         "capsule" => "mesh_capsule",
         "move" => "empty_arrows",
         "rotate" => "con_rotlike",
+        "scale" => "con_sizelike",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
@@ -72,10 +73,12 @@ impl Inside {
             if ui.is_open(me) {
                 let all = self.menu_of(name);
                 let mut last = None;
+                let texts: Vec<String> = all.iter().map(|c| self.said(c)).collect();
                 let items: Vec<Item> = all
                     .iter()
-                    .map(|c| Item {
-                        text: c.name,
+                    .zip(&texts)
+                    .map(|(c, text)| Item {
+                        text,
                         help: c.help,
                         keys: c.keys.first().copied().unwrap_or_default(),
                         icon: c.icon.map(icon),
@@ -91,6 +94,18 @@ impl Inside {
                 }
             }
         }
+    }
+
+    /// A command as a menu names it: with what it would do now.
+    fn said(&self, c: &Command) -> String {
+        let what = match c.id {
+            "undo" => &self.now.undo,
+            "redo" => &self.now.redo,
+            "repeat_last" => &self.now.repeat,
+            _ => &None,
+        };
+        what.as_ref()
+            .map_or(c.name.into(), |what| format!("{}: {what}", c.name))
     }
 
     /// The button of a command, with this icon.
