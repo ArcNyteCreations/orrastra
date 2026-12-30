@@ -645,6 +645,16 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
             )
         },
         Command {
+            words: "benchmark fps measure",
+            ..plain(
+                "run_trial",
+                "Speed Trial",
+                ("Window", 2),
+                "Play half a minute of work in the storage hall and show how fast the window was",
+                window(|l, _| l.trial = true),
+            )
+        },
+        Command {
             inputs: vec![
                 text("type", "Type", "Which node"),
                 text("at", "Place", "Where its card goes"),
@@ -1118,7 +1128,10 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
         _ => size("height") / 2.0,
     };
     edit.set(&name, "center", [0.0, 0.0, up].into())?;
-    let record = [("node".into(), Value::Text(name.clone()))].into_iter().collect();
+    let number = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let label = format!("{} {number}", kind(id).map_or(id, |k| &k.name));
+    let record = [("node", &*name), ("label", &label)];
+    let record = record.into_iter().map(|(n, v)| (n.into(), v.into())).collect();
     edit.scene().set_object(&name, record);
     Ok(())
 }

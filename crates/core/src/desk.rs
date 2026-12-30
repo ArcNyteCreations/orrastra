@@ -463,6 +463,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         let began = Instant::now();
         let last = now.state.clone();
+        let mut tell = None;
         let (id, did) = match message {
             Message::Over(done) => {
                 let _ = done.send(());
@@ -518,7 +519,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                     Ok(None) => Ok(Some(now.state.clone())),
                     Err(e) => Err(format!("{e:#}")),
                 };
-                let _ = answer.send(said); // the script may be gone
+                tell = Some((answer, said));
                 ("script".into(), Ok(()))
             }
         };
@@ -548,6 +549,10 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 desk.read_again();
             }
             desk.wake();
+        }
+        // Only now, so that whoever hears it also sees it.
+        if let Some((answer, said)) = tell {
+            let _ = answer.send(said); // the script may be gone
         }
         desk.used(last);
     }
@@ -583,7 +588,7 @@ impl Now {
         if goes_on && let Some(step) = self.undo.pop_back() {
             desk.used(std::mem::replace(&mut self.state, step.before));
         }
-        self.take(desk, edit, command.name, ask.drag);
+        self.take(desk, edit, command.name.trim_end_matches("..."), ask.drag);
         Ok(())
     }
 

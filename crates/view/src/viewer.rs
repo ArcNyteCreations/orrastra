@@ -36,6 +36,14 @@ pub struct Shown {
     pub grid: bool,
 }
 
+impl Shown {
+    fn same(&self, o: &Shown) -> bool {
+        Arc::ptr_eq(&self.parts.all, &o.parts.all)
+            && Arc::ptr_eq(&self.picked, &o.picked)
+            && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
+    }
+}
+
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
 #[repr(C)]
 struct Field {
@@ -99,6 +107,8 @@ pub struct Viewer {
     /// What is in the store.
     bodies: HashMap<Arc<Body>, Field>,
     images: Option<[Image; 3]>,
+    /// What the picture shows now.
+    last: Option<Shown>,
 }
 
 impl Viewer {
@@ -120,12 +130,19 @@ impl Viewer {
             used: 0,
             bodies: HashMap::new(),
             images: None,
+            last: None,
         })
     }
 
-    /// Draws, and gives the picture. It is the same image until the size changes.
+    /// Draws, and gives the picture. It is the same image until the size changes, and costs nothing while it would show the
+    /// same.
     pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
         let size = size.map(|s| s.max(1));
+        let there = self.images.as_ref().is_some_and(|i| i[0].size() == size);
+        if there && self.last.as_ref().is_some_and(|l| l.same(shown)) {
+            return Ok(&self.images.as_ref().expect("just looked")[2]);
+        }
+        self.last = Some(shown.clone());
         self.keep(work, &shown.parts)?;
         if self.images.as_ref().is_none_or(|i| i[0].size() != size) {
             let image = |format| Image::new(&self.card, size, format);

@@ -21,6 +21,9 @@ What is settled in the code and why, newest last, and what is still open. Change
   tested on it too. It proves correct results, never speed.
 - **Two automatic jobs** (stage 0). Windows builds the real program, opens its window and looks at the screen. Linux runs the style
   and warning checks and Vulkan's own checker.
+- **A press, a key and a letter are each answered where the mouse was at that moment** (stage 1), also when many come before the next
+  picture (`app/src/hands.rs`). On a slow card a click would otherwise land where the mouse is by now.
+- **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
 
@@ -35,8 +38,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
-- **The window toolkit** (stage 1): our own or Qt Quick, by contest. Today's window is opened by `winit`, only in
-  `crates/app/src/main.rs`, and holds no panels, text or widgets on purpose. It must not count as a head start.
+- **The window toolkit** (stage 1): our own or Qt Quick, by contest. Ours is `crates/ui`, `window` and `app`; if Qt wins, those three go.
   Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and
   `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first

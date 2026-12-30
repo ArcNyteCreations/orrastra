@@ -43,8 +43,12 @@ pub struct Look {
     pub search: bool,
     /// Set when the view, or the node editor under the mouse, is to show these; the window does it and clears it.
     pub frame: Option<Seen>,
+    /// The same for the node editor, wherever the mouse is.
+    pub nodes_seen: Option<Seen>,
     /// Measurements of the window itself.
     pub meter: bool,
+    /// Set to play the speed trial; the window does it and clears it.
+    pub trial: bool,
     pub quit: bool,
 }
 
@@ -173,6 +177,8 @@ impl Default for Look {
             camera: Camera::FIRST,
             search: false,
             frame: None,
+            nodes_seen: None,
+            trial: false,
             meter: false,
             quit: false,
         }

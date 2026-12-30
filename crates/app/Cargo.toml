@@ -7,15 +7,21 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
 anyhow.workspace = true
+orrastra-core = { path = "../core" }
 orrastra-gpu = { path = "../gpu" }
+orrastra-ui = { path = "../ui" }
+orrastra-window = { path = "../window" }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 winit.workspace = true
 
-[build-dependencies]
-orrastra-slang = { path = "../slang" }
-
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
+
+# On Windows it brings a licence that is not in about.toml.
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3", default-features = false }
 
 [lints]
 workspace = true

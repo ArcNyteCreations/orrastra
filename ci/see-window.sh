@@ -13,7 +13,7 @@ timeout 30 sh -c "until [ -e $ready ]; do sleep 0.05; done"
 rm "$ready"
 "$1" & app=$!
 trap 'kill $app $manager 2>/dev/null || true' EXIT
-window=$(timeout 30 xdotool search --sync --onlyvisible --name '^Orrastra - ' | head -1)
+window=$(timeout 30 xdotool search --sync --onlyvisible --name 'Orrastra' | head -1)
 RANDOM=1
 for _ in $(seq 60); do
     xdotool windowsize "$window" $((RANDOM % 1500 + 1)) $((RANDOM % 900 + 1))
@@ -21,9 +21,9 @@ for _ in $(seq 60); do
 done
 xdotool windowminimize "$window"
 sleep 0.5
-xdotool windowactivate --sync "$window" windowsize "$window" 640 480
+xdotool windowactivate --sync "$window" windowsize "$window" 900 600
 sleep 1
-wmctrl -c "Orrastra - "
+wmctrl -c "Orrastra"
 for _ in $(seq 50); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if kill -0 $app 2>/dev/null; then echo "it did not close"; exit 1; fi
 wait $app  # its own exit code

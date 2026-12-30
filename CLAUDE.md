@@ -28,6 +28,10 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
 | `crates/scene` | A scene and its files. Nothing in a file is ever lost |
 | `crates/core` | The one list of tools, undo, jobs, Python, what the panels read. The same for every window |
+| `crates/view` | The 3D view, drawn into an image. The same for every window |
+| `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
+| `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
+| `assets` | Fonts and icons, with their licences |
 | `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |
 | `crates/cutting` | The cutting test of stage 1, a program of its own. Goes when the real cutter comes |

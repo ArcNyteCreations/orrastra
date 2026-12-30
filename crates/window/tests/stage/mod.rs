@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The window without a window: hands and keys go in, pictures come out.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
+use orrastra_core::{Desk, State};
+use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_ui::accesskit::{Node, TreeUpdate};
+use orrastra_ui::{Button, Event, Input, Rect, Stroke, rect};
+use orrastra_window::{Pen, Window};
+
+pub struct Stage {
+    pub window: Window,
+    pub size: [f32; 2],
+    mouse: [f32; 2],
+    held: [bool; 3], // Ctrl, Shift, Alt
+    began: Instant,
+    pub tree: Option<TreeUpdate>,
+    reader: Option<Tree>,
+}
+
+/// A screen reader that says nothing. It breaks at a tree no real one could read.
+struct Quiet;
+
+impl TreeChangeHandler for Quiet {
+    fn node_added(&mut self, _: &NodeRef) {}
+    fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+    fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+    fn node_removed(&mut self, _: &NodeRef) {}
+}
+
+impl Stage {
+    pub fn new() -> Stage {
+        let mut window = Window::new(Desk::open(|| {}));
+        window.ui.access_on = true;
+        Stage {
+            window,
+            size: [1440.0, 810.0],
+            mouse: [-1.0; 2],
+            held: [false; 3],
+            began: Instant::now(),
+            tree: None,
+            reader: None,
+        }
+    }
+
+    pub fn step(&mut self, events: Vec<Event>) -> orrastra_window::Picture {
+        let input = Input {
+            size: self.size,
+            scale: 1.0,
+            time: self.began.elapsed().as_secs_f64(),
+            mouse: Some(self.mouse),
+            ctrl: self.held[0],
+            shift: self.held[1],
+            alt: self.held[2],
+            events,
+        };
+        let (picture, tree) = self.window.picture(input);
+        let update = tree.clone().unwrap();
+        match &mut self.reader {
+            Some(reader) => reader.update_and_process_changes(update, &mut Quiet),
+            None => self.reader = Some(Tree::new(update, true)),
+        }
+        self.tree = tree;
+        picture
+    }
+
+    pub fn now(&self) -> Arc<State> {
+        self.window.desk().now()
+    }
+
+    /// Makes pictures until this is so.
+    pub fn until(&mut self, what: impl Fn(&State) -> bool) {
+        let began = Instant::now();
+        while !what(&self.now()) || !self.window.desk().jobs().now().is_empty() {
+            self.step(vec![]);
+            let notice = self.window.desk().notice();
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "it never came; notice: {notice:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for _ in 0..3 {
+            self.step(vec![]);
+        }
+    }
+
+    pub fn hall(&mut self) {
+        self.window.desk().run("open_practice", []);
+        self.until(|s| s.scene.objects().len() == 2406);
+        while self.window.desk().reading().version != self.now().version {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.until(|_| true);
+    }
+
+    pub fn go(&mut self, to: [f32; 2]) {
+        self.mouse = to;
+        self.step(vec![]);
+    }
+
+    pub fn press(&mut self) {
+        self.step(vec![Event::Press(Button::Left, 1)]);
+    }
+
+    pub fn release(&mut self) {
+        self.step(vec![Event::Release(Button::Left)]);
+        self.step(vec![]);
+    }
+
+    pub fn click(&mut self, at: [f32; 2]) {
+        self.go(at);
+        self.press();
+        self.release();
+    }
+
+    /// "Ctrl+Z", "G", "Return"
+    pub fn key(&mut self, name: &str) {
+        let (mut stroke, mut key) = (Stroke::default(), name);
+        for (held, on) in [
+            ("Ctrl+", &mut stroke.ctrl),
+            ("Shift+", &mut stroke.shift),
+            ("Alt+", &mut stroke.alt),
+        ] {
+            if let Some(rest) = key.strip_prefix(held) {
+                (key, *on) = (rest, true);
+            }
+        }
+        stroke.key = key.into();
+        self.step(vec![Event::Key(stroke)]);
+        self.step(vec![]);
+    }
+
+    pub fn write(&mut self, text: &str) {
+        self.step(vec![Event::Text(text.into())]);
+        self.step(vec![]);
+    }
+
+    /// What a screen reader finds under this name.
+    pub fn find(&self, label: &str) -> Option<(&Node, Rect)> {
+        let tree = self.tree.as_ref()?;
+        let (_, node) = tree.nodes.iter().find(|(_, n)| n.label() == Some(label))?;
+        let b = node.bounds()?;
+        Some((
+            node,
+            rect(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32),
+        ))
+    }
+
+    /// Clicks what has this name.
+    pub fn click_on(&mut self, label: &str) {
+        let Some((_, r)) = self.find(label) else {
+            let all = self.tree.iter().flat_map(|t| &t.nodes).filter_map(|n| n.1.label());
+            panic!("there is no {label} in {:?}", all.collect::<Vec<_>>());
+        };
+        self.click(r.middle());
+    }
+}
+
+/// Draws what a stage shows and saves it, to look at.
+pub struct Camera {
+    card: Arc<Card>,
+    turns: Turns,
+    pen: Pen,
+}
+
+impl Camera {
+    pub fn new(stage: &Stage) -> Camera {
+        let card = Arc::new(Card::open(None).unwrap());
+        Camera {
+            turns: Turns::new(&card).unwrap(),
+            pen: Pen::new(&card, stage.window.ui.text.letters()).unwrap(),
+            card,
+        }
+    }
+
+    pub fn take(&mut self, stage: &mut Stage) -> Vec<u8> {
+        let picture = stage.step(vec![]);
+        let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
+        let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
+        self.pen.draw(&mut work, &canvas, &picture).unwrap();
+        work.send().unwrap();
+        assert_eq!(self.card.mistakes(), 0);
+        canvas.read(&mut self.turns).unwrap()
+    }
+
+    pub fn save(&mut self, stage: &mut Stage, name: &str) {
+        let pixels = self.take(stage);
+        let Some(folder) = std::env::var_os("ORRASTRA_PICTURES") else {
+            return;
+        };
+        let file = std::fs::File::create(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
+        let mut file = png::Encoder::new(file, stage.size[0] as u32, stage.size[1] as u32);
+        file.set_color(png::ColorType::Rgba);
+        file.write_header().unwrap().write_image_data(&pixels).unwrap();
+    }
+}

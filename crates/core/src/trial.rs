@@ -22,7 +22,7 @@ pub enum Part {
     Type,
     /// The view is turned while a script runs that never ends: `while True: pass`.
     Script,
-    /// The script is stopped with its button.
+    /// The script is stopped.
     Stop,
 }
 

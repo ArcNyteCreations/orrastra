@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The clipboard and the file dialog. Both can wait for another program, so neither is on the window's thread.
+
+use std::sync::mpsc::{Sender, channel};
+
+use orrastra_window::File;
+use winit::event_loop::EventLoopProxy;
+use winit::window::Window;
+
+use crate::{What, clipboard};
+
+/// A thread that has the clipboard. On Linux what was copied lives only as long as it does.
+pub struct Clipboard(Sender<Option<String>>);
+
+impl Clipboard {
+    pub fn open(to: EventLoopProxy<What>) -> Clipboard {
+        let (ask, asked) = channel::<Option<String>>();
+        std::thread::spawn(move || {
+            let mut held = clipboard::Held::new();
+            for ask in asked {
+                match ask {
+                    Some(text) => held.write(&text),
+                    None => {
+                        if let Some(text) = held.read() {
+                            let _ = to.send_event(What::Pasted(text));
+                        }
+                    }
+                }
+            }
+        });
+        Clipboard(ask)
+    }
+
+    pub fn copy(&self, text: String) {
+        let _ = self.0.send(Some(text)); // the thread lives as long as we do
+    }
+
+    pub fn paste(&self) {
+        let _ = self.0.send(None);
+    }
+}
+
+/// Lets the person choose a file, with the system's own dialog. The answer comes as [`What::Chosen`].
+pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What>) {
+    let dialog = rfd::FileDialog::new()
+        .set_parent(window)
+        .add_filter("Scene", &["orrun"]);
+    let name = format!("{name}.orrun");
+    std::thread::spawn(move || {
+        let path = match file {
+            File::Open => dialog.pick_file(),
+            File::Save => dialog.set_file_name(name).save_file(),
+        };
+        let _ = to.send_event(What::Chosen(file, path));
+    });
+}
