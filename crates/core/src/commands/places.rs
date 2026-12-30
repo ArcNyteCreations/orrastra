@@ -306,10 +306,15 @@ pub(super) fn free(edit: &Edit, id: &Name) -> Result<()> {
 /// are, and it does too, at every frame.
 fn place(edit: &mut Edit, id: &Name, object: Object, way: &Matrix, every: bool) -> Result<()> {
     let children: Vec<Name> = edit.state.scene.children(id).cloned().collect();
-    let held: Vec<Matrix> = children.iter().map(|c| edit.held(c)).collect();
+    let held = |edit: &Edit| -> Vec<Matrix> {
+        let mut places = edit.places(); // one for all of them: the parent is looked at once
+        children.iter().map(|c| places.held(c)).collect()
+    };
+    let before_all = held(edit);
     let ruled = object.constraints().any(|c| !c.muted());
     let before = ruled.then(|| edit.world(id));
-    if edit.driven_place(&edit.bare_object(id)?).is_empty() {
+    let free = !edit.is_driven(object.all()) || edit.driven_place(&edit.bare_object(id)?).is_empty();
+    if free {
         edit.put_object(id, object);
     } else {
         let object = edit.remake(id, &object, way, every)?;
@@ -327,11 +332,11 @@ fn place(edit: &mut Edit, id: &Name, object: Object, way: &Matrix, every: bool) 
         return Ok(());
     }
     let frame = edit.leads(id);
-    for (child, before) in children.iter().zip(held) {
-        let mut one = edit.object(child)?;
-        if edit.held(child).same(&before, 1.0) {
+    for ((child, now), before) in children.iter().zip(held(edit)).zip(before_all) {
+        if now.same(&before, 1.0) {
             continue;
         }
+        let mut one = edit.object(child)?;
         parents::hold(&mut one, &frame, &before)
             .ok_or_else(|| anyhow!("The scale of {} is zero, and it has children", edit.label(id)))?;
         edit.put_object(child, one);

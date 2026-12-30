@@ -37,6 +37,18 @@ pub const PICKED_TEXT: Color = c(0x4f6a94);
 pub const FILL: Color = c(0xe8912a);
 pub const CANVAS: Color = c(0x212121);
 
+/// What collections are marked with, in the order of `orrastra_scene::COLORS`.
+pub const TAGS: [Color; 8] = [
+    c(0xf0746e),
+    c(0xf2a254),
+    c(0xf0d95b),
+    c(0x7fd07a),
+    c(0x74b0ea),
+    c(0xa58ae6),
+    c(0xe890c2),
+    c(0xb58a68),
+];
+
 pub const RADIUS: f32 = 4.0;
 pub const PANEL_RADIUS: f32 = 6.0;
 pub const SMALL: f32 = 12.0;

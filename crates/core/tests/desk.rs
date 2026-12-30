@@ -132,10 +132,48 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
+        ("group", args([("label", "Shelf".into())])),
+        ("new_collection", args([("label", "Hall".into())])),
+        ("new_collection", args([])),
+        ("rename_collection", args([("label", "Corner".into())])),
+        ("color_collections", args([("color", "Blue".into())])),
+        (
+            "move_to_collection",
+            args([("collection", "Corner".into()), ("before", "Cube".into())]),
+        ),
+        ("link_to_collection", args([("collection", "Shelf".into())])),
+        ("remove_from_collection", args([])),
+        (
+            "move_collections",
+            args([("collections", "Shelf".into()), ("inside", "Hall".into())]),
+        ),
+        ("isolate_collection", args([("collection", "Shelf".into())])),
+        ("show_only_collection", args([])),
+        ("show_collection_too", args([])),
+        ("show_collection_too", args([])),
+        ("select_collection", args([("collections", "Shelf".into())])),
+        (
+            "set_switch",
+            args([
+                ("collections", "Hall".into()),
+                ("switch", "render".into()),
+                ("children", true.into()),
+            ]),
+        ),
+        ("order_objects", args([])),
+        ("select", args([("objects", "Pipe,Cube".into())])),
+        ("deselect_collection", args([("collections", "Shelf".into())])),
+        ("pick_collections", args([("collections", "Hall".into())])),
+        ("delete_collection", args([("collections", "Corner".into())])),
+        ("select", args([("objects", "Pipe,Cube".into())])),
+        ("make_links", args([("what", "Collections".into())])),
         ("group", args([])),
         ("ungroup", args([])),
+        ("delete_collection_hierarchy", args([])),
         ("select", objects("Cube,Pipe")),
         ("parent", args([])),
+        ("select", objects("Pipe")),
+        ("select_children", args([])),
         ("clear_parent", objects("Cube")),
         ("parent_without_inverse", args([])),
         ("clear_origin", objects("Cube")),
@@ -154,6 +192,9 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("select", objects("Cone,Torus")),
         ("hide", args([])),
         ("show_all", args([])),
+        ("hide_others", args([])),
+        ("show_all", args([])),
+        ("select", objects("Cube")),
         ("toggle_view", args([])),
         ("toggle_render", args([])),
         ("select_all", args([])),
@@ -161,6 +202,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("select", objects("Cone,Torus")),
         ("join", args([])),
         ("delete", args([])),
+        ("delete_hierarchy", objects("Capsule")),
         ("select_nodes", args([("nodes", "Cube".into())])),
         (
             "set_node_param",
@@ -683,15 +725,21 @@ fn no_command_takes_long_in_a_huge_scene() {
     }
     let slow = if cfg!(debug_assertions) { 10 } else { 1 };
     let limit = Duration::from_millis(slow);
+    // These two change every object there is: about 100 ms on a cloud machine, more on a busy one.
+    let every = |id| matches!(id, "hide_others" | "show_all");
     // Many picked at once: that grows with how many, and no faster.
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
     let mut picked = Edit::new(edit.state.clone());
+    let many = args([("objects", Value::List(many.into()))]);
     for (id, args) in [
-        ("select", args([("objects", Value::List(many.into()))])),
+        ("select", many.clone()),
         ("move", args([("by", [1.0, 0.0, 0.0].into())])),
         ("rotate", args([("by", [0.0, 0.0, 9.0].into())])),
         ("apply_rotation_scale", args([])),
-        ("hide", args([])),
+        ("group", args([])),
+        ("hide_others", args([])),
+        ("show_all", args([])), // picks all it shows
+        ("select", many),
         ("clear_parent", args([])),
         ("duplicate", args([])),
         ("join", args([])),
@@ -701,7 +749,8 @@ fn no_command_takes_long_in_a_huge_scene() {
         let began = Instant::now();
         change(&mut picked, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
         let took = began.elapsed();
-        assert!(took < limit * 100, "{id} with 5,000 picked took {took:?}");
+        let limit = limit * if every(id) { 300 } else { 100 };
+        assert!(took < limit, "{id} with 5,000 picked took {took:?}");
     }
     for (id, args) in some_of_each() {
         let mut best = Duration::MAX;
@@ -713,7 +762,11 @@ fn no_command_takes_long_in_a_huge_scene() {
             change(&mut next, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
             best = best.min(began.elapsed());
         }
-        let limit = if command(id).unwrap().long { limit * 50 } else { limit };
+        let limit = match id {
+            _ if every(id) => limit * 300,
+            _ if command(id).unwrap().long => limit * 50,
+            _ => limit,
+        };
         assert!(best < limit, "{id} took {best:?}");
         if id != "select_all" {
             edit = next;

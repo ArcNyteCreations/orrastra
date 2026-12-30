@@ -37,6 +37,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **`leg` and `Leg` are two names** (stage 2). A name that is taken gets `.001`, also when a script gives it.
 - **An object without a material shows the scene's default one** (stage 2). Its record says nothing then. Materials come with the stage that builds them.
 - **An old object with a motion or a used shape keeps its place in the shape** (stage 2): its own place then starts at zero, and its origin where the old app turned it about.
+- **Clicking a switch of something picked sets all that is picked** (stage 2), Shift adds all that is in it, Ctrl isolates a collection. Blender wants a key for the first.
+- **Hiding a parent hides only the parent** (stage 2), as in Blender. Shift on its eye takes the children along.
+- **Deleting a collection keeps what is in it** (stage 2): it goes to the collection around. *Delete Hierarchy* takes all, but for what is in another collection too.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
 - **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
@@ -47,6 +50,8 @@ What is settled in the code and why, newest last, and what is still open. Change
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
+- **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 
 ## Open
 

@@ -64,9 +64,9 @@ impl Inside {
     /// Goes to the frame this picture is to show. While it plays, that is the one the clock is at: when pictures take longer, some
     /// frames are left out, and it stays as fast as it is.
     pub(crate) fn keep_time(&mut self, ui: &mut Ui) {
-        if self.clock.opened != self.now.opened() {
+        if self.clock.opened != self.now.opened {
             self.clock = Clock {
-                opened: self.now.opened(),
+                opened: self.now.opened,
                 ..Clock::default()
             };
             (self.look.time, self.look.plays) = (None, false);

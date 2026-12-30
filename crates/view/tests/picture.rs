@@ -38,6 +38,17 @@ fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize
 
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
+    in_strips(1, turns, viewer, parts, camera, size)
+}
+
+fn in_strips(
+    strips: u32,
+    turns: &mut Turns,
+    viewer: &mut Viewer,
+    parts: &Parts,
+    camera: &Camera,
+    size: [u32; 2],
+) -> Vec<u8> {
     let shown = Shown {
         parts: parts.clone(),
         picked: [].into(),
@@ -51,10 +62,15 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         colors: true,
         grid: false,
     };
-    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-    let image = viewer.draw(&mut work, &shown, size).unwrap();
-    work.send().unwrap();
-    image.read(turns).unwrap()
+    for strip in 0..strips {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        let image = viewer.draw_part(&mut work, &shown, size, strip, strips).unwrap();
+        work.send().unwrap();
+        if strip + 1 == strips {
+            return image.read(turns).unwrap();
+        }
+    }
+    unreachable!("there is at least one strip")
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.
@@ -94,6 +110,7 @@ fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let mut other = Viewer::new(&card).unwrap();
     let size = [480, 270];
     let cut = {
         let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
@@ -104,9 +121,31 @@ fn a_click_picks_what_is_seen() {
         cut
     };
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    // seen without perspective, the middle of a big triangle must not come nearer than it is
+    let floor = {
+        let place = r#"{"location": [0, 0, -0.5], "scale": [100, 100, 1]}"#;
+        let mut floor = scene(shape("box_mesh", "{}"), &[place]);
+        floor.set_node("cube", shape("field_box", "{}"));
+        for (i, [x, y]) in [[0.0, 0.0], [2.5, 1.0], [-2.0, 2.0], [1.0, -3.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cube = Object::new(&format!("cube {i}"), Some("cube"));
+            cube.set("location", [x, y, 0.5].into());
+            floor.set_object(&format!("cube{i}"), cube);
+        }
+        floor
+    };
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
-    for (scene, many, (target, views)) in [(practice(), 2406, hall), (cut, 5, few), (cones, 5, few)] {
+    for (scene, many, (target, views)) in [
+        (practice(), 2406, hall),
+        (cut, 5, few),
+        (cones, 5, few),
+        (faces, 5, few),
+        (floor, 5, few),
+    ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
         assert!(parts.all.iter().all(|p| !p.shape.partly));
@@ -118,6 +157,8 @@ fn a_click_picks_what_is_seen() {
                 ..Camera::FIRST
             };
             let pixels = drawn(&mut turns, &mut viewer, &parts, &camera, size);
+            let strips = in_strips(9, &mut turns, &mut other, &parts, &camera, size);
+            assert!(pixels == strips, "in strips it looks different");
             let (mut all, mut met, mut same) = (0, 0, 0);
             for y in (3..size[1]).step_by(13) {
                 for x in (3..size[0]).step_by(13) {
@@ -152,6 +193,32 @@ fn a_click_picks_what_is_seen() {
         }
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// A flat mesh lies exactly in the sides of its box, where a ray comes in.
+#[test]
+fn no_click_goes_through_a_flat_mesh() {
+    let desk = Desk::open(|| {});
+    for (kind, top) in [("grid", 0.0), ("box_mesh", 0.5)] {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES[..3]), &Parts::default()).0;
+        for part in parts.all.iter() {
+            let mut alone = parts.clone();
+            alone.all = vec![part.clone()].into();
+            let up = part.place.way([0.0, 0.0, 1.0]);
+            for i in 0..1000 {
+                let [x, y] = [0.618, 0.755].map(|by| (f64::from(i) * by).fract() * 0.9 - 0.45);
+                let to = part.place.point([x, y, top]);
+                let from: [f64; 3] = std::array::from_fn(|k| to[k] + up[k] * 5.0 + [x, y, x * y][k] * 4.0);
+                let way: [f64; 3] = std::array::from_fn(|k| to[k] - from[k]);
+                let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let met = alone.hit(from, way.map(|x| x / far)).map(|(far, _)| far);
+                assert!(
+                    met.is_some_and(|met| (met - far).abs() < 1e-4),
+                    "{kind}: {met:?}, not {far}"
+                );
+            }
+        }
+    }
 }
 
 /// A stretched box looks like a box of that size, the light on it too, and a mirrored cone like one that stands on its tip.
@@ -197,6 +264,14 @@ fn scale_looks_like_size() {
             assert!(seen > 2000 && off < seen / 50, "{kind}: {off} differ, {seen} seen");
         }
     }
+    // faces look like the shape with the same surface
+    let mut picture = |kind| {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default()).0;
+        drawn(&mut turns, &mut viewer, &parts, &Camera::FIRST, size)
+    };
+    let (faces, solid) = (picture("box_mesh"), picture("field_box"));
+    let off = faces.iter().zip(&solid).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+    assert!(off < 1000, "{off} differ"); // along edges
     // and 14 km from the middle of the world it is as steady as in it
     let mut at = |x: f64| {
         let place = format!(r#"{{"location": [{x}, {x}, 0], "rotation": [20, 30, 40], "scale": [2, 1, -1]}}"#);

@@ -90,9 +90,20 @@ jobs:
           path: pictures
           if-no-files-found: ignore
 
+  # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the two crates
+  # that ask most of it go on their own; a new crate lands in the rest by itself.
   windows-tests:
+    name: windows-tests (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: shapes
+            crates: -p orrastra-field -p orrastra-cutting
+          - part: rest
+            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -100,14 +111,14 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: windows-tests-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: windows-tests-
+          key: windows-tests-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: windows-tests-${{ matrix.part }}-
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --workspace --locked
+          cargo test --locked ${{ matrix.crates }}
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:

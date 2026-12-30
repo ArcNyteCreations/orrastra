@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Ids, Kind, Name, Node, Object, Scene, Setting, Value, Wire, kind};
+use orrastra_scene::{Collection, Ids, Kind, Map, Name, Node, Object, Scene, Setting, Value, Wire, kind};
 
 use crate::State;
 
@@ -45,7 +45,10 @@ impl Edit {
     pub(crate) fn id(&mut self) -> Result<Name> {
         let id = self.ids.as_mut().and_then(Iterator::next);
         let id = id.ok_or_else(|| anyhow!("A command that makes something needs a new id"))?;
-        let taken = self.state.scene.objects().get(&id).is_some() || self.state.scene.nodes().get(&id).is_some();
+        let scene = &self.state.scene;
+        let taken = scene.objects().get(&id).is_some()
+            || scene.nodes().get(&id).is_some()
+            || scene.collections().get(&id).is_some();
         ensure!(!taken, "{id} is there already");
         Ok(id)
     }
@@ -92,6 +95,16 @@ impl Edit {
         if state.nodes.iter().any(|n| nodes.get(n).is_none()) {
             state.nodes = state.nodes.iter().filter(|n| nodes.get(n).is_some()).cloned().collect();
         }
+        let known = state.scene.collections();
+        if state.collections.iter().any(|c| known.get(c).is_none()) {
+            let left = state.collections.iter().filter(|c| known.get(c).is_some());
+            state.collections = left.cloned().collect();
+        }
+    }
+
+    /// Whether a thing may have keys or expressions. Most have none, and are done with quicker.
+    pub(crate) fn is_driven(&self, all: &Map) -> bool {
+        all.get("action").is_some() || all.get("expr").is_some()
     }
 
     /// A node as it is now, with what its keys and expressions make of it.
@@ -101,7 +114,12 @@ impl Edit {
 
     /// An object as it is now, with what its keys and expressions make of it.
     pub fn object(&self, id: &str) -> Result<Object> {
-        Ok(self.object_now(id, &self.bare_object(id)?))
+        let bare = self.bare_object(id)?;
+        Ok(if self.is_driven(bare.all()) {
+            self.object_now(id, &bare)
+        } else {
+            bare
+        })
     }
 
     /// What people call this object.
@@ -111,6 +129,10 @@ impl Edit {
 
     /// Puts in a node as it is to be now. Where a number of it has keys, one of them holds that.
     pub fn put_node(&mut self, id: &str, node: Node) {
+        let known = self.state.scene.nodes().get(id);
+        if known.is_none_or(|n| !self.is_driven(n.all())) {
+            return self.put_bare_node(id, node);
+        }
         let node = match self.bare_node(id) {
             Ok(bare) => self.set_keys_for(&bare, &self.node_now(id, &bare), node),
             Err(_) => node,
@@ -130,6 +152,10 @@ impl Edit {
 
     /// The same for an object.
     pub fn put_object(&mut self, id: &str, object: Object) {
+        let known = self.state.scene.objects().get(id);
+        if known.is_none_or(|o| !self.is_driven(o.all())) {
+            return self.put_bare_object(id, object);
+        }
         let object = match self.bare_object(id) {
             Ok(bare) => self.set_keys_for(&bare, &self.object_now(id, &bare), object),
             Err(_) => object,
@@ -145,6 +171,60 @@ impl Edit {
         let old = old.map(|o| Value::Map(o.all().clone()));
         self.bytes += Value::Map(object.all().clone()).added(old.as_ref());
         self.scene().set_object(id, object);
+    }
+
+    /// Whether a switch of an object is on, at the frame the person is at.
+    pub(crate) fn is_on(&self, id: &Name, object: &Object, switch: &str) -> bool {
+        match object.action() {
+            None => object.is(switch),
+            Some(_) => self.object_now(id, object).is(switch),
+        }
+    }
+
+    /// Turns a switch of many objects on or off.
+    pub(crate) fn switch_objects(&mut self, ids: &[Name], switch: &str, on: bool) {
+        self.change_objects(ids, |old| {
+            (old.is(switch) != on).then(|| {
+                let mut new = old.clone();
+                new.set(switch, on.into());
+                new
+            })
+        });
+    }
+
+    /// Changes many objects at once, see [`Scene::change_objects`]. False when nothing changed.
+    pub(crate) fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> bool {
+        let scene = &self.state.scene;
+        let keyed = |id: &&Name| scene.objects().get(id).is_some_and(|o| o.action().is_some());
+        // what has keys goes the way that turns a change into keys
+        let (keyed, bare): (Vec<&Name>, Vec<&Name>) = ids.iter().partition(keyed);
+        let (mut any, bare): (bool, Vec<Name>) = (false, bare.into_iter().cloned().collect());
+        for id in keyed {
+            if let Some(new) = self.object(id).ok().and_then(|now| how(&now)) {
+                self.put_object(id, new);
+                any = true;
+            }
+        }
+        let bytes = self.state.scene.change_objects(&bare, how);
+        self.changed |= bytes > 0;
+        self.bytes += bytes;
+        any || bytes > 0
+    }
+
+    pub(crate) fn collection(&self, id: &str) -> Result<Collection> {
+        let collection = self.state.scene.collections().get(id);
+        let collection = collection.ok_or_else(|| anyhow!("There is no collection {id}"))?;
+        Ok(Collection::clone(collection))
+    }
+
+    pub(crate) fn put_collection(&mut self, id: &str, collection: Collection) {
+        let old = self.state.scene.collections().get(id);
+        if old.is_some_and(|old| **old == collection) {
+            return;
+        }
+        let old = old.map(|o| Value::Map(o.all().clone()));
+        self.bytes += Value::Map(collection.all().clone()).added(old.as_ref());
+        self.scene().set_collection(id, Some(collection));
     }
 
     pub(crate) fn remove_node(&mut self, id: &str) {
