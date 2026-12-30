@@ -678,10 +678,12 @@ def sources(out: Path) -> None:
     (out / "sources.json").write_text(json.dumps({"nodes": {k: {"type": t, "params": s} for k, (t, s) in SOURCES.items()}, "wires": [[f"{a}.{o}", f"{b}.{i}"] for a, o, b, i in LINKS]}, indent=0, ensure_ascii=False) + "\n", "utf-8")
     export.ROWS, few = 400, export.ROWS
     write(out / "sources.jsonl", [{"source": k, **source(k)} for k in SOURCES])
+    still = {k: source(k) for k in SOURCES}
+    write(out / "sources-moving.jsonl", [{"source": k, "frame": f, **got} for k in SOURCES for f in (1, 24) if (got := source(k, f)) != still[k]])
     export.ROWS = few
 
 
-def source(k: str) -> dict:
+def source(k: str, frame: float = 0.0) -> dict:
     used, links = needed({}, [(k, "", "", "")])
     g = G.Graph()
     for n, (kind, settings) in used.items():
@@ -691,8 +693,8 @@ def source(k: str) -> dict:
             g.connect(a, o, b, i)
 
     def work():
-        got = g.evaluate(k, {}, 0.0, workers=1)
-        return {n: held(v, g_on("sheet") if any(isinstance(x, V.Value | V.Matrix) for x in flat(got)) else None, 0.0) for n, v in got.items() if v is not None}
+        got = g.evaluate(k, {}, frame, 24.0, workers=1)
+        return {n: held(v, g_on("sheet") if any(isinstance(x, V.Value | V.Matrix) for x in flat(got)) else None, frame) for n, v in got.items() if v is not None}
 
     got, why = export.limited(work)
     return {"refused": why} if why else {"result": got}

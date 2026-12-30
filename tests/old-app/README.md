@@ -17,6 +17,7 @@ scenes, made by a script.
 | `answers/node-seconds.jsonl` | How long each of those took |
 | `answers/nodes/FAMILY.jsonl` | The 198 node types of stage 2 with other settings, real and wrong things wired in, and at frames 0, 1 and 24: one case a line |
 | `answers/nodes/sources.json`, `sources.jsonl` | The small nodes that are wired into those cases, and all that each of them gives at frame 0 |
+| `answers/nodes/sources-moving.jsonl` | The sources that change with time, at frames 1 and 24 |
 | `answers/nodes/no-difference.jsonl` | Settings that never changed an answer there, however they were tried: those cases don't prove that the setting works |
 | `answers/tables/*.jsonl` | Expressions, Point Code, key curves and random numbers, one case a line |
 | `answers/commands.jsonl` | All 749 commands with their inputs |
