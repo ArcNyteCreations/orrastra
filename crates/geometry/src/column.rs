@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -8,6 +7,7 @@ use bytemuck::Pod;
 use orrastra_store::Block;
 
 use crate::Bench;
+use crate::look::Held;
 
 /// The most rows in a block.
 pub const BLOCK: u64 = 65_536;
@@ -143,16 +143,20 @@ impl Column {
 
     /// Does something with the rows of one block as numbers with decimals, whatever they are.
     pub(crate) fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
+        Ok(with(self.hold(i)?.numbers()))
+    }
+
+    /// The rows of one block as numbers with decimals, whatever they are.
+    pub(crate) fn hold(&self, i: usize) -> Result<Held> {
         let bytes = self.blocks[i].read()?;
-        let all: Cow<[f32]> = match self.kind {
-            ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(&bytes)),
-            ColumnKind::Whole => bytemuck::cast_slice::<_, i64>(&bytes)
-                .iter()
-                .map(|x| *x as f32)
-                .collect(),
-            ColumnKind::Yes => bytes.iter().map(|x| f32::from(*x)).collect(),
-        };
-        Ok(with(&all))
+        Ok(match self.kind {
+            ColumnKind::Real(_) => Held::There(bytes),
+            ColumnKind::Whole => {
+                let whole: &[i64] = bytemuck::cast_slice(&bytes);
+                Held::Made(whole.iter().map(|x| *x as f32).collect())
+            }
+            ColumnKind::Yes => Held::Made(bytes.iter().map(|x| f32::from(*x)).collect()),
+        })
     }
 
     /// How many numbers a row has.

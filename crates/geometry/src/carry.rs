@@ -9,11 +9,25 @@ use crate::column::{Column, Cuts};
 use crate::geometry::{Domain, Geometry};
 
 impl Geometry {
+    /// Whether [`Geometry::seen_from`] gives something.
+    pub(crate) fn has(&self, domain: Domain, name: &str) -> bool {
+        match self.found_from(domain, name) {
+            Some((Domain::Whole, _)) if name == "N" => domain == Domain::Whole || self.faces.many() > 0,
+            Some(_) => true,
+            None => name == "N" && self.faces.many() > 0,
+        }
+    }
+
+    /// An attribute and where it is, first here, then elsewhere.
+    fn found_from(&self, domain: Domain, name: &str) -> Option<(Domain, &Column)> {
+        let order = [domain, Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
+        order.into_iter().find_map(|d| Some((d, self.rows(d).get(name)?)))
+    }
+
     /// An attribute for each row of this domain, from there or from where it is. `N`, which way things face, is worked out from
     /// the faces when it is no attribute.
     pub(crate) fn seen_from(&self, bench: &Bench, domain: Domain, name: &str) -> Result<Option<Column>> {
-        let order = [domain, Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
-        let known = order.into_iter().find_map(|d| Some((d, self.rows(d).get(name)?)));
+        let known = self.found_from(domain, name);
         if name == "N" {
             return match known.filter(|(d, _)| *d != Domain::Whole || domain == Domain::Whole) {
                 Some((from, column)) => {
@@ -28,7 +42,8 @@ impl Geometry {
         self.carried(bench, column, from, domain).map(Some)
     }
 
-    fn carried(&self, bench: &Bench, column: &Column, from: Domain, to: Domain) -> Result<Column> {
+    /// A column of one domain as another sees it.
+    pub fn carried(&self, bench: &Bench, column: &Column, from: Domain, to: Domain) -> Result<Column> {
         if from == to {
             return Ok(column.clone());
         }
@@ -86,7 +101,8 @@ impl Geometry {
         8 * size as u64 * self.rows(domain).many() + 16 * self.corners.many()
     }
 
-    fn face_of_corners(&self) -> Result<Vec<u64>> {
+    /// For each corner its face. Ask [`Bench::needs`] for 8 bytes each first.
+    pub fn face_of_corners(&self) -> Result<Vec<u64>> {
         let starts = self.starts()?;
         let mut all = Vec::with_capacity(self.corners.many() as usize);
         for (face, ends) in starts.windows(2).enumerate() {

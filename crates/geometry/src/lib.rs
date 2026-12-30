@@ -4,9 +4,16 @@
 
 mod carry;
 mod column;
+mod evaluator;
 mod formula;
 #[allow(clippy::module_inception)]
 mod geometry;
+mod look;
+pub mod noise;
+mod picture;
+mod radial;
+mod row_math;
+mod textures;
 
 use std::sync::Arc;
 
@@ -15,8 +22,13 @@ use orrastra_jobs::Job;
 use orrastra_store::Store;
 
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
-pub use formula::{Compare, Evaluator, Formula, Math, MathTwo, Numbers, ValueKind};
+pub use evaluator::{Evaluator, Numbers};
+pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Domain, Faces, Geometry, Ids, Rows};
+pub use look::{Here, Look};
+pub use picture::{Dots, Picture, Wrap, light};
+pub use row_math::{Bits, RowMath, Stretch, VoronoiPart};
+pub use textures::{Feature, Fractal, Metric};
 
 /// Where data is worked out: the job that does it, and the store its blocks go to.
 #[derive(Clone)]

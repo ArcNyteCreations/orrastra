@@ -4,9 +4,14 @@
 //! on the card.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
+
+use crate::evaluator::Evaluator;
+use crate::look::Look;
+use crate::row_math::RowMath;
 
 /// What the numbers of a formula mean, which decides how one input takes the output of another kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +21,10 @@ pub enum ValueKind {
     Yes,
     Vector,
     Color,
+    /// How something is turned: a quaternion, w first.
+    Rotation,
+    /// This many numbers, 2 or 4, that mean nothing by themselves, as a row of a matrix.
+    Several(usize),
 }
 
 impl ValueKind {
@@ -23,6 +32,17 @@ impl ValueKind {
         match self {
             ValueKind::Number | ValueKind::Whole | ValueKind::Yes => 1,
             ValueKind::Vector | ValueKind::Color => 3,
+            ValueKind::Rotation => 4,
+            ValueKind::Several(many) => many,
+        }
+    }
+
+    /// What so many numbers are when nobody says it.
+    fn of(size: usize) -> ValueKind {
+        match size {
+            1 => ValueKind::Number,
+            3 => ValueKind::Vector,
+            many => ValueKind::Several(many),
         }
     }
 }
@@ -81,21 +101,27 @@ pub enum Compare {
 
 /// A formula. A copy is the same one, and what is used twice in it is worked out once.
 #[derive(Clone)]
-pub struct Formula(Arc<Term>);
-
-struct Term {
-    step: Step,
-    size: usize,
+pub struct Formula {
+    term: Arc<Term>,
     kind: ValueKind,
-    deep: usize,
 }
 
-enum Step {
-    Number([f32; 3]),
+pub(crate) struct Term {
+    pub step: Step,
+    pub size: usize,
+    deep: usize,
+    /// The same, counting only steps that look at a whole geometry.
+    looks: usize,
+}
+
+pub(crate) enum Step {
+    Number([f32; 4]),
     /// Of the row, and what counts where there is none of this name.
-    Attribute(Arc<str>, [f32; 3]),
-    Index,
-    /// 0 to 1, always the same for the same `id` attribute, or the same number of a row without one.
+    Attribute(Arc<str>, Formula),
+    /// Its place among the others.
+    Place,
+    /// How many rows there are.
+    Count,
     Random,
     One(Math, Formula),
     Two(MathTwo, Formula, Formula),
@@ -104,42 +130,115 @@ enum Step {
     Choose(Formula, Formula, Formula),
     /// One of several numbers.
     Pick(Formula, usize),
-    Join([Formula; 3]),
+    /// The numbers of all, one after the other.
+    Join(Vec<Formula>),
+    Row(RowMath, Vec<Formula>),
+    /// One of the columns that a look gives.
+    Look(Shared<Asked>, usize),
+}
+
+/// A look with the formulas it reads itself, wherever and as often as it likes.
+pub(crate) struct Asked {
+    pub how: Arc<dyn Look>,
+    pub asks: Vec<Formula>,
+}
+
+/// Two are the same when they are one thing in memory.
+pub struct Shared<T: ?Sized>(pub(crate) Arc<T>);
+
+impl<T: ?Sized> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T: ?Sized> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T: ?Sized> Eq for Shared<T> {}
+
+impl<T: ?Sized> Hash for Shared<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).cast::<()>().hash(state);
+    }
 }
 
 impl Step {
-    fn parts(&self) -> Vec<&Formula> {
+    /// The formulas inside it. Those of a look are not worked out before it, for it asks for them itself.
+    pub fn parts(&self) -> Vec<&Formula> {
         match self {
-            Step::Number(_) | Step::Attribute(..) | Step::Index | Step::Random => vec![],
-            Step::One(_, a) | Step::Pick(a, _) => vec![a],
+            Step::Number(_) | Step::Place | Step::Count | Step::Random => vec![],
+            Step::Attribute(_, a) | Step::One(_, a) | Step::Pick(a, _) => vec![a],
             Step::Two(_, a, b) | Step::Compare(_, a, b) => vec![a, b],
-            Step::Choose(a, b, c) | Step::Join([a, b, c]) => vec![a, b, c],
+            Step::Choose(a, b, c) => vec![a, b, c],
+            Step::Join(all) | Step::Row(_, all) => all.iter().collect(),
+            Step::Look(asked, _) => asked.0.asks.iter().collect(),
+        }
+    }
+
+    /// The same with other formulas inside.
+    fn with(&self, mut parts: Vec<Formula>, looks: &mut HashMap<Shared<Asked>, Shared<Asked>>) -> Step {
+        let mut next = parts.drain(..);
+        let mut one = || next.next().expect("as many as before");
+        match self {
+            Step::Number(x) => Step::Number(*x),
+            Step::Place => Step::Place,
+            Step::Count => Step::Count,
+            Step::Random => Step::Random,
+            Step::Attribute(name, _) => Step::Attribute(name.clone(), one()),
+            Step::One(how, _) => Step::One(*how, one()),
+            Step::Pick(_, i) => Step::Pick(one(), *i),
+            Step::Two(how, ..) => Step::Two(*how, one(), one()),
+            Step::Compare(how, ..) => Step::Compare(*how, one(), one()),
+            Step::Choose(..) => Step::Choose(one(), one(), one()),
+            Step::Join(_) => Step::Join(next.collect()),
+            Step::Row(how, _) => Step::Row(how.clone(), next.collect()),
+            Step::Look(asked, which) => {
+                let new = looks.entry(asked.clone()).or_insert_with(|| {
+                    let how = asked.0.how.clone();
+                    Shared(Arc::new(Asked {
+                        how,
+                        asks: next.collect(),
+                    }))
+                });
+                Step::Look(new.clone(), *which)
+            }
         }
     }
 }
 
 /// Of formulas inside formulas. The numbers a graph makes one after the other stay far below.
 const DEEPEST: usize = 10_000;
+/// Of looks inside looks, each of which begins inside the one before.
+const DEEPEST_LOOK: usize = 100;
 
-impl Drop for Formula {
+impl Drop for Term {
     /// Without calling itself for each formula inside another, for which a long one has too many.
     fn drop(&mut self) {
-        if self.0.deep < 100 || Arc::strong_count(&self.0) > 1 {
+        if self.deep < 100 {
             return;
         }
-        let none = Arc::new(Term {
-            step: Step::Index,
-            size: 1,
-            kind: ValueKind::Whole,
-            deep: 0,
-        });
-        let mut left = vec![std::mem::replace(&mut self.0, none)];
-        while let Some(term) = left.pop() {
-            let Some(mut term) = Arc::into_inner(term) else {
-                continue;
+        let mut left = vec![std::mem::replace(&mut self.step, Step::Place)];
+        while let Some(step) = left.pop() {
+            let mut inside = |all: Vec<Formula>| {
+                for formula in all {
+                    if let Some(mut term) = Arc::into_inner(formula.term) {
+                        left.push(std::mem::replace(&mut term.step, Step::Place));
+                        term.deep = 0;
+                    }
+                }
             };
-            let step = std::mem::replace(&mut term.step, Step::Index);
-            left.extend(step.parts().into_iter().map(|f| f.0.clone()));
+            match step {
+                Step::Number(_) | Step::Place | Step::Count | Step::Random => {}
+                Step::Attribute(_, a) | Step::One(_, a) | Step::Pick(a, _) => inside(vec![a]),
+                Step::Two(_, a, b) | Step::Compare(_, a, b) => inside(vec![a, b]),
+                Step::Choose(a, b, c) => inside(vec![a, b, c]),
+                Step::Join(all) | Step::Row(_, all) => inside(all),
+                Step::Look(asked, _) => inside(Arc::into_inner(asked.0).map(|a| a.asks).unwrap_or_default()),
+            }
         }
     }
 }
@@ -158,20 +257,50 @@ impl From<f64> for Formula {
 
 impl Formula {
     fn new(step: Step, size: usize, kind: ValueKind) -> Formula {
-        let deep = 1 + step.parts().iter().map(|f| f.0.deep).max().unwrap_or(0);
-        Formula(Arc::new(Term { step, size, kind, deep }))
+        let parts = step.parts();
+        let deep = 1 + parts.iter().map(|f| f.term.deep).max().unwrap_or(0);
+        let looks = parts.iter().map(|f| f.term.looks).max().unwrap_or(0);
+        let looks = looks + usize::from(matches!(step, Step::Look(..)));
+        let term = Arc::new(Term {
+            step,
+            size,
+            deep,
+            looks,
+        });
+        Formula { term, kind }
+    }
+
+    pub(crate) fn term(&self) -> &Arc<Term> {
+        &self.term
     }
 
     pub fn number(x: f64) -> Formula {
-        Formula::new(Step::Number([x as f32; 3]), 1, ValueKind::Number)
+        Formula::new(Step::Number([x as f32; 4]), 1, ValueKind::Number)
+    }
+
+    /// The same numbers everywhere.
+    pub fn fixed(x: &[f64], kind: ValueKind) -> Formula {
+        let of = |k: usize| x.get(k).copied().unwrap_or(0.0) as f32;
+        Formula::new(Step::Number(std::array::from_fn(of)), kind.size(), kind)
     }
 
     pub fn vector(v: [f64; 3]) -> Formula {
-        Formula::new(Step::Number(v.map(|x| x as f32)), 3, ValueKind::Vector)
+        Formula::fixed(&v, ValueKind::Vector)
+    }
+
+    pub fn yes(yes: bool) -> Formula {
+        Formula::fixed(&[f64::from(u8::from(yes))], ValueKind::Yes)
     }
 
     pub fn attribute(name: &str, kind: ValueKind, without: [f32; 3]) -> Formula {
-        Formula::new(Step::Attribute(name.into(), without), kind.size(), kind)
+        let without: Vec<f64> = without[..kind.size().min(3)].iter().map(|x| f64::from(*x)).collect();
+        Formula::attribute_or(name, &Formula::fixed(&without, kind))
+    }
+
+    /// An attribute of the kind of `without`, which counts where there is none of this name.
+    pub fn attribute_or(name: &str, without: &Formula) -> Formula {
+        let step = Step::Attribute(name.into(), without.clone());
+        Formula::new(step, without.size(), without.kind)
     }
 
     /// Where a row is.
@@ -181,32 +310,109 @@ impl Formula {
 
     /// The number of a row: its attribute `index`, or its place among the others.
     pub fn index() -> Formula {
-        Formula::new(Step::Index, 1, ValueKind::Whole)
+        Formula::attribute_or("index", &Formula::row())
     }
 
+    /// The place of a row among the others, from 0.
+    pub fn row() -> Formula {
+        Formula::new(Step::Place, 1, ValueKind::Whole)
+    }
+
+    /// How many rows there are where it is used.
+    pub fn count() -> Formula {
+        Formula::new(Step::Count, 1, ValueKind::Whole)
+    }
+
+    /// 0 to 1: its attribute `random`, or always the same for the same `id`, or the same `index`.
     pub fn random() -> Formula {
         Formula::new(Step::Random, 1, ValueKind::Number)
     }
 
+    /// Something done to a row at a time.
+    pub fn rows(how: RowMath, from: &[&Formula], kind: ValueKind) -> Formula {
+        let from = from.iter().map(|f| (*f).clone()).collect();
+        Formula::new(Step::Row(how, from), kind.size(), kind)
+    }
+
+    /// What a look at the whole geometry gives, a formula for each of its columns. It gets `asks` to read.
+    pub fn look<const N: usize>(how: impl Look + 'static, asks: Vec<Formula>, kinds: [ValueKind; N]) -> [Formula; N] {
+        let asked = Shared(Arc::new(Asked {
+            how: Arc::new(how),
+            asks,
+        }));
+        std::array::from_fn(|i| Formula::new(Step::Look(asked.clone(), i), kinds[i].size(), kinds[i]))
+    }
+
     pub fn kind(&self) -> ValueKind {
-        self.0.kind
+        self.kind
     }
 
     pub fn size(&self) -> usize {
-        self.0.size
+        self.term.size
     }
 
     /// Fails when it has become too long to work with.
     pub fn check(&self) -> Result<()> {
-        ensure!(self.0.deep <= DEEPEST, "more than {DEEPEST} values build on each other");
+        ensure!(
+            self.term.deep <= DEEPEST,
+            "more than {DEEPEST} values build on each other"
+        );
+        ensure!(
+            self.term.looks <= DEEPEST_LOOK,
+            "more than {DEEPEST_LOOK} values that look at the whole shape build on each other"
+        );
         Ok(())
     }
 
-    /// How an input of this kind takes it: a number fills a vector, a vector gives its average, a color its brightness.
+    /// Its numbers, when they are the same on every row of anything.
+    pub fn everywhere(&self) -> Option<Vec<f32>> {
+        let mut all = steps(std::slice::from_ref(self)).into_iter();
+        let varies = all.any(|f| {
+            matches!(
+                f.term.step,
+                Step::Attribute(..) | Step::Place | Step::Count | Step::Random | Step::Look(..)
+            )
+        });
+        (!varies).then(|| {
+            let made = Evaluator::new(std::slice::from_ref(self), |_| false).run(0, 1, 1, &[]);
+            made.into_iter().next().expect("one formula")
+        })
+    }
+
+    /// These with other formulas in place of some attributes, also where a look asks for them.
+    pub fn filled(all: &[Formula], given: &HashMap<Arc<str>, Formula>) -> Vec<Formula> {
+        let mut new: HashMap<*const Term, Formula> = HashMap::new();
+        let mut looks = HashMap::new();
+        for f in steps(all) {
+            let parts = f.term.step.parts();
+            let now: Vec<Formula> = parts
+                .iter()
+                .map(|p| new[&Arc::as_ptr(&p.term)].named(p.kind))
+                .collect();
+            let made = match &f.term.step {
+                Step::Attribute(name, _) if given.contains_key(name) => given[name].sized(f.size()),
+                _ if now.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(&a.term, &b.term)) => f.clone(),
+                step => Formula::new(step.with(now, &mut looks), f.size(), f.kind),
+            };
+            new.insert(Arc::as_ptr(&f.term), made);
+        }
+        let one = |f: &Formula| new[&Arc::as_ptr(&f.term)].named(f.kind);
+        all.iter().map(one).collect()
+    }
+
+    /// How many steps they have together.
+    pub fn long(all: &[Formula]) -> usize {
+        steps(all).len()
+    }
+
+    /// How an input of this kind takes it: a number fills a vector, a vector gives its average, a color its brightness, a
+    /// rotation its angles.
     pub fn to(&self, kind: ValueKind) -> Formula {
         match (kind, self.kind()) {
             (a, b) if a == b => self.clone(),
-            (ValueKind::Whole, ValueKind::Yes) => self.clone(),
+            (ValueKind::Whole, ValueKind::Yes) => self.named(kind),
+            (ValueKind::Rotation, _) => from_angles(&self.sized(3)),
+            (_, ValueKind::Rotation) => angles_of(self).to(kind),
             (ValueKind::Whole, _) => {
                 let x = self.sized(1);
                 let cut = x.is(Compare::GreaterEqual, 0.0).choose(&x.floor(), &x.math(Math::Ceil));
@@ -217,39 +423,64 @@ impl Formula {
         }
     }
 
-    /// The same numbers, meant as something else.
-    fn named(&self, kind: ValueKind) -> Formula {
-        let zero = Formula::number(0.0);
-        match self.size() {
-            1 => Formula::new(Step::Pick(self.clone(), 0), 1, kind),
-            _ => Formula::new(Step::Two(MathTwo::Add, self.clone(), zero), self.size(), kind),
+    /// The same numbers, meant as something else of that size.
+    pub fn named(&self, kind: ValueKind) -> Formula {
+        debug_assert_eq!(self.size(), kind.size());
+        Formula {
+            term: self.term.clone(),
+            kind,
         }
     }
 
-    fn sized(&self, size: usize) -> Formula {
-        match (self.size(), size) {
+    /// With so many numbers: one fills all, fewer get 0 behind them, several become one by their average.
+    pub fn sized(&self, size: usize) -> Formula {
+        let many = self.size();
+        match (many, size) {
             (a, b) if a == b => self.clone(),
-            (1, _) => Formula::join([self.clone(), self.clone(), self.clone()]),
-            _ => {
-                let [x, y, z] = [0, 1, 2].map(|i| self.pick(i));
-                match self.kind() {
-                    ValueKind::Color => x * 0.2126729 + y * 0.7151522 + z * 0.0721750,
-                    _ => (x + y + z) / 3.0,
+            (1, _) => Formula::new(Step::Join(vec![self.clone(); size]), size, ValueKind::of(size)),
+            (_, 1) => {
+                let mut all = (0..many).map(|i| self.pick(i));
+                if self.kind == ValueKind::Color {
+                    let light = [0.2126729, 0.7151522, 0.0721750];
+                    return add(all.zip(light).map(|(x, much)| x * much));
                 }
+                add(&mut all) / many as f64
+            }
+            _ => {
+                let all = (0..size).map(|i| match i < many {
+                    true => self.pick(i),
+                    false => Formula::number(0.0),
+                });
+                Formula::new(Step::Join(all.collect()), size, ValueKind::of(size))
             }
         }
     }
 
     pub fn join(all: [Formula; 3]) -> Formula {
-        Formula::new(Step::Join(all.map(|f| f.sized(1))), 3, ValueKind::Vector)
+        Formula::together(&all.map(|f| f.sized(1))).named(ValueKind::Vector)
+    }
+
+    /// The numbers of all, one after the other: 4 at the most.
+    pub fn together(all: &[Formula]) -> Formula {
+        let size = all.iter().map(Formula::size).sum();
+        assert!((1..=4).contains(&size), "1 to 4 numbers");
+        match all {
+            [one] => one.clone(),
+            _ => Formula::new(Step::Join(all.to_vec()), size, ValueKind::of(size)),
+        }
     }
 
     pub fn pick(&self, i: usize) -> Formula {
-        match &self.0.step {
+        match &self.term.step {
             _ if self.size() == 1 => self.clone(),
-            Step::Join(all) => all[i].clone(),
+            Step::Join(all) if all.iter().all(|f| f.size() == 1) => all[i].clone(),
             _ => Formula::new(Step::Pick(self.clone(), i), 1, ValueKind::Number),
         }
+    }
+
+    /// Its numbers one by one.
+    pub fn picks<const N: usize>(&self) -> [Formula; N] {
+        std::array::from_fn(|i| self.pick(i))
     }
 
     pub fn math(&self, how: Math) -> Formula {
@@ -266,12 +497,22 @@ impl Formula {
 
     pub fn with(&self, how: MathTwo, other: impl Into<Formula>) -> Formula {
         let other = other.into();
-        let bigger = if self.size() >= other.size() { self } else { &other };
-        let (size, kind) = match bigger.size() {
-            1 => (1, ValueKind::Number),
-            n => (n, bigger.kind()),
+        let size = self.size().max(other.size());
+        let kind = match size {
+            1 => ValueKind::Number,
+            _ if self.size() == size => self.kind,
+            _ => other.kind,
         };
-        Formula::new(Step::Two(how, self.clone(), other), size, kind)
+        Formula::new(Step::Two(how, self.beside(size), other.beside(size)), size, kind)
+    }
+
+    /// As it goes together with something of this size.
+    fn beside(&self, size: usize) -> Formula {
+        if self.size() == 1 {
+            self.clone()
+        } else {
+            self.sized(size)
+        }
     }
 
     pub fn min(&self, other: impl Into<Formula>) -> Formula {
@@ -291,9 +532,106 @@ impl Formula {
     pub fn choose(&self, yes: &Formula, no: &Formula) -> Formula {
         let size = yes.size().max(no.size());
         let kind = if yes.size() == size { yes.kind() } else { no.kind() };
-        let all = Step::Choose(self.sized(1), yes.clone(), no.clone());
+        let all = Step::Choose(self.sized(1), yes.beside(size), no.beside(size));
         Formula::new(all, size, kind)
     }
+
+    /// All its products with the numbers of the other one, added up.
+    pub fn dot(&self, other: &Formula) -> Formula {
+        let product = self * other;
+        add((0..product.size()).map(|i| product.pick(i)))
+    }
+
+    pub fn length(&self) -> Formula {
+        match self.size() {
+            1 => self.abs(),
+            _ => self.dot(self).math(Math::Root),
+        }
+    }
+
+    /// With length 1. 0 stays 0.
+    pub fn unit(&self) -> Formula {
+        self / self.length()
+    }
+
+    /// Straight up from both, for vectors.
+    pub fn cross(&self, other: &Formula) -> Formula {
+        let ([a, b, c], [x, y, z]) = (self.sized(3).picks(), other.sized(3).picks());
+        Formula::join([&b * &z - &c * &y, &c * &x - &a * &z, &a * &y - &b * &x])
+    }
+}
+
+fn add(all: impl Iterator<Item = Formula>) -> Formula {
+    all.reduce(|a, b| a + b).expect("a formula has a number")
+}
+
+/// Every step of these once, after those inside it.
+pub(crate) fn steps(all: &[Formula]) -> Vec<Formula> {
+    let mut order = vec![];
+    let mut seen: std::collections::HashSet<*const Term> = Default::default();
+    let mut left: Vec<(&Formula, bool)> = all.iter().rev().map(|f| (f, false)).collect();
+    while let Some((f, ready)) = left.pop() {
+        if ready {
+            order.push(f.clone());
+        } else if seen.insert(Arc::as_ptr(&f.term)) {
+            left.push((f, true));
+            left.extend(f.term.step.parts().into_iter().rev().map(|p| (p, false)));
+        }
+    }
+    order
+}
+
+/// The rotation about x, then y, then z, by angles in radians.
+pub fn from_angles(angles: &Formula) -> Formula {
+    let half: [Formula; 3] = (angles * 0.5).picks();
+    let [a, b, c] = half.each_ref().map(|x| x.math(Math::Cosine));
+    let [x, y, z] = half.each_ref().map(|x| x.math(Math::Sine));
+    let all = [
+        &a * &b * &c + &x * &y * &z,
+        &x * &b * &c - &a * &y * &z,
+        &a * &y * &c + &x * &b * &z,
+        &a * &b * &z - &x * &y * &c,
+    ];
+    Formula::together(&all).named(ValueKind::Rotation)
+}
+
+/// A rotation as the rows of a matrix.
+pub fn rows_of(rotation: &Formula) -> [[Formula; 3]; 3] {
+    let [w, x, y, z]: [Formula; 4] = rotation.picks();
+    let one = |a: &Formula, b: &Formula| Formula::number(1.0) - (a * a + b * b) * 2.0;
+    let more = |a: &Formula, b: &Formula, c: &Formula| (a * b + &w * c) * 2.0;
+    let less = |a: &Formula, b: &Formula, c: &Formula| (a * b - &w * c) * 2.0;
+    [
+        [one(&y, &z), less(&x, &y, &z), more(&x, &z, &y)],
+        [more(&x, &y, &z), one(&x, &z), less(&y, &z, &x)],
+        [less(&x, &z, &y), more(&y, &z, &x), one(&x, &y)],
+    ]
+}
+
+/// The angles about x, y and z of a rotation. There are two ways to say each; this is the one with the smaller angles.
+pub fn angles_of(rotation: &Formula) -> Formula {
+    let m = rows_of(rotation);
+    let at = |a: &Formula, b: &Formula| a.with(MathTwo::Arctangent, b);
+    let not = |a: &Formula| a.math(Math::Negate);
+    let flat = (&m[0][0] * &m[0][0] + &m[1][0] * &m[1][0]).math(Math::Root);
+    let sure = flat.is(Compare::Greater, 16.0 * f64::from(f32::EPSILON));
+    let up = not(&m[2][0]);
+    let one = Formula::join([at(&m[2][1], &m[2][2]), at(&up, &flat), at(&m[1][0], &m[0][0])]);
+    let edge = Formula::join([
+        at(&not(&m[1][2]), &m[1][1]),
+        at(&up, &flat),
+        Formula::number(0.0),
+    ]);
+    let one = sure.choose(&one, &edge);
+    let two = Formula::join([
+        at(&not(&m[2][1]), &not(&m[2][2])),
+        at(&up, &not(&flat)),
+        at(&not(&m[1][0]), &not(&m[0][0])),
+    ]);
+    let two = sure.choose(&two, &one);
+    let long = |v: &Formula| add((0..3).map(|i| v.pick(i).abs()));
+    let picked = long(&one).is(Compare::Greater, long(&two)).choose(&two, &one);
+    picked.named(ValueKind::Vector)
 }
 
 macro_rules! operator {
@@ -316,296 +654,16 @@ macro_rules! operator {
 
 operator!(Add add Add  Sub sub Subtract  Mul mul Multiply  Div div Divide);
 
-/// Formulas as a list of steps, each worked out once, for a few rows at a time.
-pub struct Evaluator {
-    steps: Vec<Line>,
-    /// How many numbers a row needs while it is worked out.
-    wide: usize,
-    /// The attributes it reads.
-    pub reads: Vec<Arc<str>>,
-    outs: Vec<(usize, usize)>, // where each result is, and its size
-}
-
-struct Line {
-    what: What,
-    /// Where the results of up to three steps before are, and their sizes.
-    from: [(usize, usize); 3],
-    to: usize,
-    size: usize,
-}
-
-#[derive(Clone, Copy)]
-enum What {
-    Number([f32; 3]),
-    Attribute(usize, [f32; 3]),
-    Index(usize),
-    Random(usize),
-    One(Math),
-    Two(MathTwo),
-    Compare(Compare),
-    Choose,
-    Pick(usize),
-    Join,
-}
-
-/// The numbers of an attribute for the rows of a block, `size` for each.
-#[derive(Clone, Copy)]
-pub struct Numbers<'a> {
-    pub numbers: &'a [f32],
-    pub size: usize,
-}
-
-const BATCH: usize = 512; // rows at a time, so that all of them stay in the processor's own memory
-
-impl Evaluator {
-    pub fn new(formulas: &[Formula]) -> Evaluator {
-        // each step once, after those it needs
-        let mut order: Vec<&Formula> = vec![];
-        let mut places: HashMap<*const Term, usize> = HashMap::new();
-        let mut left: Vec<(&Formula, bool)> = formulas.iter().rev().map(|f| (f, false)).collect();
-        while let Some((f, ready)) = left.pop() {
-            let id = Arc::as_ptr(&f.0);
-            if places.contains_key(&id) {
-                continue;
-            }
-            if ready {
-                places.insert(id, order.len());
-                order.push(f);
-            } else {
-                left.push((f, true));
-                left.extend(f.0.step.parts().into_iter().rev().map(|p| (p, false)));
-            }
-        }
-        // the last step that reads each result: after it, its place is free again
-        let place = |f: &Formula| places[&Arc::as_ptr(&f.0)];
-        let mut last = vec![0; order.len()];
-        for (i, f) in order.iter().enumerate() {
-            f.0.step.parts().into_iter().for_each(|p| last[place(p)] = i);
-        }
-        formulas.iter().for_each(|f| last[place(f)] = usize::MAX);
-        let (mut free, mut wide): ([Vec<usize>; 4], usize) = (Default::default(), 0);
-        let mut at: Vec<(usize, usize)> = vec![];
-        let mut reads: Vec<Arc<str>> = vec![];
-        let mut read = |name: &str| {
-            reads.iter().position(|n| **n == *name).unwrap_or_else(|| {
-                reads.push(name.into());
-                reads.len() - 1
-            })
-        };
-        let mut steps = vec![];
-        for (i, f) in order.iter().enumerate() {
-            let parts = f.0.step.parts();
-            let mut from = [(0, 1); 3];
-            for (slot, p) in from.iter_mut().zip(&parts) {
-                *slot = at[place(p)];
-            }
-            let size = f.size();
-            let to = free[size].pop().unwrap_or_else(|| {
-                wide += size;
-                wide - size
-            });
-            at.push((to, size));
-            let mut done: Vec<usize> = parts.iter().map(|p| place(p)).filter(|p| last[*p] == i).collect();
-            done.dedup();
-            done.sort_unstable();
-            done.dedup();
-            for p in done {
-                free[at[p].1].push(at[p].0);
-            }
-            let what = match &f.0.step {
-                Step::Number(x) => What::Number(*x),
-                Step::Attribute(name, without) => What::Attribute(read(name), *without),
-                Step::Index => What::Index(read("index")),
-                Step::Random => What::Random(read("id")),
-                Step::One(how, _) => What::One(*how),
-                Step::Two(how, ..) => What::Two(*how),
-                Step::Compare(how, ..) => What::Compare(*how),
-                Step::Choose(..) => What::Choose,
-                Step::Pick(_, i) => What::Pick(*i),
-                Step::Join(_) => What::Join,
-            };
-            steps.push(Line { what, from, to, size });
-        }
-        let outs = formulas.iter().map(|f| at[place(f)]).collect();
-        Evaluator {
-            steps,
-            wide,
-            reads,
-            outs,
-        }
-    }
-
-    /// Works out these rows; `first` is the number of the first. `inputs` are the attributes of [`Evaluator::reads`], none for
-    /// one that isn't there. Gives the numbers of each formula, row after row.
-    pub fn run(&self, first: u64, rows: usize, inputs: &[Option<Numbers>]) -> Vec<Vec<f32>> {
-        let mut outs: Vec<Vec<f32>> = self.outs.iter().map(|(_, size)| vec![0.0; rows * size]).collect();
-        let mut work = vec![0f32; self.wide * BATCH];
-        for from in (0..rows).step_by(BATCH) {
-            let many = BATCH.min(rows - from);
-            for step in &self.steps {
-                step.run(&mut work, first, from, many, inputs);
-            }
-            for (out, (at, size)) in outs.iter_mut().zip(&self.outs) {
-                for k in 0..*size {
-                    let numbers = &work[(at + k) * BATCH..][..many];
-                    let out = out[from * size + k..].iter_mut().step_by(*size);
-                    out.zip(numbers).for_each(|(o, x)| *o = *x);
-                }
-            }
-        }
-        outs
+impl std::ops::Neg for &Formula {
+    type Output = Formula;
+    fn neg(self) -> Formula {
+        self.math(Math::Negate)
     }
 }
 
-impl Line {
-    /// The numbers of one step for some rows. They lie number by number, not row by row, so that the processor can do several
-    /// rows at once.
-    fn run(&self, work: &mut [f32], first: u64, from: usize, many: usize, inputs: &[Option<Numbers>]) {
-        let row = |i: usize| (first + (from + i) as u64) as i64;
-        for k in 0..self.size {
-            // A step may never write where it still reads, so what it makes is put together beside the rest.
-            let mut made = [0f32; BATCH];
-            let made = &mut made[..many];
-            let part = |n: usize| {
-                let (at, size) = self.from[n];
-                &work[(at + k.min(size - 1)) * BATCH..][..many]
-            };
-            match self.what {
-                What::Number(x) => made.fill(x[k]),
-                What::Attribute(which, without) => match inputs[which] {
-                    None => made.fill(without[k]),
-                    Some(input) => {
-                        let all = input.numbers[from * input.size..].chunks_exact(input.size);
-                        made.iter_mut()
-                            .zip(all)
-                            .for_each(|(m, row)| *m = resized(row, self.size, k));
-                    }
-                },
-                What::Index(which) => match inputs[which] {
-                    Some(input) => {
-                        let all = input.numbers[from * input.size..].chunks_exact(input.size);
-                        made.iter_mut().zip(all).for_each(|(m, row)| *m = resized(row, 1, 0));
-                    }
-                    None => made.iter_mut().enumerate().for_each(|(i, m)| *m = row(i) as f32),
-                },
-                What::Random(which) => match inputs[which] {
-                    Some(input) => {
-                        let all = input.numbers[from * input.size..].chunks_exact(input.size);
-                        made.iter_mut()
-                            .zip(all)
-                            .for_each(|(m, row)| *m = random(resized(row, 1, 0) as i64));
-                    }
-                    None => made.iter_mut().enumerate().for_each(|(i, m)| *m = random(row(i))),
-                },
-                What::One(how) => {
-                    let each = made.iter_mut().zip(part(0));
-                    macro_rules! each {
-                        ($f:expr) => {
-                            each.for_each(|(m, a)| *m = $f(*a))
-                        };
-                    }
-                    match how {
-                        Math::Negate => each!(|a: f32| -a),
-                        Math::Absolute => each!(f32::abs),
-                        Math::Sign => each!(|a: f32| if a == 0.0 { 0.0 } else { a.signum() }),
-                        Math::Floor => each!(f32::floor),
-                        Math::Ceil => each!(f32::ceil),
-                        Math::Round => each!(|a: f32| (a + 0.5).floor()),
-                        Math::Fraction => each!(|a: f32| a - a.floor()),
-                        Math::Root => each!(|a: f32| a.max(0.0).sqrt()),
-                        Math::Exponent => each!(|a: f32| libm::expf(a.min(80.0))),
-                        Math::Logarithm => each!(|a: f32| libm::logf(a.max(1e-30))),
-                        Math::Sine => each!(libm::sinf),
-                        Math::Cosine => each!(libm::cosf),
-                        Math::Tangent => each!(libm::tanf),
-                        Math::Arcsine => each!(|a: f32| libm::asinf(a.clamp(-1.0, 1.0))),
-                        Math::Arccosine => each!(|a: f32| libm::acosf(a.clamp(-1.0, 1.0))),
-                        Math::Arctangent => each!(libm::atanf),
-                    }
-                }
-                What::Two(how) => {
-                    let each = made.iter_mut().zip(part(0).iter().zip(part(1)));
-                    macro_rules! each {
-                        ($f:expr) => {
-                            each.for_each(|(m, (a, b))| *m = $f(*a, *b))
-                        };
-                    }
-                    match how {
-                        MathTwo::Add => each!(|a, b| a + b),
-                        MathTwo::Subtract => each!(|a, b| a - b),
-                        MathTwo::Multiply => each!(|a, b| a * b),
-                        MathTwo::Divide => each!(divided),
-                        MathTwo::Minimum => each!(f32::min),
-                        MathTwo::Maximum => each!(f32::max),
-                        MathTwo::Power => each!(|a: f32, b| libm::powf(a.max(1e-30), b)),
-                        MathTwo::Modulo => each!(|a, b| a - b * divided(a, b).floor()),
-                        MathTwo::Arctangent => each!(libm::atan2f),
-                    }
-                }
-                What::Compare(how) => {
-                    let each = made.iter_mut().zip(part(0).iter().zip(part(1)));
-                    macro_rules! each {
-                        ($f:expr) => {
-                            each.for_each(|(m, (a, b))| *m = f32::from(u8::from($f(*a, *b))))
-                        };
-                    }
-                    match how {
-                        Compare::Less => each!(|a, b| a < b),
-                        Compare::LessEqual => each!(|a, b| a <= b),
-                        Compare::Greater => each!(|a, b| a > b),
-                        Compare::GreaterEqual => each!(|a, b| a >= b),
-                        Compare::Equal => each!(|a, b| a == b),
-                        Compare::NotEqual => each!(|a, b| a != b),
-                        Compare::And => each!(|a, b| a != 0.0 && b != 0.0),
-                        Compare::Or => each!(|a, b| a != 0.0 || b != 0.0),
-                    }
-                }
-                What::Choose => {
-                    let both = part(1).iter().zip(part(2));
-                    let all = part(0).iter().zip(both);
-                    made.iter_mut()
-                        .zip(all)
-                        .for_each(|(m, (c, (a, b)))| *m = if *c != 0.0 { *a } else { *b });
-                }
-                What::Pick(i) => made.copy_from_slice(&work[(self.from[0].0 + i) * BATCH..][..many]),
-                What::Join => made.copy_from_slice(&work[self.from[k].0 * BATCH..][..many]),
-            }
-            work[(self.to + k) * BATCH..][..many].copy_from_slice(made);
-        }
+impl std::ops::Neg for Formula {
+    type Output = Formula;
+    fn neg(self) -> Formula {
+        self.math(Math::Negate)
     }
-}
-
-/// Number `k` of a row read as `size` numbers.
-fn resized(row: &[f32], size: usize, k: usize) -> f32 {
-    match (row.len(), size) {
-        (1, _) => row[0],
-        (many, 1) => row.iter().sum::<f32>() / many as f32,
-        _ => row.get(k).copied().unwrap_or(0.0),
-    }
-}
-
-fn divided(a: f32, b: f32) -> f32 {
-    if b == 0.0 { 0.0 } else { a / b }
-}
-
-/// From 0 to 1 by a whole number: Bob Jenkins' lookup3 of its bits as a number with decimals, as Blender and the old app do it.
-/// Those stop telling numbers apart at 16.7 million; from there on the rest of it is stirred in too.
-fn random(id: i64) -> f32 {
-    const EXACT: i64 = 1 << 24;
-    let start = 0xdead_beefu32.wrapping_add(4 + 13);
-    let (low, high) = if (-EXACT..=EXACT).contains(&id) {
-        ((id as f32).to_bits(), 0)
-    } else {
-        (id as u32, (id >> 32) as u32 ^ 0x9e37_79b9)
-    };
-    let (mut a, mut b, mut c) = (start.wrapping_add(low), start.wrapping_add(high), start);
-    let turn = |x: u32, y: u32, by| (x ^ y).wrapping_sub(y.rotate_left(by));
-    c = turn(c, b, 14);
-    a = turn(a, c, 11);
-    b = turn(b, a, 25);
-    c = turn(c, b, 16);
-    a = turn(a, c, 4);
-    b = turn(b, a, 14);
-    c = turn(c, b, 24);
-    c as f32 * (1.0 / u32::MAX as f32)
 }
