@@ -117,6 +117,47 @@ impl Dice {
         }
         recipe
     }
+
+    /// A block with a row of deep pockets cut again and again, each time nearly the same, so that many seams lie on each
+    /// other beside the thin walls between the pockets.
+    fn stack(&mut self) -> Recipe {
+        let solid = |place, half, low, high, copies, spacing| Solid {
+            place,
+            outline: Outline::Box,
+            half,
+            corner: Edge::SHARP,
+            low,
+            high,
+            low_edge: Edge::SHARP,
+            high_edge: Edge::SHARP,
+            wall: 0.0,
+            copies,
+            spacing,
+        };
+        let up = |x, y| Place::on([x, y, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let mut steps = vec![Step {
+            solid: solid(up(0.0, 0.0), [100.0, 70.0], -40.0, 40.0, 1, 0.0),
+            join: Join::Add,
+            seam: Edge::SHARP,
+        }];
+        let (many, wide, wall) = (
+            self.roll(3.0, 14.0) as usize,
+            self.roll(4.0, 12.0),
+            self.roll(0.5, 14.0),
+        );
+        let flat = self.one_in(4);
+        for _ in 0..many {
+            let place = up(self.roll(-61.0, -60.0), self.roll(-0.5, 0.5));
+            let half = [wide - self.roll(0.0, 1.0), 40.0 - self.roll(0.0, 1.0)];
+            let size = self.roll(1.0, 12.0);
+            steps.push(Step {
+                solid: solid(place, half, self.roll(-30.0, 0.0), 44.0, 5, 2.0 * wide + wall),
+                join: Join::Cut,
+                seam: Edge { size, flat },
+            });
+        }
+        Recipe { steps }
+    }
 }
 
 fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
@@ -148,6 +189,60 @@ fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
     work.send().unwrap();
     turns.finish().unwrap();
     seen.read()
+}
+
+/// Where a ray first gets into the material, found without the rule the others step by: slowly. None also for a ray that
+/// creeps along a wall, less than a fiftieth of a millimeter away: any answer will do there.
+fn walk(recipe: &Recipe, from: V3, way: V3) -> Option<f32> {
+    let (mut far, mut open) = (250.0, 250.0);
+    while far < 560.0 {
+        let v = recipe.value(add(from, scale(way, far))).0;
+        if v < -0.005 {
+            return Some(far);
+        }
+        if v > 0.02 {
+            open = far;
+        } else if far - open > 1.0 {
+            return None;
+        }
+        far += (0.1 * v).max(0.02);
+    }
+    None
+}
+
+/// Many seams on each other make the value grow much faster than the distance. Rays once went through thin walls there.
+#[test]
+fn no_ray_goes_through_a_thin_wall() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let mut dice = Dice(7);
+    let (mut met_all, mut late) = (0, 0);
+    for n in 0..40 {
+        let recipe = if n % 4 == 0 { dice.recipe() } else { dice.stack() };
+        let rays: Vec<[V3; 2]> = (0..400)
+            .map(|_| {
+                let to = [dice.roll(-70.0, 70.0), dice.roll(-40.0, 40.0), dice.roll(10.0, 40.0)];
+                let from = scale(unit([dice.roll(-1.0, 1.0), dice.roll(-1.0, 1.0), 0.5]), 400.0);
+                [from, unit(sub(to, from))]
+            })
+            .collect();
+        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
+            let Some(first) = walk(&recipe, ray[0], ray[1]) else {
+                continue;
+            };
+            met_all += 1;
+            let card = if met.far < 0.0 { f32::MAX } else { met.far };
+            let twin = recipe.hit(ray[0], ray[1]).map_or(f32::MAX, |h| h.far);
+            if card.max(twin) > first + 0.01 {
+                late += 1;
+                println!("part {n}: the wall is at {first}, the card says {card}, Rust says {twin}");
+            }
+        }
+    }
+    println!("{late} of {met_all} went through a wall");
+    assert!(
+        met_all > 10_000 && late == 0,
+        "{late} of {met_all} rays went through a wall"
+    );
 }
 
 #[test]

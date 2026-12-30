@@ -57,7 +57,7 @@ pub struct Cells {
 
 impl Cells {
     /// Bytes for each cell.
-    pub const BYTES: u64 = 20;
+    pub const BYTES: u64 = 24;
 
     pub fn many(&self) -> u64 {
         self.count.iter().map(|&c| u64::from(c)).product()
@@ -126,6 +126,12 @@ impl Recipe {
             let (a, b) = ((low[i] - from[i]) / step, (high[i] - from[i]) / step);
             (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
         }
+        // how much faster than the distance the value can grow (`grown` in field.slang)
+        let grows = self.steps.iter().fold(1.0f32, |v, s| match s.seam {
+            Edge { size: 0.0, .. } => v,
+            Edge { flat: true, .. } => v.max((v + 1.0) * std::f32::consts::FRAC_1_SQRT_2),
+            _ => (v * v + 1.0).sqrt(),
+        });
         let mut far = enter;
         for _ in 0..1000 {
             if far > leave {
@@ -137,7 +143,7 @@ impl Recipe {
                 let normal = self.normal(at);
                 return Some(Hit { far, at, normal, step });
             }
-            far += clear.max(0.5 * v);
+            far += clear.max(v / grows);
         }
         None
     }

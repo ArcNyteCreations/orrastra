@@ -19,6 +19,7 @@ void meet(uint3 id: SV_DispatchThreadID)
     if (id.x >= told.many) return;
     Ray r = told.rays[id.x];
     Hit hit;
-    bool met = march(told.field, r.from, r.way, 1.0e5, 0.0, 400, hit);
+    // many tries, as a ray here has no width to stop at when it creeps along a wall
+    bool met = march(told.field, r.from, r.way, 1.0e5, 0.0, 1000, hit);
     told.met[id.x] = { met ? hit.far : -1.0, hit.normal, hit.step };
 }

@@ -23,6 +23,7 @@ public struct Cell
 {
     uint steps[WORDS];           // a bit for each; none where the cube holds no surface
     float start;                 // the value before the first of them; with none, how far around its middle there is nothing
+    float grows;                 // how much faster than the distance the value grows here, at most
 }
 
 public struct Field
@@ -81,14 +82,27 @@ float2 join(Step* s, float2 v, float c)
     return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, c), max(min(v.y, c) - 0.5 * r, max(v.y, c) - r)));
 }
 
+// A solid's value grows as fast as the distance. Where two surfaces run side by side a seam adds the two up: a round one
+// to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at most 2.42.
+float grown(Step* s, float v)
+{
+    if (s.seam <= 0.0) return v;
+    return (s.bits & FLAT_SEAM) != 0 ? max(v, (v + 1.0) * ROOT) : sqrt(v * v + 1.0);
+}
+
+// What the program that counts reads; the others never do, so there the compiler drops them.
+public static uint looks = 0, solids = 0, rays = 0;
+
 // The value at p from the steps kept in a cell, and the step that made the nearest spot.
 float2 value(Field f, Cell* cell, float3 p, out uint owner)
 {
+    looks++;
     float2 v = cell.start;
     owner = 0;
     for (uint w = 0; w < WORDS; w++)
         for (uint left = cell.steps[w]; left != 0; left &= left - 1)
         {
+            solids++;
             uint i = w * 32 + firstbitlow(left);
             float2 now = join(f.steps + i, v, solid(f.steps + i, p));
             if (now.x != v.x) owner = i;
@@ -111,6 +125,7 @@ public void sort_cell(Field f, uint3 at)
         deep = max(deep, f.steps[i].seam * ((f.steps[i].bits & FLAT_SEAM) != 0 ? 1.7072 : 1.0));
     float least = FAR, most = FAR, start = FAR;
     float2 clear = FAR;
+    float grows = 1.0;
     uint steps[WORDS];
     for (uint w = 0; w < WORDS; w++) steps[w] = 0;
     for (uint i = 0; i < f.many; i++)
@@ -124,16 +139,19 @@ public void sort_cell(Field f, uint3 at)
         if (all || (cut ? most < -deep : least > deep))
         {
             start = least = most = cut == all ? FAR : -FAR;
+            grows = 1.0;
             for (uint w = 0; w < WORDS; w++) steps[w] = 0;
             if (all) continue;
         }
         least = join(s, least, cut ? c + reach : c - reach).x;
         most = join(s, most, cut ? c - reach : c + reach).x;
         steps[i / 32] |= 1u << (i % 32);
+        grows = grown(s, grows);
     }
     bool none = least > 0.0 || most < 0.0;
     for (uint w = 0; w < WORDS; w++) cell.steps[w] = none ? 0 : steps[w];
     cell.start = none ? clear.y : start;
+    cell.grows = grows;
 }
 
 // Which way the surface faces at p.
@@ -159,6 +177,7 @@ public struct Hit
 public bool march(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
+    rays++;
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
     float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
@@ -183,7 +202,7 @@ public bool march(Field f, float3 from, float3 way, float most, float cone, int 
         {
             uint owner;
             float2 now = value(f, cell, from + way * far, owner);
-            float v = now.x, free = max(now.y, 0.5 * v), close = max(5.0e-4, 0.1 * cone * far);
+            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * cone * far);
             if (reach > 1.0 && last + max(free, 0.0) < step)
             {
                 far += last - step;
