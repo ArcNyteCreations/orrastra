@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D view: the picture, what floats over it, and the mouse in it.
 
+use std::collections::HashSet;
+
 use orrastra_core::{Camera, Drag, Pointer, Shading, Tool};
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Cursor, Id, Quad, Rect, Ui, rect, theme as t};
 use orrastra_view::{Empty, Eye, Parts, Shown};
@@ -24,7 +26,9 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
 impl Inside {
     /// Takes hold of what is picked, as G, R and S do. It follows the mouse until a click.
     pub fn begin_drag(&mut self, ui: &mut Ui, tool: Tool) {
-        let origins = self.origins(usize::MAX);
+        let on = self.on.as_ref().and_then(Value::list);
+        let on = on.map(|on| on.iter().filter_map(Value::text).collect::<HashSet<_>>());
+        let origins = self.origins(usize::MAX, |id| on.as_ref().is_none_or(|on| on.contains(&**id)));
         if origins.is_empty() {
             self.desk.tell("Nothing is picked", true);
             return;
@@ -69,7 +73,11 @@ impl Inside {
             let held = (ui.input.ctrl, ui.input.shift);
             if ui.moved() != [0.0; 2] || turned || held != self.held {
                 self.held = held;
-                self.desk.ask(drag.ask(&self.look.camera, to));
+                let mut ask = drag.ask(&self.look.camera, to);
+                if let Some(on) = &self.on {
+                    ask.args.0.set("objects", on.clone());
+                }
+                self.desk.ask(ask);
             }
         }
         if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) {
@@ -86,7 +94,7 @@ impl Inside {
         let parts = self.parts.get();
         self.frame_view(ui, &parts);
         let id = Id::of("view");
-        ui.picture(view, 0);
+        ui.picture(view, self.views.len() as u32);
         let label = format!("3D view, {} objects", parts.all.len());
         let picked = match (&self.now.picked[..], &self.now.active) {
             ([], _) => "Nothing is picked".into(),
@@ -146,13 +154,12 @@ impl Inside {
             colors: self.look.shading == Shading::Color,
             grid: self.look.grid,
         };
-        self.view = size.iter().all(|s| *s > 0).then_some((shown, size));
+        self.views.push((shown, size.map(|s| s.max(1))));
     }
 
     fn header(&mut self, ui: &mut Ui, view: Rect) {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
         bar.left(LEAD - 8.0);
-        self.menus(ui, &mut bar, &["View", "Select", "Add", "Object"]);
         for (id, icon) in [
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
@@ -161,6 +168,8 @@ impl Inside {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
+        // in what is left; they fold up when that is little
+        self.menus(ui, &mut bar, &["View", "Select", "Add", "Object"]);
     }
 
     fn mouse_in_view(&mut self, ui: &mut Ui, id: Id, view: Rect, parts: &Parts) {

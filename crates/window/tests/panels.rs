@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Panels, windows and workspaces, arranged with mouse and keys as a person does.
 
-#[allow(dead_code, reason = "window.rs uses the rest")]
 mod stage;
 
 use std::path::PathBuf;
 
 use orrastra_core::{Desk, Editor};
+use orrastra_ui::accesskit::{Role, Toggled};
 use orrastra_ui::{Rect, rect};
 use orrastra_window::{Inner, Spot, Window};
 use stage::{Camera, Stage};
 
 fn place(s: &Stage, panel: &str) -> Rect {
     s.find(panel).unwrap_or_else(|| panic!("no {panel}")).1
-}
-
-fn drag(s: &mut Stage, from: [f32; 2], to: [f32; 2]) {
-    s.go(from);
-    s.press();
-    s.go([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]);
-    s.go(to);
-    s.release();
 }
 
 fn near(a: Rect, b: Rect) -> bool {
@@ -50,7 +42,7 @@ fn panels_are_arranged_by_hand() {
     let (view, list) = (place(&s, "3D View"), place(&s, "Objects"));
     // a border: it goes along, and Esc puts it back
     let border = [view.right() + 2.5, 300.0];
-    drag(&mut s, border, [border[0] - 200.0, 300.0]);
+    s.drag(border, [border[0] - 200.0, 300.0]);
     assert!((place(&s, "3D View").w - view.w + 200.0).abs() < 2.0);
     s.go([border[0] - 200.0, 300.0]);
     s.press();
@@ -58,17 +50,16 @@ fn panels_are_arranged_by_hand() {
     s.key("Escape");
     s.release();
     assert!((place(&s, "3D View").w - view.w + 200.0).abs() < 2.0);
-    drag(&mut s, [border[0] - 200.0, 300.0], border);
+    s.drag([border[0] - 200.0, 300.0], border);
     assert!(near(place(&s, "3D View"), view));
 
     // a corner into the panel makes two of it, into the next one takes that away
     let corner = [view.right() - 4.0, view.y + 4.0];
-    drag(&mut s, corner, [view.x + view.w * 0.6, view.y + 30.0]);
+    s.drag(corner, [view.x + view.w * 0.6, view.y + 30.0]);
     let left = place(&s, "3D View");
     assert!((left.w - view.w * 0.6).abs() < 4.0, "{left:?} of {view:?}");
     camera.save(&mut s, "split");
-    drag(
-        &mut s,
+    s.drag(
         [left.right() - 4.0, left.bottom() - 4.0],
         [view.right() - 100.0, left.y + 100.0],
     );
@@ -87,7 +78,7 @@ fn panels_are_arranged_by_hand() {
     assert!(place(&s, "3D View").x > view.x + 100.0);
     let there = place(&s, "3D View");
     let objects = button(place(&s, "Objects"));
-    drag(&mut s, objects, there.middle());
+    s.drag(objects, there.middle());
     assert!(near(place(&s, "Objects"), there));
     assert!((place(&s, "3D View").x - list.x).abs() < 2.0);
 
@@ -123,7 +114,7 @@ fn a_panel_has_a_window_of_its_own_and_comes_back() {
     s.window.placed(0, spot, Some(main));
     s.step(vec![]);
     let (view, settings) = (place(&s, "3D View"), place(&s, "Settings"));
-    drag(&mut s, [settings.x + 15.0, settings.y + 18.0], [1700.0, 300.0]);
+    s.drag([settings.x + 15.0, settings.y + 18.0], [1700.0, 300.0]);
     assert!(s.find("Settings").is_none());
     let [(0, _), (1, there)] = s.window.windows()[..] else {
         panic!("one more window")
@@ -148,6 +139,10 @@ fn a_panel_has_a_window_of_its_own_and_comes_back() {
     s.window.gone(1);
     s.step(vec![]);
     assert!(near(place(&s, "Settings"), settings) && near(place(&s, "3D View"), view));
+    // the next window has a number of its own: what the closed one still waited for is not for it
+    s.window.placed(0, spot, Some(main));
+    s.drag([settings.x + 15.0, settings.y + 18.0], [1700.0, 300.0]);
+    assert_eq!(s.window.windows()[1].0, 2);
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
@@ -241,6 +236,123 @@ fn pinned_settings_stay() {
     desk.run("select", [("objects", orrastra_scene::Value::Text(cylinder))]);
     s.until(|n| n.picked.len() == 1);
     assert!(s.find("Height").is_some());
+}
+
+/// Runs a command by its name, as one does with F3.
+fn search(s: &mut Stage, command: &str) {
+    s.key("F3");
+    s.write(command);
+    s.key("Return");
+    s.step(vec![]);
+}
+
+/// It happened: the views shared one picture, and the narrow one showed it squeezed.
+#[test]
+fn two_views_of_different_size_each_look_right() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let view = place(&s, "3D View");
+    s.go(view.middle());
+    search(&mut s, "split side by side");
+    let border = place(&s, "3D View").right() + 2.5;
+    s.drag([border, 300.0], [border - 200.0, 300.0]);
+    s.go([5.0, 5.0]);
+    s.until(|_| true);
+    let left = place(&s, "3D View");
+    let right = rect(left.right() + 5.0, view.y, view.right() - left.right() - 5.0, view.h);
+    assert!(right.w > left.w + 300.0);
+    let mut camera = Camera::new(&s);
+    let picture = s.step(vec![]);
+    let pixels = camera.whole(&picture, s.size);
+    camera.save(&mut s, "two views");
+    let around = |r: Rect| {
+        let [x, y] = r.middle().map(|m| m as usize);
+        let line = move |y: usize| (x - 90..x + 90).map(move |x| (y * 1440 + x) * 4);
+        (y - 60..y + 60)
+            .flat_map(line)
+            .map(|i| i32::from(pixels[i]))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (around(left), around(right));
+    let off = a.iter().zip(&b).filter(|(a, b)| (*a - *b).abs() > 30).count();
+    assert!(off < a.len() / 50, "{off} of {} pixels are not the same", a.len());
+}
+
+#[test]
+fn a_panel_is_not_split_more_often_than_a_file_can_hold() {
+    let file = file("splits");
+    let mut s = stage(&file);
+    s.go(place(&s, "3D View").middle());
+    for _ in 0..30 {
+        search(&mut s, "split side by side");
+    }
+    let count = |s: &Stage| {
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        nodes
+            .iter()
+            .filter(|(_, n)| n.label() == Some("Panel: 3D View"))
+            .count()
+    };
+    let many = count(&s);
+    assert!((10..30).contains(&many), "{many}");
+    s.window.keep();
+    assert_eq!(count(&stage(&file)), many);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// Two scene lists beside each other are looked through apart, and what is asked for elsewhere happens in one of them.
+#[test]
+fn each_scene_list_has_its_own_search() {
+    let file = file("lists");
+    let mut s = stage(&file);
+    let desk = s.window.desk().clone();
+    desk.run("add_sphere", []);
+    desk.run("add_cone", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let list = place(&s, "Objects");
+    s.drag(
+        [list.right() - 4.0, list.y + 4.0],
+        [list.right() - 30.0, list.y + list.h * 0.5],
+    );
+    s.until(|_| true);
+    let count = |s: &Stage, label: &str| {
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let rows = nodes.iter().filter(|(_, n)| n.role() == Role::TreeItem);
+        rows.filter(|(_, n)| n.label() == Some(label)).count()
+    };
+    assert_eq!((count(&s, "Sphere"), count(&s, "Cone")), (2, 2));
+    s.click_on("Search Objects");
+    s.write("sph");
+    s.until(|_| true);
+    assert_eq!((count(&s, "Sphere"), count(&s, "Cone")), (2, 1));
+    s.key("Return");
+
+    // F2 over the view: the name is typed where a list shows it
+    desk.run(
+        "select",
+        [(
+            "objects",
+            s.now().scene.called("Sphere").next().unwrap().as_ref().into(),
+        )],
+    );
+    s.until(|n| n.picked.len() == 1);
+    s.go(place(&s, "3D View").middle());
+    s.key("F2");
+    s.until(|_| true);
+    s.write("Ball");
+    s.key("Return");
+    s.until(|n| n.scene.called("Ball").next().is_some());
+
+    // how a list is sorted is there again the next time
+    s.click_on("Filter");
+    s.click_on("Sort by Hand");
+    s.key("Escape");
+    s.window.keep();
+    let mut s = stage(&file);
+    s.click_on("Filter");
+    let (sort, _) = s.find("Sort by Hand").unwrap();
+    assert_eq!(sort.toggled(), Some(Toggled::True));
 }
 
 /// The same window in every theme, to look at. That text can be read in each is checked where the colors are.

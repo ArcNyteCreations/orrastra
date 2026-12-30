@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The panels on screen: their buttons, borders and corners, and what the hand does with them. Where each is, is in `layout.rs`.
 
+use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,8 @@ use orrastra_ui::accesskit::{Action, HasPopup, Role};
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Item, Quad, Rect, Theme, Ui, rect, theme as t};
 
 use crate::Inside;
-use crate::layout::{Border, GAP, Layout, Panel, Side, Spot, size};
+use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot, size};
+use crate::list::List;
 use crate::nodes::Nodes;
 
 /// How much an editor leaves free at the left of its first line, where the panel's button is.
@@ -26,6 +28,7 @@ const SIZES: [f32; 8] = [0.75, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 #[derive(Default)]
 pub struct Kept {
     nodes: Nodes,
+    list: List,
     settings_filter: String,
     pin: Option<Pin>,
 }
@@ -134,7 +137,9 @@ fn write(file: &std::path::Path, text: &str) -> Result<()> {
     let folder = file.parent().context("it has no folder")?;
     std::fs::create_dir_all(folder)?;
     let new = file.with_extension(format!("{}.new", std::process::id()));
-    std::fs::write(&new, text)?;
+    let mut to = std::fs::File::create(&new)?;
+    to.write_all(text.as_bytes())?;
+    to.sync_all()?; // or a power cut can leave the new name on an empty file
     Ok(std::fs::rename(&new, file)?)
 }
 
@@ -182,6 +187,24 @@ impl Inside {
         }
     }
 
+    /// Does this in one scene list: the one being drawn, else the one under the mouse, else the first of the window. False when
+    /// there is none, or `what` says so.
+    pub fn in_a_list(&mut self, ui: &mut Ui, what: impl FnOnce(&mut Inside, &mut Ui) -> bool) -> bool {
+        let placed = self.placed.get(&self.window).map(|p| &p.0[..]).unwrap_or_default();
+        let mut lists = placed.iter().map(|p| &p.0).filter(|p| p.editor == Editor::Objects);
+        let Some(first) = lists.next().map(|p| p.id) else {
+            return false;
+        };
+        let is_list = |id: &u64| *id == first || lists.clone().any(|p| p.id == *id);
+        if self.panel.as_ref().is_some_and(is_list) {
+            return what(self, ui);
+        }
+        let over = self.here(ui).map(|h| h.0).filter(is_list);
+        let mut did = false;
+        self.inside_of(ui, over.unwrap_or(first), |all, ui| did = what(all, ui));
+        did
+    }
+
     /// Something else was picked: every node editor goes there, but the one under the mouse. Those in other windows see to it
     /// themselves.
     pub fn follow_picked(&mut self, over: Option<u64>) {
@@ -198,15 +221,21 @@ impl Inside {
 
     /// Puts what this panel remembers in place while `what` runs.
     fn inside_of(&mut self, ui: &mut Ui, id: u64, what: impl FnOnce(&mut Inside, &mut Ui)) {
-        let mut kept = self.kept.remove(&id).unwrap_or_default();
+        let mut kept = self.kept.remove(&id).unwrap_or_else(|| Kept {
+            list: List::like(&self.layout.list),
+            ..Kept::default()
+        });
         self.exchange(&mut kept);
+        let around = self.panel.replace(id);
         ui.ids_of(id, |ui| what(self, ui));
+        self.panel = around;
         self.exchange(&mut kept);
         self.kept.insert(id, kept);
     }
 
     fn exchange(&mut self, kept: &mut Kept) {
         std::mem::swap(&mut self.nodes, &mut kept.nodes);
+        std::mem::swap(&mut self.list, &mut kept.list);
         std::mem::swap(&mut self.settings_filter, &mut kept.settings_filter);
         std::mem::swap(&mut self.pin, &mut kept.pin);
     }
@@ -256,7 +285,7 @@ impl Inside {
         ui.group(Id::of("inside"), Role::Region, name, r, |ui| {
             ui.within(r, |ui| match panel.editor {
                 Editor::View => self.view(ui, r),
-                Editor::Objects => self.object_list(ui, r),
+                Editor::Objects => self.scene_list(ui, r),
                 Editor::Settings => self.settings(ui, r),
                 Editor::Nodes => self.node_editor(ui, r),
                 Editor::Python => self.python(ui, r),
@@ -411,8 +440,7 @@ impl Inside {
                 if up {
                     match mouse.and_then(|m| corner_does(*id, m, ui.start, placed)) {
                         Some(Corner::Splits(side, share)) => {
-                            let new = self.layout.split(*id, side, share);
-                            self.alike(*id, new);
+                            self.split(*id, side, share);
                         }
                         Some(Corner::Joins(other)) if self.layout.joins(*id, other) => drop(self.layout.close(other)),
                         Some(Corner::Joins(_)) => self.desk.tell(APART, true),
@@ -430,8 +458,8 @@ impl Inside {
                 if up {
                     match *to {
                         Goes::To(_, onto, side) => {
-                            if !self.layout.dock(*id, onto, side) {
-                                self.desk.tell(ONLY, true);
+                            if let Err(e) = self.layout.dock(*id, onto, side) {
+                                self.desk.tell(&e.to_string(), true);
                             }
                         }
                         Goes::Out(at) => self.take_out(*id, false, Some(at)),
@@ -596,12 +624,18 @@ impl Inside {
         match ui.menu(me, &items) {
             Some(i @ (0 | 1)) => {
                 let id = [a, b][i];
-                let new = self.layout.split(id, side, 0.5);
-                self.alike(id, new);
+                self.split(id, side, 0.5);
             }
             Some(2) => self.layout.swap(a, b),
             Some(i @ (3 | 4)) => drop(self.layout.close([a, b][i - 3])),
             _ => {}
+        }
+    }
+
+    fn split(&mut self, id: u64, side: Side, share: f32) {
+        match self.layout.split(id, side, share) {
+            None => self.desk.tell(FULL, true),
+            new => self.alike(id, new),
         }
     }
 
@@ -612,6 +646,7 @@ impl Inside {
         };
         let kept = Kept {
             nodes: kept.nodes.alike(),
+            list: List::like(&self.layout.list),
             settings_filter: String::new(),
             pin: kept.pin.clone(),
         };
@@ -678,8 +713,7 @@ impl Inside {
                 }
             }
             Arrange::Split { wide } => {
-                let new = all.split(id, if wide { Side::Right } else { Side::Bottom }, 0.5);
-                self.alike(id, new);
+                self.split(id, if wide { Side::Right } else { Side::Bottom }, 0.5);
             }
             Arrange::Swap => {
                 let shown = all.panels(window);
@@ -873,7 +907,6 @@ impl Inside {
 }
 
 const APART: &str = "They don't share a whole side";
-const ONLY: &str = "This is the only panel here";
 
 enum Corner {
     /// The new panel is at this side, with this much of the room.

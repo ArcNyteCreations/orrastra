@@ -11,6 +11,9 @@ use orrastra_ui::{Rect, rect};
 pub const GAP: f32 = 5.0;
 /// The number of this file's format.
 const FORMAT: i64 = 1;
+pub const ONLY: &str = "This is the only panel here";
+pub const FULL: &str = "There is no room for more panels here";
+/// So many borders in each other at most. Far more than anyone can use, and a file with more is damaged.
 const DEEPEST: usize = 24;
 
 /// One place that shows an editor.
@@ -84,7 +87,11 @@ pub struct Layout {
     pub size: f32,
     pub colors: Colors,
     pub still: bool,
+    /// How scene lists begin: as the one that was changed last. Only [`crate::list`] reads it.
+    pub list: Map,
     next: u64,
+    /// The highest number a window ever had. None is given twice, as what a closed one still waits for comes late.
+    windows: u32,
 }
 
 /// The line between two parts of a window.
@@ -281,6 +288,14 @@ impl Area {
     }
 
     /// Puts a new panel at one side of another.
+    /// Whether this panel is here and can be split once more.
+    fn splits(&self, id: u64, deep: usize) -> bool {
+        match self {
+            Area::One(p) => p.id == id && deep + 1 < DEEPEST,
+            Area::Two(two) => two.parts.iter().any(|a| a.splits(id, deep + 1)),
+        }
+    }
+
     fn put(&mut self, beside: u64, side: Side, share: f32, new: Panel) {
         match self {
             Area::One(p) if p.id == beside => {
@@ -470,7 +485,9 @@ impl Default for Layout {
             size: 1.0,
             colors: Colors::Dark,
             still: false,
+            list: Map::default(),
             next: 1,
+            windows: 0,
         };
         for name in FIRST {
             let room = all.first(name);
@@ -599,7 +616,8 @@ impl Layout {
                     waits_for: None,
                 };
                 let (placed, _) = room.area.place(rect(0.0, 0.0, 1600.0, 900.0));
-                let largest = placed.iter().max_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h)));
+                let placed = placed.iter().filter(|(p, _)| room.area.splits(p.id, 0));
+                let largest = placed.max_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h)));
                 let Some((beside, _)) = largest else { return false };
                 let (side, share) = match editor {
                     Editor::Objects | Editor::Settings => (Side::Right, 0.25),
@@ -619,11 +637,14 @@ impl Layout {
         }
     }
 
-    /// Two panels of this one: the new one shows the same, at this side. Gives its id.
+    /// Two panels of this one: the new one shows the same, at this side. Gives its id. None when it was split too often.
     pub fn split(&mut self, id: u64, side: Side, share: f32) -> Option<u64> {
         let new = self.new_id();
         let window = self.window_of(id)?;
         let room = self.room_mut(window)?;
+        if !room.area.splits(id, 0) {
+            return None;
+        }
         room.full = None;
         let old = room.area.find(&|p| p.id == id)?.clone();
         room.area.put(id, side, share, Panel { id: new, ..old });
@@ -694,15 +715,16 @@ impl Layout {
     }
 
     /// Puts a panel at a side of another one, or in its place. False when that is not possible.
-    pub fn dock(&mut self, id: u64, onto: u64, side: Side) -> bool {
+    pub fn dock(&mut self, id: u64, onto: u64, side: Side) -> Result<()> {
         if id == onto {
-            return false;
+            return Ok(());
         }
         if side == Side::Middle {
             self.swap(id, onto);
-            return true;
+            return Ok(());
         }
-        let Some(panel) = self.pull(id) else { return false };
+        ensure!(self.rooms().any(|r| r.area.splits(onto, 0)), FULL);
+        let panel = self.pull(id).context(ONLY)?;
         for room in self.rooms() {
             if room.area.panels().iter().any(|p| p.id == onto) {
                 room.full = None;
@@ -712,7 +734,7 @@ impl Layout {
         if self.window_of(id) == Some(0) {
             self.forget_place(id);
         }
-        true
+        Ok(())
     }
 
     /// Takes a panel out of its window to put it somewhere else. The main window keeps its last one.
@@ -767,7 +789,8 @@ impl Layout {
                 room.area.take(id);
             }
         }
-        let number = self.beside.iter().map(|b| b.number).max().unwrap_or(0) + 1;
+        self.windows += 1;
+        let number = self.windows;
         self.beside.push(Beside {
             number,
             spot,
@@ -832,7 +855,8 @@ impl Layout {
     }
 
     fn free_name(&self, name: &str, mine: Option<usize>) -> Result<String> {
-        let name = name.trim();
+        let name: String = name.trim().chars().take(40).collect();
+        let name = name.trim_end();
         ensure!(!name.is_empty(), "A workspace needs a name");
         let taken = self
             .spaces
@@ -840,7 +864,7 @@ impl Layout {
             .enumerate()
             .any(|(i, s)| Some(i) != mine && s.name == name);
         ensure!(!taken, "There is a workspace {name} already");
-        Ok(name.chars().take(40).collect())
+        Ok(name.into())
     }
 
     /// It came with Orrastra.
@@ -902,6 +926,7 @@ impl Layout {
         });
         all.set("windows", Value::List(beside.collect()));
         all.set("toolbar", self.tools.into());
+        all.set("scene_list", Value::Map(self.list.clone()));
         all.set("interface_size", f64::from(self.size).into());
         all.set("theme", name_of(&COLORS, &self.colors).into());
         all.set("reduce_motion", self.still.into());
@@ -928,6 +953,7 @@ impl Layout {
             spaces: vec![],
             main: Spot::read(all.map("window")),
             tools: all.get("toolbar") != Some(&Value::Bool(false)),
+            list: all.map("scene_list").cloned().unwrap_or_default(),
             size: size(all.get("interface_size").and_then(Value::number).unwrap_or(1.0) as f32),
             colors: named(&COLORS, all.text("theme").map_or("dark", |t| t))?,
             still: is(&all, "reduce_motion"),
@@ -959,6 +985,7 @@ impl Layout {
                     .flatten(),
             );
         }
+        new.windows = new.beside.len() as u32;
         new.next = ids.iter().max().map_or(1, |m| m + 1);
         let mut own: Vec<u64> = vec![];
         for room in new.rooms() {

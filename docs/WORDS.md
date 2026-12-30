@@ -26,6 +26,10 @@ wrong way costs a reader more than no name at all.
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
 | world, `Scene::world` | From the shape's own space to the scene | |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
+| collection, `scene::Collection` | A group of objects and other collections. Moves nothing | A parent: what an object goes along with |
+| active collection | The one new objects go into. None is the scene itself | |
+| switch | One thing about an object or collection that is on or off: view, viewport, render, selectable, include | |
+| row, `core::Row` | A line of the scene list. An object in two collections has two | |
 | state, `core::State` | The scene, what is picked and what is on disk, at one moment. Never changes | |
 | version | The number of a state. Two states with the same number hold the same scene | The file format, which is `FORMAT` |
 | command | A tool as data: a name plus inputs. The one list is `core::commands()` | |
@@ -44,6 +48,7 @@ wrong way costs a reader more than no name at all.
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
 | editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
@@ -63,7 +68,8 @@ wrong way costs a reader more than no name at all.
 | `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
-| `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
+| `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
+| `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::Look` | What belongs to the window and not to the scene: camera, shading, what commands ask of the panels. Not undone |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
@@ -89,5 +95,6 @@ wrong way costs a reader more than no name at all.
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
 | `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |
 | `app::Open` | One window on the desktop |
+| `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

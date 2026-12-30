@@ -86,7 +86,22 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
+- **Triangles** (`view/mesh.rs`) are a second sort of body: the faces of a geometry, today flat and without colors of their own. The card draws one mesh in all its places with one call, and a tree of boxes finds the triangle under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
+
+## Collections and the scene list
+
+- **A collection is a record of its own** (`scene::Collection`): name, the collection it is in, switches, color. Objects say which collections they are in, and can be in several. What is in none is in the scene itself. Collections move nothing.
+- **Switches add up.** An object is seen when its own switches let it and at least one of its collections does, with all that this one is in. So hiding a collection changes nothing in the objects, and showing it brings back the mix that was there. *In View* is for a while: H and Alt+H change it. *In Viewports* is for good, and
+  Alt+H leaves it alone. *Include* off takes a collection out of everything. `core::hidden_by` says every reason why an object isn't seen, for the list, scripts and AI alike.
+- **Isolating a collection** notes on it which others it switched, so the same again brings back exactly what was there. What is made in between stays on.
+- **Tools leave hidden things alone,** and say so (`Command::in_view`). H unpicks what it hides; a switch in the list keeps what is picked, as people compare things that way. Over the scene list and in its menus a command works on all that is picked, because hidden things are in sight there. So do scripts.
+- **Delete leaves what is locked** (not selectable), and says so. Being hidden or excluded is not being locked.
+- **The active collection** is where new objects go. It is part of the state like what is picked: undo puts it back, and choosing one is no step.
+- **The order by hand is the order of the tables** in the scene, which is also the order in the file. Nothing else has to be kept.
+- **The rows are worked out by a job** (`core::Outliner`): once as a tree with everything open, then the rows for what is open and what the filter lets through. A drag changes objects at every moment but not the tree, so that is kept. The window draws only the rows in sight, and reads names and switches from the scene as it is now, so a click is seen before the job is done.
+- **Which rows are open** is kept in the file, under `window`, and is no undo step.
+- A thing that a broken file puts inside itself, or into something that isn't there, still has a row.
 
 ## Nodes
 
@@ -163,6 +178,7 @@ It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and ke
   workspace changes, and has no bars. Closing it brings its panel back to where it came from; a hidden panel stands there meanwhile.
 - **A panel has an id that is never given twice.** What an editor remembers in one panel (place, search, pin) is kept under it (`Kept`) and put in place while that panel is drawn, so two node editors don't
   know of each other. A new thing an editor remembers goes there. Ids of the toolkit are the panel's own too (`Ui::ids_of`): the same button in two panels is two buttons.
+  What lies over the whole window (search, forms, choosing a collection) is of no panel and is kept in `Inside` itself.
 - **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
   read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory-startup` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
 - **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.

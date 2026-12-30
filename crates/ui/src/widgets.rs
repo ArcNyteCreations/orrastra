@@ -360,6 +360,9 @@ impl Ui {
                         ui.tip(me, r, touch.hover, &tip);
                         ui.say(me, Role::MenuItem, item.text, r, |n| {
                             n.add_action(Action::Click);
+                            if let Some(on) = item.on {
+                                n.set_toggled(on.into());
+                            }
                             if item.off.is_some() {
                                 n.set_disabled();
                             }

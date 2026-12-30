@@ -47,15 +47,17 @@ impl ViewPen {
     }
 
     pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
-        for (name, took) in work.times() {
-            if let Some(n) = VIEWS.iter().position(|v| v == name) {
-                // Pixels are what costs. It takes more pixels again only once that is surely quick enough.
-                let whole = took * (n * n) as f32;
-                self.whole = whole;
-                let enough = |n: u32, most: f32| n == 3 || whole <= most * (n * n) as f32;
-                let need = |most| (1..=3).find(|n| enough(*n, most)).unwrap_or(3);
-                self.fewer = self.fewer.clamp(need(MOVING), need(0.7 * MOVING));
-            }
+        // Pixels are what costs: those of all views of the window together, as they share the time of one picture.
+        let views = work.times().iter().filter_map(|(name, took)| {
+            let n = VIEWS.iter().position(|v| v == name)?;
+            Some(took * (n * n) as f32)
+        });
+        if let Some(whole) = views.reduce(|a, b| a + b) {
+            // It takes more pixels again only once that is surely quick enough.
+            self.whole = whole;
+            let enough = |n: u32, most: f32| n == 3 || whole <= most * (n * n) as f32;
+            let need = |most| (1..=3).find(|n| enough(*n, most)).unwrap_or(3);
+            self.fewer = self.fewer.clamp(need(MOVING), need(0.7 * MOVING));
         }
         let same = self.last.take().filter(|l| l.shown.same(shown) && l.size == size);
         let fresh = same.is_none();
