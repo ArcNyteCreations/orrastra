@@ -240,8 +240,9 @@ fn work_that_takes_long_is_listed_and_stopped() {
         job.check()
     };
     let jobs = s.window.desk().jobs();
-    jobs.start("Counting sheep", "", orrastra_core::Urgency::View, work, |_| {});
+    jobs.start("", "Counting sheep", orrastra_core::Urgency::View, work, |_| {});
     begins.recv().unwrap();
+    s.step(vec![]);
     s.click_on("Help");
     s.click(line(&s, "Running Jobs"));
     s.step(vec![]);

@@ -713,8 +713,8 @@ impl Inside {
         let said = desk.clone();
         let urgency = orrastra_core::Urgency::Window;
         desk.jobs().start(
-            "Preferences",
             "",
+            "Preferences file",
             urgency,
             move |_| {
                 if file == File::Export {
