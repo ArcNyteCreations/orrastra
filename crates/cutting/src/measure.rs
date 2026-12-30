@@ -62,7 +62,7 @@ Picture: from one picture to the next, so how smoothly it moves.
 Card: what the graphics card worked on one picture, and how much of that is over the 4 ms one piece of work may take.
 A pixel: how often one picture asks for the part's shape for each pixel, and how many solids that takes. The same on every
 card, it says why a case is slow. A pixel that the cut doesn't touch stays as it was and asks nothing.
-Hand: what the program itself needs to follow the pointer (middle / worst).
+Hand: what the program itself needs to follow the pointer (middle / worst). Last, the parts of the card's work.
 A case keeps up when the wait is under 25 in the middle and 33.3 in 99 of 100, and a picture under 16.7 in 99 of 100.
 ";
 
@@ -77,6 +77,8 @@ struct Run {
     /// From letting go until the picture with the finished cut is done.
     let_go: f32,
     card: Vec<f32>,
+    /// The parts of that, added up over all pictures.
+    parts: Vec<(&'static str, f32)>,
     /// Values worked out for each pixel of one picture, and solids for them.
     asked: [f32; 2],
     moved: bool,
@@ -95,6 +97,7 @@ fn run(
     let ms = |since: Instant| since.elapsed().as_secs_f32() * 1e3;
     let old = (tool.cuts.clone(), tool.camera);
     let (mut hand, mut turn, mut wait, mut took) = (vec![], vec![], vec![], vec![]);
+    let mut parts = vec![];
     look.fixed = Some(1);
     let started = Instant::now();
     let mut last = Instant::now();
@@ -111,11 +114,18 @@ fn run(
         }
         open.push_back(asked);
         let card: f32 = work.times().iter().map(|t| t.1).sum();
+        let new = work.times().to_vec();
         look.draw(&mut work, &canvas, &shown)?;
         work.send()?;
         if i >= FIRST {
             turn.push(ms(last));
             took.push(card);
+            for (name, ms) in new {
+                match parts.iter_mut().find(|p: &&mut (&str, f32)| p.0 == name) {
+                    Some(part) => part.1 += ms,
+                    None => parts.push((name, ms)),
+                }
+            }
         }
         last = Instant::now();
         if started.elapsed() > PATIENCE && i > 2 * FIRST {
@@ -147,6 +157,7 @@ fn run(
         wait,
         first,
         let_go,
+        parts: parts.iter().map(|&(n, ms)| (n, ms / took.len() as f32)).collect(),
         card: took,
         asked: counted,
         moved,
@@ -268,7 +279,7 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
             writeln!(
                 said,
                 "{what:<34} {:<9} wait {}   first {:6.1}   let go {:6.1}   picture {}   card {} ({:2.0}% over a slice)   \
-                 a pixel {:4.1} values, {:4.1} solids   hand {:.2} /{:.2}",
+                 a pixel {:4.1} values, {:4.1} solids   hand {:.2} /{:.2}   {}",
                 match (run.moved, good) {
                     (false, _) => "NO CUT",
                     (_, true) => "keeps up",
@@ -284,6 +295,11 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
                 run.asked[1],
                 hand[0],
                 hand[2],
+                run.parts
+                    .iter()
+                    .map(|(n, ms)| format!("{n} {ms:.1}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             )
         };
         for view in ["whole", "close", "flat"] {

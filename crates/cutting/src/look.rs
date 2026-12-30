@@ -41,7 +41,8 @@ const SOME: [&str; 4] = ["1 ray in some", "2 rays in some", "3 rays in some", "4
 // Bits of `View::what`; view.slang says what they mean.
 const AFRESH: u32 = 1;
 const CHANGED: u32 = 2;
-const QUARTER: u32 = 4;
+/// Pixels along the side of a tile: `TILE` in view.slang.
+const TILE: u32 = 8;
 
 /// `View` in view.slang.
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -75,6 +76,7 @@ struct Told {
     sum: u64,
     whose: u64,
     seen: u64,
+    clear: u64,
     counted: u64,
 }
 
@@ -89,7 +91,11 @@ struct MarksTold {
 pub struct Look {
     card: Arc<Card>,
     sort: Compute,
+    clear_tiles: Compute,
     trace: Compute,
+    /// The four steps of a quicker picture with one ray a pixel, for while things move, and the pixels one group of each does
+    /// along a side.
+    quick: [(&'static str, Compute, u32); 4],
     show: Paint,
     fill: Paint,
     cover: Buffer,
@@ -99,6 +105,8 @@ pub struct Look {
     whose: Buffer,
     /// How near and far each pixel's rays went, to tell which pixels a change touches.
     seen: Buffer,
+    /// How far the rays of each tile surely meet nothing.
+    clear: Buffer,
     /// What `sum` holds rays of, and how many each pixel has at least.
     of: Option<Shown>,
     rays: u32,
@@ -115,21 +123,28 @@ pub struct Look {
     ray: f32,
     /// Set to always send this many rays, whatever they take.
     pub fixed: Option<u32>,
-    /// Set to have each picture's work counted.
+    /// Set to have the work of each quick picture counted.
     pub counter: Option<Counter>,
 }
 
 /// Counts what the rays of a picture ask for, which is the same on every card.
 pub struct Counter {
-    count: Compute,
+    /// Finding how far tiles are clear, and the first three steps of a quick picture. The last one asks nothing.
+    count: [Compute; 4],
     zero: Buffer,
     counted: Buffer,
 }
 
 impl Counter {
     pub fn new(card: &Arc<Card>) -> Result<Counter> {
+        let program = |name| Compute::new(card, orrastra_gpu::code!("view"), name);
         Ok(Counter {
-            count: Compute::new(card, orrastra_gpu::code!("view"), "count")?,
+            count: [
+                program("count_tiles")?,
+                program("count_spots")?,
+                program("count_leaders")?,
+                program("count_others")?,
+            ],
             zero: Buffer::of(card, &[0u32; 2])?,
             counted: Buffer::new(card, 8, Memory::Read)?,
         })
@@ -155,7 +170,14 @@ impl Look {
         Ok(Look {
             card: card.clone(),
             sort: Compute::new(card, view, "sort")?,
+            clear_tiles: Compute::new(card, view, "clear_tiles")?,
             trace: Compute::new(card, view, "trace")?,
+            quick: [
+                ("spots", Compute::new(card, view, "spots")?, 8),
+                ("leaders", Compute::new(card, view, "leaders")?, 16),
+                ("others", Compute::new(card, view, "others")?, 8),
+                ("lights", Compute::new(card, view, "lights")?, 16),
+            ],
             show: Paint::new(card, view, "whole", "show", how(false))?,
             fill: Paint::new(card, marks, "corner", "fill", how(true))?,
             cover: Buffer::of(card, &letters.cover)?,
@@ -163,6 +185,7 @@ impl Look {
             sum: Buffer::new(card, 4, Memory::Card)?,
             whose: Buffer::new(card, 4, Memory::Card)?,
             seen: Buffer::new(card, 4, Memory::Card)?,
+            clear: Buffer::new(card, 4, Memory::Card)?,
             of: None,
             rays: 0,
             even: true,
@@ -220,6 +243,8 @@ impl Look {
                 self.sum = Buffer::new(&self.card, 16 * pixels, Memory::Card)?;
                 self.whose = Buffer::new(&self.card, 4 * pixels, Memory::Card)?;
                 self.seen = Buffer::new(&self.card, 8 * pixels, Memory::Card)?;
+                let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
+                self.clear = Buffer::new(&self.card, 4 * u64::from(tiles), Memory::Card)?;
             }
             if self.cells.bytes() < grid.many() * Cells::BYTES {
                 self.cells = Buffer::new(&self.card, grid.many() * Cells::BYTES, Memory::Card)?;
@@ -231,7 +256,7 @@ impl Look {
             (true, _) => AFRESH,
             (_, true) => 0,
             _ => CHANGED,
-        } | if !same && samples == 1 { QUARTER } else { 0 };
+        };
         let (low, high) = changed.unwrap_or_default();
         // as wide as a pixel at its far side
         let wide = camera.pixel(1.0)
@@ -264,21 +289,34 @@ impl Look {
             sum: self.sum.address(),
             whose: self.whose.address(),
             seen: self.seen.address(),
+            clear: self.clear.address(),
             counted: self.counter.as_ref().map_or(0, |c| c.counted.address()),
         };
         if !sorted {
             work.part("sort");
             work.compute(&self.sort, &told, grid.count.map(|c| c.div_ceil(4)));
         }
+        if let Some(c) = &self.counter {
+            work.copy(&c.zero, 0, &c.counted, 0, 8);
+        }
+        let groups = |side: u32| [width.div_ceil(side), height.div_ceil(side), 1];
+        if !same {
+            work.part("tiles");
+            let program = self.counter.as_ref().map_or(&self.clear_tiles, |c| &c.count[0]);
+            work.compute(program, &told, groups(TILE * 8));
+        }
         if !same || !self.finished() && (self.fixed.is_some() || !shown.held && self.moved.elapsed() >= self.rest) {
             self.even = afresh || same && self.even;
-            work.part((if self.even { RAYS } else { SOME })[samples as usize - 1]);
-            let mut trace = &self.trace;
-            if let Some(c) = &self.counter {
-                work.copy(&c.zero, 0, &c.counted, 0, 8);
-                trace = &c.count;
+            if !same && samples == 1 {
+                for (i, (name, program, side)) in self.quick.iter().enumerate() {
+                    work.part(name);
+                    let counts = self.counter.as_ref().and_then(|c| c.count.get(i + 1));
+                    work.compute(counts.unwrap_or(program), &told, groups(*side));
+                }
+            } else {
+                work.part((if self.even { RAYS } else { SOME })[samples as usize - 1]);
+                work.compute(&self.trace, &told, groups(8));
             }
-            work.compute(trace, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
             self.rays = match (afresh, same) {
                 (true, _) => samples,
                 (_, true) => self.rays + samples,
