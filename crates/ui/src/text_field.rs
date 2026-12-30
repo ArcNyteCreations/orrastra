@@ -27,7 +27,7 @@ pub(crate) struct Editing {
 
 /// How a field looks and works.
 #[derive(Clone, Copy)]
-pub struct Field<'a> {
+pub struct TextField<'a> {
     /// What it is for: read aloud, and shown while it is empty.
     pub label: &'a str,
     pub face: Face,
@@ -77,7 +77,7 @@ impl Ui {
     }
 
     /// A field with this text in it. Escape brings the old text back.
-    pub fn field(&mut self, id: Id, r: Rect, value: &str, how: Field) -> Option<Typed> {
+    pub fn text_field(&mut self, id: Id, r: Rect, value: &str, how: TextField) -> Option<Typed> {
         if value.len() > LONGEST && !self.typing(id) {
             self.framed(r, t::INPUT, t::EDGE, t::RADIUS);
             let text = "Too long to edit here";
@@ -327,7 +327,7 @@ impl Ui {
         None
     }
 
-    fn show_typing(&mut self, e: &mut Editing, id: Id, r: Rect, inner: Rect, how: Field) {
+    fn show_typing(&mut self, e: &mut Editing, id: Id, r: Rect, inner: Rect, how: TextField) {
         let s = self.input.scale;
         if how.framed {
             self.framed(r, t::INPUT, t::AMBER, t::RADIUS);
@@ -416,7 +416,7 @@ impl Ui {
         id: Id,
         r: Rect,
         text: &str,
-        how: Field,
+        how: TextField,
         typing: Option<(&Editing, &parley::Layout<()>, [f32; 2])>,
     ) {
         if !self.access_on {

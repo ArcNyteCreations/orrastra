@@ -27,8 +27,8 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/app` | The program, `orrastra.exe` |
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
 | `crates/scene` | A scene and its files. Nothing in a file is ever lost |
-| `crates/core` | The one list of tools, undo, jobs, Python, what the panels read. The same for every window |
-| `crates/view` | The 3D view, drawn into an image. The same for every window |
+| `crates/core` | The one list of tools, undo, jobs, Python, what the panels read. Knows no toolkit and no graphics card |
+| `crates/view` | The 3D view, drawn into an image. Knows no toolkit |
 | `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
 | `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
 | `assets` | Fonts and icons, with their licences |
@@ -36,6 +36,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |
 | `crates/cutting` | The cutting test of stage 1, a program of its own. Goes when the real cutter comes |
 | `docs/DESIGN.md` | How the parts fit together |
+| `docs/WORDS.md` | What the names in the code mean, and the rules for a new name |
 | `tests/old-app` | What the old app answers, to check ours against. Its README says how to use it |
 | `ci` | Scripts of the automatic build |
 
@@ -48,6 +49,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 - Outside code must be free and fit for GPL-3.0-or-later (`about.toml`; the build refuses the rest). Pin what is
   downloaded by its checksum.
 - Words on screen, in docs and in comments are plain and short. Use Blender's names for things Blender has.
+- Names in code follow [docs/WORDS.md](docs/WORDS.md): one word, one meaning. Search before you add a public name.
 
 ## Tests
 

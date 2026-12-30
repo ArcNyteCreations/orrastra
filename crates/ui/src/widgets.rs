@@ -7,7 +7,7 @@ use accesskit::{Action, ActionData, Role, Toggled};
 use crate::draw::{Quad, Rect, rect};
 use crate::theme as t;
 use crate::ui::{Button, Cursor, Id, Scrub, Ui};
-use crate::{Face, Field, Typed, reckon};
+use crate::{Face, TextField, Typed, reckon};
 
 /// What a number may be, and how it is shown.
 #[derive(Clone, Copy, Debug)]
@@ -114,13 +114,13 @@ impl Ui {
     /// number.
     pub fn number(&mut self, id: Id, r: Rect, label: &str, x: f64, how: &Numeric) -> Option<(f64, Option<u64>)> {
         if self.typing(id) {
-            let field = Field {
+            let field = TextField {
                 label,
                 face: Face::Mono,
                 lines: false,
                 framed: true,
             };
-            return match self.field(id, r, "", field) {
+            return match self.text_field(id, r, "", field) {
                 Some(Typed::Done(text) | Typed::Enter(text)) => reckon(&text).map(|x| (how.fit(x), None)),
                 _ => None,
             }

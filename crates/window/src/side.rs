@@ -6,7 +6,7 @@ use std::sync::Arc;
 use orrastra_core::RowKind;
 use orrastra_scene::{Kind, Name, Node, Setting, Value, kind};
 use orrastra_ui::accesskit::{Action, Role};
-use orrastra_ui::{Face, Field, Id, Item, Rect, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::Inside;
 use crate::form::numeric;
@@ -57,13 +57,13 @@ impl Inside {
         ui.fill(list, t::PANEL, t::PANEL_RADIUS);
         let mut top = list.top(40.0).shrink(6.0, 6.0);
         top.left(2.0);
-        let how = Field {
+        let how = TextField {
             label: "Search Objects",
             face: Face::Plain,
             lines: false,
             framed: true,
         };
-        match ui.field(Id::of("filter"), top, &self.filter, how) {
+        match ui.text_field(Id::of("filter"), top, &self.filter, how) {
             Some(Typed::Now(text)) => {
                 self.desk.filter(&text);
                 self.filter = text;
@@ -154,13 +154,13 @@ impl Inside {
                 ui.icon(inner.left(20.0), icon, 16.0, if on { t::AMBER } else { color });
                 inner.left(4.0);
                 if self.renaming.as_ref() == Some(&row.name) {
-                    let how = Field {
+                    let how = TextField {
                         label: "Name",
                         face: Face::Plain,
                         lines: false,
                         framed: true,
                     };
-                    match ui.field(id.and("name"), inner.shrink(0.0, 1.0), &row.label, how) {
+                    match ui.text_field(id.and("name"), inner.shrink(0.0, 1.0), &row.label, how) {
                         Some(Typed::Done(text) | Typed::Enter(text)) => {
                             self.renaming = None;
                             if *text != *row.label {
@@ -248,14 +248,14 @@ impl Inside {
             ui.label(head.cut_right(w), &more, Face::Plain, t::SMALL, t::TEXT_FAINT);
         }
         ui.label(head, &name, Face::Strong, t::BODY, t::TEXT);
-        let how = Field {
+        let how = TextField {
             label: "Filter settings",
             face: Face::Plain,
             lines: false,
             framed: true,
         };
         let field = side.top(32.0).shrink(8.0, 2.0);
-        match ui.field(Id::of("filter settings"), field, &self.settings_filter, how) {
+        match ui.text_field(Id::of("filter settings"), field, &self.settings_filter, how) {
             Some(Typed::Now(text)) => self.settings_filter = text,
             Some(Typed::Back(_)) => self.settings_filter.clear(),
             _ => {}
@@ -425,13 +425,13 @@ impl Inside {
                     Value::Null => String::new(),
                     v => v.write_short(),
                 };
-                let how = Field {
+                let how = TextField {
                     label: &label,
                     face: Face::Plain,
                     lines: false,
                     framed: true,
                 };
-                if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.field(id, row, &written, how)
+                if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
                     let plain = matches!(now, Value::Text(_));

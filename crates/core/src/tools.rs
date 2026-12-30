@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tools that are dragged in the 3D view. A drag is a plain value: it takes where the pointer is and gives a command, so
-//! every window, a script and a test drive the very same tool.
+//! the window, a script and a test drive the very same tool.
 
 use orrastra_scene::Value;
 

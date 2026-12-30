@@ -25,7 +25,7 @@ pub struct Reading {
     /// How many there are without the query.
     pub objects: usize,
     /// Every node, in the order of the file.
-    pub cards: Arc<[Arc<Card>]>,
+    pub cards: Arc<[Arc<NodeCard>]>,
     /// Where in `cards` a node is.
     pub places: Arc<HashMap<Name, u32>>,
     /// Card, output, card, input.
@@ -50,9 +50,9 @@ pub enum RowKind {
     Light,
 }
 
-/// How a node looks in the editor, the same in every window.
+/// How a node looks in the editor: its card. Not the graphics card, which is `orrastra_gpu::Card`.
 #[derive(Debug)]
-pub struct Card {
+pub struct NodeCard {
     pub name: Name,
     pub title: Name,
     pub group: Name,
@@ -64,7 +64,7 @@ pub struct Card {
     node: Arc<Node>,
 }
 
-impl Card {
+impl NodeCard {
     /// The title, a line for each plug, and one for each setting.
     pub fn height(&self) -> f32 {
         LINE * (1 + self.inputs.len().max(self.outputs.len()) + self.settings.len()) as f32 + 12.0
@@ -75,14 +75,14 @@ impl Card {
         [if output { CARD_WIDTH } else { 0.0 }, LINE * (place as f32 + 1.5) + 4.0]
     }
 
-    fn new(name: &Name, node: &Arc<Node>) -> Card {
+    fn new(name: &Name, node: &Arc<Node>) -> NodeCard {
         let kind = kind(&node.kind);
         let names = |all: Option<&Vec<orrastra_scene::Socket>>| {
             all.map_or(vec![], |all| all.iter().map(|s| s.id.clone()).collect())
         };
         let settings = kind.iter().flat_map(|k| &k.settings).take(SHOWN);
         let at = node.at();
-        Card {
+        NodeCard {
             name: name.clone(),
             title: kind.map_or(node.kind.clone(), |k| k.name.clone()),
             group: kind.map_or("".into(), |k| k.group.clone()),
@@ -189,7 +189,7 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
         });
         cards.push(match kept.filter(|c| Arc::ptr_eq(&c.node, node)) {
             Some(card) => card.clone(),
-            None => Arc::new(Card::new(name, node)),
+            None => Arc::new(NodeCard::new(name, node)),
         });
     }
     if !same {

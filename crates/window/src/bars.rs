@@ -207,8 +207,7 @@ impl Inside {
         let mut busy = false;
         for (i, job) in shown.take(3).enumerate() {
             busy = true;
-            let done = job.done().map_or(String::new(), |d| format!("  {:.0}%", d * 100.0));
-            let text = format!("{}{done}  {:.0} s", job.name, job.since().as_secs_f32());
+            let text = format!("{}  {:.0} s", job.name, job.since().as_secs_f32());
             let w = ui.width(&text, Face::Plain, t::SMALL) + 20.0;
             let r = left.left(w);
             ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::WARNING, 4.0);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,6 @@ pub struct Job {
     key: Name,
     began: Instant,
     stop: AtomicBool,
-    done: AtomicU32, // thousandths
 }
 
 impl Job {
@@ -50,18 +49,6 @@ impl Job {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
-    }
-
-    pub fn progress(&self, done: f32) {
-        self.done.store((done * 1000.0) as u32, Ordering::Relaxed);
-    }
-
-    /// How much is done, 0 to 1, where the job knows.
-    pub fn done(&self) -> Option<f32> {
-        match self.done.load(Ordering::Relaxed) {
-            0 => None,
-            d => Some(d as f32 / 1000.0),
-        }
     }
 
     pub fn since(&self) -> Duration {
@@ -118,7 +105,6 @@ impl Jobs {
             key: key.into(),
             began: Instant::now(),
             stop: AtomicBool::new(false),
-            done: AtomicU32::new(0),
         });
         let all: Work = Box::new(move |job| {
             if job.check().is_err() {

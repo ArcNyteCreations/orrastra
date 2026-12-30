@@ -17,6 +17,7 @@ winit.workspace = true
 [build-dependencies]
 orrastra-slang = { path = "../slang" }
 
+# for ../app/src/trouble.rs, which main.rs takes in by its path
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 

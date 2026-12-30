@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The three clocks a window is judged by, the same for every toolkit: how long it stands still, how long between two
+//! The three clocks the window is judged by: how long it stands still, how long between two
 //! pictures while something moves, and how long from the hand to the picture that shows it.
 
 use std::collections::VecDeque;

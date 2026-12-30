@@ -9,7 +9,7 @@ use std::sync::Arc;
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect as AccessRect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 
 use crate::draw::{Color, Draw, Frame, Quad, Rect, Sheet, rect};
-use crate::field::Editing;
+use crate::text_field::Editing;
 use crate::theme as t;
 use crate::{Face, Text};
 
