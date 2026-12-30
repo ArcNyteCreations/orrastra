@@ -112,6 +112,7 @@ impl Parts {
         let mut stand = Places::new(scene);
         let of_now = scene.differs(&results.scene).is_empty();
         let mut waits = false;
+        let selectable = scene.all_shown("selectable");
         for (i, (id, object)) in seen(scene).enumerate() {
             if i % 256 == 0 {
                 stop()?;
@@ -124,7 +125,7 @@ impl Parts {
                     frame: stand.frame(id, object),
                     display: display.unwrap_or_default().into(),
                     size: number(object.setting("display_size")),
-                    selectable: scene.shows(object, "selectable"),
+                    selectable: selectable(object),
                 });
                 continue;
             };
@@ -157,7 +158,7 @@ impl Parts {
                 continue;
             }
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
-            let selectable = scene.shows(object, "selectable");
+            let selectable = selectable(object);
             if let Some(before) = before
                 && before.place == place
                 && before.node == *node
@@ -258,8 +259,8 @@ impl Parts {
 
 /// The objects that are not hidden. By id, which is always the same order.
 fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
-    let all = scene.objects().iter();
-    all.filter(|(_, object)| scene.shows(object, "view"))
+    let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
+    all.filter(move |(_, object)| shown(object))
 }
 
 fn want(node: &Name) -> Want {

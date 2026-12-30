@@ -5,9 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Matrix, Name, Object, Rotation, Value, kind, object_setting};
+use orrastra_scene::{Matrix, Name, Object, Rotation, Scene, Value, kind, object_setting};
 
-use super::{Args, Command, PICKED, Run, TWO, Where, maybe, new, objects, one_of, parents, places, plain, text};
+use super::{
+    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
+};
 use crate::Edit;
 use crate::edit::checked;
 
@@ -74,7 +76,28 @@ pub(super) fn list() -> Vec<Command> {
                 "Remove what is picked. What it was the parent of stays in its place",
                 change(|e, a| {
                     let all = a.objects(&e.state)?;
-                    delete_all(e, &all)
+                    delete_free(e, all)
+                }),
+            )
+        },
+        Command {
+            words: "remove erase children",
+            inputs: vec![objects()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "delete_hierarchy",
+                "Delete Hierarchy",
+                ("Edit", 1),
+                "Remove what is picked with everything that goes along with it",
+                change(|e, a| {
+                    let picked = a.objects(&e.state)?;
+                    let all = with_children(&e.state.scene, &picked);
+                    let more = all.len() - picked.len();
+                    if more > 0 {
+                        e.say(format!("Deleted with {more} that went along"));
+                    }
+                    delete_free(e, all)
                 }),
             )
         },
@@ -85,6 +108,7 @@ pub(super) fn list() -> Vec<Command> {
             icon: Some("cut"),
             inputs: vec![objects(), new()],
             refuses: TWO,
+            unseen: Unseen::NotActive,
             ..plain(
                 "cut",
                 "Cut",
@@ -100,64 +124,13 @@ pub(super) fn list() -> Vec<Command> {
             icon: Some("join"),
             inputs: vec![objects(), new()],
             refuses: TWO,
+            unseen: Unseen::NotActive,
             ..plain(
                 "join",
                 "Join",
                 ("Object", 4),
                 "Join the others to the active one, picked last. Its name, place and origin stay",
                 change(|e, a| combine(e, a, "union")),
-            )
-        },
-        Command {
-            keys: &["H"],
-            words: "invisible",
-            inputs: vec![objects()],
-            refuses: PICKED,
-            long: true,
-            ..plain(
-                "hide",
-                "Hide",
-                ("Object", 5),
-                "Hide what is picked in the view",
-                change(|e, a| seen(e, a, "view", Some(false))),
-            )
-        },
-        Command {
-            keys: &["Alt+H"],
-            words: "unhide visible",
-            long: true,
-            ..plain(
-                "show_all",
-                "Show All",
-                ("Object", 5),
-                "Show everything that is hidden",
-                change(show_all),
-            )
-        },
-        Command {
-            words: "eye visible",
-            inputs: vec![objects()],
-            refuses: PICKED,
-            long: true,
-            ..plain(
-                "toggle_view",
-                "Show in View",
-                ("Object", 5),
-                "Show or hide in the view",
-                change(|e, a| seen(e, a, "view", None)),
-            )
-        },
-        Command {
-            words: "camera visible",
-            inputs: vec![objects()],
-            refuses: PICKED,
-            long: true,
-            ..plain(
-                "toggle_render",
-                "Show in Renders",
-                ("Object", 5),
-                "Show or hide in final renders",
-                change(|e, a| seen(e, a, "render", None)),
             )
         },
         Command {
@@ -307,6 +280,7 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
     let label = edit.state.scene.free_label(kind(id).map_or(id, |k| &k.name));
     let mut record = Object::new(&label, Some(&node));
     record.set("location", [x, y, z - low[2]].into());
+    super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
     edit.pick(vec![object]);
     Ok(())
@@ -318,6 +292,7 @@ fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
     record.set("location", location.into());
     record.set("display_type", args.text("type").into());
+    super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
     edit.pick(vec![object]);
     Ok(())
@@ -401,6 +376,40 @@ pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
     Ok(many)
 }
 
+/// These, and all that goes along with them, each once.
+pub(super) fn with_children(scene: &Scene, objects: &[Name]) -> Vec<Name> {
+    let mut all = objects.to_vec();
+    let mut seen: HashSet<Name> = objects.iter().cloned().collect();
+    let mut at = 0;
+    while at < all.len() {
+        let more = scene.children(&all[at]).filter(|c| seen.insert((*c).clone()));
+        let more: Vec<Name> = more.cloned().collect();
+        all.extend(more);
+        at += 1;
+    }
+    all
+}
+
+/// Removes objects, but for those that are locked against being picked in the view.
+pub(super) fn delete_free(edit: &mut Edit, all: Vec<Name>) -> Result<()> {
+    let scene = &edit.state.scene;
+    let free = |id: &Name| scene.objects().get(id).is_none_or(|o| !scene.is_locked(o));
+    let (free, locked): (Vec<Name>, Vec<Name>) = all.into_iter().partition(free);
+    if let Some(first) = locked.first() {
+        let name = edit.label(first);
+        let what = match locked.len() {
+            1 => format!("{name} is locked"),
+            many => format!("{name} and {} more are locked", many - 1),
+        };
+        ensure!(
+            !free.is_empty(),
+            "{what}, so nothing was deleted. Switch Selectable on first"
+        );
+        edit.say(format!("{what}, and stayed. Switch Selectable on to delete them too"));
+    }
+    delete_all(edit, &free)
+}
+
 /// Removes objects with the nodes only they were made of. What they were the parents of stays where it is.
 pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
     let gone: HashSet<&Name> = all.iter().collect();
@@ -420,21 +429,26 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
     for id in all {
         let node = edit.object(id)?.node().cloned();
         edit.remove_object(id);
-        let mut next = Vec::from_iter(node);
-        while let Some(node) = next.pop() {
-            let scene = &edit.state.scene;
-            if scene.nodes().get(&node).is_none()
-                || scene.objects_of(&node).next().is_some()
-                || scene.wires_out(&node).next().is_some()
-            {
-                continue;
-            }
-            next.extend(scene.wires_in(&node).map(|w| w.from.clone()));
-            edit.remove_node(&node);
-        }
+        node.into_iter().for_each(|node| delete_unused(edit, node));
     }
     edit.pick_what_is_left();
     Ok(())
+}
+
+/// Removes a node, with those it was made of, unless something still uses it.
+pub(super) fn delete_unused(edit: &mut Edit, node: Name) {
+    let mut next = vec![node];
+    while let Some(node) = next.pop() {
+        let scene = &edit.state.scene;
+        if scene.nodes().get(&node).is_none()
+            || scene.objects_of(&node).next().is_some()
+            || scene.wires_out(&node).next().is_some()
+        {
+            continue;
+        }
+        next.extend(scene.wires_in(&node).map(|w| w.from.clone()));
+        edit.remove_node(&node);
+    }
 }
 
 /// The node of an object's shape, and the output that carries it as a solid.
@@ -509,28 +523,6 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
         edit.say(format!("{users} objects share this shape, and all of them changed"));
     }
     edit.pick(vec![main]);
-    Ok(())
-}
-
-/// Turns the eye of objects for the view or for renders on, off or around.
-fn seen(edit: &mut Edit, args: &Args, eye: &str, to: Option<bool>) -> Result<()> {
-    for id in args.objects(&edit.state)? {
-        let mut object = edit.object(&id)?;
-        let on = object.is(eye);
-        object.set(eye, to.unwrap_or(!on).into());
-        edit.put_object(&id, object);
-    }
-    Ok(())
-}
-
-fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
-    let all = edit.state.scene.objects().iter();
-    let hidden: Vec<Name> = all.filter(|(_, o)| !o.is("view")).map(|(id, _)| id.clone()).collect();
-    for id in hidden {
-        let mut object = edit.object(&id)?;
-        object.set("view", true.into());
-        edit.put_object(&id, object);
-    }
     Ok(())
 }
 
