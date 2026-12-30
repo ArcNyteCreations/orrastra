@@ -6,6 +6,9 @@ use immutable_chunkmap::map::Map as Shared;
 
 use crate::Name;
 
+/// Between the places of two that were added one after the other, so that something can come in between.
+const GAP: u64 = 1 << 20;
+
 /// Many named things that remember their order. A copy costs nothing, and a changed copy shares all that did not change.
 #[derive(Clone)]
 pub struct Table<T> {
@@ -64,7 +67,7 @@ impl<T> Table<T> {
         let (name, place) = match self.all.get_full(name) {
             Some((name, old)) => (name.clone(), old.place),
             None => {
-                self.next += 1;
+                self.next += GAP;
                 (Name::from(name), self.next)
             }
         };
@@ -72,13 +75,74 @@ impl<T> Table<T> {
         self.all.insert_cow(name, Entry { place, what });
     }
 
+    /// Changes many at once, which is far quicker than one after the other. `how` says None for one that stays as it is.
+    pub fn change(&mut self, names: &[Name], mut how: impl FnMut(&T) -> Option<T>) {
+        let new = names.iter().filter_map(|n| {
+            let (name, old) = self.all.get_full(n)?;
+            let what = Arc::new(how(&old.what)?);
+            let place = old.place;
+            Some((name.clone(), Entry { place, what }))
+        });
+        let mut new: Vec<_> = new.collect();
+        if !new.is_sorted_by(|a, b| a.0 < b.0) {
+            new.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
+        self.all = self.all.insert_many(new);
+    }
+
     pub fn remove(&mut self, name: &str) -> Option<Arc<T>> {
         self.all.remove_cow(name).map(|e| e.what)
+    }
+
+    /// Moves these, as they are ordered here, to just before another one, or to the end. Looks at all: for commands that say they
+    /// take long. Gives how many got a new place.
+    pub fn put_before(&mut self, names: &[Name], before: Option<&str>) -> usize {
+        let mut placed = names.len();
+        let many = names.len() as u64;
+        let moved: std::collections::HashSet<&Name> = names.iter().collect();
+        let ends = |table: &Self| -> Option<(u64, u64)> {
+            let Some(to) = before.and_then(|b| table.all.get(b)) else {
+                return Some((table.next, table.next + (many + 1) * GAP));
+            };
+            let others = table.all.into_iter().filter(|(n, _)| !moved.contains(n));
+            let last = others.map(|(_, e)| e.place).filter(|p| *p < to.place).max();
+            let last = last.unwrap_or(0);
+            (to.place - last > many).then_some((last, to.place))
+        };
+        let (from, to) = ends(self).unwrap_or_else(|| {
+            // no room is left there: everything gets a new place
+            placed = self.len();
+            let all: Vec<Name> = self.in_order().into_iter().map(|(n, _)| n.clone()).collect();
+            for (name, i) in all.into_iter().zip(1..) {
+                self.put_at(&name, i * (many + 2).max(GAP));
+                self.next = i * (many + 2).max(GAP);
+            }
+            ends(self).expect("there is room now")
+        });
+        let step = (to - from) / (many + 1);
+        for (name, i) in names.iter().zip(1..) {
+            self.put_at(name, from + step * i);
+        }
+        self.next = self.next.max(from + step * many);
+        placed
+    }
+
+    fn put_at(&mut self, name: &str, place: u64) {
+        if let Some((name, entry)) = self.all.get_full(name) {
+            let (name, what) = (name.clone(), entry.what.clone());
+            self.all.insert_cow(name, Entry { place, what });
+        }
     }
 
     /// By name, which is quick.
     pub fn iter(&self) -> impl Iterator<Item = (&Name, &Arc<T>)> {
         self.all.into_iter().map(|(n, e)| (n, &e.what))
+    }
+
+    /// Whether both hold the same names in the same order.
+    pub fn same_order(&self, other: &Table<T>) -> bool {
+        let mut both = self.all.into_iter().zip(&other.all);
+        self.len() == other.len() && both.all(|((a, x), (b, y))| x.place == y.place && a == b)
     }
 
     /// In the order they were added. Sorts them all: for jobs.

@@ -516,3 +516,16 @@ fn collected_files_lie_beside_the_scene() {
     let there: Vec<_> = there.map(|p| fs::read_to_string(p).unwrap()).collect();
     assert!(there.len() == 3 && there.contains(&"oak".to_owned()), "{there:?}");
 }
+
+/// Groups of the old app had any color. Here there are eight, and the nearest one is taken.
+#[test]
+fn the_colors_of_old_groups_are_seen() {
+    let text = r#"{"format": {"name": "orrun-scene", "version": 69}, "graph": {"nodes": {}, "links": [], "sets": {
+        "Doors": {"colour": [0.1, 0.4, 1.0]}, "Walls": {"parent": "Doors"}, "Floor": {"colour": [0.5, 0.5, 0.5]}}}}"#;
+    let scene = Scene::read(text).unwrap();
+    let color = |id: &str| scene.collections().get(id).unwrap().color().map(|c| c.to_string());
+    assert_eq!(
+        [color("Doors"), color("Walls"), color("Floor")],
+        [Some("Blue".into()), None, None]
+    );
+}

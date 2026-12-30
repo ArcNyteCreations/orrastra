@@ -45,7 +45,7 @@ pub fn open(path: &Path, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<S
 }
 
 /// How a scene is saved, besides where.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct How<'a> {
     /// The file it was opened from. What lies beside that one comes along.
     pub from: Option<&'a Path>,
