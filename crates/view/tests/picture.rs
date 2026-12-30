@@ -95,9 +95,15 @@ fn a_click_picks_what_is_seen() {
         cut
     };
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
-    for (scene, many, (target, views)) in [(practice(), 2406, hall), (cut, 5, few), (cones, 5, few)] {
+    for (scene, many, (target, views)) in [
+        (practice(), 2406, hall),
+        (cut, 5, few),
+        (cones, 5, few),
+        (faces, 5, few),
+    ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
         assert!(parts.all.iter().all(|p| !p.shape.partly));
@@ -188,6 +194,14 @@ fn scale_looks_like_size() {
             assert!(seen > 2000 && off < seen / 50, "{kind}: {off} differ, {seen} seen");
         }
     }
+    // faces look like the shape with the same surface
+    let mut picture = |kind| {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default()).0;
+        drawn(&mut turns, &mut viewer, &parts, &Camera::FIRST, size)
+    };
+    let (faces, solid) = (picture("box_mesh"), picture("field_box"));
+    let off = faces.iter().zip(&solid).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+    assert!(off < 1000, "{off} differ"); // along edges
     // and 14 km from the middle of the world it is as steady as in it
     let mut at = |x: f64| {
         let place = format!(r#"{{"location": [{x}, {x}, 0], "rotation": [20, 30, 40], "scale": [2, 1, -1]}}"#);

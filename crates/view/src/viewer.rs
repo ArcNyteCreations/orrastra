@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::{Cells, Packed};
+use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Work};
 use orrastra_scene::{Matrix, Name};
 
@@ -110,6 +110,7 @@ pub struct Viewer {
     outside: Paint,
     inside: Paint,
     behind: Paint,
+    mesh: Paint,
     store: Buffer,
     used: u64,
     /// What is in the store.
@@ -147,6 +148,7 @@ impl Viewer {
             outside: paint("corner", "color")?,
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
+            mesh: paint("mesh_corner", "mesh_color")?,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
@@ -229,6 +231,7 @@ impl Viewer {
         };
         let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
+        let mut meshes: HashMap<&Arc<Body>, Vec<Thing>> = HashMap::new();
         for (object, Placed { at, body }) in shown
             .parts
             .all
@@ -284,6 +287,10 @@ impl Viewer {
                 turn,
                 back: there,
             };
+            if body.is_mesh() {
+                meshes.entry(body).or_default().push(thing);
+                continue;
+            }
             // the eye in its own space, with 2 mm to spare
             let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
             let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
@@ -299,11 +306,20 @@ impl Viewer {
             things: work.put(&list)?,
             field: Field::default(),
         };
+        // each once, in all of its places
+        let meshes = meshes.into_iter().map(|(body, places)| {
+            let things = work.put(&places)?;
+            Ok((Told { things, ..told }, body.many, places.len() as u32))
+        });
+        let meshes: Vec<_> = meshes.collect::<Result<_>>()?;
         let clear = (part == 0).then_some([0.0; 4]);
         let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
         work.paint(color, Some(depth), clear, |p| {
             p.only(row(part)..row(part + 1));
             p.draw(&self.behind, &told, 3, 1);
+            for (told, corners, places) in &meshes {
+                p.draw(&self.mesh, told, *corners, *places);
+            }
             if many > 0 {
                 p.draw(&self.outside, &told, 36, many);
             }
@@ -324,8 +340,13 @@ impl Viewer {
     /// Sees to it that the card has every body.
     fn keep(&mut self, work: &mut Work, parts: &Parts) -> Result<()> {
         let bytes = |b: &Body| {
-            let steps = size_of_val(&*b.packed) as u64;
-            (steps, (b.cells.many() * Cells::BYTES).next_multiple_of(16))
+            let [steps, corners] = b.data().map(|d| d.len() as u64);
+            let rest = if b.is_mesh() {
+                corners
+            } else {
+                b.cells.many() * Cells::BYTES
+            };
+            (steps, rest.next_multiple_of(16))
         };
         let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
             let mut seen = std::collections::HashSet::new();
@@ -367,8 +388,9 @@ impl Viewer {
         for body in add {
             let (steps, cells) = bytes(&body);
             let at = (self.used - start) as usize;
-            let packed: &[Packed] = &body.packed;
-            data[at..at + steps as usize].copy_from_slice(bytemuck::cast_slice(packed));
+            let [first, second] = body.data();
+            data[at..at + steps as usize].copy_from_slice(first);
+            data[at + steps as usize..][..second.len()].copy_from_slice(second);
             let field = Field {
                 steps: base + self.used,
                 cells: base + self.used + steps,
@@ -379,7 +401,7 @@ impl Viewer {
             };
             if body.sorts() {
                 sorts.push(field);
-            } else {
+            } else if !body.is_mesh() {
                 // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
                 let cell = [(1u32 << body.many) - 1, 0, 0, 0, 1.0e6f32.to_bits(), 1.0f32.to_bits()];
                 let all = &mut data[at + steps as usize..][..(body.cells.many() * Cells::BYTES) as usize];

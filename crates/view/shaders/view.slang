@@ -6,7 +6,7 @@ import field;
 
 struct Thing
 {
-    Field field;                // or, for a cone or a torus, only its one step: see Round
+    Field field;                // or, for a cone or a torus, only its one step: see Round; for triangles, see MeshPoint
     float3 at; uint color;
     float3 low; uint flags;
     float3 high; float unit;    // the recipe's own, in millimeters
@@ -58,6 +58,15 @@ void sort(uint3 id: SV_DispatchThreadID)
     if (all(id < told.field.count)) sort_cell(told.field, id);
 }
 
+// Where a point is in the picture.
+float4 on_picture(float3 p)
+{
+    View* v = told.view;
+    float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
+    if (v.flat_ != 0) return float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
+    return float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
+}
+
 struct Corner { float4 at: SV_Position; nointerpolation uint thing; };
 
 Corner place(uint i, uint n, bool near)
@@ -79,13 +88,7 @@ Corner place(uint i, uint n, bool near)
     float3 eye = by(t.back, v.flat_ != 0 ? v.back : -t.at);
     bool faces = (v.flat_ != 0 ? eye[axis] : eye[axis] - p[axis]) * out_ > 0;
     p = t.at + by(t.turn, p);
-    Corner o;
-    o.thing = n;
-    float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
-    if (faces != near) o.at = float4(0, 0, 0, 1);
-    else if (v.flat_ != 0) o.at = float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
-    else o.at = float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
-    return o;
+    return { faces != near ? float4(0, 0, 0, 1) : on_picture(p), n };
 }
 
 [shader("vertex")]
@@ -126,6 +129,18 @@ bool round_hit(Round* r, float3 from, float3 way, float cone, float reach, out H
     return false;
 }
 
+// The color of a thing where its surface faces this way.
+float4 lit(Thing* t, float3 normal)
+{
+    View* v = told.view;
+    // As a studio in front of the camera: one light from the upper left, a soft one from the right, and sky from above.
+    float3 n = float3(dot(normal, v.right), dot(normal, v.up), dot(normal, v.back));
+    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
+                + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(normal.z);
+    float3 color = float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255 * light;
+    return float4(sqrt(saturate(color)), (t.flags & PICKED) == 0 ? 1.0 : (t.flags & ACTIVE) != 0 ? 0.25 : 0.5);
+}
+
 struct Seen { float4 color; float depth; };
 
 Seen see(Corner c)
@@ -150,15 +165,9 @@ Seen see(Corner c)
     hit.far = (hit.far + start) * t.unit / scale;
     float3 up = hit.normal;
     hit.normal = normalize(t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z);
-    View* v = told.view;
-    // As a studio in front of the camera: one light from the upper left, a soft one from the right, and sky from above.
-    float3 n = float3(dot(hit.normal, v.right), dot(hit.normal, v.up), dot(hit.normal, v.back));
-    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
-                + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(hit.normal.z);
-    float3 color = float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255 * light;
     Seen s;
-    s.color = float4(sqrt(saturate(color)), (t.flags & PICKED) == 0 ? 1.0 : (t.flags & ACTIVE) != 0 ? 0.25 : 0.5);
-    s.depth = depth(-dot(r.from + r.way * hit.far, v.back));
+    s.color = lit(t, hit.normal);
+    s.depth = depth(-dot(r.from + r.way * hit.far, told.view.back));
     return s;
 }
 
@@ -166,6 +175,38 @@ Seen see(Corner c)
 float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
 [shader("fragment")]
 float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+
+// Triangles. `field.steps` are their points, `field.cells` for each corner which point it is.
+struct MeshPoint { float3 at; uint normal; }; // the normal on an octahedron, unfolded into a square; 0x80008000: none
+struct MeshCorner { float4 at: SV_Position; float3 from; float3 normal; nointerpolation uint thing; };
+
+[shader("vertex")]
+MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
+{
+    Thing* t = told.things + n;
+    MeshPoint* p = (MeshPoint*)t.field.steps + ((uint*)t.field.cells)[i];
+    MeshCorner o;
+    o.from = t.at + by(t.turn, p.at * t.unit);
+    o.at = on_picture(o.from);
+    float2 e = float2(int2(p.normal << 16, p.normal) >> 16) / 32767;
+    float3 up = float3(e, 1 - abs(e.x) - abs(e.y));
+    if (up.z < 0) up.xy = (1 - abs(up.yx)) * select(up.xy >= 0, float2(1), float2(-1));
+    o.normal = p.normal == 0x80008000 ? float3(0) : t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z;
+    o.thing = n;
+    return o;
+}
+
+[shader("fragment")]
+float4 mesh_color(MeshCorner c): SV_Target
+{
+    View* v = told.view;
+    float3 side = cross(ddx(c.from), ddy(c.from)), eye = v.flat_ != 0 ? v.back : -c.from;
+    float3 normal = all(c.normal == 0) ? side : c.normal; // flat, or smooth
+    // both sides are seen, each lit as if it were the front
+    if (dot(side, eye) < 0) side = -side;
+    if (dot(normal, side) < 0) normal = -normal;
+    return lit(told.things + c.thing, normalize(normal));
+}
 
 // Behind everything: the gray of the old view, and the ground's lines.
 [shader("vertex")]
