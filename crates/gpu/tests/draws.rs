@@ -190,6 +190,7 @@ fn the_card_can_be_shared() {
     std::thread::scope(|s| {
         let held = card.hold();
         let sends = s.spawn(move || work.send().unwrap());
+        drop(Image::new(&card, [8, 8], Format::Color).unwrap()); // images come and go meanwhile
         std::thread::sleep(Duration::from_millis(50));
         assert!(!sends.is_finished(), "ours waits while the queue is held");
         drop(held);

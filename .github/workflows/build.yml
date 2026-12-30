@@ -34,7 +34,9 @@ jobs:
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Test
-        run: cargo test --workspace --locked
+        run: |
+          $env:ORRASTRA_PYTHON = (Get-Command python).Source
+          cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked
       - name: Open the window and look at it

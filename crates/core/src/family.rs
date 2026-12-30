@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A program that goes together with everything it starts, and with us: also when Orrastra crashes.
+
+use std::io;
+use std::ops::{Deref, DerefMut};
+use std::process::Child;
+
+pub struct Whole {
+    child: Child,
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle, // Windows ends what is in it when this closes, whatever closes it
+}
+
+impl Deref for Whole {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl DerefMut for Whole {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Whole {
+    /// The program has to be the first of a process group of its own. When Orrastra goes without a word, it sees its input
+    /// end and has to end the group itself.
+    #[cfg(unix)]
+    pub fn of(child: Child) -> io::Result<Whole> {
+        Ok(Whole { child })
+    }
+
+    #[cfg(windows)]
+    pub fn of(mut child: Child) -> io::Result<Whole> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects as jobs;
+
+        let limits = jobs::JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: jobs::JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: jobs::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: the handle is new and only ours, `limits` is what this class of information asks for and its size is
+        // given, and the child's handle is open as long as `child` is.
+        let job = unsafe {
+            let job = jobs::CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                None
+            } else {
+                let job = OwnedHandle::from_raw_handle(job);
+                let set = jobs::SetInformationJobObject(
+                    job.as_raw_handle(),
+                    jobs::JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    size_of_val(&limits) as u32,
+                );
+                let put = set != 0 && jobs::AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) != 0;
+                put.then_some(job)
+            }
+        };
+        match job {
+            Some(job) => Ok(Whole { child, _job: job }),
+            None => {
+                let why = io::Error::last_os_error();
+                let _ = child.kill();
+                Err(why)
+            }
+        }
+    }
+}
+
+impl Drop for Whole {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        // SAFETY: only sends a signal. The child has not been waited for unless it ended by itself, and its number names
+        // its group as long as anything is in that.
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
