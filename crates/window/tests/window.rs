@@ -495,6 +495,19 @@ fn from_menu(s: &mut Stage, label: &str, line: &str) {
     s.click_on(line);
 }
 
+/// What is in the clipboard after "Copy All of These".
+fn copy_part(s: &mut Stage, part: &str) -> String {
+    point_at(s, part);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    s.step(vec![]);
+    let (_, line) = s.find("Copy All of These").unwrap();
+    s.go(line.middle());
+    s.press();
+    s.step(vec![Event::Release(Button::Left)]);
+    s.window.ui.asks.copy.take().unwrap()
+}
+
 /// Two boxes and a cylinder, all picked; the cylinder is the active one.
 fn three() -> Stage {
     let mut s = Stage::new();
@@ -638,6 +651,22 @@ fn a_number_is_dragged_stepped_copied_and_put_back() {
 fn many_picked_objects_change_together() {
     let mut s = three();
     assert_eq!(shown(&s, "Location X"), "differs");
+    // looked into and left, every one stays where it was
+    let steps = s.window.desk().history().done.len();
+    let was = all_of(&s, "location");
+    for end in ["Return", "Tab"] {
+        s.click_on("Location X");
+        s.key(end);
+        s.key("Escape");
+    }
+    s.click_on("Location X");
+    s.click_on("Rotation X");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(
+        (all_of(&s, "location"), s.window.desk().history().done.len()),
+        (was, steps)
+    );
     assert_ne!(shown(&s, "Location Y"), "differs");
     typed(&mut s, "Location Y", "2");
     assert!(all_of(&s, "location").iter().all(|l| l[1] == 2.0));
@@ -795,15 +824,7 @@ fn several_numbers_are_changed_in_one_go() {
     typed(&mut s, "Rotation Z", "30");
 
     // a part of the settings goes to another object, mirrored
-    point_at(&mut s, "Transform");
-    s.step(vec![Event::Press(Button::Right, 1)]);
-    s.step(vec![Event::Release(Button::Right)]);
-    s.step(vec![]);
-    let (_, line) = s.find("Copy All of These").unwrap();
-    s.go(line.middle());
-    s.press();
-    s.step(vec![Event::Release(Button::Left)]);
-    let copied = s.window.ui.asks.copy.take().unwrap();
+    let copied = copy_part(&mut s, "Transform");
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 2);
     let before = steps(&s);
@@ -849,6 +870,27 @@ fn a_whole_transform_goes_to_another_object() {
             .collect::<Vec<_>>();
         let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
         assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
+        // as text too, onto one that is written another way
+        let copied = copy_part(&mut s, "Transform");
+        s.window.desk().run("add_cone", []);
+        s.until(|n| n.picked.len() == 1);
+        let other = if mode == "XYZ" { "QUATERNION" } else { "XYZ" };
+        let cone = s.now().active.clone().unwrap();
+        let of = [
+            ("object", Value::Text(cone.clone())),
+            ("param", "rotation_mode".into()),
+            ("value", other.into()),
+        ];
+        s.window.desk().run("set_object_param", of);
+        s.until(|_| true);
+        from_menu(&mut s, "Transform", "Paste");
+        s.step(vec![Event::Paste(copied)]);
+        s.until(|_| true);
+        let turn = s.now().scene.world(&cone).unwrap().turn;
+        let far = turns[0].iter().flatten().zip(turn.iter().flatten());
+        assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turn:?}");
+        s.window.desk().run("select_all", []);
+        s.until(|n| n.picked.len() == 3);
         // and all the way back, whatever way it is written
         from_menu(&mut s, "Transform", "Reset All of These");
         s.until(|_| true);

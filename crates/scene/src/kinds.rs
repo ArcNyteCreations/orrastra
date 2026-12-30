@@ -72,6 +72,9 @@ impl Setting {
             let Some(x) = v.number() else {
                 return Some(format!("{} takes a number", self.name));
             };
+            if x.is_nan() {
+                return Some(format!("{} takes a number, and this is none", self.name));
+            }
             let unit = if self.unit.is_empty() { "" } else { " " };
             if x < r.min {
                 return Some(format!("{} is at least {}{unit}{}", self.name, r.min, self.unit));

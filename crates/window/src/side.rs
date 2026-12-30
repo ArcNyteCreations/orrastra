@@ -703,9 +703,15 @@ impl Inside {
         if mirrored {
             mirror(&mut new);
         }
+        // also what doesn't show here now: a rotation comes with the mode it is written in
+        let part = object_settings().find(|(part, _)| matches!(of, Of::Object(..)) && *part == title);
+        let takes = |id: &Name| match part {
+            Some((_, whole)) => whole.iter().any(|s| s.id == *id),
+            None => all.iter().any(|s| s.id == *id),
+        };
         let new: Vec<_> = new
             .iter()
-            .filter(|(id, _)| all.iter().any(|s| s.id == **id))
+            .filter(|(id, _)| takes(id))
             .map(|(id, value)| (id.clone(), value.clone()))
             .collect();
         let locked = new.iter().filter(|(id, _)| of.locked(id)).count();

@@ -395,8 +395,8 @@ impl Ui {
         };
         let along = std::mem::take(&mut self.along);
         let several = how.mixed || !along.is_empty();
-        // Left as it was offered: the exact number behind the rounded one stays. One that is typed for several counts always.
-        if !self.touched && !several {
+        // Left as it was offered: the exact number behind the rounded one stays, and those of all others it stands for.
+        if !self.touched {
             self.rolls = None;
             return None;
         }
