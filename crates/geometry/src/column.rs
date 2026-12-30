@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -9,6 +8,7 @@ use bytemuck::Pod;
 use orrastra_store::Block;
 
 use crate::bits::BitsMaker;
+use crate::look::Loaded;
 use crate::{Bench, Bits};
 
 /// The most rows in a block.
@@ -133,15 +133,10 @@ impl Column {
         cuts: &Cuts,
         size: usize,
         from: Vec<Column>,
-        make: impl Fn(u64, &[Cow<[f32]>]) -> Result<Vec<T>> + Send + Sync + 'static,
+        make: impl Fn(u64, &[Loaded]) -> Result<Vec<T>> + Send + Sync + 'static,
     ) -> Result<Column> {
         Column::make_each(bench, cuts, size, move |i, rows| {
-            let bytes: Vec<_> = from.iter().map(|c| c.blocks[i].read()).collect::<Result<_>>()?;
-            let columns: Vec<Cow<[f32]>> = from
-                .iter()
-                .zip(&bytes)
-                .map(|(c, b)| c.as_reals(b))
-                .collect::<Result<_>>()?;
+            let columns: Vec<Loaded> = from.iter().map(|c| c.hold(i)).collect::<Result<_>>()?;
             make(rows.start, &columns)
         })
     }
@@ -240,18 +235,19 @@ impl Column {
 
     /// Does something with the rows of one block as numbers with decimals, whatever they are.
     pub fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
-        let bytes = self.blocks[i].read()?;
-        Ok(with(&self.as_reals(&bytes)?))
+        Ok(with(&self.hold(i)?))
     }
 
-    fn as_reals<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, [f32]>> {
+    /// The rows of one block as numbers with decimals, whatever they are.
+    pub(crate) fn hold(&self, i: usize) -> Result<Loaded> {
+        let bytes = self.blocks[i].read()?;
         Ok(match self.kind {
-            ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(bytes)),
-            ColumnKind::Whole => bytemuck::cast_slice::<_, i64>(bytes)
-                .iter()
-                .map(|x| *x as f32)
-                .collect(),
-            ColumnKind::Yes => bytes.iter().map(|x| f32::from(*x)).collect(),
+            ColumnKind::Real(_) => Loaded::There(bytes),
+            ColumnKind::Whole => {
+                let whole: &[i64] = bytemuck::cast_slice(&bytes);
+                Loaded::Made(whole.iter().map(|x| *x as f32).collect())
+            }
+            ColumnKind::Yes => Loaded::Made(bytes.iter().map(|x| f32::from(*x)).collect()),
             ColumnKind::Text => bail!("it holds text, not numbers"),
         })
     }

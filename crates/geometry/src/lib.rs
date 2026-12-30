@@ -6,14 +6,20 @@ mod bits;
 mod carry;
 mod column;
 pub mod copies;
+mod evaluator;
 mod formula;
 #[allow(clippy::module_inception)]
 mod geometry;
 mod held;
+mod look;
 pub mod near;
 pub mod noise;
+mod picture;
+mod radial;
 pub mod random;
+mod row_math;
 mod rows;
+mod textures;
 pub mod vector;
 
 use std::sync::Arc;
@@ -24,10 +30,15 @@ use orrastra_store::Store;
 
 pub use bits::Bits;
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
-pub use formula::{Compare, Evaluator, Formula, Math, MathTwo, Numbers, ValueKind};
+pub use evaluator::{Evaluator, Numbers};
+pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use held::{Edges, Held};
+pub use look::{Here, Loaded, Look};
+pub use picture::{Dots, Picture, Wrap, light};
+pub use row_math::{BitMath, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};
+pub use textures::{Feature, Fractal, Metric};
 
 /// Where data is worked out: the job that does it, and the store its blocks go to.
 #[derive(Clone)]

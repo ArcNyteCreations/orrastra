@@ -5,7 +5,7 @@ use std::array::from_fn;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_geometry::noise::{curl, noise, rand};
-use orrastra_geometry::{Column, ColumnKind, Domain, Geometry};
+use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Loaded};
 
 use super::{code, group, named};
 use crate::{Call, Data, NodeCode, Reads, Sort};
@@ -91,7 +91,7 @@ fn worked(
         geometry.points.get("P").expect("points have a place").clone(),
     );
     let name = to.to_string();
-    let run = move |all: &[std::borrow::Cow<[f32]>]| -> Result<Vec<f32>> {
+    let run = move |all: &[Loaded]| -> Result<Vec<f32>> {
         let many = all.last().expect("the places").len() / 3;
         let mut made = Vec::with_capacity(many * size);
         let mut rows = vec![[0.0; 4]; reads.len()];

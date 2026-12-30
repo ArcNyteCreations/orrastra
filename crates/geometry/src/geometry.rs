@@ -2,17 +2,18 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, bail};
 use orrastra_store::Block;
 
 use crate::Bench;
 use crate::bits::{Bits, BitsMaker};
 use crate::column::{Column, ColumnKind, Cuts, Element};
-use crate::formula::{Evaluator, Formula, Numbers, ValueKind};
+use crate::formula::{Formula, ValueKind};
+use crate::look::Here;
 use crate::rows::Rows;
 
 /// Which part of a geometry an attribute belongs to. Blender's word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Domain {
     Point,
     /// A corner of a face or a point of a curve: a point as one of them uses it.
@@ -168,7 +169,6 @@ impl Geometry {
     ) -> Result<Geometry> {
         let mut formulas = vec![];
         for (name, formula) in all {
-            formula.check()?;
             let formula = match *name {
                 "P" if domain == Domain::Point && formula.size() != 3 => formula.to(ValueKind::Vector),
                 _ => formula.clone(),
@@ -182,23 +182,9 @@ impl Geometry {
                 }
             });
         }
-        let kinds: Vec<ValueKind> = formulas.iter().map(Formula::kind).collect();
-        let sizes: Vec<usize> = formulas.iter().map(Formula::size).collect();
-        let (store, whole) = (bench.store.clone(), kinds.clone());
-        let blocks: Vec<Vec<Block>> = self.worked_out(bench, domain, &formulas, move |_, made| {
-            let put = made.iter().zip(&whole).map(|(numbers, kind)| match kind {
-                ValueKind::Whole | ValueKind::Yes => store.put(bytemuck::cast_slice(&as_whole(numbers))),
-                _ => store.put(bytemuck::cast_slice(numbers)),
-            });
-            put.collect()
-        })?;
+        let made = Here::new(self, bench, domain).work(&formulas, true)?;
         let mut new = self.clone();
-        for (k, (name, _)) in all.iter().enumerate() {
-            let kind = match kinds[k] {
-                ValueKind::Whole | ValueKind::Yes => ColumnKind::Whole,
-                _ => ColumnKind::Real(sizes[k]),
-            };
-            let column = Column::from_blocks(kind, blocks.iter().map(|b| b[k].clone()).collect());
+        for ((name, _), column) in all.iter().zip(made) {
             new.rows_mut(domain).set(name, column);
         }
         Ok(new)
@@ -213,36 +199,7 @@ impl Geometry {
         formulas: &[Formula],
         with: impl Fn(u64, Vec<Vec<f32>>) -> Result<T> + Send + Sync + 'static,
     ) -> Result<Vec<T>> {
-        let evaluator = Evaluator::new(formulas);
-        let reads: Vec<Option<Column>> = evaluator
-            .reads
-            .iter()
-            .map(|name| self.seen_from(bench, domain, name))
-            .collect::<Result<_>>()?;
-        let cuts = self.rows(domain).cuts.clone();
-        bench.job.share(cuts.blocks(), move |i| {
-            let mut held = vec![];
-            for column in &reads {
-                held.push(match column {
-                    Some(c) => Some((c.reals(i, <[f32]>::to_vec)?, c.size())),
-                    None => None,
-                });
-            }
-            let inputs: Vec<Option<Numbers>> = held
-                .iter()
-                .map(|h| {
-                    let (numbers, size) = h.as_ref()?;
-                    Some(Numbers { numbers, size: *size })
-                })
-                .collect();
-            let rows = cuts.of(i);
-            let made = evaluator.run(rows.start, (rows.end - rows.start) as usize, &inputs);
-            ensure!(
-                made.iter().flatten().all(|x| x.is_finite()),
-                "a value is not a number or is infinite somewhere (a power that is too large?)"
-            );
-            with(rows.start, made)
-        })
+        Here::new(self, bench, domain).each(formulas, with)
     }
 
     /// What formulas give, all rows at once. Ask [`Bench::needs`] first.
@@ -560,11 +517,6 @@ fn each_block<T: Element>(
         store.put(bytemuck::cast_slice(&new))
     })?;
     Ok(Column::from_blocks(column.kind, blocks))
-}
-
-/// Numbers rounded, halves up.
-fn as_whole(numbers: &[f32]) -> Vec<i64> {
-    numbers.iter().map(|x| (f64::from(*x) + 0.5).floor() as i64).collect()
 }
 
 /// `5`, `0-9` or `0-99:2`: the first, the last and how far apart.

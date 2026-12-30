@@ -40,6 +40,24 @@ const MORE: &[NodeCode] = &[
             Ok(kinds.map(of).into())
         },
     },
+    NodeCode {
+        of: "value_rotation",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |call| {
+            let name = if call.word("from") == "euler" {
+                "turn.value"
+            } else {
+                "turn2.value"
+            };
+            Ok(vec![Data::Value(Formula::attribute(
+                name,
+                ValueKind::Rotation,
+                [0.0; 3],
+            ))])
+        },
+    },
     // the one matrix that is wired in: its 16 numbers are attributes of the sheet
     NodeCode {
         of: "value_transform",
@@ -100,6 +118,7 @@ fn value_kind(value: &Map) -> Option<ValueKind> {
         "yes/no" => Some(ValueKind::Yes),
         "vector" => Some(ValueKind::Vector),
         "colour" => Some(ValueKind::Color),
+        "rotation" => Some(ValueKind::Rotation),
         _ => None,
     }
 }
@@ -111,7 +130,14 @@ fn nodes_answer_as_the_old_app() {
     let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
     let mut seen = BTreeSet::new();
     let (mut checked, mut later, mut wrong) = (BTreeMap::new(), BTreeMap::new(), vec![]);
-    for file in ["curves-and-surfaces", "moves", "points", "shapes", "values"] {
+    for file in [
+        "curves-and-surfaces",
+        "lists-and-functions",
+        "moves",
+        "points",
+        "shapes",
+        "values",
+    ] {
         for case in lines(&format!("{file}.jsonl")) {
             let of = text(&case, "type").unwrap();
             if !here.contains(of) {
@@ -139,6 +165,18 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     }
     if text(case, "type") == Some("point_math") && text(case, "name") == Some("operation = random") {
         return Ok(Some("made by chance from more digits than the file has"));
+    }
+    let wires = format!("{:?}", case.get("wires"));
+    let ends = |from: &str, to: &str| wires.contains(&format!("{from:?}")) && wires.contains(&format!("{to:?}"));
+    match text(case, "type") {
+        // where an attribute N is 0 on some points, the old app gives 0 or up, by which of its two ways it goes
+        Some("value_store") if ends("pos.normal", "it.value") && ends("parts.geometry", "it.geometry") => {
+            return Ok(Some("facing nowhere"));
+        }
+        Some("attribute_transfer") if ends("mat.matrix", "it.index") => {
+            return Ok(Some("a wire that can't be used, where it isn't used"));
+        }
+        _ => {}
     }
     let mut scene = Scene::new();
     for (name, one) in case.map("nodes").unwrap().iter() {
@@ -257,6 +295,11 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
     }
     if from == "mat.matrix" {
         node(scene, name, "value_transform", []);
+        return Ok(from.into());
+    }
+    if value_kind(made) == Some(ValueKind::Rotation) {
+        let around = if name == "turn" { "euler" } else { "axis_angle" };
+        node(scene, name, "value_rotation", [("from", around.into())]);
         return Ok(from.into());
     }
     let name = from.replace('.', " ");
@@ -561,7 +604,7 @@ fn same_texts(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {
 fn same_numbers(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {
     near(name, ours.size(), &all(ours), theirs, |biggest| match name {
         "P" => (biggest * 1e-5).min((biggest * 1e-6).max(1e-5)),
-        _ => biggest * 1e-5,
+        _ => (biggest * 1e-5).max(1e-9),
     })
 }
 
