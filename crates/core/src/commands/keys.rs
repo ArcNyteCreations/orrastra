@@ -392,8 +392,9 @@ fn can_have_keys(thing: &Whose, param: &str) -> Result<()> {
     Ok(())
 }
 
-/// A key on each number of a setting, or on one of them, holding what it is now.
-fn put_key(action: &mut Action, frame: f64, param: &str, now: &Value) -> Result<()> {
+/// A key on each number of a setting, or on one of them, holding what it is now. The first one holds what was typed: layers
+/// stay on top of it.
+fn put_key(action: &mut Action, frame: f64, param: &str, now: &Value, typed: &Value) -> Result<()> {
     let setting = setting_of(param);
     let paths = match () {
         () if action.channel(setting).is_some() => vec![setting.to_string()],
@@ -401,9 +402,12 @@ fn put_key(action: &mut Action, frame: f64, param: &str, now: &Value) -> Result<
         () => channels_of(setting, now),
     };
     for path in paths {
-        let value = part_of(&path, now).ok_or_else(|| anyhow!("There is no {path}"))?;
+        let part = |of| part_of(&path, of).ok_or_else(|| anyhow!("There is no {path}"));
         let channel = action.channel(&path).cloned();
-        let key = key_for(channel.as_ref(), frame, &value, &value);
+        let key = match &channel {
+            Some(channel) => key_for(channel, frame, &part(now)?, &part(now)?, &[]),
+            None => part(typed)?,
+        };
         action.set_channel(&path, Some(with_key(channel.as_ref(), frame, key)));
     }
     Ok(())
@@ -419,10 +423,11 @@ fn insert(edit: &mut Edit, args: &Args) -> Result<()> {
             _ => "rotation",
         };
         let all = [("location", "location"), ("rotation", rotation), ("scale", "scale")];
-        let label = edit.label(id);
+        let (label, typed) = (edit.label(id), object.clone());
         edit.keys_of(id, &mut object, &label, |action| {
             for (_, setting) in all.iter().filter(|(name, _)| what == "place" || what == *name) {
-                put_key(action, frame, setting, now.setting(setting).unwrap_or(&Value::Null))?;
+                let of = |object: &Object| object.setting(setting).cloned().unwrap_or(Value::Null);
+                put_key(action, frame, setting, &of(&now), &of(&typed))?;
             }
             Ok(())
         })?;
@@ -455,8 +460,14 @@ fn set_key(edit: &mut Edit, args: &Args) -> Result<()> {
             Whose::Node(id, _) => edit.set(id, &setting, value)?,
         }
     }
-    let now = now_of(edit, &whose(edit, args)?, &setting)?;
-    with_action(edit, args, |action| put_key(action, frame, &param, &now))
+    let thing = whose(edit, args)?;
+    let now = now_of(edit, &thing, &setting)?;
+    let typed = match &thing {
+        Whose::Object(id, _) => Keyed::get(&edit.bare_object(id)?, &setting),
+        Whose::Node(id, _) => Keyed::get(&edit.bare_node(id)?, &setting),
+    };
+    let typed = typed.unwrap_or_else(|| now.clone());
+    with_action(edit, args, |action| put_key(action, frame, &param, &now, &typed))
 }
 
 fn now_of(edit: &Edit, thing: &Whose, setting: &str) -> Result<Value> {

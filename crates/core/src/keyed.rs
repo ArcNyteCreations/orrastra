@@ -130,18 +130,38 @@ fn paths_of(setting: &str, value: &Value) -> Vec<String> {
 }
 
 /// What the key at a frame has to hold, for the channel to give `now` there in place of `was`. What modifiers and layers add stays.
-pub(crate) fn key_for(channel: Option<&Value>, frame: f64, was: &Value, now: &Value) -> Value {
-    let (Some(was), Some(to), Some(channel)) = (was.number(), now.number(), channel) else {
-        return now.clone();
-    };
+/// `shows` is how much of a change of each number the layers let through.
+pub(crate) fn key_for(channel: &Value, frame: f64, was: &Value, now: &Value, shows: &[f64]) -> Value {
     let mut plain = Channel::read(channel);
     plain.modifiers.clear();
-    let bare = plain.at(frame).and_then(|v| v.number()).unwrap_or(was);
-    if bare == was {
-        now.clone()
-    } else {
-        (bare + (to - was)).into()
+    under(&plain.at(frame).unwrap_or_else(|| was.clone()), was, now, shows)
+}
+
+/// What has to stand below the layers in place of `bare`, for `now` to be seen on top of them in place of `was`.
+fn under(bare: &Value, was: &Value, now: &Value, shows: &[f64]) -> Value {
+    if let (Some(a), Some(b), Some(c)) = (bare.list(), was.list(), now.list())
+        && a.len() == b.len()
+        && b.len() == c.len()
+    {
+        let one = |i: usize| under(&a[i], &b[i], &c[i], shows.get(i..).unwrap_or_default());
+        return Value::List((0..a.len()).map(one).collect());
     }
+    let shows = shows.first().copied().unwrap_or(1.0);
+    match (bare.number(), was.number(), now.number()) {
+        (Some(bare), Some(was), Some(now)) if was == now => bare.into(),
+        (Some(bare), Some(was), Some(now)) if bare != was || shows != 1.0 => (bare + (now - was) / shows).into(),
+        _ => now.clone(),
+    }
+}
+
+/// The same with another number at the end of a channel's path.
+fn with_part(value: &Value, path: &str, part: Value) -> Value {
+    let mut all = value.list().unwrap_or_default().to_vec();
+    let at = PARTS.iter().position(|p| path.ends_with(p)).unwrap_or(0);
+    if let Some(one) = all.get_mut(at) {
+        *one = part;
+    }
+    Value::List(all.into())
 }
 
 fn is_mute(channel: &Value) -> bool {
@@ -243,12 +263,36 @@ impl Edit {
                     let setting = setting.replace('_', " ");
                     self.failed = Some(format!("{setting} has an expression here. Take it away first"));
                 }
+                let shows: Vec<f64> = match &action {
+                    // one for each number of a setting that has its keys in one channel
+                    Some((_, a)) if after.list().is_some() && path == *setting => channels_of(&setting, &after)
+                        .iter()
+                        .map(|p| a.shows_through(p))
+                        .collect(),
+                    Some((_, a)) => vec![a.shows_through(&path)],
+                    None => vec![],
+                };
+                let each = |i: usize, v: &Value| v.list().and_then(|l| l.get(i)).unwrap_or(v).clone();
+                let covered = |(i, shows): (usize, &f64)| shows.abs() < 1e-6 && each(i, &from) != each(i, &to);
+                if shows.iter().enumerate().any(covered) && self.failed.is_none() {
+                    self.failed = Some(format!(
+                        "A layer takes the place of the {} here. Mute the layer first",
+                        setting.replace('_', " ")
+                    ));
+                }
                 let channel = keys
                     .as_ref()
                     .and_then(|a| a.channel(&path))
                     .filter(|c| !is_mute(c))
                     .cloned();
                 if channel.is_none() && !has {
+                    // what is typed is changed, and the layers stay on top of it
+                    let typed = part_of(&path, &typed).map(|typed| under(&typed, &from, &to, &shows));
+                    left = match (path == *setting, &left, typed) {
+                        (true, Value::List(_), _) | (_, _, None) => left,
+                        (true, _, Some(typed)) => typed,
+                        (_, _, Some(typed)) => with_part(&left, &path, typed),
+                    };
                     continue;
                 }
                 if let (Some(channel), Some(keys)) = (&channel, &mut keys)
@@ -259,19 +303,14 @@ impl Edit {
                         Some(with_key(
                             Some(channel),
                             frame,
-                            key_for(Some(channel), frame, &from, &to),
+                            key_for(channel, frame, &from, &to, &shows),
                         )),
                     );
                     changed = true;
                 }
                 left = match (path == *setting, &left, part_of(&path, &typed)) {
                     (true, ..) => typed.clone(),
-                    (_, Value::List(all), Some(typed)) => {
-                        let part = PARTS.iter().position(|p| path.ends_with(p)).unwrap_or(0);
-                        let mut all = all.to_vec();
-                        all[part] = typed;
-                        Value::List(all.into())
-                    }
+                    (_, Value::List(_), Some(typed)) => with_part(&left, &path, typed),
                     _ => left,
                 };
             }

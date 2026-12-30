@@ -129,6 +129,70 @@ fn what_is_done_at_a_frame_becomes_a_key_there() {
     assert_eq!(object(&edit, "Cube"), bare, "what is typed is left alone");
 }
 
+/// Layers lie over the keys: what the hand does has to show through them, or it is refused.
+#[test]
+fn a_change_under_a_layer_ends_where_it_was_put() {
+    let mut base = moving();
+    let cube = id(&base, "Cube");
+    let action = object(&base, "Cube").action().unwrap().clone();
+    let layers = |mode: &str, weight: f64| {
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 2}}, "graph": {{"actions": {{"a": {{"layers": [{{"id": "l",
+            "mode": "{mode}", "weight": {weight}, "channels": {{"location.x": [[0, 4.0, "linear"]], "delta_scale.x": [[0, 0.5, "linear"]]}}}}]}}}}}}}}"#
+        );
+        let scene = orrastra_scene::Scene::read(&text).unwrap();
+        scene.actions().get("a").unwrap().all().get("layers").unwrap().clone()
+    };
+    let now = |edit: &Edit, frame: f64, setting: &str| {
+        let scene = &edit.state.scene;
+        let time = Time { frame, fps: 24.0 };
+        let object =
+            (orrastra_nodes::at(time).object)(scene, &cube, scene.objects().get(&cube).unwrap(), time).into_owned();
+        object.setting(setting).and_then(Value::numbers::<3>).unwrap()
+    };
+    let of = |param: &str, value: Value| args([("object", "Cube".into()), ("param", param.into()), ("value", value)]);
+    let bare = Object::clone(&object(&base, "Cube"));
+    for (mode, weight) in [("add", 0.5), ("replace", 0.25), ("replace", 1.0)] {
+        let mut all = base.state.scene.actions().get(&action).unwrap().all().clone();
+        all.set("layers", layers(mode, weight));
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 2}}, "graph": {{"actions": {{"a": {}}}}}}}"#,
+            Value::Map(all).write_short()
+        );
+        let read = orrastra_scene::Scene::read(&text).unwrap();
+        let new = orrastra_scene::Action::clone(read.actions().get("a").unwrap());
+        base.scene().set_action(&action, Some(new));
+        // with keys below the layer, and without any
+        for (setting, to) in [("location", [7.0, 1.0, 2.0]), ("delta_scale", [3.0, 1.0, 2.0])] {
+            let mut edit = Edit::new(base.state.clone());
+            let did = tried(&mut edit, 5.0, "set_object_param", of(setting, to.into()));
+            if weight == 1.0 {
+                assert!(did.unwrap_err().contains("A layer takes the place"));
+                continue;
+            }
+            did.unwrap();
+            let is = now(&edit, 5.0, setting);
+            assert!(
+                (0..3).all(|i| (is[i] - to[i]).abs() < 1e-9),
+                "{mode} {weight} {setting}: {is:?}"
+            );
+            // a key where there was none changes nothing
+            go(
+                &mut edit,
+                5.0,
+                "set_key",
+                args([("object", "Cube".into()), ("param", setting.into())]),
+            );
+            let is = now(&edit, 5.0, setting);
+            assert!(
+                (0..3).all(|i| (is[i] - to[i]).abs() < 1e-9),
+                "key: {mode} {weight} {setting}: {is:?}"
+            );
+        }
+    }
+    assert_eq!(object(&base, "Cube"), bare);
+}
+
 #[test]
 fn a_new_origin_or_apply_moves_nothing_at_any_frame() {
     let on = |what: &str| args([("objects", "Cube".into()), ("bake_keys", (what == "bake").into())]);

@@ -111,6 +111,20 @@ impl Action {
             .filter_map(|l| if let Value::Map(l) = l { Some(l) } else { None })
     }
 
+    /// How much of a change under the layers is still seen on top of them: 0 where one takes the place of all below it.
+    pub fn shows_through(&self, path: &str) -> f64 {
+        let on = |l: &&Map| l.get("mute") != Some(&Value::Bool(true));
+        let replaces = |l: &&Map| l.text("mode").is_some_and(|m| **m == *"replace");
+        let has = |l: &&Map| {
+            let channels = l.map("channels");
+            channels.is_some_and(|c| c.get(path).is_some() || c.get(setting_of(path)).is_some())
+        };
+        let layers = self.layers().filter(on).filter(replaces).filter(has);
+        layers
+            .map(|l| 1.0 - l.get("weight").and_then(Value::number).unwrap_or(1.0))
+            .product()
+    }
+
     /// All its channels, those of its layers too.
     pub fn every_channel(&self) -> impl Iterator<Item = (&Name, &Value)> {
         let layers = self.layers().filter_map(|l| l.map("channels")).flat_map(|c| c.iter());
