@@ -319,7 +319,7 @@ impl Inside {
             parts.all.iter().filter(seen).map(|p| p.node.clone()).collect()
         } else {
             let [from, way] = camera.ray(pointer(ui, view, mouse).at);
-            parts.hit(from, way).map(|p| p.node.clone()).into_iter().collect()
+            parts.hit(from, way).map(|(_, p)| p.node.clone()).into_iter().collect()
         };
         if !(found.is_empty() && (how != "new" || self.now.picked.is_empty())) {
             self.select(&found, how);

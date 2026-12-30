@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step, V3};
+use orrastra_field::{Edge, Join, Outline, Place, Point, Recipe, Solid, Step, V3};
 use orrastra_scene::{Name, Node, Scene, Value, Wire, kind};
 
 use crate::body::{Body, Round, RoundKind};
@@ -83,8 +83,8 @@ impl Parts {
         })
     }
 
-    /// The first part a ray meets, from a point in meters.
-    pub fn hit(&self, from: [f64; 3], way: [f64; 3]) -> Option<&Arc<Part>> {
+    /// The first part a ray meets, from a point in meters, and how many meters away.
+    pub fn hit(&self, from: [f64; 3], way: [f64; 3]) -> Option<(f64, &Arc<Part>)> {
         let way32 = way.map(|x| x as f32);
         let mut near: Vec<(f32, &Arc<Part>, V3)> = self
             .all
@@ -113,7 +113,7 @@ impl Parts {
                 best = Some((far, part));
             }
         }
-        best.map(|b| b.1)
+        best.map(|(far, part)| (f64::from(far) / MM, part))
     }
 
     /// The box around some of them, in meters.
@@ -141,6 +141,7 @@ impl Part {
             path: vec![],
             left: VISITS,
             partly: false,
+            points: vec![],
         };
         let mut from = vec![];
         made_of(scene, node, |one| {
@@ -164,9 +165,11 @@ impl Part {
                     let (join, seam) = (p.join, p.seam);
                     Some(Step { solid, join, seam })
                 };
-                let steps: Vec<Step> = pieces.iter().filter_map(step).take(Recipe::MOST).collect();
-                making.partly |= steps.len() < pieces.len();
-                Body::recipe(Recipe { steps })?
+                let mut steps: Vec<Step> = pieces.iter().filter_map(step).flat_map(shorter).collect();
+                making.partly |= steps.len() > Recipe::MOST || pieces.iter().any(|p| matches!(p.what, What::Round(_)));
+                steps.truncate(Recipe::MOST);
+                let points = std::mem::take(&mut making.points);
+                Body::recipe(Recipe { steps, points })?
             }
         };
         let Some(body) = body else { return Ok(None) };
@@ -193,6 +196,23 @@ impl Part {
     fn still(&self, scene: &Scene) -> bool {
         let mut from = self.from.iter();
         made_of(scene, &self.node, |one| from.next().is_some_and(|f| f.is(&one))) && from.next().is_none()
+    }
+}
+
+/// A long tube as many short ones, so the card can sort them into its cells and look at the near ones only.
+fn shorter(step: Step) -> Vec<Step> {
+    const LONG: u32 = 9; // points
+    match step.solid.outline {
+        Outline::Tube { first, many } if many > LONG && step.seam.size == 0.0 => (0..many - 1)
+            .step_by(LONG as usize - 1)
+            .map(|i| {
+                let (first, many) = (first + i, LONG.min(many - i));
+                let outline = Outline::Tube { first, many };
+                let solid = Solid { outline, ..step.solid };
+                Step { solid, ..step }
+            })
+            .collect(),
+        _ => vec![step],
     }
 }
 
@@ -228,6 +248,12 @@ fn color(name: &str) -> [f32; 3] {
         0.42 + 0.38 * (2.0 - (k - 3.0).abs()).clamp(0.0, 1.0)
     };
     [one(3.0), one(1.0), one(5.0)]
+}
+
+/// What a text setting holds that is a list written out.
+fn list(text: &str) -> Vec<Value> {
+    let all = Value::read(text).ok();
+    all.as_ref().and_then(Value::list).unwrap_or_default().to_vec()
 }
 
 struct Piece {
@@ -301,6 +327,7 @@ struct Making<'a> {
     path: Vec<Name>,
     left: usize,
     partly: bool,
+    points: Vec<Point>,
 }
 
 impl Making<'_> {
@@ -394,6 +421,122 @@ impl Making<'_> {
                 if let Some(w) = inputs("field").next() {
                     self.pieces(&w.from, &inner, out);
                 }
+                return;
+            }
+            "field_move" => {
+                let Some(w) = inputs("field").next() else { return };
+                let general = |name: &str| match scene.top("settings") {
+                    Some(Value::Map(all)) => all.get(name)?.number(),
+                    _ => None,
+                };
+                let (first, fps) = (general("frame_start"), general("fps"));
+                let gone = (first.unwrap_or(0.0) - number("start_frame")) / (fps.unwrap_or(24.0) * number("seconds"));
+                let on = gone.clamp(0.0, 1.0);
+                // on its way it is shown as if it went straight and steadily
+                let still = on == 0.0 || on == 1.0 && word("repeat") == "once";
+                self.partly |= !still || word("face") != "no" || number("bob") != 0.0;
+                let (start, end, pivot) = (three("start"), three("end"), three("pivot"));
+                let rotate = three("turn").map(|d| d * on);
+                let p = Frame::NONE.then([0.0; 3], rotate, 1.0).out(pivot);
+                let at = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * on - p[i]);
+                self.pieces(&w.from, &frame.then(at, rotate, 1.0), out);
+                return;
+            }
+            "field_outline" => {
+                let ([w, h, tall], corner) = (three("size"), number("corner"));
+                let all = number("corner_radius"); // for every edge without a size of its own
+                let size = if corner > 0.0 { corner } else { all };
+                let outline = match word("shape") {
+                    "circle" => Outline::Circle,
+                    "ngon" => Outline::Sides(number("sides") as u32),
+                    "lasso" => {
+                        let points: Vec<[f64; 2]> = list(word("points")).iter().filter_map(Value::numbers).collect();
+                        if points.len() < 3 {
+                            self.partly = true;
+                            return;
+                        }
+                        let first = self.points.len() as u32;
+                        self.points
+                            .extend(points.iter().map(|[x, y]| [mm(*x), mm(*y), 0.0, 0.0]));
+                        let many = points.len() as u32;
+                        Outline::Drawn { first, many }
+                    }
+                    _ => Outline::Box,
+                };
+                let flat = corner > 0.0 && word("corner_style") == "flat";
+                self.partly |= matches!(outline, Outline::Drawn { .. }) && size > 0.0
+                    || matches!(outline, Outline::Sides(_)) && (flat || number("sides") > 64.0)
+                    || number("wall") > 0.0
+                    || word("copies") != "none"
+                    || word("mirror") != "none";
+                let What::Solid(mut made) =
+                    solid(outline, [w / 2.0, h / 2.0], tall / 2.0, size.min(w.min(h) / 2.0), flat)
+                else {
+                    return;
+                };
+                let edge = |x: f64, flat| Edge {
+                    size: mm(x.min(0.999 * tall)),
+                    flat,
+                };
+                let cap = number("cap");
+                let bevel = if cap > 0.0 {
+                    edge(cap, word("cap_style") == "flat")
+                } else {
+                    edge(all, false)
+                };
+                let plain = if corner > 0.0 || cap > 0.0 {
+                    Edge::SHARP
+                } else {
+                    edge(all, false)
+                };
+                [made.low_edge, made.high_edge] = if word("cap_end") == "top" {
+                    [plain, bevel]
+                } else {
+                    [bevel, plain]
+                };
+                made.place = made.place.turned(number("turn").to_radians() as f32);
+                What::Solid(made)
+            }
+            "field_spline" => {
+                let points: Vec<([f64; 3], f64)> = list(word("points"))
+                    .iter()
+                    .filter_map(|p| match p {
+                        Value::Map(p) => {
+                            let wide = p.get("radius").and_then(Value::number).unwrap_or(1.0);
+                            Some((p.get("co")?.numbers()?, wide))
+                        }
+                        p => Some((p.numbers()?, 1.0)),
+                    })
+                    .collect();
+                let round = setting("cyclic") == Some(&Value::Bool(true)) && points.len() > 2;
+                if points.len() < 2 {
+                    self.partly = true;
+                    return;
+                }
+                // a curved one is shown straight from point to point
+                self.partly |=
+                    word("type") != "poly" || word("profile") != "circle" || !round && word("caps") != "round";
+                let points: Vec<_> = points.iter().chain(points.first().filter(|_| round)).collect();
+                let far =
+                    |two: &[&([f64; 3], f64)]| (0..3).map(|i| (two[1].0[i] - two[0].0[i]).powi(2)).sum::<f64>().sqrt();
+                let (long, mut gone) = (points.windows(2).map(far).sum::<f64>().max(1e-12), 0.0);
+                let (first, middle) = (self.points.len() as u32, points[0].0);
+                for (i, (at, wide)) in points.iter().enumerate() {
+                    gone += if i > 0 { far(&points[i - 1..=i]) } else { 0.0 };
+                    let r = number("radius") * wide * (1.0 + (number("taper") - 1.0) * gone / long);
+                    let [x, y, z] = std::array::from_fn(|k| mm(at[k] - middle[k]));
+                    self.points.push([x, y, z, mm(r)]);
+                }
+                let many = points.len() as u32;
+                let What::Solid(made) = solid(Outline::Tube { first, many }, [0.0; 2], 0.0, 0.0, false) else {
+                    return;
+                };
+                out.push(Piece {
+                    what: What::Solid(made),
+                    at: frame.out(middle),
+                    join: Join::Add,
+                    seam: Edge::SHARP,
+                });
                 return;
             }
             "field_boolean" => {

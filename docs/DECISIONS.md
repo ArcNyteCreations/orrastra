@@ -10,6 +10,8 @@ What is settled in the code and why, newest last, and what is still open. Change
   Quick, stays in pull request 6 and is not merged.
 - **Any thread may use the `Card`**; it lets one at a time at the queue. `Screen` takes a window's raw handles and makes its own surface and swapchain (stage 0).
 - **A thread of its own draws** (stage 1). The window's thread hands `Painter` what to draw and never waits for the card or the screen.
+- **A 4K screen is the normal one** (stage 1, the owner on December 30, 2026): most people will have one. Speed goals hold at 3840 x 2160, the speed trial
+  opens a window of that size, and text and controls follow the screen's scale in Windows.
 - **One picture at a time goes to the screen** (stage 1), so the hand is seen as soon as can be. Pictures that wait in a line look smooth and are old.
 - **In stage 1 Slang is compiled when Orrastra is built**, by Slang's own release, pinned by checksum, and doesn't ship. The
   drivers' own step from SPIR-V to the card remains, and is not measured on a real card yet. What this leaves open is below.

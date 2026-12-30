@@ -19,7 +19,7 @@ use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_ui::{Cursor, Event};
 use orrastra_window::{File, Pen, Picture};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::HasDisplayHandle;
@@ -92,6 +92,9 @@ impl From<accesskit_winit::Event> for What {
     }
 }
 
+/// A 4K screen.
+const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
+
 struct App {
     to: EventLoopProxy<What>,
     awake: Arc<AtomicBool>,
@@ -126,11 +129,15 @@ struct Open {
 
 impl App {
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
-        let look = Window::default_attributes()
+        let mut look = Window::default_attributes()
             .with_title("Orrastra")
             .with_visible(false) // a screen reader has to know it before it is seen
             .with_min_inner_size(LogicalSize::new(640, 400))
             .with_inner_size(LogicalSize::new(1440, 860));
+        if self.trial.is_some() {
+            // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
+            look = look.with_inner_size(TARGET).with_max_inner_size(TARGET);
+        }
         let window = Arc::new(events.create_window(look)?);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
@@ -300,8 +307,12 @@ impl ApplicationHandler<What> for App {
             What::Painter(News::Ready) => {} // about_to_wait makes the next one
             What::Painter(News::Shown(at)) => {
                 if self.trial.is_some() && !open.clocks.started() {
+                    let size = open.window.inner_size();
                     println!(
-                        "first picture {:.0} ms after the window opened",
+                        "{} x {} pixels at scale {}, first picture {:.0} ms after the window opened",
+                        size.width,
+                        size.height,
+                        open.window.scale_factor(),
                         (at - open.began).as_secs_f64() * 1000.0
                     );
                 }

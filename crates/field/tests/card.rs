@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::{Cells, Edge, Join, Outline, Place, Recipe, Solid, Step, V3, add, dot, scale, sub, unit};
+use orrastra_field::{Cells, Edge, Join, Outline, Place, Point, Recipe, Solid, Step, V3, add, dot, scale, sub, unit};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns};
 
 const CODE: Code = orrastra_gpu::code!("card");
@@ -80,9 +80,11 @@ impl Dice {
             } else {
                 [self.roll(-100.0, 100.0), self.roll(-70.0, 70.0), self.roll(-40.0, 40.0)]
             };
-            let outline = match self.roll(0.0, 3.0) as u32 {
+            let outline = match self.roll(0.0, 5.0) as u32 {
                 1 if !first => Outline::Circle,
                 2 if !first => Outline::Sides(self.roll(3.0, 9.0) as u32),
+                3 if !first => self.drawn(half, &mut recipe.points),
+                4 if !first => self.tube(half[0], &mut recipe.points),
                 _ => Outline::Box,
             };
             let short = 0.45 * half[0].min(half[1]).min(deep);
@@ -116,6 +118,26 @@ impl Dice {
             });
         }
         recipe
+    }
+
+    /// Round the middle, now near and now far from it.
+    fn drawn(&mut self, half: [f32; 2], points: &mut Vec<Point>) -> Outline {
+        let (first, many) = (points.len() as u32, self.roll(3.0, 12.0) as u32);
+        for i in 0..many {
+            let (sin, cos) = (i as f32 / many as f32 * std::f32::consts::TAU).sin_cos();
+            let far = self.roll(0.4, 1.0);
+            points.push([cos * far * half[0], sin * far * half[1], 0.0, 0.0]);
+        }
+        Outline::Drawn { first, many }
+    }
+
+    fn tube(&mut self, size: f32, points: &mut Vec<Point>) -> Outline {
+        let (first, many) = (points.len() as u32, self.roll(2.0, 10.0) as u32);
+        for _ in 0..many {
+            let [x, y, z] = [(); 3].map(|()| self.roll(-2.0, 2.0) * size);
+            points.push([x, y, z, self.roll(0.1, 0.4) * size]);
+        }
+        Outline::Tube { first, many }
     }
 
     /// A block with a row of deep pockets cut again and again, each time nearly the same, so that many seams lie on each
@@ -156,7 +178,10 @@ impl Dice {
                 seam: Edge { size, flat },
             });
         }
-        Recipe { steps }
+        Recipe {
+            steps,
+            ..Recipe::default()
+        }
     }
 }
 
@@ -214,7 +239,7 @@ fn walk(recipe: &Recipe, from: V3, way: V3) -> Option<f32> {
 #[test]
 fn no_ray_goes_through_a_thin_wall() {
     let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
-    let mut dice = Dice(7);
+    let mut dice = Dice(1);
     let (mut met_all, mut late) = (0, 0);
     for n in 0..40 {
         let recipe = if n % 4 == 0 { dice.recipe() } else { dice.stack() };

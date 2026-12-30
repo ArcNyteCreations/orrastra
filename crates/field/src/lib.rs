@@ -10,7 +10,7 @@ mod vec3;
 
 use anyhow::{Result, ensure};
 
-pub use solid::{Edge, Outline, Place, Solid};
+pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use vec3::{V3, add, cross, dot, scale, sub, unit};
 
 /// How a step meets what the steps before it made.
@@ -32,6 +32,8 @@ pub struct Step {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     pub steps: Vec<Step>,
+    /// What [`Outline::Drawn`] and [`Outline::Tube`] go through.
+    pub points: Vec<Point>,
 }
 
 /// Where a ray meets the surface. `step` is the one that made that spot.
@@ -83,7 +85,7 @@ impl Recipe {
     fn look(&self, p: V3) -> (f32, f32, usize) {
         let (mut v, mut clear, mut owner) = (FAR, FAR, 0);
         for (i, step) in self.steps.iter().enumerate() {
-            let (c, r) = (step.solid.value(p), step.seam.size);
+            let (c, r) = (step.solid.value(&self.points, p), step.seam.size);
             let new = match step.join {
                 Join::Add if r > 0.0 => -step.seam.both(-v, -c),
                 Join::Add => v.min(c),
@@ -150,15 +152,21 @@ impl Recipe {
 
     /// A box round everything the steps add.
     pub fn bounds(&self) -> Option<(V3, V3)> {
-        let adds = self.steps.iter().filter(|s| s.join == Join::Add);
-        adds.fold(None, |all, step| {
-            let (c, d) = step.solid.bounds();
-            let Some((a, b)) = all else { return Some((c, d)) };
-            // the seam's foot lies within its size of both, and can stand out over a low piece
+        let mut most = 0.0f32; // the largest seam so far
+        self.steps.iter().fold(None, |all, step| {
             let r = step.seam.size;
+            // The seam's foot has a value of at most r on both sides, and can stand out over a low piece. Past a flat edge a
+            // value is up to 1.083 times too small, and past an earlier seam by up to 0.3 of that seam.
+            let foot = if r > 0.0 { 1.083 * r + 0.3 * most } else { 0.0 };
+            most = most.max(r);
+            if step.join == Join::Cut {
+                return all;
+            }
+            let (c, d) = step.solid.bounds(&self.points);
+            let Some((a, b)) = all else { return Some((c, d)) };
             Some((
-                std::array::from_fn(|i| a[i].min(c[i]).min(a[i].max(c[i]) - r)),
-                std::array::from_fn(|i| b[i].max(d[i]).max(b[i].min(d[i]) + r)),
+                std::array::from_fn(|i| a[i].min(c[i]).min(a[i].max(c[i]) - foot)),
+                std::array::from_fn(|i| b[i].max(d[i]).max(b[i].min(d[i]) + foot)),
             ))
         })
     }
@@ -178,7 +186,7 @@ impl Recipe {
         })
     }
 
-    /// The steps as the graphics card reads them.
+    /// The steps as the graphics card reads them, and right behind them the points, padded to the length of a step.
     pub fn packed(&self) -> Result<Vec<Packed>> {
         ensure!(
             self.steps.len() <= Self::MOST,
@@ -186,7 +194,12 @@ impl Recipe {
             Self::MOST,
             self.steps.len()
         );
-        Ok(self.steps.iter().map(Step::packed).collect())
+        let points = self.points.chunks(6).map(|six| {
+            let mut row = Packed::default();
+            row[..six.len()].copy_from_slice(six);
+            row
+        });
+        Ok(self.steps.iter().map(Step::packed).chain(points).collect())
     }
 }
 
@@ -209,10 +222,13 @@ impl Step {
             Outline::Box => 0,
             Outline::Circle => 1,
             Outline::Sides(n) => n.clamp(3, 64),
+            Outline::Drawn { .. } => 254,
+            Outline::Tube { .. } => 255,
         };
-        let second = match outline {
-            Outline::Sides(_) => (std::f32::consts::PI / sides as f32).cos(),
-            _ => half[1],
+        let [first, second] = match outline {
+            Outline::Sides(_) => [half[0], (std::f32::consts::PI / sides as f32).cos()],
+            Outline::Drawn { first, many } | Outline::Tube { first, many } => [first as f32, many as f32],
+            _ => half,
         };
         let bits = [
             self.join == Join::Cut,
@@ -225,14 +241,15 @@ impl Step {
             .iter()
             .enumerate()
             .fold(sides, |w, (i, &on)| w | u32::from(on) << (8 + i));
+        let copies = if sides == 254 { 1 } else { copies.max(1) };
         let row = |v: V3, w: f32| [v[0], v[1], v[2], w];
         [
             row(place.at, f32::from_bits(word)),
-            row(place.x, half[0]),
+            row(place.x, first),
             row(place.y, second),
             row(place.out, corner.size),
             [low, high, low_edge.size, high_edge.size],
-            [wall, self.seam.size, spacing, copies.max(1) as f32],
+            [wall, self.seam.size, spacing, copies as f32],
         ]
     }
 }

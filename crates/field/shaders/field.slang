@@ -14,6 +14,7 @@ public struct Step
 }
 
 static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000;
+static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
 static const float ROOT = 0.70710678;
@@ -28,7 +29,7 @@ public struct Cell
 
 public struct Field
 {
-    public Step* steps;
+    public Step* steps;                        // and behind them the points
     public Cell* cells;
     public float3 low; public float size;      // the corner of the first cell, and the side of each
     public uint3 count; public uint many;      // cells each way, and steps
@@ -57,13 +58,50 @@ float regular(float2 p, uint n, float r, float turn, float round_)
     return (across <= 0.0 ? ahead : length(float2(ahead, across))) - round_;
 }
 
-float solid(Step* s, float3 p)
+// A closed line through these points.
+float drawn(float2 p, float4* points, uint many)
 {
+    float near = 1.0e30;
+    bool inside = false;
+    float2 from = points[many - 1].xy;
+    for (uint i = 0; i < many; i++)
+    {
+        float2 to = points[i].xy, e = from - to, w = p - to;
+        float2 off = w - e * saturate(dot(w, e) / max(dot(e, e), 1.0e-12));
+        near = min(near, dot(off, off));
+        // whether a line straight along x crosses this side
+        if ((to.y > p.y) != (from.y > p.y) && (w.x * e.y < w.y * e.x) == (e.y > 0.0)) inside = !inside;
+        from = to;
+    }
+    return inside ? -sqrt(near) : sqrt(near);
+}
+
+// Round, through these points; the last number of each is the radius there.
+float tube(float3 p, float4* points, uint many)
+{
+    float near = 1.0e30;
+    for (uint i = 0; i + 1 < many; i++)
+    {
+        float4 a = points[i], e = points[i + 1] - a;
+        float3 w = p - a.xyz;
+        float long_ = max(dot(e.xyz, e.xyz), 1.0e-12), on = saturate(dot(w, e.xyz) / long_);
+        // where it gets wider the value would grow faster than the distance
+        near = min(near, (length(w - e.xyz * on) - a.w - e.w * on) / sqrt(1.0 + e.w * e.w / long_));
+    }
+    return near;
+}
+
+float solid(Field f, uint i, float3 p)
+{
+    Step* s = f.steps + i;
     float3 d = p - s.at;
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
-    if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
     uint sides = s.bits & 0xFF;
-    float v = sides == 0 ? both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0)
+    float4* points = (float4*)(f.steps + f.many) + (sides >= DRAWN ? uint(s.half_x) : 0);
+    if (sides == TUBE) return tube(l, points, uint(s.half_y));
+    if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
+    float v = sides == DRAWN ? drawn(l.xy, points, uint(s.half_y))
+            : sides == 0 ? both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0)
             : sides == 1 ? length(l.xy) - s.half_x
                          : regular(l.xy, sides, s.half_x, s.half_y, s.corner);
     if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
@@ -104,7 +142,7 @@ float2 value(Field f, Cell* cell, float3 p, out uint owner)
         {
             solids++;
             uint i = w * 32 + firstbitlow(left);
-            float2 now = join(f.steps + i, v, solid(f.steps + i, p));
+            float2 now = join(f.steps + i, v, solid(f, i, p));
             if (now.x != v.x) owner = i;
             v = now;
         }
@@ -132,7 +170,7 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(s, middle);
+        float c = solid(f, i, middle);
         clear = join(s, clear, c);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
