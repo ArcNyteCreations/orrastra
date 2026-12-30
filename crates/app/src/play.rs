@@ -32,7 +32,7 @@ impl Player {
     /// Does the next bit. Gives the report when all is done.
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
         let Some((part, t)) = self.trial.now(clocks) else {
-            self.release(hands);
+            self.let_go(hands); // no Escape here: it would close the report
             return Some(self.trial.report().to_owned());
         };
         if self.part != Some(part) {
@@ -103,10 +103,14 @@ impl Player {
         }
     }
 
-    fn release(&mut self, hands: &mut Hands) {
+    fn let_go(&mut self, hands: &mut Hands) {
         if let Some(button) = self.held.take() {
             hands.add(Event::Release(button));
         }
+    }
+
+    fn release(&mut self, hands: &mut Hands) {
+        self.let_go(hands);
         key(hands, "Escape"); // whatever is being typed
     }
 }

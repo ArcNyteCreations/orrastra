@@ -685,6 +685,10 @@ impl Now {
         if let Some(step) = self.undo.pop_back_if(|s| s.drag == Some(drag)) {
             desk.used(std::mem::replace(&mut self.state, step.before));
         }
+        if self.undo.iter().any(|s| s.drag == Some(drag)) {
+            let why = "What you had dragged so far stays, because something else changed the scene since. Undo goes back further";
+            desk.tell(why, false);
+        }
     }
 
     fn back(&mut self, undo: bool) {

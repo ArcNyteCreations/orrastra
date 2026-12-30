@@ -141,6 +141,8 @@ pub(crate) struct Popup {
 pub(crate) struct Scrub {
     pub id: Id,
     pub from: f64,
+    /// What the drag gave last.
+    pub sent: f64,
     /// How far the mouse went, with Shift and Ctrl as they were at each moment.
     pub by: f64,
     pub went: bool,

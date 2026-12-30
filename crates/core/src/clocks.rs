@@ -77,6 +77,11 @@ impl Clocks {
         self.last = Some(at);
     }
 
+    /// Whether a picture was ever shown. Until then the program still starts, which no trial is about.
+    pub fn started(&self) -> bool {
+        self.last.is_some()
+    }
+
     /// The worst since the last call.
     pub fn take(&mut self) -> Speeds {
         Speeds {
