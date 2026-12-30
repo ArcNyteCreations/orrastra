@@ -23,13 +23,13 @@ Origin, parents and copies needed a special case for each kind of shape. So:
 
 - **An object** is a record of its own: the node that gives its shape, its **place** (location, rotation with its mode, scale, and the small extra
   "delta" of each), its **origin** (a point of the shape and three directions: it stands at the location, and the object turns and scales about it), parent with the inverse kept at parenting, locks, groups, what is seen where, and its look.
-  A point `p` of the shape stands at `base * (location + rotation * scale * axes⁻¹ * (p - origin))`, with the delta added to each, then goes through the parent, then through the constraints from first to last, as in Blender and the old app. This order is written once, in `scene/places.rs`. `base` is a full 3 x 4 matrix: the inverse kept at parenting, and whatever a
-  location, a rotation and a scale can't hold.
+  A point `p` of the shape stands at `kept * (location + slant * rotation * scale * axes⁻¹ * (p - origin))`, with the delta added to each, then goes through the parent, then through the constraints from first to last, as in Blender and the old app. This order is written once, in `scene/places.rs`. `kept` is the parent's inverse from the moment of
+  parenting, a full 3 x 4 matrix. `slant` is a 3 x 3 matrix, nearly always one that does nothing: what a rotation and a scale can't hold. It sits inside the location, so the location is always where the origin stands and a typed move goes straight.
 - **Several objects can use one shape,** each with its own place, origin and look. A tool that changes a shared shape says how many objects it touches, or makes a copy of its own first when asked to.
 - **An origin is set once and stays.** A later cut never moves it. The old app took the middle of the box as it was at the moment, so opening an old scene works that middle out and writes it down.
 - **Set Origin** changes origin, location and, for turned directions, rotation, and never the shape. **Apply** of a rotation or a scale adds a step to the shape, so a bevel made afterwards is
   even, and sets the place back; a plain solid takes a scale into its own size. Neither moves anything on screen, children included. A turn and an uneven scale together can make a slant, which no place can hold. So the step of Apply
-  holds a full matrix, and unparenting leaves the slant in `base`. The sidebar then says "slanted", and Apply takes it into the shape.
+  holds a full matrix, and unparenting, or Set Origin with turned directions under an uneven scale, leaves the rest in `slant`. The sidebar then says "slanted", and Apply takes it into the shape.
 - **An old "place" step becomes the object's place** only when all of this is true: nothing but this object uses it; it is the last step; its pivot has no keys or expression (origin = pivot, location = translate + pivot, keys move along); no expression or
   script names its settings. Otherwise it stays a step of the shape and the place starts at zero. `field_move` is a motion and always stays. What else the file said about the removed node (its name, unknown settings, notes, its spot in the editor) stays with the object, under `from`.
 - **Uneven scale.** Rays are followed in the object's own space. Whoever needs a distance from outside takes the smallest scale as its factor. Zero may be typed or keyed: the object is then not there to see or to hit, nothing divides by it, and Apply and parenting to it are refused in words. A mirrored object turns its outlines and faces round.
@@ -48,13 +48,14 @@ Origin, parents and copies needed a special case for each kind of shape. So:
 Every later format has a step that converts, so a missing setting is no harm: it is added when its tool is built. What no step can add afterwards is what the old file never knew. The checklists name more than 200 such wishes; they come down to these:
 
 - **Everything has an id that never changes; its name is only a label.** Objects, nodes, collections, materials, outside files. All references, keys, expressions, picks and seeds go by id and are shown by name. In an old file the old name becomes the id, so parts we don't
-  understand yet still point at the right thing after a rename.
-- **One way to point at something:** the id, the setting or the part in it, and where it was last. When the part is gone, whatever pointed at it stays at the last place and is marked. Nothing is ever attached to something else by a guess.
-- **Parts of a shape have lasting names.** A step of a shape is a node, so it has an id. A face is the step that made it, which side of its solid, and which copy; an edge or a seam is its two faces (or the two steps that meet). Each point of an outline has an id, given when it is made; an old file's points get theirs in order on opening, the same every time. The running number of a corner or triangle is never kept. A place *on* a surface (paint,
+  understand yet still point at the right thing after a rename. A new id is 128 bits of chance, drawn before the command and handed to it as an input, in a form no old name can have. Duplicate, paste and bring in give new ids and rewrite all that points at them.
+  Parts we don't understand can't be rewritten: they come along unchanged, are marked, and may still point at the original.
+- **One way to point at something:** the id, the setting or the part in it, and where it was last. For a part of a shape also the point at rest, which decides when a cut has split a face in two or an edge exists twice. When the part is gone, whatever pointed at it stays at the last place and is marked. Nothing is ever attached to something else by a guess.
+- **Parts of a shape have lasting names.** A step of a shape is a node, so it has an id. A face is the step that made it, which side of its solid (for a drawn outline: the id of the point it starts at), and which copy; an edge or a seam is its two faces (or the two steps that meet). Each point of an outline has an id, given when it is made; an old file's points get theirs in order on opening, the same every time. The running number of a corner or triangle is never kept. A place *on* a surface (paint,
   hair roots, pins, a rule for where a cut hangs) is a face with a place on it, plus the point in the shape's own space at rest.
 - **A stored stroke** keeps place, pressure, tilt, turn and time of each point, in the shape's own space. Undo keeps changed blocks and never plays strokes again.
-- **Numbers keep what was typed:** the rotation with its order, 720 degrees, a formula. Each setting declares its unit (length, angle, mass, time, ...), its hard and soft limits and its default. Lengths are in real meters whatever the object's scale.
-- **Keys** stand at frames that may lie between frames or below zero, hold any kind of value (yes and no, words, lists), and are kept for a setting's path in a record of its own, an *action*, not in the object. So takes, layers and shifting everything in time have a place.
+- **Numbers keep what was typed:** the rotation with its order, 720 degrees, a formula. Each setting declares its unit (length, angle, mass, time, ...), its hard and soft limits and its default. A shape's lengths are in its own space, as in Blender, so objects of different scale can share it; the sidebar says when an object is scaled and what a length then is in the world. An object's location is in real meters.
+- **Keys** stand at frames that may lie between frames or below zero, hold any kind of value (yes and no, words, lists), and are kept for a setting's path in a record of its own, an *action*, not in the object. The path counts from the thing the action is used on, so one action can serve two. So takes, layers and shifting everything in time have a place.
 - **What a person made, what was generated and what was worked out are kept apart.** A hand edit says so. A result knows what it was made from.
 - **A path to a file is a kind of value of its own,** with the way from the scene, the full path, size, date and sum. So a scene can list its files without working anything out.
 - **Whatever came from outside** keeps where from: file, the id in it, the options used.
@@ -84,7 +85,7 @@ A new tool that needs something of this kind changes this list first.
 - **A forgotten code version** would give old results from the cache without a word. So a test keeps the sum of each type's answers beside its version, and fails when one changes without the other.
 - **A graph can be worked out in part, with something given from outside:** the turn of a loop, the piece, a group's inputs, the frame before. What is given is in the key. Loops, groups, assets and simulations all are this.
 - **A setting's value at a frame** comes through one place, where keys and expressions are asked. An expression that reads another node's setting makes that node count for the key, though no wire joins them.
-- **Rows and copies have a lasting id,** made from the seed and the number they were born with and carried along. Picking one house, changing one copy and following a point through a simulation go by it. A change to one copy is kept by its id.
+- **Rows and copies have a lasting id,** made from the seed and the number they were born with and carried along. A join mixes in which input a row came from, so no id is there twice. Picking one house, changing one copy and following a point through a simulation go by it. A change to one copy is kept by its id.
 - **Things made beside a result** (its box, its count, its levels) have keys of their own and are read without loading it.
 - **A failed node** turns red with its reason; what comes after it says which node it waits for; the last good picture stays, marked as old.
 - **One set of threads.** A big node hands out its blocks through the same workers, and does pieces of that same node, and of no other, while it waits. So nothing waits in a circle, and stopping stays quick.
@@ -95,11 +96,11 @@ A new tool that needs something of this kind changes this list first.
 - **Packs, not a database and not a file for each block.** Blocks are written one after the other into a pack file, each with its length and checksum. A torn end is seen and left
   out. A finished pack gets a list of its blocks at the end and never changes again; a missing list is made by reading the pack. Blocks never change, so nothing a database is good at is needed; a hundred thousand small files are slow on Windows, and one file
   that changes all the time is bad for backup and cloud folders. A process writes only its own packs and reads all, so simulations can write beside the app.
-- **"Result by key"** is the one thing that grows: a log for each process in the cache, read by the others. The worker tells the app of a finished frame over their pipe. Another Orrastra looks at the logs again when it misses something, once a second at most.
+- **"Result by key"** is the one thing that grows: a log for each process in the cache, read by the others. The worker tells the app of a finished frame over their pipe. Another Orrastra looks at the logs again when it misses something, once a second at most. The cleaner writes the log anew without what is gone.
 - Compressed with zstd level 1 when that saves a tenth, otherwise as they are: on plain floats it saved 10% and made reading four times slower than checking the sum.
 - **Two places.** The *cache*, in the person's own folder: results by key; may be deleted at any time; 100 GB at most, and it always leaves 15% of the drive free (Preferences).
   Its packs are at most 64 MB. The one not used for longest goes first, whole; one process cleans at a time. Files are opened so that Windows lets them be deleted, and never mapped. Whoever finds a pack gone takes it as "not there" and works the result out again.
-  The *kept* data: beside the scene or in its session folder. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name.
+  The *kept* data: beside the scene or in its session folder. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
 - **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once.
 - **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results.
 - **One budget for memory**, half of the PC's by default, for blocks and what is made of them. Rules, so that it can't lock up or starve:
@@ -111,8 +112,8 @@ A new tool that needs something of this kind changes this list first.
 - What was not used for longest goes first. Outside the budget, and measured: the recipe (about 0.9 MB for 1,000 nodes), what undo keeps of it, the lists of the panels. Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out. **One for the card** from
   what the driver says is free. Going over either means less detail, never a crash.
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
-  undo without one, and several whole copies of the scene. Here all of these are in the one budget, and piece 5 measures the bay again.
-- **Undo** keeps 1,000 steps, or as many as fit in 1 GB beside the budget, and says when it forgets.
+  undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget, and piece 5 measures the bay again.
+- **Undo** keeps 1,000 steps, or as many as fit in 1 GB beside the budget (a quarter of the budget where that is less), and says when it forgets. Its big blocks may lie on disk in the session; the 1 GB counts memory.
 
 ### Bigger than memory
 
@@ -161,7 +162,7 @@ A new tool that needs something of this kind changes this list first.
   PC only. There is no network port, because any web page could try one.
 - It has five tools: search commands and node types, read the scene, run a script, look at the result, take back. A script is one undo step. *Take back* only undoes the AI's own last step: when the person did something since, it says so.
 - Off until the person turns it on. While it is on the window shows it, and lists what the AI did, step by step, each with *undo* and *show*. It can't open, save or delete files.
-- **Paths.** A node that reads a file would let an AI read any file. So a script of an AI may only name files that the scene names already or that lie in the scene's folder, in every setting and every command that takes a path. Anything else asks the person, on
+- **Paths.** A node that reads a file would let an AI read any file. So a script of an AI may only name files that the scene names already or that lie in the scene's folder. It writes only new files there, never over one that exists, and never the scene, its data or its older versions. This holds in every setting and every command that takes a path. Anything else asks the person, on
   screen, each time. What a scene or a file says (names, notes, text) is handed to the AI marked as content, not as something to follow.
 
 ### When a result is "the same"
@@ -217,10 +218,10 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
 | 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
-| 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 3 |
+| 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list | new `window/list.rs`, `commands/collections.rs` | 1 |
-| 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1 |
+| 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1, 2 |
 | 18 | Looking around | `core/look.rs`, new `window/navigate.rs`, `window/overlays.rs` | 1 |
 | 19 | Panels and windows | `window/lib.rs`, new `window/layout.rs`, `app` | 1, 3 |
 | 20 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
@@ -228,10 +229,10 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 
 Lists that many pieces add to (node types, the list of 524, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted. An expression in a setting is asked for by piece 9 and worked out by piece 8; piece 2 fixes that call.
 
-**Order.** First 1 to 4, side by side. When 1 is in, 14 to 19 (14 and 19 also wait for 3). When 2 is in too, 5 to 13, side by side with them. Then 20 and 21. Then the clean-up pass, and the owner tries the build. 1 and 2 are the shared interfaces: they get the core design review by Fable before anything is
+**Order.** First 1 to 4, side by side. When 1 is in, 15, 16, 18, and 19 once 3 is in. When 2 is in too, 5 to 14 and 17, side by side with them. Piece 2 keeps the call that says what a ray meets, which 18 uses. Then 20 and 21. Then the clean-up pass, and the owner tries the build. 1 and 2 are the shared interfaces: they get the core design review by Fable before anything is
 built on them, and 1 merges before 2.
 
-**Reviews.** Second review by Fable for 1, 2, 3, 5, 6, 7, 20, 21, and for the sandbox, the pipe and the paths of 13.
+**Reviews.** Second review by Fable for 1, 2, 3, 5, 6, 7, 9, 14, 20, 21, and for the sandbox, the pipe and the paths of 13.
 
 **Tests.** All checks on GitHub stay under 10 minutes together. Node answers are data run by one test for each family, so a hundred node types are one quick test. A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long runs (a
 scene bigger than a real PC's memory, a hundred kills) are a program run by hand at milestones; the short form of each runs on every pull request.
@@ -243,7 +244,7 @@ again, in the view, the sidebar and scripts.
 
 Object records, ids, collections, picks and undo steps as above; the step from old chains to places; Apply of a scale works on plain solids here; the general step comes with piece 11. `commands.rs` split into one file for each area, so later pieces don't meet in it.
 
-*Passes if* every old scene shows every object where the old app has it, within 0.01 mm, at frame 0 (piece 9 does the same with keys, expressions and constraints); Set Origin, Apply, parent and unparent move nothing on screen, also with several objects on one shape, also with turned, stretched and mirrored parents and children; each is one undo step; renaming anything breaks no reference, known or not; 50,000 objects keep every command under 1 ms and
+*Passes if* every old scene shows every object where the old app has it, within 0.01 mm, at frame 0 (piece 9 does the same with keys, expressions and constraints); Set Origin, Apply, parent and unparent move nothing on screen, also with several objects on one shape, and with turned directions under an uneven scale, also with turned, stretched and mirrored parents and children; each is one undo step; renaming anything breaks no reference, known or not; 50,000 objects keep every command under 1 ms and
 long ones under 50 ms.
 
 ### 2. Results
