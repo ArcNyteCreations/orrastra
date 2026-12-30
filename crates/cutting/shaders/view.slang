@@ -19,6 +19,7 @@ struct Told
 {
     View* view;
     float4* sum;                     // the light of each pixel, added up over all its rays
+    uint* whose;                     // the steps its first 4 rays hit, a byte each, 255 for none
     uint* counted;                   // for `count`: rays, values worked out, and solids for them
 }
 [[vk::push_constant]] Told told;
@@ -35,13 +36,15 @@ static const float ROOM = 40.0;      // nothing farther away than this darkens a
 
 float2 spread(uint k) { return frac(0.5 + float(k) * float2(0.75487767, 0.56984029)); }
 
-// The light that ray k of a pixel brings back, through `at` on screen.
-float3 light(View* view, float2 at, uint k)
+// The light that ray k of a pixel brings back, through `at` on screen, and the step it hit.
+float3 light(View* view, float2 at, uint k, out uint step_)
 {
+    step_ = 255;
     float2 middle = 0.5 * float2(view.width, view.height);
     float3 way = normalize(view.ahead + view.right * (at.x - middle.x) + view.up * (middle.y - at.y));
     Hit hit;
     if (!march(view.field, view.eye, way, 1.0e5, view.cone, 400, hit)) return lerp(0.030, 0.055, at.y / view.height);
+    step_ = hit.step;
     float3 n = hit.normal, p = view.eye + way * hit.far + n * (0.02 + 0.5 * view.cone * hit.far);
     float key = max(dot(n, LAMP), 0.0);
     Hit other;
@@ -52,12 +55,9 @@ float3 light(View* view, float2 at, uint k)
     float r = k == 0 ? 0.0 : sqrt(u.x), turn = 6.2831853 * u.y;
     float3 out_ = normalize(n * sqrt(1.0 - r * r) + side * (r * cos(turn)) + cross(n, side) * (r * sin(turn)));
     float open = march(view.field, p, out_, ROOM, 4.0 * view.cone, 80, other) ? other.far / ROOM : 1.0;
-    float3 base = 0.30;
-    if (int(hit.step) == view.hover) base = float3(0.36, 0.30, 0.22);
-    if (int(hit.step) == view.chosen) base = float3(0.46, 0.30, 0.12);
     float sky = 0.6 + 0.4 * n.z, eye = max(-dot(n, way), 0.0);
     float shine = pow(max(dot(n, normalize(LAMP - way)), 0.0), 60.0) * 0.4 * step(1.0e-6, key);
-    return base * (1.5 * key + open * (0.35 * sky + 0.25 * eye)) + shine;
+    return 0.30 * (1.5 * key + open * (0.35 * sky + 0.25 * eye)) + shine;
 }
 
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -65,14 +65,19 @@ void trace(uint3 id: SV_DispatchThreadID)
 {
     View* view = told.view;
     if (id.x >= view.width || id.y >= view.height) return;
+    uint spot = id.y * view.width + id.x;
     float3 all_ = 0.0;
+    uint whose = view.before == 0 ? 0xffffffff : told.whose[spot];
     for (uint i = 0; i < view.samples; i++)
     {
         // spread evenly over the pixel, however many there will be
         uint k = view.before + i;
-        all_ += min(light(view, float2(id.xy) + spread(k), k), 4.0);
+        uint hit;
+        all_ += min(light(view, float2(id.xy) + spread(k), k, hit), 4.0);
+        if (k < 4) whose = (whose & ~(255u << (8 * k))) | (hit << (8 * k));
     }
-    float4* sum = told.sum + id.y * view.width + id.x;
+    told.whose[spot] = whose;
+    float4* sum = told.sum + spot;
     float4 old = view.before == 0 ? float4(0.0) : *sum;
     *sum = old + float4(all_, float(view.samples));
 }
@@ -83,7 +88,8 @@ void count(uint3 id: SV_DispatchThreadID)
 {
     View* view = told.view;
     if (id.x >= view.width || id.y >= view.height) return;
-    float3 seen = light(view, float2(id.xy) + spread(0), 0);
+    uint hit;
+    float3 seen = light(view, float2(id.xy) + spread(0), 0, hit);
     if (seen.x < 0.0) return;        // never, but it keeps the light worked out
     InterlockedAdd(told.counted[0], rays);
     InterlockedAdd(told.counted[1], looks);
@@ -102,8 +108,14 @@ Spot whole(uint i: SV_VertexID)
 float4 show(Spot spot): SV_Target
 {
     uint2 at = uint2(spot.at.xy);
-    float4 sum = told.sum[at.y * told.view.width + at.x];
-    float3 c = sum.xyz / max(sum.w, 1.0);
+    uint i = at.y * told.view.width + at.x, whose = told.whose[i], known = clamp(uint(told.sum[i].w), 1u, 4u);
+    float3 tint = 0.0;
+    for (uint k = 0; k < known; k++)
+    {
+        int hit = int((whose >> (8 * k)) & 255);
+        tint += hit == told.view.chosen ? float3(1.55, 1.0, 0.4) : hit == told.view.hover ? float3(1.2, 1.0, 0.73) : 1.0;
+    }
+    float3 c = told.sum[i].xyz / max(told.sum[i].w, 1.0) * tint / float(known);
     c = c * (1.0 + 0.12 * c) / (1.0 + 0.35 * c);
     return float4(select(c < 0.0031308, 12.92 * c, 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055), 1.0);
 }
