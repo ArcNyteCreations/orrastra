@@ -133,7 +133,7 @@ impl Column {
         cuts: &Cuts,
         size: usize,
         from: Vec<Column>,
-        make: impl Fn(u64, &[Cow<[f32]>]) -> Vec<T> + Send + Sync + 'static,
+        make: impl Fn(u64, &[Cow<[f32]>]) -> Result<Vec<T>> + Send + Sync + 'static,
     ) -> Result<Column> {
         Column::make_each(bench, cuts, size, move |i, rows| {
             let bytes: Vec<_> = from.iter().map(|c| c.blocks[i].read()).collect::<Result<_>>()?;
@@ -142,7 +142,7 @@ impl Column {
                 .zip(&bytes)
                 .map(|(c, b)| c.as_reals(b))
                 .collect::<Result<_>>()?;
-            Ok(make(rows.start, &columns))
+            make(rows.start, &columns)
         })
     }
 
@@ -161,9 +161,18 @@ impl Column {
         cuts: &Cuts,
         make: impl Fn(Range<u64>) -> Result<Vec<Arc<str>>> + Send + Sync + 'static,
     ) -> Result<Column> {
+        Column::texts_each(bench, cuts, move |_, rows| make(rows))
+    }
+
+    /// As [`Column::texts`], for what needs the number of the block too.
+    pub fn texts_each(
+        bench: &Bench,
+        cuts: &Cuts,
+        make: impl Fn(usize, Range<u64>) -> Result<Vec<Arc<str>>> + Send + Sync + 'static,
+    ) -> Result<Column> {
         let (store, cut) = (bench.store.clone(), cuts.clone());
         let blocks = bench.job.share(cuts.blocks(), move |i| {
-            let made = make(cut.of(i))?;
+            let made = make(i, cut.of(i))?;
             assert_eq!(
                 made.len() as u64,
                 cut.of(i).end - cut.of(i).start,
@@ -206,6 +215,11 @@ impl Column {
             kind: all[0].kind,
             blocks: all.iter().flat_map(|c| c.blocks.iter().cloned()).collect(),
         }
+    }
+
+    /// Its first block alone.
+    pub fn beginning(&self) -> Column {
+        Column::from_blocks(self.kind, self.blocks.first().cloned().into_iter().collect())
     }
 
     pub fn blocks(&self) -> &[Block] {

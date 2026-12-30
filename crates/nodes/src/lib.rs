@@ -29,7 +29,11 @@ pub enum Data {
     Nothing,
     Value(Formula),
     Field(Arc<Shape>),
+    /// How to turn and move something: the rows of a matrix, each number a formula.
+    Matrix(Box<[[Formula; 4]; 4]>),
     Geometry(Arc<Geometry>),
+    /// Things for the solvers, one for each point: its attributes say what it is.
+    Objects(Arc<Geometry>),
     Facts(Facts),
 }
 
@@ -50,5 +54,6 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [points::CODES, shapes::CODES, values::CODES].into_iter().flatten()
+    let points = points::CODES.iter().copied();
+    points.chain([shapes::CODES, values::CODES]).flatten()
 }

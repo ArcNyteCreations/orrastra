@@ -12,6 +12,10 @@ pub fn plus(a: Vector, b: Vector, times: f64) -> Vector {
     std::array::from_fn(|k| a[k] + b[k] * times)
 }
 
+pub fn times(a: Vector, by: f64) -> Vector {
+    a.map(|x| x * by)
+}
+
 pub fn dot(a: Vector, b: Vector) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }

@@ -1997,6 +1997,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "bytemuck",
+ "libm",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-jobs",

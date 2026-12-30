@@ -40,6 +40,18 @@ const MORE: &[NodeCode] = &[
             Ok(kinds.map(of).into())
         },
     },
+    // the one matrix that is wired in: its 16 numbers are attributes of the sheet
+    NodeCode {
+        of: "value_transform",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |_| {
+            let one = |i: usize| Formula::attribute(&format!("mat.matrix{i}"), ValueKind::Number, [0.0; 3]);
+            let rows = std::array::from_fn(|row| std::array::from_fn(|k| one(4 * row + k)));
+            Ok(vec![Data::Matrix(Box::new(rows))])
+        },
+    },
 ];
 
 /// The nodes that are wired in.
@@ -125,6 +137,9 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         Some("broke") => return Ok(Some("mistakes of the old app")),
         _ => {}
     }
+    if text(case, "type") == Some("point_math") && text(case, "name") == Some("operation = random") {
+        return Ok(Some("made by chance from more digits than the file has"));
+    }
     let mut scene = Scene::new();
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
@@ -188,12 +203,17 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
 /// here yet.
 fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
-    let made = &SOURCE[from];
+    let Some(made) = SOURCE.get(from) else {
+        return Err("rotations and texts");
+    };
     let out = match value_kind(made) {
         Some(ValueKind::Vector) => "vector",
         Some(ValueKind::Color) => "colour",
         _ => "number",
     };
+    if name == "fog" {
+        return Err("volumes");
+    }
     if text(made, "is") == Some("geometry") {
         node(scene, name, "point_code", [("code", from.into())]);
         return match name == "moving" && frame != 0.0 {
@@ -215,8 +235,8 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         }
         return Ok(from.into());
     }
-    if value_kind(made).is_none() {
-        return Err("matrices and texts");
+    if value_kind(made).is_none() && from != "mat.matrix" {
+        return Err("rotations and texts");
     }
     // its numbers are known on the points of the sheet and nowhere else
     let wires = case.get("wires").and_then(Value::list).unwrap_or_default();
@@ -228,9 +248,16 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
             && from != "sheet.geometry"
     });
     let nodes = case.map("nodes").unwrap().map("it").unwrap();
-    let on_faces = nodes.map("params").and_then(|all| text(all, "on")) == Some("prim");
-    if elsewhere || on_faces {
+    let on_faces = nodes.map("params").and_then(|all| text(all, "on")) == Some("prim")
+        || text(nodes, "type") == Some("material_change");
+    let is_muted = nodes.get("muted") == Some(&Value::Bool(true));
+    let goes_on = is_muted && matches!(value_kind(made), Some(ValueKind::Whole | ValueKind::Yes));
+    if elsewhere && case.map("result").is_some() || on_faces || goes_on {
         return Err("wired to values that are not here");
+    }
+    if from == "mat.matrix" {
+        node(scene, name, "value_transform", []);
+        return Ok(from.into());
     }
     let name = from.replace('.', " ");
     node(scene, &name, "value_attribute", [("name", from.into())]);
@@ -242,7 +269,7 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
     let from = &SOURCE[name];
     let many = |of: &str| from.map("counts").unwrap().get(of).and_then(Value::number).unwrap() as u64;
     let [points, corners, faces] = ["point", "vertex", "prim"].map(many);
-    let mut attributes = vec![];
+    let (mut attributes, mut matrix) = (vec![], vec![]);
     for (domain, called) in Domain::ALL.into_iter().zip(DOMAINS) {
         let all = from.map("attributes").unwrap().map(called);
         for (attribute, column) in all.iter().flat_map(|all| all.iter()) {
@@ -256,6 +283,16 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
         let values = SOURCE.iter().filter(|(_, value)| value_kind(value).is_some());
         let values = values.map(|(name, value)| (Domain::Point, name.clone(), value));
         attributes.extend(values.filter(|(.., value)| !numbers(value, points as usize).is_empty()));
+    }
+    if name == "sheet.geometry" {
+        let all = numbers(&SOURCE["mat.matrix"], points as usize);
+        for i in 0..16 {
+            let one = all.iter().skip(i).step_by(16).map(|x| *x as f32).collect();
+            matrix.push((
+                format!("mat.matrix{i}"),
+                Column::from_vec(bench, &Cuts::even(points), 1, one)?,
+            ));
+        }
     }
     let real = |rows: u64, column: &Map| {
         let numbers: Vec<f32> = numbers(column, rows as usize).iter().map(|x| *x as f32).collect();
@@ -305,6 +342,9 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
         };
         made.rows_mut(domain).set(&attribute, column);
     }
+    for (name, column) in matrix {
+        made.points.set(&name, column);
+    }
     for (domain, group, members) in groups(from) {
         let rows = made.rows_mut(domain);
         let members = (0..rows.many()).map(|row| u8::from(members.contains(&(row as f64))));
@@ -342,7 +382,8 @@ fn groups(result: &Map) -> Vec<(Domain, &str, Vec<f64>)> {
             .and_then(|all| all.map(&format!("{called} groups")));
         for (name, group) in named.iter().flat_map(|all| all.iter()) {
             let Value::Map(group) = group else { panic!("no group") };
-            all.push((domain, &**name, flat(group.get("members").unwrap())));
+            // of a big one only the number is known
+            all.extend(group.get("members").map(|all| (domain, &**name, flat(all))));
         }
     }
     all
@@ -392,8 +433,11 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
             known.insert(attribute.to_string(), column);
         }
         let ours: BTreeSet<&str> = rows.attributes.iter().map(|(name, _)| &**name).collect();
-        let ours: BTreeSet<&str> = ours.into_iter().filter(|name| !SOURCE.contains_key(*name)).collect();
+        let ours: BTreeSet<&str> = ours.into_iter().filter(|name| !name.contains('.')).collect();
         let theirs: BTreeSet<&str> = known.keys().map(String::as_str).collect();
+        if rows.many() == 0 {
+            continue; // attributes of nothing say nothing
+        }
         if ours != theirs {
             return Err(format!("{name} has {ours:?}, not {theirs:?}"));
         }
@@ -422,6 +466,17 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
         for (group, column) in &rows.groups {
             let members = all(column).into_iter().enumerate().filter(|(_, x)| *x != 0.0);
             ours.insert(group, members.map(|(row, _)| row as f64).collect());
+        }
+        let counted = want.map("groups").and_then(|all| all.map(&format!("{name} groups")));
+        for (group, known) in counted.iter().flat_map(|all| all.iter()) {
+            let Value::Map(known) = known else { panic!("no group") };
+            let many = ours.get(&**group).map(|all| all.len() as f64);
+            if known.get("count").and_then(Value::number) != many {
+                return Err(format!("{many:?} {name}s are in {group}"));
+            }
+            if known.get("members").is_none() {
+                ours.remove(&**group);
+            }
         }
         if ours != known {
             return Err(format!("the groups of {name} are {ours:?}, not {known:?}"));
