@@ -42,6 +42,7 @@ ListView {
         id: line
         required property int index
         required property string label
+        required property string said
         required property string what
         required property string node
         required property string setting
@@ -126,7 +127,7 @@ ListView {
         Component {
             id: aNumber
             NumberField {
-                name: line.label
+                name: line.said
                 shown: line.value
                 value: line.number
                 stepSize: line.step
@@ -140,7 +141,7 @@ ListView {
         Component {
             id: aChoice
             Choice {
-                Accessible.name: line.label
+                Accessible.name: line.said
                 model: line.choices
                 currentIndex: (line.choices ?? []).indexOf(line.value)
                 onActivated: i => { App.set(line.node, line.setting, -1, line.choices[i], 0); currentIndex = Qt.binding(() => (line.choices ?? []).indexOf(line.value)) }
@@ -148,12 +149,12 @@ ListView {
         }
         Component {
             id: aSwitch
-            Item { Tick { on: line.on; Accessible.name: line.label; onToggled: App.set(line.node, line.setting, -1, line.on ? "false" : "true", 0) } }
+            Item { Tick { on: line.on; Accessible.name: line.said; onToggled: App.set(line.node, line.setting, -1, line.on ? "false" : "true", 0) } }
         }
         Component {
             id: aText
             Entry {
-                Accessible.name: line.label
+                Accessible.name: line.said
                 text: line.value
                 onEditingFinished: {
                     if (text !== line.value)

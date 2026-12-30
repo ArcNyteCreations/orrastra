@@ -51,7 +51,7 @@ ListView {
             anchors.fill: parent
             hoverEnabled: true
             onPressed: mouse => { list.forceActiveFocus(); App.pickRow(line.index, mouse.modifiers) }
-            onDoubleClicked: list.editing = line.index
+            onDoubleClicked: if (!line.light) list.editing = line.index
         }
         Icon {
             x: 12

@@ -31,6 +31,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/view` | The 3D view, drawn into an image. The same for every window |
 | `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
 | `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
+| `crates/app-qt` | The same window with Qt Quick, for the contest of stage 1. A workspace of its own: get Qt with `ci/qt/get.sh`, set `QMAKE`, run cargo in there |
 | `assets` | Fonts and icons, with their licences |
 | `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |

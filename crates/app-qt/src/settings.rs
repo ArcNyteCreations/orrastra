@@ -13,6 +13,8 @@ const BOXES: usize = 24; // more steps than this are for the node editor
 pub struct Entry {
     pub what: What,
     pub label: String,
+    /// The label by itself, without the lines above: for screen readers.
+    pub said: String,
     pub node: Name,
     pub setting: Name,
     /// Which of its numbers; -1 when it has one value.
@@ -82,6 +84,7 @@ pub fn entries(state: &State, turned: &HashSet<Name>) -> Vec<Entry> {
 fn one(all: &mut Vec<Entry>, node: &Name, setting: &Setting, value: &Value) {
     let base = Entry {
         label: setting.name.to_string(),
+        said: setting.name.to_string(),
         node: node.clone(),
         setting: setting.id.clone(),
         part: -1,
@@ -102,11 +105,8 @@ fn one(all: &mut Vec<Entry>, node: &Name, setting: &Setting, value: &Value) {
                     _ => (i + 1).to_string(),
                 };
                 let mut entry = number(base.clone(), r, setting, value, default);
-                entry.label = if i == 0 {
-                    format!("{} {axis}", setting.name)
-                } else {
-                    axis
-                };
+                entry.said = format!("{} {axis}", setting.name);
+                entry.label = if i == 0 { entry.said.clone() } else { axis };
                 entry.part = i as i32;
                 all.push(entry);
             }

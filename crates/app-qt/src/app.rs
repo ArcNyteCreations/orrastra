@@ -10,8 +10,8 @@ use std::time::Duration;
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString};
 use orrastra_core::{
-    Args, Ask, CARD_WIDTH, Clocks, Command, Desk, Drag, Look, Panel, Pointer, Reading, Run, SPREAD, Seen, Shading,
-    State, Tool, Trial, Where, Workspace, command, commands, search,
+    Args, Ask, CARD_WIDTH, Clocks, Command, Desk, Drag, Look, Panel, Pointer, Reading, RowKind, Run, SPREAD, Seen,
+    Shading, State, Tool, Trial, Where, Workspace, command, commands, search,
 };
 use orrastra_scene::{Kind, Name, Setting, Value};
 use orrastra_view::{Eye, Part, Parts, Shown};
@@ -1365,7 +1365,17 @@ impl ffi::App {
         let Some(clicked) = rows.get(row as usize) else { return };
         let (nodes, how) = if held & SHIFT != 0 && self.row >= 0 {
             let (a, b) = (self.row.min(row) as usize, self.row.max(row) as usize);
-            (names(rows[a..=b].iter().map(|r| &r.node)), "more")
+            (
+                names(
+                    rows[a..=b]
+                        .iter()
+                        .filter(|r| r.kind == RowKind::Object)
+                        .map(|r| &r.node),
+                ),
+                "more",
+            )
+        } else if clicked.kind == RowKind::Light {
+            return; // a light has no node yet, so nothing to pick
         } else {
             let how = if held & CTRL != 0 { "toggle" } else { "new" };
             (names([&clicked.node].into_iter()), how)
@@ -1388,7 +1398,7 @@ impl ffi::App {
         };
         let nodes = match self.state.picked.contains(&row.node) {
             true => names(self.state.picked.iter()),
-            false => names([&row.node].into_iter()),
+            false => names([&row.name].into_iter()),
         };
         DESK.run(if render { "toggle_render" } else { "toggle_view" }, [("nodes", nodes)]);
     }

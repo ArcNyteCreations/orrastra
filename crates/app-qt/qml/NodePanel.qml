@@ -19,7 +19,7 @@ Item {
         Text { text: "Node Editor"; color: Theme.value; font { pixelSize: Theme.large; weight: Font.DemiBold } }
         MenuStrip { ToolMenu { title: "Node" } }
         Item { Layout.fillWidth: true }
-        Text { text: App.nodes.toLocaleString(Qt.locale("en"), "f", 0) + " nodes  ·  " + Math.round(graph.zoom * 100) + "%"; color: Theme.dim }
+        Text { text: App.nodes.toLocaleString(Qt.locale("en"), "f", 0) + (App.nodes === 1 ? " node" : " nodes") + "  ·  " + Math.round(graph.zoom * 100) + "%"; color: Theme.dim }
         Press { text: "Add"; plain: false; implicitHeight: 28; onClicked: { App.nodesMiddle(graph.fromX + graph.width / 2 / graph.zoom, graph.fromY + graph.height / 2 / graph.zoom); App.run("search") } }
         Press { text: "Frame All"; plain: false; implicitHeight: 28; key: "Home"; onClicked: App.nodesFrame() }
         Press { picture: "x"; size: 14; help: "Close"; onClicked: App.run("toggle_nodes") }

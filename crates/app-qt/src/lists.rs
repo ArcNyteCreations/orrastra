@@ -97,9 +97,9 @@ thread_local! {
 }
 
 const OBJECTS: [&str; 6] = ["label", "light", "picked", "last", "inView", "inRender"];
-const SETTINGS: [&str; 17] = [
+const SETTINGS: [&str; 18] = [
     "label", "what", "node", "setting", "part", "value", "number", "fill", "step", "help", "choices", "on", "changed",
-    "open", "low", "high", "last",
+    "open", "low", "high", "last", "said",
 ];
 const FIRST: i32 = 0x100; // Qt::UserRole
 
@@ -203,6 +203,7 @@ fn setting(entry: &Entry, role: usize) -> QVariant {
         "open" => QVariant::from(&entry.open),
         "low" => QVariant::from(&entry.low),
         "high" => QVariant::from(&entry.high),
-        _ => QVariant::from(&entry.last),
+        "last" => QVariant::from(&entry.last),
+        _ => text(&entry.said),
     }
 }

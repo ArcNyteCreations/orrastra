@@ -42,7 +42,7 @@ Rectangle {
                     readonly property string why: (App.version, App.refuses(modelData.id))
                     width: 36; height: 36; size: 20
                     picture: Theme.icons[modelData.icon]
-                    help: why || modelData.name + ": " + modelData.help
+                    help: modelData.name + ": " + (why || modelData.help)
                     key: modelData.key
                     tint: why ? Theme.off : Theme.text
                     onClicked: App.run(modelData.id)

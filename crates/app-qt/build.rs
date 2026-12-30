@@ -6,11 +6,14 @@ use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
 fn main() {
     let ask = |what: &str| {
-        let qmake = std::env::var("QMAKE").expect("set QMAKE to Qt's qmake6 (ci/qt.sh gets Qt)");
+        let qmake = std::env::var("QMAKE").expect("set QMAKE to Qt's qmake6 (ci/qt/get.sh gets Qt)");
         let out = Command::new(qmake).args(["-query", what]).output().expect("qmake runs");
         String::from_utf8(out.stdout).expect("a path").trim().to_owned()
     };
     println!("cargo::rerun-if-env-changed=QMAKE");
+    if cfg!(unix) {
+        println!("cargo::rustc-link-arg=-Wl,-rpath,{}", ask("QT_INSTALL_LIBS")); // so it finds this Qt when it runs
+    }
     let (headers, version) = (PathBuf::from(ask("QT_INSTALL_HEADERS")), ask("QT_VERSION"));
 
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));

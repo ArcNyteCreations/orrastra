@@ -1,0 +1,111 @@
+# The window made with Qt Quick, while it is compared with ours (docs/DECISIONS.md). Goes when Qt loses, or joins build.yml.
+name: qt
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qt-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+    working-directory: crates/app-qt
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about.exe
+            ~/.cargo/registry
+            crates/app-qt/target
+          key: qt-windows-${{ hashFiles('rust-toolchain.toml', 'crates/app-qt/Cargo.lock', 'ci/qt/win-64.txt') }}
+          restore-keys: qt-windows-
+      - name: Software graphics driver
+        shell: pwsh
+        working-directory: .
+        run: ci/software-vulkan.ps1
+      - name: Get Qt
+        run: |
+          ../../ci/qt/get.sh "$(cygpath -m "$RUNNER_TEMP")/qt"
+          echo "QMAKE=$(cygpath -m "$RUNNER_TEMP")/qt/Library/bin/qmake6.exe" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked
+      - name: Pack, with Qt, Python and the licences of everything inside
+        run: |
+          cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
+          mkdir -p dist/FONT_AND_ICON_LICENCES
+          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --config ../../about.toml ../../ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
+          cp target/release/orrastra-qt.exe ../../LICENSE dist/
+          cp ../../assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
+          cp ../../assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
+          PATH="$PATH:/c/Program Files/LLVM/bin" python ../../ci/qt/pack.py "$(cygpath -m "$RUNNER_TEMP")/qt" dist
+          curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
+          echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
+          tar -xzf python.tar.gz -C dist
+          echo "Orrastra with Qt Quick, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
+      - name: Open the packed window and look at it
+        shell: pwsh
+        run: ../../ci/see-window.ps1 dist/orrastra-qt.exe pictures
+      - name: Play the speed trial with what is packed (the software driver draws, so only the stops mean something)
+        shell: pwsh
+        run: |
+          $app = Start-Process dist/orrastra-qt.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt -RedirectStandardError pictures/trial-errors.txt
+          $null = $app.Handle
+          if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
+          Get-Content pictures/trial.txt, pictures/trial-errors.txt
+          if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: orrastra-qt-windows
+          path: crates/app-qt/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: pictures-of-the-qt-window
+          path: crates/app-qt/pictures
+          if-no-files-found: ignore
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ORRASTRA_NEED_CHECKER: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            crates/app-qt/target
+          key: qt-linux-${{ hashFiles('rust-toolchain.toml', 'crates/app-qt/Cargo.lock', 'ci/qt/linux-64.txt') }}
+          restore-keys: qt-linux-
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libgl-dev libegl-dev libvulkan-dev
+      - name: Get Qt
+        run: |
+          ../../ci/qt/get.sh "$RUNNER_TEMP/qt"
+          echo "QMAKE=$RUNNER_TEMP/qt/bin/qmake6" >> "$GITHUB_ENV"
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - name: Resize, hide and close the window under Vulkan's checker
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" ../../ci/see-window.sh target/debug/orrastra-qt
+          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ../../ci/see-window.sh target/debug/orrastra-qt
