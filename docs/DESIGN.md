@@ -82,10 +82,9 @@ those the window has read, are sent to a worker to be dropped.
 - **A command is data:** a name plus inputs, described like node settings. The same command on the same state always gives the same new state. It may not look at the
   clock, chance, files or the window; what it needs from there comes as an input. A test writes every command to
   bytes and back, and replays a list of them to the same state.
-- That record is what goes to Python and AI and back, what a log of an AI's work shows, what a recorded session for measuring is made of, and, in
-  stage 2, the journal that keeps a crash from costing more than a minute: the last save plus the commands since.
+- That record is what goes to Python and AI and back, what a log of an AI's work shows, and what a recorded session for measuring is made of.
 - What does something outside the scene is asked for by name in the same list, but marked as such and never replayed: opening, saving, running a script, quitting, what the window shows.
-  The scene a file held then arrives as an ordinary change. Undo and redo do go into the journal, as entries of their own, so replaying one gives the same scene.
+  The scene a file held then arrives as an ordinary change.
 - A command also has search words, one line of help, keys, where it applies, its place in the menus, and a check that says **why not** in words.
 - Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
