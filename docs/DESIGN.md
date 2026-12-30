@@ -21,8 +21,8 @@ The core design of stage 1. The plan's section 3 says what it is for; this says 
 - From `core`: the list of commands with everything a menu, search or key needs; `ask(command, inputs)`; the newest `State`; what panels read;
   the running jobs; the tool layer, which takes plain input (the ray under the pointer, keys, pressure) and gives commands and lines to draw.
 - From `view`: `draw(work, image, camera, state)`. The image is the hand-over: our window draws it like any other, Qt gets its raw handle.
-- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and keeps our work off the queue while Qt
-  uses it (`Card::hold`).
+- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and checks that our work comes from
+  the thread Qt uses the queue on (`Card::only_here`).
 
 Two things in `gpu` serve only a window that leaves the drawing to us: `Screen` and `Painter`. Qt makes its own swapchain and its own
 drawing thread, and uses its own scene graph for them. Neither window may ask for anything else in the shared crates that the other can't use.
@@ -146,7 +146,7 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 Three clocks, because a window whose thread always answers can still stand still:
 
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
-2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: `frameSwapped`.
+2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: when the card had finished it.
 3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in.
 
 What they do not say: the third ends with the first picture made after the input. The panels and the 3D view follow a changed scene a moment later, so

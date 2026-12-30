@@ -182,6 +182,20 @@ fn commands_do_just_what_they_were_given() {
     assert_eq!(node.setting("translate"), Some(&[3.0, 2.0, 0.0].into()));
 }
 
+/// It happened: a script deleted an object while its new name was being typed, and what it picked instead got the name.
+#[test]
+fn a_name_for_an_object_that_is_gone_goes_to_no_other() {
+    let mut edit = Edit::new(State::default());
+    change(&mut edit, "add_cube", &args([])).unwrap();
+    change(&mut edit, "delete_nodes", &args([])).unwrap();
+    change(&mut edit, "add_sphere", &args([])).unwrap();
+    let before = edit.state.scene.write();
+    let name = args([("nodes", "field_box1".into()), ("label", "Table".into())]);
+    let why = change(&mut edit, "rename", &name).unwrap_err();
+    assert_eq!(why.to_string(), "There is no field_box1");
+    assert_eq!(edit.state.scene.write(), before);
+}
+
 /// While a command runs, the next ones wait. So each is quick in a scene far bigger than any we have.
 #[test]
 fn no_command_takes_long_in_a_huge_scene() {

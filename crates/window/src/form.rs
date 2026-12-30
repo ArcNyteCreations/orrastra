@@ -3,7 +3,7 @@
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, State, search};
-use orrastra_scene::{Kind, Map, Value};
+use orrastra_scene::{Kind, Map, Setting, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Field, Id, Numeric, Rect, Typed, Ui, rect, theme as t};
 
@@ -38,6 +38,8 @@ impl Form {
                 .and_then(|o| o.text("label"))
                 .unwrap_or(object);
             values.set("label", Value::Text(label.clone()));
+            // a script can pick something else while the name is being typed
+            values.set("nodes", now.picked.last().cloned().map_or(Value::Null, Value::Text));
         }
         Form {
             command,
@@ -45,6 +47,12 @@ impl Form {
             fresh: true,
         }
     }
+}
+
+/// What a form asks for. What gets a new name is what was picked when the form opened.
+fn asked(command: &'static Command) -> impl Iterator<Item = &'static Setting> {
+    let known = command.id == "rename";
+    command.inputs.iter().filter(move |i| !known || &*i.id != "nodes")
 }
 
 /// A box in the upper middle of the window.
@@ -176,7 +184,7 @@ impl Inside {
         if form.fresh {
             form.fresh = false;
             ui.open(id, whole);
-            let text = form.command.inputs.iter().find(|i| matches!(i.kind, Kind::Text));
+            let text = asked(form.command).find(|i| matches!(i.kind, Kind::Text));
             if let Some(first) = text {
                 let value = form
                     .values
@@ -191,7 +199,7 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        let area = middle(whole, 460.0, 112.0 + form.command.inputs.len() as f32 * 36.0);
+        let area = middle(whole, 460.0, 112.0 + asked(form.command).count() as f32 * 36.0);
         let mut over = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -199,7 +207,7 @@ impl Inside {
             ui.label(inner.top(22.0), name, Face::Strong, t::TITLE, t::TEXT);
             ui.label(inner.top(24.0), form.command.help, Face::Plain, t::SMALL, t::TEXT_FAINT);
             inner.top(4.0);
-            for input in &form.command.inputs {
+            for input in asked(form.command) {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
                 let me = id.and(&*input.id);

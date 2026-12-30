@@ -15,10 +15,11 @@ use crate::{Card, Image, Screen, Turns, Work};
 
 /// The longest a window that closes waits for its painter. One that hangs in a driver is left behind.
 const LAST: Duration = Duration::from_secs(2);
-/// A picture that keeps the card busy for longer is a slow one: a second one would only wait behind it, and be old by then.
-const SLOW: Duration = Duration::from_millis(16);
-/// Below this it is fast again. Between the two it stays what it was, so the window doesn't change its ways all the time.
-const FAST: Duration = Duration::from_millis(12);
+/// Whether pictures that keep the card busy for `took` are slow ones: a second one would only wait behind the first, and be
+/// old by then. `was` is the answer before. Between the two limits it stays, so a window doesn't change its ways all the time.
+pub fn is_slow(took: Duration, was: bool) -> bool {
+    took > Duration::from_millis(if was { 12 } else { 16 })
+}
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -187,8 +188,7 @@ fn watch(card: &Card, pictures: Receiver<Sent>, slow: &AtomicBool, tell: &impl F
         }
         let now = Instant::now();
         let began = last.map_or(sent.handed, |l| l.max(sent.handed));
-        let limit = if slow.load(Ordering::Relaxed) { FAST } else { SLOW };
-        slow.store(now - began > limit, Ordering::Relaxed);
+        slow.store(is_slow(now - began, slow.load(Ordering::Relaxed)), Ordering::Relaxed);
         last = Some(now);
         for _ in 0..sent.pictures {
             tell(News::Shown(now));

@@ -40,8 +40,12 @@ What is settled in the code and why, newest last, and what is still open. Change
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
 - **The window toolkit** (stage 1): our own or Qt Quick, by contest. Ours is `crates/ui`, `window` and `app`; if Qt wins, those three go.
-  Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and
-  `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
+  Qt's is `crates/app-qt`, with `ci/qt` and `qt.yml`; if ours wins, those go. Qt and our 3D view share one `Card`, and Vulkan's checker finds nothing wrong: Qt's
+  drawing thread gives the queue all its work, ours too. **The price of Qt:** work for the card from any other thread (simulations, renders, reading pictures back) needs a
+  queue of its own. Qt also uses the queue outside its pictures, as when the window changes size, and nobody can keep it off. Most cards have several
+  queues; where there is one, such work has to pass through Qt's drawing thread. Until then work from another thread is refused (`Card::only_here`).
+  Qt's thread would also make the window wait for a slow card; `app-qt/src/window.cpp` holds the next picture back instead. While a window changes size Qt waits all the same,
+  for one picture at a time; ours doesn't. The Windows build with Qt adds about 95 MB of DLLs, and needs Microsoft's C++ runtime on the PC.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.
   The 4 ms slices need a few shapes sorted a picture, the others drawn as boxes until then. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.

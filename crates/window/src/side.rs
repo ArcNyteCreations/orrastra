@@ -164,7 +164,9 @@ impl Inside {
                         Some(Typed::Done(text) | Typed::Enter(text)) => {
                             self.renaming = None;
                             if *text != *row.label {
-                                self.desk.run("rename", [("label", text.as_str().into())]);
+                                let node = Value::Text(row.node.clone());
+                                self.desk
+                                    .run("rename", [("nodes", node), ("label", text.as_str().into())]);
                             }
                         }
                         Some(Typed::Back(_)) => self.renaming = None,

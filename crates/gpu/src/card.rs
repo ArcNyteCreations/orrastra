@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -45,7 +46,8 @@ pub struct Card {
 
 struct Queue {
     queue: vk::Queue,
-    sent: u64, // how many works were handed over
+    sent: u64,              // how many works were handed over
+    only: Option<ThreadId>, // see [`Card::only_here`]
 }
 
 /// An image that was made, and not yet brought into the one layout all of ours are in.
@@ -153,7 +155,11 @@ impl Card {
         Ok(Card {
             physical,
             device,
-            queue: Mutex::new(Queue { queue, sent: 0 }),
+            queue: Mutex::new(Queue {
+                queue,
+                sent: 0,
+                only: None,
+            }),
             family,
             shows,
             lets_go,
@@ -445,10 +451,6 @@ pub struct Raw {
     pub queue_family: u32, // and the first queue in it
 }
 
-/// While this lives, only its holder uses the card's queue. Giving the card work of ours meanwhile, on the same thread,
-/// would wait forever.
-pub struct Held<'a>(#[expect(dead_code, reason = "holds the lock")] MutexGuard<'a, Queue>);
-
 impl Card {
     pub fn raw(&self) -> Raw {
         Raw {
@@ -460,9 +462,15 @@ impl Card {
         }
     }
 
-    /// Keeps our own work off the queue, for as long as someone else gives it theirs.
-    pub fn hold(&self) -> Held<'_> {
-        Held(lock(&self.queue))
+    /// Someone else gives the queue work too, on this thread and at any moment, as Qt does. From now on ours has to come
+    /// from this thread as well: Vulkan allows one at a time, and nobody can keep the other off. Work from elsewhere is refused.
+    pub fn only_here(&self) {
+        lock(&self.queue).only = Some(std::thread::current().id());
+    }
+
+    pub(crate) fn may_send(&self) -> bool {
+        let only = lock(&self.queue).only;
+        only.is_none_or(|t| t == std::thread::current().id())
     }
 }
 
