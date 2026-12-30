@@ -201,7 +201,7 @@ fn corners(state: &State, object: &str) -> Vec<V3> {
             let corner = |i: usize| std::array::from_fn(|k| if i >> k & 1 == 0 { -half[k] } else { half[k] });
             return (0..8).map(|i| way.point(corner(i))).collect();
         };
-        let s = now.setting("scale").and_then(Value::number).unwrap();
+        let s = now.setting("scale").and_then(Value::number).unwrap_or(1.0); // joined: its first shape
         way.turn = way.turn.map(|row| row.map(|x| x * s));
         node = next.from.clone();
     }
@@ -320,6 +320,85 @@ fn origins_apply_and_parents_move_nothing() {
     go(&mut edit, "parent", under("Leaf", "Top"));
     let why = refused(&mut edit, "parent", under("Top", "Leaf"));
     assert!(why.contains("Leaf is under Top"), "{why}");
+}
+
+/// Apply and Geometry to Origin on what isn't one plain solid of its own: joined, shared, and with keys on its size.
+#[test]
+fn any_shape_takes_a_turn_and_an_even_scale() {
+    let mut edit = Edit::new(State::default());
+    let on = |object: &str| args([("objects", object.into())]);
+    for _ in 0..2 {
+        go(&mut edit, "add_cube", args([]));
+    }
+    go(&mut edit, "add_sphere", args([]));
+    go(&mut edit, "select", args([("objects", "Sphere,Cube".into())]));
+    go(&mut edit, "join", args([]));
+    go(&mut edit, "duplicate_linked", on("Cube"));
+    let cube = edit.object(&id(&edit.state, "Cube.001")).unwrap();
+    let keyed = cube.node().unwrap().clone();
+    let mut node = edit.node(&keyed).unwrap().all().clone();
+    node.set("anim", Value::read(r#"{"size.0": [[0, 1.0], [24, 2.0]]}"#).unwrap());
+    let text = edit.state.scene.write();
+    let Value::Map(mut top) = Value::read(&text).unwrap() else {
+        panic!()
+    };
+    let mut graph = top.map("graph").unwrap().clone();
+    let mut nodes = graph.map("nodes").unwrap().clone();
+    nodes.set(&keyed, Value::Map(node));
+    graph.set("nodes", Value::Map(nodes));
+    top.set("graph", Value::Map(graph));
+    *edit.scene() = Scene::read(&Value::Map(top).write()).unwrap();
+    let all = ["Cube", "Cube.001", "Cube.002"];
+    for (what, by) in [
+        ("move", [2.0, 1.0, 0.0]),
+        ("rotate", [10.0, 20.0, 30.0]),
+        ("scale", [2.0; 3]),
+    ] {
+        go(
+            &mut edit,
+            what,
+            args([("objects", "Cube,Cube.001".into()), ("by", by.into())]),
+        );
+    }
+    let before = all.map(|o| corners(&edit.state, o));
+    let own = args([("objects", "Cube,Cube.001".into()), ("single_user", true.into())]);
+    go(&mut edit, "apply_all", own);
+    for (name, was) in all.iter().zip(&before) {
+        assert!(same_place(&corners(&edit.state, name), was), "{name} moved");
+    }
+    let size = edit.node(&keyed).unwrap().setting("size").cloned();
+    assert_eq!(size, Some([1.0; 3].into()), "its keys would bring the old size back");
+    let origin = |edit: &Edit, o: &str| edit.object(&id(&edit.state, o)).unwrap().transform();
+    let was = origin(&edit, "Cube.001");
+    go(&mut edit, "geometry_to_origin", on("Cube.001"));
+    assert_eq!(origin(&edit, "Cube.001"), was);
+    let now = corners(&edit.state, "Cube.001");
+    let middle: V3 = std::array::from_fn(|i| now.iter().map(|c| c[i]).sum::<f64>() / 8.0);
+    assert!(far(middle, was.frame().point([0.0; 3])) < 1e-9);
+}
+
+/// Children stay when a whole row of parents goes, whichever was picked first.
+#[test]
+fn deleting_parents_moves_no_child() {
+    for gone in ["Top,Middle", "Middle,Top"] {
+        let mut edit = Edit::new(State::default());
+        for (name, at) in [
+            ("Top", [5.0, 0.0, 0.0]),
+            ("Middle", [0.0, 3.0, 0.0]),
+            ("Leaf", [0.0, 0.0, 8.0]),
+        ] {
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "move", args([("by", at.into())]));
+            go(&mut edit, "rename", args([("label", name.into())]));
+        }
+        for (child, parent) in [("Middle", "Top"), ("Leaf", "Middle")] {
+            let args = args([("objects", child.into()), ("to", parent.into())]);
+            go(&mut edit, "parent_without_inverse", args);
+        }
+        let before = corners(&edit.state, "Leaf");
+        go(&mut edit, "delete", args([("objects", gone.into())]));
+        assert!(same_place(&corners(&edit.state, "Leaf"), &before), "{gone}");
+    }
 }
 
 /// Zero hides an object, and typing one again brings it back with its children. What would divide by it is refused.
@@ -760,6 +839,17 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.run("repeat_last", []);
     let there = until(&desk, |s| center(s, "Cube")[0] == 3.0);
     assert_eq!(center(&there, "Cube.001")[0], 3.0);
+    // also what was typed into the panel of one object
+    let at = |x: f64| Value::from([x, 0.0, 0.0]);
+    let typed = [
+        ("object", "Cube".into()),
+        ("param", "location".into()),
+        ("value", at(7.0)),
+    ];
+    desk.run("set_object_param", typed);
+    desk.run("select", [("objects", "Cube.001".into())]);
+    desk.run("repeat_last", []);
+    until(&desk, |s| center(s, "Cube.001")[0] == 7.0);
     desk.close();
 }
 

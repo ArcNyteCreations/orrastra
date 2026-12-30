@@ -404,8 +404,8 @@ pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
 /// Removes objects with the nodes only they were made of. What they were the parents of stays where it is.
 pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
     let gone: HashSet<&Name> = all.iter().collect();
+    // all of them before the first is gone: where a child is hangs on every parent above it
     for id in all {
-        let node = edit.object(id)?.node().cloned();
         let children: Vec<Name> = edit
             .state
             .scene
@@ -416,7 +416,10 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
         for child in children {
             parents::let_go(edit, &child)?;
         }
-        edit.scene().remove_object(id);
+    }
+    for id in all {
+        let node = edit.object(id)?.node().cloned();
+        edit.remove_object(id);
         let mut next = Vec::from_iter(node);
         while let Some(node) = next.pop() {
             let scene = &edit.state.scene;
@@ -427,7 +430,7 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
                 continue;
             }
             next.extend(scene.wires_in(&node).map(|w| w.from.clone()));
-            edit.scene().remove_node(&node);
+            edit.remove_node(&node);
         }
     }
     edit.pick_what_is_left();
@@ -492,7 +495,7 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
             }
         }
         let label = edit.label(other);
-        edit.scene().remove_object(other);
+        edit.remove_object(other);
         let node = if edit.state.scene.objects_of(&node).next().is_some() {
             copy_shape(edit, &node, &mut HashMap::new())? // another object goes on using it
         } else {

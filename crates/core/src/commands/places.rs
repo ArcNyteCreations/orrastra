@@ -9,7 +9,7 @@ use orrastra_scene::{
     flipped, kind, neat, turned,
 };
 
-use super::{Args, Command, PICKED, Run, Where, maybe, objects, one_of, parents, plain, switch, three};
+use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -41,6 +41,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Own Copy",
                 "Where several objects share a shape, give these a shape of their own first",
             ),
+            new(),
         ],
         refuses: PICKED,
         long: true,
@@ -180,7 +181,7 @@ pub(super) fn list() -> Vec<Command> {
             "geometry_to_origin",
             "Geometry to Origin",
             "Put the middle of the shape on its origin. The origin stays",
-            vec![],
+            vec![new()],
             geometry_to_origin,
         ),
         origin(
@@ -666,9 +667,12 @@ fn is_straight(slant: &Turn) -> bool {
 }
 
 /// Tries to take it into the numbers of a plain solid. All of them look the same from both sides, so mirroring them is only
-/// a matter of where they stand.
+/// a matter of where they stand. Numbers with keys, an expression or a wire are left alone: they would be back at the next frame.
 fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     let solid = edit.node(node)?;
+    if solid.driven() || edit.state.scene.wires_in(node).next().is_some() {
+        return Ok(false);
+    }
     let setting = |name: &str| {
         let own = solid.setting(name).cloned();
         own.or_else(|| Some(kind(&solid.kind)?.setting(name)?.default.clone()))
