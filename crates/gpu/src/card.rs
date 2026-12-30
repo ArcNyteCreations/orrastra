@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use ash::prelude::VkResult;
-use ash::vk::Handle;
 use ash::{ext, khr, vk};
 use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
@@ -31,6 +30,7 @@ pub struct Card {
     pub(crate) family: u32,
     pub(crate) shows: bool,       // opened for a window system
     pub(crate) lets_go: bool,     // says when a window has let go of an image (VK_EXT_swapchain_maintenance1)
+    pub(crate) tells: bool,       // says when a picture is on the screen (VK_KHR_present_wait)
     pub(crate) most: u32,         // the longest side an image may have
     pub(crate) groups: [u32; 3],  // the most groups of one compute step
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
@@ -74,20 +74,16 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        Card::open_with(display, &[], &[])
-    }
-
-    /// The same, with extensions of Vulkan and of the card that someone else needs who draws with it too, such as Qt.
-    pub fn open_with(display: Option<RawDisplayHandle>, vulkan: &[&CStr], card: &[&CStr]) -> Result<Card> {
-        let vulkan = Vulkan::start(display, vulkan)?;
+        let vulkan = Vulkan::start(display)?;
         let shows = display.is_some();
         let Some(Found {
             physical,
             family,
             is,
             lets_go,
+            tells,
             ticks,
-        }) = best(&vulkan.instance, shows, card)?
+        }) = best(&vulkan.instance, shows)?
         else {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
         };
@@ -104,7 +100,10 @@ impl Card {
         if lets_go {
             extensions.push(ext::swapchain_maintenance1::NAME.as_ptr());
         }
-        extensions.extend(card.iter().map(|e| e.as_ptr()));
+        let tells = tells && !vulkan.plain;
+        if tells {
+            extensions.extend([khr::present_id::NAME, khr::present_wait::NAME].map(CStr::as_ptr));
+        }
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
             .queue_priorities(&[1.0])];
@@ -117,6 +116,11 @@ impl Card {
         let mut swaps = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default().swapchain_maintenance1(true);
         if lets_go {
             features = features.push_next(&mut swaps);
+        }
+        let mut numbers = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+        let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+        if tells {
+            features = features.push_next(&mut numbers).push_next(&mut waits);
         }
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
@@ -157,6 +161,7 @@ impl Card {
             family,
             shows,
             lets_go,
+            tells,
             most: is.limits.max_image_dimension2_d,
             groups: is.limits.max_compute_work_group_count,
             tick: ticks.then_some(is.limits.timestamp_period),
@@ -435,48 +440,18 @@ impl Drop for Card {
     }
 }
 
-/// The card's own handles, for a window toolkit that draws with it. Everything stays ours: destroy nothing.
-#[derive(Clone, Copy, Debug)]
-pub struct Raw {
-    pub instance: u64,
-    pub physical_device: u64,
-    pub device: u64,
-    pub queue: u64,
-    pub queue_family: u32, // and the first queue in it
-}
-
-/// While this lives, only its holder uses the card's queue. Giving the card work of ours meanwhile, on the same thread,
-/// would wait forever.
-pub struct Held<'a>(#[expect(dead_code, reason = "holds the lock")] MutexGuard<'a, Queue>);
-
-impl Card {
-    pub fn raw(&self) -> Raw {
-        Raw {
-            instance: self.vulkan.instance.handle().as_raw(),
-            physical_device: self.physical.as_raw(),
-            device: self.device.handle().as_raw(),
-            queue: lock(&self.queue).queue.as_raw(),
-            queue_family: self.family,
-        }
-    }
-
-    /// Keeps our own work off the queue, for as long as someone else gives it theirs.
-    pub fn hold(&self) -> Held<'_> {
-        Held(lock(&self.queue))
-    }
-}
-
 /// Vulkan itself, with its checker where that is on. Ends by itself, however far the opening of a card came.
 pub(crate) struct Vulkan {
     pub(crate) entry: ash::Entry,
     pub(crate) instance: ash::Instance,
     lets_go: bool, // the half of VK_EXT_swapchain_maintenance1 that is Vulkan's, not the card's
+    plain: bool,   // without what not every driver has, to try that way too (ci/see-window.sh)
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     mistakes: Box<AtomicU32>,
 }
 
 impl Vulkan {
-    fn start(display: Option<RawDisplayHandle>, more: &[&CStr]) -> Result<Vulkan> {
+    fn start(display: Option<RawDisplayHandle>) -> Result<Vulkan> {
         // SAFETY: the loader is the system's own Vulkan library.
         let entry = unsafe { ash::Entry::load() }.context(NO_DRIVER)?;
         let mut extensions: Vec<*const c_char> = match display {
@@ -486,19 +461,14 @@ impl Vulkan {
         // SAFETY: only asks what is installed.
         let has = unsafe { entry.enumerate_instance_extension_properties(None) }?;
         let both = [ext::surface_maintenance1::NAME, khr::get_surface_capabilities2::NAME];
-        // The variable tries the other way through a resize, which some drivers leave us (ci/see-window.sh).
+        let plain = std::env::var_os("ORRASTRA_PLAIN_WINDOW").is_some();
         let lets_go = display.is_some()
-            && std::env::var_os("ORRASTRA_PLAIN_WINDOW").is_none()
+            && !plain
             && both
                 .iter()
                 .all(|n| has.iter().any(|e| e.extension_name_as_c_str() == Ok(*n)));
         if lets_go {
             extensions.extend(both.map(CStr::as_ptr));
-        }
-        for name in more {
-            let known = has.iter().any(|e| e.extension_name_as_c_str() == Ok(*name));
-            ensure!(known, "Vulkan on this computer has no {}", name.to_string_lossy());
-            extensions.push(name.as_ptr());
         }
         // Vulkan's own checker, in debug builds and tests, where it is installed. The automatic build insists on it.
         // SAFETY: only asks what is installed.
@@ -535,6 +505,7 @@ impl Vulkan {
             entry,
             instance,
             lets_go,
+            plain,
             messenger: None,
             mistakes: Box::default(),
         };
@@ -576,6 +547,7 @@ struct Found {
     family: u32,
     is: vk::PhysicalDeviceProperties,
     lets_go: bool,
+    tells: bool,
     ticks: bool,
 }
 
@@ -659,7 +631,7 @@ fn able(instance: &ash::Instance, card: vk::PhysicalDevice) -> bool {
 
 /// The best card that can draw, and draw into windows when `shows`: a real one before a built-in one before a driver
 /// on the processor.
-fn best(instance: &ash::Instance, shows: bool, more: &[&CStr]) -> Result<Option<Found>> {
+fn best(instance: &ash::Instance, shows: bool) -> Result<Option<Found>> {
     let mut found = vec![];
     // SAFETY: only reads which cards there are and what they can do.
     unsafe {
@@ -672,18 +644,24 @@ fn best(instance: &ash::Instance, shows: bool, more: &[&CStr]) -> Result<Option<
             };
             let can = instance.enumerate_device_extension_properties(card)?;
             let has = |name| can.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
-            if is.api_version < vk::API_VERSION_1_3
-                || (shows && !has(khr::swapchain::NAME))
-                || !more.iter().all(|m| has(m))
-                || !able(instance, card)
-            {
+            if is.api_version < vk::API_VERSION_1_3 || (shows && !has(khr::swapchain::NAME)) || !able(instance, card) {
                 continue;
+            }
+            let mut numbers = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+            let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+            let mut both = vk::PhysicalDeviceFeatures2::default()
+                .push_next(&mut numbers)
+                .push_next(&mut waits);
+            let known = shows && has(khr::present_id::NAME) && has(khr::present_wait::NAME);
+            if known {
+                instance.get_physical_device_features2(card, &mut both);
             }
             found.push(Found {
                 physical: card,
                 family: family as u32,
                 is,
                 lets_go: shows && has(ext::swapchain_maintenance1::NAME),
+                tells: known && numbers.present_id == vk::TRUE && waits.present_wait == vk::TRUE,
                 ticks: families[family].timestamp_valid_bits > 0,
             });
         }

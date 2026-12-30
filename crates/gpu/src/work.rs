@@ -447,6 +447,22 @@ impl Painting<'_, '_> {
         }
     }
 
+    /// Leaves everything but these rows as it is. Unlike with [`Painting::within`], things stay where they were.
+    pub fn only(&mut self, rows: std::ops::Range<u32>) {
+        let end = rows.end.min(self.size.height);
+        let start = rows.start.min(end);
+        let cut = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: start as i32 },
+            extent: vk::Extent2D {
+                width: self.size.width,
+                height: end - start,
+            },
+        };
+        let turn = &self.work.turn;
+        // SAFETY: `commands` is being recorded.
+        unsafe { turn.card.device.cmd_set_scissor(turn.commands, 0, &[cut]) };
+    }
+
     /// Draws only inside this part of the image from here on; the part is also what programs see as their whole picture.
     pub fn within(&mut self, at: [u32; 2], size: [u32; 2]) {
         let x = at[0].min(self.size.width);

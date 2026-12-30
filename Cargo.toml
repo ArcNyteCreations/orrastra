@@ -28,3 +28,7 @@ debug = "line-tables-only" # the build keeps orrastra.pdb beside the program, to
 
 [profile.dev.build-override]
 opt-level = 1 # checking the Slang compiler's sum takes seconds without
+
+# Shapes are worked out number by number: without this its tests take a minute.
+[profile.dev.package.orrastra-field]
+opt-level = 2

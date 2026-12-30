@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::{Clocks, Speeds};
 
-/// What the hand does. All with the storage hall, in the window's first size.
+/// What the hand does. With the storage hall or a scene of one's own, in the window's first size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     /// The empty view is turned while the hall opens.
@@ -16,6 +16,8 @@ pub enum Part {
     PanNodes,
     /// The view shows all of the hall and is turned.
     Turn,
+    /// The same from nearby.
+    Close,
     /// An object is picked, and a number of it dragged back and forth.
     Drag,
     /// A number is typed, over and over, while the hall opens again in the background.
@@ -26,10 +28,11 @@ pub enum Part {
     Stop,
 }
 
-const PARTS: [(Part, &str, f32); 7] = [
-    (Part::Open, "turn the view while the hall opens", 4.0),
-    (Part::PanNodes, "pan over 5,832 nodes", 6.0),
-    (Part::Turn, "turn the view of 2,406 objects", 6.0),
+const PARTS: [(Part, &str, f32); 8] = [
+    (Part::Open, "turn the view while the scene opens", 4.0),
+    (Part::PanNodes, "pan over all nodes", 6.0),
+    (Part::Turn, "turn the view of everything", 6.0),
+    (Part::Close, "turn the view close up", 5.0),
     (Part::Drag, "drag a number", 5.0),
     (Part::Type, "type while a scene opens", 4.0),
     (Part::Script, "turn the view beside an endless script", 5.0),
@@ -74,7 +77,12 @@ impl Trial {
         let [stop, gap, lag] = [stop, gap, lag].map(|d| d.as_secs_f64() * 1000.0);
         let counted = seconds - if part == Part::Open { 0.0 } else { FIRST.as_secs_f32() };
         let each = self.pictures as f32 / counted;
-        let _ = writeln!(self.report, "{name:42} {stop:7.1} {gap:22.1} {lag:17.1} {each:12.0}"); // a text takes it all
+        // a text takes it all
+        let _ = if gap > 0.0 {
+            writeln!(self.report, "{name:42} {stop:7.1} {gap:22.1} {lag:17.1} {each:12.0}")
+        } else {
+            writeln!(self.report, "{name:42} {stop:7.1}   no picture came")
+        };
         (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
         self.now(clocks)
     }

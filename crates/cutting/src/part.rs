@@ -44,6 +44,7 @@ impl Cut {
             Outline::Box => self.half[0].min(self.half[1]),
             Outline::Circle => self.half[0],
             Outline::Sides(n) => self.half[0] * (std::f32::consts::PI / n as f32).cos(),
+            _ => unreachable!("cuts are only made with the three above"),
         };
         let fit = |e: Edge, most: f32| Edge {
             size: e.size.min(most).max(0.0),
@@ -160,7 +161,10 @@ pub fn block() -> Vec<Step> {
 pub fn recipe(cuts: &[Cut]) -> Recipe {
     let mut steps = block();
     steps.extend(cuts.iter().map(Cut::step));
-    Recipe { steps }
+    Recipe {
+        steps,
+        ..Recipe::default()
+    }
 }
 
 /// The first `many` of 50 cuts of every kind, spread over the block as someone making a sci-fi panel might.

@@ -2,6 +2,7 @@
 //! The node editor. Cards and wires lie on a sheet that a job draws once for each scene; moving over it costs nothing, however
 //! many there are. Only the words on cards near enough to read are written for each picture.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -15,6 +16,7 @@ use crate::{Inside, Worked};
 const TITLE: f32 = LINE + 4.0;
 const WORDS: f32 = 0.5; // smaller than this, words can't be read
 const FAR: f32 = 0.2;
+const FARTHEST: f32 = 0.03;
 const PLUG: f32 = 5.0;
 
 #[derive(Default)]
@@ -29,10 +31,12 @@ pub struct Nodes {
     pub follow: bool,
 }
 
-/// The same cards twice: whole, and as plain blocks for when they are too small for more.
+/// The same cards three times: whole, as plain blocks for when they are too small for more, and as blocks with only a few lines
+/// for wires, for when hundreds of wires would lie on each other.
 struct Drawn {
     near: Arc<Sheet>,
     far: Arc<Sheet>,
+    farthest: Arc<Sheet>,
 }
 
 impl Default for Drawn {
@@ -40,7 +44,8 @@ impl Default for Drawn {
         let none = Arc::new(Sheet { quads: vec![] });
         Drawn {
             near: none.clone(),
-            far: none,
+            far: none.clone(),
+            farthest: none,
         }
     }
 }
@@ -95,21 +100,76 @@ fn curve(a: [f32; 2], b: [f32; 2]) -> impl Iterator<Item = [[f32; 2]; 2]> {
     (0..12).map(move |i| [point(i), point(i + 1)])
 }
 
+/// Wires so far away that what lies within `CLOSE` of each other looks like one. In a sheet that is all one long column each spot
+/// had a thousand wires on it, and a good card needed 20 ms for them.
+fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
+    const CLOSE: f32 = 32.0; // a pixel at `FARTHEST`
+    const MOST: i64 = 1000; // tracks for one wire; a card can lie anywhere
+    let line = |a, b| Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8));
+    let mut quads = vec![];
+    // The steep ones by column, the others by row: from where to where each is covered.
+    let mut tracks: HashMap<(usize, i32), Vec<[f32; 2]>> = HashMap::new();
+    for [a, b] in wires {
+        let across = usize::from((b[0] - a[0]).abs() > (b[1] - a[1]).abs());
+        let along = 1 - across;
+        let (a, b) = if a[across] <= b[across] { (a, b) } else { (b, a) };
+        let [first, last] = [a, b].map(|p| (p[across] / CLOSE).floor() as i32);
+        if i64::from(last) - i64::from(first) > MOST {
+            quads.push(line(a, b));
+            continue;
+        }
+        let slope = (b[along] - a[along]) / (b[across] - a[across]).max(1e-3);
+        for track in first..=last {
+            let end = |x: f32| a[along] + (x.clamp(a[across], b[across]) - a[across]) * slope;
+            let (from, to) = (end(track as f32 * CLOSE), end((track + 1) as f32 * CLOSE));
+            let (from, to) = if first == last {
+                (a[along], b[along])
+            } else {
+                (from, to)
+            };
+            tracks
+                .entry((across, track))
+                .or_default()
+                .push([from.min(to), from.max(to)]);
+        }
+    }
+    for ((across, track), mut spans) in tracks {
+        spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let middle = (track as f32 + 0.5) * CLOSE;
+        let mut whole: Vec<[f32; 2]> = vec![];
+        for span in spans {
+            match whole.last_mut() {
+                Some(last) if span[0] <= last[1] + CLOSE => last[1] = last[1].max(span[1]),
+                _ => whole.push(span),
+            }
+        }
+        quads.extend(whole.into_iter().map(|span| {
+            let [a, b] = span.map(|x| if across == 0 { [middle, x] } else { [x, middle] });
+            line(a, b)
+        }));
+    }
+    quads
+}
+
 fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
     let mut quads = Vec::with_capacity(reading.wires.len() * 12 + reading.cards.len() * 6);
     let plug = |card: &Card, output, i| {
         let at = card.plug(output, i);
         [card.at[0] + at[0], card.at[1] + at[1]]
     };
-    for (i, [from, out, to, into]) in reading.wires.iter().enumerate() {
+    let ends = |[from, out, to, into]: &[u32; 4]| {
+        let (a, b) = (&reading.cards[*from as usize], &reading.cards[*to as usize]);
+        [plug(a, true, *out), plug(b, false, *into)]
+    };
+    for (i, wire) in reading.wires.iter().enumerate() {
         if i % 1024 == 0 {
             job.check()?;
         }
-        let (a, b) = (&reading.cards[*from as usize], &reading.cards[*to as usize]);
-        let [a, b] = [plug(a, true, *out), plug(b, false, *into)];
+        let [a, b] = ends(wire);
         quads.extend(curve(a, b).map(|[a, b]| Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8))));
     }
     let mut blocks = quads.clone();
+    let mut few = merged(reading.wires.iter().map(ends));
     for (i, card) in reading.cards.iter().enumerate() {
         if i % 1024 == 0 {
             job.check()?;
@@ -117,6 +177,7 @@ fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
         let r = place(card);
         let color = color(&card.group);
         blocks.push(Quad::plain(r, color.thin(0.75)));
+        few.push(Quad::plain(r, color.thin(0.75)));
         quads.push(Quad::shadow(r, t::SHADOW, t::PANEL_RADIUS, 6.0));
         quads.push(Quad::plain(r, t::CARD).round(t::PANEL_RADIUS).border(t::EDGE, 1.0));
         let head = rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, TITLE - 1.0);
@@ -137,6 +198,7 @@ fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
     Ok(Drawn {
         near: Arc::new(Sheet { quads }),
         far: Arc::new(Sheet { quads: blocks }),
+        farthest: Arc::new(Sheet { quads: few }),
     })
 }
 
@@ -236,7 +298,11 @@ impl Inside {
                 let nodes = &self.nodes;
                 let at = [area.x + nodes.at[0], area.y + nodes.at[1]];
                 let drawn = nodes.sheet.get();
-                let sheet = if nodes.zoom < FAR { &drawn.far } else { &drawn.near };
+                let sheet = match nodes.zoom {
+                    ..FARTHEST => &drawn.farthest,
+                    ..FAR => &drawn.far,
+                    _ => &drawn.near,
+                };
                 ui.sheet(sheet, area, at, nodes.zoom);
                 self.cards(ui, id, &reading);
             });
@@ -466,5 +532,19 @@ impl Inside {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// This once took all the memory.
+    #[test]
+    fn a_card_can_lie_very_far_away() {
+        let wires = [
+            [[0.0, 0.0], [3e9, 4e9]],
+            [[0.0, 0.0], [10.0, 90.0]],
+            [[0.0, 0.0], [10.0, 90.0]],
+        ];
+        assert_eq!(super::merged(wires.into_iter()).len(), 2);
     }
 }

@@ -74,6 +74,13 @@ impl Clocks {
         if let Some(hand) = asked.hand {
             self.worst.lag = self.worst.lag.max(at.saturating_duration_since(hand));
         }
+        if self.last.is_none() {
+            // The window has only now appeared: nobody waited for an answer in it before.
+            self.drawing
+                .iter_mut()
+                .chain(&mut self.next)
+                .for_each(|a| a.hand = None);
+        }
         self.last = Some(at);
     }
 

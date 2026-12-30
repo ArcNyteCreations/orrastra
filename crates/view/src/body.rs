@@ -12,7 +12,9 @@ const FEW: usize = 5;
 
 pub struct Body {
     shape: Shape,
+    /// The steps, their points, and what [`Recipe::speed_up`] adds.
     pub(crate) packed: Vec<Packed>,
+    pub(crate) many: u32,
     /// What it is looked up by.
     word: u64,
     /// Millimeters.
@@ -22,19 +24,20 @@ pub struct Body {
     pub(crate) cells: Cells,
 }
 
+#[derive(PartialEq)]
 enum Shape {
     Recipe(Recipe),
     Round(Round),
 }
 
 /// The two shapes a recipe has no solid for yet. They can't be joined or cut.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Round {
     pub axes: [V3; 3],
     pub kind: RoundKind,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RoundKind {
     /// Bottom and top radius, half the height.
     Cone([f32; 3]),
@@ -62,18 +65,28 @@ impl Body {
             let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
             all.chain(rest).chain(edges).for_each(|x| *x /= unit);
         }
+        recipe.points.iter_mut().flatten().for_each(|x| *x /= unit);
         let (low, high) = recipe.bounds().expect("it had some");
+        let (many, much) = (recipe.steps.len(), much(&recipe));
         let sides = sub(high, low);
         let (long, short) = sides.iter().fold((0f32, f32::MAX), |(l, s), x| (l.max(*x), s.min(*x)));
-        let most = if recipe.steps.len() > FEW {
+        let most = if much > FEW {
             // more would only take memory, 24 bytes each
-            (2 * recipe.steps.len() as u32).clamp(12, 32)
+            (2 * much as u32).clamp(12, 32)
         } else {
             (long / short.max(0.01)).clamp(1.0, 8.0) as u32
         };
         let cells = recipe.cells(most).expect("it has bounds");
         let packed = recipe.packed()?;
-        Ok(Some(Body::new(Shape::Recipe(recipe), packed, unit, low, high, cells)))
+        Ok(Some(Body::new(
+            Shape::Recipe(recipe),
+            packed,
+            many,
+            unit,
+            low,
+            high,
+            cells,
+        )))
     }
 
     pub fn round(mut round: Round) -> Body {
@@ -98,20 +111,29 @@ impl Body {
             count: [1; 3],
         };
         let packed = vec![[row(x), row(y), row(z), numbers, [0.0; 4], [0.0; 4]]];
-        Body::new(Shape::Round(round), packed, unit, reach.map(|r| -r), reach, cells)
+        Body::new(Shape::Round(round), packed, 1, unit, reach.map(|r| -r), reach, cells)
     }
 
-    fn new(shape: Shape, packed: Vec<Packed>, unit: f32, low: V3, high: V3, cells: Cells) -> Body {
+    #[allow(clippy::too_many_arguments)]
+    fn new(shape: Shape, packed: Vec<Packed>, many: usize, unit: f32, low: V3, high: V3, cells: Cells) -> Body {
         let mut hash = std::hash::DefaultHasher::new();
         (unit.to_bits(), bytemuck::cast_slice::<_, u8>(&packed)).hash(&mut hash);
         Body {
             shape,
             packed,
+            many: many as u32,
             word: hash.finish(),
             unit,
             low,
             high,
             cells,
+        }
+    }
+
+    /// To be done once for each new body, before it is drawn.
+    pub fn prepare(&mut self) {
+        if let Shape::Recipe(recipe) = &self.shape {
+            recipe.speed_up(&mut self.packed);
         }
     }
 
@@ -121,8 +143,7 @@ impl Body {
 
     /// Whether the card sorts its steps into cells. With seams it always does: it then works out how far a ray may go at once.
     pub(crate) fn sorts(&self) -> bool {
-        let seams = |r: &Recipe| r.steps.iter().any(|s| s.seam.size > 0.0);
-        self.packed.len() > FEW || matches!(&self.shape, Shape::Recipe(r) if seams(r))
+        matches!(&self.shape, Shape::Recipe(r) if much(r) > FEW || r.steps.iter().any(|s| s.seam.size > 0.0))
     }
 
     /// Where a ray meets it, all in its units.
@@ -134,7 +155,7 @@ impl Body {
                 let most = dot(from, from).sqrt() + 2.0 * dot(self.high, self.high).sqrt();
                 for _ in 0..300 {
                     let d = r.value(add(from, scale(way, far)));
-                    if d < 1e-2 {
+                    if d < 1e-3 {
                         return Some(far);
                     }
                     far += d;
@@ -146,6 +167,11 @@ impl Body {
             }
         }
     }
+}
+
+/// How many plain steps it is as much work as.
+fn much(recipe: &Recipe) -> usize {
+    recipe.steps.len() + recipe.points.len() / 4
 }
 
 /// A power of two, so that dividing by it loses nothing.
@@ -178,10 +204,7 @@ impl Round {
 
 impl PartialEq for Body {
     fn eq(&self, other: &Body) -> bool {
-        self.word == other.word
-            && self.unit == other.unit
-            && self.is_round() == other.is_round()
-            && bytemuck::cast_slice::<_, u8>(&self.packed) == bytemuck::cast_slice::<_, u8>(&other.packed)
+        self.word == other.word && self.unit == other.unit && self.shape == other.shape
     }
 }
 

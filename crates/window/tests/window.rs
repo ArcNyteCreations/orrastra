@@ -258,3 +258,25 @@ fn everything_is_drawn_also_in_a_tiny_window() {
         camera.save(&mut s, &format!("{}-wide", size[0]));
     }
 }
+
+/// While it moves, a view that is slow to draw may be rough. Once it rests it must not stay so.
+#[test]
+fn a_view_that_rests_is_sharp() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    s.hall();
+    let middle = |pixels: Vec<u8>| -> Vec<u8> {
+        let row = |y: usize| pixels[(y * 1440 + 500) * 4..][..400 * 4].to_vec();
+        (300..600).flat_map(row).collect()
+    };
+    let mut rough = vec![];
+    for _ in 0..4 {
+        s.window.look().camera.distance *= 0.95;
+        rough = middle(camera.take(&mut s));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // it may come in parts, 32 at most
+    let rests = (0..33).map(|_| middle(camera.take(&mut s))).last().unwrap();
+    assert!(rests == middle(Camera::new(&s).take(&mut s)), "it stays rough");
+    println!("rough on its way: {}", rough != rests);
+}

@@ -10,6 +10,8 @@ use orrastra_window::Window;
 use crate::hands::Hands;
 
 pub struct Player {
+    /// A scene file to play with instead of the storage hall. It is only read.
+    scene: Option<String>,
     trial: Trial,
     part: Option<Part>,
     /// How many letters are typed in this part.
@@ -19,8 +21,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new() -> Player {
+    pub fn new(scene: Option<String>) -> Player {
         Player {
+            scene,
             trial: Trial::new(),
             part: None,
             typed: 0,
@@ -47,7 +50,7 @@ impl Player {
             [x + cos * r.w * 0.3, y + sin * r.h * 0.3]
         };
         match part {
-            Part::Open | Part::Turn | Part::Script => self.hold(hands, Button::Middle, round(view)),
+            Part::Open | Part::Turn | Part::Close | Part::Script => self.hold(hands, Button::Middle, round(view)),
             Part::PanNodes => self.hold(hands, Button::Middle, round(nodes)),
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
@@ -82,15 +85,22 @@ impl Player {
         let look = window.look();
         look.panel = (part == Part::PanNodes).then_some(Panel::Nodes);
         match part {
-            Part::Open | Part::Type => desk.run("open_practice", []),
+            Part::Open | Part::Type => match &self.scene {
+                Some(file) => desk.run("load_scene", [("path", file.as_str().into())]),
+                None => desk.run("open_practice", []),
+            },
             Part::PanNodes => look.nodes_seen = Some(Seen::All),
             Part::Turn => look.frame = Some(Seen::All),
+            Part::Close => look.camera.distance *= 0.3,
             Part::Drag => {
                 if let Some(row) = desk.reading().rows.first() {
                     desk.run("select", [("nodes", row.node.as_ref().into())]);
                 }
             }
-            Part::Script => desk.run("run_script", [("code", "while True: pass".into())]),
+            Part::Script => {
+                look.frame = Some(Seen::All);
+                desk.run("run_script", [("code", "while True: pass".into())]);
+            }
             Part::Stop => {}
         }
     }

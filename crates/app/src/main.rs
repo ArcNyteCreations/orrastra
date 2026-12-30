@@ -19,7 +19,7 @@ use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_ui::{Cursor, Event};
 use orrastra_window::{File, Pen, Picture};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::HasDisplayHandle;
@@ -52,8 +52,9 @@ fn run() -> Result<()> {
             }
         })
     };
-    // `--trial` plays the speed trial, prints how it went and closes
-    let word = std::env::args_os().nth(1);
+    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    let mut words = std::env::args_os().skip(1);
+    let word = words.next();
     let trial = word.as_ref().is_some_and(|w| w == "--trial");
     if let Some(file) = word.filter(|_| !trial) {
         desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
@@ -64,7 +65,7 @@ fn run() -> Result<()> {
         desk: desk.clone(),
         open: None,
         failed: None,
-        trial,
+        trial: trial.then(|| words.next().map(|f| f.to_string_lossy().into_owned())),
     };
     let ran = events.run_app(&mut app);
     desk.close(); // the window is gone; what is being saved gets on disk
@@ -91,6 +92,9 @@ impl From<accesskit_winit::Event> for What {
     }
 }
 
+/// A 4K screen.
+const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
+
 struct App {
     to: EventLoopProxy<What>,
     awake: Arc<AtomicBool>,
@@ -98,7 +102,7 @@ struct App {
     open: Option<Open>,
     failed: Option<anyhow::Error>,
     /// It was started only to play the speed trial.
-    trial: bool,
+    trial: Option<Option<String>>, // and its scene
 }
 
 struct Open {
@@ -125,11 +129,15 @@ struct Open {
 
 impl App {
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
-        let look = Window::default_attributes()
+        let mut look = Window::default_attributes()
             .with_title("Orrastra")
             .with_visible(false) // a screen reader has to know it before it is seen
             .with_min_inner_size(LogicalSize::new(640, 400))
             .with_inner_size(LogicalSize::new(1440, 860));
+        if self.trial.is_some() {
+            // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
+            look = look.with_inner_size(TARGET).with_max_inner_size(TARGET);
+        }
         let window = Arc::new(events.create_window(look)?);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
@@ -153,7 +161,7 @@ impl App {
         });
         window.set_visible(true);
         let now = Instant::now();
-        self.open = Some(Open {
+        let open = Open {
             painter,
             card,
             inside,
@@ -169,9 +177,11 @@ impl App {
             title: String::new(),
             cursor: Cursor::Arrow,
             asks_file: false,
-            player: self.trial.then(Player::new),
+            player: self.trial.clone().map(Player::new),
             window,
-        });
+        };
+        open.screen();
+        self.open = Some(open);
         Ok(())
     }
 
@@ -202,7 +212,7 @@ impl Open {
             return;
         }
         if std::mem::take(&mut self.inside.look().trial) {
-            self.player = Some(Player::new());
+            self.player = Some(Player::new(None));
         }
         if let Some(player) = self.player.as_mut().filter(|_| self.clocks.started()) {
             if let Some(report) = player.play(&mut self.inside, &mut self.hands, &mut self.clocks) {
@@ -273,6 +283,14 @@ impl Open {
         }
     }
 
+    /// The window may be on another screen now, with another pace.
+    fn screen(&self) {
+        let pace = self.window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+        if let Some(pace) = pace {
+            self.painter.refreshes(pace as f32 / 1000.0);
+        }
+    }
+
     fn changed(&mut self, by_hand: bool) {
         self.stale = true;
         self.clocks.happened(by_hand);
@@ -298,9 +316,13 @@ impl ApplicationHandler<What> for App {
             }
             What::Painter(News::Ready) => {} // about_to_wait makes the next one
             What::Painter(News::Shown(at)) => {
-                if self.trial && !open.clocks.started() {
+                if self.trial.is_some() && !open.clocks.started() {
+                    let size = open.window.inner_size();
                     println!(
-                        "first picture {:.0} ms after the window opened",
+                        "{} x {} pixels at scale {}, first picture {:.0} ms after the window opened",
+                        size.width,
+                        size.height,
+                        open.window.scale_factor(),
                         (at - open.began).as_secs_f64() * 1000.0
                     );
                 }
@@ -341,6 +363,7 @@ impl ApplicationHandler<What> for App {
             WindowEvent::Resized(_) | WindowEvent::RedrawRequested | WindowEvent::ScaleFactorChanged { .. } => {
                 open.changed(false);
             }
+            WindowEvent::Moved(_) => open.screen(),
             WindowEvent::DroppedFile(path) => {
                 open.inside.chosen(File::Open, Some(&path));
                 open.changed(true);
@@ -362,7 +385,7 @@ impl ApplicationHandler<What> for App {
         }
         open.picture(&self.to);
         events.set_control_flow(open.again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
-        if open.inside.closed() || self.trial && open.player.is_none() {
+        if open.inside.closed() || self.trial.is_some() && open.player.is_none() {
             self.close();
             events.exit();
         }

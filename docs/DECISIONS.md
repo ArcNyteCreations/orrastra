@@ -6,9 +6,13 @@ What is settled in the code and why, newest last, and what is still open. Change
 
 - **Vulkan through `ash`, version 1.3** (stage 0). The plan wants one Vulkan device for the window and the 3D view, and Slang makes
   Vulkan programs. `ash` is a thin, complete binding and hides nothing we will need, such as ray tracing.
-- **`Card` is made to be shared, `Screen` is for windows that leave the drawing to us** (stage 0). Any thread may use the `Card`; it lets one at a
-  time at the queue. `Screen` takes a window's raw handles and makes its own surface and swapchain, which suits winit and a toolkit of our own.
+- **The window is made with our own toolkit** (stage 1, the owner's choice on December 30, 2026, after both were built): `crates/ui`, `window` and `app`. The other one, with Qt
+  Quick, stays in pull request 6 and is not merged.
+- **Any thread may use the `Card`**; it lets one at a time at the queue. `Screen` takes a window's raw handles and makes its own surface and swapchain (stage 0).
 - **A thread of its own draws** (stage 1). The window's thread hands `Painter` what to draw and never waits for the card or the screen.
+- **A 4K screen is the normal one** (stage 1, the owner on December 30, 2026): most people will have one. Speed goals hold at 3840 x 2160, the speed trial
+  opens a window of that size, and text and controls follow the screen's scale in Windows.
+- **One picture at a time goes to the screen** (stage 1), so the hand is seen as soon as can be. Pictures that wait in a line look smooth and are old.
 - **In stage 1 Slang is compiled when Orrastra is built**, by Slang's own release, pinned by checksum, and doesn't ship. The
   drivers' own step from SPIR-V to the card remains, and is not measured on a real card yet. What this leaves open is below.
 - **All programs share one layout, buffers are reached by address, images by number** (stage 1). No code to connect each program, and the same
@@ -19,8 +23,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **All images stay in Vulkan's GENERAL layout** (stage 1). Simpler by far; what it costs on a real card is to be measured with the picture engine.
 - **Lavapipe (Mesa) is the software driver for tests** (stage 0). It has all of Vulkan 1.3 and ray queries, and the old app
   tested on it too. It proves correct results, never speed.
-- **Two automatic jobs** (stage 0). Windows builds the real program, opens its window and looks at the screen. Linux runs the style
-  and warning checks and Vulkan's own checker.
+- **Three automatic jobs, side by side** (stage 1). Windows builds the real program, opens its window and looks at the screen. A second Windows job
+  runs the tests. Linux runs the style and warning checks and Vulkan's own checker.
+- **A view the card is too slow for has fewer pixels while it moves** (stage 1) and gets whole once it rests, in strips, so the window goes on answering.
+- **A window that is covered draws about 10 pictures a second** (stage 1): the painter waits up to 0.1 s for the screen to show each.
 - **A press, a key and a letter are each answered where the mouse was at that moment** (stage 1), also when many come before the next
   picture (`app/src/hands.rs`). On a slow card a click would otherwise land where the mouse is by now.
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
@@ -39,11 +45,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
-- **The window toolkit** (stage 1): our own or Qt Quick, by contest. Ours is `crates/ui`, `window` and `app`; if Qt wins, those three go.
-  Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and
-  `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
-- **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.
-  The 4 ms slices need a few shapes sorted a picture, the others drawn as boxes until then. The memory for shapes only grows, and is filled anew when it is full.
+- **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
+  over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
