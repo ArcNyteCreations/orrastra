@@ -44,6 +44,8 @@ pub struct Command {
     pub inputs: Vec<Setting>,
     /// May take longer than a moment in a huge scene. The others are held to one millisecond by a test.
     pub long: bool,
+    /// What becomes of hidden objects when it is asked for in the view.
+    pub unseen: Unseen,
     /// Why it can't be used now, in words.
     pub refuses: fn(&State) -> Option<&'static str>,
     pub run: Run,
@@ -55,6 +57,17 @@ pub enum Where {
     Anywhere,
     View,
     Nodes,
+}
+
+/// What a command asked for in the view does with picked objects that are hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// Leaves them alone.
+    Left,
+    /// The same, and it goes by the active object, so it does nothing when that one is hidden.
+    NotActive,
+    /// Works on them too: it is about what is hidden or picked.
+    Changed,
 }
 
 /// What a command does.
@@ -196,14 +209,7 @@ impl Command {
     /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
     /// picked, because all of it shows or the command is about just that. Says why when nothing is left.
     pub fn in_view(&self, state: &State) -> Result<Option<Vec<Name>>> {
-        let about_hiding = [
-            "toggle_view",
-            "toggle_render",
-            "set_switch",
-            "select",
-            "select_children",
-        ];
-        let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && !about_hiding.contains(&self.id);
+        let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && self.unseen != Unseen::Changed;
         if !works_on || !matches!(self.run, Run::Change(_)) {
             return Ok(None);
         }
@@ -213,7 +219,7 @@ impl Command {
         if shown.len() == state.picked.len() {
             return Ok(None);
         }
-        let by_active = ["cut", "join", "parent", "parent_without_inverse", "make_links"].contains(&self.id);
+        let by_active = self.unseen == Unseen::NotActive;
         let hidden = state.active.as_ref().filter(|a| by_active && !shows(a));
         if let Some(hidden) = hidden.or(state.picked.first().filter(|_| shown.is_empty())) {
             bail!(
@@ -457,6 +463,7 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
         long: false,
         at: Where::Anywhere,
         inputs: vec![],
+        unseen: Unseen::Left,
         refuses: ALWAYS,
         run,
     }
