@@ -172,6 +172,39 @@ impl Recipe {
         })
     }
 
+    /// The points of a step's outline.
+    fn drawn_by(&self, step: &Step) -> &[Point] {
+        match step.solid.outline {
+            Outline::Drawn { first, many } | Outline::Tube { first, many } => {
+                &self.points[first as usize..][..many as usize]
+            }
+            _ => &[],
+        }
+    }
+
+    /// A box round every spot where the surface can differ from `old`'s. None when nothing does.
+    pub fn changed(&self, old: &Recipe) -> Option<(V3, V3)> {
+        let both = [self, old];
+        // farther than this from a solid it does nothing to the surface, now or through a later seam: `deep` in field.slang
+        let seams = both.iter().flat_map(|r| &r.steps).map(|s| s.seam);
+        let deep = seams.fold(0.0f32, |d, e| d.max(e.size * if e.flat { 1.7072 } else { 1.0 }));
+        let steps = (0..self.steps.len().max(old.steps.len())).filter(|&i| {
+            let [now, before] = both.map(|r| r.steps.get(i).map(|s| (s, r.drawn_by(s))));
+            now != before
+        });
+        steps
+            .flat_map(|i| both.map(|r| Some((r, r.steps.get(i)?))))
+            .flatten()
+            .map(|(r, s)| s.solid.bounds(&r.points))
+            .reduce(|(a, b), (c, d)| {
+                (
+                    std::array::from_fn(|i| a[i].min(c[i])),
+                    std::array::from_fn(|i| b[i].max(d[i])),
+                )
+            })
+            .map(|(low, high)| (low.map(|v| v - deep), high.map(|v| v + deep)))
+    }
+
     /// Cells round everything, `most` along the longest side. None for an empty recipe.
     pub fn cells(&self, most: u32) -> Option<Cells> {
         let (low, high) = self.bounds()?;
@@ -212,7 +245,7 @@ impl Recipe {
         let points = 6 * self.steps.len();
         let mut done = std::collections::HashSet::new();
         for step in &self.steps {
-            let Outline::Drawn { first, many } = step.solid.outline else {
+            let Outline::Drawn { first, .. } = step.solid.outline else {
                 continue;
             };
             if !done.insert(first) {
@@ -223,7 +256,7 @@ impl Recipe {
             let same = self.steps.iter().filter(|s| s.solid.outline == step.solid.outline);
             // at least 0.1: which way the surface faces is read a little beside it
             let exact = same.fold(0.1f32, |a, s| a.max(edges(&s.solid)));
-            let outline = &self.points[first as usize..][..many as usize];
+            let outline = self.drawn_by(step);
             if let Some(grid) = grid::grid(outline, exact) {
                 let at = 6 * packed.len();
                 packed.as_flattened_mut()[points + first as usize][2] = at as f32;

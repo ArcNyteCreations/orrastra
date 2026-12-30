@@ -20,6 +20,15 @@ void meet(uint3 id: SV_DispatchThreadID)
     Ray r = told.rays[id.x];
     Hit hit;
     // many tries, as a ray here has no width to stop at when it creeps along a wall
-    bool met = march(told.field, r.from, r.way, 1.0e5, 0.0, 1000, hit);
+    // Every other ray starts where a bundle that it lies at the side of stops being clear: the same has to come out.
+    float begin = 0.0;
+    if (id.x % 2 == 1)
+    {
+        float wide = 5.0e-4 * float(1u << (id.x / 2 % 6)), turn = float(id.x);
+        float3 side = normalize(cross(r.way, float3(0.36, 0.48, 0.8)));
+        side = side * cos(turn) + cross(r.way, side) * sin(turn);
+        begin = clear_way(told.field, r.from, normalize(r.way + 0.99 * wide * side), wide);
+    }
+    bool met = march_on(told.field, r.from, r.way, begin, 1.0e5, 0.0, 1000, hit);
     told.met[id.x] = { met ? hit.far : -1.0, hit.normal, hit.step };
 }

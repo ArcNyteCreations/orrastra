@@ -35,6 +35,14 @@ const BUDGET: f32 = 4.0;
 const REST: Duration = Duration::from_millis(150);
 /// Names for the time of 1 to 4 rays a pixel, so a time read back later says what it was for.
 const RAYS: [&str; 4] = ["1 ray", "2 rays", "3 rays", "4 rays"];
+/// The same for a picture that leaves some pixels as they were.
+const SOME: [&str; 4] = ["1 ray in some", "2 rays in some", "3 rays in some", "4 rays in some"];
+
+// Bits of `View::what`; view.slang says what they mean.
+const AFRESH: u32 = 1;
+const CHANGED: u32 = 2;
+/// Pixels along the side of a tile: `TILE` in view.slang.
+const TILE: u32 = 8;
 
 /// `View` in view.slang.
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -55,8 +63,10 @@ struct View {
     ahead: V3,
     samples: u32,
     lit: [i32; 2],
-    before: u32,
-    _gap: u32,
+    changed_low: V3,
+    what: u32,
+    changed_high: V3,
+    enough: u32,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -65,6 +75,8 @@ struct Told {
     view: u64,
     sum: u64,
     whose: u64,
+    seen: u64,
+    clear: u64,
     counted: u64,
 }
 
@@ -79,7 +91,11 @@ struct MarksTold {
 pub struct Look {
     card: Arc<Card>,
     sort: Compute,
+    clear_tiles: Compute,
     trace: Compute,
+    /// The four steps of a quicker picture with one ray a pixel, for while things move, and the pixels one group of each does
+    /// along a side.
+    quick: [(&'static str, Compute, u32); 4],
     show: Paint,
     fill: Paint,
     cover: Buffer,
@@ -87,9 +103,15 @@ pub struct Look {
     sum: Buffer,
     /// The steps each pixel's first rays hit, so a cut lights up without its light being worked out again.
     whose: Buffer,
-    /// What `sum` holds rays of, and how many a pixel.
+    /// How near and far each pixel's rays went, to tell which pixels a change touches.
+    seen: Buffer,
+    /// How far the rays of each tile surely meet nothing.
+    clear: Buffer,
+    /// What `sum` holds rays of, and how many each pixel has at least.
     of: Option<Shown>,
     rays: u32,
+    /// Every pixel has the same number.
+    even: bool,
     /// Rays for each pixel while things move. With another number fine edges look a little different, so it grows only
     /// after a rest, and falls at once only when pictures take clearly too long.
     steady: u32,
@@ -101,31 +123,38 @@ pub struct Look {
     ray: f32,
     /// Set to always send this many rays, whatever they take.
     pub fixed: Option<u32>,
-    /// Set to have each picture's work counted.
+    /// Set to have the work of each quick picture counted.
     pub counter: Option<Counter>,
 }
 
 /// Counts what the rays of a picture ask for, which is the same on every card.
 pub struct Counter {
-    count: Compute,
+    /// Finding how far tiles are clear, and the first three steps of a quick picture. The last one asks nothing.
+    count: [Compute; 4],
     zero: Buffer,
     counted: Buffer,
 }
 
 impl Counter {
     pub fn new(card: &Arc<Card>) -> Result<Counter> {
+        let program = |name| Compute::new(card, orrastra_gpu::code!("view"), name);
         Ok(Counter {
-            count: Compute::new(card, orrastra_gpu::code!("view"), "count")?,
-            zero: Buffer::of(card, &[0u32; 3])?,
-            counted: Buffer::new(card, 12, Memory::Read)?,
+            count: [
+                program("count_tiles")?,
+                program("count_spots")?,
+                program("count_leaders")?,
+                program("count_others")?,
+            ],
+            zero: Buffer::of(card, &[0u32; 2])?,
+            counted: Buffer::new(card, 8, Memory::Read)?,
         })
     }
 
-    /// For each ray of the last picture: how often the part's value was worked out, and how many solids that took. Good
-    /// once the card is done with it.
-    pub fn read(&self) -> [f32; 2] {
+    /// For the last picture: how often the part's value was worked out, and how many solids that took. Good once the card is
+    /// done with it.
+    pub fn read(&self) -> [u32; 2] {
         let counted: Vec<u32> = self.counted.read();
-        [1, 2].map(|i| counted[i] as f32 / counted[0].max(1) as f32)
+        [counted[0], counted[1]]
     }
 }
 
@@ -141,15 +170,25 @@ impl Look {
         Ok(Look {
             card: card.clone(),
             sort: Compute::new(card, view, "sort")?,
+            clear_tiles: Compute::new(card, view, "clear_tiles")?,
             trace: Compute::new(card, view, "trace")?,
+            quick: [
+                ("spots", Compute::new(card, view, "spots")?, 8),
+                ("leaders", Compute::new(card, view, "leaders")?, 16),
+                ("others", Compute::new(card, view, "others")?, 8),
+                ("lights", Compute::new(card, view, "lights")?, 16),
+            ],
             show: Paint::new(card, view, "whole", "show", how(false))?,
             fill: Paint::new(card, marks, "corner", "fill", how(true))?,
             cover: Buffer::of(card, &letters.cover)?,
             cells: Buffer::new(card, 4, Memory::Card)?,
             sum: Buffer::new(card, 4, Memory::Card)?,
             whose: Buffer::new(card, 4, Memory::Card)?,
+            seen: Buffer::new(card, 4, Memory::Card)?,
+            clear: Buffer::new(card, 4, Memory::Card)?,
             of: None,
             rays: 0,
+            even: true,
             steady: 1,
             moved: Instant::now(),
             rest: REST,
@@ -173,6 +212,9 @@ impl Look {
         for &(name, took) in work.times() {
             if let Some(i) = RAYS.iter().position(|r| *r == name) {
                 self.ray = took / (i + 1) as f32;
+            } else if let Some(i) = SOME.iter().position(|r| *r == name) {
+                // all pixels would take at least that; what an earlier picture took counts a little less each time
+                self.ray = (0.9 * self.ray).max(took / (i + 1) as f32);
             }
         }
         let [width, height] = canvas.size();
@@ -181,11 +223,16 @@ impl Look {
             size: [width as f32, height as f32],
             ..shown.camera
         };
-        let same = self
+        let sorted = self.of.as_ref().is_some_and(|of| of.recipe == shown.recipe);
+        // the last picture, if it was seen from the same place: what the change doesn't touch stays as it is
+        let last = self
             .of
             .as_ref()
-            .is_some_and(|of| of.recipe == shown.recipe && of.camera == camera && self.sum.bytes() == 16 * pixels);
-        let sorted = self.of.as_ref().is_some_and(|of| of.recipe == shown.recipe);
+            .filter(|of| of.camera == camera && self.sum.bytes() == 16 * pixels);
+        let changed = last.and_then(|of| shown.recipe.changed(&of.recipe));
+        // when the recipe is another one and nothing says where, all of it is drawn again
+        let last = last.filter(|_| sorted || changed.is_some());
+        let (afresh, same) = (last.is_none(), last.is_some() && sorted);
         let grid = shown.recipe.cells(CELLS).expect("the block is always there");
         let samples = (BUDGET / self.ray).clamp(1.0, RAYS.len() as f32) as u32;
         if !same {
@@ -194,11 +241,13 @@ impl Look {
             } else if self.ray * self.steady as f32 > 1.5 * BUDGET {
                 self.steady = self.steady.min(samples);
             }
-            self.rays = 0;
             self.moved = Instant::now();
             if self.sum.bytes() != 16 * pixels {
                 self.sum = Buffer::new(&self.card, 16 * pixels, Memory::Card)?;
                 self.whose = Buffer::new(&self.card, 4 * pixels, Memory::Card)?;
+                self.seen = Buffer::new(&self.card, 8 * pixels, Memory::Card)?;
+                let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
+                self.clear = Buffer::new(&self.card, 4 * u64::from(tiles), Memory::Card)?;
             }
             if self.cells.bytes() < grid.many() * Cells::BYTES {
                 self.cells = Buffer::new(&self.card, grid.many() * Cells::BYTES, Memory::Card)?;
@@ -206,6 +255,17 @@ impl Look {
         }
         let samples = self.fixed.unwrap_or(if same { samples } else { self.steady });
         let [right, up, ahead] = camera.axes();
+        let what = match (afresh, same) {
+            (true, _) => AFRESH,
+            (_, true) => 0,
+            _ => CHANGED,
+        };
+        let (low, high) = changed.unwrap_or_default();
+        // as wide as a pixel at its far side
+        let wide = camera.pixel(1.0)
+            * (0..3)
+                .map(|i| (low[i] - camera.eye()[i]).abs().max((high[i] - camera.eye()[i]).abs()))
+                .sum::<f32>();
         let view = View {
             steps: work.put(&shown.recipe.packed()?)?,
             cells: self.cells.address(),
@@ -222,27 +282,49 @@ impl Look {
             ahead,
             samples,
             lit: shown.lit.map(|s| s.map_or(-1, |s| s as i32)),
-            before: self.rays,
-            _gap: 0,
+            changed_low: low.map(|v| v - wide),
+            what,
+            changed_high: high.map(|v| v + wide),
+            enough: FINISHED,
         };
         let told = Told {
             view: work.put(&[view])?,
             sum: self.sum.address(),
             whose: self.whose.address(),
+            seen: self.seen.address(),
+            clear: self.clear.address(),
             counted: self.counter.as_ref().map_or(0, |c| c.counted.address()),
         };
         if !sorted {
             work.part("sort");
             work.compute(&self.sort, &told, grid.count.map(|c| c.div_ceil(4)));
         }
-        if !same || !self.finished() && (self.fixed.is_some() || !shown.held && self.moved.elapsed() >= self.rest) {
-            work.part(RAYS[samples as usize - 1]);
-            work.compute(&self.trace, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
-            self.rays += samples;
-        }
         if let Some(c) = &self.counter {
-            work.copy(&c.zero, 0, &c.counted, 0, 12);
-            work.compute(&c.count, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
+            work.copy(&c.zero, 0, &c.counted, 0, 8);
+        }
+        let groups = |side: u32| [width.div_ceil(side), height.div_ceil(side), 1];
+        if !same {
+            work.part("tiles");
+            let program = self.counter.as_ref().map_or(&self.clear_tiles, |c| &c.count[0]);
+            work.compute(program, &told, groups(TILE * 8));
+        }
+        if !same || !self.finished() && (self.fixed.is_some() || !shown.held && self.moved.elapsed() >= self.rest) {
+            self.even = afresh || same && self.even;
+            if !same && samples == 1 {
+                for (i, (name, program, side)) in self.quick.iter().enumerate() {
+                    work.part(name);
+                    let counts = self.counter.as_ref().and_then(|c| c.count.get(i + 1));
+                    work.compute(counts.unwrap_or(program), &told, groups(*side));
+                }
+            } else {
+                work.part((if self.even { RAYS } else { SOME })[samples as usize - 1]);
+                work.compute(&self.trace, &told, groups(8));
+            }
+            self.rays = match (afresh, same) {
+                (true, _) => samples,
+                (_, true) => self.rays + samples,
+                _ => self.rays.min(samples),
+            };
         }
         work.part("paint");
         let marks = MarksTold {

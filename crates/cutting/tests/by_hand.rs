@@ -16,11 +16,15 @@ const SIZE: [f32; 2] = [960.0, 540.0];
 
 /// The picture a moving hand gets: the first one, with a single ray for each pixel. Without the flat marks.
 fn seen(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters) -> Vec<u8> {
+    first(card, look, tool, letters, 1)
+}
+
+fn first(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters, rays: u32) -> Vec<u8> {
     let mut turns = Turns::new(card).unwrap();
     let canvas = Image::new(card, SIZE.map(|s| s as u32), Format::Color).unwrap();
     let mut shown = shown(tool, letters);
     (shown.marks, shown.lit) = (vec![], [None; 2]);
-    look.fixed = Some(1);
+    look.fixed = Some(rays);
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
     look.draw(&mut work, &canvas, &shown).unwrap();
     work.send().unwrap();
@@ -182,6 +186,62 @@ fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
     });
     // on a real card this may be a light view too
     assert!(rays[3] == 1 || !card.name().contains("llvmpipe"), "{rays:?}");
+}
+
+#[test]
+fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let letters = Letters::new(14.0).unwrap();
+    type Change = Box<dyn Fn(&mut Tool)>;
+    let changes: [(&str, Change); 6] = [
+        // tall, so it stands before the open and its shadow falls far over the face
+        (
+            "a block is raised",
+            Box::new(|t| {
+                let mut new = t.cuts[0];
+                (new.kind, new.place.at, new.half, new.depth) =
+                    (Kind::Raise, [-150.0, -60.0, 40.0], [15.0, 10.0], 130.0);
+                t.cuts.push(new);
+            }),
+        ),
+        ("it moves", Box::new(|t| t.cuts.last_mut().unwrap().place.at[0] -= 25.0)),
+        ("a hole grows", Box::new(|t| t.cuts[2].half[0] += 9.0)),
+        ("a big bevel", Box::new(|t| t.cuts[0].bevel.size = 4.0)),
+        (
+            "a cut in the middle of the list goes",
+            Box::new(|t| {
+                t.cuts.remove(20);
+            }),
+        ),
+        (
+            "the block goes",
+            Box::new(|t| {
+                t.cuts.pop();
+            }),
+        ),
+    ];
+    // with one ray a pixel a moving picture is drawn another way than with more
+    for rays in [1, 2] {
+        let mut look = Look::new(&card, &letters).unwrap();
+        let mut tool = Tool::new(SIZE, 1.0);
+        tool.cuts = example(50);
+        first(&card, &mut look, &tool, &letters, rays);
+        for (what, change) in &changes {
+            change(&mut tool);
+            let now = first(&card, &mut look, &tool, &letters, rays);
+            let fresh = first(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters, rays);
+            // on an edge single pixels may fall to either side when the cells lie elsewhere, so look for 3 x 3 that differ
+            let wide = SIZE[0] as usize;
+            let differs = |i: usize| now[4 * i].abs_diff(fresh[4 * i]) > 12;
+            let off = (wide + 1..now.len() / 4 - wide - 1)
+                .filter(|&i| {
+                    let mut near = [i - wide - 1, i - 1, i + wide - 1].into_iter().flat_map(|a| a..a + 3);
+                    differs(i) && near.all(differs)
+                })
+                .count();
+            assert_eq!(off, 0, "{what}: spots that differ from a new picture");
+        }
+    }
 }
 
 #[test]

@@ -18,6 +18,7 @@ static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and h
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
 static const float ROOT = 0.70710678;
+static const float SPILL = 0.2;  // what a cell says holds a little outside it too, up to this share of its side
 
 // The steps that matter in one small cube of space.
 public struct Cell
@@ -131,9 +132,8 @@ float tube(float3 p, float4* points, uint many)
     return near;
 }
 
-float solid(Field f, uint i, float3 p)
+float solid(Field f, Step* s, float3 p)
 {
-    Step* s = f.steps + i;
     float3 d = p - s.at;
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
     uint sides = s.bits & 0xFF;
@@ -175,7 +175,7 @@ float grown(Step* s, float v)
 }
 
 // What the program that counts reads; the others never do, so there the compiler drops them.
-public static uint looks = 0, solids = 0, rays = 0;
+public static uint looks = 0, solids = 0;
 
 // The value at p from the steps kept in a cell, and the step that made the nearest spot.
 float2 value(Field f, Cell* cell, float3 p, out uint owner)
@@ -188,20 +188,20 @@ float2 value(Field f, Cell* cell, float3 p, out uint owner)
         {
             solids++;
             uint i = w * 32 + firstbitlow(left);
-            float2 now = join(f.steps + i, v, solid(f, i, p));
+            float2 now = join(f.steps + i, v, solid(f, f.steps + i, p));
             if (now.x != v.x) owner = i;
             v = now;
         }
     return v;
 }
 
-// Notes which steps matter in cell `at`. Over a cube a step's distance stays within the cube's half diagonal of the
-// distance at its middle, so each step has a least and a most there, and whatever can't reach the surface is left out.
+// Notes which steps matter in cell `at`. Over a cube a step's distance stays within the cube's half diagonal (and what it
+// spills) of the distance at its middle, so each step has a least and a most there, and whatever can't reach the surface is left out.
 public void sort_cell(Field f, uint3 at)
 {
     Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
     float3 middle = f.low + (float3(at) + 0.5) * f.size;
-    float reach = 0.8660255 * f.size + 1.0e-3;
+    float reach = (0.8660255 + SPILL) * f.size + 1.0e-3;
     // How far from a surface something can still change it, now or through a later seam. Beyond its size a rounded seam
     // does nothing; a flat one still raises values where both surfaces are up to 1 / (2 - sqrt(2)) sizes away.
     float deep = 0.0;
@@ -216,7 +216,7 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(f, i, middle);
+        float c = solid(f, s, middle);
         clear = join(s, clear, c);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
@@ -238,14 +238,24 @@ public void sort_cell(Field f, uint3 at)
     cell.grows = grows;
 }
 
-// Which way the surface faces at p.
+// Which way the surface faces at p, from four values round it. All four in one go over the steps, so the card can read each once.
 float3 slope(Field f, Cell* cell, float3 p)
 {
     const float H = 0.02;
     float2 k = float2(1.0, -1.0);
-    uint owner;
-    return normalize(k.xyy * value(f, cell, p + k.xyy * H, owner).x + k.yyx * value(f, cell, p + k.yyx * H, owner).x
-                     + k.yxy * value(f, cell, p + k.yxy * H, owner).x + k.xxx * value(f, cell, p + k.xxx * H, owner).x);
+    looks += 4;
+    float2 a = cell.start, b = a, c = a, d = a;
+    for (uint w = 0; w < WORDS; w++)
+        for (uint left = cell.steps[w]; left != 0; left &= left - 1)
+        {
+            solids += 4;
+            Step* s = f.steps + w * 32 + firstbitlow(left);
+            a = join(s, a, solid(f, s, p + k.xyy * H));
+            b = join(s, b, solid(f, s, p + k.yyx * H));
+            c = join(s, c, solid(f, s, p + k.yxy * H));
+            d = join(s, d, solid(f, s, p + k.xxx * H));
+        }
+    return normalize(k.xyy * a.x + k.yyx * b.x + k.yxy * c.x + k.xxx * d.x);
 }
 
 public struct Hit
@@ -260,12 +270,48 @@ public struct Hit
 // enough for any ray from the eye, and a shadow can do with fewer. `way` has length 1.
 public bool march(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
 {
+    return march_on(f, from, way, 0.0, most, cone, tries, hit);
+}
+
+// How far a bundle of rays round this one surely meets nothing. It gets `wide` wider to each side per millimeter of way.
+public float clear_way(Field f, float3 from, float3 way, float wide)
+{
+    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
+    float3 over = 1.0 / way, high = f.low + f.size * float3(f.count), middle = 0.5 * (f.low + high);
+    float spill = SPILL * f.size, grown = wide * (length(middle - from) + length(high - middle));
+    float3 a = (f.low - grown - from) * over, b = (high + grown - from) * over, n = min(a, b), x = max(a, b);
+    float far = max(0.0, max(n.x, max(n.y, n.z))), leave = min(x.x, min(x.y, x.z));
+    // wider than what a cell knows about, only the way to the box is sure
+    leave = max(far, min(leave, spill / wide));
+    for (int i = 0; i < 64 && far < leave; i++)
+    {
+        float3 p = from + way * far;
+        int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
+        Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
+        float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
+        float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
+        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
+        {
+            far = max(end, far + (cell.start - length(p - corner - 0.5 * f.size) - wide * far) / (1.0 + wide));
+            continue;
+        }
+        uint owner;
+        float2 now = value(f, cell, p, owner);
+        float on = (max(now.y, now.x / cell.grows) - wide * far) / (1.0 + wide);
+        if (on < 0.5 * wide * far) return far;
+        far = min(far + on, end);
+    }
+    return min(far, leave);
+}
+
+// The same as march, for a ray that is known to meet nothing up to `begin`.
+public bool march_on(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
+{
     hit = {};
-    rays++;
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
     float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
-    float far = max(0.0, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
+    float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
     far += 1.0e-3;
     for (int i = 0; i < tries && far < leave; i++)
     {
