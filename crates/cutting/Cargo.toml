@@ -1,0 +1,21 @@
+[package]
+name = "orrastra-cutting"
+description = "The cutting test of stage 1: cut a part made from fields, live, by hand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+anyhow.workspace = true
+bytemuck.workspace = true
+orrastra-field = { path = "../field" }
+orrastra-gpu = { path = "../gpu" }
+winit.workspace = true
+
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
+
+[lints]
+workspace = true

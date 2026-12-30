@@ -47,11 +47,22 @@ jobs:
           cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/app/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
           cp target/release/orrastra.exe LICENSE dist/
+          # the cutting test of stage 1, beside it until stage 4 builds the real tool
+          mkdir -p cutting
+          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/cutting/Cargo.toml ci/licences.hbs -o cutting/THIRD_PARTY_LICENCES.txt
+          cp dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-cutting.exe LICENSE cutting/
+          printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nstart notepad report\\cutting-report.txt\r\n' > cutting/measure.bat
           echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
+          cp dist/README.txt cutting/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: orrastra-windows
           path: dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: orrastra-cutting-test
+          path: cutting
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -89,3 +100,5 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
           ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
+      - name: The same for the cutting test
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
