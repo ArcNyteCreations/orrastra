@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! From nodes to what is drawn.
+//! From shapes to what is drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Edge, Join, Outline, Place, Point, Recipe, Solid, Step};
-use orrastra_scene::{Matrix, Name, Node, Places, Scene, V3, Value, Wire, kind};
+use orrastra_field::{
+    Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
+};
+use orrastra_nodes::{Data, Outcome, Results, Want};
+use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
 
@@ -32,7 +36,7 @@ pub struct Bodies {
     pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
-    from: Vec<From>,
+    from: Arc<Shape>,
 }
 
 #[derive(Clone)]
@@ -55,23 +59,6 @@ pub struct Empty {
     pub selectable: bool,
 }
 
-/// What a part was made of, to see whether it is still the same.
-#[derive(Clone)]
-enum From {
-    Node(Arc<Node>),
-    Wire(Arc<Wire>),
-}
-
-impl From {
-    fn is(&self, other: &From) -> bool {
-        match (self, other) {
-            (From::Node(a), From::Node(b)) => Arc::ptr_eq(a, b),
-            (From::Wire(a), From::Wire(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
 /// Everything there is to see in a scene.
 #[derive(Clone, Default)]
 pub struct Parts {
@@ -81,22 +68,34 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
+    /// Since when an object has changed together with its shape, and the shape is not worked out yet.
+    pub waits: Option<Instant>,
 }
 
+/// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
+/// applying would blink otherwise.
+pub const HOLD: Duration = Duration::from_millis(100);
+
 impl Parts {
-    /// What a scene looks like. What did not change is taken from `old`. `stop` is asked now and then.
-    pub fn of(scene: &Scene, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
+    /// What has to be worked out to draw a scene.
+    pub fn wants(scene: &Scene) -> Vec<Want> {
+        let nodes: HashSet<&Name> = seen(scene).filter_map(|(_, object)| object.node()).collect();
+        nodes.into_iter().map(want).collect()
+    }
+
+    /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
+    /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
+    pub fn of(scene: &Scene, results: &Results, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
         let known = old.shapes.values().flat_map(|s| &s.bodies);
         let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
         let mut stand = Places::new(scene);
-        for (i, (id, object)) in scene.objects().iter().enumerate() {
+        let of_now = scene.differs(&results.scene).is_empty();
+        let mut waits = false;
+        for (i, (id, object)) in seen(scene).enumerate() {
             if i % 256 == 0 {
                 stop()?;
-            }
-            if !scene.shows(object, "view") {
-                continue;
             }
             let Some(node) = object.node() else {
                 let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
@@ -110,13 +109,26 @@ impl Parts {
                 });
                 continue;
             };
+            let before = old.places.get(id).map(|p| &old.all[*p as usize]);
+            let outcome = results.all.get(&want(node));
+            let comes = match outcome {
+                Some(outcome) => outcome.wrong.is_none() && (!of_now || outcome.old || outcome.data.is_none()),
+                None => true,
+            };
+            let place = stand.world(id, object);
+            waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
                 None => {
-                    let before = old.shapes.get(node).filter(|s| s.still(scene, node));
+                    let Some(from) = outcome.and_then(shape_of) else {
+                        // until its own shape is there
+                        all.extend(before.filter(|_| comes).cloned());
+                        continue;
+                    };
+                    let before = old.shapes.get(node).filter(|s| Arc::ptr_eq(&s.from, from));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(scene, node, &mut bodies)?),
+                        None => Arc::new(Bodies::of(from, &mut bodies)?),
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
@@ -125,10 +137,9 @@ impl Parts {
             if shape.bodies.is_empty() {
                 continue;
             }
-            let place = stand.world(id, object);
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
             let selectable = scene.shows(object, "selectable");
-            if let Some(before) = old.places.get(id).map(|p| &old.all[*p as usize])
+            if let Some(before) = before
                 && before.place == place
                 && before.node == *node
                 && before.selectable == selectable
@@ -147,12 +158,20 @@ impl Parts {
                 selectable,
             }));
         }
+        let since = waits.then(|| old.waits.unwrap_or_else(Instant::now));
+        if since.is_some_and(|since| since.elapsed() < HOLD) {
+            return Ok(Parts {
+                waits: since,
+                ..old.clone()
+            });
+        }
         let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
         Ok(Parts {
             places: Arc::new(places.collect()),
             all: all.into(),
             empties: empties.into(),
             shapes: Arc::new(shapes),
+            waits: since,
         })
     }
 
@@ -216,22 +235,40 @@ impl Parts {
     }
 }
 
+/// The objects that are not hidden. By id, which is always the same order.
+fn seen(scene: &Scene) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+    let all = scene.objects().iter();
+    all.filter(|(_, object)| scene.shows(object, "view"))
+}
+
+fn want(node: &Name) -> Want {
+    Want {
+        node: node.clone(),
+        facts: false,
+    }
+}
+
+/// The first shape that came out.
+fn shape_of(outcome: &Outcome) -> Option<&Arc<Shape>> {
+    outcome
+        .data
+        .iter()
+        .flat_map(|all| all.iter())
+        .find_map(|data| match data {
+            Data::Field(shape) => Some(shape),
+            _ => None,
+        })
+}
+
 impl Bodies {
-    fn of(scene: &Scene, node: &Name, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
+    fn of(from: &Arc<Shape>, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
         let mut making = Making {
-            scene,
-            path: vec![],
             left: VISITS,
             partly: false,
             points: vec![],
         };
-        let mut from = vec![];
-        made_of(scene, node, |one| {
-            from.push(one);
-            true
-        });
         let mut placed = vec![];
-        for group in making.groups(node, &Frame::NONE) {
+        for group in making.groups(from, &Frame::NONE, 0) {
             let at = group[0].at;
             let mut made = vec![];
             if let What::Round(round) = group[0].what {
@@ -262,14 +299,8 @@ impl Bodies {
         Ok(Bodies {
             bodies: placed,
             partly: making.partly,
-            from,
+            from: from.clone(),
         })
-    }
-
-    /// Whether everything it was made of is still there, and nothing else.
-    fn still(&self, scene: &Scene, node: &Name) -> bool {
-        let mut from = self.from.iter();
-        made_of(scene, node, |one| from.next().is_some_and(|f| f.is(&one))) && from.next().is_none()
     }
 }
 
@@ -290,27 +321,6 @@ fn shorter(step: Step) -> Vec<Step> {
     }
 }
 
-/// Goes through what a node is made of, each node once, always in the same order, for as long as `each` says so.
-fn made_of(scene: &Scene, node: &Name, mut each: impl FnMut(From) -> bool) -> bool {
-    let mut seen = HashSet::from([node.clone()]);
-    let mut next = vec![node.clone()];
-    while let Some(name) = next.pop() {
-        let Some(node) = scene.nodes().get(&name) else { continue };
-        if !each(From::Node(node.clone())) {
-            return false;
-        }
-        for wire in scene.wires_in(&name) {
-            if !each(From::Wire(wire.clone())) {
-                return false;
-            }
-            if seen.insert(wire.from.clone()) {
-                next.push(wire.from.clone());
-            }
-        }
-    }
-    true
-}
-
 /// A color of its own for each object, always the same one.
 fn color(name: &str) -> [f32; 3] {
     let hash = name
@@ -322,12 +332,6 @@ fn color(name: &str) -> [f32; 3] {
         0.42 + 0.38 * (2.0 - (k - 3.0).abs()).clamp(0.0, 1.0)
     };
     [one(3.0), one(1.0), one(5.0)]
-}
-
-/// What a text setting holds that is a list written out.
-fn list(text: &str) -> Vec<Value> {
-    let all = Value::read(text).ok();
-    all.as_ref().and_then(Value::list).unwrap_or_default().to_vec()
 }
 
 /// Joined and cut one after the other. Nothing in it is ever empty.
@@ -418,49 +422,133 @@ impl Frame {
     }
 }
 
-/// Where X, Y and Z point after turning about X, then Y, then Z.
-fn turned(degrees: [f64; 3]) -> [[f64; 3]; 3] {
-    let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|d| match d {
-        d if d % 90.0 == 0.0 => [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][(d / 90.0).rem_euclid(4.0) as usize],
-        d => d.to_radians().sin_cos(),
-    });
-    [
-        [cz * cy, sz * cy, -sy],
-        [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx],
-        [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx],
-    ]
-}
-
-/// How many nodes one object is looked through for. A shape can be used twice by a shape that is used twice, and so on: far
+/// How many shapes one object is looked through for. A shape can be used twice by a shape that is used twice, and so on: far
 /// more of it than [`Recipe::MOST`] would ever be drawn.
 const VISITS: usize = 16 * Recipe::MOST;
 const DEEPEST: usize = 200;
 
-struct Making<'a> {
-    scene: &'a Scene,
-    /// The nodes from the object's to this one.
-    path: Vec<Name>,
+struct Making {
     left: usize,
     partly: bool,
     points: Vec<Point>,
 }
 
-impl Making<'_> {
-    /// What the shape at the end of this node is made of: all of these together.
-    fn groups(&mut self, name: &Name, frame: &Frame) -> Vec<Group> {
-        let Some(node) = self.scene.nodes().get(name) else {
-            return vec![];
-        };
-        // a file can hold wires that go in a circle, though the editor makes none
-        if self.left == 0 || self.path.len() == DEEPEST || self.path.contains(name) {
+impl Making {
+    /// What a shape is made of: all of these together.
+    fn groups(&mut self, shape: &Shape, frame: &Frame, deep: usize) -> Vec<Group> {
+        self.partly |= shape.partly;
+        if self.left == 0 || deep == DEEPEST {
             self.partly = true;
             return vec![];
         }
         self.left -= 1;
-        self.path.push(name.clone());
-        let groups = self.groups_of(name, node, frame);
-        self.path.pop();
-        groups
+        let mm = |x: f64| (x * frame.size * MM) as f32;
+        let round = |at: [f64; 3], degrees, kind| {
+            let axes = frame.then(at, degrees, 1.0).axes.map(|a| a.map(|x| x as f32));
+            (What::Round(Round { axes, kind }), at)
+        };
+        let (what, at) = match &shape.kind {
+            ShapeKind::Unknown => return vec![],
+            ShapeKind::Placed { at, degrees, size, of } => {
+                return self.groups(of, &frame.then(*at, *degrees, *size), deep + 1);
+            }
+            ShapeKind::Joined { a, b, how, seam } => return self.joined(a, b, *how, *seam, frame, deep),
+            ShapeKind::Cone { at, degrees, size } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
+            ShapeKind::Torus { at, degrees, size } => round(*at, *degrees, RoundKind::Torus(size.map(mm))),
+            ShapeKind::Pulled(pulled) => self.pulled(pulled, frame),
+        };
+        vec![vec![Piece {
+            what,
+            at: frame.out(at),
+            join: Join::Add,
+            seam: Edge::SHARP,
+        }]]
+    }
+
+    fn pulled(&mut self, pulled: &Pulled, frame: &Frame) -> (What, [f64; 3]) {
+        let f = frame.then(pulled.at, pulled.degrees, 1.0);
+        let mm = |x: f64| (x * f.size * MM) as f32;
+        let edge = |bend: Bend| Edge {
+            size: mm(bend.size),
+            flat: bend.flat,
+        };
+        let (first, mut at) = (self.points.len() as u32, pulled.at);
+        let outline = match &pulled.outline {
+            Contour::Box => Outline::Box,
+            Contour::Circle => Outline::Circle,
+            Contour::Sides(many) => Outline::Sides(*many),
+            Contour::Drawn(points) => {
+                let points = points.iter().map(|[x, y]| [mm(*x), mm(*y), 0.0, 0.0]);
+                self.points.extend(points);
+                let many = self.points.len() as u32 - first;
+                Outline::Drawn { first, many }
+            }
+            Contour::Tube(points) => {
+                let middle = points[0].0;
+                at = middle;
+                let points = points.iter().map(|(at, r)| {
+                    let [x, y, z] = std::array::from_fn(|k| mm(at[k] - middle[k]));
+                    [x, y, z, mm(*r)]
+                });
+                self.points.extend(points);
+                let many = self.points.len() as u32 - first;
+                Outline::Tube { first, many }
+            }
+        };
+        let [x, y, out] = f.axes.map(|a| a.map(|x| x as f32));
+        let place = Place {
+            at: [0.0; 3],
+            x,
+            y,
+            out,
+        };
+        let solid = Solid {
+            place: if pulled.turn == 0.0 {
+                place
+            } else {
+                place.turned(pulled.turn as f32)
+            },
+            outline,
+            half: pulled.half.map(mm),
+            corner: edge(pulled.corner),
+            low: -mm(pulled.tall),
+            high: mm(pulled.tall),
+            low_edge: edge(pulled.low),
+            high_edge: edge(pulled.high),
+            wall: 0.0,
+            copies: 1,
+            spacing: 0.0,
+            block: pulled.block,
+        };
+        (What::Solid(solid), at)
+    }
+
+    fn joined(&mut self, a: &Shape, b: &[Arc<Shape>], how: Join, seam: Bend, frame: &Frame, deep: usize) -> Vec<Group> {
+        let mut made = self.groups(a, frame, deep + 1);
+        let seam = Edge {
+            size: (seam.size * frame.size * MM) as f32,
+            flat: seam.flat,
+        };
+        for b in b {
+            let other = self.groups(b, frame, deep + 1);
+            match how {
+                Join::Add if seam.size > 0.0 => made = self.seamed(made, other, seam),
+                Join::Add => {
+                    made.extend(other);
+                    made = gather(made);
+                }
+                Join::Cut => {
+                    let cuts: Vec<_> = other.iter().flatten().filter(|p| p.join == Join::Add).collect();
+                    self.partly |= !other.iter().all(|g| plain(g)) || seam.size > 0.0 && cuts.len() > 1;
+                    let join = Join::Cut;
+                    for group in &mut made {
+                        let room = (Recipe::MOST + 1).saturating_sub(group.len()); // one too many is noticed later
+                        group.extend(cuts.iter().take(room).map(|p| Piece { join, seam, ..**p }));
+                    }
+                }
+            }
+        }
+        made
     }
 
     /// These steps with the points they use.
@@ -501,251 +589,5 @@ impl Making<'_> {
         } else {
             all
         }
-    }
-
-    fn groups_of(&mut self, name: &str, node: &Node, frame: &Frame) -> Vec<Group> {
-        let setting = |s: &str| node.setting(s).or_else(|| Some(&kind(&node.kind)?.setting(s)?.default));
-        let number = |s: &str| setting(s).and_then(Value::number).unwrap_or_default();
-        let three = |s: &str| setting(s).and_then(Value::numbers::<3>).unwrap_or_default();
-        let word = |s: &str| setting(s).and_then(Value::text).unwrap_or_default();
-        let scene = self.scene;
-        let inputs = |into: &'static str| scene.wires_in(name).filter(move |w| *w.into == *into);
-
-        let solid = |outline, half: [f64; 2], tall: f64, round: f64, flat: bool| {
-            let f = frame.then(three("center"), three("rotation"), 1.0);
-            let mm = |x: f64| (x * f.size * MM) as f32;
-            let edge = Edge { size: mm(round), flat };
-            let [x, y, out] = f.axes.map(|a| a.map(|x| x as f32));
-            let at = [0.0; 3];
-            What::Solid(Solid {
-                place: Place { at, x, y, out },
-                outline,
-                half: half.map(mm),
-                corner: edge,
-                low: -mm(tall),
-                high: mm(tall),
-                low_edge: edge,
-                high_edge: edge,
-                wall: 0.0,
-                copies: 1,
-                spacing: 0.0,
-                block: false,
-            })
-        };
-        let round = |kind: RoundKind| {
-            let f = frame.then(three("center"), three("rotation"), 1.0);
-            let axes = f.axes.map(|a| a.map(|x| x as f32));
-            What::Round(Round { axes, kind })
-        };
-        let mm = |x: f64| (x * frame.size * MM) as f32;
-        let one = match &*node.kind {
-            "field_box" => {
-                let [x, y, z] = three("size").map(|s| s / 2.0);
-                let r = number("corner_radius").min(x).min(y).min(z);
-                // every edge is bevelled alike, so three bevels meet at a corner
-                let block = word("corner_style") == "flat";
-                match solid(Outline::Box, [x, y], z, r, block) {
-                    What::Solid(made) => What::Solid(Solid { block, ..made }),
-                    other => other,
-                }
-            }
-            "field_cylinder" => {
-                let (r, h) = (number("radius"), number("height") / 2.0);
-                let edge = number("edge_radius").min(r).min(h);
-                solid(Outline::Circle, [r, r], h, edge, word("edge_style") == "flat")
-            }
-            "field_sphere" => solid(
-                Outline::Circle,
-                [number("radius"); 2],
-                number("radius"),
-                number("radius"),
-                false,
-            ),
-            "field_capsule" => {
-                let r = number("radius");
-                solid(Outline::Circle, [r, r], number("length") / 2.0 + r, r, false)
-            }
-            "field_cone" => round(RoundKind::Cone([
-                mm(number("bottom_radius")),
-                mm(number("top_radius")),
-                mm(number("height") / 2.0),
-            ])),
-            "field_torus" => round(RoundKind::Torus([
-                mm(number("major_radius")),
-                mm(number("minor_radius")),
-            ])),
-            "field_transform" => {
-                let (rotate, size, pivot) = (three("rotate"), number("scale"), three("pivot"));
-                // about the pivot, then moved
-                let turn = Frame::NONE.then([0.0; 3], rotate, size);
-                let (p, t) = (turn.out(pivot), three("translate"));
-                let inner = frame.then(std::array::from_fn(|i| t[i] + pivot[i] - p[i]), rotate, size);
-                return inputs("field")
-                    .next()
-                    .map(|w| self.groups(&w.from, &inner))
-                    .unwrap_or_default();
-            }
-            "field_move" => {
-                let Some(w) = inputs("field").next() else { return vec![] };
-                let general = |name: &str| match scene.top("settings") {
-                    Some(Value::Map(all)) => all.get(name)?.number(),
-                    _ => None,
-                };
-                let (first, fps) = (general("frame_start"), general("fps"));
-                // a file can say 0 for either
-                let long = (fps.unwrap_or(24.0) * number("seconds")).max(1e-6);
-                let gone = (first.unwrap_or(0.0) - number("start_frame")) / long;
-                let on = gone.clamp(0.0, 1.0);
-                // on its way it is shown as if it went straight and steadily
-                let still = on == 0.0 || on == 1.0 && word("repeat") == "once";
-                self.partly |= !still || word("face") != "no" || number("bob") != 0.0;
-                let (start, end, pivot) = (three("start"), three("end"), three("pivot"));
-                let rotate = three("turn").map(|d| d * on);
-                let p = Frame::NONE.then([0.0; 3], rotate, 1.0).out(pivot);
-                let at = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * on - p[i]);
-                return self.groups(&w.from, &frame.then(at, rotate, 1.0));
-            }
-            "field_outline" => {
-                let ([w, h, tall], corner) = (three("size"), number("corner"));
-                let all = number("corner_radius"); // for every edge without a size of its own
-                let size = if corner > 0.0 { corner } else { all };
-                let outline = match word("shape") {
-                    "circle" => Outline::Circle,
-                    "ngon" => Outline::Sides(number("sides") as u32),
-                    "lasso" => {
-                        let points: Vec<[f64; 2]> = list(word("points")).iter().filter_map(Value::numbers).collect();
-                        if points.len() < 3 {
-                            self.partly = true;
-                            return vec![];
-                        }
-                        let first = self.points.len() as u32;
-                        self.points
-                            .extend(points.iter().map(|[x, y]| [mm(*x), mm(*y), 0.0, 0.0]));
-                        let many = points.len() as u32;
-                        Outline::Drawn { first, many }
-                    }
-                    _ => Outline::Box,
-                };
-                let flat = corner > 0.0 && word("corner_style") == "flat";
-                self.partly |= matches!(outline, Outline::Drawn { .. }) && size > 0.0
-                    || matches!(outline, Outline::Sides(_)) && (flat || number("sides") > 64.0)
-                    || number("wall") > 0.0
-                    || word("copies") != "none"
-                    || word("mirror") != "none";
-                let What::Solid(mut made) =
-                    solid(outline, [w / 2.0, h / 2.0], tall / 2.0, size.min(w.min(h) / 2.0), flat)
-                else {
-                    return vec![];
-                };
-                let edge = |x: f64, flat| Edge {
-                    size: mm(x.min(0.999 * tall)),
-                    flat,
-                };
-                let cap = number("cap");
-                let bevel = if cap > 0.0 {
-                    edge(cap, word("cap_style") == "flat")
-                } else {
-                    edge(all, false)
-                };
-                let plain = if corner > 0.0 || cap > 0.0 {
-                    Edge::SHARP
-                } else {
-                    edge(all, false)
-                };
-                [made.low_edge, made.high_edge] = if word("cap_end") == "top" {
-                    [plain, bevel]
-                } else {
-                    [bevel, plain]
-                };
-                made.place = made.place.turned(number("turn").to_radians() as f32);
-                What::Solid(made)
-            }
-            "field_spline" => {
-                let points: Vec<([f64; 3], f64)> = list(word("points"))
-                    .iter()
-                    .filter_map(|p| match p {
-                        Value::Map(p) => {
-                            let wide = p.get("radius").and_then(Value::number).unwrap_or(1.0);
-                            Some((p.get("co")?.numbers()?, wide))
-                        }
-                        p => Some((p.numbers()?, 1.0)),
-                    })
-                    .collect();
-                let round = setting("cyclic") == Some(&Value::Bool(true)) && points.len() > 2;
-                if points.len() < 2 {
-                    self.partly = true;
-                    return vec![];
-                }
-                // a curved one is shown straight from point to point
-                self.partly |=
-                    word("type") != "poly" || word("profile") != "circle" || !round && word("caps") != "round";
-                let points: Vec<_> = points.iter().chain(points.first().filter(|_| round)).collect();
-                let far =
-                    |two: &[&([f64; 3], f64)]| (0..3).map(|i| (two[1].0[i] - two[0].0[i]).powi(2)).sum::<f64>().sqrt();
-                let (long, mut gone) = (points.windows(2).map(far).sum::<f64>().max(1e-12), 0.0);
-                let (first, middle) = (self.points.len() as u32, points[0].0);
-                for (i, (at, wide)) in points.iter().enumerate() {
-                    gone += if i > 0 { far(&points[i - 1..=i]) } else { 0.0 };
-                    let r = number("radius") * wide * (1.0 + (number("taper") - 1.0) * gone / long);
-                    let [x, y, z] = std::array::from_fn(|k| mm(at[k] - middle[k]));
-                    self.points.push([x, y, z, mm(r)]);
-                }
-                let many = points.len() as u32;
-                let What::Solid(made) = solid(Outline::Tube { first, many }, [0.0; 2], 0.0, 0.0, false) else {
-                    return vec![];
-                };
-                return vec![vec![Piece {
-                    what: What::Solid(made),
-                    at: frame.out(middle),
-                    join: Join::Add,
-                    seam: Edge::SHARP,
-                }]];
-            }
-            "field_boolean" => {
-                let Some(a) = inputs("a").next() else { return vec![] };
-                let mut made = self.groups(&a.from, frame);
-                let size = mm(number("radius"));
-                let seam = match word("seam") {
-                    "round" => Edge { size, flat: false },
-                    "chamfer" => Edge { size, flat: true },
-                    "sharp" => Edge::SHARP,
-                    _ => {
-                        self.partly = true;
-                        Edge { size, flat: false }
-                    }
-                };
-                for b in inputs("b") {
-                    let other = self.groups(&b.from, frame);
-                    match word("mode") {
-                        "union" if seam.size > 0.0 => made = self.seamed(made, other, seam),
-                        "union" => {
-                            made.extend(other);
-                            made = gather(made);
-                        }
-                        "subtract" => {
-                            let cuts: Vec<_> = other.iter().flatten().filter(|p| p.join == Join::Add).collect();
-                            self.partly |= !other.iter().all(|g| plain(g)) || seam.size > 0.0 && cuts.len() > 1;
-                            let join = Join::Cut;
-                            for group in &mut made {
-                                let room = (Recipe::MOST + 1).saturating_sub(group.len()); // one too many is noticed later
-                                group.extend(cuts.iter().take(room).map(|p| Piece { join, seam, ..**p }));
-                            }
-                        }
-                        _ => self.partly = true,
-                    }
-                }
-                return made;
-            }
-            _ => {
-                self.partly = true;
-                return vec![];
-            }
-        };
-        vec![vec![Piece {
-            what: one,
-            at: frame.out(three("center")),
-            join: Join::Add,
-            seam: Edge::SHARP,
-        }]]
     }
 }

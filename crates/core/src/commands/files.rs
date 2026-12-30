@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Result, anyhow, bail};
 
 use super::{Args, Command, Run, plain, text};
+use crate::Urgency;
 
 pub(super) fn list() -> Vec<Command> {
     let outside = Run::Outside;
@@ -52,7 +53,8 @@ pub(super) fn list() -> Vec<Command> {
                         Ok(scene) => desk.put(scene, None, over),
                         Err(e) => desk.tell(&format!("{e:#}"), true),
                     };
-                    d.jobs().start("open", "Building the hall", |_| Ok(crate::hall()), put);
+                    d.jobs()
+                        .start("open", "Building the hall", Urgency::Hand, |_| Ok(crate::hall()), put);
                     Ok(())
                 }),
             )

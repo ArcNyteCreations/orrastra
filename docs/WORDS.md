@@ -36,6 +36,16 @@ wrong way costs a reader more than no name at all.
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
+| result | What a node made. It never changes, and is known by its key | |
+| key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
+| want, `nodes::Want` | A node whose result someone asks for | |
+| wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
+| given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
+| block, `store::Block` | Data that never changes, known by its sum | |
+| pack | A file of blocks, one after the other | |
+| column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
+| formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
+| shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
@@ -58,6 +68,14 @@ wrong way costs a reader more than no name at all.
 | `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
+| `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
+| `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
+| `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
+| `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
+| `geometry::Evaluator` | Runs formulas over a few rows at a time |
+| `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
+| `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
+| `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `gpu::Screen` | The window's surface: shows finished pictures |
 | `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |

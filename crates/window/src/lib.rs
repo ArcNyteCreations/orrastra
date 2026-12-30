@@ -14,17 +14,22 @@ mod side;
 mod view;
 mod view_pen;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Drag, Look, Panel, Reading, Run, Speeds, State, Tool, Where, command, commands,
+    Args, Ask, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command,
+    commands,
 };
-use orrastra_scene::Value;
+use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
+use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
-use orrastra_ui::{Frame, Id, Input, Rect, Ui, rect, theme as t};
-use orrastra_view::{Parts, Shown};
+use orrastra_ui::{Button, Frame, Id, Input, Rect, Ui, rect, theme as t};
+use orrastra_view::{HOLD, Parts, Shown};
+
+use crate::side::{is_id, title};
 
 use form::Form;
 use list::List;
@@ -44,6 +49,13 @@ pub struct Picture {
     view: Option<(Shown, [u32; 2])>,
 }
 
+impl Picture {
+    /// What the 3D view shows, for tests.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.view.as_ref().map(|(shown, _)| shown)
+    }
+}
+
 /// What a file is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum File {
@@ -57,6 +69,9 @@ struct Inside {
     now: Arc<State>,
     reading: Arc<Reading>,
     parts: Worked<Parts>,
+    /// The version that was asked for last, and the node.
+    wanted: (u64, Option<Name>),
+    told: Worked<Told>,
     nodes: Nodes,
     /// What is dragged in the view, and whether the mouse was in the view yet.
     drag: Option<(Drag, bool)>,
@@ -119,16 +134,67 @@ enum At {
 
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
-    version: u64,
+    /// Of the scene, and what else it is made from.
+    version: (u64, u64),
     done: Arc<Mutex<Arc<T>>>,
     /// A job holds this too until it is over.
     works: Arc<()>,
 }
 
+/// What came of nodes, for the panels.
+#[derive(Default)]
+struct Told {
+    /// Those without a result, and why, in words.
+    wrong: HashMap<Name, (Wrong, String)>,
+    /// What the last picked node made.
+    facts: Option<(Name, Facts)>,
+    /// How many objects show how they were before a node failed, and how many don't show for want of a result.
+    objects: [usize; 2],
+}
+
+impl Told {
+    fn of(scene: &Scene, engine: &Engine) -> Told {
+        let (view, picked) = (engine.results("view"), engine.results("picked"));
+        let facts = picked.all.iter().find_map(|(want, outcome)| {
+            let facts = outcome
+                .data
+                .iter()
+                .flat_map(|all| all.iter())
+                .find_map(|data| match data {
+                    Data::Facts(facts) => Some(*facts),
+                    _ => None,
+                });
+            Some((want.node.clone(), facts?))
+        });
+        let words = |wrong: &Wrong| match wrong {
+            Wrong::Waits(id) => match scene.nodes().get(id) {
+                Some(node) if is_id(id) => format!("Waits for {}", title(node)),
+                Some(node) => format!("Waits for {} {id}", title(node)),
+                None => wrong.to_string(),
+            },
+            _ => wrong.to_string(),
+        };
+        let wrong = view.wrong.iter().chain(&picked.wrong);
+        let wrong = wrong
+            .map(|(node, wrong)| (node.clone(), (wrong.clone(), words(wrong))))
+            .collect();
+        let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
+        let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
+        let mut objects = [0; 2];
+        if !short.is_empty() {
+            let nodes = scene.objects().iter().filter_map(|(_, object)| object.node());
+            nodes
+                .filter_map(|node| short.get(node))
+                .for_each(|old| objects[usize::from(!old)] += 1);
+        }
+        Told { wrong, facts, objects }
+    }
+}
+
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
     fn default() -> Self {
         Worked {
-            version: 0,
+            version: (0, 0),
             done: Arc::default(),
             works: Arc::default(),
         }
@@ -141,7 +207,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     }
 
     /// Whether what is there is of this version.
-    fn is_done(&self, version: u64) -> bool {
+    fn is_done(&self, version: (u64, u64)) -> bool {
         self.version == version && Arc::strong_count(&self.works) == 1
     }
 
@@ -151,8 +217,8 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         desk: &Desk,
         name: &str,
-        version: u64,
-        work: impl FnOnce(&T, &orrastra_core::Job) -> Result<T> + Send + 'static,
+        version: (u64, u64),
+        work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
             return;
@@ -162,6 +228,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk.jobs().start(
             name,
             name,
+            Urgency::Window,
             move |job| work(&old, job),
             move |new| {
                 let new = new.map(|new| {
@@ -189,6 +256,8 @@ impl Window {
                 look: Look::default(),
                 reading: desk.reading(),
                 parts: Worked::default(),
+                wanted: (0, None),
+                told: Worked::default(),
                 nodes: Nodes::default(),
                 drag: None,
                 held: (false, false),
@@ -306,11 +375,33 @@ impl Inside {
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
         }
-        let scene = self.now.scene.clone();
-        self.parts
-            .keep_up(&self.desk, "View", self.now.version, move |old, job| {
-                Parts::of(&scene, old, || job.check())
+        let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
+        let (number, time) = (self.now.version, Time::first(&scene));
+        if self.wanted.0 != number {
+            let held = ui.held(Button::Left);
+            let urgency = if held { Urgency::Hand } else { Urgency::View };
+            engine.want("view", number, &scene, time, urgency, Parts::wants);
+        }
+        let last = self.now.nodes.last();
+        if self.wanted.0 != number || self.wanted.1.as_ref() != last {
+            let node = last.cloned();
+            engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
+                node.map(|node| Want { node, facts: true }).into_iter().collect()
             });
+        }
+        self.wanted = (number, last.cloned());
+        let version = (number, engine.number());
+        let of = (scene.clone(), engine.clone());
+        let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
+        if let Some(left) = held.filter(|left| !left.is_zero()) {
+            ui.again(left.as_secs_f64());
+        }
+        self.told
+            .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
+        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
+        self.parts.keep_up(&self.desk, "View", version, move |old, job| {
+            Parts::of(&scene, &engine.results("view"), old, || job.check())
+        });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();

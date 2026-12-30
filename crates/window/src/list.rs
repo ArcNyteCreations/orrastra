@@ -427,10 +427,10 @@ impl Inside {
         let (state, filter) = (self.now.clone(), self.list.filter.clone());
         self.list
             .worked
-            .keep_up(&self.desk, "Scene list", self.list.number, move |old, job| {
+            .keep_up(&self.desk, "Scene list", (self.list.number, 0), move |old, job| {
                 Outliner::of(&state, old, &filter, job)
             });
-        let done = self.list.worked.is_done(self.list.number); // before it is taken
+        let done = self.list.worked.is_done((self.list.number, 0)); // before it is taken
         let shown = self.list.worked.get();
         if !Arc::ptr_eq(&shown, &self.list.shown) {
             self.desk.used(std::mem::replace(&mut self.list.shown, shown));
@@ -740,11 +740,12 @@ impl Inside {
                 why = vec![format!("Not seen: {} is off", by.map_or("it", |by| by))];
             }
             ui.tip(id, r, true, &format!("{label}\n{}", why.join("\n")));
-        } else if touch.hover && row.kind == RowKind::Object && self.parts.is_done(now.version) {
-            let drawn = self.parts.get().places.contains_key(&row.id);
+        } else if touch.hover && row.kind == RowKind::Object {
+            let told = self.told.get();
+            let wrong = object.and_then(|o| told.wrong.get(o.node()?));
             let why = hidden_by(&now.scene, &row.id);
             let why = why.first().map(|h| h.to_string());
-            let why = why.or((!drawn).then(|| "Its shape can't be drawn yet".into()));
+            let why = why.or_else(|| wrong.map(|(_, why)| why.clone()));
             if let Some(why) = why {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
             }

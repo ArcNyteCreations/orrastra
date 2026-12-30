@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_core::{CARD_WIDTH, Job, LINE, NodeCard, Panel, Reading, SPREAD, Seen};
+use orrastra_nodes::Wrong;
 use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
 
-use crate::{Inside, Worked};
+use crate::{Inside, Worked, is_id};
 
 const TITLE: f32 = LINE + 4.0;
 const WORDS: f32 = 0.5; // smaller than this, words can't be read
@@ -80,6 +81,14 @@ fn color(group: &str) -> Color {
         "output" => 0xeef2f7,
         _ => 0x9eb5d0,
     })
+}
+
+/// Red for what failed itself.
+pub fn shade(wrong: &Wrong) -> Color {
+    match wrong {
+        Wrong::Failed(_) => t::ERROR,
+        _ => t::WARNING,
+    }
 }
 
 fn place(card: &NodeCard) -> Rect {
@@ -266,7 +275,9 @@ impl Inside {
         let drawn = reading.clone();
         self.nodes
             .sheet
-            .keep_up(&self.desk, "Nodes", reading.version, move |_, job| draw(&drawn, job));
+            .keep_up(&self.desk, "Nodes", (reading.version, 0), move |_, job| {
+                draw(&drawn, job)
+            });
         let fresh = self.nodes.zoom == 0.0;
         self.nodes.area = area;
         let card = |n: &Name| reading.places.get(n).map(|i| &reading.cards[*i as usize]);
@@ -324,6 +335,18 @@ impl Inside {
                 ui.quad(around.border(edge, ui.at(2.0)));
             }
         }
+        let told = self.told.get();
+        for (name, (wrong, _)) in &told.wrong {
+            let Some(r) = card(name).map(|c| nodes.on_screen(place(c))) else {
+                continue;
+            };
+            let color = shade(wrong);
+            if area.both(&r).w <= 0.0 || self.is_picked.contains(name) {
+                continue;
+            }
+            let around = Quad::plain(ui.px(r), Color::NONE).round(ui.at(t::PANEL_RADIUS * z));
+            ui.quad(around.border(color, ui.at(1.5)));
+        }
         if z >= WORDS {
             let size = |s: f32| s * z;
             for c in reading.cards.iter() {
@@ -337,7 +360,7 @@ impl Inside {
                 let mut rest = title;
                 rest.left(w + 8.0 * z);
                 // an id says nothing to a person
-                if rest.w > 30.0 * z && !c.name.starts_with('~') {
+                if rest.w > 30.0 * z && !is_id(&c.name) {
                     ui.label(rest, &c.name, Face::Plain, size(11.0), t::TEXT_FAINT);
                 }
                 for (i, input) in c.inputs.iter().enumerate() {
@@ -358,9 +381,18 @@ impl Inside {
                     let w = ui.width(value, Face::Mono, size(11.0)).min(value_at.w);
                     ui.label(value_at.cut_right(w), value, Face::Mono, size(11.0), t::VALUE);
                 }
+                let why = told.wrong.get(&c.name);
+                if let Some((wrong, why)) = why {
+                    let under = rect(r.x + 4.0 * z, r.bottom() + 2.0 * z, r.w - 4.0 * z, LINE * z);
+                    ui.label(under, why, Face::Plain, size(11.0), shade(wrong));
+                    ui.tip(id.and((&*c.name, "why")), r, ui.over(r) && nodes.grab.is_none(), why);
+                }
                 let label = format!("{} {}", c.title, c.name);
                 ui.say(id.and(&*c.name), Role::ListItem, &label, r, |n| {
                     n.set_selected(self.nodes_picked.contains(&c.name));
+                    if let Some((_, why)) = why {
+                        n.set_description(why.as_str());
+                    }
                 });
             }
         }
