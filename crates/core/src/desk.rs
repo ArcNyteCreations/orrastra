@@ -355,7 +355,7 @@ impl Desk {
             "open",
             &name,
             Urgency::Hand,
-            move |_| orrastra_scene::open(&from),
+            move |_| orrastra_scene::open(&from, |_| Ok(())),
             move |scene| match scene {
                 Ok(scene) => {
                     if let Some(format) = scene.newer() {
@@ -389,7 +389,7 @@ impl Desk {
                 let _one = lock(&ONE);
                 let newest = lock(&all.shared.saves).done.get(&to).copied();
                 if newest.is_none_or(|n| n < turn) {
-                    orrastra_scene::save(&scene, &to, from.as_deref())?;
+                    orrastra_scene::save(&scene, &to, orrastra_scene::How { from: from.as_deref(), older: 1 })?;
                     lock(&all.shared.saves).done.insert(to, turn);
                 }
                 Ok(())

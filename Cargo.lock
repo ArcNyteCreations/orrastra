@@ -2010,6 +2010,7 @@ dependencies = [
  "anyhow",
  "immutable-chunkmap",
  "orrastra-store",
+ "tempfile",
 ]
 
 [[package]]

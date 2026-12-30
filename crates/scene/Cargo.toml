@@ -11,5 +11,8 @@ anyhow.workspace = true
 immutable-chunkmap = { version = "2.1", default-features = false }
 orrastra-store = { path = "../store" }
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

@@ -13,10 +13,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use orrastra_store::Sum;
 
-use crate::{Map, Name, Scene, Value};
+use crate::{Map, Name, Scene, User, Value};
 
 /// Entries whose text is for people, or says where something will be written.
-const NO_PATHS: [&str; 9] = ["format", "files", "window", "label", "note", "title", "help", "expr", "output"];
+const NO_PATHS: [&str; 9] = [
+    "format", "files", "window", "label", "note", "title", "help", "expr", "output",
+];
 const WHOLE: u64 = 64 << 20; // files up to this size are read whole to know them again
 const PIECE: u64 = 1 << 20; // of bigger ones the beginning, the middle and the end
 
@@ -78,7 +80,12 @@ fn hashes(path: &str) -> Option<(&str, usize, &str)> {
 
 /// The way from a folder to a file, with `/`. None when there is none, such as from one drive to another.
 fn way(folder: &str, file: &str) -> Option<String> {
-    let parts = |p: &str| p.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").map(str::to_owned).collect::<Vec<_>>();
+    let parts = |p: &str| {
+        p.split(['/', '\\'])
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     let (from, to) = (parts(folder), parts(file));
     let windows = !folder.starts_with('/');
     let same = |a: &str, b: &str| if windows { a.eq_ignore_ascii_case(b) } else { a == b };
@@ -93,7 +100,10 @@ fn way(folder: &str, file: &str) -> Option<String> {
 
 /// The other way round: where a way from a folder leads.
 fn along(folder: &str, way: &str) -> String {
-    let (slash, mut at) = (if folder.contains('\\') { "\\" } else { "/" }, folder.trim_end_matches(['/', '\\']).to_owned());
+    let (slash, mut at) = (
+        if folder.contains('\\') { "\\" } else { "/" },
+        folder.trim_end_matches(['/', '\\']).to_owned(),
+    );
     for part in way.split(['/', '\\']) {
         match part {
             "" | "." => {}
@@ -146,7 +156,10 @@ impl Print {
 }
 
 fn date(about: &fs::Metadata) -> i64 {
-    let since = about.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let since = about
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     since.map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -186,46 +199,16 @@ impl Looker {
     }
 }
 
-/// Where in a scene a file is used.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum User {
-    Object(Name),
-    Node(Name),
-    /// A part of the file, by its name there, such as "lighting".
-    Part(Name),
-}
-
-/// Goes through every path in a value. `change` gives another one, or nothing. None when nothing changed.
-fn walk(value: &Value, change: &mut impl FnMut(&Name) -> Option<Name>) -> Option<Value> {
-    match value {
-        Value::Text(text) if is_file_path(text) => change(text).map(Value::Text),
-        // lists that are kept as text
-        Value::Text(text) if text.starts_with(['[', '{']) && [":\\\\", ":/", "\"/"].iter().any(|s| text.contains(s)) => {
-            let new = walk(&Value::read(text).ok()?, change)?;
-            Some(Value::Text(new.write_short().into()))
-        }
-        Value::List(all) => {
-            let mut new = None;
-            for (i, one) in all.iter().enumerate() {
-                if let Some(one) = walk(one, change) {
-                    new.get_or_insert_with(|| all.to_vec())[i] = one;
-                }
-            }
-            new.map(|new| Value::List(new.into()))
-        }
-        Value::Map(all) => walk_map(all, change).map(Value::Map),
-        _ => None,
+/// `change` for every path in a value, also in lists that are kept as text.
+fn paths(value: &Value, change: &mut dyn FnMut(&Name) -> Option<Name>) -> Option<Value> {
+    let Value::Text(text) = value else { return None };
+    if is_file_path(text) {
+        return change(text).map(Value::Text);
     }
-}
-
-fn walk_map(all: &Map, change: &mut impl FnMut(&Name) -> Option<Name>) -> Option<Map> {
-    let mut new = None;
-    for (name, value) in all.iter().filter(|(n, _)| !NO_PATHS.contains(&&***n)) {
-        if let Some(value) = walk(value, change) {
-            new.get_or_insert_with(|| all.clone()).set(name, value);
-        }
-    }
-    new
+    let holds = text.starts_with(['[', '{']) && [":\\\\", ":/", "\"/"].iter().any(|s| text.contains(s));
+    let list = if holds { Value::read(text).ok()? } else { return None };
+    let new = list.changed(&NO_PATHS, &mut |v| paths(v, change))?;
+    Some(Value::Text(new.write_short().into()))
 }
 
 impl Scene {
@@ -246,33 +229,18 @@ impl Scene {
     pub fn with_paths(&self, new: &HashMap<Name, Name>) -> Scene {
         let mut scene = self.each_path(&mut |_, path| new.get(path).cloned());
         if let Some(Value::Map(table)) = self.top("files") {
-            let moved = table.iter().map(|(path, about)| (new.get(path).unwrap_or(path).clone(), about.clone()));
+            let moved = table
+                .iter()
+                .map(|(path, about)| (new.get(path).unwrap_or(path).clone(), about.clone()));
             scene.set_top("files", Value::Map(moved.collect()));
         }
         scene
     }
 
-    fn each_path(&self, change: &mut impl FnMut(&User, &Name) -> Option<Name>) -> Scene {
-        let mut new = self.clone();
-        for (id, node) in self.nodes().iter() {
-            let user = User::Node(id.clone());
-            if let Some(all) = walk_map(node.all(), &mut |path| change(&user, path)) {
-                new.put_node_record(id, all);
-            }
-        }
-        for (id, object) in self.objects().iter() {
-            let user = User::Object(id.clone());
-            if let Some(all) = walk_map(object.all(), &mut |path| change(&user, path)) {
-                new.set_object(id, crate::Object::read(all));
-            }
-        }
-        for (name, value) in self.other_parts().filter(|(n, _)| !NO_PATHS.contains(&&***n)) {
-            let user = User::Part(name.clone());
-            if let Some(value) = walk(value, &mut |path| change(&user, path)) {
-                new.put_other_part(name, value);
-            }
-        }
-        new
+    fn each_path(&self, change: &mut dyn FnMut(&User, &Name) -> Option<Name>) -> Scene {
+        self.changed(&NO_PATHS, &mut |user, value| {
+            paths(value, &mut |path| change(user, path))
+        })
     }
 
     /// What the file said about an outside file when it was saved.
@@ -281,6 +249,36 @@ impl Scene {
             Value::Map(all) => Print::read(all.map(path)?),
             _ => None,
         }
+    }
+
+    /// A scene of the old app names the scenes it is made of by the way from its folder. In memory every path is full.
+    pub(crate) fn beside(&self, folder: &str) -> Scene {
+        let Some(Value::Map(parts)) = self.top("compose") else {
+            return self.clone();
+        };
+        let full = |path: &Name| (!is_full(path)).then(|| Value::Text(along(folder, path).into()));
+        let mut parts = parts.clone();
+        if let Some(Value::List(all)) = parts.get("sublayers") {
+            let all = all.iter().map(|v| match v {
+                Value::Text(path) => full(path).unwrap_or_else(|| v.clone()),
+                _ => v.clone(),
+            });
+            let all = Value::List(all.collect());
+            parts.set("sublayers", all);
+        }
+        if let Some(Value::List(all)) = parts.get("references") {
+            let one = |v: &Value| {
+                let mut all = v.map()?.clone();
+                let path = full(all.text("asset")?)?;
+                all.set("asset", path);
+                Some(Value::Map(all))
+            };
+            let all = Value::List(all.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect());
+            parts.set("references", all);
+        }
+        let mut scene = self.clone();
+        scene.set_top("compose", Value::Map(parts));
+        scene
     }
 
     /// For a scene just read from a file in this folder: goes from the way beside the scene to where that is now.
@@ -297,14 +295,21 @@ impl Scene {
                 new.insert(path.clone(), there.into());
             }
         }
-        if new.is_empty() { self.clone() } else { self.with_paths(&new) }
+        if new.is_empty() {
+            self.clone()
+        } else {
+            self.with_paths(&new)
+        }
     }
 
     /// The scene with the table of its outside files as they are now, for a file in `folder`. `from` is the folder it was opened
     /// from: what is said there about a file that is missing now still holds.
     pub(crate) fn with_table(&self, folder: &str, from: Option<&str>) -> Scene {
         let old: HashMap<Name, Map> = match self.top("files") {
-            Some(Value::Map(all)) => all.iter().filter_map(|(n, v)| Some((n.clone(), v.map()?.clone()))).collect(),
+            Some(Value::Map(all)) => all
+                .iter()
+                .filter_map(|(n, v)| Some((n.clone(), v.map()?.clone())))
+                .collect(),
             _ => HashMap::new(),
         };
         let mut looker = Looker::default();
@@ -370,7 +375,9 @@ pub fn search(scene: &Scene, missing: &[Name], folder: &Path, goes_on: impl Fn()
         let mut found_rows = HashSet::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(name) = entry.file_name().to_str().map(simple) else { continue };
+            let Some(name) = entry.file_name().to_str().map(simple) else {
+                continue;
+            };
             if path.is_dir() {
                 next.push(path);
                 continue;
@@ -379,9 +386,13 @@ pub fn search(scene: &Scene, missing: &[Name], folder: &Path, goes_on: impl Fn()
                 all.entry(Name::clone(one)).or_default().push(path.clone());
             }
             for (i, (before, after, one)) in rows.iter().enumerate() {
-                let number = name.strip_prefix(before.as_str()).and_then(|n| n.strip_suffix(after.as_str()));
+                let number = name
+                    .strip_prefix(before.as_str())
+                    .and_then(|n| n.strip_suffix(after.as_str()));
                 if number.is_some_and(|n| n.parse::<i64>().is_ok()) && found_rows.insert(i) {
-                    all.entry(Name::clone(one)).or_default().push(folder.join(file_name(one)));
+                    all.entry(Name::clone(one))
+                        .or_default()
+                        .push(folder.join(file_name(one)));
                 }
             }
         }
@@ -441,7 +452,14 @@ mod tests {
             }
         }
         assert_eq!(at_frame("/x/a.####.png", 12.7), "/x/a.0012.png");
-        for no in ["max(1, 2.5)", "renders/a.png", "/only/a/folder", "C:drive.x", "http://a.b/c.png", "/1.5"] {
+        for no in [
+            "max(1, 2.5)",
+            "renders/a.png",
+            "/only/a/folder",
+            "C:drive.x",
+            "http://a.b/c.png",
+            "/1.5",
+        ] {
             assert!(!is_file_path(no), "{no}");
         }
     }

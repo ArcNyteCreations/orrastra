@@ -37,6 +37,15 @@ pub struct Scene {
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
 }
 
+/// Where in a scene something is said.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum User {
+    Object(Name),
+    Node(Name),
+    /// A part of the file, by its name there, such as "lighting".
+    Part(Name),
+}
+
 type Pairs = Shared<(Name, Name), (), 64>;
 
 fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
@@ -469,25 +478,34 @@ impl Scene {
         all
     }
 
-    /// The file's own entries and the graph's, but for nodes, objects, wires and the header.
-    pub(crate) fn other_parts(&self) -> impl Iterator<Item = (&Name, &Value)> {
-        let own = |(name, _): &(&Name, &Value)| !["nodes", "objects", "links", "collections"].contains(&&***name);
-        let top = self.top.iter().filter(|(name, _)| !["graph", "format"].contains(&&***name));
-        top.chain(self.graph.iter().filter(own))
+    /// The scene with other things in place of some that it says, anywhere: `how` is asked about every value, and gives them.
+    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&User, &Value) -> Option<Value>) -> Scene {
+        let mut new = self.clone();
+        for (id, node) in self.nodes.iter() {
+            let user = User::Node(id.clone());
+            if let Some(all) = node.all.changed(but, &mut |v| how(&user, v)) {
+                let kind = node.kind.clone();
+                new.nodes.set(id, Node { kind, all });
+            }
+        }
+        for (id, object) in self.objects.iter() {
+            let user = User::Object(id.clone());
+            if let Some(all) = object.all().changed(but, &mut |v| how(&user, v)) {
+                new.put_object(id, Object::read(all));
+            }
+        }
+        for (own, all) in [(&mut new.top, &self.top), (&mut new.graph, &self.graph)] {
+            for (name, value) in all.iter().filter(|(name, _)| !but.contains(&&***name)) {
+                let user = User::Part(name.clone());
+                if let Some(value) = value.changed(but, &mut |v| how(&user, v)) {
+                    own.set(name, value);
+                }
+            }
+        }
+        new
     }
 
     // What follows changes this copy.
-
-    pub(crate) fn put_other_part(&mut self, name: &str, value: Value) {
-        let place = if self.top.get(name).is_some() { &mut self.top } else { &mut self.graph };
-        place.set(name, value);
-    }
-
-    /// Puts in all the file says about a node.
-    pub(crate) fn put_node_record(&mut self, id: &str, all: Map) {
-        let kind = all.text("type").cloned().unwrap_or_default();
-        self.nodes.set(id, Node { kind, all });
-    }
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");

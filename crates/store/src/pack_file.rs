@@ -86,6 +86,11 @@ impl PackFile {
         self.places.get(sum).map(|p| p.long)
     }
 
+    /// How many bytes it takes in the file.
+    pub fn stored(&self, sum: &Sum) -> Option<u64> {
+        self.places.get(sum).map(|p| HEAD as u64 + p.stored)
+    }
+
     /// What is in a block. Never something else: a damaged one is an error.
     pub fn read(&self, sum: &Sum) -> Result<Vec<u8>> {
         let place = self.places.get(sum).context("the block is not in this pack")?;
@@ -211,8 +216,8 @@ fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
     if Sum::of(&list).0 != tail[8..40] {
         return None;
     }
-    let rows = list.chunks_exact(8 + HEAD);
-    rows.map(|row| Place::of(&row[8..], number(&row[..8]), from)).collect()
+    let (rows, _) = list.as_chunks::<{ 8 + HEAD }>();
+    rows.iter().map(|row| Place::of(&row[8..], number(&row[..8]), from)).collect()
 }
 
 /// The packs in a folder, by name, or why one can't be read.

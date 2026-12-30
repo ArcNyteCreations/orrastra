@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{NodeKind, Scene, Value};
+use orrastra_scene::{NodeKind, Scene, Value, outside};
 
 use crate::Data;
 use crate::Upstream;
@@ -26,7 +26,7 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
-    /// The file that this setting names. With `####` in it, the one of the frame.
+    /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
 }
 
@@ -75,6 +75,7 @@ pub struct Call<'a> {
     /// The input, and what comes in there. Several with the same for one that takes several wires.
     pub(crate) inputs: &'a [(usize, Data)],
     pub(crate) time: Option<Time>,
+    pub(crate) frame: f64,
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
     pub(crate) upstream: Option<Upstream<'a>>,
@@ -108,13 +109,15 @@ impl Call<'_> {
     }
 
     /// Where the file is that a setting names, for a type that says it reads it.
-    pub fn file(&self, setting: &str) -> Result<&Path> {
+    pub fn file(&self, setting: &str) -> Result<PathBuf> {
         let file = self.files.iter().find(|(s, _)| *s == setting);
-        let (_, path) = file.expect("its code says it reads this file");
-        ensure!(!path.is_empty(), "No file is chosen");
-        let there = Path::new(path);
-        ensure!(there.is_file(), "The file {path} is missing");
-        Ok(there)
+        there(&file.expect("its code says it reads this file").1)
+    }
+
+    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name.
+    pub fn file_named(&self, name: &str) -> Result<PathBuf> {
+        ensure!(!self.files.is_empty(), "This type of node reads no files");
+        there(&outside::at_frame(name.trim(), self.frame))
     }
 
     /// The graph before it, for a type that has it worked out itself.
@@ -173,6 +176,13 @@ impl Call<'_> {
         let found = self.shapes(input).next().cloned();
         found.ok_or_else(|| anyhow!("Nothing is wired into {input}"))
     }
+}
+
+fn there(path: &str) -> Result<PathBuf> {
+    ensure!(!path.is_empty(), "No file is chosen");
+    ensure!(outside::is_full(path), "Where is {path}? Give the whole path");
+    ensure!(Path::new(path).is_file(), "The file {path} is missing");
+    Ok(path.into())
 }
 
 /// What a muted node gives: for each output, the first input that carries the same.

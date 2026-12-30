@@ -437,10 +437,11 @@ impl Engine {
                 settings,
                 muted: is_muted,
                 time,
+                frame,
                 files,
                 within,
             } => {
-                let upstream = within.as_ref().map(|within| Upstream {
+                let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
                     engine: self,
                     bench,
@@ -454,6 +455,7 @@ impl Engine {
                     settings,
                     inputs: &come,
                     time: *time,
+                    frame: *frame,
                     files,
                     upstream,
                 };

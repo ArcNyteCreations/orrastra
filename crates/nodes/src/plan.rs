@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
 use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
@@ -33,9 +35,10 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        frame: f64,
         files: Vec<(&'static str, String)>,
         /// For a type that has what comes before it worked out itself.
-        within: Option<Within>,
+        within: Option<Box<Within>>,
     },
     /// There already.
     There(Vec<Data>),
@@ -264,11 +267,15 @@ impl Plan {
         let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
         let time = (!muted && code.reads.contains(&Reads::Time)).then_some(self.within.time);
         let mut files = vec![];
+        let mut by_wire = false;
         for read in code.reads.iter().filter(|_| !muted) {
             let Reads::File(setting) = *read else { continue };
             let place = kind.settings.iter().position(|s| *s.id == *setting);
             let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
-            if outside::has_frames(path) {
+            let wired = kind.inputs.iter().position(|i| *i.id == *setting);
+            let wired = wired.is_some_and(|i| before.iter().any(|(into, ..)| *into == i));
+            by_wire |= wired;
+            if wired || outside::has_frames(path) {
                 self.timed.insert(name.clone());
             }
             files.push((setting, outside::at_frame(path, self.within.time.frame)));
@@ -288,6 +295,14 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if by_wire {
+            // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
+            static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                AtomicU64::new(now.map_or(0, |d| d.as_nanos() as u64))
+            });
+            key.number(NEXT.fetch_add(1, Ordering::Relaxed));
+        }
         for (_, path) in &files {
             // with its date: of a big one not all is read
             match Print::of(Path::new(path)) {
@@ -305,8 +320,9 @@ impl Plan {
             settings,
             muted,
             time,
+            frame: self.within.time.frame,
             files,
-            within: within.then(|| self.within.clone()),
+            within: within.then(|| self.within.clone().into()),
         };
         if time.is_some() {
             self.timed.insert(name.clone());
