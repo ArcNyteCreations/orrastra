@@ -12,6 +12,7 @@
 //!
 //! Nothing here knows which window toolkit is in use.
 
+mod awake;
 mod card;
 mod painter;
 mod program;
@@ -20,7 +21,7 @@ mod table;
 mod things;
 mod work;
 
-pub use card::Card;
+pub use card::{Card, Checker};
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
 pub use screen::Screen;

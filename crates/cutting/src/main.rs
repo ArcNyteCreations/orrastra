@@ -12,7 +12,7 @@ use orrastra_cutting::look::{Look, Shown};
 use orrastra_cutting::marks::Letters;
 use orrastra_cutting::measure::{REPORT, measure, report, shown};
 use orrastra_cutting::tool::{Button, Held, Key, Tool};
-use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
+use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -86,7 +86,9 @@ struct Speed {
 struct Open {
     painter: Painter<Asked>,
     window: Arc<Window>,
-    card: Arc<Card>,
+    /// The graphics card's name.
+    card: String,
+    checker: Checker,
     tool: Tool,
     letters: Letters,
     speed: Arc<Speed>,
@@ -113,7 +115,7 @@ impl Open {
         let mut waits = self.speed.waits.lock().unwrap_or_else(PoisonError::into_inner);
         waits.retain(|w| w.0.elapsed() < Duration::from_secs(2));
         if waits.is_empty() {
-            return self.card.name().into();
+            return self.card.clone();
         }
         let sum: f32 = waits.iter().map(|w| w.1).sum();
         let worst = waits.iter().fold(0.0f32, |a, w| a.max(w.1));
@@ -136,16 +138,17 @@ impl App {
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
         window.set_title(&format!("Orrastra - cutting test - {}", card.name()));
         let screen = Screen::new(&card, window.clone(), false)?;
+        let (name, checker) = (card.name().to_owned(), card.checker());
+        drop(card); // the painter has it, and opens another when it is lost
         let unit = window.scale_factor() as f32;
         let letters = Letters::new(14.0 * unit)?;
         let (mine, news) = (Letters::new(14.0 * unit)?, self.news.clone());
         let speed = Arc::<Speed>::default();
         let told = speed.clone();
         let painter = Painter::start(
-            card.clone(),
             screen,
             move |card| {
-                let mut look = Look::new(card, &mine)?;
+                let (mut look, told) = (Look::new(card, &mine)?, told.clone());
                 let mut free = Instant::now(); // when the card will have done all it was given
                 Ok(move |work: &mut Work, canvas: &Image, (shown, asked): &Asked| {
                     // the times read back belong to an earlier picture much like this one, which starts when the card is free
@@ -170,7 +173,8 @@ impl App {
         self.open = Some(Open {
             painter,
             window,
-            card,
+            card: name,
+            checker,
             tool,
             letters,
             speed,
@@ -189,16 +193,19 @@ impl App {
     /// Lets go of the window while its events still run, as winit wants, and counts what Vulkan's checker saw.
     fn close(&mut self) {
         let Some(Open {
-            painter, window, card, ..
+            painter,
+            window,
+            checker,
+            ..
         }) = self.open.take()
         else {
             return;
         };
         window.set_visible(false); // the painter may need a moment to stop
         drop((painter, window));
-        if card.mistakes() > 0 {
+        if checker.mistakes() > 0 {
             self.failed
-                .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", card.mistakes()));
+                .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", checker.mistakes()));
         }
     }
 }

@@ -34,6 +34,7 @@ wrong way costs a reader more than no name at all.
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | part, `view::Part` | One object as the 3D view draws it | `core::Part`: a part of the speed trial. `Work::part`: a named stretch of card time |
@@ -53,7 +54,8 @@ wrong way costs a reader more than no name at all.
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
 | `gpu::Screen` | The window's surface: shows finished pictures |
-| `gpu::Painter` | The thread that draws. `News` is what it tells the window |
+| `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
+| `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
