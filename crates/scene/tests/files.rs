@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use orrastra_scene::{FORMAT, Node, OLDEST, Scene, Value, Wire, kind, open, save};
+use orrastra_scene::{FORMAT, Map, Node, OLD_APP, Object, Scene, Value, Wire, kind, new_id, open, save};
 
 /// A new folder with the scenes that format 67 saved.
 fn scenes(name: &str) -> PathBuf {
@@ -57,6 +57,65 @@ fn data(v: &Value) -> Data {
     }
 }
 
+/// A file with what became of its objects put back: nodes that turned into places among the nodes again, and small settings,
+/// wherever they were, in one pile for each object.
+fn as_it_was(text: &str) -> Vec<Data> {
+    let Value::Map(mut top) = Value::read(text).unwrap() else {
+        panic!()
+    };
+    let mut graph = top.map("graph").cloned().unwrap_or_default();
+    top.take("graph");
+    let take = |graph: &mut Map, name: &str| match graph.take(name) {
+        Some(Value::Map(m)) => m,
+        _ => Map::default(),
+    };
+    let (mut nodes, mut piles) = (take(&mut graph, "nodes"), Map::default());
+    let mut wires = graph
+        .take("links")
+        .and_then(|l| Some(l.list()?.to_vec()))
+        .unwrap_or_default();
+    for part in ["objects", "props"] {
+        for (id, object) in take(&mut graph, part).iter() {
+            let Value::Map(object) = object else { panic!() };
+            let mut pile = piles.map(id).cloned().unwrap_or_default();
+            for (name, value) in object.iter() {
+                match (&**name, value) {
+                    ("from", Value::Map(from)) => {
+                        for (node, all) in from.map("nodes").unwrap().iter() {
+                            nodes.set(node, all.clone());
+                        }
+                        wires.extend(from.get("links").and_then(Value::list).unwrap_or_default().to_vec());
+                    }
+                    // what the place is made of is checked against the old app's own answers; the rest is new
+                    ("node" | "location" | "rotation" | "scale" | "origin" | "origin_rotation" | "label", _) => {}
+                    ("view" | "render", Value::Bool(false)) => {} // a part of another object is hidden now
+                    ("parent_inverse" | "parent_was" | "sets" | "collections", _) => {}
+                    _ => pile.set(name, value.clone()),
+                }
+            }
+            piles.set(id, Value::Map(pile));
+        }
+    }
+    take(&mut graph, "sets");
+    take(&mut graph, "collections");
+    graph.take("display");
+    let full = piles.iter().filter(|(_, p)| **p != Value::Map(Map::default()));
+    let piles = full.map(|(n, p)| (n.clone(), p.clone())).collect();
+    let mut wires: Vec<_> = wires.iter().map(Value::write_short).collect();
+    wires.sort();
+    let wires = Value::List(wires.iter().map(|w| Value::from(&**w)).collect());
+    [
+        Value::Map(top),
+        Value::Map(graph),
+        Value::Map(nodes),
+        Value::Map(piles),
+        wires,
+    ]
+    .iter()
+    .map(data)
+    .collect()
+}
+
 #[test]
 fn every_old_scene_opens_and_nothing_is_lost() {
     let folder = scenes("nothing_lost");
@@ -71,7 +130,7 @@ fn every_old_scene_opens_and_nothing_is_lost() {
 
         let scene = open(&path).unwrap_or_else(|e| panic!("{path:?}: {e:#}"));
         let written = scene.write();
-        assert_eq!(data(&Value::read(&written).unwrap()), data(&old), "{path:?}");
+        assert_eq!(as_it_was(&written), as_it_was(&before), "{path:?}");
         assert_eq!(Scene::read(&written).unwrap().write(), written, "{path:?}");
         for (name, node) in scene.nodes().iter() {
             if node.kind.is_empty() || node.kind.starts_with("asset.") {
@@ -89,9 +148,10 @@ fn every_old_scene_opens_and_nothing_is_lost() {
 
 #[test]
 fn the_unknown_stays() {
-    let text = r#"{"format": {"name": "orrun-scene", "version": 69}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 1}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
         "graph": {"nodes": {"a": {"type": "of_tomorrow", "params": {"é": "\ud83d\ude00"}, "mood": null}},
-                  "links": [{"from": "a", "out": "x", "to": "gone", "in": "y", "via": [[1, 2]]}], "later": 1}}"#;
+                  "links": [{"from": "a", "out": "x", "to": "gone", "in": "y", "via": [[1, 2]]}],
+                  "objects": {"a": {"node": "a", "wish": [1, {}]}}, "later": 1}}"#;
     let mut scene = Scene::read(text).unwrap();
     scene.set_node("b", Node::new("field_box", Default::default(), [0.0, 0.0]));
     scene.add_wire(Wire::new("b", "field", "a", "x"));
@@ -116,30 +176,41 @@ fn only_what_changed_is_new() {
 }
 
 #[test]
-fn saving_keeps_the_old_file_and_brings_what_lies_beside() {
+fn an_old_scene_is_saved_beside_itself_with_what_belongs_to_it() {
     let folder = scenes("saving");
-    let path = folder.join("sculpted.orrun");
-    let before = fs::read(&path).unwrap();
-    let scene = open(&path).unwrap();
-    save(&scene, &path, Some(&path)).unwrap();
-    save(&scene, &path, Some(&path)).unwrap(); // our own file needs no copy
-    assert_eq!(fs::read(folder.join("sculpted.orrun67")).unwrap(), before);
-    assert_eq!(fs::read_to_string(&path).unwrap(), scene.write());
+    let (old, new) = (folder.join("sculpted.orrun"), folder.join("sculpted.orrastra"));
+    let before = fs::read(&old).unwrap();
+    let scene = open(&old).unwrap();
+    let why = save(&scene, &old, Some(&old)).unwrap_err().to_string();
+    assert!(why.contains("belongs to the old app"), "{why}");
+    assert_eq!(fs::read(&old).unwrap(), before);
+    let fresh = folder.join("fresh.orrun");
+    assert!(save(&scene, &fresh, Some(&old)).is_err());
+    assert!(!fresh.exists(), "the old app would find a file it can't read");
+    save(&scene, &new, Some(&old)).unwrap();
+    let first = fs::read(&new).unwrap();
+    save(&scene, &new, Some(&new)).unwrap();
+    assert_eq!(fs::read_to_string(&new).unwrap(), scene.write());
+    assert_eq!(
+        fs::read(folder.join("sculpted.orrastra1")).unwrap(),
+        first,
+        "the one before is kept"
+    );
 
     let away = folder.join("away");
     fs::create_dir(&away).unwrap();
-    save(&scene, &away.join("other.orrun"), Some(&path)).unwrap();
+    save(&scene, &away.join("other.orrastra"), Some(&new)).unwrap();
     let count = |p: PathBuf| fs::read_dir(p).unwrap().count();
     let bricks = count(folder.join("sculpted.orrun.bricks/chunks"));
     assert!(bricks > 0);
-    assert_eq!(count(away.join("other.orrun.bricks/chunks")), bricks);
+    assert_eq!(count(away.join("other.orrastra.bricks/chunks")), bricks);
     let left = fs::read_dir(&away).unwrap().count();
     assert_eq!(left, 2, "the scene and its bricks, and nothing half done");
 }
 
 #[test]
 fn a_file_of_a_newer_orrastra_is_never_saved_over() {
-    let path = std::env::temp_dir().join(format!("orrastra-newer-{}.orrun", std::process::id()));
+    let path = std::env::temp_dir().join(format!("orrastra-newer-{}.orrastra", std::process::id()));
     let text = Scene::new()
         .write()
         .replace(
@@ -152,20 +223,43 @@ fn a_file_of_a_newer_orrastra_is_never_saved_over() {
     assert_eq!(scene.newer(), Some(FORMAT + 1));
     assert!(save(&scene, &path, Some(&path)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    let other = path.with_extension("2.orrun");
+    let other = path.with_extension("2.orrastra");
     for _ in 0..2 {
         save(&scene, &other, Some(&path)).expect("under another name it can be saved, and again");
     }
-    for file in [&path, &other, &other.with_extension("orrun1")] {
+    for file in [&path, &other, &other.with_extension("orrastra1")] {
         std::fs::remove_file(file).unwrap();
     }
+}
+
+/// Lists by node, parent and label find an object as it is now, never as it was.
+#[test]
+fn objects_are_found_as_they_are_now() {
+    let mut scene = Scene::new();
+    let ids: Vec<_> = (0..3).map(new_id).collect();
+    for id in &ids {
+        scene.set_object(id, Object::new("Leg", Some("shape")));
+    }
+    assert_eq!(scene.objects_of("shape").count(), 3);
+    assert_eq!(scene.free_label("Leg"), "Leg.001");
+    let mut one = Object::new("Leg.001", Some("other"));
+    one.set("parent", Value::Text(ids[0].clone()));
+    scene.set_object(&ids[1], one);
+    assert_eq!(scene.objects_of("shape").count(), 2);
+    assert_eq!(scene.children(&ids[0]).collect::<Vec<_>>(), [&ids[1]]);
+    assert_eq!(scene.free_label("Leg.001"), "Leg.002");
+    scene.remove_object(&ids[1]);
+    assert_eq!(scene.children(&ids[0]).count() + scene.called("Leg.001").count(), 0);
+    let again = Scene::read(&scene.write()).unwrap();
+    assert_eq!(again.called("Leg").count(), 2);
 }
 
 #[test]
 fn what_is_no_scene_is_refused_in_words() {
     let of = |version| format!(r#"{{"format": {{"name": "orrun-scene", "version": {version}}}}}"#);
     for (text, says) in [
-        (of(OLDEST - 1), "before December 29, 2026"),
+        (of(OLD_APP.start() - 1), "before December 29, 2026"),
+        (of(OLD_APP.end() + 1), "later version of the old app"),
         ("{\"graph\": {\"nodes\": {\"a\": 1}}}".into(), "node a"),
         ("{\"settings\": {\"fps\": 24".into(), "ends too early, at line 1"),
         ("{\"a\": 01}".into(), "not a number"),

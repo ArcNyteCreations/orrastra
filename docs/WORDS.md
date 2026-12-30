@@ -19,6 +19,13 @@ wrong way costs a reader more than no name at all.
 | field, `crates/field` | A shape given as distances to its surface | Where text is typed: `ui::TextField` |
 | recipe, step, seam | A shape as solids added and cut in order; one of them; the rounding or bevel where two meet | |
 | node type, `scene::NodeKind` | What a kind of node is: sockets and settings | `scene::Kind` is the type of one setting |
+| object, `scene::Object` | A shape in a place, with an origin; or an empty, without a shape | The node that makes the shape |
+| id, label | What everything inside goes by, and never changes; what people call it. `name` in a function's inputs is an id | A file's name |
+| origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
+| transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
+| frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
+| world, `Scene::world` | From the shape's own space to the scene | |
+| picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
 | state, `core::State` | The scene, what is picked and what is on disk, at one moment. Never changes | |
 | version | The number of a state. Two states with the same number hold the same scene | The file format, which is `FORMAT` |
 | command | A tool as data: a name plus inputs. The one list is `core::commands()` | |
@@ -36,9 +43,13 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
+| `scene::Places` | Where many objects stand, each parent worked out once |
+| `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
+| `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
 | `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
+| `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
@@ -50,7 +61,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
-| `view::Parts`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; one shape, shared by objects of that shape; what one picture of the view shows; what draws it |
+| `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `Viewer`, then the rest with `Brush` |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

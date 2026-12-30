@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{
     Args, Ask, Camera, Desk, Drag, Edit, Pointer, Run, State, Tool, Where, change, command, commands, search,
 };
-use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
@@ -30,62 +30,121 @@ fn until(desk: &Desk, what: impl Fn(&State) -> bool) -> Arc<State> {
     }
 }
 
-fn center(state: &State, node: &str) -> [f64; 3] {
-    let node = state.scene.nodes().get(node).expect("it is there");
-    node.setting("center").and_then(Value::numbers).unwrap()
+/// Does a command as the desk does: with new ids for what it makes.
+fn go(edit: &mut Edit, id: &str, args: Args) {
+    let args = command(id).unwrap_or_else(|| panic!("no {id}")).ready(&args);
+    change(edit, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+}
+
+fn refused(edit: &mut Edit, id: &str, args: Args) -> String {
+    let args = command(id).unwrap().ready(&args);
+    let before = edit.state.clone();
+    let why = change(edit, id, &args).expect_err(id).to_string();
+    edit.state = before;
+    why
+}
+
+fn id(state: &State, label: &str) -> Name {
+    let mut all = state.scene.called(label);
+    all.next()
+        .unwrap_or_else(|| panic!("nothing is called {label}"))
+        .clone()
+}
+
+/// Where an object stands: the middle of a plain solid, in meters.
+fn center(state: &State, label: &str) -> V3 {
+    state.scene.world(&id(state, label)).unwrap().at
 }
 
 /// Everything a change is asked with, enough to run each command once.
 fn some_of_each() -> Vec<(&'static str, Args)> {
+    let by = |x| args([("by", x)]);
+    let objects = |all: &str| args([("objects", all.into())]);
+    let of = |object: &str, param: &str, value: Value| {
+        args([("object", object.into()), ("param", param.into()), ("value", value)])
+    };
     vec![
         ("add_cube", args([])),
         ("add_cylinder", args([])),
-        ("move", args([("by", [1.0, 0.0, 0.5].into())])),
-        ("rotate", args([("by", [0.0, 0.0, 45.0].into())])),
+        ("move", by([1.0, 0.0, 0.5].into())),
+        ("rotate", by([0.0, 0.0, 45.0].into())),
+        ("scale", by([2.0, 2.0, 2.0].into())),
         ("rename", args([("label", "Pipe".into())])),
+        ("set_object_param", of("Pipe", "rotation_mode", "QUATERNION".into())),
+        ("origin_to_geometry", args([])),
+        ("set_cursor", args([("location", [0.0, 0.0, 1.0].into())])),
+        ("origin_to_cursor", args([])),
+        ("set_origin", args([("at", [0.0, 0.0, 3.0].into())])),
+        ("apply_location", args([])),
+        ("apply_rotation", args([])),
+        ("apply_scale", args([])),
+        ("move", by([1.0, 0.0, 0.5].into())),
+        ("to_deltas", args([])),
+        ("rotate", by([0.0, 0.0, 45.0].into())),
+        ("apply_rotation_scale", args([])),
+        ("apply_all", args([])),
+        ("geometry_to_origin", args([])),
         ("duplicate", args([])),
-        ("select", args([("nodes", "field_box1,field_cylinder1".into())])),
+        ("duplicate_linked", args([])),
+        ("make_single_user", args([])),
+        ("group", args([])),
+        ("ungroup", args([])),
+        ("select", objects("Cube,Pipe")),
+        ("parent", args([])),
+        ("clear_parent", objects("Cube")),
+        ("parent_without_inverse", args([])),
+        ("clear_origin", objects("Cube")),
+        ("clear_parent_jump", objects("Cube")),
+        ("parent_to_empty", args([])),
+        ("add_empty", args([])),
+        ("select", objects("Pipe,Cube")),
         ("cut", args([])),
-        ("move", args([("by", [0.0, 2.0, 0.0].into())])),
+        ("clear_location", args([])),
+        ("clear_rotation", args([])),
+        ("clear_scale", args([])),
         ("add_sphere", args([])),
         ("add_cone", args([])),
         ("add_torus", args([])),
         ("add_capsule", args([])),
-        ("add_node", args([("type", "field_boolean".into())])),
-        (
-            "connect",
-            args([
-                ("source", "field_sphere1".into()),
-                ("output", "field".into()),
-                ("target", "field_boolean2".into()),
-                ("input", "a".into()),
-            ]),
-        ),
-        (
-            "disconnect",
-            args([("target", "field_boolean2".into()), ("input", "a".into())]),
-        ),
-        (
-            "set_node_param",
-            args([
-                ("node", "field_box1".into()),
-                ("param", "size".into()),
-                ("value", [2.0, 1.0, 1.0].into()),
-            ]),
-        ),
-        ("move_nodes", args([("by", [10.0, 0.0, 0.0].into())])),
-        ("select", args([("nodes", "field_torus1".into())])),
+        ("select", objects("Cone,Torus")),
         ("hide", args([])),
         ("show_all", args([])),
         ("toggle_view", args([])),
         ("toggle_render", args([])),
         ("select_all", args([])),
         ("select_none", args([])),
-        ("select", args([("nodes", "field_cone1,field_torus1".into())])),
+        ("select", objects("Cone,Torus")),
         ("join", args([])),
-        ("delete_nodes", args([])),
+        ("delete", args([])),
+        ("select_nodes", args([("nodes", "Cube".into())])),
+        (
+            "set_node_param",
+            args([
+                ("node", "Sphere".into()),
+                ("param", "radius".into()),
+                ("value", 0.7.into()),
+            ]),
+        ),
+        ("move_nodes", args([("by", [10.0, 0.0, 0.0].into())])),
+        (
+            "add_node",
+            args([("type", "field_boolean".into()), ("new", NODE.into())]),
+        ),
+        (
+            "connect",
+            args([
+                ("source", "Sphere".into()),
+                ("output", "field".into()),
+                ("target", NODE.into()),
+                ("input", "a".into()),
+            ]),
+        ),
+        ("disconnect", args([("target", NODE.into()), ("input", "a".into())])),
+        ("delete_nodes", args([("nodes", NODE.into())])),
     ]
 }
+
+const NODE: &str = "~00000000000000000000000abc";
 
 /// What a journal after a crash, scripts and recorded sessions rest on: a command is data, and gives the same again.
 #[test]
@@ -94,11 +153,9 @@ fn commands_can_be_written_down_and_done_again() {
     let mut journal = String::new();
     let all = some_of_each();
     for (id, args) in &all {
-        change(&mut first, id, args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
-        let line = [
-            ("id".into(), Value::from(*id)),
-            ("args".into(), Value::Map(args.0.clone())),
-        ];
+        let args = command(id).unwrap().ready(args);
+        change(&mut first, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        let line = [("id".into(), Value::from(*id)), ("args".into(), Value::Map(args.0))];
         journal += &(Value::Map(line.into_iter().collect()).write_short() + "\n");
     }
     let mut second = Edit::new(State::default());
@@ -120,80 +177,453 @@ fn commands_can_be_written_down_and_done_again() {
     }
 }
 
-/// What a person counts on around joined shapes, and a script around names.
-#[test]
-fn commands_do_just_what_they_were_given() {
-    let mut edit = Edit::new(State::default());
-    let mut go = |id: &str, a: Args| {
-        change(&mut edit, id, &a).unwrap_or_else(|e| panic!("{id}: {e:#}"));
-        edit.state.clone()
-    };
-    for _ in 0..4 {
-        go("add_cube", args([]));
+/// The corners of a cube in the world, whatever steps its shape has.
+fn corners(state: &State, object: &str) -> Vec<V3> {
+    let scene = &state.scene;
+    let id = id(state, object);
+    let mut node = scene.objects().get(&id).unwrap().node().unwrap().clone();
+    let mut way = scene.world(&id).unwrap();
+    loop {
+        let now = scene.nodes().get(&node).unwrap();
+        let three = |name: &str| now.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
+        let next = scene.wires_in(&node).next();
+        let (at, turn) = if next.is_some() {
+            ("translate", "rotate")
+        } else {
+            ("center", "rotation")
+        };
+        way = way.of(&Matrix {
+            turn: turned(three(turn)),
+            at: three(at),
+        });
+        let Some(next) = next else {
+            let half = three("size").map(|s| s / 2.0);
+            let corner = |i: usize| std::array::from_fn(|k| if i >> k & 1 == 0 { -half[k] } else { half[k] });
+            return (0..8).map(|i| way.point(corner(i))).collect();
+        };
+        let s = now.setting("scale").and_then(Value::number).unwrap_or(1.0); // joined: its first shape
+        way.turn = way.turn.map(|row| row.map(|x| x * s));
+        node = next.from.clone();
     }
-    let all = go("select", args([("nodes", "field_box1,field_box2".into())]));
-    assert_eq!(all.picked.len(), 2);
-    // No names is no nodes, not what is picked.
-    let same = go("delete_nodes", args([("nodes", Value::List([].into()))]));
-    assert_eq!(same.scene.nodes().len(), 4);
-    go("join", args([]));
-    go("select", args([("nodes", "field_box3,field_box4".into())]));
-    go("join", args([]));
-    go("select", args([("nodes", "field_boolean1,field_boolean2".into())]));
-    let moved = go("move", args([("by", [1.0, 0.0, 0.0].into())]));
-    assert_eq!(*moved.picked, ["field_transform1".into(), "field_transform2".into()]);
-    let again = go("move", args([("by", [1.0, 0.0, 0.0].into())]));
-    assert_eq!(again.scene.nodes().len(), moved.scene.nodes().len());
-    // Picked together with a part of itself.
-    let gone = go("delete_nodes", args([("nodes", "field_transform1,field_box1".into())]));
-    assert_eq!(gone.scene.nodes().len(), 4);
+}
 
-    // Turns add up as they are seen, about the axes of the world.
+fn far(a: V3, b: V3) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// Whether both cubes fill the same space. A mirrored one may have its corners in another order.
+fn same_place(a: &[V3], b: &[V3]) -> bool {
+    a.iter().all(|p| b.iter().any(|q| far(*p, *q) < 1e-8))
+}
+
+/// The promise of Set Origin, Apply and parents: nothing moves on screen. Under everything that makes it hard: turned axes, uneven
+/// and mirrored scales, deltas, slants from a stretched parent, and far from the middle of the world.
+#[test]
+fn origins_apply_and_parents_move_nothing() {
     let mut edit = Edit::new(State::default());
-    for (id, a) in [
-        ("add_cube", args([])),
-        ("rotate", args([("by", [90.0, 0.0, 0.0].into())])),
-        ("rotate", args([("by", [0.0, 0.0, 90.0].into())])),
-        (
-            "rotate",
-            args([("by", [90.0, 0.0, 0.0].into()), ("about", [0.0, 1.0, 0.5].into())]),
-        ),
-    ] {
-        change(&mut edit, id, &a).unwrap();
+    for name in ["Top", "Middle", "Leaf"] {
+        go(&mut edit, "add_cube", args([]));
+        go(&mut edit, "rename", args([("label", name.into())]));
     }
-    let node = edit.state.scene.nodes().get("field_box1").unwrap();
-    let turned: [f64; 3] = node.setting("rotation").and_then(Value::numbers).unwrap();
-    // Worked out by hand: its X goes to Y and then up, its Y goes up and then to -Y.
-    let turned = [turned[0].abs(), turned[1], turned[2]]; // half a turn is the same both ways
-    assert!(
-        (0..3).all(|i| (turned[i] - [180.0, -90.0, 0.0][i]).abs() < 1e-6),
-        "{turned:?}"
+    let place = |edit: &mut Edit, object: &str, all: &[(&str, Value)]| {
+        for (param, value) in all {
+            let args = args([
+                ("object", object.into()),
+                ("param", (*param).into()),
+                ("value", value.clone()),
+            ]);
+            go(edit, "set_object_param", args);
+        }
+    };
+    let top = [
+        ("location", Value::from([12_000.0, -3.0, 2.0])),
+        ("rotation", [20.0, 30.0, 40.0].into()),
+        ("scale", [1.0, 3.0, 0.5].into()),
+    ];
+    let middle = [
+        ("rotation_mode", Value::from("ZXY")),
+        ("location", [1.0, 2.0, 3.0].into()),
+        ("rotation", [15.0, 400.0, -25.0].into()),
+        ("scale", [2.0, -1.0, 1.0].into()),
+        ("delta_location", [0.0, 0.0, 0.25].into()),
+        ("delta_rotation", [0.0, 5.0, 0.0].into()),
+        ("delta_scale", [1.5, 1.0, 1.0].into()),
+    ];
+    let leaf = [
+        ("location", Value::from([0.5, 0.0, -1.0])),
+        ("rotation", [0.0, 0.0, 33.0].into()),
+    ];
+    place(&mut edit, "Top", &top);
+    place(&mut edit, "Middle", &middle);
+    place(&mut edit, "Leaf", &leaf);
+    let all = ["Top", "Middle", "Leaf"];
+    let seen = |edit: &Edit| all.map(|o| corners(&edit.state, o));
+    let on = |object: &str| args([("objects", object.into())]);
+    let under = |child: &str, parent: &str| args([("objects", child.into()), ("to", parent.into())]);
+    let axes = |object: &str| {
+        args([
+            ("object", object.into()),
+            ("param", "origin_rotation".into()),
+            ("value", [10.0, 20.0, 30.0].into()),
+        ])
+    };
+    let at = |object: &str| args([("objects", object.into()), ("at", [1.0, 2.0, 3.0].into())]);
+    let steps = [
+        ("parent", under("Middle", "Top")),
+        ("parent", under("Leaf", "Middle")),
+        ("set_origin", at("Middle")),
+        ("set_object_param", axes("Middle")), // under an uneven parent
+        ("set_object_param", axes("Leaf")),
+        ("to_deltas", on("Leaf")),
+        ("origin_to_geometry", on("Middle")),
+        ("apply_location", on("Middle")),
+        ("apply_rotation_scale", on("Middle")),
+        ("duplicate_linked", on("Leaf")),
+        ("set_origin", at("Leaf")), // the other one of the same shape stays too
+        ("parent", under("Leaf", "Top")),
+        ("clear_parent", on("Leaf")), // leaves a slant
+        ("apply_all", on("Top")),
+        ("clear_parent", on("Middle")),
+        ("parent_to_empty", on("Middle,Top")),
+        ("delete", on("Empty")),
+    ];
+    let start = seen(&edit);
+    for (id, args) in steps {
+        go(&mut edit, id, args);
+        for ((name, now), before) in all.iter().zip(seen(&edit)).zip(&start) {
+            assert!(same_place(&now, before), "{id} moved {name}: {before:?} is now {now:?}");
+        }
+        assert!(!same_place(&start[0], &start[1]));
+    }
+    let object = |edit: &Edit, name: &str| edit.object(&id(&edit.state, name)).unwrap().transform();
+    let top = object(&edit, "Top");
+    assert_eq!(
+        (top.location, top.scale, top.rotation.degrees().1),
+        ([0.0; 3], [1.0; 3], [0.0; 3])
     );
-    let to = center(&edit.state, "field_box1");
-    assert!((0..3).all(|i| (to[i] - [0.0, 1.0, -0.5][i]).abs() < 1e-9), "{to:?}");
-    // A Transform of an old scene turns about its pivot before it moves.
-    change(&mut edit, "add_node", &args([("type", "field_transform".into())])).unwrap();
-    for (setting, value) in [("pivot", [2.0, 0.0, 0.0]), ("translate", [5.0, 0.0, 0.0])] {
-        edit.set("field_transform1", setting, value.into()).unwrap();
+    assert!(
+        corners(&edit.state, "Leaf.001")
+            .iter()
+            .zip(&start[2])
+            .all(|(a, b)| far(*a, *b) < 1e-8)
+    );
+    // What can't be done says why, for all that are in the way, and changes nothing.
+    go(
+        &mut edit,
+        "scale",
+        args([("objects", "Leaf".into()), ("by", [2.0; 3].into())]),
+    );
+    let why = refused(&mut edit, "apply_scale", on("Leaf"));
+    assert!(why.contains("2 objects share the shape of Leaf"), "{why}");
+    let why = refused(&mut edit, "parent", under("Top", "Top"));
+    assert!(why.contains("Pick the children first"), "{why}");
+    go(&mut edit, "parent", under("Leaf", "Top"));
+    let why = refused(&mut edit, "parent", under("Top", "Leaf"));
+    assert!(why.contains("Leaf is under Top"), "{why}");
+}
+
+/// Apply and Geometry to Origin on what isn't one plain solid of its own: joined, shared, and with keys on its size.
+#[test]
+fn any_shape_takes_a_turn_and_an_even_scale() {
+    let mut edit = Edit::new(State::default());
+    let on = |object: &str| args([("objects", object.into())]);
+    for _ in 0..2 {
+        go(&mut edit, "add_cube", args([]));
     }
-    let turn = args([("by", [0.0, 0.0, 90.0].into()), ("about", [5.0, 0.0, 0.0].into())]);
-    change(&mut edit, "rotate", &turn).unwrap();
-    let node = edit.state.scene.nodes().get("field_transform1").unwrap();
-    assert_eq!(node.setting("translate"), Some(&[3.0, 2.0, 0.0].into()));
+    go(&mut edit, "add_sphere", args([]));
+    go(&mut edit, "select", args([("objects", "Sphere,Cube".into())]));
+    go(&mut edit, "join", args([]));
+    go(&mut edit, "duplicate_linked", on("Cube"));
+    let cube = edit.object(&id(&edit.state, "Cube.001")).unwrap();
+    let keyed = cube.node().unwrap().clone();
+    let mut node = edit.node(&keyed).unwrap().all().clone();
+    node.set("anim", Value::read(r#"{"size.0": [[0, 1.0], [24, 2.0]]}"#).unwrap());
+    let text = edit.state.scene.write();
+    let Value::Map(mut top) = Value::read(&text).unwrap() else {
+        panic!()
+    };
+    let mut graph = top.map("graph").unwrap().clone();
+    let mut nodes = graph.map("nodes").unwrap().clone();
+    nodes.set(&keyed, Value::Map(node));
+    graph.set("nodes", Value::Map(nodes));
+    top.set("graph", Value::Map(graph));
+    *edit.scene() = Scene::read(&Value::Map(top).write()).unwrap();
+    let all = ["Cube", "Cube.001", "Cube.002"];
+    for (what, by) in [
+        ("move", [2.0, 1.0, 0.0]),
+        ("rotate", [10.0, 20.0, 30.0]),
+        ("scale", [2.0; 3]),
+    ] {
+        go(
+            &mut edit,
+            what,
+            args([("objects", "Cube,Cube.001".into()), ("by", by.into())]),
+        );
+    }
+    let before = all.map(|o| corners(&edit.state, o));
+    let own = args([("objects", "Cube,Cube.001".into()), ("single_user", true.into())]);
+    go(&mut edit, "apply_all", own);
+    for (name, was) in all.iter().zip(&before) {
+        assert!(same_place(&corners(&edit.state, name), was), "{name} moved");
+    }
+    let size = edit.node(&keyed).unwrap().setting("size").cloned();
+    assert_eq!(size, Some([1.0; 3].into()), "its keys would bring the old size back");
+    let origin = |edit: &Edit, o: &str| edit.object(&id(&edit.state, o)).unwrap().transform();
+    let was = origin(&edit, "Cube.001");
+    go(&mut edit, "geometry_to_origin", on("Cube.001"));
+    assert_eq!(origin(&edit, "Cube.001"), was);
+    let now = corners(&edit.state, "Cube.001");
+    let middle: V3 = std::array::from_fn(|i| now.iter().map(|c| c[i]).sum::<f64>() / 8.0);
+    assert!(far(middle, was.frame().point([0.0; 3])) < 1e-9);
+}
+
+/// Children stay when a whole row of parents goes, whichever was picked first.
+#[test]
+fn deleting_parents_moves_no_child() {
+    for gone in ["Top,Middle", "Middle,Top"] {
+        let mut edit = Edit::new(State::default());
+        for (name, at) in [
+            ("Top", [5.0, 0.0, 0.0]),
+            ("Middle", [0.0, 3.0, 0.0]),
+            ("Leaf", [0.0, 0.0, 8.0]),
+        ] {
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "move", args([("by", at.into())]));
+            go(&mut edit, "rename", args([("label", name.into())]));
+        }
+        for (child, parent) in [("Middle", "Top"), ("Leaf", "Middle")] {
+            let args = args([("objects", child.into()), ("to", parent.into())]);
+            go(&mut edit, "parent_without_inverse", args);
+        }
+        let before = corners(&edit.state, "Leaf");
+        go(&mut edit, "delete", args([("objects", gone.into())]));
+        assert!(same_place(&corners(&edit.state, "Leaf"), &before), "{gone}");
+    }
+}
+
+/// Zero hides an object, and typing one again brings it back with its children. What would divide by it is refused.
+#[test]
+fn a_scale_of_zero_destroys_nothing() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_sphere", args([]));
+    go(
+        &mut edit,
+        "parent",
+        args([("objects", "Sphere".into()), ("to", "Cube".into())]),
+    );
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "Sphere".into()), ("by", [3.0, 0.0, 0.0].into())]),
+    );
+    let start = edit.state.scene.write();
+    let scale = |x: f64| {
+        let value = [x, 1.0, 1.0].into();
+        args([("object", "Cube".into()), ("param", "scale".into()), ("value", value)])
+    };
+    go(&mut edit, "set_object_param", scale(0.0));
+    for (id, a) in [
+        ("apply_scale", args([("objects", "Cube".into())])),
+        ("move", args([("objects", "Sphere".into()), ("by", [1.0; 3].into())])),
+    ] {
+        let why = refused(&mut edit, id, a);
+        assert!(why.contains("zero"), "{why}");
+    }
+    go(&mut edit, "clear_parent", args([("objects", "Sphere".into())]));
+    let why = refused(
+        &mut edit,
+        "parent",
+        args([("objects", "Sphere".into()), ("to", "Cube".into())]),
+    );
+    assert!(why.contains("scale is zero"), "{why}");
+    let mut edit = Edit::new(State::default());
+    *edit.scene() = Scene::read(&start).unwrap();
+    go(&mut edit, "set_object_param", scale(0.0));
+    go(&mut edit, "set_object_param", scale(1.0));
+    assert_eq!(edit.state.scene.write(), start);
+}
+
+/// Moving, turning and scaling in the world, for one, for parents with children, and for what is locked.
+#[test]
+fn tools_work_in_the_world_whatever_the_parent_is() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "rotate", args([("by", [90.0, 0.0, 0.0].into())]));
+    go(&mut edit, "rotate", args([("by", [0.0, 0.0, 90.0].into())]));
+    go(
+        &mut edit,
+        "rotate",
+        args([("by", [90.0, 0.0, 0.0].into()), ("about", [0.0, 1.0, 0.5].into())]),
+    );
+    // Worked out by hand: its X goes to Y and then up, its Y goes up and then to -Y.
+    let turn = edit.state.scene.world(&id(&edit.state, "Cube")).unwrap().turn;
+    let by_hand = [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]];
+    assert!(
+        (0..9).all(|i| (turn[i / 3][i % 3] - by_hand[i / 3][i % 3]).abs() < 1e-9),
+        "{turn:?}"
+    );
+    assert!(far(center(&edit.state, "Cube"), [0.0, 1.0, -0.5]) < 1e-9);
+
+    go(&mut edit, "add_sphere", args([]));
+    go(&mut edit, "select", args([("objects", "Sphere,Cube".into())]));
+    go(&mut edit, "parent", args([]));
+    let before = center(&edit.state, "Sphere");
+    go(&mut edit, "move", args([("by", [1.0, 2.0, 3.0].into())]));
+    let moved: V3 = std::array::from_fn(|i| before[i] + [1.0, 2.0, 3.0][i]);
+    assert!(
+        far(center(&edit.state, "Sphere"), moved) < 1e-9,
+        "the child of a picked parent moves once"
+    );
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "Sphere".into()), ("by", [0.0, 0.0, 1.0].into())]),
+    );
+    assert!(far(center(&edit.state, "Sphere"), [moved[0], moved[1], moved[2] + 1.0]) < 1e-9);
+
+    // locks hold tools back, not what is typed
+    let set = |param: &str, value: Value| args([("object", "Cube".into()), ("param", param.into()), ("value", value)]);
+    let on = Value::List([true.into(), false.into(), false.into()].into());
+    go(&mut edit, "set_object_param", set("lock_location", on));
+    let at = center(&edit.state, "Cube");
+    go(
+        &mut edit,
+        "move",
+        args([("objects", "Cube".into()), ("by", [1.0, 1.0, 0.0].into())]),
+    );
+    assert!(far(center(&edit.state, "Cube"), [at[0], at[1] + 1.0, at[2]]) < 1e-9);
+    go(&mut edit, "set_object_param", set("location", [7.0, 0.0, 0.0].into()));
+    assert_eq!(center(&edit.state, "Cube")[0], 7.0);
+}
+
+/// What a person counts on around joined and copied shapes.
+#[test]
+fn copies_and_joins_do_just_what_they_say() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_sphere", args([]));
+    go(&mut edit, "select", args([("objects", "Sphere,Cube".into())]));
+    go(&mut edit, "parent", args([]));
+    go(&mut edit, "duplicate", args([]));
+    let state = &edit.state;
+    let labels: Vec<_> = state.picked.iter().map(|p| state.scene.label(p).to_string()).collect();
+    assert_eq!(labels, ["Sphere.001", "Cube.001"]);
+    assert_eq!(state.active, Some(id(state, "Cube.001")));
+    let child = edit.object(&id(state, "Sphere.001")).unwrap();
+    assert_eq!(
+        child.parent(),
+        Some(&id(state, "Cube.001")),
+        "copies are parents among themselves"
+    );
+    assert_eq!(state.scene.nodes().len(), 4);
+
+    // a linked copy costs no node, and a cut into one shows in both
+    go(&mut edit, "duplicate_linked", args([("objects", "Cube".into())]));
+    go(&mut edit, "move", args([("by", [5.0, 0.0, 0.0].into())]));
+    assert_eq!(edit.state.scene.nodes().len(), 4);
+    let sphere = center(&edit.state, "Sphere");
+    go(&mut edit, "select", args([("objects", "Sphere.001,Cube".into())]));
+    go(&mut edit, "cut", args([]));
+    let node = |edit: &Edit, name: &str| edit.object(&id(&edit.state, name)).unwrap().node().cloned();
+    assert_eq!(node(&edit, "Cube"), node(&edit, "Cube.002"));
+    assert!(
+        edit.state.scene.called("Sphere.001").next().is_none(),
+        "what cuts is part of the shape now"
+    );
+    go(&mut edit, "make_single_user", args([("objects", "Cube".into())]));
+    assert_ne!(node(&edit, "Cube"), node(&edit, "Cube.002"));
+
+    // No names is no objects, not what is picked.
+    let before = edit.state.scene.write();
+    go(&mut edit, "delete", args([("objects", Value::List([].into()))]));
+    assert_eq!(edit.state.scene.write(), before);
+    go(&mut edit, "delete", args([("objects", "Cube".into())]));
+    assert!(
+        far(center(&edit.state, "Sphere"), sphere) < 1e-9,
+        "a child stays when its parent goes"
+    );
+    go(&mut edit, "select_all", args([]));
+    go(&mut edit, "delete", args([]));
+    assert_eq!(
+        (edit.state.scene.nodes().len(), edit.state.scene.objects().len()),
+        (0, 0)
+    );
+
+    // Joined where it stands, though the one it goes into is turned and sized.
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_cube", args([]));
+    for (what, by) in [
+        ("move", [2.0, 1.0, 0.0]),
+        ("rotate", [0.0, 0.0, 30.0]),
+        ("scale", [2.0; 3]),
+    ] {
+        go(
+            &mut edit,
+            what,
+            args([("objects", "Cube.001".into()), ("by", by.into())]),
+        );
+    }
+    let (was, into) = (corners(&edit.state, "Cube"), id(&edit.state, "Cube.001"));
+    let other = node(&edit, "Cube").unwrap();
+    go(&mut edit, "select", args([("objects", "Cube,Cube.001".into())]));
+    go(&mut edit, "join", args([]));
+    let solid = edit.node(&other).unwrap();
+    let three = |name: &str| solid.setting(name).and_then(Value::numbers::<3>).unwrap();
+    let way = edit.state.scene.world(&into).unwrap();
+    let own = Matrix {
+        turn: turned(three("rotation")),
+        at: three("center"),
+    };
+    let half = three("size")[0] / 2.0;
+    let corner = |i: usize| std::array::from_fn(|k| if i >> k & 1 == 0 { -half } else { half });
+    let now: Vec<V3> = (0..8).map(|i| way.of(&own).point(corner(i))).collect();
+    assert!(same_place(&was, &now), "{was:?} is now {now:?}");
+}
+
+/// Names are for people. Everything else goes by ids, also what we don't understand yet.
+#[test]
+fn renaming_breaks_nothing() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_cube", args([]));
+    go(&mut edit, "add_empty", args([]));
+    let (a, b) = (id(&edit.state, "Cube"), id(&edit.state, "Cube.001"));
+    go(
+        &mut edit,
+        "parent",
+        args([("objects", "Cube".into()), ("to", "Cube.001".into())]),
+    );
+    edit.scene().set_top("of_tomorrow", Value::Text(b.clone()));
+    let name = |edit: &mut Edit, id: &Name, label: &str| {
+        let all = Value::List([Value::Text(id.clone())].into());
+        go(edit, "rename", args([("objects", all), ("label", label.into())]));
+        edit.state.scene.label(id).to_string()
+    };
+    assert_eq!(name(&mut edit, &b, " Leg\n"), "Leg");
+    assert_eq!(edit.object(&a).unwrap().parent(), Some(&b));
+    assert_eq!(edit.state.scene.top("of_tomorrow"), Some(&Value::Text(b.clone())));
+    assert_eq!(name(&mut edit, &a, "Leg"), "Leg.001", "no two have the same name");
+    assert_eq!(name(&mut edit, &a, "  "), "Leg.001", "nothing typed: the name stays");
+    // written as one letter or as two, it is the same name
+    assert_eq!(name(&mut edit, &b, "e\u{301}"), "\u{e9}");
+    assert_eq!(name(&mut edit, &a, "\u{817f} \u{1f9b5}"), "\u{817f} \u{1f9b5}");
 }
 
 /// It happened: a script deleted an object while its new name was being typed, and what it picked instead got the name.
 #[test]
 fn a_name_for_an_object_that_is_gone_goes_to_no_other() {
     let mut edit = Edit::new(State::default());
-    change(&mut edit, "add_cube", &args([])).unwrap();
-    change(&mut edit, "delete_nodes", &args([])).unwrap();
-    change(&mut edit, "add_sphere", &args([])).unwrap();
-    let before = edit.state.scene.write();
-    let name = args([("nodes", "field_box1".into()), ("label", "Table".into())]);
-    let why = change(&mut edit, "rename", &name).unwrap_err();
-    assert_eq!(why.to_string(), "There is no field_box1");
-    assert_eq!(edit.state.scene.write(), before);
+    go(&mut edit, "add_cube", args([]));
+    let gone = Value::Text(id(&edit.state, "Cube"));
+    go(&mut edit, "delete", args([]));
+    go(&mut edit, "add_sphere", args([]));
+    let why = refused(
+        &mut edit,
+        "rename",
+        args([("objects", gone), ("label", "Table".into())]),
+    );
+    assert!(why.contains("There is no object"), "{why}");
 }
 
 /// While a command runs, the next ones wait. So each is quick in a scene far bigger than any we have.
@@ -202,12 +632,14 @@ fn no_command_takes_long_in_a_huge_scene() {
     let mut edit = Edit::new(State::default());
     for i in 0..50_000 {
         let name = format!("part{i}");
-        let settings = [("center".into(), [f64::from(i), 0.0, 0.0].into())]
-            .into_iter()
-            .collect();
+        let settings = [("size".into(), [1.0, 1.0, 1.0].into())].into_iter().collect();
         let node = orrastra_scene::Node::new("field_box", settings, [0.0, f64::from(i) * 62.0]);
         edit.scene().set_node(&name, node);
-        let object: Map = [("node".into(), name.as_str().into())].into_iter().collect();
+        let mut object = Object::new(&name, Some(&name));
+        object.set("location", [f64::from(i), 0.0, 0.0].into());
+        if i % 10 > 0 {
+            object.set("parent", format!("part{}", i - i % 10).as_str().into());
+        }
         edit.scene().set_object(&name, object);
     }
     let slow = if cfg!(debug_assertions) { 10 } else { 1 };
@@ -216,19 +648,25 @@ fn no_command_takes_long_in_a_huge_scene() {
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
     let mut picked = Edit::new(edit.state.clone());
     for (id, args) in [
-        ("select", args([("nodes", Value::List(many.into()))])),
+        ("select", args([("objects", Value::List(many.into()))])),
         ("move", args([("by", [1.0, 0.0, 0.0].into())])),
+        ("rotate", args([("by", [0.0, 0.0, 9.0].into())])),
+        ("apply_rotation_scale", args([])),
         ("hide", args([])),
+        ("clear_parent", args([])),
+        ("duplicate", args([])),
         ("join", args([])),
-        ("delete_nodes", args([])),
+        ("delete", args([])),
     ] {
+        let args = command(id).unwrap().ready(&args);
         let began = Instant::now();
-        change(&mut picked, id, &args).unwrap();
+        change(&mut picked, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
         let took = began.elapsed();
         assert!(took < limit * 100, "{id} with 5,000 picked took {took:?}");
     }
     for (id, args) in some_of_each() {
         let mut best = Duration::MAX;
+        let args = command(id).unwrap().ready(&args);
         let mut next = Edit::new(edit.state.clone());
         for _ in 0..5 {
             next = Edit::new(edit.state.clone());
@@ -251,7 +689,7 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.run("add_cube", []);
     let start = until(&desk, |s| s.picked.len() == 1);
     let camera = Camera::FIRST;
-    let drag = Drag::new(Tool::Move, center(&start, "field_box1"), Pointer::default(), 1);
+    let drag = Drag::new(Tool::Move, center(&start, "Cube"), Pointer::default(), 1);
     for i in 1..=50 {
         let at = [f64::from(i) * 0.01, 0.2];
         desk.ask(drag.ask(
@@ -269,12 +707,11 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
             ..Pointer::default()
         },
     );
-    let far = |s: &State| (0..3).all(|i| (center(s, "field_box1")[i] - [0.0, 0.0, 0.5][i] - end[i]).abs() < 1e-3);
+    let far = |s: &State| (0..3).all(|i| (center(s, "Cube")[i] - [0.0, 0.0, 0.5][i] - end[i]).abs() < 1e-3);
     until(&desk, far);
     desk.run("undo", []);
-    until(&desk, |s| {
-        s.redo.is_some() && center(s, "field_box1") == [0.0, 0.0, 0.5]
-    });
+    until(&desk, |s| s.redo.is_some() && center(s, "Cube") == [0.0, 0.0, 0.5]);
+    assert_eq!(desk.notice().unwrap().text.as_ref(), "Undid Move Cube");
     desk.run("redo", []);
     until(&desk, far);
     // Something else in the middle of a drag ends it: going on would add up twice.
@@ -285,39 +722,37 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     let second = Drag::new(Tool::Move, end, at(0.0), 2);
     desk.ask(second.ask(&camera, at(0.1)));
     desk.run("rename", [("label", "Pipe".into())]);
-    let there = until(&desk, |s| {
-        s.scene
-            .objects()
-            .iter()
-            .any(|(_, o)| o.text("label").is_some_and(|l| &**l == "Pipe"))
-    });
+    let there = until(&desk, |s| s.scene.called("Pipe").next().is_some());
     desk.ask(second.ask(&camera, at(0.2)));
     desk.run("select_none", []);
     let still = until(&desk, |s| s.picked.is_empty());
-    assert_eq!(center(&still, "field_box1"), center(&there, "field_box1"));
+    assert_eq!(center(&still, "Pipe"), center(&there, "Pipe"));
     // Giving a drag up takes back that drag, never what was done after it.
     desk.take_back(2);
     let third = Drag::new(Tool::Move, end, at(0.0), 3);
-    desk.run("select", [("nodes", "field_box1".into())]);
+    desk.run("select", [("objects", "Pipe".into())]);
     desk.ask(third.ask(&camera, at(0.3)));
     desk.take_back(3);
     while desk.behind() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(center(&desk.now(), "field_box1"), center(&there, "field_box1"));
-    assert_eq!(desk.now().undo.as_deref(), Some("Rename"));
+    assert_eq!(center(&desk.now(), "Pipe"), center(&there, "Pipe"));
+    assert_eq!(desk.now().undo.as_deref(), Some("Rename Cube"));
     assert!(
         desk.notice().unwrap().text.contains("stays"),
         "the second drag is still there"
     );
-    for _ in 0..4 {
-        desk.run("undo", []);
-    }
+    let history = desk.history();
+    let names: Vec<_> = history.done.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["Add Cube", "Move Cube", "Move Cube", "Rename Cube"]);
+    desk.run("go_to_step", [("step", 1.into())]);
+    until(&desk, |s| s.undo.as_deref() == Some("Add Cube"));
+    desk.run("undo", []);
     let back = until(&desk, |s| s.undo.is_none());
     assert_eq!(back.scene.write(), empty);
     assert!(!back.changed(), "back at what was there: nothing to save");
     // What can't be done says why, and changes nothing.
-    desk.run("delete_nodes", []);
+    desk.run("delete", []);
     let began = Instant::now();
     while desk.notice().is_none_or(|n| &*n.text != "Nothing is picked") {
         assert!(began.elapsed() < Duration::from_secs(5));
@@ -326,11 +761,103 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.close();
 }
 
+/// What makes no difference leaves no step, and what was undone can still be redone.
 #[test]
-fn saving_and_opening_can_be_undone_but_not_lost() {
+fn nothing_changed_is_no_step() {
+    let desk = Desk::open(|| {});
+    let done = || {
+        while desk.behind() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        desk.now()
+    };
+    let by = |x: f64| [("by", Value::from([x, 0.0, 0.0]))];
+    desk.run("add_cube", []);
+    desk.run("add_sphere", []);
+    desk.run("move", by(1.0));
+    desk.run("undo", []);
+    let start = done();
+    assert_eq!(start.redo.as_deref(), Some("Move Sphere"));
+    desk.run("move", by(0.0));
+    desk.run("rename", [("label", "Sphere".into())]);
+    desk.run("clear_rotation", []);
+    // a drag there and back again
+    for x in [1.0, 2.0, 0.0] {
+        desk.ask(Ask {
+            id: "move".into(),
+            args: args(by(x)),
+            drag: Some(5),
+        });
+        done();
+    }
+    // one that is given up, and picking
+    desk.ask(Ask {
+        id: "move".into(),
+        args: args(by(9.0)),
+        drag: Some(6),
+    });
+    desk.take_back(6);
+    desk.run("select", [("objects", "Cube".into())]);
+    desk.run("select_all", []);
+    let now = done();
+    assert_eq!((now.version, &now.redo), (start.version, &start.redo));
+    // what was picked comes back too, without a step
+    desk.run("select_previous", []);
+    assert_eq!(*done().picked, [id(&now, "Cube")]);
+    desk.run("select_previous", []);
+    assert_eq!(*done().picked, [id(&now, "Sphere")]);
+    desk.run("select_next", []);
+    assert_eq!(*done().picked, [id(&now, "Cube")]);
+    // undo brings back what was picked when it was done
+    desk.run("move", by(1.0));
+    desk.run("select_none", []);
+    desk.run("undo", []);
+    assert_eq!(*done().picked, [id(&now, "Cube")]);
+    desk.close();
+}
+
+/// Adjust Last Operation does it over, in place of what it did. Repeat Last does it again to what is picked now.
+#[test]
+fn the_last_thing_can_be_adjusted_and_repeated() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    desk.run("duplicate", []);
+    desk.run("move", [("by", [1.0, 0.0, 0.0].into())]);
+    let inputs = |by: f64| Value::Map([("by".into(), [by, 0.0, 0.0].into())].into_iter().collect());
+    desk.run("adjust_last", [("inputs", inputs(3.0))]);
+    let there = until(&desk, |s| {
+        s.scene.called("Cube.001").next().is_some() && center(s, "Cube.001")[0] == 3.0
+    });
+    assert_eq!(desk.history().done.len(), 3, "it is still one step");
+    let last = there.last.as_ref().unwrap();
+    assert_eq!(
+        (last.command.id, last.args.0.get("by")),
+        ("move", Some(&[3.0, 0.0, 0.0].into()))
+    );
+    desk.run("select", [("objects", "Cube".into())]);
+    until(&desk, |s| s.last.is_none()); // it would no longer be the last thing done
+    desk.run("repeat_last", []);
+    let there = until(&desk, |s| center(s, "Cube")[0] == 3.0);
+    assert_eq!(center(&there, "Cube.001")[0], 3.0);
+    // also what was typed into the panel of one object
+    let at = |x: f64| Value::from([x, 0.0, 0.0]);
+    let typed = [
+        ("object", "Cube".into()),
+        ("param", "location".into()),
+        ("value", at(7.0)),
+    ];
+    desk.run("set_object_param", typed);
+    desk.run("select", [("objects", "Cube.001".into())]);
+    desk.run("repeat_last", []);
+    until(&desk, |s| center(s, "Cube.001")[0] == 7.0);
+    desk.close();
+}
+
+#[test]
+fn saving_keeps_undo_and_opening_ends_it() {
     let folder = std::env::temp_dir().join(format!("orrastra-desk-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("a.orrun");
+    let path = folder.join("a.orrastra");
     let desk = Desk::open(|| {});
     desk.run("add_cube", []);
     desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
@@ -338,44 +865,42 @@ fn saving_and_opening_can_be_undone_but_not_lost() {
     assert!(!saved.changed());
     desk.run("add_sphere", []);
     desk.run("new_scene", []);
-    until(&desk, |s| s.scene.nodes().is_empty() && s.file.is_none());
-    desk.run("undo", []); // the sphere was never saved
-    let back = until(&desk, |s| s.scene.nodes().len() == 2);
-    assert!(back.changed() && back.file.as_ref() == Some(&path));
+    let new = until(&desk, |s| s.scene.nodes().is_empty() && s.file.is_none());
+    assert!(new.undo.is_none(), "another file's scene never comes back by itself");
     desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
     let open = until(&desk, |s| s.scene.nodes().len() == 1);
-    assert!(!open.changed());
+    assert!(!open.changed() && open.undo.is_none());
     // Undo takes back the edit, not where the scene was saved.
-    let other = folder.join("b.orrun");
+    let other = folder.join("b.orrastra");
     desk.run("add_cone", []);
-    desk.run("save_scene", [("path", other.to_str().unwrap().into())]);
+    desk.run("save_scene", [("path", folder.join("b").to_str().unwrap().into())]); // the ending is added
     until(&desk, |s| s.file.as_ref() == Some(&other));
     desk.run("undo", []);
     let back = until(&desk, |s| s.scene.nodes().len() == 1);
     assert!(back.changed() && back.file.as_ref() == Some(&other));
+    desk.run("redo", []);
+    until(&desk, |s| !s.changed());
     // A save that ends after New belongs to the scene it was made of.
+    desk.run("undo", []);
     desk.run("save", []);
     desk.run("new_scene", []);
     until(&desk, |s| s.scene.nodes().is_empty());
     while desk.jobs().now().iter().any(|j| j.must) {}
     desk.run("add_cube", []);
-    until(&desk, |s| s.scene.nodes().len() == 1 && s.file.is_none());
-    desk.run("undo", []);
-    desk.run("undo", []);
-    until(&desk, |s| s.file.as_ref() == Some(&other) && !s.changed());
+    until(&desk, |s| s.scene.nodes().len() == 1 && s.file.is_none() && s.changed());
     // Closing right after a save waits for it.
     desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
     until(&desk, |s| s.file.as_ref() == Some(&path));
     desk.run("add_torus", []);
     desk.run("save", []);
     desk.close();
-    assert_eq!(
-        Scene::read(&std::fs::read_to_string(&path).unwrap())
+    let nodes = |path| {
+        Scene::read(&std::fs::read_to_string(path).unwrap())
             .unwrap()
             .nodes()
-            .len(),
-        2
-    );
+            .len()
+    };
+    assert_eq!((nodes(&path), nodes(&other)), (2, 1));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

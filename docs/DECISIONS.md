@@ -30,6 +30,13 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A press, a key and a letter are each answered where the mouse was at that moment** (stage 1), also when many come before the next
   picture (`app/src/hands.rs`). On a slow card a click would otherwise land where the mouse is by now.
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
+- **Saving writes our own file, `.orrastra`** (stage 2). The old app can't open it. An old `.orrun` is never changed, so both apps go on side by side.
+- **Picking alone is no undo step** (stage 2). It has a short history of its own, *Previous Selection*. Blender makes it a step, which eats up undo.
+- **Undo stops where a scene was opened** (stage 2), as in Blender. New and Open ask about unsaved work instead.
+- **S scales the object, not the shape's size** (stage 2). A bevel is scaled with it until *Apply Scale*, as in Blender. The choice on the tool itself comes with the tools of piece 14.
+- **`leg` and `Leg` are two names** (stage 2). A name that is taken gets `.001`, also when a script gives it.
+- **An object without a material shows the scene's default one** (stage 2). Its record says nothing then. Materials come with the stage that builds them.
+- **An old object with a motion or a used shape keeps its place in the shape** (stage 2): its own place then starts at zero, and its origin where the old app turned it about.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and

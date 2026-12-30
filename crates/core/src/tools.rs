@@ -11,6 +11,7 @@ use crate::{Ask, Camera};
 pub enum Tool {
     Move,
     Rotate,
+    Scale,
 }
 
 /// The pointer and the keys that count, whatever window they come from.
@@ -52,13 +53,26 @@ impl Drag {
         self.axis = if self.axis == Some(axis) { None } else { Some(axis) };
     }
 
-    /// How far it has come: meters, or degrees.
+    /// How far it has come: meters, degrees, or how many times the size.
     pub fn by(&self, camera: &Camera, to: Pointer) -> [f64; 3] {
         let part = if to.fine { 0.1 } else { 1.0 };
         let round = |x: f64, step: f64| if to.steps { (x / step).round() * step } else { x };
         let [x, y, far] = camera.place(self.middle);
         let [right, up, back] = camera.axes();
         match self.tool {
+            Tool::Scale => {
+                // how much farther from the middle than at first; across the middle it mirrors
+                let (from, now) = ([self.start[0] - x, self.start[1] - y], [to.at[0] - x, to.at[1] - y]);
+                let long = (from[0] * from[0] + from[1] * from[1]).max(1e-6);
+                let side = if from[0] * now[0] + from[1] * now[1] < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let times = side * (now[0] * now[0] + now[1] * now[1]).sqrt() / long.sqrt();
+                let times = round(1.0 + (times - 1.0) * part, 0.1);
+                std::array::from_fn(|i| if self.axis.is_none_or(|a| a == i) { times } else { 1.0 })
+            }
             Tool::Move => {
                 let scale = if camera.flat {
                     camera.half()
@@ -100,9 +114,9 @@ impl Drag {
         let mut args: Args = [("by".into(), Value::from(by))].into_iter().collect();
         let id = match self.tool {
             Tool::Move => "move",
-            Tool::Rotate => {
+            Tool::Rotate | Tool::Scale => {
                 args.0.set("about", self.middle.into());
-                "rotate"
+                if self.tool == Tool::Scale { "scale" } else { "rotate" }
             }
         };
         Ask {

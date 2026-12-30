@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::scene::WRITER;
+use crate::scene::{OLD_NAME, WRITER};
 use crate::{FORMAT, Scene, Value};
 
 const BIGGEST: u64 = 2 << 30; // what the old app allowed
@@ -26,10 +26,20 @@ pub fn open(path: &Path) -> Result<Scene> {
 
 /// Writes a scene, whole or not at all. `from` is the file it was opened from: what lies beside that one comes along.
 ///
-/// The file it replaces is kept as `shot.orrun1`, and one that the old app wrote also as `shot.orrun69`, for good.
+/// The file it replaces is kept as `shot.orrastra1`, and one that is not quite ours for good. A scene of the old app is never
+/// written over: that one goes on using it. For the same reason nothing new gets its ending.
 pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
     let name = shown(path);
     let there = header(path).with_context(|| format!("the old {name} can't be read, so nothing was saved"))?;
+    ensure!(
+        there.as_ref().is_none_or(|t| !t.old_app),
+        "{name} belongs to the old app, and Orrastra never changes those. Save under another name, one that ends \
+         in .orrastra"
+    );
+    ensure!(
+        !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("orrun")),
+        "{name} would look like a scene of the old app, which can't open it. Save under a name that ends in .orrastra"
+    );
     ensure!(
         there.as_ref().is_none_or(|t| t.ours || t.version <= FORMAT),
         "{name} was saved by a newer Orrastra. This one keeps what it doesn't know, but can't be sure it still fits: save \
@@ -62,7 +72,11 @@ fn shown(path: &Path) -> String {
 fn beside(path: &Path) -> PathBuf {
     let name = shown(path);
     let kept = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
-    let name = if kept.ends_with(".orrun") { kept } else { &name };
+    let name = if kept.ends_with(".orrun") || kept.ends_with(".orrastra") {
+        kept
+    } else {
+        &name
+    };
     path.with_file_name(format!("{name}.bricks"))
 }
 
@@ -86,6 +100,7 @@ struct Header {
     version: i64,
     /// Written by an Orrastra that knows no more than this one.
     ours: bool,
+    old_app: bool,
 }
 
 fn header(path: &Path) -> Result<Option<Header>> {
@@ -104,13 +119,15 @@ fn header(path: &Path) -> Result<Option<Header>> {
         return Ok(Some(Header {
             version: FORMAT,
             ours: false,
+            old_app: path.extension().is_some_and(|e| e == "orrun"),
         }));
     };
     let version = header.get("version").and_then(Value::number);
     let version = version.map_or(FORMAT, |v| v as i64);
     let app = header.text("app").map_or("", |a| &**a);
     let ours = app == *WRITER || version == FORMAT && app.starts_with("orrastra ");
-    Ok(Some(Header { version, ours }))
+    let old_app = header.text("name").is_some_and(|n| &**n == OLD_NAME);
+    Ok(Some(Header { version, ours, old_app }))
 }
 
 /// Copies the file that is about to be replaced, unless Orrastra wrote it.

@@ -24,8 +24,8 @@ pub fn rescue(state: &State) -> Result<PathBuf> {
     let mut did = Err(anyhow::anyhow!("there is no folder for them"));
     for folder in [beside, home, Some(std::env::temp_dir())].into_iter().flatten() {
         let name = |i| match i {
-            1 => format!("{}-rescued.orrun", state.name()),
-            _ => format!("{}-rescued-{i}.orrun", state.name()),
+            1 => format!("{}-rescued.orrastra", state.name()),
+            _ => format!("{}-rescued-{i}.orrastra", state.name()),
         };
         let free = (1..).map(|i| folder.join(name(i))).find(|p| !p.exists());
         let path = free.expect("one is free");

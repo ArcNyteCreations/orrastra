@@ -74,7 +74,7 @@ impl Stage {
     /// Makes pictures until this is so.
     pub fn until(&mut self, what: impl Fn(&State) -> bool) {
         let began = Instant::now();
-        while !what(&self.now()) || !self.window.desk().jobs().now().is_empty() {
+        while self.window.desk().behind() || !what(&self.now()) || !self.window.desk().jobs().now().is_empty() {
             self.step(vec![]);
             let notice = self.window.desk().notice();
             assert!(

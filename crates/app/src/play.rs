@@ -93,8 +93,12 @@ impl Player {
             Part::Turn => look.frame = Some(Seen::All),
             Part::Close => look.camera.distance *= 0.3,
             Part::Drag => {
-                if let Some(row) = desk.reading().rows.first() {
-                    desk.run("select", [("nodes", row.node.as_ref().into())]);
+                // only a node, so the last number is one of its shape
+                let now = desk.now();
+                let node = now.scene.objects().iter().find_map(|(_, o)| o.node());
+                if let Some(node) = node {
+                    desk.run("select_none", []);
+                    desk.run("select_nodes", [("nodes", node.as_ref().into())]);
                 }
             }
             Part::Script => {

@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Objects: making, copying, joining, naming, hiding and removing them.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_scene::{Matrix, Name, Object, Rotation, Value, kind, object_setting};
+
+use super::{Args, Command, PICKED, Run, TWO, Where, maybe, new, objects, one_of, parents, places, plain, text};
+use crate::Edit;
+use crate::edit::checked;
+
+pub(super) fn list() -> Vec<Command> {
+    let (change, answer) = (Run::Change, Run::Answer);
+    let mut all = vec![
+        Command {
+            keys: &["Shift+D"],
+            words: "copy",
+            inputs: vec![objects(), new()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "duplicate",
+                "Duplicate",
+                ("Edit", 1),
+                "Copy what is picked, shapes too",
+                change(|e, a| duplicate(e, a, false)),
+            )
+        },
+        Command {
+            keys: &["Alt+D"],
+            words: "copy instance clone share",
+            inputs: vec![objects(), new()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "duplicate_linked",
+                "Duplicate Linked",
+                ("Edit", 1),
+                "Copy what is picked, with the same shape: a change to one shape shows in all",
+                change(|e, a| duplicate(e, a, true)),
+            )
+        },
+        Command {
+            words: "unlink instance own copy",
+            inputs: vec![objects(), new()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "make_single_user",
+                "Make Single User",
+                ("Object", 3),
+                "Give what is picked a shape of its own, apart from its linked copies",
+                change(|e, a| {
+                    let all = a.objects(&e.state)?;
+                    let many = single(e, &all)?;
+                    ensure!(many > 0, "Nothing of this shares its shape");
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["X", "Delete"],
+            at: Where::View,
+            words: "remove erase",
+            inputs: vec![objects()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "delete",
+                "Delete",
+                ("Edit", 1),
+                "Remove what is picked. What it was the parent of stays in its place",
+                change(|e, a| {
+                    let all = a.objects(&e.state)?;
+                    delete_all(e, &all)
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Num -"],
+            at: Where::View,
+            words: "boolean subtract difference",
+            icon: Some("cut"),
+            inputs: vec![objects(), new()],
+            refuses: TWO,
+            ..plain(
+                "cut",
+                "Cut",
+                ("Object", 4),
+                "Cut the others out of the active one, picked last",
+                change(|e, a| combine(e, a, "subtract")),
+            )
+        },
+        Command {
+            keys: &["Ctrl+J"],
+            at: Where::View,
+            words: "boolean union merge",
+            icon: Some("join"),
+            inputs: vec![objects(), new()],
+            refuses: TWO,
+            ..plain(
+                "join",
+                "Join",
+                ("Object", 4),
+                "Join the others to the active one, picked last. Its name, place and origin stay",
+                change(|e, a| combine(e, a, "union")),
+            )
+        },
+        Command {
+            keys: &["H"],
+            words: "invisible",
+            inputs: vec![objects()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "hide",
+                "Hide",
+                ("Object", 5),
+                "Hide what is picked in the view",
+                change(|e, a| seen(e, a, "view", Some(false))),
+            )
+        },
+        Command {
+            keys: &["Alt+H"],
+            words: "unhide visible",
+            long: true,
+            ..plain(
+                "show_all",
+                "Show All",
+                ("Object", 5),
+                "Show everything that is hidden",
+                change(show_all),
+            )
+        },
+        Command {
+            words: "eye visible",
+            inputs: vec![objects()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "toggle_view",
+                "Show in View",
+                ("Object", 5),
+                "Show or hide in the view",
+                change(|e, a| seen(e, a, "view", None)),
+            )
+        },
+        Command {
+            words: "camera visible",
+            inputs: vec![objects()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "toggle_render",
+                "Show in Renders",
+                ("Object", 5),
+                "Show or hide in final renders",
+                change(|e, a| seen(e, a, "render", None)),
+            )
+        },
+        Command {
+            keys: &["F2"],
+            words: "name label",
+            inputs: vec![objects(), text("label", "Name", "The new name")],
+            refuses: PICKED,
+            ..plain(
+                "rename",
+                "Rename...",
+                ("Object", 7),
+                "Give the active object a name",
+                change(rename),
+            )
+        },
+        Command {
+            words: "object value property",
+            inputs: vec![
+                text("object", "Object", ""),
+                text("param", "Setting", ""),
+                text("value", "Value", ""),
+            ],
+            ..plain(
+                "set_object_param",
+                "Set a Setting...",
+                ("Object", 7),
+                "Change one setting of an object",
+                change(|e, a| {
+                    let value = a.0.get("value").cloned().unwrap_or(Value::Null);
+                    set(e, &a.text("object").into(), a.text("param"), value)
+                }),
+            )
+        },
+        Command {
+            words: "axes null locator helper parent",
+            inputs: vec![
+                one_of(
+                    "type",
+                    "Display",
+                    "How it is drawn",
+                    &["PLAIN_AXES", "ARROWS", "CUBE", "SPHERE", "CIRCLE"],
+                ),
+                new(),
+            ],
+            ..plain(
+                "add_empty",
+                "Empty",
+                ("Add", 1),
+                "Add a place without a shape, to parent things to. Never in renders",
+                change(add_empty),
+            )
+        },
+        Command {
+            menu: None,
+            ..plain(
+                "list_objects",
+                "Objects",
+                ("", 0),
+                "The ids of all objects and their names",
+                answer(|s, _| {
+                    let one = |(id, _): (&Name, &Arc<Object>)| (id.clone(), Value::Text(s.scene.label(id).clone()));
+                    Ok(Value::Map(s.scene.objects().iter().map(one).collect()))
+                }),
+            )
+        },
+        Command {
+            menu: None,
+            inputs: vec![maybe(text(
+                "names",
+                "Names",
+                "The objects to ask about; all when left out",
+            ))],
+            ..plain(
+                "get_objects",
+                "Objects in full",
+                ("", 0),
+                "Everything about many objects at once, and under `world` where each stands: three rows of four numbers",
+                answer(|s, a| {
+                    let mut places = orrastra_scene::Places::new(&s.scene);
+                    let ids: Vec<Name> = match a.given("names")? {
+                        Some(names) => names.iter().map(|n| super::object(s, n)).collect::<Result<_>>()?,
+                        None => s.scene.objects().iter().map(|(id, _)| id.clone()).collect(),
+                    };
+                    let mut all = vec![];
+                    for id in ids {
+                        let object = s
+                            .scene
+                            .objects()
+                            .get(&id)
+                            .ok_or_else(|| anyhow!("There is no object {id}"))?;
+                        let mut record = object.all().clone();
+                        record.set("world", places.world(&id, object).value());
+                        all.push((id, Value::Map(record)));
+                    }
+                    Ok(Value::Map(all.into_iter().collect()))
+                }),
+            )
+        },
+    ];
+    for (id, name, icon, help) in [
+        ("add_cube", "Cube", "cube", "field_box"),
+        ("add_cylinder", "Cylinder", "cylinder", "field_cylinder"),
+        ("add_sphere", "Sphere", "sphere", "field_sphere"),
+        ("add_cone", "Cone", "cone", "field_cone"),
+        ("add_torus", "Torus", "torus", "field_torus"),
+        ("add_capsule", "Capsule", "capsule", "field_capsule"),
+    ] {
+        let mut kind = text("type", "Type", "");
+        kind.default = help.into();
+        all.push(Command {
+            icon: Some(icon),
+            words: "shape mesh primitive object create",
+            inputs: vec![kind, new()],
+            ..plain(
+                id,
+                name,
+                ("Add", 0),
+                "Add this shape on the ground, at the 3D cursor",
+                change(add_shape),
+            )
+        });
+    }
+    all
+}
+
+/// A name as it is kept: one way of writing each letter, no line breaks, nothing around it. None when nothing is left.
+pub(super) fn tidy(label: &str) -> Option<String> {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    let one = |c: char| if c.is_whitespace() { ' ' } else { c };
+    let clean: String = label.chars().map(one).filter(|c| !c.is_control()).collect();
+    let clean = nfc.normalize(clean.trim()).into_owned();
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = args.text("type");
+    let object = edit.id()?;
+    let below = edit.state.scene.nodes().len() as f64 * 62.0; // a free spot in the node editor, without looking at all
+    let node = edit.add_node(id, [0.0, below])?;
+    // around its own middle, and standing on the ground
+    let (low, _) = edit
+        .state
+        .scene
+        .bounds(&node)
+        .ok_or_else(|| anyhow!("{id} is no plain shape"))?;
+    let [x, y, z] = edit.state.scene.cursor().unwrap_or_default().0;
+    let label = edit.state.scene.free_label(kind(id).map_or(id, |k| &k.name));
+    let mut record = Object::new(&label, Some(&node));
+    record.set("location", [x, y, z - low[2]].into());
+    edit.put_object(&object, record);
+    edit.pick(vec![object]);
+    Ok(())
+}
+
+fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (location, _) = edit.state.scene.cursor().unwrap_or_default();
+    let object = edit.id()?;
+    let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
+    record.set("location", location.into());
+    record.set("display_type", args.text("type").into());
+    edit.put_object(&object, record);
+    edit.pick(vec![object]);
+    Ok(())
+}
+
+/// Copies a node with everything it is made of, but for what is in `copies` already.
+fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) -> Result<Name> {
+    let (mut next, mut fresh) = (vec![node.clone()], vec![]);
+    while let Some(old) = next.pop() {
+        if copies.contains_key(&old) {
+            continue;
+        }
+        let mut node = edit.node(&old)?;
+        let [x, y] = node.at();
+        node.put_at([x + 40.0, y + 40.0]);
+        let new = edit.id()?;
+        edit.put_node(&new, node);
+        next.extend(edit.state.scene.wires_in(&old).map(|w| w.from.clone()));
+        copies.insert(old.clone(), new);
+        fresh.push(old);
+    }
+    for old in fresh {
+        let wires: Vec<_> = edit.state.scene.wires_in(&old).cloned().collect();
+        for w in wires {
+            edit.scene().add_wire(w.between(&copies[&w.from], &copies[&old]));
+        }
+    }
+    Ok(copies[node].clone())
+}
+
+/// What an object says that we know how to copy. The rest comes along as it is, and may still point at the original.
+fn is_known(what: &str) -> bool {
+    ["label", "node", "collections", "slant", "parent_inverse"].contains(&what) || object_setting(what).is_some()
+}
+
+fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
+    let all = args.objects(&edit.state)?;
+    let copies: HashMap<Name, Name> = all.iter().map(|o| Ok((o.clone(), edit.id()?))).collect::<Result<_>>()?;
+    let mut nodes = HashMap::new();
+    for old in &all {
+        let mut object = edit.object(old)?;
+        if let Some(node) = object.node().cloned()
+            && !linked
+            && edit.state.scene.nodes().get(&node).is_some()
+        {
+            object.set("node", Value::Text(copy_shape(edit, &node, &mut nodes)?));
+        }
+        let label = edit.state.scene.free_label(&edit.label(old));
+        object.set("label", label.as_str().into());
+        // among themselves the copies are parents as the originals are
+        if let Some(parent) = object.parent().and_then(|p| copies.get(p)).cloned() {
+            object.set("parent", Value::Text(parent));
+        }
+        if object.all().iter().any(|(what, _)| !is_known(what)) {
+            object.set("copy_of", Value::Text(old.clone()));
+        }
+        edit.put_object(&copies[old], object);
+    }
+    let active = edit.state.active.as_ref().and_then(|a| copies.get(a)).cloned();
+    let mut picked: Vec<Name> = all.iter().map(|o| copies[o].clone()).collect();
+    if let Some(active) = active {
+        picked.retain(|p| *p != active);
+        picked.push(active);
+    }
+    edit.pick(picked);
+    Ok(())
+}
+
+/// Gives each of these a shape no object but these uses. How many got one.
+pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
+    let mut many = 0;
+    for id in all {
+        let mut object = edit.object(id)?;
+        let Some(node) = object.node().cloned() else { continue };
+        if edit.state.scene.objects_of(&node).nth(1).is_some() {
+            object.set("node", Value::Text(copy_shape(edit, &node, &mut HashMap::new())?));
+            edit.put_object(id, object);
+            many += 1;
+        }
+    }
+    Ok(many)
+}
+
+/// Removes objects with the nodes only they were made of. What they were the parents of stays where it is.
+pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
+    let gone: HashSet<&Name> = all.iter().collect();
+    // all of them before the first is gone: where a child is hangs on every parent above it
+    for id in all {
+        let children: Vec<Name> = edit
+            .state
+            .scene
+            .children(id)
+            .filter(|c| !gone.contains(c))
+            .cloned()
+            .collect();
+        for child in children {
+            parents::let_go(edit, &child)?;
+        }
+    }
+    for id in all {
+        let node = edit.object(id)?.node().cloned();
+        edit.remove_object(id);
+        let mut next = Vec::from_iter(node);
+        while let Some(node) = next.pop() {
+            let scene = &edit.state.scene;
+            if scene.nodes().get(&node).is_none()
+                || scene.objects_of(&node).next().is_some()
+                || scene.wires_out(&node).next().is_some()
+            {
+                continue;
+            }
+            next.extend(scene.wires_in(&node).map(|w| w.from.clone()));
+            edit.remove_node(&node);
+        }
+    }
+    edit.pick_what_is_left();
+    Ok(())
+}
+
+/// The node of an object's shape, and the output that carries it as a solid.
+fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
+    let label = edit.label(object);
+    let node = edit
+        .object(object)?
+        .node()
+        .cloned()
+        .ok_or_else(|| anyhow!("{label} has no shape"))?;
+    let kind = kind(&edit.node(&node)?.kind);
+    let out = kind.and_then(|k| k.outputs.iter().find(|o| *o.carries == *"field"));
+    let out = out.ok_or_else(|| anyhow!("{label} is no solid, so it can't be joined or cut"))?;
+    Ok((node, out.id.clone()))
+}
+
+fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
+    let all = args.objects(&edit.state)?;
+    ensure!(all.len() > 1, "This takes two or more objects");
+    let active = edit.state.active.clone().filter(|a| all.contains(a));
+    let main = active.unwrap_or_else(|| all[all.len() - 1].clone());
+    let (shape, out) = solid(edit, &main)?;
+    let world = |edit: &Edit, id: &Name| edit.state.scene.world(id).unwrap_or(Matrix::NONE);
+    let flat = |edit: &Edit, id: &Name| {
+        anyhow!(
+            "The scale of {} is zero, so there is nothing to work on",
+            edit.label(id)
+        )
+    };
+    let here = world(edit, &main).back().ok_or_else(|| flat(edit, &main))?;
+
+    let [x, y] = edit.node(&shape)?.at();
+    let both = edit.add_node("field_boolean", [x + 220.0, y])?;
+    edit.set(&both, "mode", mode.into())?;
+    edit.connect(&shape, &out, &both, "a")?;
+    let users: Vec<Name> = edit.state.scene.objects_of(&shape).cloned().collect();
+    for user in &users {
+        let mut object = edit.object(user)?;
+        object.set("node", Value::Text(both.clone()));
+        edit.put_object(user, object);
+    }
+    let others: Vec<&Name> = all.iter().filter(|o| **o != main).collect();
+    for other in &others {
+        places::free(edit, other)?;
+        let there = world(edit, other);
+        there.back().ok_or_else(|| flat(edit, other))?;
+        let was_shape = edit.object(other)?.node() == Some(&both);
+        // a linked copy of the one that stays: it means the shape as it was before
+        let (node, out) = if was_shape {
+            (shape.clone(), out.clone())
+        } else {
+            solid(edit, other)?
+        };
+        for child in edit.state.scene.children(other).cloned().collect::<Vec<_>>() {
+            let goes = child == main || others.contains(&&child);
+            if goes || parents::attach(edit, &child, &main).is_err() {
+                parents::let_go(edit, &child)?;
+            }
+        }
+        let label = edit.label(other);
+        edit.remove_object(other);
+        let node = if edit.state.scene.objects_of(&node).next().is_some() {
+            copy_shape(edit, &node, &mut HashMap::new())? // another object goes on using it
+        } else {
+            node
+        };
+        let put = places::put_shape(edit, &node, &out, &here.of(&there), &label)?;
+        edit.connect(&put.0, &put.1, &both, "b")?;
+    }
+    let users = edit.state.scene.objects_of(&both).count();
+    if users > 1 {
+        edit.say(format!("{users} objects share this shape, and all of them changed"));
+    }
+    edit.pick(vec![main]);
+    Ok(())
+}
+
+/// Turns the eye of objects for the view or for renders on, off or around.
+fn seen(edit: &mut Edit, args: &Args, eye: &str, to: Option<bool>) -> Result<()> {
+    for id in args.objects(&edit.state)? {
+        let mut object = edit.object(&id)?;
+        let on = object.is(eye);
+        object.set(eye, to.unwrap_or(!on).into());
+        edit.put_object(&id, object);
+    }
+    Ok(())
+}
+
+fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
+    let all = edit.state.scene.objects().iter();
+    let hidden: Vec<Name> = all.filter(|(_, o)| !o.is("view")).map(|(id, _)| id.clone()).collect();
+    for id in hidden {
+        let mut object = edit.object(&id)?;
+        object.set("view", true.into());
+        edit.put_object(&id, object);
+    }
+    Ok(())
+}
+
+fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = match args.given("objects")? {
+        Some(mut all) => all.pop(),
+        None => edit.state.active.clone(),
+    };
+    let id = id.ok_or_else(|| anyhow!("Nothing is picked"))?;
+    let Some(label) = tidy(args.text("label")) else {
+        return Ok(()); // nothing was typed: the name stays
+    };
+    ensure!(label.chars().count() <= 255, "A name has 255 letters at most");
+    let mut object = edit.object(&id)?;
+    if *edit.label(&id) == *label {
+        return Ok(());
+    }
+    let free = edit.state.scene.free_label(&label);
+    if free != label {
+        edit.say(format!("There is a {label} already, so this one is called {free}"));
+    }
+    object.set("label", free.as_str().into());
+    edit.put_object(&id, object);
+    Ok(())
+}
+
+fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
+    if param == "label" {
+        let args = [
+            ("objects", Value::List([Value::Text(id.clone())].into())),
+            ("label", value),
+        ];
+        return rename(edit, &args.into_iter().map(|(n, v)| (n.into(), v)).collect());
+    }
+    let setting = object_setting(param).ok_or_else(|| anyhow!("Objects have no setting {param}"))?;
+    let value = checked(setting, value)?;
+    let mut object = edit.object(id)?;
+    let was = object.transform();
+    match param {
+        "parent" => match value.text().filter(|t| !t.trim().is_empty()) {
+            Some(parent) => {
+                let parent = super::object(&edit.state, &parent.trim().into())?;
+                return parents::attach(edit, id, &parent);
+            }
+            None => return parents::let_go(edit, id),
+        },
+        "origin" => {
+            let origin = value.numbers().unwrap_or_default();
+            return places::set_origin(edit, id, origin, was.origin_rotation);
+        }
+        "origin_rotation" => {
+            let axes = value.numbers().unwrap_or_default();
+            return places::set_origin(edit, id, was.origin, axes);
+        }
+        "parent_takes" => {
+            let (before, frame) = (
+                edit.state.scene.held(id),
+                object.parent().and_then(|p| edit.state.scene.frame(p)),
+            );
+            object.set(param, value);
+            if let Some(frame) = frame {
+                parents::hold(&mut object, &frame, &before)
+                    .ok_or_else(|| anyhow!("The scale of its parent is zero"))?;
+            }
+        }
+        "rotation_mode" => {
+            if object.driven().iter().any(|d| d.starts_with("rotation")) {
+                bail!(
+                    "{} has keys on its rotation, so how it is written can't change",
+                    edit.label(id)
+                );
+            }
+            let (mut other, turn) = (object.clone(), was.rotation.turn());
+            other.set(param, value);
+            let mut to = was;
+            to.rotation = match other.transform().rotation {
+                Rotation::Euler(order, _) => Rotation::Euler(order, was.rotation.degrees().1).with(&turn),
+                Rotation::Quaternion(_) => Rotation::Quaternion([1.0, 0.0, 0.0, 0.0]).with(&turn),
+                Rotation::AxisAngle(_) => Rotation::AxisAngle([0.0, 0.0, 0.0, 1.0]).with(&turn),
+            };
+            object.set_transform(&to);
+        }
+        _ => object.set(param, value),
+    }
+    edit.put_object(id, object);
+    Ok(())
+}

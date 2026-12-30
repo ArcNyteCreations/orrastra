@@ -41,8 +41,8 @@ same() {
 
 program=$1
 mkdir "$work/scenes"
-shot=$work/scenes/shot.orrun
-cp "$(dirname "$0")/../crates/scene/src/empty.orrun" "$shot"
+shot=$work/scenes/shot.orrastra
+cp "$(dirname "$0")/../crates/scene/src/empty.orrastra" "$shot"
 cp "$shot" "$work/before"
 start "12 2" "$shot"
 timeout 5 sh -c "until xdotool getwindowname $window | grep -q '^\*'; do sleep 0.1; done" # the star: the cube is there
@@ -67,6 +67,6 @@ for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
 cat "$work/said"
 grep -q "three times within a minute" "$work/said"
-grep -q field_box "$work/scenes/shot-rescued.orrun"
+grep -q field_box "$work/scenes/shot-rescued.orrastra"
 cmp "$shot" "$work/before" # the person's own file is as they saved it
 echo "went on after two losses, and saved the scene after the third"

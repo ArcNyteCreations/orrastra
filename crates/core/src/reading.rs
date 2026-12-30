@@ -36,10 +36,9 @@ pub struct Reading {
 #[derive(Clone, Debug)]
 pub struct Row {
     pub kind: RowKind,
+    /// Its id; for a light its name.
     pub name: Name,
     pub label: Name,
-    /// What it ends in; empty for a light.
-    pub node: Name,
     pub view: bool,
     pub render: bool,
 }
@@ -47,6 +46,8 @@ pub struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Object,
+    /// An object without a shape.
+    Empty,
     Light,
 }
 
@@ -136,26 +137,36 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
     // the object list
     let wanted = query.to_lowercase();
     let mut rows = vec![];
+    let fits = |row: &Row| wanted.is_empty() || row.label.to_lowercase().contains(&wanted);
     let mut add = |row: Row| {
-        if wanted.is_empty() || row.label.to_lowercase().contains(&wanted) || row.name.to_lowercase().contains(&wanted)
-        {
+        if fits(&row) {
             rows.push(row);
         }
     };
-    let on = |m: &Map, name| m.get(name) != Some(&Value::Bool(false));
-    for (i, (name, object)) in scene.objects().in_order().into_iter().enumerate() {
+    for (i, (id, object)) in scene.objects().iter().enumerate() {
         if i % 4096 == 0 {
             job.check()?;
         }
         add(Row {
-            kind: RowKind::Object,
-            name: name.clone(),
-            label: object.text("label").unwrap_or(name).clone(),
-            node: object.text("node").cloned().unwrap_or_default(),
-            view: on(object, "view"),
-            render: on(object, "render"),
+            kind: if object.node().is_some() {
+                RowKind::Object
+            } else {
+                RowKind::Empty
+            },
+            name: id.clone(),
+            label: scene.label(id).clone(),
+            view: object.is("view"),
+            render: object.is("render"),
         });
     }
+    job.check()?;
+    rows.sort_by_cached_key(|r| natural(&r.label));
+    let mut add = |row: Row| {
+        if fits(&row) {
+            rows.push(row);
+        }
+    };
+    let on = |m: &Map, name| m.get(name) != Some(&Value::Bool(false));
     let lights = scene.top("lighting").and_then(|l| match l {
         Value::Map(l) => l.get("lights")?.list(),
         _ => None,
@@ -167,7 +178,6 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
             kind: RowKind::Light,
             label: name.clone(),
             name,
-            node: "".into(),
             view: on(light, "enabled"),
             render: on(light, "enabled"),
         });
@@ -205,4 +215,22 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
     });
     new.wires = wires.collect();
     Ok(new)
+}
+
+/// Sorts `bolt2` before `bolt10`, and `Leg` beside `leg`.
+fn natural(name: &str) -> Vec<(u64, String)> {
+    let mut all = vec![];
+    let mut rest = name;
+    while !rest.is_empty() {
+        let words = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+        let digits = rest[words..]
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(rest.len(), |n| words + n);
+        let number = rest[words..digits].parse().unwrap_or(u64::MAX);
+        all.push((0, rest[..words].to_lowercase()));
+        all.push((number, String::new()));
+        rest = &rest[digits..];
+    }
+    all.push((0, name.to_owned())); // so the order is always the same
+    all
 }

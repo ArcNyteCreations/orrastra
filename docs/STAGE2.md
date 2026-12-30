@@ -18,36 +18,19 @@ dropped, and a test fails when one is missing from it, so none is forgotten.
 
 ### Objects have a place of their own
 
-In the old app, and still in ours, an object is the last node of a chain, and moving it changes a node or adds one. That is why its origin, Apply, Set
-Origin, parents and copies needed a special case for each kind of shape. So:
+Built in piece 1: [DESIGN.md](DESIGN.md), *Objects*. What later pieces add to it:
 
-- **An object** is a record of its own: the node that gives its shape, its **place** (location, rotation with its mode, scale, and the small extra
-  "delta" of each), its **origin** (a point of the shape and three directions: it stands at the location, and the object turns and scales about it), parent with the inverse kept at parenting, locks, groups, what is seen where, and its look.
-  A point `p` of the shape stands at `kept * (location + slant * rotation * scale * axes⁻¹ * (p - origin))`, with the delta added to each, then goes through the parent, then through the constraints from first to last, as in Blender and the old app. This order is written once, in `scene/places.rs`. `kept` is the parent's inverse from the moment of
-  parenting, a full 3 x 4 matrix. `slant` is a 3 x 3 matrix, nearly always one that does nothing: what a rotation and a scale can't hold. It sits inside the location, so the location is always where the origin stands and a typed move goes straight.
-- **Several objects can use one shape,** each with its own place, origin and look. A tool that changes a shared shape says how many objects it touches, or makes a copy of its own first when asked to.
-- **An origin is set once and stays.** A later cut never moves it. The old app took the middle of the box as it was at the moment, so opening an old scene works that middle out and writes it down.
-- **Set Origin** changes origin, location and, for turned directions, rotation, and never the shape. **Apply** of a rotation or a scale adds a step to the shape, so a bevel made afterwards is
-  even, and sets the place back; a plain solid takes a scale into its own size. Neither moves anything on screen, children included. A turn and an uneven scale together can make a slant, which no place can hold. So the step of Apply
-  holds a full matrix, and unparenting, or Set Origin with turned directions under an uneven scale, leaves the rest in `slant`. The sidebar then says "slanted", and Apply takes it into the shape.
-- **An old "place" step becomes the object's place** only when all of this is true: nothing but this object uses it; it is the last step; its pivot has no keys or expression (origin = pivot, location = translate + pivot, keys move along); no expression or
-  script names its settings. Otherwise it stays a step of the shape and the place starts at zero. `field_move` is a motion and always stays. What else the file said about the removed node (its name, unknown settings, notes, its spot in the editor) stays with the object, under `from`.
-- **Uneven scale.** Rays are followed in the object's own space. Whoever needs a distance from outside takes the smallest scale as its factor. Zero may be typed or keyed: the object is then not there to see or to hit, nothing divides by it, and Apply and parenting to it are refused in words. A mirrored object turns its outlines and faces round.
-- Angles stay as typed, also past 360 degrees. **Constraints** are kept in the object's record by piece 1 and worked out by piece 9.
-- Places are 64-bit in meters. A shape's own numbers are 32-bit around its own middle, and drawing is relative to the eye, so a town of many
-  kilometers stays steady close up. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
-- An object's settings are described like a node's, so the sidebar, keys, expressions, scripts and checks need nothing new.
-- **Refused, with the list of what is in the way:** Apply on an object with keys on its place. The keys can be converted when the person says so (piece 9).
-- **What is picked** is a list of objects in the order they were picked, plus the **active** one, which may be none of them. Nodes picked in the node editor are a
-  list of their own. A picked thing can have a part (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it. Undo puts back what was picked when the change was made. Picking alone is no undo step; it has a short history of its own.
-- **Adjust Last Operation.** A step of undo keeps its command and inputs, so it can be run again with other numbers from the state before it. Undo ends at the moment a file was opened.
-- Lengths are stored in meters, angles in degrees as in old files. Units are how numbers are shown and typed. All fields take units and sums (`2m + 3cm`, `1/3`, `45d`).
+- **Apply's general step** (piece 11). A plain solid takes a turn and any scale into its own numbers, and any shape takes a turn with an even scale. The rest is refused in words until a shape has a step that holds a full matrix. That step also takes in what is in `slant`. Origin to Center of Mass and to the median of a shape's points come with it, because both need the worked-out shape.
+- **Constraints** come after the parent, from first to last, as in Blender and the old app, in `scene/places.rs` (piece 9). What a file says about them is kept in the object's record until then. Keys on a place are kept too, and moved along where an old place step became the object's place; tools refuse to rewrite a place that has them, and piece 9 offers to convert them.
+- **Zero scale and uneven scale** for whoever needs a distance from outside: the smallest scale is the factor. The view follows its rays in the shape's own space and needs none.
+- **A picked thing can have a part** (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it.
+- A shape's own numbers are 32-bit around its own middle. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
 
 ### What must be right in the first file
 
 Every later format has a step that converts, so a missing setting is no harm: it is added when its tool is built. What no step can add afterwards is what the old file never knew. The checklists name more than 200 such wishes; they come down to these:
 
-- **Everything has an id that never changes; its name is only a label.** Objects, nodes, collections, materials, outside files. All references, keys, expressions, picks and seeds go by id and are shown by name. In an old file the old name becomes the id, so parts we don't
+- **Everything has an id that never changes; its name is only a label.** Objects, nodes, collections, materials, outside files. (Objects, nodes and collections have theirs since piece 1.) All references, keys, expressions, picks and seeds go by id and are shown by name. In an old file the old name becomes the id, so parts we don't
   understand yet still point at the right thing after a rename. A new id is 128 bits of chance, drawn before the command and handed to it as an input, in a form no old name can have. Duplicate, paste and bring in give new ids and rewrite all that points at them.
   Parts we don't understand can't be rewritten: they come along unchanged, are marked, and may still point at the original.
 - **One way to point at something:** the id, the setting or the part in it, and where it was last. For a part of a shape also the point at rest, which decides when a cut has split a face in two or an edge exists twice. When the part is gone, whatever pointed at it stays at the last place and is marked. Nothing is ever attached to something else by a guess.
@@ -128,7 +111,7 @@ A new tool that needs something of this kind changes this list first.
 
 ### Files
 
-- **Our own format and ending: `shot.orrastra`.** Opening `shot.orrun` and saving writes a new file beside it and never touches the old one, so the owner goes on using both apps. The text stays JSON with unknown parts
+- **Our own format and ending: `shot.orrastra`** (since piece 1). Opening `shot.orrun` and saving writes a new file beside it and never touches the old one, so the owner goes on using both apps. The text stays JSON with unknown parts
   kept. Formats count from 1 under our own name, so a later format of the old app can't be mistaken for ours. Every change of format brings a step that converts the one before, on plain data, in a file of its own; it gets its number when it merges, so pieces side by side don't meet there. Saved scenes of each release are kept and must open.
 - **Big data lies beside it** in `shot.orrastra.data`, in packs. A text of more than 64 KB in a setting goes there and is named by its sum. Most scenes are one file. Save writes only blocks that are not there yet, then the scene file, whole, then swaps it.
   Older versions share the blocks, so ten of them cost little. A scene from elsewhere never runs a script by being opened.
@@ -188,7 +171,7 @@ shows with one made-up example each that its data can hold it.
 
 | List | Its stage 2 lines go to | Makes room for the later lines |
 | --- | --- | --- |
-| 01 Objects and placing | 1; O-039, O-045, O-110, O-111 to 14; O-048 to 15; O-106 to 16; O-060, O-121 to 9; O-014, O-085 to 6 | 1 |
+| 01 Objects and placing | 1; O-039, O-045, O-110, O-111 to 14; O-048 to 15; O-106 to 16; O-060, O-121 to 9; O-014, O-085 to 6; O-007 to 11 | 1 |
 | 02 Selecting, undo, numbers | A to D and J to 14; E to 1, but S-058 to 7; G to I to 15, but S-070 to S-072, S-086 to 14; K, L to 17 | 1, 14, 15 |
 | 03 Files and scene list | A, E, F, F-108 to 6; B, C, D to 7; F-099 to 6; G to 1; H, I, J, F-158 to 16, but F-085 to 14; O to 17, but F-148 to 13; P to 13, but F-155 to 17 | 1, 6 |
 | 04 View and window | V-001 to V-023, V-025 to V-052, V-057 to V-059, V-063, V-067 to 18; V-053 to V-056 to 14; V-079 to 3; V-080 to V-089, V-122 to V-129 to 19; V-090 to V-101, V-116, V-117, V-130 to V-138 to 17; V-102 to V-115, V-118, V-119 to 15; V-139 to V-178 to 12 | 12, 15, 18 |
@@ -210,7 +193,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 
 | | Piece | Own part | Needs |
 | --- | --- | --- | --- |
-| 1 | Objects | `scene`, `core/commands/`, `core/edit.rs`, `window/side.rs` | |
+| 1 | Objects: done, see DESIGN.md | | |
 | 2 | Results | new `jobs`, `store`, `geometry`, `nodes`; `view/parts.rs`, `view/body.rs` | |
 | 3 | Lost card | `gpu`, `view/viewer.rs`, `app` | |
 | 4 | More old answers | `tests/old-app` | |
@@ -241,16 +224,6 @@ built on them, and 1 merges before 2.
 
 **Tests.** All checks on GitHub stay under 10 minutes together. Node answers are data run by one test for each family, so a hundred node types are one quick test. A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long runs (a
 scene bigger than a real PC's memory, a hundred kills) are a program run by hand at milestones; the short form of each runs on every pull request.
-
-### 1. Objects
-
-*A person can* move, turn and scale any object about its origin, set the origin, apply, clear and lock, parent and unparent keeping the place, group, hide, pick in order with an active one, type numbers with units and sums, and change the last thing done or do it
-again, in the view, the sidebar and scripts.
-
-Object records, ids, collections, picks and undo steps as above; the step from old chains to places; Apply of a scale works on plain solids here; the general step comes with piece 11. `commands.rs` split into one file for each area, so later pieces don't meet in it.
-
-*Passes if* every old scene shows every object where the old app has it, within 0.01 mm, at frame 0 (piece 9 does the same with keys, expressions and constraints); Set Origin, Apply, parent and unparent move nothing on screen, also with several objects on one shape, and with turned directions under an uneven scale, also with turned, stretched and mirrored parents and children; each is one undo step; renaming anything breaks no reference, known or not; 50,000 objects keep every command under 1 ms and
-long ones under 50 ms.
 
 ### 2. Results
 

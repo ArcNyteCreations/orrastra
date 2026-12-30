@@ -80,6 +80,11 @@ struct Inside {
     anchor: Option<usize>,
     picked: Arc<[orrastra_scene::Name]>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
+    nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
+    /// A tool that begins once the copies are there. What was picked before says when.
+    next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
+    /// The list of undo steps is on screen.
+    listing: bool,
     script: String,
     side: f32,
     list: f32,
@@ -198,6 +203,9 @@ impl Window {
                 anchor: None,
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),
+                nodes_picked: now.nodes.iter().cloned().collect(),
+                next: None,
+                listing: false,
                 script: script::FIRST.into(),
                 side: 320.0,
                 list: 0.42,
@@ -285,6 +293,9 @@ impl Inside {
     fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
+            if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
+                self.nodes_picked = now.nodes.iter().cloned().collect();
+            }
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
         let reading = self.desk.reading();
@@ -300,6 +311,11 @@ impl Inside {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
             self.show_picked(ui);
+        }
+        if let Some((tool, before)) = self.next.take_if(|_| !self.desk.behind())
+            && !Arc::ptr_eq(&before, &self.now.picked)
+        {
+            self.begin_drag(ui, tool);
         }
 
         let [w, h] = ui.input.size;
@@ -345,6 +361,12 @@ impl Inside {
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
             ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
+            ("scale", _) => self.begin_drag(ui, Tool::Scale),
+            ("duplicate" | "duplicate_linked", _) => {
+                self.next = Some((Tool::Move, self.now.picked.clone()));
+                self.desk.run(command.id, []);
+            }
+            ("rename", _) if self.rename_in_list(ui) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
         }
@@ -355,11 +377,24 @@ impl Inside {
         match (command.id, command.run) {
             ("load_scene", _) => self.file = Some(File::Open),
             ("save_scene", _) => self.file = Some(File::Save),
-            ("save", _) if self.now.file.is_none() => self.file = Some(File::Save),
+            // a file of the old app is never written over
+            ("save", _)
+                if self
+                    .now
+                    .file
+                    .as_ref()
+                    .is_none_or(|f| f.extension() == Some("orrun".as_ref())) =>
+            {
+                self.file = Some(File::Save)
+            }
             ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
             (_, Run::Window(run)) => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
                 run(&mut self.look, &args);
+                ui.again(0.0);
+            }
+            ("adjust_last", _) => {
+                self.form = Form::of_last(&self.now);
                 ui.again(0.0);
             }
             _ if command.name.ends_with("...") => {
@@ -395,18 +430,31 @@ impl Inside {
     }
 
     /// Changes a setting, from any field that shows it.
-    fn set(&self, node: &str, setting: &str, value: Value, drag: Option<u64>) {
-        let args = [("node", node.into()), ("param", setting.into()), ("value", value)];
+    fn set(&self, of: side::Of, setting: &str, value: Value, drag: Option<u64>) {
+        let (id, owner, name) = match of {
+            side::Of::Node(name, _) => ("set_node_param", "node", name),
+            side::Of::Object(name, _) => ("set_object_param", "object", name),
+        };
+        let args = [
+            (owner, Value::Text(name.clone())),
+            ("param", setting.into()),
+            ("value", value),
+        ];
         self.desk.ask(Ask {
-            id: "set_node_param".into(),
+            id: id.into(),
             args: args.into_iter().map(|(n, v)| (n.into(), v)).collect(),
             drag,
         });
     }
 
-    fn select(&self, nodes: &[orrastra_scene::Name], how: &str) {
-        let nodes = Value::List(nodes.iter().map(|n| Value::Text(n.clone())).collect());
-        self.desk.run("select", [("nodes", nodes), ("how", how.into())]);
+    fn select(&self, objects: &[orrastra_scene::Name], how: &str) {
+        self.desk
+            .run("select", [("objects", names(objects)), ("how", how.into())]);
+    }
+
+    fn select_nodes(&self, nodes: &[orrastra_scene::Name], how: &str) {
+        self.desk
+            .run("select_nodes", [("nodes", names(nodes)), ("how", how.into())]);
     }
 
     fn with_file(&self, id: &str, path: &std::path::Path) {
@@ -485,4 +533,8 @@ impl Inside {
         all.sort_by_key(|c| c.menu.map(|m| m.1));
         all
     }
+}
+
+fn names(all: &[orrastra_scene::Name]) -> Value {
+    Value::List(all.iter().map(|n| Value::Text(n.clone())).collect())
 }
