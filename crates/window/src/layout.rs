@@ -62,7 +62,7 @@ pub struct Spot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Space {
+pub struct Workspace {
     pub name: String,
     pub room: Room,
 }
@@ -77,7 +77,7 @@ pub struct Beside {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
-    pub spaces: Vec<Space>,
+    pub spaces: Vec<Workspace>,
     pub now: usize,
     pub beside: Vec<Beside>,
     pub main: Spot,
@@ -465,7 +465,7 @@ impl Default for Layout {
         };
         for name in FIRST {
             let room = all.first(name);
-            all.spaces.push(Space {
+            all.spaces.push(Workspace {
                 name: name.into(),
                 room,
             });
@@ -812,7 +812,7 @@ impl Layout {
             }
         }
         self.now += 1;
-        self.spaces.insert(self.now, Space { name, room });
+        self.spaces.insert(self.now, Workspace { name, room });
         Ok(())
     }
 
@@ -928,7 +928,7 @@ impl Layout {
             let one = one?;
             let name = one.text("name").context("a workspace has no name")?.to_string();
             let room = Room::read(one)?;
-            new.spaces.push(Space { name, room });
+            new.spaces.push(Workspace { name, room });
         }
         for (i, one) in maps("windows").enumerate() {
             let one = one?;

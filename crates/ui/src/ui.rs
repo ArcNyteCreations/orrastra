@@ -15,19 +15,19 @@ use crate::theme as t;
 use crate::{Face, Text, Theme};
 
 thread_local! {
-    /// The part of the window whose inside is being described, see [`Ui::part`].
-    static PART: Cell<u64> = const { Cell::new(0) };
+    /// The part of the window whose inside is being described, see [`Ui::ids_of`].
+    static WHOSE: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Names one thing on screen, the same one in every picture. The same words name different things in different parts of the
-/// window ([`Ui::part`]).
+/// window ([`Ui::ids_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(pub u64);
 
 impl Id {
     pub fn of(what: impl Hash) -> Id {
         let mut h = std::hash::DefaultHasher::new();
-        (PART.get(), what).hash(&mut h);
+        (WHOSE.get(), what).hash(&mut h);
         Id(h.finish() | 2) // 0 and 1 are taken
     }
 
@@ -605,10 +605,10 @@ impl Ui {
     }
 
     /// Describes a part of the window whose inside can be there more than once, such as a panel. Each needs its own number.
-    pub fn part<R>(&mut self, number: u64, inside: impl FnOnce(&mut Ui) -> R) -> R {
-        let around = PART.replace(number);
+    pub fn ids_of<R>(&mut self, number: u64, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let around = WHOSE.replace(number);
         let did = inside(self);
-        PART.set(around);
+        WHOSE.set(around);
         did
     }
 

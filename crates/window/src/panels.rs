@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use orrastra_core::{Arrange, Colors, Editor};
+use orrastra_core::{Arrange, Colors, Editor, Urgency};
 use orrastra_scene::Name;
 use orrastra_ui::accesskit::{Action, HasPopup, Role};
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Item, Quad, Rect, Theme, Ui, rect, theme as t};
@@ -200,7 +200,7 @@ impl Inside {
     fn inside_of(&mut self, ui: &mut Ui, id: u64, what: impl FnOnce(&mut Inside, &mut Ui)) {
         let mut kept = self.kept.remove(&id).unwrap_or_default();
         self.exchange(&mut kept);
-        ui.part(id, |ui| what(self, ui));
+        ui.ids_of(id, |ui| what(self, ui));
         self.exchange(&mut kept);
         self.kept.insert(id, kept);
     }
@@ -700,7 +700,7 @@ impl Inside {
                     };
                     let id = placed[next].0.id;
                     (self.keyed, self.last) = (Some(id), id);
-                    ui.part(id, |ui| ui.give_keys(Id::of("panel")));
+                    ui.ids_of(id, |ui| ui.give_keys(Id::of("panel")));
                 }
             }
             Arrange::Gather => self.gather = true,
@@ -751,6 +751,12 @@ impl Inside {
             _ => anyhow::bail!("Only settings and nodes can be pinned"),
         }
         Ok(())
+    }
+
+    /// The nodes that settings show: the last picked one, and those pinned.
+    pub fn nodes_shown(&self) -> Vec<Name> {
+        let pins = self.kept.values().filter_map(|k| k.pin.as_ref()?.node.as_ref());
+        self.now.nodes.last().into_iter().chain(pins).cloned().collect()
     }
 
     /// Settings that are pinned to something that is gone follow what is picked again.
@@ -842,6 +848,7 @@ impl Inside {
         self.desk.jobs().start(
             "layout",
             "Layout",
+            Urgency::Panel,
             move |_| write(&file, &text),
             move |did| {
                 drop(writes);

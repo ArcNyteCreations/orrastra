@@ -1,0 +1,17 @@
+[package]
+name = "orrastra-geometry"
+description = "Points, faces and curves as columns of blocks, and the formulas that run over them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+libm = "0.2" # the same digits on every system, which the system's own maths doesn't give
+orrastra-jobs = { path = "../jobs" }
+orrastra-store = { path = "../store" }
+
+[lints]
+workspace = true

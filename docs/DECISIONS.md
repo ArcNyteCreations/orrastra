@@ -39,12 +39,21 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **An old object with a motion or a used shape keeps its place in the shape** (stage 2): its own place then starts at zero, and its origin where the old app turned it about.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
+- **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
+- **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
+- **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
+- **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
+- **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 
 ## Open
+
+- **A window beside the main one has a card of its own** (stage 2, piece 19): `Painter` stays as it is, and one stuck window holds up no other. The price: shapes and letters are on the card twice when two windows
+  show them. To be measured with big scenes (piece 21); the other way is one painter for all windows.
 
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut
@@ -63,4 +72,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
-- **How "the same" is judged against the old app's answers** (stage 2 for data and nodes, stage 3 for pictures).
+- **How "the same" is judged for pictures against the old app's** (stage 3).
+- **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
+  something it hangs on changes, or until it is asked for. For the owner to feel in the build.

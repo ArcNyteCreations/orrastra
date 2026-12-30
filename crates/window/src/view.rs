@@ -88,7 +88,13 @@ impl Inside {
         let id = Id::of("view");
         ui.picture(view, 0);
         let label = format!("3D view, {} objects", parts.all.len());
-        ui.say(id, Role::GraphicsObject, &label, view, |_| {});
+        let picked = match (&self.now.picked[..], &self.now.active) {
+            ([], _) => "Nothing is picked".into(),
+            ([one], _) => format!("Picked: {}", self.now.scene.label(one)),
+            (all, Some(active)) => format!("{} picked, the last one {}", all.len(), self.now.scene.label(active)),
+            (all, None) => format!("{} picked", all.len()),
+        };
+        ui.say(id, Role::GraphicsObject, &label, view, |n| n.set_value(picked));
 
         let was_dragging = self.drag.is_some();
         self.follow(ui, view);

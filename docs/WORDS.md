@@ -32,9 +32,24 @@ wrong way costs a reader more than no name at all.
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
+| result | What a node made. It never changes, and is known by its key | |
+| key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
+| want, `nodes::Want` | A node whose result someone asks for | |
+| wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
+| given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
+| block, `store::Block` | Data that never changes, known by its sum | |
+| pack | A file of blocks, one after the other | |
+| column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
+| formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
+| shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
+| panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
+| area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
+| workspace, `layout::Workspace` | Panels of the main window under a name | |
+| layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | part, `view::Part` | One object as the 3D view draws it | `core::Part`: a part of the speed trial. `Work::part`: a named stretch of card time |
@@ -50,9 +65,17 @@ wrong way costs a reader more than no name at all.
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
 | `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
-| `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
+| `core::Look` | What belongs to the window and not to the scene: camera, shading, what commands ask of the panels. Not undone |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
+| `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
+| `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
+| `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
+| `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
+| `geometry::Evaluator` | Runs formulas over a few rows at a time |
+| `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
+| `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
+| `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `gpu::Screen` | The window's surface: shows finished pictures |
 | `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
@@ -62,6 +85,9 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
-| `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
+| `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
+| `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
+| `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |
+| `app::Open` | One window on the desktop |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

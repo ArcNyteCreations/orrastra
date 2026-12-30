@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use orrastra_core::{Editor, RowKind};
+use orrastra_nodes::Facts;
 use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
-use orrastra_ui::{Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::form::numeric;
+use crate::nodes::shade;
 use crate::{Inside, names};
 
 /// Steps of an object shown under each other.
@@ -28,6 +30,8 @@ enum Line<'a> {
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
     Note(String),
+    /// One line of why a node has no result.
+    Wrong(String, Color),
     Gap,
 }
 
@@ -37,9 +41,59 @@ impl Line<'_> {
             Line::Head(..) => 34.0,
             Line::Set(..) => 28.0,
             Line::Note(_) => 24.0,
+            Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
         }
     }
+}
+
+/// A text in lines no wider than this.
+fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last_mut().expect("there is one");
+        let longer = if last.is_empty() {
+            word.into()
+        } else {
+            format!("{last} {word}")
+        };
+        if last.is_empty() || ui.width(&longer, Face::Plain, t::SMALL) <= wide {
+            *last = longer;
+        } else {
+            lines.push(word.into());
+        }
+    }
+    lines
+}
+
+fn size(facts: &Facts) -> String {
+    let many = |x: u64, one, more| match x {
+        1 => format!("1 {one}"),
+        _ => format!("{} {more}", grouped(x)),
+    };
+    let mut text = many(facts.points, "point", "points");
+    if facts.faces > 0 {
+        text += &format!(", {}", many(facts.faces, "face", "faces"));
+    }
+    if let Some([low, high]) = facts.bounds {
+        let [x, y, z] = std::array::from_fn(|i| (f64::from(high[i] - low[i]) * 1000.0).round() / 1000.0);
+        text += &format!(", {x} × {y} × {z} m");
+    }
+    text
+}
+
+/// 1,234,567
+fn grouped(x: u64) -> String {
+    let digits = x.to_string();
+    let start = digits.len() % 3;
+    let mut text = digits[..start].to_string();
+    for (i, digit) in digits[start..].chars().enumerate() {
+        if i % 3 == 0 && !text.is_empty() {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 impl Inside {
@@ -322,6 +376,7 @@ impl Inside {
         side.cut_bottom(4.0);
 
         let wanted = self.settings_filter.to_lowercase();
+        let told = self.told.get();
         let mut lines = vec![];
         // Where it is comes first, then its shape, then what is changed less often.
         let (first, rest): (Vec<_>, Vec<_>) = object_settings()
@@ -346,13 +401,13 @@ impl Inside {
             }
             let head = Id::of(("open", &**name));
             let open = self.is_open(head, i < 2, &wanted);
-            // an id that was drawn by chance says nothing to a person
-            lines.push(Line::Head(
-                head,
-                title,
-                if name.starts_with('~') { "" } else { name },
-                open,
-            ));
+            lines.push(Line::Head(head, title, if is_id(name) { "" } else { name }, open));
+            if let Some((wrong, why)) = told.wrong.get(name) {
+                let why = fitted(ui, why, side.w - 36.0);
+                lines.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
+            } else if let Some(facts) = told.facts.get(name) {
+                lines.push(Line::Note(size(facts)));
+            }
             if open {
                 all.iter().for_each(|s| fields(&mut lines, Of::Node(name, node), s));
                 if known.is_none() {
@@ -420,6 +475,9 @@ impl Inside {
                     Line::Set(of, s, n) => self.setting(ui, r, *of, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
+                    }
+                    Line::Wrong(text, color) => {
+                        ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, *color);
                     }
                     Line::Gap => {}
                 }
@@ -599,7 +657,13 @@ fn row_id(name: &str, light: bool) -> Id {
     Id::of(("row", name, light))
 }
 
-fn title(node: &Node) -> &str {
+/// Whether it was drawn by chance, and so says nothing to a person.
+pub fn is_id(name: &str) -> bool {
+    name.starts_with('~')
+}
+
+/// What people call a type of node.
+pub fn title(node: &Node) -> &str {
     kind(&node.kind).map_or(&node.kind, |k| &k.name)
 }
 

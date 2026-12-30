@@ -1,6 +1,6 @@
 # How Orrastra is put together
 
-The core design of stage 1. The plan's section 3 says what it is for; this says how. What is settled in code is in [DECISIONS.md](DECISIONS.md).
+The core design, as it is built. The plan's section 3 says what it is for; this says how. What is settled in code is in [DECISIONS.md](DECISIONS.md).
 
 ## The parts
 
@@ -9,7 +9,12 @@ The core design of stage 1. The plan's section 3 says what it is for; this says 
 | `slang` | Build scripts turn Slang files into programs for the card | everything else |
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
-| `core` | The one list of commands, tools that are dragged, undo, jobs, Python, what the panels read | the card, toolkits |
+| `jobs` | The workers: long work beside the window, by urgency, a big job shared out | everything else |
+| `store` | Data in blocks that never change, in memory or on disk | what the data is |
+| `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
+| `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
+| `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
+| `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
@@ -88,15 +93,42 @@ can show one node, each with its own place and origin.
 - One description a type: name, group, inputs, outputs, and settings with unit, limits, usual range, step, choices, help and default. The
   settings panel, search, Python, AI and checks read it. The 524 old types come from the table exported in stage 0; a type
   that Rust can work out adds a function. One it can't yet is shown with all its settings and marked "not here yet".
-- **A result's key holds everything the result depends on**, in 128 bits or more (BLAKE3): the type, *the version of the code that works it out*,
-  the settings, the keys of what is wired in, and whatever else the type declares it reads: the frame, a file (by its content, not its path), the camera or other parts of
-  the scene. A type can only read what it declared: its function is given nothing else.
-- So a correction to a node makes its old results old, on disk too, and "looks exactly the same" for a finished town means keeping
-  results with their keys pinned.
-- **Working out:** a new version is compared with the last by pointers, only new keys are worked out, on all cores, and an old result stays in view until
-  the new one is there. Results have a memory budget.
 - Expressions and formulas in old scenes are written in Python's grammar with Python's number rules. They get a small evaluator in Rust that gives the
   same numbers. Opening a scene never needs Python.
+
+## Results
+
+- **What runs through a wire** (`nodes::Data`) is a formula, a shape (a recipe), or geometry: points, faces and curves as columns. Everything counts in 64 bits.
+- **A column is a list of blocks** of at most 65,536 rows. A node that changes one column shares the others. A **block** never changes and is known by the BLAKE3 of what is in it, so the same
+  data is there once. What was not used for longest goes to disk (packs: files of blocks one after the other, each checked when it is read back, gone when the app ends) once results hold more than
+  2 GB, and comes back when it is read. Piece 5 of stage 2 makes that one budget for everything, with a cache that stays.
+- **A formula is data:** a short list of steps over columns. `value` wires carry one, not numbers, as in the old app and in Blender. One evaluator runs it over a block of rows, with 32-bit numbers like the old app, so a formula on a billion points needs memory for a few blocks.
+  A number that goes into a vector or the other way round is changed on the way.
+- **A type's function** (`nodes::NodeCode`) has a version and says what it reads besides settings and wires, and how much it holds: *quick* ones make formulas and shapes and touch no rows, *row by row* ones go block by block and work at any size, *whole* ones say beforehand how many bytes they
+  need, and one that needs too many says so in words and doesn't begin. *Upstream* ones have what comes before them worked out themselves, as often as they want and with something given in
+  place of a node: loops, groups and simulations. The function gets what it declared and nothing else.
+- **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
+  reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
+- So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
+- **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys and expressions go in there; it notes the other nodes an expression looks at, and a change to those asks again.
+- **Whoever wants something says what and how urgent** (`Engine::want`): under the hand, in view, for a panel, ahead. Only what is wanted is worked out. The next want replaces the last: versions are compared by pointer, on a worker, and only
+  new keys are worked out, on all cores. What nobody wants any more is stopped, except in a drag, where it may finish within 0.3 s, so that a slow node shows something under way.
+- **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. The result is the same bytes whatever the number of threads.
+- **Results come in one at a time.** What is not there yet shows the last one, marked as old. A box and the counts are kept beside a result, with a key of their own, and are read without loading it.
+- **An object that changes together with its shape** (joined, cut, applied, made its own) is shown as it was until the new shape is there, and all others with it, for a tenth of a second at most. After that everything else goes on, and that object keeps the shape it had.
+- **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
+  possible, and the view marks it.
+- **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
+
+## When a result is "the same"
+
+As the old app's, for data and nodes. For pictures it is still open.
+
+- Counts, order, kinds, names, text, whole numbers, on and off: equal.
+- Numbers: within 0.00001 of the biggest value in their column, and places also within 0.01 mm, or 0.000001 of their own size where that is more, so one huge value hides nothing. The old answers hold 7 digits and the old app mostly worked in 32 bits.
+- Shapes: the surface within 0.01 mm, or 0.00001 of the size where that is more; inside is inside. Far from the surface a distance is a guide, and only its sign counts.
+
+`nodes/tests/answers.rs` checks nodes, `view/tests/picture.rs` shapes.
 
 ## Commands: the one list of tools
 
@@ -111,19 +143,32 @@ can show one node, each with its own place and origin.
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
 - **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
-- "Where am I" is one value, the workspace. It decides the tool column and the open panels.
+- What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
 
 ## Jobs
 
 A name, a stop flag and a key. Progress comes with the first job that can tell how far it is. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
-pointless. A job never changes the scene: it hands its result to the scene thread. The window lists what runs
+pointless. Each has an urgency, which may rise while it waits. A job never changes the scene: it hands its result to the scene thread. The window lists what runs
 longer than a moment, with a stop button.
 
 ## What panels read
 
 Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job and published like the state.
 It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and keeps the cards that did not change. The window touches only rows and cards it shows.
+
+## Panels and windows
+
+- **A window is a tree of areas** (`window/layout.rs`): one panel, or two areas with a border. The main window has a tree for each workspace. A window beside it has one of its own, stays when the
+  workspace changes, and has no bars. Closing it brings its panel back to where it came from; a hidden panel stands there meanwhile.
+- **A panel has an id that is never given twice.** What an editor remembers in one panel (place, search, pin) is kept under it (`Kept`) and put in place while that panel is drawn, so two node editors don't
+  know of each other. A new thing an editor remembers goes there. Ids of the toolkit are the panel's own too (`Ui::ids_of`): the same button in two panels is two buttons.
+- **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
+  read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory-startup` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
+- **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.
+- **Colors go by the names of the dark theme** (`ui/theme.rs`) and are changed to those of the other themes when a frame goes to the card. What lies over the 3D view keeps the dark ones. A test holds text to 4.5 : 1 and marks to 3 : 1 in each.
+- Size is one number on top of the screen's own scale. It changes how many pixels a point has, so all of it follows: text, hands, node cards.
+- What takes more room than there is folds into one button (menus), one list (workspaces) or scrolls. Nothing is cut off without a way to it.
 
 ## Python: processes of its own
 

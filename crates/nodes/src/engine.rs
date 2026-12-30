@@ -1,0 +1,983 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use orrastra_geometry::{Bench, Domain};
+use orrastra_jobs::{Job, Jobs, Urgency};
+use orrastra_scene::{Name, Scene};
+use orrastra_store::{Block, Store, Sum};
+
+use crate::call::muted;
+use crate::plan::{Codes, How, Plan, Spec, Within};
+use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
+
+/// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
+/// the hand from one place to the next would never show anything.
+const GRACE: Duration = Duration::from_millis(300);
+/// Quick nodes one thread does at a time.
+const BATCH: usize = 64;
+/// Results that are kept though nobody wants them now, for undo and for going back and forth.
+const SPARE: usize = 20_000;
+
+/// Something to be worked out.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Want {
+    pub node: Name,
+    /// Only what is told about its results, not the results.
+    pub facts: bool,
+}
+
+/// Why there is no result, or none yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wrong {
+    /// It could not be worked out, for this reason.
+    Failed(Name),
+    /// Orrastra can't work out nodes of this type yet.
+    NotYet(Name),
+    /// Something it needs is not there: this node has the reason.
+    Waits(Name),
+}
+
+/// How it stands with something that is wanted.
+#[derive(Clone, Default)]
+pub struct Outcome {
+    /// What came out of each output, last time it could be worked out.
+    pub data: Option<Arc<[Data]>>,
+    /// The scene is further by now, and this shows how it was.
+    pub old: bool,
+    pub wrong: Option<Wrong>,
+}
+
+/// How it stands with everything that somebody wants. It never changes: the next one replaces it.
+#[derive(Clone, Default)]
+pub struct Results {
+    /// Counts up, so another number means there is news.
+    pub number: u64,
+    /// The version of the scene they are for.
+    pub version: u64,
+    pub scene: Scene,
+    /// Nothing more will come for this version.
+    pub done: bool,
+    pub all: HashMap<Want, Outcome>,
+    /// The nodes that have no result, among those that something wanted hangs on.
+    pub wrong: HashMap<Name, Wrong>,
+    /// How many nodes had to be worked out for this version.
+    pub worked: usize,
+}
+
+/// Works out nodes on the workers of [`Jobs`], and keeps what came of them. Whoever wants something has a name, and what it
+/// wants next replaces what it wanted before. A copy is the same engine.
+#[derive(Clone)]
+pub struct Engine(Arc<Shared>);
+
+struct Shared {
+    jobs: Jobs,
+    store: Store,
+    codes: Codes,
+    news: Box<dyn Fn() + Send + Sync>,
+    number: AtomicU64,
+    asked: Mutex<HashMap<Name, Asked>>, // held for a moment only, so the window can ask
+    state: Mutex<State>,
+}
+
+/// What someone asked for and nobody has looked at yet.
+#[derive(Default)]
+struct Asked {
+    next: Option<Next>,
+    planning: bool,
+}
+
+#[derive(Default)]
+struct State {
+    whos: HashMap<Name, Who>,
+    tasks: HashMap<Key, Task>,
+    made: HashMap<Key, Made>,
+    /// Quick ones that can be done now, by urgency.
+    quick: [VecDeque<Key>; 5],
+    /// Others that can, and get a job each.
+    ready: Vec<Key>,
+    /// Results that are to be tried again.
+    outside: HashSet<Key>,
+    helpers: usize,
+    count: u64,
+    /// The blocks of all results: how many times each is in them, and how long it is.
+    blocks: HashMap<Sum, (usize, u64)>,
+    /// All of them together, each counted once.
+    bytes: u64,
+    /// Not before the count is here, results are thrown away again.
+    swept: u64,
+    spent: Vec<Round>,
+}
+
+/// A result that is kept.
+struct Made {
+    data: Did,
+    used: u64,
+}
+
+type Did = Result<Arc<[Data]>, Broke>;
+
+#[derive(Clone)]
+enum Broke {
+    Here(Wrong),
+    /// Something that comes into it.
+    Before,
+    /// Not its own fault: the disk was full, or the person stopped it. The next version tries again.
+    Outside(Wrong),
+}
+
+/// Something that is not worked out yet.
+struct Task {
+    number: u64,
+    spec: Arc<Spec>,
+    urgency: Urgency,
+    /// How many of its inputs are not there.
+    missing: usize,
+    /// What waits for it.
+    after: Vec<Key>,
+    job: Option<Arc<Job>>,
+    /// When its job ends in any case, because only an old version needs it.
+    until: Option<Instant>,
+}
+
+/// Someone who wants something.
+#[derive(Default)]
+struct Who {
+    plan: Option<Plan>,
+    /// The newest version, and before it an older one that is almost done.
+    rounds: VecDeque<Round>,
+    /// The last good result, and the round it is from.
+    shown: HashMap<Want, (u64, Key, Arc<[Data]>)>,
+    /// Counts what there is to tell.
+    number: u64,
+    /// They were told, and did not look yet.
+    told: bool,
+    results: Arc<Results>,
+}
+
+struct Next {
+    version: u64,
+    scene: Scene,
+    time: Time,
+    urgency: Urgency,
+    wants: Finds,
+}
+
+type Finds = Box<dyn FnOnce(&Scene) -> Vec<Want> + Send>;
+
+/// One version of what someone wants.
+struct Round {
+    number: u64,
+    version: u64,
+    scene: Scene,
+    began: Instant,
+    wants: Vec<(Want, Arc<Spec>)>,
+    /// How much had to be worked out for it, and what of that is not done.
+    worked: usize,
+    needs: HashSet<Key>,
+}
+
+impl Engine {
+    /// `news` is called from other threads whenever there are new results for somebody. `more` adds to the codes there are, or
+    /// takes the place of one: for tests.
+    pub fn new(
+        jobs: &Jobs,
+        store: &Store,
+        more: &'static [NodeCode],
+        news: impl Fn() + Send + Sync + 'static,
+    ) -> Engine {
+        Engine(Arc::new(Shared {
+            jobs: jobs.clone(),
+            store: store.clone(),
+            codes: Arc::new(crate::codes().chain(more).map(|c| (c.of, c)).collect()),
+            news: Box::new(news),
+            number: AtomicU64::new(0),
+            asked: Mutex::default(),
+            state: Mutex::default(),
+        }))
+    }
+
+    /// Asks for what `wants` finds in this version of the scene, in place of what `who` wanted before. Takes no time here.
+    pub fn want(
+        &self,
+        who: &str,
+        version: u64,
+        scene: &Scene,
+        time: Time,
+        urgency: Urgency,
+        wants: impl FnOnce(&Scene) -> Vec<Want> + Send + 'static,
+    ) {
+        let next = Next {
+            version,
+            scene: scene.clone(),
+            time,
+            urgency,
+            wants: Box::new(wants),
+        };
+        let name = Name::from(who);
+        let planning = {
+            let mut asked = lock(&self.0.asked);
+            let asked = asked.entry(name.clone()).or_default();
+            asked.next = Some(next);
+            std::mem::replace(&mut asked.planning, true)
+        };
+        if !planning {
+            self.plan(name, urgency);
+        }
+    }
+
+    /// Another number means that [`Engine::results`] has something new for somebody. Takes no time.
+    pub fn number(&self) -> u64 {
+        self.0.number.load(Ordering::Acquire)
+    }
+
+    /// The newest there is for someone. Goes through all they want, so for jobs.
+    pub fn results(&self, who: &str) -> Arc<Results> {
+        self.state().results(who)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.0.state)
+    }
+
+    fn tell(&self) {
+        self.0.number.fetch_add(1, Ordering::AcqRel);
+        (self.0.news)();
+    }
+
+    fn plan(&self, who: Name, urgency: Urgency) {
+        let ends = PlanEnds(self.clone(), who);
+        let work = move |_: &Arc<Job>| {
+            ends.0.plan_next(&ends.1);
+            Ok(())
+        };
+        self.0.jobs.start("", "Nodes", urgency, work, |_| {});
+    }
+
+    /// Finds out what there is to do for the newest version someone asked for.
+    fn plan_next(&self, name: &Name) {
+        let next = lock(&self.0.asked).get_mut(name).and_then(|a| a.next.take());
+        let Some(next) = next else { return };
+        let plan = self.state().whos.get_mut(name).and_then(|w| w.plan.take());
+        let mut plan = match plan {
+            Some(mut plan) => {
+                plan.go_to(next.scene.clone(), next.time);
+                plan
+            }
+            None => {
+                let within = Within {
+                    scene: next.scene.clone(),
+                    time: next.time,
+                    given: Arc::default(),
+                };
+                Plan::new(&self.0.codes, within)
+            }
+        };
+        let specs = (next.wants)(&next.scene).into_iter().map(|want| {
+            let spec = plan.spec(&want.node);
+            let spec = if want.facts { spec.facts() } else { spec };
+            (want, spec)
+        });
+        let wants: Vec<_> = specs.collect();
+        let mut state = self.state();
+        let (old, hurry) = state.begin(name, next.version, next.urgency, wants, plan);
+        self.0.jobs.hurry(&hurry, next.urgency);
+        self.go_on(&mut state);
+        let news = state.news([name.clone()]);
+        drop(state);
+        drop(old); // can be many, so not while others wait for the lock
+        if news {
+            self.tell();
+        }
+    }
+
+    pub(crate) fn codes(&self) -> &Codes {
+        &self.0.codes
+    }
+
+    /// Hands out what can be done now.
+    fn go_on(&self, state: &mut State) {
+        for key in std::mem::take(&mut state.ready) {
+            self.start(state, key);
+        }
+        let waiting: usize = state.quick.iter().map(VecDeque::len).sum();
+        let wanted = waiting.div_ceil(BATCH).min(self.0.jobs.threads());
+        for _ in state.helpers..wanted {
+            let first = state.quick.iter().position(|q| !q.is_empty());
+            let urgency = first.map_or(Urgency::Ahead, |i| Urgency::ALL[i]);
+            state.helpers += 1;
+            let helper = Helper(self.clone());
+            let work = move |job: &Arc<Job>| {
+                helper.0.quick(job);
+                Ok(())
+            };
+            self.0.jobs.start("", "Nodes", urgency, work, |_| {});
+        }
+    }
+
+    /// Does some of the quick nodes, then lets others have the thread.
+    fn quick(&self, job: &Arc<Job>) {
+        let bench = Bench {
+            job: job.clone(),
+            store: self.0.store.clone(),
+        };
+        let mut batch = vec![];
+        {
+            let mut state = self.state();
+            while batch.len() < BATCH {
+                let Some(key) = state.quick.iter_mut().find_map(VecDeque::pop_front) else {
+                    break;
+                };
+                let inputs = state.inputs(&key);
+                let Some(task) = state.tasks.get(&key) else { continue }; // nobody needs it any more
+                batch.push((key, task.number, task.spec.clone(), inputs));
+            }
+        }
+        let batch: Vec<_> = batch
+            .into_iter()
+            .map(|(key, number, spec, inputs)| {
+                (key, number, Some(inputs.and_then(|i| self.work_out(&spec, &i, &bench))))
+            })
+            .collect();
+        self.done(batch);
+    }
+
+    fn start(&self, state: &mut State, key: Key) {
+        let inputs = state.inputs(&key);
+        let Some(task) = state.tasks.get_mut(&key) else { return };
+        let spec = task.spec.clone();
+        let ends = Ends {
+            engine: self.clone(),
+            key,
+            number: task.number,
+            did: None,
+        };
+        let name = match &spec.how {
+            How::Code { kind, .. } => kind.name.clone(),
+            _ => spec.node.clone(),
+        };
+        let work = move |job: &Arc<Job>| {
+            let mut ends = ends;
+            let bench = Bench {
+                job: job.clone(),
+                store: ends.engine.0.store.clone(),
+            };
+            let did = inputs.and_then(|inputs| ends.engine.work_out(&spec, &inputs, &bench));
+            if did.is_ok() || !job.stopped() {
+                ends.did = Some(did);
+            }
+            Ok(())
+        };
+        let job = self.0.jobs.start("", &name, task.urgency, work, |_| {});
+        if let Some(until) = task.until {
+            job.stop_at(until);
+        }
+        task.job = Some(job);
+    }
+
+    /// Takes in what came of these, starts what waited for them, and tells whoever wants to know. Nothing came of one that was
+    /// stopped.
+    fn done(&self, all: Vec<(Key, u64, Option<Did>)>) {
+        let mut state = self.state();
+        let mut whos = HashSet::new();
+        for (key, number, did) in all {
+            whos.extend(state.done(key, number, did));
+        }
+        self.go_on(&mut state);
+        let news = state.news(whos);
+        let gone = state.sweep(self.0.store.hold());
+        drop(state);
+        drop(gone);
+        if news {
+            self.tell();
+        }
+    }
+
+    /// What came of something, if that is kept.
+    pub(crate) fn known(&self, key: &Key) -> Option<Arc<[Data]>> {
+        let mut state = self.state();
+        state.count += 1;
+        let now = state.count;
+        let made = state.made.get_mut(key)?;
+        made.used = now;
+        made.data.as_ref().ok().cloned()
+    }
+
+    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>) {
+        self.state().keep(key, Ok(data.clone()));
+    }
+
+    /// Works something out in this thread. The error says why not.
+    pub(crate) fn work(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Result<Arc<[Data]>, String> {
+        self.work_out(spec, inputs, bench).map_err(|e| match e {
+            Broke::Here(why) | Broke::Outside(why) => why.to_string(),
+            Broke::Before => String::new(),
+        })
+    }
+
+    fn work_out(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
+        let did = catch_unwind(AssertUnwindSafe(|| self.data(spec, inputs, bench)));
+        did.unwrap_or_else(|_| Err(Broke::Here(Wrong::Failed("Something in it broke".into()))))
+    }
+
+    fn data(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
+        let come = spec.inputs.iter().zip(inputs);
+        let come = come.map(|((to, _, out), data)| (*to, data.get(*out).cloned().unwrap_or(Data::Nothing)));
+        let come: Vec<(usize, Data)> = come.collect();
+        let did = match &spec.how {
+            How::There(data) => Ok(data.clone()),
+            How::Cannot(why) => return Err(Broke::Here(why.clone())),
+            How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
+            How::Code {
+                code,
+                kind,
+                settings,
+                muted: is_muted,
+                time,
+                within,
+            } => {
+                let upstream = within.as_ref().map(|within| Upstream {
+                    plan: Plan::new(self.codes(), within.clone()).into(),
+                    engine: self,
+                    bench,
+                    within,
+                    node: &spec.node,
+                    kind,
+                });
+                let call = Call {
+                    bench,
+                    kind,
+                    settings,
+                    inputs: &come,
+                    time: *time,
+                    upstream,
+                };
+                let needs = match code.sort {
+                    Sort::Whole(needs) if !is_muted => needs(&call).and_then(|bytes| bench.needs(bytes)),
+                    _ => Ok(()),
+                };
+                needs.and_then(|()| if *is_muted { muted(&call) } else { (code.work)(&call) })
+            }
+        };
+        did.map(Arc::from).map_err(|e| {
+            let why = Wrong::Failed(format!("{e:#}").into());
+            match e.chain().any(|e| e.is::<std::io::Error>()) {
+                true => Broke::Outside(why),
+                false => Broke::Here(why),
+            }
+        })
+    }
+}
+
+fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
+    let Data::Geometry(geometry) = data else {
+        return Ok(Data::Nothing);
+    };
+    let many = |domain| geometry.rows(domain).many();
+    Ok(Data::Facts(Facts {
+        points: many(Domain::Point),
+        corners: many(Domain::Corner),
+        faces: many(Domain::Face),
+        bounds: geometry.bounds(bench)?,
+    }))
+}
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Wrong::Failed(why) => f.write_str(why),
+            Wrong::NotYet(name) => write!(f, "{name} is not here yet"),
+            Wrong::Waits(node) => write!(f, "Waits for {node}"),
+        }
+    }
+}
+
+/// Goes when a plan is made, also when its job was stopped before it began.
+struct PlanEnds(Engine, Name);
+
+impl Drop for PlanEnds {
+    fn drop(&mut self) {
+        if self.0.0.jobs.over() {
+            return;
+        }
+        let urgency = {
+            let mut asked = lock(&self.0.0.asked);
+            let Some(asked) = asked.get_mut(&self.1) else { return };
+            asked.planning = asked.next.is_some();
+            asked.next.as_ref().map(|next| next.urgency)
+        };
+        if let Some(urgency) = urgency {
+            self.0.plan(self.1.clone(), urgency);
+        }
+    }
+}
+
+/// The same for a thread that does quick nodes.
+struct Helper(Engine);
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        if self.0.0.jobs.over() {
+            return;
+        }
+        let mut state = self.0.state();
+        state.helpers -= 1;
+        self.0.go_on(&mut state);
+    }
+}
+
+/// The same for the job of one node.
+struct Ends {
+    engine: Engine,
+    key: Key,
+    number: u64,
+    did: Option<Did>,
+}
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        if !self.engine.0.jobs.over() {
+            self.engine.done(vec![(self.key, self.number, self.did.take())]);
+        }
+    }
+}
+
+impl State {
+    fn next(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped, and the jobs that
+    /// someone waits for now.
+    fn begin(
+        &mut self,
+        name: &Name,
+        version: u64,
+        urgency: Urgency,
+        wants: Vec<(Want, Arc<Spec>)>,
+        plan: Plan,
+    ) -> (Vec<Round>, Vec<Arc<Job>>) {
+        for key in std::mem::take(&mut self.outside) {
+            if let Some(made) = self.made.remove(&key) {
+                self.uncount(&made.data);
+            }
+        }
+        let number = self.next();
+        let (mut needs, mut order) = (HashSet::new(), vec![]);
+        let mut left: Vec<Arc<Spec>> = wants.iter().map(|(_, s)| s.clone()).collect();
+        while let Some(spec) = left.pop() {
+            if let Some(made) = self.made.get_mut(&spec.key) {
+                made.used = number;
+            } else if needs.insert(spec.key) {
+                left.extend(spec.inputs.iter().filter(|_| spec.waits()).map(|(_, s, _)| s.clone()));
+                order.push(spec);
+            }
+        }
+        let (mut new, mut hurry) = (vec![], vec![]);
+        for spec in &order {
+            if let Some(task) = self.tasks.get_mut(&spec.key) {
+                let more = urgency < task.urgency;
+                (task.until, task.urgency) = (None, task.urgency.min(urgency));
+                match &task.job {
+                    Some(job) => hurry.push(job.clone()),
+                    // it is in a slower line already
+                    None if more && task.missing == 0 && spec.quick() => {
+                        self.quick[urgency as usize].push_back(spec.key)
+                    }
+                    None => {}
+                }
+                continue;
+            }
+            let number = self.next();
+            let task = Task {
+                number,
+                spec: spec.clone(),
+                urgency,
+                missing: 0,
+                after: vec![],
+                job: None,
+                until: None,
+            };
+            self.tasks.insert(spec.key, task);
+            new.push(spec);
+        }
+        for spec in new {
+            let before: HashSet<Key> = spec
+                .inputs
+                .iter()
+                .filter(|_| spec.waits())
+                .map(|(_, s, _)| s.key)
+                .collect();
+            let mut missing = 0;
+            for key in before {
+                if let Some(task) = self.tasks.get_mut(&key) {
+                    task.after.push(spec.key);
+                    missing += 1;
+                }
+            }
+            self.tasks.get_mut(&spec.key).expect("just put in").missing = missing;
+            if missing == 0 {
+                self.can_go(spec.key);
+            }
+        }
+
+        let who = self.whos.entry(name.clone()).or_default();
+        let round = Round {
+            number,
+            version,
+            scene: plan.scene().clone(),
+            wants,
+            began: Instant::now(),
+            worked: needs.len(),
+            needs,
+        };
+        who.plan = Some(plan);
+        let mut old: Vec<Round> = vec![];
+        // the newest so far may go on for a moment, unless there is one before it that does
+        let last = who.rounds.pop_back();
+        old.extend(who.rounds.pop_front_if(|r| r.began.elapsed() > GRACE));
+        match last {
+            Some(last) if !last.needs.is_empty() && who.rounds.is_empty() && last.began.elapsed() < GRACE => {
+                who.rounds.push_back(last);
+            }
+            last => old.extend(last),
+        }
+        who.rounds.push_back(round);
+        old.iter().for_each(|round| self.let_go(round));
+        self.limit(name);
+        (old, hurry)
+    }
+
+    /// What only the older of two versions needs ends when that one's time is over.
+    fn limit(&mut self, name: &Name) {
+        let Some(first) = self.whos.get(name).filter(|w| w.rounds.len() > 1).map(|w| &w.rounds[0]) else {
+            return;
+        };
+        let until = first.began + GRACE;
+        let only = first.needs.iter().filter(|key| !self.needed(key, true));
+        for key in only.copied().collect::<Vec<_>>() {
+            if let Some(task) = self.tasks.get_mut(&key) {
+                task.until = Some(until);
+                if let Some(job) = &task.job {
+                    job.stop_at(until);
+                }
+            }
+        }
+    }
+
+    /// Whether anybody needs it, or needs it for the newest version.
+    fn needed(&self, key: &Key, newest: bool) -> bool {
+        let all = self.whos.values().map(|w| &w.rounds);
+        all.into_iter().any(|r| {
+            r.iter()
+                .rev()
+                .take(if newest { 1 } else { 2 })
+                .any(|r| r.needs.contains(key))
+        })
+    }
+
+    /// Stops what only this one needed.
+    fn let_go(&mut self, round: &Round) {
+        for key in &round.needs {
+            if self.needed(key, false) {
+                continue;
+            }
+            if let Some(task) = self.tasks.remove(key) {
+                self.leave(key, &task);
+            }
+        }
+    }
+
+    /// For a task that ends before its own job is done: stops that, and no longer waits for anything.
+    fn leave(&mut self, key: &Key, task: &Task) {
+        if let Some(job) = &task.job {
+            job.stop();
+        }
+        for (_, from, _) in &task.spec.inputs {
+            if let Some(from) = self.tasks.get_mut(&from.key) {
+                from.after.retain(|k| k != key);
+            }
+        }
+    }
+
+    /// All that comes into it is there, or can't be.
+    fn can_go(&mut self, key: Key) {
+        let task = &self.tasks[&key];
+        if task.spec.quick() || self.inputs(&key).is_err() {
+            self.quick[task.urgency as usize].push_back(key);
+        } else {
+            self.ready.push(key);
+        }
+    }
+
+    fn inputs(&self, key: &Key) -> Result<Vec<Arc<[Data]>>, Broke> {
+        let Some(spec) = self.tasks.get(key).map(|t| &t.spec).filter(|s| s.waits()) else {
+            return Ok(vec![]);
+        };
+        let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
+            Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
+            _ => Err(Broke::Before),
+        });
+        made.collect()
+    }
+
+    /// Something is done, or was stopped. Gives who hears of it.
+    fn done(&mut self, key: Key, number: u64, did: Option<Did>) -> Vec<Name> {
+        let Some(task) = self.tasks.get_mut(&key) else {
+            if let Some(Ok(data)) = did {
+                self.keep(key, Ok(data)); // nobody waits for it, but it is there
+            }
+            return vec![];
+        };
+        let mine = task.number == number;
+        let did = match did {
+            Some(did) if mine || did.is_ok() => did,
+            None if mine => {
+                let limited = task.job.take().is_some_and(|job| job.limited());
+                if !self.needed(&key, true) {
+                    return self.give_up(&key);
+                }
+                if limited {
+                    self.can_go(key); // the newest version needs it after all
+                    return vec![];
+                }
+                Err(Broke::Outside(Wrong::Failed("It was stopped".into())))
+            }
+            _ => return vec![],
+        };
+        let task = self.tasks.remove(&key).expect("it is there");
+        if !mine {
+            self.leave(&key, &task); // another one was quicker
+        }
+        let again = match &did {
+            Err(Broke::Outside(_)) => true,
+            // what it waited for is to be tried again, or was thrown away to do so
+            Err(Broke::Before) => {
+                let mut before = task.spec.inputs.iter().map(|(_, from, _)| &from.key);
+                before.any(|key| self.outside.contains(key) || !self.made.contains_key(key))
+            }
+            _ => false,
+        };
+        if again {
+            self.outside.insert(key);
+        }
+        self.keep(key, did);
+        for next in task.after {
+            if let Some(next_task) = self.tasks.get_mut(&next) {
+                next_task.missing -= 1;
+                if next_task.missing == 0 {
+                    self.can_go(next);
+                }
+            }
+        }
+        let mut whos = vec![];
+        for (name, who) in &mut self.whos {
+            let theirs = who
+                .rounds
+                .iter_mut()
+                .filter_map(|r| r.needs.remove(&key).then_some(()))
+                .count();
+            if theirs == 0 {
+                continue;
+            }
+            whos.push(name.clone());
+            if who.rounds.iter().any(|r| r.needs.is_empty()) {
+                who.show(&self.made);
+                while who.rounds.len() > 1 && who.rounds.iter().any(|r| r.needs.is_empty()) {
+                    let round = who.rounds.pop_front().expect("there are two");
+                    self.spent.push(round);
+                }
+            }
+        }
+        for round in std::mem::take(&mut self.spent) {
+            self.let_go(&round);
+        }
+        whos
+    }
+
+    /// The versions that needed this and are not the newest end here.
+    fn give_up(&mut self, key: &Key) -> Vec<Name> {
+        let mut gone = vec![];
+        for who in self.whos.values_mut() {
+            gone.extend(who.rounds.pop_front_if(|r| r.needs.contains(key)));
+        }
+        gone.iter().for_each(|round| self.let_go(round));
+        vec![]
+    }
+
+    fn keep(&mut self, key: Key, data: Did) {
+        for block in blocks(&data) {
+            let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
+            if known.0 == 0 {
+                self.bytes += known.1;
+            }
+            known.0 += 1;
+        }
+        let used = self.next();
+        if let Some(old) = self.made.insert(key, Made { data, used }) {
+            self.uncount(&old.data);
+        }
+    }
+
+    fn uncount(&mut self, data: &Did) {
+        for block in blocks(data) {
+            let known = self.blocks.get_mut(&block.sum()).expect("it was counted");
+            known.0 -= 1;
+            if known.0 == 0 {
+                self.bytes -= known.1;
+                self.blocks.remove(&block.sum());
+            }
+        }
+    }
+
+    /// Lets go of the results that were not used for longest, when there are far more than anybody wants. Gives them back, to
+    /// drop them without the lock.
+    fn sweep(&mut self, hold: u64) -> Vec<Made> {
+        let wanted: usize = self.whos.values().map(|w| w.plan.as_ref().map_or(0, Plan::nodes)).sum();
+        let many = 2 * wanted + SPARE;
+        if self.made.len() <= many && self.bytes <= 4 * hold || self.count < self.swept {
+            return vec![];
+        }
+        self.swept = self.count + self.made.len() as u64; // it goes through all, so not after each
+        let inputs = self.tasks.values().flat_map(|t| &t.spec.inputs).map(|(_, s, _)| s.key);
+        let rounds = self.whos.values().flat_map(|w| &w.rounds);
+        let stay: HashSet<Key> = rounds
+            .flat_map(|r| &r.wants)
+            .map(|(_, s)| s.key)
+            .chain(inputs)
+            .collect();
+        let mut all: Vec<(u64, Key)> = self.made.iter().map(|(key, made)| (made.used, *key)).collect();
+        all.sort_unstable_by_key(|(used, _)| *used);
+        let mut gone = vec![];
+        for (_, key) in all {
+            if self.made.len() <= many / 2 && self.bytes <= 2 * hold {
+                break;
+            }
+            if !stay.contains(&key)
+                && let Some(made) = self.made.remove(&key)
+            {
+                self.uncount(&made.data);
+                self.outside.remove(&key);
+                gone.push(made);
+            }
+        }
+        gone
+    }
+
+    /// Counts that there is something new for these. Whether anybody has to be told: not when they were and did not look yet.
+    fn news(&mut self, whos: impl IntoIterator<Item = Name>) -> bool {
+        let mut tell = false;
+        for name in whos {
+            if let Some(who) = self.whos.get_mut(&name) {
+                who.number += 1;
+                tell |= !std::mem::replace(&mut who.told, true);
+            }
+        }
+        tell
+    }
+
+    fn results(&mut self, name: &str) -> Arc<Results> {
+        let Some(who) = self.whos.get_mut(name) else {
+            return Arc::default();
+        };
+        who.told = false;
+        if who.results.number == who.number {
+            return who.results.clone();
+        }
+        who.show(&self.made);
+        let Some(round) = who.rounds.back() else {
+            return who.results.clone();
+        };
+        let mut wrong = HashMap::new();
+        let all = round.wants.iter().map(|(want, spec)| {
+            let shown = who.shown.get(want);
+            let broke = matches!(self.made.get(&spec.key), Some(Made { data: Err(_), .. }));
+            let outcome = Outcome {
+                data: shown.map(|(.., data)| data.clone()),
+                old: shown.is_some_and(|(_, key, _)| *key != spec.key),
+                wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
+            };
+            (want.clone(), outcome)
+        });
+        let all: HashMap<Want, Outcome> = all.collect();
+        who.shown.retain(|want, _| all.contains_key(want));
+        who.results = Arc::new(Results {
+            number: who.number,
+            version: round.version,
+            scene: round.scene.clone(),
+            done: round.needs.is_empty(),
+            all,
+            wrong,
+            worked: round.worked,
+        });
+        who.results.clone()
+    }
+}
+
+fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
+    let geometry = data.iter().flat_map(|d| d.iter()).filter_map(|d| match d {
+        Data::Geometry(geometry) => Some(geometry.blocks()),
+        _ => None,
+    });
+    geometry.flatten()
+}
+
+impl Who {
+    /// Takes over the newest good results.
+    fn show(&mut self, made: &HashMap<Key, Made>) {
+        for round in &self.rounds {
+            for (want, spec) in &round.wants {
+                let known = self.shown.get(want);
+                if known.is_some_and(|(number, key, _)| *number > round.number || *key == spec.key) {
+                    continue;
+                }
+                if let Some(Made { data: Ok(data), .. }) = made.get(&spec.key) {
+                    self.shown.insert(want.clone(), (round.number, spec.key, data.clone()));
+                }
+            }
+        }
+    }
+}
+
+/// Why something has no result. Notes that for every node on the way there.
+fn reason(made: &HashMap<Key, Made>, spec: &Arc<Spec>, wrong: &mut HashMap<Name, Wrong>) -> Wrong {
+    let broke = |spec: &Spec| match made.get(&spec.key) {
+        Some(Made { data: Err(broke), .. }) => Some(broke.clone()),
+        _ => None,
+    };
+    // each after all that comes into it
+    let mut path = vec![(spec, false)];
+    while let Some((here, seen)) = path.pop() {
+        if wrong.contains_key(&here.node) {
+            continue;
+        }
+        let mut before = here.inputs.iter().map(|(_, s, _)| s).filter(|s| broke(s).is_some());
+        let why = match broke(here) {
+            Some(Broke::Here(why) | Broke::Outside(why)) => why,
+            Some(Broke::Before) if !seen => {
+                path.push((here, true));
+                path.extend(before.map(|s| (s, false)));
+                continue;
+            }
+            _ => {
+                let first = before.next().map(|s| (&s.node, wrong.get(&s.node)));
+                match first {
+                    Some((_, Some(Wrong::Waits(node)))) => Wrong::Waits(node.clone()),
+                    Some((node, _)) => Wrong::Waits(node.clone()),
+                    None => Wrong::Waits(here.node.clone()), // what it waited for was let go of
+                }
+            }
+        };
+        wrong.insert(here.node.clone(), why);
+    }
+    wrong[&spec.node].clone()
+}
+
+/// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
