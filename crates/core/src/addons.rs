@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Name, Setting, Value, read_setting};
 
-use crate::commands::{Args, Command, Run, Where, set_more};
+use crate::commands::{Args, Command, Run, Unseen, Where, set_more};
 use crate::python::Host;
 use crate::rights::Rights;
 use crate::{Desk, Urgency, Who, commands, lock};
@@ -799,6 +799,7 @@ fn command(addon: &str, all: &Map) -> Result<&'static Command> {
         at: Where::Anywhere,
         inputs,
         long: true,
+        unseen: Unseen::Left,
         refuses: |_| None,
         run: Run::Addon(keep(addon)),
     })))

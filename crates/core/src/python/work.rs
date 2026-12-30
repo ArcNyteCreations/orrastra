@@ -49,6 +49,7 @@ impl Work {
             edit: Edit::new(State::clone(&from)),
             asked: Asked {
                 picked: from.all_picked(),
+                collections: from.collections.clone(),
                 commands: vec![],
                 questions: vec![],
             },
@@ -230,7 +231,13 @@ impl Work {
 
     fn save(&mut self, path: PathBuf) -> Result<()> {
         let state = &mut self.edit.state;
-        let turn = self.desk.write_file(&state.scene, &path, state.file.as_deref())?;
+        // what the window keeps is about the scene the person has open, not about one this script opened
+        let scene = if self.opened {
+            state.scene.clone()
+        } else {
+            self.desk.whole(state)
+        };
+        let turn = self.desk.write_file(&scene, &path, state.file.as_deref())?;
         state.file = Some(path.clone());
         self.edit.saved = Some(OnDisk {
             path: Some(path.clone()),
@@ -249,6 +256,7 @@ impl Work {
         let mut edit = Edit::new(State::clone(&self.from));
         *edit.scene() = scene;
         edit.pick(vec![]);
+        edit.state.collections = Default::default();
         edit.saved = Some(OnDisk {
             path: file.clone(),
             turn: 0,
@@ -296,15 +304,17 @@ impl Work {
 
 /// What a tool gives back to a script: the id of what it made or picked, or a list when it is more than one.
 pub(crate) fn given(state: &State, made: &[Name], picked: bool) -> Value {
-    let objects: Vec<&Name> = made
-        .iter()
-        .filter(|id| state.scene.objects().get(id).is_some())
-        .collect();
-    let all: Vec<&Name> = match () {
-        () if !objects.is_empty() => objects,
-        () if !made.is_empty() => made.iter().filter(|id| state.scene.nodes().get(id).is_some()).collect(),
-        () if picked => state.picked.iter().collect(),
-        () => vec![],
+    let scene = &state.scene;
+    let of = |known: &dyn Fn(&Name) -> bool| -> Vec<&Name> { made.iter().filter(|id| known(id)).collect() };
+    let sorts = [
+        of(&|id| scene.objects().get(id).is_some()),
+        of(&|id| scene.nodes().get(id).is_some()),
+        of(&|id| scene.collections().get(id).is_some()),
+    ];
+    let all: Vec<&Name> = match sorts.into_iter().find(|all| !all.is_empty()) {
+        Some(all) => all,
+        None if picked => state.picked.iter().collect(),
+        None => vec![],
     };
     match all[..] {
         [] => Value::Null,

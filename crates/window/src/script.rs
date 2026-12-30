@@ -90,9 +90,10 @@ impl Inside {
             (Beside::Done, "Commands"),
             (Beside::Help, "Help"),
         ] {
+            let wide = ui.width(name, Face::Plain, t::BODY) + 24.0;
             if ui.button(
                 Id::of(("beside", name)),
-                right.left(64.0),
+                right.left(wide),
                 name,
                 self.scripting.beside == beside,
             ) {

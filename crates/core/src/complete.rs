@@ -3,7 +3,7 @@
 
 use orrastra_scene::{Kind, Scene};
 
-use crate::commands::{NODES, OBJECTS};
+use crate::commands::{COLLECTIONS, NODES, OBJECTS};
 use crate::{command, commands};
 
 /// The most that is offered; more than that nobody reads.
@@ -43,6 +43,10 @@ pub fn complete(before: &str, scene: &Scene) -> (usize, Vec<Offered>) {
             _ if OBJECTS.contains(&&*input.id) => {
                 let all = scene.objects().iter().map(|(id, _)| scene.label(id));
                 all.map(|label| one(format!("{label}{quote}"), "Object")).collect()
+            }
+            _ if COLLECTIONS.contains(&&*input.id) => {
+                let all = scene.collections().iter().filter_map(|(_, c)| c.label());
+                all.map(|label| one(format!("{label}{quote}"), "Collection")).collect()
             }
             _ if NODES.contains(&&*input.id) => {
                 let all = scene.nodes().iter();

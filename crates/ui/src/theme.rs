@@ -47,6 +47,18 @@ pub const CODE_APP: Color = c(0x82c4f5);
 /// The line where it failed.
 pub const CODE_WRONG: Color = c(0x4a2a2a);
 
+/// What collections are marked with, in the order of `orrastra_scene::COLORS`.
+pub const TAGS: [Color; 8] = [
+    c(0xf0746e),
+    c(0xf2a254),
+    c(0xf0d95b),
+    c(0x7fd07a),
+    c(0x74b0ea),
+    c(0xa58ae6),
+    c(0xe890c2),
+    c(0xb58a68),
+];
+
 pub const RADIUS: f32 = 4.0;
 pub const PANEL_RADIUS: f32 = 6.0;
 pub const SMALL: f32 = 12.0;

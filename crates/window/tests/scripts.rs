@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Scripts and add-ons as a person uses them. A test program of its own, because add-ons change the list of tools.
 
-#[allow(dead_code)]
 mod stage;
 
 use std::fs;

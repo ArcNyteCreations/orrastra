@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, LineKind, Who};
+use orrastra_scene::Value;
 
 /// Runs a script to its end, and gives what it printed and why it failed.
 fn run(desk: &Desk, code: &str) -> String {
@@ -315,7 +316,10 @@ fn the_history_is_a_script_that_does_it_again() {
     let quiet = |desk: &Desk| while desk.behind() {};
     desk.run("add_cube", []);
     desk.run("move", [("by", [1.0, 2.0, 3.0].into())]);
+    desk.run("new_collection", [("label", "Set".into())]);
+    desk.run("color_collections", [("color", "Red".into())]);
     desk.run("add_sphere", []);
+    desk.run("pick_collections", [("collections", Value::List([].into()))]);
     desk.run("duplicate", []);
     desk.run("rename", [("label", "Moon \"2\"".into())]);
     desk.run("select", [("objects", "Cube, Sphere".into())]);
@@ -339,12 +343,21 @@ fn the_history_is_a_script_that_does_it_again() {
         let mut all: Vec<_> = scene
             .objects()
             .iter()
-            .map(|(id, o)| (scene.label(id).to_string(), format!("{:?}", o.transform())))
+            .map(|(id, o)| {
+                let within = o.all().get("collections").and_then(Value::list).map_or(0, <[_]>::len);
+                (scene.label(id).to_string(), within, format!("{:?}", o.transform()))
+            })
             .collect();
         all.sort();
         all
     };
     assert_eq!(places(&other), places(&desk), "{code}");
+    let set = |desk: &Desk| {
+        let scene = desk.now().scene.clone();
+        let (_, one) = scene.collections().iter().next().unwrap();
+        (one.label().cloned(), one.color().cloned())
+    };
+    assert_eq!(set(&other), set(&desk), "{code}");
     desk.close();
     other.close();
 }

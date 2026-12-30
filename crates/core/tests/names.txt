@@ -48,6 +48,9 @@ clear_rotation.objects - None
 clear_scale
 clear_scale.deltas - False
 clear_scale.objects - None
+color_collections
+color_collections.collections - None
+color_collections.color - "None"
 connect
 connect.input - ""
 connect.output - ""
@@ -57,8 +60,16 @@ cut
 cut.objects - None
 delete
 delete.objects - None
+delete_collection
+delete_collection.collections - None
+delete_collection_hierarchy
+delete_collection_hierarchy.collections - None
+delete_hierarchy
+delete_hierarchy.objects - None
 delete_nodes
 delete_nodes.nodes - None
+deselect_collection
+deselect_collection.collections - None
 disconnect
 disconnect.input - ""
 disconnect.target - ""
@@ -71,6 +82,7 @@ frame_picked
 geometry_to_origin
 geometry_to_origin.objects - None
 get_active
+get_collections
 get_custom
 get_custom.node - None
 get_custom.object - None
@@ -97,14 +109,23 @@ help
 help.command - ""
 hide
 hide.objects - None
+hide_others
+hide_others.objects - None
 install_addon
 install_addon.path - ""
+isolate_collection
+isolate_collection.collection - ""
+isolate_collection.switch - "view"
 join
 join.objects - None
 keep_script
 keep_script.code - ""
 keep_script.name - ""
 keep_script.on - "never"
+link_to_collection
+link_to_collection.collection - ""
+link_to_collection.label - None
+link_to_collection.objects - None
 list_data
 list_data.node - None
 list_data.object - None
@@ -113,20 +134,39 @@ list_objects
 list_scripts
 load_scene
 load_scene.path - ""
+make_links
+make_links.objects - None
+make_links.what - "Shape"
 make_single_user
 make_single_user.objects - None
 move
 move.by m [0.0, 0.0, 0.0]
 move.objects - None
+move_collections
+move_collections.above - None
+move_collections.collections - None
+move_collections.inside - ""
 move_nodes
 move_nodes.by - [0.0, 0.0, 0.0]
 move_nodes.nodes - None
+move_to_collection
+move_to_collection.before - None
+move_to_collection.collection - ""
+move_to_collection.from - None
+move_to_collection.label - None
+move_to_collection.objects - None
+new_collection
+new_collection.inside - None
+new_collection.label - ""
 new_scene
 new_script
 open_closed_script
 open_practice
 open_script
 open_script.path - ""
+order_objects
+order_objects.before - None
+order_objects.objects - None
 origin_to_cursor
 origin_to_cursor.align - False
 origin_to_cursor.objects - None
@@ -140,6 +180,8 @@ parent_to_empty.objects - None
 parent_without_inverse
 parent_without_inverse.objects - None
 parent_without_inverse.to - None
+pick_collections
+pick_collections.collections - None
 quit
 read_addons
 redo
@@ -148,11 +190,17 @@ remove_custom.name - ""
 remove_custom.node - None
 remove_custom.object - None
 remove_custom.owner - None
+remove_from_collection
+remove_from_collection.collections - None
+remove_from_collection.objects - None
 remove_script
 remove_script.name - ""
 rename
 rename.label - ""
 rename.objects - None
+rename_collection
+rename_collection.collections - None
+rename_collection.label - ""
 repeat_last
 reset_console
 rotate
@@ -185,6 +233,10 @@ select.active - None
 select.how - "new"
 select.objects - None
 select_all
+select_children
+select_children.objects - None
+select_collection
+select_collection.collections - None
 select_next
 select_nodes
 select_nodes.how - "new"
@@ -213,9 +265,19 @@ set_origin
 set_origin.at m [0.0, 0.0, 0.0]
 set_origin.objects - None
 set_origin.rotation ° None
+set_switch
+set_switch.children - False
+set_switch.collections - None
+set_switch.objects - None
+set_switch.on - False
+set_switch.switch - "view"
 shade_color
 shade_solid
 show_all
+show_collection_too
+show_collection_too.number - 1
+show_only_collection
+show_only_collection.number - 1
 stop_jobs
 stop_script
 to_deltas
@@ -242,3 +304,5 @@ view_flat
 view_front
 view_right
 view_top
+why_hidden
+why_hidden.object - ""

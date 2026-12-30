@@ -5,6 +5,7 @@
 mod collections;
 mod custom;
 mod files;
+mod hiding;
 mod history;
 mod nodes;
 mod objects;
@@ -15,6 +16,7 @@ mod select;
 mod view;
 
 pub use custom::custom_values;
+pub(crate) use hiding::switched;
 pub use scripts::{EXAMPLES, help};
 
 use std::collections::HashSet;
@@ -47,6 +49,8 @@ pub struct Command {
     pub inputs: Vec<Setting>,
     /// May take longer than a moment in a huge scene. The others are held to one millisecond by a test.
     pub long: bool,
+    /// What becomes of hidden objects when it is asked for in the view.
+    pub unseen: Unseen,
     /// Why it can't be used now, in words.
     pub refuses: fn(&State) -> Option<&'static str>,
     pub run: Run,
@@ -58,6 +62,17 @@ pub enum Where {
     Anywhere,
     View,
     Nodes,
+}
+
+/// What a command asked for in the view does with picked objects that are hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// Leaves them alone.
+    Left,
+    /// The same, and it goes by the active object, so it does nothing when that one is hidden.
+    NotActive,
+    /// Works on them too: it is about what is hidden or picked.
+    Changed,
 }
 
 /// What a command does.
@@ -87,9 +102,10 @@ impl FromIterator<(Name, Value)> for Args {
     }
 }
 
-/// The inputs that name objects, and those that name nodes. A person writes names, everything inside goes by ids.
-pub(crate) const OBJECTS: [&str; 3] = ["objects", "object", "to"];
+/// The inputs that name objects, nodes and collections. A person writes names, everything inside goes by ids.
+pub(crate) const OBJECTS: [&str; 4] = ["objects", "object", "to", "before"];
 pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 
 impl Args {
     pub(crate) fn text(&self, name: &str) -> &str {
@@ -135,10 +151,15 @@ impl Args {
         Ok(self.given("nodes")?.unwrap_or_else(|| state.nodes.to_vec()))
     }
 
+    /// The same for collections.
+    fn collections(&self, state: &State) -> Result<Vec<Name>> {
+        Ok(self.given("collections")?.unwrap_or_else(|| state.collections.to_vec()))
+    }
+
     /// The same with ids where names were written, each once.
     fn by_id(mut self, state: &State) -> Result<Args> {
-        for input in OBJECTS.iter().chain(&NODES) {
-            let one = !["objects", "nodes"].contains(input);
+        for input in OBJECTS.iter().chain(&NODES).chain(&COLLECTIONS) {
+            let one = !["objects", "nodes", "collections"].contains(input);
             if one && self.text(input).is_empty() {
                 continue;
             }
@@ -149,7 +170,11 @@ impl Args {
                 self.given(input)?
             };
             let Some(names) = names else { continue };
-            let find = if OBJECTS.contains(input) { object } else { node };
+            let find = match () {
+                () if OBJECTS.contains(input) => object,
+                () if NODES.contains(input) => node,
+                () => collection,
+            };
             let mut seen = HashSet::new();
             let mut ids = vec![];
             for name in &names {
@@ -191,6 +216,31 @@ impl Command {
         self.inputs.iter().map(fill).collect()
     }
 
+    /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
+    /// picked, because all of it shows or the command is about just that. Says why when nothing is left.
+    pub fn in_view(&self, state: &State) -> Result<Option<Vec<Name>>> {
+        let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && self.unseen != Unseen::Changed;
+        if !works_on || !matches!(self.run, Run::Change(_)) {
+            return Ok(None);
+        }
+        let scene = &state.scene;
+        let shows = |id: &&Name| scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+        let shown: Vec<Name> = state.picked.iter().filter(shows).cloned().collect();
+        if shown.len() == state.picked.len() {
+            return Ok(None);
+        }
+        let by_active = self.unseen == Unseen::NotActive;
+        let hidden = state.active.as_ref().filter(|a| by_active && !shows(a));
+        if let Some(hidden) = hidden.or(state.picked.first().filter(|_| shown.is_empty())) {
+            bail!(
+                "{} is hidden, so {} does nothing here. Show it first, or do it over the scene list",
+                scene.label(hidden),
+                self.name.trim_end_matches("...")
+            );
+        }
+        Ok(Some(shown))
+    }
+
     /// Whether it makes something, which needs ids.
     pub(crate) fn makes(&self) -> bool {
         self.inputs.iter().any(|i| *i.id == *"new")
@@ -212,7 +262,7 @@ impl Command {
         let args = self.fill(args)?.by_id(state)?;
         let named = |n| args.0.get(n).is_some_and(|v| *v != Value::Null);
         match (self.refuses)(state) {
-            Some(why) if !named("objects") && !named("nodes") => bail!(why),
+            Some(why) if !["objects", "nodes", "collections"].into_iter().any(named) => bail!(why),
             _ => Ok(args),
         }
     }
@@ -239,6 +289,23 @@ fn object(state: &State, name: &Name) -> Result<Name> {
                     .filter_map(|(_, o)| Some(&**o.label()?))
             )
         ),
+    }
+}
+
+/// The collection with this id, or this name.
+fn collection(state: &State, name: &Name) -> Result<Name> {
+    let all = state.scene.collections();
+    if let Some(id) = all.name(name) {
+        return Ok(id.clone());
+    }
+    let mut called = all.iter().filter(|(_, c)| c.label() == Some(name));
+    match (called.next(), called.next()) {
+        (Some((id, _)), None) => Ok(id.clone()),
+        (Some(_), _) => bail!("Several collections are called {name}. Use the id of the one you mean"),
+        _ => {
+            let all = all.iter().filter_map(|(_, c)| Some(&**c.label()?));
+            bail!("There is no collection {name}{}", meant(name, all))
+        }
     }
 }
 
@@ -395,6 +462,11 @@ fn nodes() -> Setting {
     maybe(text("nodes", "Nodes", help))
 }
 
+fn collections() -> Setting {
+    let help = "Names or ids with commas between; what is picked in the scene list when left out";
+    maybe(text("collections", "Collections", help))
+}
+
 /// The id of the first thing a command makes; those of the others follow from it. Drawn for whoever leaves it out.
 fn new() -> Setting {
     maybe(text("new", "New Id", ""))
@@ -409,6 +481,11 @@ const ALWAYS: fn(&State) -> Option<&'static str> = |_| None;
 const PICKED: fn(&State) -> Option<&'static str> = |s| s.picked.is_empty().then_some("Nothing is picked");
 const NODES_PICKED: fn(&State) -> Option<&'static str> =
     |s| s.nodes.is_empty().then_some("No node is picked in the node editor");
+const COLLECTION: fn(&State) -> Option<&'static str> = |s| {
+    s.collections
+        .is_empty()
+        .then_some("No collection is picked in the scene list")
+};
 const TWO: fn(&State) -> Option<&'static str> =
     |s| (s.picked.len() < 2).then_some("Pick two or more objects first; the active one, picked last, stays");
 
@@ -425,6 +502,7 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
         long: false,
         at: Where::Anywhere,
         inputs: vec![],
+        unseen: Unseen::Left,
         refuses: ALWAYS,
         run,
     }
@@ -443,6 +521,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         places::list(),
         parents::list(),
         collections::list(),
+        hiding::list(),
         nodes::list(),
         custom::list(),
         scripts::list(),

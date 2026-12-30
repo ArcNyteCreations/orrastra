@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use orrastra_scene::{Map, Name, Scene, Value};
 
-use crate::commands::{NODES, OBJECTS};
+use crate::commands::{COLLECTIONS, NODES, OBJECTS};
 use crate::{Command, History, Last};
 
 /// The steps of the history as Python, the oldest first. `scene` is the one there is now: for what was there before the first
@@ -14,12 +14,16 @@ pub fn lines(history: &History, scene: &Scene) -> Vec<String> {
     let mut names = Names {
         made: HashMap::new(),
         used: HashMap::new(),
+        active: vec![],
         scene,
     };
     let steps = history.done.iter().zip(&history.did);
     steps
         .map(|((name, _), did)| match did {
-            Some(did) => names.line(did),
+            Some(did) => {
+                let into = names.active(did);
+                into + &names.line(did)
+            }
             None => format!("# {name}, which is more than one tool"),
         })
         .collect()
@@ -39,10 +43,26 @@ struct Names<'a> {
     /// How the script gets at what it made.
     made: HashMap<Name, String>,
     used: HashMap<String, usize>,
+    /// The collections that are picked at this place in the script. New objects go into the last.
+    active: Vec<Name>,
     scene: &'a Scene,
 }
 
 impl Names<'_> {
+    /// Picking a collection is no step, but says where new objects go. So it is said when it has changed.
+    fn active(&mut self, did: &Last) -> String {
+        let new = did.collections.to_vec();
+        let mut line = String::new();
+        if self.active != new {
+            let all = Value::List(new.iter().cloned().map(Value::Text).collect());
+            line = format!("app.pick_collections(collections={})\n", self.ids(&all));
+        }
+        let made = did.made.iter().filter(|m| self.scene.collections().get(m).is_some());
+        let made: Vec<Name> = made.cloned().collect();
+        self.active = if made.is_empty() { new } else { made };
+        line
+    }
+
     fn line(&mut self, did: &Last) -> String {
         let command = did.command;
         let mut all = vec![];
@@ -52,16 +72,19 @@ impl Names<'_> {
             };
             let text = match &*input.id {
                 "new" => continue,
-                id if OBJECTS.contains(&id) || NODES.contains(&id) => self.ids(value),
+                id if [&OBJECTS[..], &NODES, &COLLECTIONS].iter().any(|all| all.contains(&id)) => self.ids(value),
                 _ => python(value),
             };
             all.push(format!("{}={text}", input.id));
         }
         // a script has no pick of its own at first, so it says what this worked on
-        let objects = command.inputs.iter().any(|i| *i.id == *"objects");
-        if objects && !all.iter().any(|a| a.starts_with("objects=")) && !did.picked.is_empty() {
-            let picked = Value::List(did.picked.iter().cloned().map(Value::Text).collect());
-            all.insert(0, format!("objects={}", self.ids(&picked)));
+        for (name, picked) in [("collections", &did.collections), ("objects", &did.picked)] {
+            let takes = command.inputs.iter().any(|i| *i.id == *name);
+            let given = all.iter().any(|a: &String| a.starts_with(&format!("{name}=")));
+            if takes && !given && !picked.is_empty() {
+                let picked = Value::List(picked.iter().cloned().map(Value::Text).collect());
+                all.insert(0, format!("{name}={}", self.ids(&picked)));
+            }
         }
         let line = format!("app.{}({})", command.id, all.join(", "));
         let objects: Vec<&Name> = did
@@ -74,11 +97,17 @@ impl Names<'_> {
             .iter()
             .filter(|m| self.scene.nodes().get(m).is_some())
             .collect();
-        let given = if objects.is_empty() { &nodes } else { &objects };
+        let known = self.scene.collections();
+        let collections: Vec<&Name> = did.made.iter().filter(|m| known.get(m).is_some()).collect();
+        let given = match () {
+            () if !objects.is_empty() => &objects,
+            () if !nodes.is_empty() => &nodes,
+            () => &collections,
+        };
         if given.is_empty() {
             return line;
         }
-        let name = command.id.trim_start_matches("add_");
+        let name = command.id.trim_start_matches("add_").trim_start_matches("new_");
         let many = self.used.entry(name.into()).or_default();
         *many += 1;
         let var = if *many == 1 {
