@@ -464,7 +464,7 @@ impl Geometry {
 
 impl Copy {
     /// The box round a box that is turned and placed so.
-    fn around(&self, [low, high]: [[f32; 3]; 2]) -> [Vector; 2] {
+    pub fn around(&self, [low, high]: [[f32; 3]; 2]) -> [Vector; 2] {
         let middle = std::array::from_fn(|k| (f64::from(low[k]) + f64::from(high[k])) / 2.0);
         let half: Vector = std::array::from_fn(|k| (f64::from(high[k]) - f64::from(low[k])) / 2.0);
         let at = plus(self.place, turned(&self.turn, middle), 1.0);

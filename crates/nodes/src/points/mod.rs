@@ -10,6 +10,8 @@ mod lay_out;
 mod make;
 mod scatter;
 
+pub(crate) use curves::{directions, sides};
+
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
@@ -39,7 +41,7 @@ const fn code(of: &'static str, sort: Sort, work: fn(&Call) -> Result<Vec<Data>>
 }
 
 /// The part of a geometry that a setting names, in the words of the old app.
-fn domain(call: &Call, id: &str) -> Domain {
+pub(crate) fn domain(call: &Call, id: &str) -> Domain {
     match call.word(id) {
         "vertex" => Domain::Corner,
         "prim" => Domain::Face,

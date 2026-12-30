@@ -538,7 +538,7 @@ fn spun(v: Vector, axis: Vector, (sin, cos): (f64, f64)) -> Vector {
 }
 
 /// Which way a line runs at each step, the mean of what comes before and behind, each as long as 1.
-fn directions(lines: &Lines, line: usize) -> Vec<Vector> {
+pub(crate) fn directions(lines: &Lines, line: usize) -> Vec<Vector> {
     let steps = lines.steps(line);
     let short = |v: Vector| times(v, 1.0 / long(v).max(1e-30));
     let place = &lines.place[steps.clone()];
@@ -568,7 +568,7 @@ fn directions(lines: &Lines, line: usize) -> Vec<Vector> {
 }
 
 /// A direction square to a line at each step, carried along with the least twist.
-fn sides(ways: &[Vector], round: bool) -> Vec<Vector> {
+pub(crate) fn sides(ways: &[Vector], round: bool) -> Vec<Vector> {
     let mut all: Vec<Vector> = Vec::with_capacity(ways.len());
     for (k, way) in ways.iter().enumerate() {
         let Some(last) = all.last().copied() else {

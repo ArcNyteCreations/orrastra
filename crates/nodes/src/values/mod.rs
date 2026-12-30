@@ -5,11 +5,14 @@ mod bundles;
 mod choices;
 mod code;
 mod colors;
+mod curves;
 mod functions;
 mod lists;
 mod maths;
+mod near;
 mod rotations;
 mod sources;
+mod surfaces;
 mod texts;
 mod textures;
 mod writing;
@@ -26,11 +29,14 @@ pub(crate) const CODES: &[&[NodeCode]] = &[
     choices::CODES,
     code::CODES,
     colors::CODES,
+    curves::CODES,
     functions::CODES,
     lists::CODES,
     maths::CODES,
+    near::CODES,
     rotations::CODES,
     sources::CODES,
+    surfaces::CODES,
     texts::CODES,
     textures::CODES,
 ];
