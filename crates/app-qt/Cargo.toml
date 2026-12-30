@@ -1,0 +1,41 @@
+# The same window with Qt Quick, for the contest of stage 1 (docs/DECISIONS.md). A workspace of its own, so nobody needs
+# Qt to work on the rest: run cargo in this folder.
+[workspace]
+
+[package]
+name = "orrastra-qt"
+description = "Orrastra's window, made with Qt Quick"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_gui"] }
+orrastra-core = { path = "../core" }
+orrastra-gpu = { path = "../gpu" }
+orrastra-scene = { path = "../scene" }
+orrastra-view = { path = "../view" }
+raw-window-handle = "0.6"
+
+[build-dependencies]
+cxx-qt-build = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+opt-level = 1

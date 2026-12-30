@@ -1,5 +1,6 @@
-/target/
+target/
 /dist/
 __pycache__/
 # scenes and pictures that are not in tests/old-app stay out of this public repo
 /private/
+.qmlls.ini
