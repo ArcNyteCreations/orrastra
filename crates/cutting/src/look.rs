@@ -2,6 +2,7 @@
 //! Draws the part and the flat marks over it. Runs on the thread that draws.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
@@ -19,6 +20,8 @@ pub struct Shown {
     /// Steps to light up: the chosen cut and the one under the pointer.
     pub lit: [Option<usize>; 2],
     pub marks: Vec<Mark>,
+    /// A mouse button holds something: a pause is not a rest then.
+    pub held: bool,
 }
 
 /// Cells along the part's longest side. More make rays quicker and sorting slower.
@@ -27,6 +30,9 @@ const CELLS: u32 = 96;
 const FINISHED: u32 = 64;
 /// What the rays of one picture may take of the card, in milliseconds.
 const BUDGET: f32 = 4.0;
+/// How long nothing may have moved before more rays are added. A slow drag has pauses of a few pictures, and edges that turn
+/// finer in each and rough again after it would flicker.
+const REST: Duration = Duration::from_millis(150);
 /// Names for the time of 1 to 4 rays a pixel, so a time read back later says what it was for.
 const RAYS: [&str; 4] = ["1 ray", "2 rays", "3 rays", "4 rays"];
 
@@ -58,6 +64,7 @@ struct View {
 struct Told {
     view: u64,
     sum: u64,
+    whose: u64,
     counted: u64,
 }
 
@@ -78,9 +85,18 @@ pub struct Look {
     cover: Buffer,
     cells: Buffer,
     sum: Buffer,
+    /// The steps each pixel's first rays hit, so a cut lights up without its light being worked out again.
+    whose: Buffer,
     /// What `sum` holds rays of, and how many a pixel.
     of: Option<Shown>,
     rays: u32,
+    /// Rays for each pixel while things move. With another number fine edges look a little different, so it grows only
+    /// after a rest, and falls at once only when pictures take clearly too long.
+    steady: u32,
+    /// When something last moved.
+    moved: Instant,
+    /// How long it must be still before more rays are added.
+    pub rest: Duration,
     /// Milliseconds the card takes for one ray in every pixel, from the last pictures.
     ray: f32,
     /// Set to always send this many rays, whatever they take.
@@ -131,12 +147,21 @@ impl Look {
             cover: Buffer::of(card, &letters.cover)?,
             cells: Buffer::new(card, 4, Memory::Card)?,
             sum: Buffer::new(card, 4, Memory::Card)?,
+            whose: Buffer::new(card, 4, Memory::Card)?,
             of: None,
             rays: 0,
+            steady: 1,
+            moved: Instant::now(),
+            rest: REST,
             ray: f32::MAX,
             fixed: None,
             counter: None,
         })
+    }
+
+    /// Rays each pixel has so far.
+    pub fn rays(&self) -> u32 {
+        self.rays
     }
 
     /// True once more rays would not change the picture.
@@ -156,23 +181,30 @@ impl Look {
             size: [width as f32, height as f32],
             ..shown.camera
         };
-        let same = self.of.as_ref().is_some_and(|of| {
-            of.recipe == shown.recipe && of.lit == shown.lit && of.camera == camera && self.sum.bytes() == 16 * pixels
-        });
+        let same = self
+            .of
+            .as_ref()
+            .is_some_and(|of| of.recipe == shown.recipe && of.camera == camera && self.sum.bytes() == 16 * pixels);
         let sorted = self.of.as_ref().is_some_and(|of| of.recipe == shown.recipe);
         let grid = shown.recipe.cells(CELLS).expect("the block is always there");
+        let samples = (BUDGET / self.ray).clamp(1.0, RAYS.len() as f32) as u32;
         if !same {
+            if self.finished() {
+                self.steady = samples;
+            } else if self.ray * self.steady as f32 > 1.5 * BUDGET {
+                self.steady = self.steady.min(samples);
+            }
             self.rays = 0;
+            self.moved = Instant::now();
             if self.sum.bytes() != 16 * pixels {
                 self.sum = Buffer::new(&self.card, 16 * pixels, Memory::Card)?;
+                self.whose = Buffer::new(&self.card, 4 * pixels, Memory::Card)?;
             }
             if self.cells.bytes() < grid.many() * Cells::BYTES {
                 self.cells = Buffer::new(&self.card, grid.many() * Cells::BYTES, Memory::Card)?;
             }
         }
-        let samples = self
-            .fixed
-            .unwrap_or(((BUDGET / self.ray) as u32).clamp(1, RAYS.len() as u32));
+        let samples = self.fixed.unwrap_or(if same { samples } else { self.steady });
         let [right, up, ahead] = camera.axes();
         let view = View {
             steps: work.put(&shown.recipe.packed()?)?,
@@ -196,13 +228,14 @@ impl Look {
         let told = Told {
             view: work.put(&[view])?,
             sum: self.sum.address(),
+            whose: self.whose.address(),
             counted: self.counter.as_ref().map_or(0, |c| c.counted.address()),
         };
         if !sorted {
             work.part("sort");
             work.compute(&self.sort, &told, grid.count.map(|c| c.div_ceil(4)));
         }
-        if !self.finished() || !same {
+        if !same || !self.finished() && (self.fixed.is_some() || !shown.held && self.moved.elapsed() >= self.rest) {
             work.part(RAYS[samples as usize - 1]);
             work.compute(&self.trace, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
             self.rays += samples;

@@ -114,6 +114,77 @@ fn a_thin_cut_shows_from_the_first_drag_on() {
 }
 
 #[test]
+fn what_the_hand_does_not_touch_stays_still() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let letters = Letters::new(14.0).unwrap();
+    let mut look = Look::new(&card, &letters).unwrap();
+    look.rest = Duration::MAX; // the card here is too slow to tell a pause from a rest
+    let mut turns = Turns::new(&card).unwrap();
+    let canvas = Image::new(&card, SIZE.map(|s| s as u32), Format::Color).unwrap();
+    let mut tool = Tool::new(SIZE, 1.0);
+    tool.cuts = example(50);
+    let mut picture = |tool: &Tool, hover: Option<usize>| {
+        let mut shown = shown(tool, &letters);
+        (shown.marks, shown.lit) = (vec![], [None, hover]);
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        look.draw(&mut work, &canvas, &shown).unwrap();
+        work.send().unwrap();
+        canvas.read(&mut turns).unwrap()
+    };
+    let first = picture(&tool, None);
+    // the slots in the front face, far from everything that changes below
+    let at = tool.camera.seen([-60.0, -130.0, 0.0]).unwrap().map(|v| v as usize);
+    let slots = |p: &[u8]| -> Vec<u8> {
+        let row = |y| 4 * (y * SIZE[0] as usize + at[0] - 60)..4 * (y * SIZE[0] as usize + at[0] + 60);
+        (at[1] - 30..at[1] + 30).flat_map(|y| p[row(y)].to_vec()).collect()
+    };
+    for i in 0..6 {
+        tool.cuts[2].half[0] -= 0.7 * (i % 2) as f32; // every other picture the hand has paused
+        let now = picture(&tool, None);
+        assert!(
+            slots(&now) == slots(&first),
+            "picture {i} of the drag changed the slots"
+        );
+    }
+    // the pointer passes over the round hole: only that lights up
+    let (before, lit) = (picture(&tool, None), picture(&tool, Some(3 + 2)));
+    assert!(before != lit, "the cut lights up");
+    assert!(slots(&lit) == slots(&first), "lighting one cut changed the slots");
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}
+
+#[test]
+fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let letters = Letters::new(14.0).unwrap();
+    let mut look = Look::new(&card, &letters).unwrap();
+    look.rest = Duration::ZERO;
+    let mut turns = Turns::new(&card).unwrap();
+    let mut picture = |tool: &Tool, size: [u32; 2]| {
+        let canvas = Image::new(&card, size, Format::Color).unwrap();
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        look.draw(&mut work, &canvas, &shown(tool, &letters)).unwrap();
+        work.send().unwrap();
+        turns.finish().unwrap();
+        (look.rays(), look.finished())
+    };
+    // a few pixels of the bare block, until the picture is finished
+    let mut tool = Tool::new(SIZE, 1.0);
+    while !picture(&tool, [16, 9]).1 {}
+    tool.camera.yaw += 0.01;
+    let rays = picture(&tool, [16, 9]).0;
+    assert!(rays > 1, "{rays} rays in a light view");
+    // then 50 cuts in a big window, which keep moving: far over the budget on the software driver
+    tool.cuts = example(50);
+    let rays = [0; 4].map(|_| {
+        tool.camera.yaw += 0.01;
+        picture(&tool, [1920, 1080]).0
+    });
+    // on a real card this may be a light view too
+    assert!(rays[3] == 1 || !card.name().contains("llvmpipe"), "{rays:?}");
+}
+
+#[test]
 fn an_old_cut_can_be_changed_and_put_back() {
     let mut tool = Tool::new(SIZE, 1.0);
     tool.cuts = example(50);
