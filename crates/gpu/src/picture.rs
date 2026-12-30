@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use ash::vk;
 
 use crate::drawing::{WHOLE, turn};
@@ -17,7 +17,15 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// Waits until the picture is done, so this is not for the window's thread.
     pub fn draw(card: &Card, drawing: &Drawing, width: u32, height: u32) -> Result<Picture> {
+        let fits = 1..=card.most;
+        ensure!(
+            fits.contains(&width) && fits.contains(&height),
+            "a picture of {width} x {height} can't be drawn: {} takes 1 to {} pixels a side",
+            card.name(),
+            card.most
+        );
         let size = vk::Extent2D { width, height };
         let mut made = Made::default();
         // SAFETY: `make` waits for the card before it returns, also when it fails, so nothing is in use any more.
@@ -46,6 +54,7 @@ struct Made {
     buffer: vk::Buffer,
     buffer_memory: vk::DeviceMemory,
     pool: vk::CommandPool,
+    done: vk::Fence,
 }
 
 impl Made {
@@ -54,6 +63,7 @@ impl Made {
     unsafe fn destroy(&self, card: &Card) {
         // SAFETY: the caller's promise.
         unsafe {
+            card.device.destroy_fence(self.done, None);
             card.device.destroy_command_pool(self.pool, None);
             card.device.destroy_buffer(self.buffer, None);
             card.device.free_memory(self.buffer_memory, None);
@@ -142,12 +152,9 @@ unsafe fn make(card: &Card, drawing: &Drawing, size: vk::Extent2D, made: &mut Ma
         d.cmd_pipeline_barrier2(commands, &vk::DependencyInfo::default().memory_barriers(&read));
         d.end_command_buffer(commands)?;
 
-        d.queue_submit(
-            card.queue,
-            &[vk::SubmitInfo::default().command_buffers(&[commands])],
-            vk::Fence::null(),
-        )?;
-        d.queue_wait_idle(card.queue)?;
+        made.done = d.create_fence(&vk::FenceCreateInfo::default(), None)?;
+        card.submit(vk::SubmitInfo::default().command_buffers(&[commands]), made.done)?;
+        d.wait_for_fences(&[made.done], true, u64::MAX)?;
 
         let from = d.map_memory(made.buffer_memory, 0, bytes, vk::MemoryMapFlags::empty())?;
         let pixels = std::slice::from_raw_parts(from.cast::<u8>(), bytes as usize).to_vec();

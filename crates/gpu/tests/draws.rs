@@ -46,5 +46,31 @@ fn a_picture_shows_the_boxes_drawn() {
             assert_eq!(p.at(x, y), want, "at {x}, {y}");
         }
     }
+    for (width, height) in [(0, 0), (0, 8), (8, 0), (u32::MAX, 8)] {
+        assert!(
+            Picture::draw(&card, &Drawing::default(), width, height).is_err(),
+            "{width} x {height}"
+        );
+    }
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}
+
+#[test]
+fn threads_share_the_card() {
+    let card = Card::open(None).unwrap();
+    std::thread::scope(|s| {
+        for n in 0..4 {
+            let card = &card;
+            s.spawn(move || {
+                let drawing = Drawing {
+                    background: [n, 0, 0],
+                    boxes: vec![],
+                };
+                for _ in 0..50 {
+                    assert_eq!(Picture::draw(card, &drawing, 8, 8).unwrap().at(4, 4), [n, 0, 0]);
+                }
+            });
+        }
+    });
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }

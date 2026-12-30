@@ -14,7 +14,7 @@ scenes, made by a script.
 | `answers/node-results.jsonl` | Each node type's result with default settings, with nothing wired in where it allows that |
 | `answers/node-seconds.jsonl` | How long each of those took |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
-| `answers/pictures.jsonl` | How long each render took, and which node was shown when the scene was saved with none |
+| `answers/pictures.jsonl` | Which node was shown, for a scene saved with none shown |
 | `export.py` | Wrote all of `answers`; run by the old app's own Python. The node types were done in four parts to save memory, then put together in order |
 
 ## Reading a result
@@ -25,15 +25,16 @@ scenes, made by a script.
   `export.py`). A terrain has heights on a 6 x 6 grid. A formula has its value at the 8 places in `PLACES`.
 - `wired` says which node, with its own defaults, fed each kind of input. `refused` is the old app's error text: a node that
   needs a file or a special input says so, and that is its answer. `not_tried` says why. Text over 200 characters is cut.
-- `{"is": "Settlement"}` and the like: a thing of the old code with no plain meaning. Only its kind is noted.
+- `{"is": "Settlement"}` and the like: a thing of the old code with no plain meaning. Only its kind is noted. **40 of the 470
+  results in `node-results.jsonl` hold no more than that** (all of `camera_*`, most of `skin_*` and `plant*`), so they say that
+  the node works, not that its result is right. Don't count them as checked.
 
 ## What these are good for
 
 - Every node result was worked out twice with a different hash seed, and gave the same answer. The renders were not.
-- They came from Linux on a 4-core cloud machine without a graphics card, renders on Mesa's lavapipe. **The render times
-  mean nothing for speed**, and most of a render's time there is preparing the renderer. The other times are the processor's
-  and are for finding a slow spot, not for a race on another PC.
-- The pictures still have grain, more in dark scenes. Compare shape, light and color, not single pixels.
+- They came from Linux on a 4-core cloud machine without a graphics card, renders on Mesa's lavapipe. So the times are
+  the processor's, for finding a slow spot, not for a race on another PC, and render times were not kept.
+- The pictures still have grain, more in dark scenes, and a second render is not the same to the pixel. Compare shape, light and color, not single pixels.
 
 ## Not here yet
 
@@ -43,6 +44,7 @@ scenes, made by a script.
 
 - Anything from the owner's PC with its RTX 4090: honest render times, preparation times, long clean renders, and times
   for a big real scene. Those answers stay private where the scene is.
-- Characters. The old repo has `67-people.zip` beside `67.zip`; the licences of the anatomy data in it are still to be checked.
+- Characters. The old repo has 7 scenes of them in `67-people.zip`; what the old app reads from them is in the project's shared
+  files, `orrastra/old-app-answers-people/`, with what was found about the licences. They come with stage 5.
 - Things that move. How close is close enough gets written down before each solver is built (stage 5).
 - Finished shapes of the owner's towns and landscapes, which must look exactly the same.

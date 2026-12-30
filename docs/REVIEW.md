@@ -8,7 +8,11 @@ review by Fable 5.2. Fable also reviews the core design in stages 1 and 2 and do
 
 **How.** Read the whole change, and enough around it to judge it. Build it and run it; don't trust the description.
 Post findings on the pull request, each with the line, what goes wrong and when, marked **must fix** or **suggestion**.
-The author fixes them, you check the fixes, and only then do you merge. Never merge with a must-fix open or a check red.
+The author fixes them and you check the fixes.
+
+**Verdict.** End with a comment that names the commit: "blocks at `abc1234`" or "clear at `abc1234`". A new push needs a new verdict on what changed.
+
+**Who merges.** The Opus reviewer, and nobody else: once every review the change needs is clear at the newest commit, and the checks are green.
 
 ## Blocks the merge
 
@@ -28,8 +32,9 @@ The author fixes them, you check the fixes, and only then do you merge. Never me
 9. **By hand.** Whatever AI or a script can do has a control on screen, and shows what it did.
 10. **Tests earn their place.** Each protects correct results, saved scenes, crashes, speed or a real bug, and fails when the
     thing is broken. Ask for the others to be deleted. No test was loosened or skipped to get green.
-11. **Nothing old beside the new.** What was replaced is gone, with its tests. No code for later, no second way to do a thing.
-12. **Licences.** Everything new is free, fits GPL-3.0-or-later, and is pinned.
+11. **Nothing open is settled by accident.** Compare with the open list in DECISIONS.md, words included.
+12. **Nothing old beside the new.** What was replaced is gone, with its tests. No code for later, no second way to do a thing.
+13. **Licences.** Everything new is free, fits GPL-3.0-or-later, and is pinned. No code copied from Blender, though its licence would fit: read it, write ours.
 
 ## Look hard at
 

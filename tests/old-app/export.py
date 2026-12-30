@@ -189,7 +189,7 @@ def nodes(out: Path, part: str = "1/1") -> None:
         table.append({"type": k, "label": t.label, "category": t.category, "version": t.version,
                       "inputs": [{"name": s.name, "type": s.type, "multi": bool(s.multi)} for s in t.inputs],
                       "outputs": [{"name": s.name, "type": s.type} for s in t.outputs],
-                      "settings": {p: {k: v for k, v in dataclasses.asdict(s).items() if v not in ("", False, ()) and v == v and v not in (float("inf"), float("-inf"))}
+                      "settings": {p: {k: v for k, v in dataclasses.asdict(s).items() if v is not False and v not in ("", ()) and v == v and v not in (float("inf"), float("-inf"))}
                                    | {"default": t.defaults.get(p)} for p, s in t.params.items()}})  # fmt: skip
         if k in NOT_TRIED:
             results.append({"type": k, "not_tried": NOT_TRIED[k]})
@@ -246,15 +246,15 @@ def picture(out: Path, path: Path) -> None:
     shown = ""
     render = lambda: e.render_final(output=str(out.resolve() / f"{path.stem}.png"), width=320, height=180, spp=256)  # noqa: E731
     try:
-        r = render()
+        render()
     except CommandError as err:
         shapes = [k for k, n in e.scene.graph["nodes"].items() if G.node_type(n["type"]).outputs[0].type in ("field", "geometry")]
         if "the scene is empty" not in str(err) or not shapes:
             raise
         shown = shapes[-1]  # saved with nothing shown: show its last shape
         e.set_node_flag(shown, "display", True)
-        r = render()
-    print(json.dumps({"scene": path.stem, "shown": shown, "seconds": r["seconds"]}, separators=(",", ":")))
+        render()
+    print(json.dumps({"scene": path.stem, "shown": shown}, separators=(",", ":")))
 
 
 if __name__ == "__main__":

@@ -33,7 +33,8 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 - Only code that is used. What gets replaced goes in the same change, with its tests.
 - `unsafe` only at the edge to Vulkan, Windows or a C library, each with a `// SAFETY:` line saying why it holds.
 - Errors reach the person in plain words, with what to do. `unwrap` is for tests.
-- The window thread draws and takes input, nothing else: no files, no waiting, no long work.
+- The window thread draws and takes input, nothing else: no files, no long work, and no wait
+  without a short limit.
 - Outside code must be free and fit for GPL-3.0-or-later (`about.toml`; the build refuses the rest). Pin what is
   downloaded by its checksum.
 - Words on screen, in docs and in comments are plain and short. Use Blender's names for things Blender has.
@@ -53,14 +54,14 @@ cargo fmt
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
 `apt-get install mesa-vulkan-drivers vulkan-validationlayers` (the second is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
-To see the window without a screen: `xvfb-run` with `libxkbcommon-x11-0`.
+To try the window without a screen: `ci/see-window.sh`.
 
 ## Pull requests
 
 - One per finished feature, small fixes included. At most two open at once, never two in the same part of the code.
 - Run the three commands above, then push once. Don't merge `main` into a branch just to catch up.
-- **Nothing merges itself.** The author never merges. A fresh session reviews against [docs/REVIEW.md](docs/REVIEW.md) and
-  merges only when every finding is settled.
+- **Nothing merges itself.** The author never merges. Fresh sessions review against [docs/REVIEW.md](docs/REVIEW.md), which
+  says who merges and when. Answer every finding on the pull request.
 - Say in the pull request what a person can now do, how it was checked, and what is not done. Say which parts need the second
   review.
 - A stage is finished when the owner has tried the build and says so. After each stage new features stop for one clean-up pass.
