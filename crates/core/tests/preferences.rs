@@ -122,7 +122,8 @@ fn what_a_newer_orrastra_wrote_is_kept_and_what_does_not_fit_falls_back() {
     let home = Home::new("newer");
     home.put(
         r#"{"format": 9, "settings": {"undo_steps": "many", "tooltips": false, "smell": 3}, "keys": {"add_smell": ["U"],
-            "add_cube": ["Ctrl+Shift+K", "Escape"], "add_cone": ["Ctrl+Shift+K"]}, "rooms": [1]}"#,
+            "add_cube": ["Ctrl+Shift+K", "Escape"], "add_cone": ["Ctrl+Shift+K"],
+            "hide": [1, null, {}], "delete": "A"}, "rooms": [1]}"#,
     );
     let desk = home.start();
     let chosen = desk.preferences();
@@ -131,8 +132,15 @@ fn what_a_newer_orrastra_wrote_is_kept_and_what_does_not_fit_falls_back() {
         (key(&chosen, "add_cube"), key(&chosen, "add_cone")),
         ("Ctrl+Shift+K", "")
     );
+    assert_eq!((key(&chosen, "hide"), key(&chosen, "delete")), ("H", "X"));
     let said = told(&desk);
-    for part in ["Undo Steps", "both Cube and Cone", "Escape"] {
+    for part in [
+        "Undo Steps",
+        "both Cube and Cone",
+        "Escape",
+        "keys of Hide",
+        "keys of Delete",
+    ] {
         assert!(said.contains(part), "{part}: {said}");
     }
     desk.prefer([Preferences::set("mouse_hints", false.into())]);

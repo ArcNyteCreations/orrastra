@@ -371,9 +371,16 @@ impl Keys {
         let mut taken: HashMap<Name, Vec<&'static Command>> = HashMap::new();
         for (id, value) in own.iter() {
             let Some(command) = command(id) else { continue }; // of a newer Orrastra, or an add-on
+            let texts = value
+                .list()
+                .and_then(|all| all.iter().map(Value::text).collect::<Option<Vec<_>>>());
+            let Some(texts) = texts else {
+                let name = plain_name(command);
+                wrong.push(format!("The keys of {name} can't be read, so it has its usual ones"));
+                continue;
+            };
             let mut mine = vec![];
-            for key in value.list().unwrap_or_default() {
-                let key = key.text().unwrap_or_default();
+            for key in texts {
                 let other = taken
                     .get(key)
                     .and_then(|all| all.iter().find(|c| meet(c.at, command.at)));
@@ -399,7 +406,10 @@ impl Keys {
             }
             keys.own.insert(command.id, mine);
         }
-        for command in commands().iter().filter(|c| own.get(c.id).is_none()) {
+        for command in commands() {
+            if keys.own.contains_key(command.id) {
+                continue;
+            }
             let lost = |key: &str| {
                 taken
                     .get(key)

@@ -169,12 +169,25 @@ impl App {
         let window = Arc::new(events.create_window(look)?);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let wanted = self.desk.preferences().text("graphics_card");
-        let card = Arc::new(Card::open_named(Some(window.display_handle()?.as_raw()), &wanted)?);
-        if !wanted.is_empty() && *wanted != *card.name() {
+        let draws = |name: &str| -> Result<_> {
+            let card = Arc::new(Card::open_named(Some(window.display_handle()?.as_raw()), name)?);
+            let screen = Screen::new(&card, window.clone(), false)?;
+            Ok((card, screen))
+        };
+        // a chosen card that can't draw must not keep the person from the page where it is chosen
+        let (card, screen) = match draws(&wanted) {
+            Err(why) if !wanted.is_empty() => {
+                let other = draws("")?;
+                let text = format!("{wanted} can't draw, so Orrastra draws on {}: {why}", other.0.name());
+                self.desk.tell(&text, true);
+                other
+            }
+            did => did?,
+        };
+        if !wanted.is_empty() && !card.all().iter().any(|c| **c == *wanted) {
             let text = format!("{wanted} is not here, so Orrastra draws on {}", card.name());
             self.desk.tell(&text, true);
         }
-        let screen = Screen::new(&card, window.clone(), false)?;
         let mut inside = orrastra_window::Window::new(self.desk.clone());
         let cards = Cards {
             name: card.name().into(),
