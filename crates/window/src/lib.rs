@@ -5,11 +5,14 @@
 mod bars;
 mod form;
 mod list;
+mod navigate;
 mod nodes;
+mod overlays;
 mod pen;
 mod script;
 mod side;
 mod view;
+mod view_pen;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
