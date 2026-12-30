@@ -184,6 +184,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("disconnect", args([("target", NODE.into()), ("input", "a".into())])),
         ("delete_nodes", args([("nodes", NODE.into())])),
+        (
+            "add_node",
+            args([("type", "field_boolean".into()), ("new", NODE.into())]),
+        ),
+        ("keep_nodes", args([("nodes", NODE.into()), ("keep", true.into())])),
+        ("add_node", args([("type", "field_boolean".into())])),
+        ("remove_unused", args([])),
+        ("set_note", args([("note", "For the film".into())])),
+        ("change_paths", args([("paths", r#"{"/a/x.png": "/b/x.png"}"#.into())])),
     ]
 }
 
@@ -724,7 +733,8 @@ fn no_command_takes_long_in_a_huge_scene() {
             best = best.min(began.elapsed());
         }
         let limit = match id {
-            "hide_others" | "show_all" => limit * 100, // these change every object there is
+            // these change every object there is, or look at each
+            "hide_others" | "show_all" | "remove_unused" => limit * 100,
             _ if command(id).unwrap().long => limit * 50,
             _ => limit,
         };

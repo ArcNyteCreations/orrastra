@@ -19,7 +19,7 @@ mod table;
 mod value;
 
 pub use collections::{COLORS, Collection};
-pub use files::{How, next_name, older, open, save};
+pub use files::{How, next_name, older, open, save, write_whole};
 pub use ids::{Ids, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};

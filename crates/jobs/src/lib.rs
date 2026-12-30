@@ -87,6 +87,13 @@ impl Job {
         Ok(())
     }
 
+    /// For work that isn't shared out: how much of it is done, from 0 to 1. Fails once the job is to stop.
+    pub fn is_at(&self, part: f32) -> Result<()> {
+        self.did.store((part * 1000.0) as usize, Ordering::Relaxed);
+        self.of.store(1000, Ordering::Relaxed);
+        self.check()
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
