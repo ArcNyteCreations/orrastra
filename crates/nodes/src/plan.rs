@@ -121,6 +121,20 @@ impl Plan {
             changed.extend(self.timed.drain());
         }
         (self.within.scene, self.within.time) = (scene, time);
+        self.forget(changed);
+    }
+
+    /// Other things are given from outside now.
+    pub fn give(&mut self, given: HashMap<Name, Given>) {
+        let old = std::mem::replace(&mut self.within.given, Arc::new(given));
+        let new = self.within.given.clone();
+        let differs = |name: &&Name| old.get(*name).map(|g| g.key) != new.get(*name).map(|g| g.key);
+        let changed = old.keys().chain(new.keys()).filter(differs).cloned().collect();
+        self.forget(changed);
+    }
+
+    /// Looks at these and all that hangs on them anew, the next time somebody asks.
+    fn forget(&mut self, mut changed: Vec<Name>) {
         while let Some(name) = changed.pop() {
             let readers = self.read_by.remove(&name).into_iter().flatten();
             changed.extend(readers);

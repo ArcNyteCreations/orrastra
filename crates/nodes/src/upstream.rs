@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,6 +25,8 @@ pub struct Upstream<'a> {
     pub(crate) engine: &'a Engine,
     pub(crate) bench: &'a Bench,
     pub(crate) within: &'a Within,
+    /// Kept from turn to turn, so only what hangs on what is given is looked at again.
+    pub(crate) plan: RefCell<Plan>,
     pub(crate) node: &'a Name,
     pub(crate) kind: &'static NodeKind,
 }
@@ -33,13 +36,13 @@ impl Upstream<'_> {
     pub fn work(&self, input: &str, given: impl IntoIterator<Item = (Name, Given)>) -> Result<Vec<Data>> {
         let mut all = HashMap::clone(&self.within.given);
         all.extend(given);
-        let within = Within {
-            given: Arc::new(all),
-            ..self.within.clone()
-        };
         let input = self.kind.inputs.iter().position(|i| *i.id == *input);
         let input = input.expect("an input of this type");
-        let spec = Plan::new(self.engine.codes(), within).spec(self.node);
+        let spec = {
+            let mut plan = self.plan.borrow_mut();
+            plan.give(all);
+            plan.spec(self.node)
+        };
         let mut made: HashMap<Key, Arc<[Data]>> = HashMap::new();
         let here = spec.inputs.iter().filter(|(to, ..)| *to == input);
         here.map(|(_, from, out)| self.data(from, *out, &mut made)).collect()
@@ -49,6 +52,7 @@ impl Upstream<'_> {
     fn data(&self, spec: &Arc<Spec>, out: usize, made: &mut HashMap<Key, Arc<[Data]>>) -> Result<Data> {
         let mut path = vec![spec.clone()];
         while let Some(here) = path.last().cloned() {
+            self.bench.job.check()?;
             if made.contains_key(&here.key) {
                 path.pop();
                 continue;

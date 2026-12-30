@@ -903,6 +903,10 @@ impl Now {
         for input in ["objects", "nodes", "new"] {
             args.0.take(input);
         }
+        if args.0.get("object").is_some() {
+            let active = self.state.active.clone().ok_or_else(|| anyhow!("Nothing is picked"))?;
+            args.0.set("object", Value::Text(active));
+        }
         let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
     }

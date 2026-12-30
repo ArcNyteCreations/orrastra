@@ -29,11 +29,11 @@ impl Bench {
     /// To be asked before that many bytes are held at once. Fails, in words, when it is more than there may be.
     pub fn needs(&self, bytes: u64) -> Result<()> {
         let most = self.store.hold();
+        let (needed, may) = (size(bytes), size(most));
+        let more = if needed == may { "a little more than " } else { "" };
         ensure!(
             bytes <= most,
-            "it needs {} of memory at once, and Orrastra may use {}",
-            size(bytes),
-            size(most)
+            "it needs {more}{needed} of memory at once, and Orrastra may use {may}"
         );
         Ok(())
     }

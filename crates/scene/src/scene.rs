@@ -127,6 +127,11 @@ impl Node {
         self.all.map("params")?.get(name)
     }
 
+    /// Whether any setting changes by itself: with keys, or by an expression.
+    pub fn driven(&self) -> bool {
+        crate::objects::driven(&self.all).next().is_some()
+    }
+
     pub fn set(&mut self, name: &str, value: Value) {
         let mut settings = self.all.map("params").cloned().unwrap_or_default();
         settings.set(name, value);

@@ -190,7 +190,15 @@ fn another_scene_takes_no_unsaved_work_away() {
     s.click_on("Don't Save");
     s.until(|n| n.undo.is_none() && !n.changed());
     assert_eq!(s.now().scene.nodes().len(), 1);
-    std::fs::remove_file(path).unwrap();
+
+    // A scene of the old app is saved beside itself, so Save asks where.
+    let old = path.with_extension("orrun");
+    std::fs::rename(&path, &old).unwrap();
+    s.window.chosen(orrastra_window::File::Open, Some(&old));
+    s.until(|n| n.file.as_ref() == Some(&old));
+    s.key("Ctrl+S");
+    s.window.wants_file().expect("the old file stays as it is");
+    std::fs::remove_file(old).unwrap();
     s.key("Ctrl+N");
     s.until(|n| n.scene.objects().is_empty());
 }
@@ -442,4 +450,21 @@ fn a_view_that_rests_is_sharp() {
     let rests = (0..33).map(|_| middle(camera.take(&mut s))).last().unwrap();
     assert!(rests == middle(Camera::new(&s).take(&mut s)), "it stays rough");
     println!("rough on its way: {}", rough != rests);
+}
+
+/// Letters, node cards and shapes are only sent to the card when they are new. A new card needs them all again.
+#[test]
+fn the_picture_is_the_same_on_a_new_card() {
+    let mut s = Stage::new();
+    s.hall();
+    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.until(|_| true);
+    let (picture, size) = (s.step(vec![]), s.size);
+    let mut camera = Camera::new(&s);
+    let before = camera.whole(&picture, size);
+    camera.lose(&s, &picture, size);
+    camera.lose(&s, &picture, size); // while it still sorts the shapes
+    let after = camera.whole(&picture, size);
+    let other = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(other, 0, "so many pixels are not the same");
 }

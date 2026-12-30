@@ -27,13 +27,18 @@ pub fn open(path: &Path) -> Result<Scene> {
 /// Writes a scene, whole or not at all. `from` is the file it was opened from: what lies beside that one comes along.
 ///
 /// The file it replaces is kept as `shot.orrastra1`, and one that is not quite ours for good. A scene of the old app is never
-/// written over: that one goes on using it.
+/// written over: that one goes on using it. For the same reason nothing new gets its ending.
 pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
     let name = shown(path);
     let there = header(path).with_context(|| format!("the old {name} can't be read, so nothing was saved"))?;
     ensure!(
         there.as_ref().is_none_or(|t| !t.old_app),
-        "{name} belongs to the old app, and Orrastra never changes those. Save under a name that ends in .orrastra"
+        "{name} belongs to the old app, and Orrastra never changes those. Save under another name, one that ends \
+         in .orrastra"
+    );
+    ensure!(
+        !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("orrun")),
+        "{name} would look like a scene of the old app, which can't open it. Save under a name that ends in .orrastra"
     );
     ensure!(
         there.as_ref().is_none_or(|t| t.ours || t.version <= FORMAT),

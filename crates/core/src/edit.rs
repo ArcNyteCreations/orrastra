@@ -125,6 +125,22 @@ impl Edit {
         self.scene().set_object(id, object);
     }
 
+    pub(crate) fn remove_node(&mut self, id: &str) {
+        let Some(old) = self.state.scene.nodes().get(id) else {
+            return;
+        };
+        self.bytes += Value::Map(old.all().clone()).added(None); // undo keeps it from now on
+        self.scene().remove_node(id);
+    }
+
+    pub(crate) fn remove_object(&mut self, id: &str) {
+        let Some(old) = self.state.scene.objects().get(id) else {
+            return;
+        };
+        self.bytes += Value::Map(old.all().clone()).added(None);
+        self.scene().remove_object(id);
+    }
+
     /// Changes one setting of a node, after checking it against the node's description.
     pub fn set(&mut self, name: &str, setting: &str, value: Value) -> Result<()> {
         let mut node = self.node(name)?;

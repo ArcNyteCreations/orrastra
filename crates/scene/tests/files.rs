@@ -184,6 +184,9 @@ fn an_old_scene_is_saved_beside_itself_with_what_belongs_to_it() {
     let why = save(&scene, &old, Some(&old)).unwrap_err().to_string();
     assert!(why.contains("belongs to the old app"), "{why}");
     assert_eq!(fs::read(&old).unwrap(), before);
+    let fresh = folder.join("fresh.orrun");
+    assert!(save(&scene, &fresh, Some(&old)).is_err());
+    assert!(!fresh.exists(), "the old app would find a file it can't read");
     save(&scene, &new, Some(&old)).unwrap();
     let first = fs::read(&new).unwrap();
     save(&scene, &new, Some(&new)).unwrap();

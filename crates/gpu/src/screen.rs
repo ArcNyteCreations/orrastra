@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::ffi::c_char;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use ash::prelude::VkResult;
 use ash::{khr, vk};
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
-use crate::card::turn;
+use crate::awake::Awake;
+use crate::card::{Checker, STUCK, turn};
 use crate::{Card, Format, Image, Work};
 
 /// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
@@ -25,8 +28,51 @@ pub struct Screen {
     mode: vk::PresentModeKHR,
     taken: Vec<(vk::Semaphore, u64)>, // says the window gave an image, and the number of the work that waited for it
     chain: Chain,
-    old: Vec<Chain>,               // the window may still be showing one of their images
-    _window: Arc<dyn Send + Sync>, // last, so the window outlives its surface
+    old: Vec<Chain>, // the window may still be showing one of their images
+    place: Place,    // last, so the window outlives its surface
+}
+
+/// The window, for as long as someone draws into it, and how it is drawn into.
+#[derive(Clone)]
+pub(crate) struct Place {
+    display: RawDisplayHandle,
+    window: RawWindowHandle,
+    at_once: bool,
+    _alive: Arc<dyn Send + Sync>,
+}
+
+// SAFETY: the handles are numbers and pointers that Vulkan is given to find the window. Windows, X11 and Wayland let any
+// thread do that, and `_alive` keeps the window there. (A Mac would not: there only the window's own thread may.)
+unsafe impl Send for Place {}
+
+/// What Vulkan needs for windows of this window system.
+#[cfg(not(test))]
+pub(crate) fn extensions(display: RawDisplayHandle) -> VkResult<&'static [*const c_char]> {
+    ash_window::enumerate_required_extensions(display)
+}
+
+/// # Safety
+/// The window lives as long as what this makes.
+#[cfg(not(test))]
+unsafe fn surface(card: &Card, place: &Place) -> VkResult<vk::SurfaceKHR> {
+    let vulkan = &card.vulkan;
+    // SAFETY: the caller's promise.
+    unsafe { ash_window::create_surface(&vulkan.entry, &vulkan.instance, place.display, place.window, None) }
+}
+
+/// The tests in this crate have no window: Vulkan makes them one that nobody sees.
+#[cfg(test)]
+pub(crate) fn extensions(_: RawDisplayHandle) -> VkResult<&'static [*const c_char]> {
+    const BOTH: [*const c_char; 2] = [khr::surface::NAME.as_ptr(), ash::ext::headless_surface::NAME.as_ptr()];
+    Ok(&BOTH)
+}
+
+#[cfg(test)]
+unsafe fn surface(card: &Card, place: &Place) -> VkResult<vk::SurfaceKHR> {
+    assert!(matches!(place.window, RawWindowHandle::Web(_)), "no real window");
+    let headless = ash::ext::headless_surface::Instance::new(&card.vulkan.entry, &card.vulkan.instance);
+    // SAFETY: it needs nothing.
+    unsafe { headless.create_headless_surface(&Default::default(), None) }
 }
 
 /// The images the window shows in turn. They fit one window size and are made again when it changes.
@@ -53,8 +99,33 @@ impl Screen {
     where
         W: HasDisplayHandle + HasWindowHandle + Send + Sync + 'static,
     {
+        let place = Place {
+            display: window.display_handle()?.as_raw(),
+            window: window.window_handle()?.as_raw(),
+            at_once,
+            _alive: window,
+        };
+        Screen::at(card, place)
+    }
+
+    /// The window, to open it on another card with [`Screen::reopen`] once this is dropped: a window takes one at a time.
+    pub(crate) fn place(&self) -> Place {
+        self.place.clone()
+    }
+
+    /// Opens a card for a window whose last one was lost.
+    pub(crate) fn reopen(place: Place, checker: Checker) -> Result<Screen> {
+        let card = Card::open_after(Some(place.display), checker)?;
+        Screen::at(&Arc::new(card), place)
+    }
+
+    pub(crate) fn card(&self) -> &Arc<Card> {
+        &self.card
+    }
+
+    fn at(card: &Arc<Card>, place: Place) -> Result<Screen> {
         ensure!(card.shows, "this card was opened without a window system");
-        let (display, handle) = (window.display_handle()?.as_raw(), window.window_handle()?.as_raw());
+        let at_once = place.at_once;
         let surfaces = khr::surface::Instance::new(&card.vulkan.entry, &card.vulkan.instance);
         let swapchains = khr::swapchain::Device::new(&card.vulkan.instance, &card.device);
         let waits = card
@@ -62,9 +133,8 @@ impl Screen {
             .then_some(())
             .filter(|_| !at_once)
             .map(|_| khr::present_wait::Device::new(&card.vulkan.instance, &card.device));
-        // SAFETY: the window is kept in `_window` for as long as the surface lives.
-        let surface =
-            unsafe { ash_window::create_surface(&card.vulkan.entry, &card.vulkan.instance, display, handle, None) }?;
+        // SAFETY: the window is kept in `place` for as long as the surface lives.
+        let surface = unsafe { surface(card, &place) }?;
         // Kept from here on, so whatever is made below is cleaned up when a later step fails.
         let mut screen = Screen {
             card: card.clone(),
@@ -80,7 +150,7 @@ impl Screen {
                 ..Chain::default()
             },
             old: vec![],
-            _window: window,
+            place,
         };
         // SAFETY: only asks what the window can do.
         unsafe {
@@ -122,8 +192,10 @@ impl Screen {
         // SAFETY: no work waits for `taken` any more.
         let got = unsafe {
             let none = vk::Fence::null();
-            self.swapchains
-                .acquire_next_image(self.chain.chain, PATIENCE, self.taken[taken].0, none)
+            self.card.ask(|_| {
+                self.swapchains
+                    .acquire_next_image(self.chain.chain, PATIENCE, self.taken[taken].0, none)
+            })
         };
         let index = match got {
             Ok((index, changed)) => {
@@ -142,13 +214,17 @@ impl Screen {
             Err(e) => return Err(e).context("the window gave nothing to draw into"),
         };
         let to = self.chain.images[index as usize];
-        let d = &self.card.device;
         // SAFETY: the image is ours until it is presented, and its last trip through the window is over, which
         // `let_go` tells where the card can.
         unsafe {
             if to.let_go != vk::Fence::null() {
-                d.wait_for_fences(&[to.let_go], true, u64::MAX)?;
-                d.reset_fences(&[to.let_go])?;
+                let began = Awake::now();
+                while let Err(e) = self.card.ask(|d| d.wait_for_fences(&[to.let_go], true, PATIENCE)) {
+                    if e != vk::Result::TIMEOUT || began.elapsed() > STUCK {
+                        return Err(e).context("the window does not let go of its image");
+                    }
+                }
+                self.card.device.reset_fences(&[to.let_go])?;
             }
             self.record(&work, picture, to.image);
             self.taken[taken].1 = work.number();
@@ -285,12 +361,12 @@ impl Screen {
                 .present_mode(self.mode)
                 .clipped(true)
                 .old_swapchain(self.chain.chain);
-            let made = self.swapchains.create_swapchain(&info, None);
+            let made = card.ask(|_| self.swapchains.create_swapchain(&info, None));
             let old = std::mem::take(&mut self.chain);
             if card.lets_go {
                 self.old.push(old);
             } else {
-                card.wait_idle()?; // the only way left to know that the window has let go of them
+                card.finish()?; // the only way left to know that the window has let go of them
                 self.free(old);
             }
             self.chain.chain = made.context("the window can't be drawn into")?;
@@ -318,7 +394,7 @@ impl Screen {
             let mut free = true;
             for shown in &self.old[i].images {
                 // SAFETY: only looks at our own fence.
-                free &= unsafe { self.card.device.get_fence_status(shown.let_go) }?;
+                free &= self.card.ask(|d| unsafe { d.get_fence_status(shown.let_go) })?;
             }
             if free {
                 let old = self.old.swap_remove(i);
@@ -354,8 +430,10 @@ impl Drop for Screen {
         unsafe {
             let d = &self.card.device;
             let fences: Vec<_> = all.iter().flat_map(|c| &c.images).map(|s| s.let_go).collect();
+            if !self.taken.iter().all(|(_, n)| self.card.wait(*n, LAST) == Ok(true)) {
+                let _ = self.card.wait_idle(); // the card is lost, or very slow
+            }
             let told = self.card.lets_go
-                && self.taken.iter().all(|(_, n)| self.card.wait(*n, LAST) == Ok(true))
                 && !fences.contains(&vk::Fence::null())
                 && (fences.is_empty() || d.wait_for_fences(&fences, true, PATIENCE).is_ok());
             // Vulkan's checker before 2024 doesn't know what a present fence says, and calls `drawn` still in use.

@@ -300,7 +300,8 @@ impl Jobs {
                 let did = catch_unwind(AssertUnwindSafe(|| work(job)));
                 let did = did.unwrap_or_else(|_| Err(broke(&job.name)));
                 if job.check().is_ok() {
-                    after(did);
+                    // whatever breaks in it, the worker lives and the job ends
+                    let _ = catch_unwind(AssertUnwindSafe(|| after(did)));
                 }
             }
             workers.ended(number);

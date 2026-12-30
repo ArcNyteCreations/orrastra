@@ -140,6 +140,9 @@ impl Text {
             self.glyphs.clear();
             self.icons.clear();
             (self.next, self.row) = ([0; 2], 0);
+            let mut atlas = self.letters.lock().unwrap_or_else(PoisonError::into_inner);
+            atlas.letters.clear();
+            atlas.round += 1;
         }
         if self.frame.is_multiple_of(256) {
             let now = self.frame;
@@ -290,7 +293,8 @@ impl Text {
         self.letters
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(Letter { at, size, bytes });
+            .letters
+            .push(Arc::new(Letter { at, size, bytes }));
         Some([at[0] as f32, at[1] as f32, w as f32, h as f32])
     }
 

@@ -229,17 +229,19 @@ impl Object {
 
     /// Which settings of its place change by themselves: with keys, or by an expression.
     pub fn driven(&self) -> Vec<&str> {
-        let mut all = vec![];
-        for part in ["anim", "expr", "curves"] {
-            for (channel, _) in self.all.map(part).iter().flat_map(|m| m.iter()) {
-                let setting = channel.split('.').next().unwrap_or_default();
-                if PLACE.contains(&setting) && !all.contains(&setting) {
-                    all.push(setting);
-                }
-            }
-        }
+        let mut all: Vec<_> = driven(&self.all).filter(|s| PLACE.contains(s)).collect();
+        all.sort_unstable();
+        all.dedup();
         all
     }
+}
+
+/// The settings with keys or an expression, once for each channel.
+pub(crate) fn driven(all: &Map) -> impl Iterator<Item = &str> {
+    let parts = ["anim", "expr", "curves"].into_iter().filter_map(|p| all.map(p));
+    parts
+        .flat_map(|m| m.iter())
+        .map(|(channel, _)| channel.split('.').next().unwrap_or_default())
 }
 
 fn order(mode: &str) -> Order {

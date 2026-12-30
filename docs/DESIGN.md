@@ -178,7 +178,12 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   picture though no thread waits. No single `send` may take longer than 4 ms on the reference card, whoever sends it; `Work::part` measures it, and long work gives way when the painter waits. Until the build has a real card, the
   measuring run on the owner's PC checks this.
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
-- **The card holds nothing that can't be made again** from the scene and from results on disk. That is what makes a lost card survivable.
+- **The card holds nothing that can't be made again** from the scene and from results on disk. So everything made with it belongs to
+  the painter, made by one function that is given a card, and nobody else keeps a hold of the `Card`.
+- **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. So is one that finishes nothing for a minute, whatever its driver says. The painter drops all of it, waits up to 5 minutes for
+  a card (a driver update takes a while), at first only for the same one, and draws the newest picture there. No wait on the driver is without a limit: one that takes over 10 seconds to let go of a card or to open one is left behind on a thread of its own. When the drawing itself is stuck in a call of the driver for a minute, no other card can have the window, so Orrastra closes as after three losses. Time the PC or the program slept does not count. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
+  three losses in a minute, each after a picture was shown, it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
+  after 1, to try it out; nothing happens to the driver or to other programs.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
@@ -202,5 +207,5 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 
 ## Not in this stage
 
-Autosave and the journal, recovery, a lost card, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
+Autosave and the journal, recovery, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
 above (the journal holds changes and not commands), is in [STAGE2.md](STAGE2.md).

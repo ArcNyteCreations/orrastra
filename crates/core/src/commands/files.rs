@@ -89,7 +89,7 @@ pub(super) fn list() -> Vec<Command> {
                 outside(|d, s, a| {
                     let mut path = path(a)?;
                     if path.extension().is_none() {
-                        path.set_extension("orrun");
+                        path.set_extension("orrastra");
                     }
                     d.save_file(s, path);
                     Ok(())

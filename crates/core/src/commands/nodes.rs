@@ -192,12 +192,12 @@ fn move_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
-    for node in args.nodes(&edit.state)? {
-        let shown: Vec<_> = edit.state.scene.objects_of(&node).cloned().collect();
-        if shown.is_empty() && edit.state.scene.nodes().get(&node).is_some() {
-            edit.scene().remove_node(&node);
-        }
-        super::objects::delete_all(edit, &shown)?; // an object without its last step is nothing
+    let nodes = args.nodes(&edit.state)?;
+    let scene = &edit.state.scene;
+    let shown: Vec<_> = nodes.iter().flat_map(|n| scene.objects_of(n)).cloned().collect();
+    super::objects::delete_all(edit, &shown)?; // an object without its last step is nothing
+    for node in nodes {
+        edit.remove_node(&node);
     }
     edit.pick_what_is_left();
     Ok(())

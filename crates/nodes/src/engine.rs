@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use orrastra_geometry::{Bench, Domain};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{Name, Scene};
-use orrastra_store::Store;
+use orrastra_store::{Block, Store, Sum};
 
 use crate::call::muted;
 use crate::plan::{Codes, How, Plan, Spec, Within};
@@ -102,6 +102,9 @@ struct State {
     outside: HashSet<Key>,
     helpers: usize,
     count: u64,
+    /// The blocks of all results: how many times each is in them, and how long it is.
+    blocks: HashMap<Sum, (usize, u64)>,
+    /// All of them together, each counted once.
     bytes: u64,
     /// Not before the count is here, results are thrown away again.
     swept: u64,
@@ -111,7 +114,6 @@ struct State {
 /// A result that is kept.
 struct Made {
     data: Did,
-    bytes: u64,
     used: u64,
 }
 
@@ -436,6 +438,7 @@ impl Engine {
                 within,
             } => {
                 let upstream = within.as_ref().map(|within| Upstream {
+                    plan: Plan::new(self.codes(), within.clone()).into(),
                     engine: self,
                     bench,
                     within,
@@ -557,7 +560,9 @@ impl State {
         plan: Plan,
     ) -> (Vec<Round>, Vec<Arc<Job>>) {
         for key in std::mem::take(&mut self.outside) {
-            self.made.remove(&key);
+            if let Some(made) = self.made.remove(&key) {
+                self.uncount(&made.data);
+            }
         }
         let number = self.next();
         let (mut needs, mut order) = (HashSet::new(), vec![]);
@@ -573,10 +578,14 @@ impl State {
         let (mut new, mut hurry) = (vec![], vec![]);
         for spec in &order {
             if let Some(task) = self.tasks.get_mut(&spec.key) {
+                let more = urgency < task.urgency;
                 (task.until, task.urgency) = (None, task.urgency.min(urgency));
                 match &task.job {
                     Some(job) => hurry.push(job.clone()),
-                    None if task.missing == 0 && spec.quick() => self.quick[urgency as usize].push_back(spec.key),
+                    // it is in a slower line already
+                    None if more && task.missing == 0 && spec.quick() => {
+                        self.quick[urgency as usize].push_back(spec.key)
+                    }
                     None => {}
                 }
                 continue;
@@ -798,15 +807,27 @@ impl State {
     }
 
     fn keep(&mut self, key: Key, data: Did) {
-        let blocks = data.iter().flat_map(|d| d.iter()).filter_map(|d| match d {
-            Data::Geometry(geometry) => Some(geometry.blocks()),
-            _ => None,
-        });
-        let bytes = blocks.flatten().map(|b| b.len() as u64).sum();
+        for block in blocks(&data) {
+            let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
+            if known.0 == 0 {
+                self.bytes += known.1;
+            }
+            known.0 += 1;
+        }
         let used = self.next();
-        self.bytes += bytes;
-        if let Some(old) = self.made.insert(key, Made { data, bytes, used }) {
-            self.bytes -= old.bytes;
+        if let Some(old) = self.made.insert(key, Made { data, used }) {
+            self.uncount(&old.data);
+        }
+    }
+
+    fn uncount(&mut self, data: &Did) {
+        for block in blocks(data) {
+            let known = self.blocks.get_mut(&block.sum()).expect("it was counted");
+            known.0 -= 1;
+            if known.0 == 0 {
+                self.bytes -= known.1;
+                self.blocks.remove(&block.sum());
+            }
         }
     }
 
@@ -836,7 +857,7 @@ impl State {
             if !stay.contains(&key)
                 && let Some(made) = self.made.remove(&key)
             {
-                self.bytes -= made.bytes;
+                self.uncount(&made.data);
                 self.outside.remove(&key);
                 gone.push(made);
             }
@@ -891,6 +912,14 @@ impl State {
         });
         who.results.clone()
     }
+}
+
+fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
+    let geometry = data.iter().flat_map(|d| d.iter()).filter_map(|d| match d {
+        Data::Geometry(geometry) => Some(geometry.blocks()),
+        _ => None,
+    });
+    geometry.flatten()
 }
 
 impl Who {

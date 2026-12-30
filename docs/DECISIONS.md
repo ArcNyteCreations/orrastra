@@ -43,6 +43,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
 - **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
 - **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
+- **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
+  draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
+  losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 
 ## Open
 
@@ -63,6 +67,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
-- **A lost graphics card** (stage 2, with the scene). Today any graphics error closes the program. `vk::Result` is kept inside each error,
-  and everything can be made again from a new `Card`; what is missing is the code that does it, and keeps the scene.
 - **How "the same" is judged for pictures against the old app's** (stage 3).
+- **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
+  something it hangs on changes, or until it is asked for. For the owner to feel in the build.
