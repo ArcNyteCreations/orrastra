@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 use crate::evaluator::Evaluator;
 use crate::look::Look;
@@ -112,6 +112,8 @@ pub(crate) struct Term {
     deep: usize,
     /// The same, counting only steps that look at a whole geometry.
     looks: usize,
+    /// Why it can't be worked out, from the first inside it that says so.
+    wrong: Option<Arc<str>>,
 }
 
 pub(crate) enum Step {
@@ -261,13 +263,30 @@ impl Formula {
         let deep = 1 + parts.iter().map(|f| f.term.deep).max().unwrap_or(0);
         let looks = parts.iter().map(|f| f.term.looks).max().unwrap_or(0);
         let looks = looks + usize::from(matches!(step, Step::Look(..)));
+        let wrong = parts.iter().find_map(|f| f.term.wrong.clone());
         let term = Arc::new(Term {
             step,
             size,
             deep,
             looks,
+            wrong,
         });
         Formula { term, kind }
+    }
+
+    /// Stands for one that there can't be. What is made with it fails with this reason.
+    pub fn wrong(why: impl Into<Arc<str>>) -> Formula {
+        let term = Term {
+            step: Step::Number([0.0; 4]),
+            size: 1,
+            deep: 1,
+            looks: 0,
+            wrong: Some(why.into()),
+        };
+        Formula {
+            term: Arc::new(term),
+            kind: ValueKind::Number,
+        }
     }
 
     pub(crate) fn term(&self) -> &Arc<Term> {
@@ -351,8 +370,11 @@ impl Formula {
         self.term.size
     }
 
-    /// Fails when it has become too long to work with.
+    /// Fails when it can't be worked out, or has become too long to work with.
     pub fn check(&self) -> Result<()> {
+        if let Some(why) = &self.term.wrong {
+            bail!("{why}");
+        }
         ensure!(
             self.term.deep <= DEEPEST,
             "more than {DEEPEST} values build on each other"
@@ -640,6 +662,20 @@ macro_rules! operator {
             type Output = Formula;
             fn $name(self, other: T) -> Formula {
                 self.with(MathTwo::$how, other)
+            }
+        }
+
+        impl std::ops::$trait<Formula> for f64 {
+            type Output = Formula;
+            fn $name(self, other: Formula) -> Formula {
+                Formula::number(self).with(MathTwo::$how, other)
+            }
+        }
+
+        impl std::ops::$trait<&Formula> for f64 {
+            type Output = Formula;
+            fn $name(self, other: &Formula) -> Formula {
+                Formula::number(self).with(MathTwo::$how, other)
             }
         }
     )*};

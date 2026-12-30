@@ -95,36 +95,11 @@ impl<'a> Here<'a> {
 
     /// The same; `whole`: whole numbers and yes and no as whole numbers.
     pub(crate) fn work(&self, all: &[Formula], whole: bool) -> Result<Vec<Column>> {
-        all.iter().try_for_each(Formula::check)?;
-        let evaluator = Evaluator::new(all, |name| self.geometry.has(self.domain, name));
-        let reads = evaluator.reads.iter().map(|read| match read {
-            Read::Attribute(name) => {
-                let seen = self.geometry.seen_from(self.bench, self.domain, name)?;
-                Ok(seen.expect("it was there a moment ago"))
-            }
-            Read::Look(asked, which) => Ok(self.looked(asked)?[*which].clone()),
-        });
-        let reads = reads.collect::<Result<Vec<Column>>>()?;
         let is_whole = |f: &Formula| whole && matches!(f.kind(), ValueKind::Whole | ValueKind::Yes);
         let round: Vec<bool> = all.iter().map(is_whole).collect();
-        let (cuts, store) = (self.rows().cuts.clone(), self.bench.store.clone());
-        let (rounded, count) = (round.clone(), cuts.rows());
-        let blocks: Vec<Vec<Block>> = self.bench.job.share(cuts.blocks(), move |i| {
-            let held = reads.iter().map(|c| c.hold(i)).collect::<Result<Vec<Held>>>()?;
-            let inputs = held.iter().zip(&reads).map(|(held, column)| Numbers {
-                numbers: held.numbers(),
-                size: column.size(),
-            });
-            let inputs: Vec<Numbers> = inputs.collect();
-            let rows = cuts.of(i);
-            let made = evaluator.run(rows.start, (rows.end - rows.start) as usize, count, &inputs);
+        let (rounded, store) = (round.clone(), self.bench.store.clone());
+        let blocks: Vec<Vec<Block>> = self.each(all, move |_, made| {
             let put = made.iter().zip(&rounded).map(|(numbers, round)| {
-                // a sum of them would do, but for numbers that are big together
-                let fine = numbers.iter().fold(true, |fine, x| fine & x.is_finite());
-                ensure!(
-                    fine,
-                    "a value is not a number or is infinite somewhere (a power that is too large?)"
-                );
                 if !round {
                     return store.put(bytemuck::cast_slice(numbers));
                 }
@@ -142,6 +117,43 @@ impl<'a> Here<'a> {
             Column::from_blocks(kind, blocks.iter().map(|b| b[k].clone()).collect())
         };
         Ok(all.iter().enumerate().map(column).collect())
+    }
+
+    /// Does something with the numbers of each block, for which it gets the first row too.
+    pub(crate) fn each<T: Send + 'static>(
+        &self,
+        all: &[Formula],
+        with: impl Fn(u64, Vec<Vec<f32>>) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
+        all.iter().try_for_each(Formula::check)?;
+        let evaluator = Evaluator::new(all, |name| self.geometry.has(self.domain, name));
+        let reads = evaluator.reads.iter().map(|read| match read {
+            Read::Attribute(name) => {
+                let seen = self.geometry.seen_from(self.bench, self.domain, name)?;
+                let seen = seen.expect("it was there a moment ago");
+                ensure!(seen.kind != ColumnKind::Text, "{name} holds text, not numbers");
+                Ok(seen)
+            }
+            Read::Look(asked, which) => Ok(self.looked(asked)?[*which].clone()),
+        });
+        let reads = reads.collect::<Result<Vec<Column>>>()?;
+        let cuts = self.rows().cuts.clone();
+        self.bench.job.share(cuts.blocks(), move |i| {
+            let held = reads.iter().map(|c| c.hold(i)).collect::<Result<Vec<Loaded>>>()?;
+            let inputs = held.iter().zip(&reads).map(|(held, column)| Numbers {
+                numbers: held,
+                size: column.size(),
+            });
+            let inputs: Vec<Numbers> = inputs.collect();
+            let rows = cuts.of(i);
+            let made = evaluator.run(rows.start, (rows.end - rows.start) as usize, cuts.rows(), &inputs);
+            ensure!(
+                // without stopping at the first, which is quicker
+                made.iter().flatten().fold(true, |fine, x| fine & x.is_finite()),
+                "a value is not a number or is infinite somewhere (a power that is too large?)"
+            );
+            with(rows.start, made)
+        })
     }
 
     fn looked(&self, asked: &Shared<Asked>) -> Result<Rc<Vec<Column>>> {
@@ -169,16 +181,18 @@ impl<'a> Here<'a> {
 }
 
 /// The numbers of one block, as they are or made ones with decimals.
-pub(crate) enum Held {
+pub enum Loaded {
     There(Arc<Bytes>),
     Made(Vec<f32>),
 }
 
-impl Held {
-    pub fn numbers(&self) -> &[f32] {
+impl std::ops::Deref for Loaded {
+    type Target = [f32];
+
+    fn deref(&self) -> &[f32] {
         match self {
-            Held::There(bytes) => bytemuck::cast_slice(bytes),
-            Held::Made(all) => all,
+            Loaded::There(bytes) => bytemuck::cast_slice(bytes),
+            Loaded::Made(all) => all,
         }
     }
 }

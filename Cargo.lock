@@ -1964,7 +1964,9 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "libm",
+ "orrastra-field",
  "orrastra-jobs",
+ "orrastra-scene",
  "orrastra-store",
 ]
 

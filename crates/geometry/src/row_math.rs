@@ -41,7 +41,7 @@ pub enum RowMath {
     /// Of the number of sides, how round, and a place of 2 numbers: out, along, half the width, the angle.
     Radial(bool),
     /// Of two whole numbers.
-    Bits(Bits),
+    Bits(BitMath),
     /// Of the three rows of a matrix of 3 by 3: a part of it as a turn, a stretch and a turn.
     Stretch(Stretch),
     /// The noise of points, from here on: 0 to 1, of a seed and 1 to 4 numbers. The number tells several of one seed apart.
@@ -67,7 +67,7 @@ pub enum VoronoiPart {
 
 /// Something done to whole numbers of 32 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Bits {
+pub enum BitMath {
     And,
     Or,
     ExclusiveOr,
@@ -232,25 +232,25 @@ fn voronoi_of(x: &[f32], (feature, metric): (Feature, Metric), part: VoronoiPart
     }
 }
 
-fn bits(how: Bits, a: f32, b: f32) -> f32 {
+fn bits(how: BitMath, a: f32, b: f32) -> f32 {
     let [a, b] = [a, b].map(|x| x as i32); // held at the ends
     let made = match how {
-        Bits::And => a & b,
-        Bits::Or => a | b,
-        Bits::ExclusiveOr => a ^ b,
-        Bits::Not => !a,
-        Bits::Shift if b >= 0 => (a as u32).checked_shl(b as u32).unwrap_or(0) as i32,
-        Bits::Shift => (a as u32).checked_shr(b.unsigned_abs()).unwrap_or(0) as i32,
-        Bits::Rotate => (a as u32).rotate_left(b.rem_euclid(32) as u32) as i32,
-        Bits::GreatestDivisor => return divisor(a, b) as f32,
-        Bits::LeastMultiple => match divisor(a, b) {
+        BitMath::And => a & b,
+        BitMath::Or => a | b,
+        BitMath::ExclusiveOr => a ^ b,
+        BitMath::Not => !a,
+        BitMath::Shift if b >= 0 => (a as u32).checked_shl(b as u32).unwrap_or(0) as i32,
+        BitMath::Shift => (a as u32).checked_shr(b.unsigned_abs()).unwrap_or(0) as i32,
+        BitMath::Rotate => (a as u32).rotate_left(b.rem_euclid(32) as u32) as i32,
+        BitMath::GreatestDivisor => return divisor(a, b) as f32,
+        BitMath::LeastMultiple => match divisor(a, b) {
             0 => 0,
             by => (i64::from(a).div_euclid(i64::from(by)) as i32)
                 .wrapping_mul(b)
                 .wrapping_abs(),
         },
-        Bits::Power if b >= 0 => a.wrapping_pow(b as u32),
-        Bits::Power => match a {
+        BitMath::Power if b >= 0 => a.wrapping_pow(b as u32),
+        BitMath::Power => match a {
             1 => 1,
             -1 if b & 1 == 1 => -1,
             -1 => 1,

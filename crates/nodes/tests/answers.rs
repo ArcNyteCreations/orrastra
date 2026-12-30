@@ -6,7 +6,7 @@ mod works;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::Result;
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
@@ -154,7 +154,6 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let outcome = &results.all[&it];
     let (result, made) = match (case.map("result"), &outcome.wrong) {
         (None, Some(_)) => return Ok(None),
-        (None, None) if text(case, "refused").unwrap().contains("string[") => return Ok(Some("columns of text")),
         (None, None) => return Err(format!("the old app refused it: {}", text(case, "refused").unwrap())),
         (Some(_), Some(wrong)) => return Err(wrong.to_string()),
         (Some(result), None) => (result, outcome.data.clone().unwrap()),
@@ -168,8 +167,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
             continue;
         };
         match made {
-            Data::Geometry(_) if want.get("copies_of").is_some() => return Ok(Some("copies")),
-            Data::Geometry(made) => same(made, want)?,
+            Data::Geometry(made) => same(bench, made, want)?,
             Data::Value(made) => {
                 if Some(made.kind()) != value_kind(want) {
                     return Err(format!("{} is of kind {:?}", output.id, made.kind()));
@@ -251,9 +249,7 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
             let Value::Map(column) = column else {
                 panic!("no column")
             };
-            if text(column, "type") != Some("text") {
-                attributes.push((domain, attribute.to_string(), column));
-            }
+            attributes.push((domain, attribute.to_string(), column));
         }
     }
     if name == "sheet.geometry" {
@@ -297,9 +293,59 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
     made = made.with_faces(build, Cuts::even(corners), Cuts::even(faces));
     for (domain, attribute, column) in attributes {
         let rows = made.rows(domain).many();
-        made.rows_mut(domain).set(&attribute, real(rows, column)?);
+        let column = if let Some(texts) = texts(column, rows as usize) {
+            Column::texts(bench, &Cuts::even(rows), move |rows| {
+                Ok(texts[rows.start as usize..rows.end as usize].to_vec())
+            })?
+        } else if text(column, "type") == Some("int64") {
+            let whole: Vec<i64> = numbers(column, rows as usize).iter().map(|x| *x as i64).collect();
+            Column::from_vec(bench, &Cuts::even(rows), 1, whole)?
+        } else {
+            real(rows, column)?
+        };
+        made.rows_mut(domain).set(&attribute, column);
     }
+    for (domain, group, members) in groups(from) {
+        let rows = made.rows_mut(domain);
+        let members = (0..rows.many()).map(|row| u8::from(members.contains(&(row as f64))));
+        let column = Column::from_vec(bench, &rows.cuts, 1, members.collect())?;
+        rows.set_group(group, column);
+    }
+    let things: &[&str] = match name {
+        "copies.geometry" => &["solid.geometry", "stick.geometry"],
+        "nested.geometry" => &["copies.geometry"],
+        _ => &[],
+    };
+    let things = things.iter().map(|name| read(bench, name).map(Arc::new));
+    made.things = things.collect::<Result<_>>()?;
     Ok(made)
+}
+
+/// The rows of a column of texts.
+fn texts(column: &Map, rows: usize) -> Option<Vec<Arc<str>>> {
+    if text(column, "type") != Some("text") {
+        return None;
+    }
+    Some(match (text(column, "everywhere"), column.get("rows")) {
+        (Some(one), _) => vec![one.into(); rows],
+        (None, Some(Value::List(all))) => all.iter().map(|t| t.text().unwrap().into()).collect(),
+        _ => vec![],
+    })
+}
+
+/// Each named group with the rows that are in it.
+fn groups(result: &Map) -> Vec<(Domain, &str, Vec<f64>)> {
+    let mut all = vec![];
+    for (domain, called) in Domain::ALL.into_iter().zip(DOMAINS) {
+        let named = result
+            .map("groups")
+            .and_then(|all| all.map(&format!("{called} groups")));
+        for (name, group) in named.iter().flat_map(|all| all.iter()) {
+            let Value::Map(group) = group else { panic!("no group") };
+            all.push((domain, &**name, flat(group.get("members").unwrap())));
+        }
+    }
+    all
 }
 
 fn shape(column: &Map) -> usize {
@@ -316,7 +362,7 @@ fn numbers(column: &Map, rows: usize) -> Vec<f64> {
     }
 }
 
-fn same(made: &Geometry, want: &Map) -> Result<(), String> {
+fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
     let none = Map::default();
     let counts = want.map("counts").unwrap();
     for (domain, name) in Domain::ALL.into_iter().zip(DOMAINS) {
@@ -345,7 +391,6 @@ fn same(made: &Geometry, want: &Map) -> Result<(), String> {
             };
             known.insert(attribute.to_string(), column);
         }
-        known.retain(|_, column| text(column, "type") != Some("text"));
         let ours: BTreeSet<&str> = rows.attributes.iter().map(|(name, _)| &**name).collect();
         let ours: BTreeSet<&str> = ours.into_iter().filter(|name| !SOURCE.contains_key(*name)).collect();
         let theirs: BTreeSet<&str> = known.keys().map(String::as_str).collect();
@@ -353,8 +398,67 @@ fn same(made: &Geometry, want: &Map) -> Result<(), String> {
             return Err(format!("{name} has {ours:?}, not {theirs:?}"));
         }
         for (attribute, theirs) in known {
-            same_numbers(&attribute, rows.get(&attribute).unwrap(), theirs)?;
+            let ours = rows.get(&attribute).unwrap();
+            match text(theirs, "type") {
+                Some("text") => same_texts(&attribute, ours, theirs)?,
+                _ if ours.kind == ColumnKind::Text => return Err(format!("{attribute} holds text")),
+                _ => same_numbers(&attribute, ours, theirs)?,
+            }
         }
+        // and the groups
+        let mut known: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
+            let Value::Map(parts) = parts else { panic!("no parts") };
+            let named = parts.get(&format!("{name} groups")).and_then(Value::list);
+            for (of, group, members) in groups(&SOURCE[&format!("{source}.geometry")]) {
+                if of == domain && named.is_some_and(|all| all.iter().any(|n| n.text() == Some(group))) {
+                    known.insert(group, members);
+                }
+            }
+        }
+        let own = groups(want).into_iter().filter(|(of, ..)| *of == domain);
+        known.extend(own.map(|(_, group, members)| (group, members)));
+        let mut ours: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for (group, column) in &rows.groups {
+            let members = all(column).into_iter().enumerate().filter(|(_, x)| *x != 0.0);
+            ours.insert(group, members.map(|(row, _)| row as f64).collect());
+        }
+        if ours != known {
+            return Err(format!("the groups of {name} are {ours:?}, not {known:?}"));
+        }
+    }
+    if let Some(things) = want.get("copies_of").and_then(Value::list) {
+        let theirs: Vec<Vec<f64>> = things
+            .iter()
+            .map(|thing| {
+                let Value::Map(thing) = thing else { panic!("no thing") };
+                DOMAINS[..3]
+                    .iter()
+                    .map(|d| thing.get(d).unwrap().number().unwrap())
+                    .collect()
+            })
+            .collect();
+        let rows = |g: &Arc<Geometry>| Domain::ALL[..3].iter().map(|d| g.rows(*d).many() as f64).collect();
+        let ours: Vec<Vec<f64>> = made.things.iter().map(rows).collect();
+        if ours != theirs {
+            return Err(format!("copies of things with {ours:?}, not {theirs:?}"));
+        }
+    } else if !made.things.is_empty() {
+        return Err("the old app has no copies there".into());
+    }
+    if let Some(real) = want.map("made_real") {
+        let ours = made.real(bench).map_err(|e| e.to_string())?;
+        let counts = real.map("counts").unwrap();
+        for (domain, name) in Domain::ALL.into_iter().zip(&DOMAINS[..3]) {
+            if counts.get(name).unwrap().number() != Some(ours.rows(domain).many() as f64) {
+                return Err(format!(
+                    "made real it has {} times {name}, not {counts:?}",
+                    ours.rows(domain).many()
+                ));
+            }
+        }
+        same_numbers("P", ours.points.get("P").unwrap(), real.map("P").unwrap())
+            .map_err(|why| format!("made real: {why}"))?;
     }
     let mut starts = all(&made.build.start);
     starts.push(made.corners.many() as f64);
@@ -378,6 +482,24 @@ fn all(column: &Column) -> Vec<f64> {
         ColumnKind::Real(_) => column.all::<f32>().unwrap().iter().map(|x| f64::from(*x)).collect(),
         ColumnKind::Whole => column.all::<i64>().unwrap().iter().map(|x| *x as f64).collect(),
         ColumnKind::Yes => column.all::<u8>().unwrap().iter().map(|x| f64::from(*x)).collect(),
+        ColumnKind::Text => panic!("text"),
+    }
+}
+
+fn same_texts(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {
+    if ours.kind != ColumnKind::Text {
+        return Err(format!("{name} holds no text"));
+    }
+    let ours = ours.all_texts().unwrap();
+    let picked: Vec<Arc<str>> = match theirs.get("at") {
+        Some(at) => flat(at).iter().map(|row| ours[*row as usize].clone()).collect(),
+        None => ours,
+    };
+    let theirs = texts(theirs, picked.len()).unwrap();
+    if picked == theirs {
+        Ok(())
+    } else {
+        Err(format!("{name} is {picked:?}, not {theirs:?}"))
     }
 }
 

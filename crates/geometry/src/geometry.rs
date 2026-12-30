@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use orrastra_store::Block;
 
+use crate::Bench;
+use crate::bits::{Bits, BitsMaker};
 use crate::column::{Column, ColumnKind, Cuts, Element};
 use crate::formula::{Formula, ValueKind};
 use crate::look::Here;
-use crate::{BLOCK, Bench};
+use crate::rows::Rows;
 
 /// Which part of a geometry an attribute belongs to. Blender's word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,110 +26,16 @@ pub enum Domain {
 
 impl Domain {
     pub const ALL: [Domain; 4] = [Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
-}
 
-/// A number for each row that stays with it, whatever is moved, sorted or taken away before it.
-#[derive(Clone)]
-pub enum Ids {
-    /// The number each row was made with is its place.
-    Places,
-    Kept(Column),
-}
-
-impl Ids {
-    /// Of the rows of one block.
-    pub fn block(&self, cuts: &Cuts, i: usize) -> Result<Vec<i64>> {
+    /// What one row is called.
+    pub fn said(self) -> &'static str {
         match self {
-            Ids::Places => Ok(cuts.of(i).map(|row| row as i64).collect()),
-            Ids::Kept(ids) => ids.block(i, |ids: &[i64]| ids.to_vec()),
+            Domain::Point => "point",
+            Domain::Corner => "corner",
+            Domain::Face => "face",
+            Domain::Whole => "whole",
         }
     }
-}
-
-/// The points, corners or faces of a geometry with their attributes.
-#[derive(Clone)]
-pub struct Rows {
-    pub cuts: Cuts,
-    pub ids: Ids,
-    /// By name.
-    pub attributes: Vec<(Arc<str>, Column)>,
-}
-
-impl Rows {
-    pub fn new(cuts: Cuts) -> Rows {
-        Rows {
-            cuts,
-            ids: Ids::Places,
-            attributes: vec![],
-        }
-    }
-
-    pub fn many(&self) -> u64 {
-        self.cuts.rows()
-    }
-
-    pub fn get(&self, name: &str) -> Option<&Column> {
-        self.attributes.iter().find(|(n, _)| **n == *name).map(|(_, c)| c)
-    }
-
-    pub fn set(&mut self, name: &str, column: Column) {
-        match self.attributes.binary_search_by(|(n, _)| (**n).cmp(name)) {
-            Ok(i) => self.attributes[i].1 = column,
-            Err(i) => self.attributes.insert(i, (name.into(), column)),
-        }
-    }
-
-    fn columns(&self) -> impl Iterator<Item = &Column> {
-        let ids = match &self.ids {
-            Ids::Kept(ids) => Some(ids),
-            Ids::Places => None,
-        };
-        self.attributes.iter().map(|(_, c)| c).chain(ids)
-    }
-
-    /// These rows in another order, or some of them: `from` says for each new row which it was. Holds a column at a time.
-    fn picked(&self, bench: &Bench, from: &Arc<Vec<u64>>) -> Result<Rows> {
-        let cuts = Cuts::even(from.len() as u64);
-        let attributes = self.attributes.iter().map(|(name, column)| {
-            let column = match column.kind {
-                ColumnKind::Real(_) => picked::<f32>(bench, column, &cuts, from),
-                ColumnKind::Whole => picked::<i64>(bench, column, &cuts, from),
-                ColumnKind::Yes => picked::<u8>(bench, column, &cuts, from),
-            };
-            Ok((name.clone(), column?))
-        });
-        let attributes = attributes.collect::<Result<_>>()?;
-        let ids = match &self.ids {
-            Ids::Kept(ids) => picked::<i64>(bench, ids, &cuts, from)?,
-            Ids::Places => {
-                let from = from.clone();
-                let ids = move |rows: std::ops::Range<u64>| {
-                    Ok(from[rows.start as usize..rows.end as usize]
-                        .iter()
-                        .map(|r| *r as i64)
-                        .collect())
-                };
-                Column::make::<i64>(bench, &cuts, 1, ids)?
-            }
-        };
-        Ok(Rows {
-            cuts,
-            ids: Ids::Kept(ids),
-            attributes,
-        })
-    }
-}
-
-fn picked<T: Element>(bench: &Bench, column: &Column, cuts: &Cuts, from: &Arc<Vec<u64>>) -> Result<Column> {
-    let (all, from, size) = (column.all::<T>()?, from.clone(), column.size());
-    Column::make(bench, cuts, size, move |rows| {
-        let from = &from[rows.start as usize..rows.end as usize];
-        Ok(from
-            .iter()
-            .flat_map(|r| &all[*r as usize * size..][..size])
-            .copied()
-            .collect())
-    })
 }
 
 /// How points make faces and curves.
@@ -148,6 +57,27 @@ pub struct Geometry {
     pub faces: Rows,
     pub whole: Rows,
     pub build: Faces,
+    /// What its points can stand for: see [`crate::copies`].
+    pub things: Arc<[Arc<Geometry>]>,
+}
+
+/// Which rows of an old geometry a new one takes.
+pub enum Take {
+    All,
+    /// Each new row, by which it was. None at all leaves the new rows without attributes.
+    These(Vec<u64>),
+}
+
+/// How a geometry is built from the rows of another.
+pub struct Build {
+    pub points: Take,
+    pub corners: Take,
+    pub faces: Take,
+    /// The new point of each new corner.
+    pub point: Vec<u64>,
+    /// The first corner of each new face, and behind the last one the number of corners.
+    pub start: Vec<u64>,
+    pub closed: Vec<bool>,
 }
 
 impl Geometry {
@@ -166,6 +96,7 @@ impl Geometry {
                 start: none(ColumnKind::Whole),
                 closed: none(ColumnKind::Yes),
             },
+            things: [].into(),
         }
     }
 
@@ -197,14 +128,15 @@ impl Geometry {
     }
 
     /// All the blocks it is made of. Some may be there more than once.
-    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+    pub fn blocks(&self) -> Box<dyn Iterator<Item = &Block> + '_> {
         let build = [&self.build.point, &self.build.start, &self.build.closed];
         let rows = Domain::ALL.into_iter().flat_map(|d| self.rows(d).columns());
-        rows.chain(build).flat_map(|c| c.blocks())
+        let own = rows.chain(build).flat_map(|c| c.blocks());
+        Box::new(own.chain(self.things.iter().flat_map(|thing| thing.blocks())))
     }
 
-    /// The box around its points.
-    pub fn bounds(&self, bench: &Bench) -> Result<Option<[[f32; 3]; 2]>> {
+    /// The box around its points, whatever they stand for.
+    pub(crate) fn bounds_of_points(&self, bench: &Bench) -> Result<Option<[[f32; 3]; 2]>> {
         let place = self.points.get("P").expect("points have a place").clone();
         let boxes = bench.job.share(place.blocks().len(), move |i| {
             place.block(i, |rows: &[f32]| {
@@ -258,7 +190,220 @@ impl Geometry {
         Ok(new)
     }
 
-    /// Several as one. An attribute that some don't have is 0 there.
+    /// Works formulas out on every row and does something with the numbers of each block, for which it gets the first row too.
+    /// Goes block by block.
+    pub fn worked_out<T: Send + 'static>(
+        &self,
+        bench: &Bench,
+        domain: Domain,
+        formulas: &[Formula],
+        with: impl Fn(u64, Vec<Vec<f32>>) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
+        Here::new(self, bench, domain).each(formulas, with)
+    }
+
+    /// What formulas give, all rows at once. Ask [`Bench::needs`] first.
+    pub fn numbers<const N: usize>(&self, bench: &Bench, domain: Domain, of: [Formula; N]) -> Result<[Vec<f32>; N]> {
+        let mut all: [Vec<f32>; N] = std::array::from_fn(|_| vec![]);
+        for block in self.worked_out(bench, domain, &of, |_, made| Ok(made))? {
+            all.iter_mut().zip(block).for_each(|(all, block)| all.extend(block));
+        }
+        Ok(all)
+    }
+
+    /// The rows where a formula is above 0.
+    pub fn where_yes(&self, bench: &Bench, domain: Domain, only: &Formula) -> Result<Bits> {
+        let blocks = self.worked_out(bench, domain, &[only.to(ValueKind::Yes)], |_, made| {
+            Ok(BitsMaker::of(made[0].iter().map(|x| *x > 0.5)))
+        })?;
+        Ok(BitsMaker::joined(blocks))
+    }
+
+    /// The rows that a text names, as in the old app: `left` a group, `!left` what is not in it, `5`, `0-9` and `0-99:2` numbers,
+    /// several of them with spaces between. A column of yes and no, or None when the text is empty, which means all.
+    pub fn chosen(&self, bench: &Bench, domain: Domain, text: &str) -> Result<Option<Column>> {
+        enum Word {
+            Group(Column),
+            Numbers(u64, u64, u64),
+        }
+        let rows = self.rows(domain);
+        let mut words = vec![];
+        for word in text.split_whitespace() {
+            let name = word.strip_prefix('!').unwrap_or(word);
+            let found = if name.starts_with(|c: char| c.is_ascii_digit()) {
+                let numbers = numbers_in(name).ok_or_else(|| {
+                    anyhow!("{name} is neither the name of a group nor numbers like 5, 0-9 or 0-99:2")
+                })?;
+                Word::Numbers(numbers.0, numbers.1, numbers.2)
+            } else {
+                let group = rows.group(name).cloned();
+                Word::Group(group.ok_or_else(|| {
+                    let there: Vec<&str> = rows.groups.iter().map(|(name, _)| &**name).collect();
+                    let there = match there[..] {
+                        [] => "there are none".into(),
+                        _ => format!("there are: {}", there.join(", ")),
+                    };
+                    anyhow!("There is no {} group called {name}; {there}", domain.said())
+                })?)
+            };
+            words.push((found, name.len() < word.len()));
+        }
+        if words.is_empty() {
+            return Ok(None);
+        }
+        let made = Column::make_each(bench, &rows.cuts, 1, move |i, rows| {
+            let mut all = vec![0u8; (rows.end - rows.start) as usize];
+            for (word, not) in &words {
+                let not = u8::from(*not);
+                match word {
+                    Word::Group(group) => group.block(i, |group: &[u8]| {
+                        all.iter_mut().zip(group).for_each(|(a, g)| *a |= g ^ not);
+                    })?,
+                    Word::Numbers(from, to, step) => all.iter_mut().zip(rows.clone()).for_each(|(a, row)| {
+                        let in_it = row >= *from && row <= *to && (row - from).is_multiple_of(*step);
+                        *a |= u8::from(in_it) ^ not;
+                    }),
+                }
+            }
+            Ok(all)
+        });
+        made.map(Some)
+    }
+
+    /// Goes through the faces block by block: `with` gets the number of the first, the first corner of each and behind the last
+    /// one where the next begins, and the points of all their corners.
+    pub fn each_faces<T: Send + 'static>(
+        &self,
+        bench: &Bench,
+        with: impl Fn(u64, &[u64], &[i64]) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
+        let (start, point) = (self.build.start.clone(), self.build.point.clone());
+        let (faces, corners) = (self.faces.cuts.clone(), self.corners.cuts.clone());
+        bench.job.share(faces.blocks(), move |i| {
+            let mut starts: Vec<u64> = start.block(i, |all: &[i64]| all.iter().map(|s| *s as u64).collect())?;
+            starts.push(if i + 1 < faces.blocks() {
+                start.block(i + 1, |all: &[i64]| all[0] as u64)?
+            } else {
+                corners.rows()
+            });
+            let (from, to) = (starts[0], starts[starts.len() - 1]);
+            let mut points = Vec::with_capacity((to - from) as usize);
+            let mut at = from;
+            while at < to {
+                let block = corners.block_of(at);
+                let here = corners.of(block);
+                let end = here.end.min(to);
+                point.block(block, |all: &[i64]| {
+                    points.extend_from_slice(&all[(at - here.start) as usize..(end - here.start) as usize]);
+                })?;
+                at = end;
+            }
+            with(faces.of(i).start, &starts, &points)
+        })
+    }
+
+    /// Without the points or faces that `keep` leaves out. A face goes with any of its points, and points go when all faces that
+    /// used them do. Goes block by block.
+    pub fn kept(&self, bench: &Bench, domain: Domain, keep: Bits) -> Result<Geometry> {
+        let keep = Arc::new(keep);
+        let mut new = self.clone();
+        if domain == Domain::Point && self.faces.many() == 0 {
+            new.points = self.points.kept(bench, &keep)?;
+            return Ok(new);
+        }
+        let marks = || -> Arc<Vec<AtomicU64>> {
+            let words = (self.points.many() as usize).div_ceil(64);
+            Arc::new((0..words).map(|_| AtomicU64::new(0)).collect())
+        };
+        let (used, was_used) = (marks(), marks());
+        let (on_points, keep_these, u, w) = (domain == Domain::Point, keep.clone(), used.clone(), was_used.clone());
+        let blocks = self.each_faces(bench, move |first, starts, points| {
+            let (mut faces, mut corners) = (BitsMaker::default(), BitsMaker::default());
+            for (i, ends) in starts.windows(2).enumerate() {
+                let own = &points[(ends[0] - starts[0]) as usize..(ends[1] - starts[0]) as usize];
+                let stays = match on_points {
+                    true => own.iter().all(|p| keep_these.get(*p as u64)),
+                    false => keep_these.get(first + i as u64),
+                };
+                faces.push(stays);
+                own.iter().for_each(|_| corners.push(stays));
+                for p in own.iter().filter(|_| !on_points) {
+                    let bit = 1 << (p % 64);
+                    w[*p as usize / 64].fetch_or(bit, Ordering::Relaxed);
+                    if stays {
+                        u[*p as usize / 64].fetch_or(bit, Ordering::Relaxed);
+                    }
+                }
+            }
+            Ok((faces, corners))
+        })?;
+        let (faces, corners): (Vec<_>, Vec<_>) = blocks.into_iter().unzip();
+        let (faces, corners) = (Arc::new(BitsMaker::joined(faces)), Arc::new(BitsMaker::joined(corners)));
+        let points = match on_points {
+            true => keep,
+            false => {
+                let words = used.iter().zip(was_used.iter());
+                let words = words.map(|(u, w)| u.load(Ordering::Relaxed) | !w.load(Ordering::Relaxed));
+                Arc::new(Bits::new(words.collect(), self.points.many()))
+            }
+        };
+        new.points = self.points.kept(bench, &points)?;
+        new.corners = self.corners.kept(bench, &corners)?;
+        new.faces = self.faces.kept(bench, &faces)?;
+        let point = self
+            .build
+            .point
+            .kept(bench, &self.corners.cuts, &new.corners.cuts, &corners)?;
+        let start = self
+            .build
+            .start
+            .kept(bench, &self.faces.cuts, &new.faces.cuts, &faces)?;
+        new.build = Faces {
+            point: each_block(bench, &point, &new.corners.cuts, move |p: &i64| {
+                points.before(*p as u64) as i64
+            })?,
+            start: each_block(bench, &start, &new.faces.cuts, move |s: &i64| {
+                corners.before(*s as u64) as i64
+            })?,
+            closed: self
+                .build
+                .closed
+                .kept(bench, &self.faces.cuts, &new.faces.cuts, &faces)?,
+        };
+        Ok(new)
+    }
+
+    /// Another geometry from rows of this one.
+    pub fn rebuilt(&self, bench: &Bench, build: Build) -> Result<Geometry> {
+        let take = |rows: &Rows, take: Take, many: usize| match take {
+            Take::All => Ok(rows.clone()),
+            Take::These(from) if from.is_empty() => Ok(Rows::new(Cuts::even(many as u64))),
+            Take::These(from) => rows.picked(bench, &Arc::new(from)),
+        };
+        let mut new = self.clone();
+        new.points = take(&self.points, build.points, 0)?;
+        if new.points.many() == 0 {
+            new.points = Geometry::empty().points;
+        }
+        new.corners = take(&self.corners, build.corners, build.point.len())?;
+        new.faces = take(&self.faces, build.faces, build.closed.len())?;
+        let whole = |all: Vec<u64>| all.into_iter().map(|x| x as i64).collect::<Vec<_>>();
+        let mut start = whole(build.start);
+        start.pop();
+        new.build = Faces {
+            point: Column::from_vec(bench, &new.corners.cuts, 1, whole(build.point))?,
+            start: Column::from_vec(bench, &new.faces.cuts, 1, start)?,
+            closed: Column::from_vec(
+                bench,
+                &new.faces.cuts,
+                1,
+                build.closed.into_iter().map(u8::from).collect::<Vec<_>>(),
+            )?,
+        };
+        Ok(new)
+    }
+
+    /// Several as one. An attribute that some don't have is 0 or empty there.
     pub fn joined(bench: &Bench, all: &[Geometry]) -> Result<Geometry> {
         match all {
             [] => return Ok(Geometry::empty()),
@@ -268,7 +413,7 @@ impl Geometry {
         let mut new = Geometry::empty();
         for domain in [Domain::Point, Domain::Corner, Domain::Face] {
             let rows: Vec<&Rows> = all.iter().map(|g| g.rows(domain)).collect();
-            *new.rows_mut(domain) = join_rows(bench, &rows)?;
+            *new.rows_mut(domain) = Rows::joined(bench, &rows)?;
         }
         for (name, column) in all.iter().rev().flat_map(|g| &g.whole.attributes) {
             new.whole.set(name, column.clone()); // of several that have it, the first counts
@@ -286,6 +431,7 @@ impl Geometry {
             start: Column::joined(&start),
             closed: Column::joined(&closed),
         };
+        new.join_copies(bench, all)?;
         Ok(new)
     }
 
@@ -319,11 +465,11 @@ impl Geometry {
                 new.faces = self.faces.picked(bench, &from)?;
                 new.corners = self.corners.picked(bench, &corners)?;
                 new.build = Faces {
-                    point: picked::<i64>(bench, &self.build.point, &new.corners.cuts, &corners)?,
+                    point: self.build.point.picked(bench, &new.corners.cuts, &corners)?,
                     start: Column::make(bench, &new.faces.cuts, 1, move |rows| {
                         Ok(start[rows.start as usize..rows.end as usize].to_vec())
                     })?,
-                    closed: picked::<u8>(bench, &self.build.closed, &new.faces.cuts, &from)?,
+                    closed: self.build.closed.picked(bench, &new.faces.cuts, &from)?,
                 };
             }
             _ => bail!("only points and faces have an order"),
@@ -333,18 +479,17 @@ impl Geometry {
 
     /// The bytes [`Geometry::in_order`] holds at once, about.
     pub fn order_needs(&self, domain: Domain) -> u64 {
-        let biggest = |rows: &Rows| rows.columns().map(Column::bytes).max().unwrap_or(0);
         match domain {
-            Domain::Point => 16 * self.points.many() + biggest(&self.points),
+            Domain::Point => 16 * self.points.many() + self.points.biggest(),
             _ => {
                 let rows = 16 * self.faces.many() + 16 * self.corners.many();
-                rows + biggest(&self.faces).max(biggest(&self.corners))
+                rows + self.faces.biggest().max(self.corners.biggest())
             }
         }
     }
 
     /// The first corner of each face, and behind the last one the number of corners.
-    pub(crate) fn starts(&self) -> Result<Vec<u64>> {
+    pub fn starts(&self) -> Result<Vec<u64>> {
         let starts: Vec<i64> = self.build.start.all()?;
         let end = self.corners.many();
         Ok(starts.into_iter().map(|s| s as u64).chain([end]).collect())
@@ -374,75 +519,19 @@ fn each_block<T: Element>(
     Ok(Column::from_blocks(column.kind, blocks))
 }
 
-fn join_rows(bench: &Bench, all: &[&Rows]) -> Result<Rows> {
-    let mut new = Rows::new(Cuts::joined(all.iter().map(|r| &r.cuts)));
-    let mut ids = vec![];
-    for (input, rows) in all.iter().enumerate() {
-        let (old, cuts) = (rows.ids.clone(), rows.cuts.clone());
-        let store = bench.store.clone();
-        let blocks = bench.job.share(rows.cuts.blocks(), move |i| {
-            let ids: Vec<i64> = old
-                .block(&cuts, i)?
-                .into_iter()
-                .map(|id| joined_id(id, input))
-                .collect();
-            store.put(bytemuck::cast_slice(&ids))
-        })?;
-        ids.push(Column::from_blocks(ColumnKind::Whole, blocks));
-    }
-    new.ids = Ids::Kept(Column::joined(&ids));
-    let kinds = all.iter().flat_map(|r| &r.attributes).map(|(n, c)| (n, c.kind));
-    for (name, kind) in kinds {
-        if new.get(name).is_some() {
-            continue;
-        }
-        let mut columns = vec![];
-        for rows in all {
-            columns.push(match rows.get(name) {
-                Some(c) if c.kind == kind => c.clone(),
-                Some(c) => bail!(
-                    "{name} holds {} on one input and {} on another; make them the same first",
-                    said(kind),
-                    said(c.kind)
-                ),
-                None => nothing(bench, kind, &rows.cuts)?,
-            });
-        }
-        new.set(name, Column::joined(&columns));
-    }
-    Ok(new)
-}
-
-fn said(kind: ColumnKind) -> String {
-    match kind {
-        ColumnKind::Real(1) => "a number".into(),
-        ColumnKind::Real(n) => format!("{n} numbers"),
-        ColumnKind::Whole => "a whole number".into(),
-        ColumnKind::Yes => "yes or no".into(),
-    }
-}
-
-/// Zeros. Blocks of the same length are one block.
-fn nothing(bench: &Bench, kind: ColumnKind, cuts: &Cuts) -> Result<Column> {
-    let row = match kind {
-        ColumnKind::Real(n) => 4 * n,
-        ColumnKind::Whole => 8,
-        ColumnKind::Yes => 1,
+/// `5`, `0-9` or `0-99:2`: the first, the last and how far apart.
+fn numbers_in(word: &str) -> Option<(u64, u64, u64)> {
+    let number = |text: &str| -> Option<u64> {
+        let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| text.parse().unwrap_or(u64::MAX))
     };
-    let zeros = vec![0u8; BLOCK as usize * row];
-    let blocks = (0..cuts.blocks()).map(|i| {
-        let rows = cuts.of(i);
-        bench.store.put(&zeros[..(rows.end - rows.start) as usize * row])
-    });
-    Ok(Column::from_blocks(kind, blocks.collect::<Result<_>>()?))
-}
-
-/// The id of a row that came from this input of a join. Rows of one input keep different ids, for nothing here loses anything;
-/// two of different inputs get the same by chance only (for a hundred million rows, once in 4,000 joins).
-fn joined_id(id: i64, input: usize) -> i64 {
-    // the end of SplitMix64, a stir that can be undone
-    let mut x = (id as u64).wrapping_add((input as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    (x ^ (x >> 31)) as i64
+    let (ends, step) = match word.split_once(':') {
+        Some((ends, step)) => (ends, number(step).filter(|s| *s > 0)?),
+        None => (word, 1),
+    };
+    let (from, to) = match ends.split_once('-') {
+        Some((from, to)) => (number(from)?, number(to)?),
+        None => (number(ends)?, number(ends)?),
+    };
+    Some((from, to, step))
 }
