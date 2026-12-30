@@ -389,7 +389,14 @@ impl Desk {
                 let _one = lock(&ONE);
                 let newest = lock(&all.shared.saves).done.get(&to).copied();
                 if newest.is_none_or(|n| n < turn) {
-                    orrastra_scene::save(&scene, &to, orrastra_scene::How { from: from.as_deref(), older: 1 })?;
+                    orrastra_scene::save(
+                        &scene,
+                        &to,
+                        orrastra_scene::How {
+                            from: from.as_deref(),
+                            older: 1,
+                        },
+                    )?;
                     lock(&all.shared.saves).done.insert(to, turn);
                 }
                 Ok(())

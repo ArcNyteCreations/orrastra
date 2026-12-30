@@ -32,7 +32,8 @@ pub(crate) fn own_name(path: &Path) -> String {
     let Some(stem) = kept.strip_suffix(".orrastra") else {
         return name;
     };
-    let number = |n: &str| n.starts_with(|c: char| c.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+    let number =
+        |n: &str| n.starts_with(|c: char| c.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit() || b == b'-');
     let stem = match stem.rsplit_once(".format") {
         Some((stem, n)) if number(n) => stem,
         _ => stem,
@@ -46,7 +47,9 @@ pub struct Data(Vec<PackFile>);
 impl Data {
     /// Packs that can't be read are left out: what only they have is missing then, and said to be.
     pub fn open(folder: &Path) -> Result<Data> {
-        Ok(Data(packs(folder)?.into_iter().filter_map(|(_, pack)| pack.ok()).collect()))
+        Ok(Data(
+            packs(folder)?.into_iter().filter_map(|(_, pack)| pack.ok()).collect(),
+        ))
     }
 
     pub fn has(&self, sum: &Sum) -> bool {
@@ -75,7 +78,10 @@ pub fn write(folder: &Path, blocks: &[(Sum, &[u8])]) -> Result<()> {
     fs::create_dir_all(folder)?;
     let there = Data::open(folder)?;
     let mut seen = HashSet::new();
-    let new: Vec<_> = blocks.iter().filter(|(s, _)| !there.has(s) && seen.insert(*s)).collect();
+    let new: Vec<_> = blocks
+        .iter()
+        .filter(|(s, _)| !there.has(s) && seen.insert(*s))
+        .collect();
     if new.is_empty() {
         return Ok(());
     }
@@ -166,20 +172,35 @@ pub struct Cleaned {
 pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
     let (folder, own) = (folder(path), own_name(path));
     let mut named: HashSet<Sum> = HashSet::new();
-    let around = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let around = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     for entry in fs::read_dir(around)? {
         let file = entry?.path();
         if file.is_file() && own_name(&file) == own {
-            let text = fs::read_to_string(&file)
-                .with_context(|| format!("{} can't be read, so nothing was cleaned up", crate::files::shown(&file)))?;
+            let text = fs::read_to_string(&file).with_context(|| {
+                format!(
+                    "{} can't be read, so nothing was cleaned up",
+                    crate::files::shown(&file)
+                )
+            })?;
             let mark = format!("\"{MARK}\"");
-            named.extend(text.split(&mark).skip(1).filter_map(|m| Sum::read(m.split('"').nth(1)?)));
+            named.extend(
+                text.split(&mark)
+                    .skip(1)
+                    .filter_map(|m| Sum::read(m.split('"').nth(1)?)),
+            );
         }
     }
     let all = packs(&folder)?;
     let mut before = 0;
     for (path, pack) in &all {
-        ensure!(pack.is_ok(), "{} is damaged, so nothing was cleaned up", crate::files::shown(path));
+        ensure!(
+            pack.is_ok(),
+            "{} is damaged, so nothing was cleaned up",
+            crate::files::shown(path)
+        );
         before += fs::metadata(path)?.len();
     }
     let old: Vec<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
@@ -201,7 +222,9 @@ pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
     if !keep.is_empty() {
         PackFile::write(&new, keep.iter().map(|s| Ok((**s, data.read(s)?))))?;
         let made = PackFile::open(&new)?;
-        keep.iter().try_for_each(|s| made.read(s).map(drop)).context("the new pack can't be read back")?;
+        keep.iter()
+            .try_for_each(|s| made.read(s).map(drop))
+            .context("the new pack can't be read back")?;
         after = fs::metadata(&new)?.len();
     }
     drop(data);

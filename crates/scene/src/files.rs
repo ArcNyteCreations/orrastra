@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::scene::{OLD_NAME, WRITER};
 use crate::data::{self, Data};
+use crate::scene::{OLD_NAME, WRITER};
 use crate::{FORMAT, Scene, Value};
 
 const BIGGEST: u64 = 2 << 30; // what the old app allowed
@@ -157,7 +157,10 @@ pub(crate) fn folder_of(path: &Path) -> String {
 /// Names that Windows can't open again, though some ways of writing them seem to work.
 fn refuses(name: &str) -> Option<String> {
     if let Some(c) = name.chars().find(|c| "<>:\"/\\|?*".contains(*c) || c.is_control()) {
-        return Some(format!("A file's name can't have {} in it", if c.is_control() { ' ' } else { c }));
+        return Some(format!(
+            "A file's name can't have {} in it",
+            if c.is_control() { ' ' } else { c }
+        ));
     }
     let first = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
     let device = ["CON", "PRN", "AUX", "NUL"].contains(&&*first)
@@ -177,7 +180,9 @@ fn in_words(e: io::Error, what: &str) -> anyhow::Error {
         io::ErrorKind::NotFound => "It is not there any more, or its folder isn't".into(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full. Make room and try again".into(),
         io::ErrorKind::ReadOnlyFilesystem => "That disk can only be read. Choose another place".into(),
-        _ if is_held(&e) => "Another program has it open, or it may not be changed. Try again, or save under another name".into(),
+        _ if is_held(&e) => {
+            "Another program has it open, or it may not be changed. Try again, or save under another name".into()
+        }
         _ => format!("The disk or the network said: {e}"),
     };
     anyhow::anyhow!("{what}. {why}")
@@ -328,13 +333,26 @@ fn sweep(path: &Path) {
     let begin = format!(".{}.", shown(path));
     let old = |p: &Path| {
         let when = fs::metadata(p).and_then(|m| m.modified()).ok();
-        when.and_then(|w| w.elapsed().ok()).is_some_and(|since| since > Duration::from_secs(600)) // another may be at it
+        when.and_then(|w| w.elapsed().ok())
+            .is_some_and(|since| since > Duration::from_secs(600)) // another may be at it
     };
-    let left = |p: &Path| shown(p).strip_prefix(&begin).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    let left = |p: &Path| {
+        shown(p)
+            .strip_prefix(&begin)
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    };
     let part = |p: &Path| p.extension().is_some_and(|e| e == "part");
-    let list = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().filter_map(|e| Some(e.ok()?.path()));
+    let list = |folder: PathBuf| {
+        fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some(e.ok()?.path()))
+    };
     let all = list(folder_of(path).into()).filter(|p| left(p));
-    for file in all.chain(list(data::folder(path)).filter(|p| part(p))).filter(|p| old(p)) {
+    for file in all
+        .chain(list(data::folder(path)).filter(|p| part(p)))
+        .filter(|p| old(p))
+    {
         let _ = fs::remove_file(file);
     }
 }
@@ -383,7 +401,11 @@ mod tests {
     #[test]
     fn a_save_that_is_stopped_leaves_a_whole_scene() {
         // it is killed many times, which needs no word
-        std::panic::set_hook(Box::new(|p| if p.payload_as_str() != Some("killed") { eprintln!("{p}") }));
+        std::panic::set_hook(Box::new(|p| {
+            if p.payload_as_str() != Some("killed") {
+                eprintln!("{p}")
+            }
+        }));
         let how = How { from: None, older: 2 };
         for kills in [true, false] {
             for stop in 0.. {
@@ -400,10 +422,21 @@ mod tests {
                 }
                 let read = |p: &Path| {
                     let scene = open(p, |_| Ok(())).unwrap();
-                    scene.nodes().get("a").unwrap().setting("strokes").and_then(Value::text).unwrap().chars().next()
+                    scene
+                        .nodes()
+                        .get("a")
+                        .unwrap()
+                        .setting("strokes")
+                        .and_then(Value::text)
+                        .unwrap()
+                        .chars()
+                        .next()
                 };
                 let now = read(&path);
-                assert!(now == Some('4') || !went_well && now == Some('3'), "step {stop}: {now:?}");
+                assert!(
+                    now == Some('4') || !went_well && now == Some('3'),
+                    "step {stop}: {now:?}"
+                );
                 let kept: Vec<_> = older(&path).iter().map(|p| read(p)).collect();
                 assert!(kept.contains(&Some('2')), "step {stop}: {kept:?}");
                 save(&all[3], &path, how).unwrap();

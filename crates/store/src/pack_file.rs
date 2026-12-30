@@ -217,7 +217,9 @@ fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
         return None;
     }
     let (rows, _) = list.as_chunks::<{ 8 + HEAD }>();
-    rows.iter().map(|row| Place::of(&row[8..], number(&row[..8]), from)).collect()
+    rows.iter()
+        .map(|row| Place::of(&row[8..], number(&row[..8]), from))
+        .collect()
 }
 
 /// The packs in a folder, by name, or why one can't be read.

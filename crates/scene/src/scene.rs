@@ -10,7 +10,7 @@ use crate::value::{group, quoted};
 use crate::{Map, Name, Object, Table, V3, Value, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
@@ -199,7 +199,7 @@ impl Scene {
         if let Some(header) = top.map("format") {
             let version = header.get("version").and_then(Value::number).unwrap_or(0.0) as i64;
             match header.text("name").map(|n| &**n) {
-                Some(NAME) => {}
+                Some(NAME) => top = steps::up_from(version, top),
                 Some(OLD_NAME) => {
                     ensure!(
                         version >= *OLD_APP.start(),
