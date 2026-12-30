@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Assets: types of node that are made of nodes. A scene holds each version of those it uses. To work a scene out, every node of
+//! such a type is opened up into the nodes inside it, so nothing further on knows of assets.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+use crate::{Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
+
+/// What the ids of all such types begin with.
+pub const ASSET: &str = "asset.";
+/// Where a setting's keys and expressions are kept in a node.
+const DRIVERS: [&str; 3] = ["anim", "expr", "curves"];
+const DEEPEST: usize = 32; // assets in assets
+
+/// One version of an asset.
+#[derive(Debug)]
+pub struct Asset {
+    pub kind: NodeKind,
+    pub version: i64,
+    pub help: Name,
+    /// The nodes inside, by the ids they have there, and the wires between them.
+    pub nodes: Vec<(Name, Node)>,
+    pub wires: Vec<Wire>,
+    /// For each input, the nodes inside and their inputs that get what comes in there.
+    pub inputs: Vec<Vec<(Name, Name)>>,
+    /// For each output, the node inside and its output.
+    pub outputs: Vec<(Name, Name)>,
+    /// For each setting, the node inside and its setting that it stands for.
+    pub settings: Vec<(Name, Name)>,
+}
+
+/// The assets of a scene, by type and version.
+pub(crate) type Assets = HashMap<Name, Vec<&'static Asset>>;
+
+/// Reads `graph.assets` of a file. What can't be read stays in the file and is not there.
+pub(crate) fn read(all: Option<&Map>) -> Assets {
+    let Some(all) = all else { return Assets::new() };
+    let mut reader = Reader {
+        all,
+        done: HashMap::new(),
+    };
+    let mut assets = Assets::new();
+    for (id, versions) in all.iter() {
+        let Value::Map(versions) = versions else { continue };
+        let read = versions.iter().filter_map(|(version, _)| reader.one(id, version));
+        let mut read: Vec<_> = read.collect();
+        read.sort_by_key(|asset| asset.version);
+        assets.insert(id.clone(), read);
+    }
+    assets
+}
+
+struct Reader<'a> {
+    all: &'a Map,
+    /// By type and version. None for what can't be read, and while it is being read.
+    done: HashMap<(Name, Name), Option<&'static Asset>>,
+}
+
+impl Reader<'_> {
+    fn one(&mut self, id: &Name, version: &Name) -> Option<&'static Asset> {
+        /// Each different one is read once and kept until the end, a few KB for each time an asset is saved: so a type is a
+        /// type, wherever it comes from. By what it says, and the assets in it.
+        static KEPT: LazyLock<Mutex<HashMap<String, &'static Asset>>> = LazyLock::new(Mutex::default);
+        let name = (id.clone(), version.clone());
+        if let Some(done) = self.done.get(&name) {
+            return *done;
+        }
+        self.done.insert(name.clone(), None);
+        let all = self.all.map(id)?.map(version)?;
+        let mut text = Value::Map(all.clone()).write_short();
+        let mut nodes = vec![];
+        for (inner, node) in all.map("graph")?.map("nodes")?.iter() {
+            let node = Node::read(node.clone()).ok()?;
+            let asset = match kind(&node.kind) {
+                Some(_) => None,
+                None => self.inner(&node),
+            };
+            if let Some(asset) = asset {
+                text.push_str(&format!(" {asset:p}"));
+            }
+            nodes.push((inner.clone(), node, asset));
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let asset = match kept.get(&text) {
+            Some(asset) => asset,
+            None => {
+                let asset: &'static Asset = Box::leak(Box::new(read_one(all, nodes)?));
+                kept.insert(text, asset);
+                asset
+            }
+        };
+        self.done.insert(name, Some(asset));
+        Some(asset)
+    }
+
+    fn inner(&mut self, node: &Node) -> Option<&'static Asset> {
+        let versions = self.all.map(&node.kind)?;
+        let version = node.version().to_string();
+        let own = versions.iter().find(|(v, _)| ***v == *version);
+        let (version, _) = own.or(versions.iter().last())?;
+        self.one(&node.kind, version)
+    }
+}
+
+/// `nodes` are those inside, and what they are of when that is an asset.
+fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Option<Asset> {
+    let graph = all.map("graph")?;
+    let wires = graph.get("links")?.list()?.iter();
+    let wires = wires.filter_map(Wire::read).collect();
+    let of = |name| all.get(name).and_then(Value::list).unwrap_or_default().iter();
+    let maps = |name| {
+        of(name).filter_map(|v| match v {
+            Value::Map(m) => Some(m),
+            _ => None,
+        })
+    };
+    let pair = |v: &Value| Some((Name::from(v.list()?.first()?.text()?), Name::from(v.list()?.get(1)?.text()?)));
+    let mut asset = Asset {
+        kind: NodeKind {
+            id: all.text("type")?.clone(),
+            name: all.text("label").or(all.text("type"))?.clone(),
+            group: "asset".into(),
+            inputs: vec![],
+            outputs: vec![],
+            settings: vec![],
+        },
+        version: all.get("version")?.number()? as i64,
+        help: all.text("help").cloned().unwrap_or_default(),
+        nodes: vec![],
+        wires,
+        inputs: vec![],
+        outputs: vec![],
+        settings: vec![],
+    };
+    let socket = |m: &Map| {
+        Some(Socket {
+            id: m.text("name")?.clone(),
+            carries: m.text("type")?.clone(),
+            many: false,
+        })
+    };
+    for input in maps("inputs") {
+        asset.kind.inputs.push(socket(input)?);
+        let to = input.get("to").and_then(Value::list).unwrap_or_default();
+        asset.inputs.push(to.iter().filter_map(pair).collect());
+    }
+    for output in maps("outputs") {
+        asset.kind.outputs.push(socket(output)?);
+        let from = (output.text("node")?.clone(), output.text("socket")?.clone());
+        asset.outputs.push(from);
+    }
+    for shown in maps("params") {
+        let (node, setting) = shown.text("target")?.split_once('.')?;
+        let Some((_, inside, inner)) = nodes.iter().find(|(id, ..)| **id == *node) else {
+            continue;
+        };
+        let of = kind(&inside.kind).or(inner.map(|a| &a.kind));
+        let Some(from) = of.and_then(|k| k.setting(setting)) else {
+            continue;
+        };
+        asset.settings.push((node.into(), setting.into()));
+        asset.kind.settings.push(Setting {
+            id: shown.text("name")?.clone(),
+            name: shown.text("label").unwrap_or(&from.name).clone(),
+            default: inside.setting(setting).unwrap_or(&from.default).clone(),
+            ..from.clone()
+        });
+    }
+    asset.nodes = nodes.into_iter().map(|(id, node, _)| (id, node)).collect();
+    Some(asset)
+}
+
+impl Scene {
+    /// The version of an asset a node is of.
+    pub fn asset(&self, node: &Node) -> Option<&'static Asset> {
+        let all = self.assets.get(&node.kind)?;
+        let own = all.iter().find(|a| a.version == node.version());
+        own.or(all.last()).copied()
+    }
+
+    /// Every asset the scene holds, its newest version, by id.
+    pub fn assets(&self) -> Vec<&'static Asset> {
+        let mut all: Vec<_> = self.assets.values().filter_map(|a| a.last().copied()).collect();
+        all.sort_by(|a, b| a.kind.id.cmp(&b.kind.id));
+        all
+    }
+
+    /// What type a node is of: one of ours, or an asset of this scene.
+    pub fn kind(&self, node: &Node) -> Option<&'static NodeKind> {
+        kind(&node.kind).or_else(|| self.asset(node).map(|a| &a.kind))
+    }
+
+    /// The same for the id of a type. Of an asset it is the newest version.
+    pub fn kind_of(&self, id: &str) -> Option<&'static NodeKind> {
+        kind(id).or_else(|| self.assets.get(id)?.last().map(|a| &a.kind))
+    }
+}
+
+/// A scene with every asset opened up. The nodes inside have the id of their asset in front: `shelf/board`. The asset's own node
+/// stays, and nothing comes into it.
+#[derive(Clone, Default)]
+pub struct Opened {
+    own: Scene,
+    all: Scene,
+    /// The nodes that came out of each asset.
+    inside: HashMap<Name, Vec<Name>>,
+}
+
+impl Opened {
+    /// As it is without.
+    pub fn own(&self) -> &Scene {
+        &self.own
+    }
+
+    pub fn all(&self) -> &Scene {
+        &self.all
+    }
+
+    /// Whether the nodes inside an asset are there. Not when it has itself inside.
+    pub fn is_open(&self, node: &str) -> bool {
+        self.inside.contains_key(node) || node.contains('/') // one inside another came out with it
+    }
+
+    /// Goes to another version of the scene. Gives the nodes that are not as they were, or may not be.
+    pub fn go_to(&mut self, scene: Scene) -> Vec<Name> {
+        let mut changed: Vec<Name> = scene.differs(&self.own).into_iter().collect();
+        if scene.assets.is_empty() && self.inside.is_empty() {
+            (self.own, self.all) = (scene.clone(), scene);
+            return changed;
+        }
+        if !Arc::ptr_eq(&scene.assets, &self.own.assets) {
+            // another version of an asset is told by its number, but undoing gives a number out again
+            let assets = scene.nodes().iter().filter(|(_, n)| n.kind.starts_with(ASSET));
+            changed.extend(assets.map(|(id, _)| id.clone()));
+        }
+        // the nodes as they were, with what changed; the rest of the scene is new
+        let mut all = scene.clone();
+        (all.nodes, all.wires) = (self.all.nodes.clone(), self.all.wires.clone());
+        let mut more = vec![];
+        for id in &changed {
+            for inner in self.inside.remove(id).into_iter().flatten() {
+                all.remove_node(&inner);
+                more.push(inner);
+            }
+            all.take_node(&scene, id);
+        }
+        for id in &changed {
+            if let Some(node) = scene.nodes().get(id)
+                && !self.inside.contains_key(id)
+                && let Some(asset) = scene.asset(node)
+                && let Some(inside) = open(&mut all, id, node, asset, &mut vec![])
+            {
+                more.extend(inside.iter().cloned());
+                self.inside.insert(id.clone(), inside);
+            }
+        }
+        changed.extend(more);
+        (self.own, self.all) = (scene, all);
+        changed
+    }
+}
+
+/// Puts in the nodes inside an asset. None, and nothing put in, when it has itself inside.
+fn open(
+    all: &mut Scene,
+    id: &str,
+    node: &Node,
+    asset: &'static Asset,
+    around: &mut Vec<&'static str>,
+) -> Option<Vec<Name>> {
+    if around.contains(&&*asset.kind.id) || around.len() == DEEPEST {
+        return None;
+    }
+    around.push(&asset.kind.id);
+    let name = |inner: &str| format!("{id}/{inner}");
+    let mut inside = vec![];
+    let mut whole = true;
+    for (inner, one) in &asset.nodes {
+        let mut one = one.clone();
+        for ((of, setting), shown) in asset.settings.iter().zip(&asset.kind.settings) {
+            if of == inner {
+                one.take_setting(setting, node, &shown.id, &shown.default);
+            }
+        }
+        let inner = Name::from(name(inner));
+        all.nodes.set(&inner, one);
+        inside.push(inner);
+    }
+    let came: Vec<Arc<Wire>> = all.wires_in(id).cloned().collect();
+    for (input, to) in asset.kind.inputs.iter().zip(&asset.inputs) {
+        for wire in came.iter().filter(|w| w.into == input.id && !w.muted()) {
+            for (inner, into) in to {
+                all.wires.add(Wire::new(&wire.from, &wire.out, &name(inner), into));
+            }
+        }
+    }
+    for wire in &asset.wires {
+        all.wires.add(wire.between(&name(&wire.from), &name(&wire.to)));
+    }
+    for (inner, one) in &asset.nodes {
+        if let Some(asset) = all.asset(one) {
+            let inner = name(inner);
+            let one = all.nodes.get(&inner)?.clone();
+            match open(all, &inner, &one, asset, around) {
+                Some(more) => inside.extend(more),
+                None => whole = false,
+            }
+        }
+    }
+    around.pop();
+    if !whole {
+        inside.iter().for_each(|inner| all.remove_node(inner));
+        return None;
+    }
+    Some(inside)
+}
+
+impl Node {
+    /// Gives a setting the value another node has for `theirs`, and what drives it there.
+    fn take_setting(&mut self, name: &str, from: &Node, theirs: &str, without: &Value) {
+        self.set(name, from.setting(theirs).unwrap_or(without).clone());
+        for drivers in DRIVERS {
+            let (own, given) = (self.all.map(drivers), from.all.map(drivers));
+            if own.is_none() && given.is_none() {
+                continue;
+            }
+            // "size" or, for one of several numbers, "size.1"
+            let of = |channel: &str, name: &str| {
+                let rest = channel.strip_prefix(name)?;
+                (rest.is_empty() || rest.starts_with('.')).then(|| rest.to_owned())
+            };
+            let stays = own.into_iter().flat_map(|all| all.iter());
+            let stays = stays.filter(|(channel, _)| of(channel, name).is_none());
+            let mut new: Map = stays.map(|(c, v)| (c.clone(), v.clone())).collect();
+            for (channel, value) in given.into_iter().flat_map(|all| all.iter()) {
+                if let Some(rest) = of(channel, theirs) {
+                    new.set(&format!("{name}{rest}"), value.clone());
+                }
+            }
+            self.all.set(drivers, Value::Map(new));
+        }
+    }
+}

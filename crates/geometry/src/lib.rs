@@ -7,6 +7,7 @@ mod column;
 mod formula;
 #[allow(clippy::module_inception)]
 mod geometry;
+mod pieces;
 
 use std::sync::Arc;
 

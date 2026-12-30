@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A scene and its files. Knows no window, no graphics card and no threads.
 
+mod assets;
 mod files;
 mod ids;
 mod kinds;
@@ -13,6 +14,7 @@ mod steps;
 mod table;
 mod value;
 
+pub use assets::{ASSET, Asset, Opened};
 pub use files::{open, save};
 pub use ids::{Ids, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};

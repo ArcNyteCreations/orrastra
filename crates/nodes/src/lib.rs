@@ -11,6 +11,7 @@ mod points;
 mod shapes;
 mod upstream;
 mod values;
+mod zones;
 
 use orrastra_field::Shape;
 use orrastra_geometry::{Formula, Geometry};
@@ -21,6 +22,7 @@ pub use channels::setting_at;
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use key::Key;
 pub use upstream::{Given, Upstream};
+pub use zones::Zone;
 
 /// What runs through a wire.
 #[derive(Clone)]
@@ -31,6 +33,8 @@ pub enum Data {
     Field(Arc<Shape>),
     Geometry(Arc<Geometry>),
     Facts(Facts),
+    /// From the start of a zone to its end.
+    Zone(Zone),
 }
 
 impl From<Geometry> for Data {
@@ -50,5 +54,5 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [points::CODES, shapes::CODES, values::CODES].into_iter().flatten()
+    [points::CODES, shapes::CODES, values::CODES, zones::CODES].into_iter().flatten()
 }

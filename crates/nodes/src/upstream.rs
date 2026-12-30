@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use orrastra_geometry::Bench;
+use orrastra_geometry::{Bench, Domain, Geometry};
 use orrastra_scene::{Name, NodeKind};
 
+use crate::key::KeyMaker;
 use crate::plan::{Plan, Spec, Within};
 use crate::{Data, Engine, Key};
 
@@ -17,6 +18,27 @@ pub struct Given {
     pub key: Key,
     /// One for each output.
     pub data: Vec<Data>,
+}
+
+impl Given {
+    /// This geometry from the first of so many outputs, and nothing from the others. The same geometry is the same thing given,
+    /// however it was made, so of two runs with the same one is worked out.
+    pub fn geometry(geometry: &Arc<Geometry>, outputs: usize) -> Given {
+        let mut key = KeyMaker::new("geometry");
+        for domain in Domain::ALL {
+            let rows = geometry.rows(domain);
+            key.number(rows.many()).number(rows.attributes.len() as u64);
+            for (name, column) in &rows.attributes {
+                key.text(name).text(&format!("{:?}", column.kind));
+            }
+        }
+        for block in geometry.blocks() {
+            key.bytes(&block.sum().0);
+        }
+        let mut data = vec![Data::Nothing; outputs];
+        data[0] = Data::Geometry(geometry.clone());
+        Given { key: key.done(), data }
+    }
 }
 
 /// The graph before a node, which that node has worked out as often as it wants. All of it happens in the node's own job, so
@@ -32,6 +54,35 @@ pub struct Upstream<'a> {
 }
 
 impl Upstream<'_> {
+    /// The node that is wired into an input, the first one.
+    pub fn from(&self, input: &str) -> Option<Name> {
+        let scene = self.within.scene();
+        let mut wires = scene.wires_in(self.node).filter(|w| *w.into == *input && !w.muted());
+        wires.find_map(|w| scene.nodes().name(&w.from).cloned())
+    }
+
+    /// What comes into an input for each of these that a node gives, side by side on all threads that are free.
+    pub fn each(&self, input: &str, node: &Name, given: Vec<Given>) -> Result<Vec<Vec<Data>>> {
+        let many = given.len().min(64);
+        let some = given.len().div_ceil(many.max(1));
+        let (engine, bench, within) = (self.engine.clone(), self.bench.clone(), self.within.clone());
+        let (from, input, to, kind) = (node.clone(), Name::from(input), self.node.clone(), self.kind);
+        let made = self.bench.job.share(many, move |i| {
+            let part = Upstream {
+                engine: &engine,
+                bench: &bench,
+                within: &within,
+                plan: Plan::new(engine.codes(), within.clone()).into(),
+                node: &to,
+                kind,
+            };
+            let here = given.iter().skip(i * some).take(some);
+            here.map(|given| part.work(&input, [(from.clone(), given.clone())]))
+                .collect::<Result<Vec<_>>>()
+        })?;
+        Ok(made.into_iter().flatten().collect())
+    }
+
     /// What comes into an input when these nodes give this. Things that don't hang on them are made once.
     pub fn work(&self, input: &str, given: impl IntoIterator<Item = (Name, Given)>) -> Result<Vec<Data>> {
         let mut all = HashMap::clone(&self.within.given);

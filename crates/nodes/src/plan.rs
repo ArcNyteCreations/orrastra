@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
+use orrastra_scene::{Name, NodeKind, Opened, Scene, Value};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::setting_at;
@@ -38,15 +38,34 @@ pub(crate) enum How {
     There(Vec<Data>),
     /// The facts about each thing that comes in.
     Facts,
+    /// What comes in goes out: an asset gives what the nodes inside it made.
+    Through,
     Cannot(Wrong),
 }
 
 /// The graph a node is in, as it is worked out.
 #[derive(Clone)]
 pub(crate) struct Within {
-    pub scene: Scene,
+    pub opened: Arc<Opened>,
     pub time: Time,
     pub given: Arc<HashMap<Name, Given>>,
+}
+
+impl Within {
+    pub fn new(scene: Scene, time: Time) -> Within {
+        let mut opened = Opened::default();
+        opened.go_to(scene);
+        Within {
+            opened: opened.into(),
+            time,
+            given: Arc::default(),
+        }
+    }
+
+    /// The scene, with its assets opened up.
+    pub fn scene(&self) -> &Scene {
+        self.opened.all()
+    }
 }
 
 impl Spec {
@@ -59,13 +78,14 @@ impl Spec {
         match &self.how {
             How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick),
             How::Code { muted: true, .. } | How::Facts => false, // joining and measuring go through all rows
-            How::There(_) | How::Cannot(_) => true,
+            How::There(_) | How::Cannot(_) | How::Through => true,
         }
     }
 
     pub fn facts(self: &Arc<Spec>) -> Arc<Spec> {
         let outputs = match &self.how {
             How::Code { kind, .. } => kind.outputs.len(),
+            How::Through => self.inputs.len(),
             _ => 0,
         };
         Arc::new(Spec {
@@ -113,7 +133,7 @@ impl Plan {
     }
 
     pub fn scene(&self) -> &Scene {
-        &self.within.scene
+        self.within.opened.own()
     }
 
     pub fn nodes(&self) -> usize {
@@ -121,19 +141,19 @@ impl Plan {
     }
 
     pub fn go_to(&mut self, scene: Scene, time: Time) {
-        let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
+        let before = self.within.scene().clone();
+        let mut changed = Arc::make_mut(&mut self.within.opened).go_to(scene);
         if self.within.time != time {
             changed.extend(self.timed.drain());
         }
         // a wire of a node that is new or of another type now may have led nowhere before
-        let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
-        let other = changed
-            .iter()
-            .filter(|name| kind(&scene, name) != kind(&self.within.scene, name));
+        let scene = self.within.scene();
+        let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| (n.kind.clone(), n.version()));
+        let other = changed.iter().filter(|name| kind(scene, name) != kind(&before, name));
         let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
         let after: Vec<Name> = after.collect();
         changed.extend(after);
-        (self.within.scene, self.within.time) = (scene, time);
+        self.within.time = time;
         self.forget(changed);
     }
 
@@ -153,7 +173,7 @@ impl Plan {
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             if self.found.remove(&name).is_some() {
-                changed.extend(self.within.scene.wires_out(&name).map(|w| w.to.clone()));
+                changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
             }
         }
     }
@@ -199,22 +219,27 @@ impl Plan {
     /// The inputs of a node that count: which one, the node its wire comes from, and by which output. The first wire of an input
     /// that takes one.
     fn before(&self, name: &Name) -> Vec<(usize, Name, usize)> {
-        let scene = &self.within.scene;
-        let Some(to) = scene.nodes().get(name).and_then(|n| kind(&n.kind)) else {
+        let scene = self.within.scene();
+        let Some((node, to)) = scene.nodes().get(name).and_then(|n| Some((n, scene.kind(n)?))) else {
             return vec![];
         };
+        if let Some(asset) = self.opened_asset(name) {
+            return asset;
+        }
         let known = self.codes.contains_key(&*to.id);
-        if self.within.given.contains_key(name) || !known && !skips(to) {
+        // one that is left out only hands on
+        let hands_on = !known && node.muted();
+        if self.within.given.contains_key(name) || !known && !hands_on && !skips(to) {
             return vec![];
         }
         let mut all: Vec<(usize, Name, usize)> = vec![];
-        for wire in scene.wires_in(name) {
-            let from = scene.nodes().get(&wire.from).and_then(|n| kind(&n.kind));
+        for wire in scene.wires_in(name).filter(|w| !w.muted()) {
+            let from = scene.nodes().get(&wire.from).and_then(|n| scene.kind(n));
             let out = from.map(|from| from.outputs.iter().position(|o| o.id == wire.out));
             let Some(into) = to.inputs.iter().position(|i| i.id == wire.into) else {
                 continue; // a wire to nowhere: files can hold it
             };
-            if !known && *to.inputs[into].carries != *"field" {
+            if !known && !hands_on && *to.inputs[into].carries != *"field" {
                 continue;
             }
             // of a type that no Orrastra has had, nobody knows the outputs
@@ -231,6 +256,22 @@ impl Plan {
         all
     }
 
+    /// The same for an asset: what comes into it is what its outputs give, from the nodes inside.
+    fn opened_asset(&self, name: &Name) -> Option<Vec<(usize, Name, usize)>> {
+        let scene = self.within.scene();
+        let node = scene.nodes().get(name).filter(|n| !n.muted())?;
+        let asset = scene.asset(node)?;
+        if !self.within.opened.is_open(name) {
+            return Some(vec![]);
+        }
+        let from = asset.outputs.iter().enumerate().filter_map(|(i, (inner, out))| {
+            let (id, inner) = scene.nodes().full(&format!("{name}/{inner}"))?;
+            let out = scene.kind(inner)?.outputs.iter().position(|o| o.id == *out)?;
+            Some((i, id.clone(), out))
+        });
+        Some(from.collect())
+    }
+
     fn make(&mut self, name: &Name, before: Vec<(usize, Name, usize)>) -> Spec {
         if let Some(given) = self.within.given.get(name) {
             return Spec {
@@ -240,15 +281,36 @@ impl Plan {
                 inputs: vec![],
             };
         }
-        let scene = &self.within.scene;
+        let scene = self.within.scene();
         let Some(node) = scene.nodes().get(name) else {
             return cannot(name, Wrong::Failed("It is not in the scene".into()));
         };
-        let Some(kind) = kind(&node.kind) else {
+        let Some(kind) = scene.kind(node) else {
             return cannot(name, Wrong::NotYet(node.kind.clone()));
         };
+        let muted = node.muted();
+        if scene.asset(node).is_some() && !muted {
+            let mut key = KeyMaker::new("asset");
+            let mut inputs = vec![];
+            for (output, _) in kind.outputs.iter().enumerate() {
+                let from = before.iter().find(|(i, ..)| *i == output);
+                let Some((_, from, out)) = from else {
+                    return cannot(name, Wrong::Failed(HOLDS_ITSELF.into()));
+                };
+                let from = self.found[from].clone();
+                key.key(&from.key).number(*out as u64);
+                inputs.push((output, from, *out));
+            }
+            return Spec {
+                node: name.clone(),
+                key: key.done(),
+                how: How::Through,
+                inputs,
+            };
+        }
         let code = match self.codes.get(&*kind.id) {
             Some(code) => *code,
+            None if muted => &SKIPPED,
             None if skips(kind) => &SKIPPED,
             None => return cannot(name, Wrong::NotYet(kind.name.clone())),
         };
@@ -258,7 +320,6 @@ impl Plan {
             .iter()
             .map(|s| setting_at(scene, node, s, self.within.time, &mut reads));
         let settings: Vec<Value> = settings.collect();
-        let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
         let time = (!muted && code.reads.contains(&Reads::Time)).then_some(self.within.time);
         let inputs: Vec<_> = before
             .into_iter()
@@ -302,6 +363,7 @@ impl Plan {
     }
 }
 
+const HOLDS_ITSELF: &str = "It holds itself, or something in it is missing";
 const CIRCLE: &str = "Its wires go in a circle";
 
 fn cannot(node: &Name, why: Wrong) -> Spec {

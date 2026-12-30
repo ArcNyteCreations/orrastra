@@ -54,6 +54,15 @@ impl Map {
         }
     }
 
+    /// The same, but null takes it away.
+    pub fn put(&mut self, name: &str, value: Value) {
+        if value == Value::Null {
+            self.take(name);
+        } else {
+            self.set(name, value);
+        }
+    }
+
     pub fn take(&mut self, name: &str) -> Option<Value> {
         let at = self.0.iter().position(|(n, _)| &**n == name)?;
         Some(Arc::make_mut(&mut self.0).remove(at).1)

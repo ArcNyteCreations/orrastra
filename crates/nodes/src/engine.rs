@@ -12,7 +12,7 @@ use orrastra_store::{Block, Store, Sum};
 
 use crate::call::muted;
 use crate::plan::{Codes, How, Plan, Spec, Within};
-use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
+use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream, Zone};
 
 /// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
 /// the hand from one place to the next would never show anything.
@@ -268,11 +268,7 @@ impl Engine {
                 plan
             }
             None => {
-                let within = Within {
-                    scene: next.scene.clone(),
-                    time: next.time,
-                    given: Arc::default(),
-                };
+                let within = Within::new(next.scene.clone(), next.time);
                 Plan::new(&self.0.codes, within)
             }
         };
@@ -429,6 +425,7 @@ impl Engine {
         let come: Vec<(usize, Data)> = come.collect();
         let did = match &spec.how {
             How::There(data) => Ok(data.clone()),
+            How::Through => Ok(come.into_iter().map(|(_, data)| data).collect()),
             How::Cannot(why) => return Err(Broke::Here(why.clone())),
             How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
             How::Code {
@@ -919,11 +916,12 @@ impl State {
 }
 
 fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
-    let geometry = data.iter().flat_map(|d| d.iter()).filter_map(|d| match d {
-        Data::Geometry(geometry) => Some(geometry.blocks()),
-        _ => None,
+    let geometry = data.iter().flat_map(|d| d.iter()).flat_map(|d| match d {
+        Data::Geometry(geometry) | Data::Zone(Zone::Repeat(_, geometry)) => std::slice::from_ref(geometry),
+        Data::Zone(Zone::Each(pieces)) => pieces,
+        _ => &[],
     });
-    geometry.flatten()
+    geometry.flat_map(|g| g.blocks())
 }
 
 impl Who {

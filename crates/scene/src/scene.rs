@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
+use crate::assets::{self, Assets};
 use crate::value::{group, quoted};
 use crate::{Map, Name, Object, Table, V3, Value, steps};
 
@@ -27,13 +28,14 @@ pub(crate) static WRITER: LazyLock<String> =
 pub struct Scene {
     top: Map,   // the file's own entries in their order; "graph" only marks its place
     graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
-    nodes: Table<Node>,
+    pub(crate) assets: Arc<Assets>, // what the graph says of them, read
+    pub(crate) nodes: Table<Node>,
     objects: Table<Object>,
     // each finds objects: from their node, their parent, their label
     of_node: Pairs,
     of_parent: Pairs,
     of_label: Pairs,
-    wires: Wires,
+    pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
 }
 
@@ -51,7 +53,7 @@ fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub kind: Name,
-    all: Map,
+    pub(crate) all: Map,
 }
 
 /// From one node's output to another's input.
@@ -66,7 +68,7 @@ pub struct Wire {
 
 /// Found from either end, by node and place in the file.
 #[derive(Clone, Default)]
-struct Wires {
+pub(crate) struct Wires {
     into: Shared<(Name, u64), Arc<Wire>, 64>,
     from: Shared<(Name, u64), Arc<Wire>, 64>,
     next: u64,
@@ -79,9 +81,9 @@ impl std::fmt::Debug for Wires {
 }
 
 impl Wires {
-    fn add(&mut self, wire: Wire) {
+    pub fn add(&mut self, wire: impl Into<Arc<Wire>>) {
         self.next += 1;
-        let wire = Arc::new(wire);
+        let wire = wire.into();
         self.from.insert_cow((wire.from.clone(), self.next), wire.clone());
         self.into.insert_cow((wire.to.clone(), self.next), wire);
     }
@@ -108,7 +110,7 @@ impl Node {
         Node { kind: kind.into(), all }
     }
 
-    fn read(value: Value) -> Result<Node> {
+    pub(crate) fn read(value: Value) -> Result<Node> {
         let Value::Map(all) = value else {
             bail!("it is not a group of settings");
         };
@@ -120,6 +122,21 @@ impl Node {
     /// What the file says about it, all of it.
     pub fn all(&self) -> &Map {
         &self.all
+    }
+
+    /// The version of its type, which counts for an asset.
+    pub fn version(&self) -> i64 {
+        self.all.get("version").and_then(Value::number).unwrap_or(1.0) as i64
+    }
+
+    /// Writes something down beside its settings; null takes it away.
+    pub fn put(&mut self, name: &str, value: Value) {
+        self.all.put(name, value);
+    }
+
+    /// Whether it is left out: what comes in goes on as it is.
+    pub fn muted(&self) -> bool {
+        self.all.map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
     }
 
     /// The value of a setting, when it was ever written down. Otherwise its type's default counts.
@@ -161,6 +178,33 @@ impl Wire {
             into: into.into(),
             all,
         }
+    }
+
+    pub(crate) fn read(value: &Value) -> Option<Wire> {
+        let Value::Map(all) = value else { return None };
+        let end = |name| all.text(name).cloned();
+        Some(Wire {
+            from: end("from")?,
+            out: end("out")?,
+            to: end("to")?,
+            into: end("in")?,
+            all: all.clone(),
+        })
+    }
+
+    /// What the file says about it, all of it.
+    pub fn all(&self) -> &Map {
+        &self.all
+    }
+
+    /// Writes something down about it; null takes it away.
+    pub fn put(&mut self, name: &str, value: Value) {
+        self.all.put(name, value);
+    }
+
+    /// Whether it counts as not there.
+    pub fn muted(&self) -> bool {
+        self.all.get("muted") == Some(&Value::Bool(true))
     }
 
     /// The same wire, with all the file said about it, between other nodes.
@@ -228,23 +272,10 @@ impl Scene {
             if let Some(Value::List(links)) = graph.get("links") {
                 let mut loose = vec![];
                 for link in links.iter() {
-                    let end = |name| match link {
-                        Value::Map(m) => m.text(name).cloned(),
-                        _ => None,
-                    };
-                    let (Some(from), Some(out), Some(to), Some(into), Value::Map(all)) =
-                        (end("from"), end("out"), end("to"), end("in"), link)
-                    else {
-                        loose.push(link.clone());
-                        continue;
-                    };
-                    scene.wires.add(Wire {
-                        from,
-                        out,
-                        to,
-                        into,
-                        all: all.clone(),
-                    });
+                    match Wire::read(link) {
+                        Some(wire) => scene.wires.add(wire),
+                        None => loose.push(link.clone()),
+                    }
                 }
                 scene.loose = loose.into();
                 graph.set("links", Value::Null);
@@ -252,6 +283,7 @@ impl Scene {
             if !graph.is_empty() {
                 top.set("graph", Value::Null);
             }
+            scene.assets = assets::read(graph.map("assets")).into();
             scene.graph = graph;
         }
         scene.top = top;
@@ -440,6 +472,12 @@ impl Scene {
         self.graph.text("display")
     }
 
+    /// What else the graph says, by the names of the file: "nets", "boxes", "notes", "assets" and more. Not its nodes, wires
+    /// and objects, which are read.
+    pub fn graph(&self, name: &str) -> Option<&Value> {
+        self.graph.get(name).filter(|v| **v != Value::Null)
+    }
+
     /// The wires that end in a node, in the order they were made.
     pub fn wires_in(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
         Wires::of(&self.wires.into, node).map(|(_, w)| w)
@@ -569,6 +607,42 @@ impl Scene {
             .collect();
         for (place, wire) in gone {
             self.wires.remove(place, &wire);
+        }
+    }
+
+    /// The wires that end in a node, anew: in another order, or with something else written down about them.
+    pub fn set_wires_in(&mut self, node: &str, new: Vec<Wire>) {
+        debug_assert!(new.iter().all(|w| *w.to == *node));
+        self.replace_wires_in(node, new.into_iter().map(Arc::new).collect());
+    }
+
+    fn replace_wires_in(&mut self, node: &str, new: Vec<Arc<Wire>>) {
+        let old: Vec<_> = Wires::of(&self.wires.into, node).map(|(p, w)| (p, w.clone())).collect();
+        for (place, wire) in old {
+            self.wires.remove(place, &wire);
+        }
+        if !new.is_empty() {
+            self.has("links");
+        }
+        new.into_iter().for_each(|wire| self.wires.add(wire));
+    }
+
+    /// Makes a node, and the wires that end in it, as another version of the scene has them.
+    pub(crate) fn take_node(&mut self, from: &Scene, id: &str) {
+        match from.nodes.get(id) {
+            Some(node) => self.nodes.set(id, node.clone()),
+            None => drop(self.nodes.remove(id)),
+        }
+        self.replace_wires_in(id, from.wires_in(id).cloned().collect());
+    }
+
+    /// Writes down something [`Scene::graph`] gives; null takes it away.
+    pub fn set_graph(&mut self, name: &str, value: Value) {
+        debug_assert!(!["nodes", "links", "objects", "collections"].contains(&name));
+        self.has("nodes");
+        self.graph.put(name, value);
+        if name == "assets" {
+            self.assets = assets::read(self.graph.map("assets")).into();
         }
     }
 

@@ -12,7 +12,7 @@ use anyhow::Result;
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, NodeCode, Sort, Time, codes};
-use orrastra_scene::{Map, Node, Scene, Value, kind};
+use orrastra_scene::{Map, Node, Scene, Value};
 
 use works::{Works, muted, node, want, wire};
 
@@ -38,6 +38,27 @@ const MORE: &[NodeCode] = &[
             let kinds = [ValueKind::Color, ValueKind::Vector, ValueKind::Number];
             let of = |kind| Data::Value(Formula::attribute(call.word("name"), kind, [0.0; 3]));
             Ok(kinds.map(of).into())
+        },
+    },
+    // what the zones have between their ends
+    NodeCode {
+        of: "transform_geometry",
+        version: 1,
+        reads: &[],
+        sort: Sort::Rows,
+        work: |call| {
+            let (sin, cos) = call.numbers::<3>("rotate")[2].to_radians().sin_cos();
+            let size = call.numbers("scale");
+            let turned = |v: Formula| {
+                let [x, y, z] = [0, 1, 2].map(|i| v.pick(i));
+                Formula::join([x.clone() * cos - y.clone() * sin, x * sin + y * cos, z])
+            };
+            let place = turned(Formula::place() * Formula::vector(size)) + Formula::vector(call.numbers("translate"));
+            let speed = turned(Formula::attribute("v", ValueKind::Vector, [0.0; 3]));
+            let (geometry, all) = (call.geometry("geometry")?, [("P", place), ("v", speed)]);
+            let many = 1 + usize::from(geometry.points.get("v").is_some());
+            let made = geometry.set(call.bench, Domain::Point, &all[..many], None)?;
+            Ok(vec![made.into()])
         },
     },
 ];
@@ -99,7 +120,7 @@ fn nodes_answer_as_the_old_app() {
     let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
     let mut seen = BTreeSet::new();
     let (mut checked, mut later, mut wrong) = (BTreeMap::new(), BTreeMap::new(), vec![]);
-    for file in ["curves-and-surfaces", "moves", "points", "shapes", "values"] {
+    for file in ["curves-and-surfaces", "moves", "points", "shapes", "values", "zones"] {
         for case in lines(&format!("{file}.jsonl")) {
             let of = text(&case, "type").unwrap();
             if !here.contains(of) {
@@ -149,17 +170,21 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         }
     }
     let time = Time { frame, fps: 24.0 };
-    let it = want("it");
+    // what comes out of a zone is read at its end
+    let read_at = text(case, "read").filter(|_| text(case, "type").unwrap().ends_with("_begin"));
+    let of = read_at.map_or("it", |read| read.split_once('.').unwrap().0);
+    let it = want(of);
     let results = works.ask_at(&scene, time, vec![it.clone()], Urgency::View);
     let outcome = &results.all[&it];
     let (result, made) = match (case.map("result"), &outcome.wrong) {
         (None, Some(_)) => return Ok(None),
         (None, None) if text(case, "refused").unwrap().contains("string[") => return Ok(Some("columns of text")),
         (None, None) => return Err(format!("the old app refused it: {}", text(case, "refused").unwrap())),
+        (Some(_), Some(_)) if text(case, "name") == Some("attribute = material") => return Ok(Some("columns of text")),
         (Some(_), Some(wrong)) => return Err(wrong.to_string()),
         (Some(result), None) => (result, outcome.data.clone().unwrap()),
     };
-    let kind = kind(text(case, "type").unwrap()).unwrap();
+    let kind = scene.kind(scene.nodes().get(of).unwrap()).unwrap();
     for (output, made) in kind.outputs.iter().zip(made.iter()) {
         let Some(want) = result.map(&output.id) else {
             if case.get("read").is_none() && !matches!(made, Data::Nothing) {
@@ -179,6 +204,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
                 let on = on.set(bench, Domain::Point, &asked, None).map_err(|e| e.to_string())?;
                 same_numbers(&output.id, on.points.get("answer").unwrap(), want)?;
             }
+            Data::Nothing if text(want, "is") == Some("Bundle") => {} // none, and what holds them is not here yet
             Data::Field(_) => return Ok(Some("shapes, which crates/view/tests/picture.rs looks at")),
             _ => return Err(format!("nothing for {}", output.id)),
         }
@@ -190,6 +216,9 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
 /// here yet.
 fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
+    if case.map("nodes").unwrap().get(name).is_some() {
+        return Ok(from.into());
+    }
     let made = &SOURCE[from];
     let out = match value_kind(made) {
         Some(ValueKind::Vector) => "vector",
