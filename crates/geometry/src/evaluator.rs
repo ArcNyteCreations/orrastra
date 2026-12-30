@@ -45,7 +45,11 @@ enum Source {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum What {
     /// Number `k` of a row of what is read, as `size` numbers.
-    Read { which: usize, size: usize, k: usize },
+    Read {
+        which: usize,
+        size: usize,
+        k: usize,
+    },
     Place,
     Count,
     /// By the place of the row.

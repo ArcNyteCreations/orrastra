@@ -106,9 +106,7 @@ impl RowMath {
             RowMath::WhiteColor => three(textures::white_color(x)),
             RowMath::Noise(kind, normalize) => one(noise_of::<1>(x, *kind, *normalize)[0]),
             RowMath::NoiseColor(kind, normalize) => three(noise_of(x, *kind, *normalize)),
-            RowMath::Voronoi(feature, metric, part, normalize) => {
-                voronoi_of(x, (*feature, *metric), *part, *normalize)
-            }
+            RowMath::Voronoi(feature, metric, part, normalize) => voronoi_of(x, (*feature, *metric), *part, *normalize),
             RowMath::VoronoiEdge(normalize) => {
                 let (layers, random) = ([x[0], x[1], x[2]], x[3]);
                 one(match x[4..] {
@@ -333,7 +331,11 @@ fn stretch(part: Stretch, x: &[f32]) -> [f32; 3] {
                 let long = dot(side, side).sqrt();
                 side.map(|x| x / long)
             };
-            let third = if size[2] > least { along(2) } else { cross(first, second) };
+            let third = if size[2] > least {
+                along(2)
+            } else {
+                cross(first, second)
+            };
             [first[row], second[row], third[row]]
         }
     }
@@ -392,4 +394,3 @@ fn heat(kelvin: f32) -> [f32; 3] {
     let f = u - i as f32;
     std::array::from_fn(|k| HEAT[i][k] * (1.0 - f) + HEAT[i + 1][k] * f)
 }
-

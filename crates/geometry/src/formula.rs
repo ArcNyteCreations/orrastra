@@ -385,10 +385,7 @@ impl Formula {
         let mut looks = HashMap::new();
         for f in steps(all) {
             let parts = f.term.step.parts();
-            let now: Vec<Formula> = parts
-                .iter()
-                .map(|p| new[&Arc::as_ptr(&p.term)].named(p.kind))
-                .collect();
+            let now: Vec<Formula> = parts.iter().map(|p| new[&Arc::as_ptr(&p.term)].named(p.kind)).collect();
             let made = match &f.term.step {
                 Step::Attribute(name, _) if given.contains_key(name) => given[name].sized(f.size()),
                 _ if now.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(&a.term, &b.term)) => f.clone(),
@@ -617,11 +614,7 @@ pub fn angles_of(rotation: &Formula) -> Formula {
     let sure = flat.is(Compare::Greater, 16.0 * f64::from(f32::EPSILON));
     let up = not(&m[2][0]);
     let one = Formula::join([at(&m[2][1], &m[2][2]), at(&up, &flat), at(&m[1][0], &m[0][0])]);
-    let edge = Formula::join([
-        at(&not(&m[1][2]), &m[1][1]),
-        at(&up, &flat),
-        Formula::number(0.0),
-    ]);
+    let edge = Formula::join([at(&not(&m[1][2]), &m[1][1]), at(&up, &flat), Formula::number(0.0)]);
     let one = sure.choose(&one, &edge);
     let two = Formula::join([
         at(&not(&m[2][1]), &not(&m[2][2])),

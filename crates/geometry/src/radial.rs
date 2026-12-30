@@ -152,10 +152,7 @@ fn slice([x, y]: [f32; 2], sides: f32, much: f32, normalize: bool) -> [f32; 4] {
         ),
     };
     let middle = [cx - radius * cosf(last), radius * sinf(last) - cy];
-    let outer = atanf(over(
-        middle[1] + radius * sinf(half),
-        middle[0] + radius * cosf(half),
-    ));
+    let outer = atanf(over(middle[1] + radius * sinf(half), middle[0] + radius * cosf(half)));
     let beside = corner(half, outer, 1.0 - over(tanf(half - outer), tanf(half)));
     let narrow = corner(last, inner, much);
     // the width of a side, with the parts of it that are round
@@ -198,11 +195,7 @@ fn slice([x, y]: [f32; 2], sides: f32, much: f32, normalize: bool) -> [f32; 4] {
     let edge = reach + root(reach * reach + radius * radius - middle[0] * middle[0] - middle[1] * middle[1]);
     let out = over(long, edge);
     if near >= 0.0 {
-        let along = side(
-            half,
-            beside.along(long, near),
-            beside.share(ratio * out, long, near),
-        );
+        let along = side(half, beside.along(long, near), beside.share(ratio * out, long, near));
         return [ratio * out, along, wide, start + half];
     }
     let along = match much {

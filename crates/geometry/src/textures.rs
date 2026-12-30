@@ -429,11 +429,7 @@ fn cells<const D: usize>(x: [f32; D], by: Cells) -> (f32, [f32; 3], [f32; D]) {
         }
     }
     let (d, o, point) = if by.feature == Feature::F2 { second } else { first };
-    (
-        d,
-        color_of(plus(cell, o)),
-        std::array::from_fn(|k| point[k] + low[k]),
-    )
+    (d, color_of(plus(cell, o)), std::array::from_fn(|k| point[k] + low[k]))
 }
 
 /// How far the nearest side between two cells is.

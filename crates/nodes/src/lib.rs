@@ -6,6 +6,7 @@ mod call;
 mod channels;
 mod engine;
 mod key;
+mod language;
 mod plan;
 mod points;
 mod shapes;
@@ -20,6 +21,7 @@ pub use call::{Call, NodeCode, Reads, Sort, Time};
 pub use channels::setting_at;
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use key::Key;
+pub use language::Expression;
 pub use upstream::{Given, Upstream};
 
 /// What runs through a wire.
