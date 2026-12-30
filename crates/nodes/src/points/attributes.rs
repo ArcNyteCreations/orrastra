@@ -290,11 +290,14 @@ fn promote(call: &Call) -> Result<Vec<Data>> {
     Ok(vec![new.into()])
 }
 
+/// Whether a row is in, by its number and what its columns hold.
+type Test = Box<dyn Fn(u64, &[f32]) -> bool + Send + Sync>;
+
 fn group_create(call: &Call) -> Result<Vec<Data>> {
     let mut new = call.with_copies("geometry")?.clone();
     let (on, name) = (domain(call, "element"), named("Group Name", call.word("name"))?);
     let cuts = new.rows(on).cuts.clone();
-    let yes = |of: Vec<Column>, yes: Box<dyn Fn(u64, &[f32]) -> bool + Send + Sync>| {
+    let yes = |of: Vec<Column>, yes: Test| {
         let size = of.first().map_or(1, Column::size);
         Column::make_from(call.bench, &cuts, 1, of, move |first, all| {
             let rows = all[0].chunks_exact(size).enumerate();
@@ -523,7 +526,7 @@ fn transfer(call: &Call) -> Result<Vec<Data>> {
             });
             Ok(near.collect::<Vec<_>>())
         })?;
-        let near: Arc<Vec<Option<(usize, [f64; 3])>>> = Arc::new(near.concat());
+        let near = Arc::new(near.concat());
         for (name, domain) in names {
             let column = source.rows(domain).get(&name).expect("found there");
             let (held, owners, faces) = (held.clone(), owners.clone(), faces.clone());

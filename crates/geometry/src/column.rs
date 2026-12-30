@@ -141,6 +141,28 @@ impl Column {
         })
     }
 
+    /// Several columns at once, for numbers that are worked out together. `make` gets the block, its rows and the numbers of the
+    /// columns in `from`, and gives the bytes of each new one.
+    pub fn several<const N: usize>(
+        bench: &Bench,
+        cuts: &Cuts,
+        kinds: [ColumnKind; N],
+        from: Vec<Column>,
+        make: impl Fn(usize, Range<u64>, &[Loaded]) -> Result<[Vec<u8>; N]> + Send + Sync + 'static,
+    ) -> Result<[Column; N]> {
+        let (store, cut) = (bench.store.clone(), cuts.clone());
+        let blocks = bench.job.share(cuts.blocks(), move |i| {
+            let from: Vec<Loaded> = from.iter().map(|c| c.hold(i)).collect::<Result<_>>()?;
+            let made = make(i, cut.of(i), &from)?;
+            made.iter()
+                .map(|bytes| store.put(bytes))
+                .collect::<Result<Vec<Block>>>()
+        })?;
+        Ok(std::array::from_fn(|k| {
+            Column::from_blocks(kinds[k], blocks.iter().map(|b| b[k].clone()).collect())
+        }))
+    }
+
     /// The rows of a group, or those where a number is above 0.
     pub fn bits(&self, bench: &Bench) -> Result<Bits> {
         let of = self.clone();

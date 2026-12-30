@@ -14,7 +14,7 @@ use orrastra_geometry::{Compare, Formula, ValueKind};
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
 
-pub(crate) use rotations::taken_apart;
+pub(crate) use rotations::{identity, taken_apart};
 
 pub(crate) const CODES: &[&[NodeCode]] = &[
     choices::CODES,

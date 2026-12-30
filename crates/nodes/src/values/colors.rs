@@ -245,7 +245,8 @@ fn adjust(call: &Call) -> Result<Vec<Data>> {
 }
 
 /// From this many kelvin on: red as a/t + b*t + c, green the same, and blue as a cubic.
-const GLOWING: [(f64, [f64; 3], [f64; 3], [f64; 4]); 7] = [
+type Glow = (f64, [f64; 3], [f64; 3], [f64; 4]);
+const GLOWING: [Glow; 7] = [
     (
         800.0,
         [1.61919106e3, -2.05010916e-3, 5.02995757],

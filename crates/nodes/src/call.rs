@@ -7,7 +7,7 @@ use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{NodeKind, Scene, Value};
 
-use crate::values::taken_apart;
+use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
 
 /// How a type of node is worked out.
@@ -195,12 +195,12 @@ impl Call<'_> {
         })
     }
 
-    /// The matrix that is wired in.
-    pub fn matrix(&self, id: &str) -> Result<Option<&Matrix>> {
-        match self.all(id).next() {
-            Some(Data::Matrix(matrix)) => Ok(Some(matrix)),
-            Some(Data::Value(_)) => bail!("{id} takes a matrix"),
-            _ => Ok(None),
+    /// The matrix that is wired in, else one that changes nothing.
+    pub fn matrix(&self, input: &str) -> Result<Box<Matrix>> {
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) => Ok(matrix.clone()),
+            Some(_) => bail!("{input} takes a matrix"),
+            None => Ok(Box::new(identity())),
         }
     }
 

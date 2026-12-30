@@ -11,6 +11,7 @@ mod formula;
 #[allow(clippy::module_inception)]
 mod geometry;
 mod held;
+mod lines;
 mod look;
 pub mod near;
 pub mod noise;
@@ -34,6 +35,7 @@ pub use evaluator::{Evaluator, Numbers};
 pub use formula::{Compare, Formula, Math, MathTwo, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use held::{Edges, Held};
+pub use lines::{Between, Lines};
 pub use look::{Here, Loaded, Look};
 pub use picture::{Dots, Picture, Wrap, light};
 pub use row_math::{BitMath, RowMath, Stretch, VoronoiPart};

@@ -49,10 +49,13 @@ static GRAPH: LazyLock<Map> = LazyLock::new(|| match Value::read(&read_file("sou
 /// What comes out of each source, by "name.output", all rows of it.
 static SOURCE: LazyLock<HashMap<String, Map>> = LazyLock::new(|| {
     let mut all = HashMap::new();
-    for line in lines("sources.jsonl") {
+    for line in ["sources.jsonl", "sources-moving.jsonl"].into_iter().flat_map(lines) {
         for (out, result) in line.map("result").unwrap().iter() {
             if let Value::Map(result) = result {
-                let name = format!("{}.{out}", text(&line, "source").unwrap());
+                let mut name = format!("{}.{out}", text(&line, "source").unwrap());
+                if let Some(frame) = line.get("frame").and_then(Value::number) {
+                    name += &format!(" at {frame}");
+                }
                 all.insert(name, result.clone());
             }
         }
@@ -234,7 +237,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if matches!(made, Data::Field(_)) {
             return Ok(Some("shapes, which crates/view/tests/picture.rs looks at"));
         }
-        same_data(bench, &output.id, made, want, text(case, "on").unwrap_or("sheet"))?;
+        same_data(bench, &output.id, made, want, case)?;
     }
     Ok(None)
 }
@@ -254,12 +257,20 @@ fn on_points(bench: &Bench, data: &Data, on: &str) -> Result<Vec<Column>, String
 }
 
 /// `on` names the geometry on whose points a value is worked out.
-fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, on: &str) -> Result<(), String> {
+fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -> Result<(), String> {
+    let on = text(case, "on").unwrap_or("sheet");
+    let frame = case.get("frame").and_then(Value::number).unwrap_or(0.0);
     match (made, want) {
         (Data::Nothing, Value::Null) => Ok(()),
         (Data::Text(made), Value::Text(want)) if made == want => Ok(()),
         (Data::Text(made), _) => Err(format!("{name} is {made:?}, not {want:?}")),
-        (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => same(bench, made, want),
+        (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => same(bench, made, want, frame),
+        (Data::Objects(made), Value::Map(want)) => same_boxes(made, want),
+        (Data::Nothing, Value::Map(want))
+            if text(want, "is") == Some("Bundle") && want.get("rigid_boxes").is_none() =>
+        {
+            Ok(())
+        }
         (Data::Value(made), Value::Map(want)) => {
             if Some(made.kind()) != value_kind(want) {
                 return Err(format!(
@@ -291,7 +302,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, on: &str) -> 
             pairs.try_for_each(|((name, made), (_, want))| {
                 // each says of which kind it is
                 let Value::Map(want) = want else { panic!("{want:?}") };
-                same_data(bench, name, made, want.iter().next().unwrap().1, on)
+                same_data(bench, name, made, want.iter().next().unwrap().1, case)
             })
         }
         _ => Err(format!("{name} is not {want:?}")),
@@ -303,12 +314,14 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, on: &str) -> 
 fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     let made = SOURCE.get(from);
+    if name == "fog" {
+        return Err("volumes");
+    }
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) {
-        node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], from.into())]);
-        return match name == "moving" && frame != 0.0 {
-            true => Err("wired to something that moves"),
-            false => Ok(from.into()),
-        };
+        let at = format!("{from} at {frame}");
+        let which = if SOURCE.contains_key(&at) { &at } else { from };
+        node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], which.into())]);
+        return Ok(from.into());
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
@@ -463,7 +476,14 @@ fn numbers(column: &Map, rows: usize) -> Vec<f64> {
     }
 }
 
-fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
+/// A source as it is at this frame.
+fn source_at(name: &str, frame: f64) -> &'static Map {
+    SOURCE
+        .get(&format!("{name} at {frame}"))
+        .unwrap_or_else(|| &SOURCE[name])
+}
+
+fn same(bench: &Bench, made: &Geometry, want: &Map, frame: f64) -> Result<(), String> {
     let none = Map::default();
     let counts = want.map("counts").unwrap();
     for (domain, name) in Domain::ALL.into_iter().zip(DOMAINS) {
@@ -476,7 +496,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
         let mut known: BTreeMap<String, &Map> = BTreeMap::new();
         let own = want.map("attributes").and_then(|all| all.map(name)).unwrap_or(&none);
         for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
-            let from = SOURCE[&format!("{source}.geometry")]
+            let from = source_at(&format!("{source}.geometry"), frame)
                 .map("attributes")
                 .unwrap()
                 .map(name);
@@ -490,7 +510,14 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
             let Value::Map(column) = column else {
                 panic!("no column")
             };
-            known.insert(attribute.to_string(), column);
+            // the old app leaves columns without rows on curves it just made: that says nothing
+            let many = column
+                .get("shape")
+                .and_then(Value::list)
+                .and_then(|all| all[0].number());
+            if many != Some(0.0) || rows.many() == 0 {
+                known.insert(attribute.to_string(), column);
+            }
         }
         let ours: BTreeSet<&str> = rows.attributes.iter().map(|(name, _)| &**name).collect();
         let theirs: BTreeSet<&str> = known.keys().map(String::as_str).collect();
@@ -513,7 +540,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
         for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
             let Value::Map(parts) = parts else { panic!("no parts") };
             let named = parts.get(&format!("{name} groups")).and_then(Value::list);
-            for (of, group, members) in groups(&SOURCE[&format!("{source}.geometry")]) {
+            for (of, group, members) in groups(source_at(&format!("{source}.geometry"), frame)) {
                 if of == domain && named.is_some_and(|all| all.iter().any(|n| n.text() == Some(group))) {
                     known.insert(group, members);
                 }
@@ -583,7 +610,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
             let Value::Map(parts) = parts else { panic!("no parts") };
             let shape = parts.get("shape").and_then(Value::list).unwrap_or_default();
             if shape.iter().any(|part| part.text().is_some_and(|part| *part == *name)) {
-                from = SOURCE[&format!("{source}.geometry")].map(name);
+                from = source_at(&format!("{source}.geometry"), frame).map(name);
             }
         }
         near(name, 1, &ours, from.unwrap(), |_| 0.0)?;
@@ -615,6 +642,45 @@ fn same_texts(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {
     } else {
         Err(format!("{name} is {picked:?}, not {theirs:?}"))
     }
+}
+
+/// Rigid boxes, a row for each, and what the old app has as a list.
+fn same_boxes(ours: &Geometry, theirs: &Map) -> Result<(), String> {
+    let theirs = theirs.get("rigid_boxes").and_then(Value::list).unwrap_or_default();
+    if ours.points.many() != theirs.len() as u64 {
+        return Err(format!("{} boxes, not {}", ours.points.many(), theirs.len()));
+    }
+    let text_of = |name: &str| ours.points.get(name).unwrap().all_texts().unwrap();
+    let (names, sounds) = (text_of("name"), text_of("sound_material"));
+    for (i, theirs) in theirs.iter().enumerate() {
+        let Value::Map(theirs) = theirs else { panic!("no box") };
+        let name = text(theirs, "name").unwrap();
+        let sound = text(theirs, "sound_material").unwrap();
+        if name.trim_start_matches("it") != &*names[i] || sound != &*sounds[i] {
+            return Err(format!("{} {}, not {name} {sound}", names[i], sounds[i]));
+        }
+        let said = [
+            ("P", "position"),
+            ("half_extents", "half_extents"),
+            ("density", "density"),
+            ("velocity", "velocity"),
+            ("rotation", "rotation"),
+        ];
+        for (name, said) in said {
+            let ours = all(ours.points.get(name).unwrap());
+            let theirs = flat(theirs.get(said).unwrap());
+            let size = theirs.len();
+            let ours = &ours[i * size..(i + 1) * size];
+            if ours
+                .iter()
+                .zip(&theirs)
+                .any(|(a, b)| (a - b).abs() > 1e-6 * b.abs().max(1.0))
+            {
+                return Err(format!("{name} {i} is {ours:?}, not {theirs:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn same_numbers(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 
+use crate::bits::BitsMaker;
 use crate::vector::{Vector, cross, dot, plus};
 use crate::{Bench, Bits, Column, ColumnKind, Cuts, Domain, Geometry, Rows};
 
@@ -96,6 +97,19 @@ impl Geometry {
     /// Whether any of its points could stand for something.
     pub fn may_have_copies(&self) -> bool {
         !self.things.is_empty() && self.points.get(WHICH).is_some()
+    }
+
+    /// Which points stand for something.
+    pub fn copied(&self, bench: &Bench) -> Result<Bits> {
+        if !self.may_have_copies() {
+            return Ok(Bits::same(false, self.points.many()));
+        }
+        let of = self.clone();
+        let blocks = bench.job.share(self.points.cuts.blocks(), move |i| {
+            let copies = of.copies_in(i)?;
+            Ok(BitsMaker::of(copies.iter().map(|copy| copy.thing.is_some())))
+        })?;
+        Ok(BitsMaker::joined(blocks))
     }
 
     /// All points as copies, in memory at once.

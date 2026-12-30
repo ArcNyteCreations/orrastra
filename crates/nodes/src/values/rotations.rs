@@ -23,7 +23,7 @@ pub(super) const CODES: &[NodeCode] = &[
         matrices(std::array::from_fn(|r| std::array::from_fn(|c| cell(r, c))), [])
     }),
     quick("value_matrix_apply", |call| {
-        let (p, m) = (call.place("vector"), given(call, "matrix")?);
+        let (p, m) = (call.place("vector"), call.matrix("matrix")?);
         let one = Formula::number(1.0);
         values([match call.word("as") {
             "direction" => through(&m, &p, &0.0.into()),
@@ -33,11 +33,11 @@ pub(super) const CODES: &[NodeCode] = &[
         }])
     }),
     quick("value_matrix_cells", |call| {
-        let m = given(call, "matrix")?;
+        let m = call.matrix("matrix")?;
         values::<16>(std::array::from_fn(|i| m[i % 4][i / 4].clone()))
     }),
     quick("value_matrix_math", |call| {
-        let (a, b) = (given(call, "a")?, given(call, "b")?);
+        let (a, b) = (call.matrix("a")?, call.matrix("b")?);
         let (made, possible) = match call.word("operation") {
             "invert" => inverse(&a),
             "transpose" => (
@@ -55,7 +55,7 @@ pub(super) const CODES: &[NodeCode] = &[
         matrices(made, [possible])
     }),
     quick("value_matrix_parts", |call| {
-        let m = given(call, "matrix")?;
+        let m = call.matrix("matrix")?;
         let rows = [0, 1, 2].map(|r| Formula::join([0, 1, 2].map(|c| m[r][c].clone())));
         let part = |part| Formula::rows(RowMath::Stretch(part), &rows.each_ref(), ValueKind::Vector);
         let turn = |of: fn(usize) -> Stretch| {
@@ -116,12 +116,7 @@ fn matrices<const N: usize>(matrix: Matrix, more: [Formula; N]) -> Result<Vec<Da
     Ok(all)
 }
 
-/// The matrix that is wired in, else the one that changes nothing.
-fn given(call: &Call, input: &str) -> Result<Matrix> {
-    Ok(call.matrix(input)?.cloned().unwrap_or_else(identity))
-}
-
-pub(super) fn identity() -> Matrix {
+pub(crate) fn identity() -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| Formula::number(if r == c { 1.0 } else { 0.0 })))
 }
 
@@ -172,7 +167,7 @@ fn inverse(m: &Matrix) -> (Matrix, Formula) {
             2 => m(0) * &k[4] - m(1) * &k[2] + m(3) * &k[0],
             _ => -(m(0) * &k[3] - m(1) * &k[1] + m(2) * &k[0]),
         };
-        (if at % 2 == 0 { sum } else { -sum }) * &much
+        (if at.is_multiple_of(2) { sum } else { -sum }) * &much
     };
     let made = std::array::from_fn(|r| std::array::from_fn(|at| cell(r, at)));
     (made, possible)
