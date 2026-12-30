@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Changing settings: of one thing or many, one number of several, to a value or by one. One ask is one step to undo.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
@@ -81,14 +82,17 @@ pub(super) fn list() -> Vec<Command> {
                 ("Object", 7),
                 "Keep a setting of objects as it is until it is unlocked",
                 change(|e, a| {
-                    for id in owners(a, "object")? {
-                        let mut object = e.object(&id)?;
-                        for param in params(a)? {
-                            known(object_setting(&param), &param)?;
-                            object.lock(&param, a.is("on"));
-                        }
-                        e.put_object(&id, object);
+                    let (all, on) = (params(a)?, a.is("on"));
+                    for param in &all {
+                        known(object_setting(param), param)?;
                     }
+                    let ids = owners(a, "object")?;
+                    ids.iter().try_for_each(|id| e.object(id).map(|_| ()))?;
+                    e.change_objects(&ids, |old| {
+                        let mut new = old.clone();
+                        all.iter().for_each(|param| new.lock(param, on));
+                        Some(new)
+                    });
                     Ok(())
                 }),
             )
@@ -214,6 +218,12 @@ enum How {
 }
 
 impl Task {
+    /// Whether it changes more than the object itself: what finds it, or where its origin and its children are.
+    fn reaches(&self) -> bool {
+        let reaching = ["label", "parent", "parent_takes", "origin", "origin_rotation"];
+        reaching.contains(&&*self.setting)
+    }
+
     fn all(args: &Args) -> Result<Vec<Task>> {
         let (params, value) = (params(args)?, args.0.get("value").unwrap_or(&Value::Null));
         let how = args.text("how");
@@ -350,25 +360,48 @@ fn turn(task: &Task) -> u8 {
 fn set_objects(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut tasks = Task::all(args)?;
     tasks.sort_by_key(turn);
+    let (ids, over) = (owners(args, "object")?, args.is("override"));
     let mut count = Count::default();
-    for id in owners(args, "object")? {
-        count.each(&tasks, |task| set_object(edit, &id, task, args.is("override")));
+    if tasks.iter().any(Task::reaches) {
+        for id in ids {
+            count.each(&tasks, |task| set_reaching(edit, &id, task, over));
+        }
+        return count.say(edit);
     }
-    count.say(edit)
+    // all in one go: there can be very many
+    let scene = edit.state.scene.clone();
+    let mut known = HashSet::new();
+    let ids: Vec<Name> = ids.into_iter().filter(|id| known.insert(id.clone())).collect();
+    for id in ids.iter().filter(|id| scene.objects().get(id).is_none()) {
+        count.each(&tasks[..1], |_| Err(anyhow!("There is no object {id}")));
+    }
+    let count = RefCell::new(count);
+    edit.change_objects(&ids, |old| {
+        let mut new = old.clone();
+        count
+            .borrow_mut()
+            .each(&tasks, |task| set_object(&scene, &mut new, task, over));
+        Some(new)
+    });
+    count.into_inner().say(edit)
 }
 
-/// Whether it stopped at a limit.
-fn set_object(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<bool> {
-    if *task.setting == *"label" {
+/// Changes a setting that others hang on, or any other. Whether it stopped at a limit.
+fn set_reaching(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<bool> {
+    let mut object = edit.object(id)?;
+    if !task.reaches() {
+        let stopped = set_object(&edit.state.scene, &mut object, task, over)?;
+        edit.put_object(id, object);
+        return Ok(stopped);
+    }
+    let setting = &*task.setting;
+    if setting == "label" {
         let How::To(value) = &task.how else {
             bail!("A name is a text")
         };
         super::objects::set(edit, id, "label", value.clone())?;
         return Ok(false);
     }
-    let object = edit.object(id)?;
-    let sizes = *task.setting == *DIMENSIONS.id;
-    let setting = if sizes { "scale" } else { &*task.setting };
     let s = known(object_setting(setting), setting)?;
     free(
         &edit.label(id),
@@ -376,13 +409,38 @@ fn set_object(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<boo
         object.locked(setting) && !over,
         object.is_driven(setting),
     )?;
-    if sizes {
-        return set_size(edit, id, object, task);
-    }
     let now = object.setting(setting).unwrap_or(&s.default);
     let (new, stopped) = task.of(s, now)?;
     if new != *now {
         super::objects::set(edit, id, setting, new)?;
+    }
+    Ok(stopped)
+}
+
+/// Changes a setting that is the object's alone. Whether it stopped at a limit.
+fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Result<bool> {
+    let sizes = *task.setting == *DIMENSIONS.id;
+    let setting = if sizes { "scale" } else { &*task.setting };
+    let s = known(object_setting(setting), setting)?;
+    let label = object.label().map_or("This object", |l| l).to_owned();
+    free(
+        &label,
+        &s.name,
+        object.locked(setting) && !over,
+        object.is_driven(setting),
+    )?;
+    if sizes {
+        return set_size(scene, &label, object, task);
+    }
+    let now = object.setting(setting).unwrap_or(&s.default);
+    let (new, stopped) = task.of(s, now)?;
+    if new == *now {
+        return Ok(stopped);
+    }
+    if setting == "rotation_mode" {
+        super::objects::set_mode(object, new)?;
+    } else {
+        object.set(setting, new);
     }
     Ok(stopped)
 }
@@ -397,17 +455,16 @@ fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
 }
 
 /// Makes an object this big by its scale.
-fn set_size(edit: &mut Edit, id: &Name, mut object: Object, task: &Task) -> Result<bool> {
+fn set_size(scene: &Scene, label: &str, object: &mut Object, task: &Task) -> Result<bool> {
     ensure!(
         !matches!(task.how, How::Default),
         "Dimensions have no default. Reset the scale instead"
     );
-    let label = edit.label(id);
-    let now = edit.state.scene.dimensions(&object);
+    let now = scene.dimensions(object);
     let now = now.ok_or_else(|| anyhow!("How big {label} is isn't known, so it can't be typed yet"))?;
     let (new, stopped) = task.of(&DIMENSIONS, &now.into())?;
     let new = new.numbers::<3>().unwrap_or(now);
-    let mut own = object.transform();
+    let mut scale = object.transform().scale;
     for i in 0..3 {
         if new[i] == now[i] {
             continue;
@@ -416,10 +473,9 @@ fn set_size(edit: &mut Edit, id: &Name, mut object: Object, task: &Task) -> Resu
             now[i] > 0.0,
             "{label} is flat this way, so no scale makes it bigger. Set its scale first"
         );
-        own.scale[i] = neat(own.scale[i] * new[i] / now[i]);
+        scale[i] = neat(scale[i] * new[i] / now[i]);
     }
-    object.set("scale", own.scale.into());
-    edit.put_object(id, object);
+    object.set("scale", scale.into());
     Ok(stopped)
 }
 

@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
+use crate::collections::nearest_color;
 use crate::matrix::{
     Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, minus, neat, sized, turned, volume,
 };
@@ -377,6 +378,12 @@ impl<'a> Old<'a> {
                 if !sets.iter().any(|(n, _)| **n == *set) {
                     sets.push((set.into(), Map::default()));
                 }
+            }
+        }
+        for (_, set) in &mut sets {
+            let color = set.get("colour").and_then(Value::numbers).and_then(nearest_color);
+            if let Some(color) = color {
+                set.set("color", color.into());
             }
         }
         let nodes = graph.map("nodes").into_iter().flat_map(|m| m.iter());

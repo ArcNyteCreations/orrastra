@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Ask, RowKind, STEPS};
+use orrastra_core::{Ask, STEPS};
 use orrastra_nodes::Facts;
 use orrastra_scene::{
     DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, kind, lengths,
@@ -15,10 +15,11 @@ use orrastra_ui::{
     theme as t,
 };
 
+use crate::Inside;
 use crate::form::numeric;
+use crate::names;
 use crate::nodes::shade;
 use crate::same::{Named, Same};
-use crate::{Inside, names};
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
@@ -138,204 +139,12 @@ fn grouped(x: u64) -> String {
 }
 
 impl Inside {
-    /// Something was picked elsewhere: its line in the list is scrolled to.
-    pub fn show_picked(&mut self, ui: &mut Ui) {
-        self.nodes.follow = !self.frames_nodes(ui);
-        self.show_active(ui);
-    }
-
-    /// Scrolls to the active object in the list. False when it is not in it.
-    fn show_active(&mut self, ui: &mut Ui) -> bool {
-        let Some(active) = &self.now.active else { return false };
-        let mut rows = self.reading.rows.iter();
-        let Some(i) = rows.position(|r| r.name == *active && r.kind != RowKind::Light) else {
-            return false;
-        };
-        let y = i as f32 * t::ROW;
-        ui.scroll_to(Id::of("objects"), self.list_area, y, y + t::ROW);
-        true
-    }
-
-    /// Has the active object's name typed where it stands in the list. False when the list doesn't show it.
-    pub fn rename_in_list(&mut self, ui: &mut Ui) -> bool {
-        let Some(active) = self.now.active.clone().filter(|_| self.look.sidebar) else {
-            return false;
-        };
-        if !self.show_active(ui) {
-            return false;
-        }
-        self.begin_renaming(ui, &active);
-        true
-    }
-
-    fn begin_renaming(&mut self, ui: &mut Ui, object: &Name) {
-        self.renaming = Some(object.clone());
-        let label = self.now.scene.label(object).clone();
-        ui.begin_typing(row_id(object, false).and("name"), &label, true);
-        ui.again(0.0);
-    }
-
     pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
-        let mut list = side.top((side.h * self.list).clamp(100.0, (side.h - 120.0).max(100.0)));
+        let list = side.top((side.h * self.list_part).clamp(100.0, (side.h - 120.0).max(100.0)));
         let gap = side.top(5.0);
-        self.list += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
-        ui.fill(list, t::PANEL, t::PANEL_RADIUS);
-        let mut top = list.top(40.0).shrink(6.0, 6.0);
-        top.left(2.0);
-        let how = TextField {
-            label: "Search Objects",
-            face: Face::Plain,
-            lines: false,
-            framed: true,
-        };
-        match ui.text_field(Id::of("filter"), top, &self.filter, how) {
-            Some(Typed::Now(text)) => {
-                self.desk.filter(&text);
-                self.filter = text;
-            }
-            Some(Typed::Back(_)) => {
-                self.filter.clear();
-                self.desk.filter("");
-            }
-            _ => {}
-        }
-        list.cut_bottom(4.0);
-        self.list_area = list;
-        let label = format!("Objects, {}", self.reading.objects);
-        ui.group(Id::of("list group"), Role::ListBox, &label, list, |ui| {
-            self.objects(ui, list)
-        });
+        self.list_part += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
+        self.scene_list(ui, list);
         self.settings(ui, side);
-    }
-
-    fn objects(&mut self, ui: &mut Ui, area: Rect) {
-        let rows = self.reading.rows.clone();
-        if rows.is_empty() {
-            let text = if self.reading.objects == 0 {
-                "Nothing here yet. Add makes something"
-            } else {
-                "Nothing has this in its name"
-            };
-            ui.centered(area, text, Face::Plain, t::BODY, t::TEXT_OFF);
-            return;
-        }
-        ui.scroll(Id::of("objects"), area, rows.len() as f32 * t::ROW, |ui, top| {
-            let seen = ui.clipped();
-            let first = ((seen.y - top) / t::ROW).max(0.0) as usize;
-            let last = (((seen.bottom() - top) / t::ROW).ceil() as usize).min(rows.len());
-            for (i, row) in rows.iter().enumerate().take(last).skip(first) {
-                let r = rect(area.x + 4.0, top + i as f32 * t::ROW, area.w - 14.0, t::ROW);
-                let light = row.kind == RowKind::Light;
-                let id = row_id(&row.name, light);
-                let on = !light && self.is_picked.contains(&row.name);
-                let active = !light && self.now.active.as_ref() == Some(&row.name);
-                let mut inner = r;
-                let mut eyes = inner.cut_right(60.0);
-                let touch = ui.touch(id, inner);
-                if on {
-                    ui.fill(r, t::ROW_PICKED, t::RADIUS);
-                    let color = if active { t::VALUE } else { t::AMBER };
-                    ui.fill(rect(r.x, r.y, 3.0, r.h), color, 1.0);
-                } else if touch.hover {
-                    ui.fill(inner, t::ROW_HOVER, t::RADIUS);
-                }
-                if !light {
-                    for (what, on, icons, tip) in [
-                        (
-                            "toggle_view",
-                            row.view,
-                            ["hide_off", "hide_on"],
-                            "Show in View\nShow or hide in the view",
-                        ),
-                        (
-                            "toggle_render",
-                            row.render,
-                            ["restrict_render_off", "restrict_render_on"],
-                            "Show in Renders\nShow or hide in final renders",
-                        ),
-                    ] {
-                        let at = eyes.left(28.0).center(24.0, 24.0);
-                        let me = id.and(what);
-                        let touch = ui.touch(me, at);
-                        let color = if touch.hover {
-                            t::VALUE
-                        } else if on {
-                            t::TEXT_FAINT
-                        } else {
-                            t::TEXT_OFF
-                        };
-                        ui.icon(at, icons[usize::from(!on)], 16.0, color);
-                        ui.tip(me, at, touch.hover, tip);
-                        if touch.clicked {
-                            self.desk
-                                .run(what, [("objects", names(std::slice::from_ref(&row.name)))]);
-                        }
-                    }
-                }
-                inner.left(8.0);
-                let icon = match row.kind {
-                    RowKind::Light => "outliner_ob_light",
-                    RowKind::Empty => "outliner_ob_empty",
-                    RowKind::Object => "outliner_ob_mesh",
-                };
-                let color = match () {
-                    () if !row.view => t::TEXT_OFF,
-                    () if active => t::VALUE,
-                    () => t::TEXT,
-                };
-                ui.icon(inner.left(20.0), icon, 16.0, if on { t::AMBER } else { color });
-                inner.left(4.0);
-                if self.renaming.as_ref() == Some(&row.name) {
-                    let how = TextField {
-                        label: "Name",
-                        face: Face::Plain,
-                        lines: false,
-                        framed: true,
-                    };
-                    match ui.text_field(id.and("name"), inner.shrink(0.0, 1.0), &row.label, how) {
-                        Some(Typed::Done(text) | Typed::Enter(text)) => {
-                            self.renaming = None;
-                            if *text != *row.label {
-                                let object = names(std::slice::from_ref(&row.name));
-                                self.desk
-                                    .run("rename", [("objects", object), ("label", text.as_str().into())]);
-                            }
-                        }
-                        Some(Typed::Back(_)) => self.renaming = None,
-                        _ => {}
-                    }
-                    continue;
-                }
-                ui.label(inner, &row.label, Face::Plain, t::BODY, color);
-                ui.say(id, Role::ListBoxOption, &row.label, r, |n| {
-                    n.set_selected(on);
-                    n.add_action(Action::Click);
-                });
-                if light {
-                    continue;
-                }
-                if touch.double && self.now.picked.len() == 1 && on {
-                    self.begin_renaming(ui, &row.name);
-                } else if touch.clicked && self.renaming.is_none() {
-                    let anchor = self.anchor.filter(|a| *a < rows.len()).unwrap_or(i);
-                    if ui.input.shift {
-                        let (a, b) = (anchor.min(i), anchor.max(i));
-                        let objects = rows[a..=b].iter().filter(|r| r.kind != RowKind::Light);
-                        let mut objects: Vec<Name> = objects.map(|r| r.name.clone()).collect();
-                        if i < anchor {
-                            objects.reverse(); // the last is the active one
-                        }
-                        self.select(&objects, "new");
-                    } else {
-                        self.anchor = Some(i);
-                        self.select(
-                            std::slice::from_ref(&row.name),
-                            if ui.input.ctrl { "toggle" } else { "new" },
-                        );
-                    }
-                }
-            }
-        });
     }
 
     /// Whose settings show: of the active object with the steps of its shape, or of a node that was picked by itself.
@@ -379,7 +188,14 @@ impl Inside {
         head.left(4.0);
         let many = object.is_some() && self.many();
         let more = match object {
-            Some(_) if many => format!("{} objects change together", self.now.picked.len()),
+            Some(_) if many => {
+                let same = self.same.get();
+                let hidden = match same.hidden {
+                    many if many > 0 && same.fits(&self.now) => format!(", {many} hidden"),
+                    _ => String::new(),
+                };
+                format!("{} objects change together{hidden}", self.now.picked.len())
+            }
             None if self.now.nodes.len() > 1 => format!("and {} more", self.now.nodes.len() - 1),
             _ => String::new(),
         };
@@ -388,6 +204,7 @@ impl Inside {
         ui.label(head.cut_right(w), &more, Face::Plain, t::SMALL, t::AMBER);
         ui.label(head, &name, Face::Strong, t::BODY, t::TEXT);
         if many {
+            ui.say(Id::of("many").and("said"), Role::Label, &more, area, |_| {});
             let about = "The settings are those of the active object\nHold Alt to change only that one";
             ui.tip(Id::of("many"), area, ui.over(area), about);
         }
@@ -703,9 +520,15 @@ impl Inside {
         if mirrored {
             mirror(&mut new);
         }
+        // also what doesn't show here now: a rotation comes with the mode it is written in
+        let part = object_settings().find(|(part, _)| matches!(of, Of::Object(..)) && *part == title);
+        let takes = |id: &Name| match part {
+            Some((_, whole)) => whole.iter().any(|s| s.id == *id),
+            None => all.iter().any(|s| s.id == *id),
+        };
         let new: Vec<_> = new
             .iter()
-            .filter(|(id, _)| all.iter().any(|s| s.id == **id))
+            .filter(|(id, _)| takes(id))
             .map(|(id, value)| (id.clone(), value.clone()))
             .collect();
         let locked = new.iter().filter(|(id, _)| of.locked(id)).count();
@@ -1508,10 +1331,6 @@ impl Lines<'_> {
         let same = |l: &&Line| matches!(l, Line::Head { of: Of::Node(other, n, _), .. } if n.kind == node.kind && *other != id);
         self.all.iter().filter(same).count()
     }
-}
-
-fn row_id(name: &str, light: bool) -> Id {
-    Id::of(("row", name, light))
 }
 
 /// Whether it was drawn by chance, and so says nothing to a person.

@@ -209,6 +209,9 @@ pub(crate) fn trimmed(text: &str) -> &str {
 
 /// Works out what was typed in a field of this unit, or says why it can't.
 pub fn reckon(text: &str, unit: &Unit) -> Result<Entry, String> {
+    if text.len() > LONGEST {
+        return Err(TOO_LONG.into());
+    }
     let text = half_width(text);
     let text = text.trim();
     // `R30`, but not `rad`
@@ -240,6 +243,9 @@ pub fn reckon(text: &str, unit: &Unit) -> Result<Entry, String> {
 
 /// Several numbers beside each other, as `(1, 2, 3)`, `1 2 3` or a row of a table. None when it is not that.
 pub fn reckon_all(text: &str, unit: &Unit) -> Option<Vec<f64>> {
+    if text.len() > LONGEST {
+        return None;
+    }
     let text = half_width(text);
     let text = text.trim();
     // as Blender's console writes one
@@ -283,6 +289,8 @@ pub fn reckon_all(text: &str, unit: &Unit) -> Option<Vec<f64>> {
 
 const ZERO: &str = "That divides by zero";
 const END: &str = "Something is missing at the end";
+const LONGEST: usize = 1000; // letters: it is read again for every picture while it is typed
+const TOO_LONG: &str = "That is too long to read";
 const DEEPEST: usize = 60; // brackets in brackets
 
 fn whole(text: &str, unit: &Unit) -> Result<f64, String> {
@@ -498,7 +506,7 @@ impl<'a> Reader<'a> {
     fn deeper(&mut self) -> Result<(), String> {
         self.deep += 1;
         if self.deep > DEEPEST {
-            return Err("That is too long to read".into());
+            return Err(TOO_LONG.into());
         }
         Ok(())
     }
@@ -935,7 +943,9 @@ mod tests {
         }
         // a damaged clipboard or a cat on the keys must not take the window along
         for text in ["(", "-", "sin(", "^2^"] {
-            assert!(reckon(&text.repeat(20_000), &none).is_err());
+            for many in [200, 20_000] {
+                assert!(reckon(&text.repeat(many), &none).is_err());
+            }
         }
     }
 

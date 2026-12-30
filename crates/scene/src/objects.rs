@@ -2,6 +2,7 @@
 //! An object: a shape in a place, with an origin of its own. Its settings are described like a node's, so the settings panel,
 //! scripts and checks need nothing special for it.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::matrix::{Order, Rotation, STILL, Turn, V3};
@@ -242,6 +243,11 @@ impl Object {
         lock(&mut self.all, setting, on);
     }
 
+    /// Whether any setting changes by itself: with keys, or by an expression.
+    pub fn moves(&self) -> bool {
+        driven(&self.all).next().is_some()
+    }
+
     /// Which settings of its place change by themselves: with keys, or by an expression.
     pub fn driven(&self) -> Vec<&str> {
         let mut all: Vec<_> = driven(&self.all).filter(|s| PLACE.contains(s)).collect();
@@ -287,7 +293,12 @@ fn order(mode: &str) -> Order {
 }
 
 pub fn object_setting(id: &str) -> Option<&'static Setting> {
-    object_settings().flat_map(|(_, all)| all).find(|s| *s.id == *id)
+    // asked for every object of a scene when something is shown or hidden
+    static BY_ID: LazyLock<HashMap<&str, &Setting>> = LazyLock::new(|| {
+        let all = object_settings().flat_map(|(_, all)| all);
+        all.map(|s| (&*s.id, s)).collect()
+    });
+    BY_ID.get(id).copied()
 }
 
 /// How big an object is along its own axes. No file holds it: a new size changes the scale.
@@ -461,7 +472,13 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
         (
             "Visibility",
             vec![
-                switch("view", "In View", "Seen in the 3D view", true),
+                switch("view", "In View", "Seen in the 3D view. H and Alt+H change it", true),
+                switch(
+                    "viewport",
+                    "In Viewports",
+                    "Whether it can be seen in the 3D view at all. Alt+H leaves it alone",
+                    true,
+                ),
                 switch("render", "In Renders", "Seen in final renders", true),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
                 switch("keep", "Keep", "Stays when unused things are cleaned up", false),
