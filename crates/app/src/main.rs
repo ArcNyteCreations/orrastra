@@ -67,7 +67,7 @@ impl App {
             card.clone(),
             screen,
             |card| {
-                let code = include_bytes!(concat!(env!("OUT_DIR"), "/first.spv"));
+                let code = orrastra_gpu::code!("first");
                 let how = How {
                     into: Format::Color,
                     over: false,
@@ -101,6 +101,7 @@ impl App {
         let Some(Open { painter, window, card }) = self.open.take() else {
             return;
         };
+        window.set_visible(false); // the painter may need a moment to stop
         drop((painter, window));
         if card.mistakes() > 0 {
             self.failed

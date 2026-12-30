@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use ash::vk;
+use ash::vk::{self, Handle};
 use bytemuck::Pod;
 use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::Allocation;
@@ -84,8 +84,8 @@ impl Buffer {
         Ok(buffer)
     }
 
-    /// Where it lies: a pointer in a program on the card. Good while the buffer lives, and for work begun before it
-    /// was dropped.
+    /// Where it lies: a pointer in a program on the card, which nobody checks there (docs/DECISIONS.md). Good while the
+    /// buffer lives, and for work begun before it was dropped.
     pub fn address(&self) -> u64 {
         self.address
     }
@@ -245,6 +245,11 @@ impl Image {
 
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+
+    /// Vulkan's own handle (`VkImage`), for a window toolkit that shows it. It is in the layout GENERAL.
+    pub fn raw(&self) -> u64 {
+        self.image.as_raw()
     }
 }
 

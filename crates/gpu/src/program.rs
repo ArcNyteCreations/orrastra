@@ -4,11 +4,33 @@
 use std::ffi::CString;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use ash::vk;
 
 use crate::card::Gone;
 use crate::{Card, Format};
+
+/// A Slang file compiled by the build script. Only [`code!`](crate::code) makes one, so nothing but what was built into
+/// Orrastra ever runs on the card.
+#[derive(Clone, Copy)]
+pub struct Code(&'static [u8]);
+
+impl Code {
+    /// # Safety
+    /// These bytes come from the Slang compiler.
+    pub const unsafe fn new(bytes: &'static [u8]) -> Code {
+        Code(bytes)
+    }
+}
+
+/// The compiled `NAME.slang` of this crate, from its build script's [`compile`](../orrastra_slang/fn.compile.html).
+#[macro_export]
+macro_rules! code {
+    ($name:literal) => {
+        // SAFETY: the build script put Slang's own output there.
+        unsafe { $crate::Code::new(include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv"))) }
+    };
+}
 
 /// Works something out, with no picture in mind. Making one takes the card's driver a moment: not on the window's thread.
 pub struct Compute {
@@ -37,7 +59,7 @@ pub struct How {
 
 impl Compute {
     /// `code` is a compiled Slang file, `entry` one of its functions marked `[shader("compute")]`.
-    pub fn new(card: &Arc<Card>, code: &[u8], entry: &str) -> Result<Compute> {
+    pub fn new(card: &Arc<Card>, code: Code, entry: &str) -> Result<Compute> {
         let name = CString::new(entry)?;
         with_module(card, code, |module| {
             let stage = vk::PipelineShaderStageCreateInfo::default()
@@ -66,7 +88,7 @@ impl Compute {
 impl Paint {
     /// `code` is a compiled Slang file, `corner` and `color` its functions marked `[shader("vertex")]` and
     /// `[shader("fragment")]`. Corners are worked out from their number; there are no vertex buffers.
-    pub fn new(card: &Arc<Card>, code: &[u8], corner: &str, color: &str, how: How) -> Result<Paint> {
+    pub fn new(card: &Arc<Card>, code: Code, corner: &str, color: &str, how: How) -> Result<Paint> {
         let names = [CString::new(corner)?, CString::new(color)?];
         with_module(card, code, |module| {
             let stages = [
@@ -142,13 +164,9 @@ impl Paint {
 }
 
 /// Runs `make` with the code loaded.
-fn with_module<T>(card: &Card, code: &[u8], make: impl FnOnce(vk::ShaderModule) -> Result<T>) -> Result<T> {
-    ensure!(
-        code.len().is_multiple_of(4) && code.starts_with(&[3, 2, 0x23, 7]),
-        "this is not a compiled program"
-    );
+fn with_module<T>(card: &Card, Code(code): Code, make: impl FnOnce(vk::ShaderModule) -> Result<T>) -> Result<T> {
     let words: Vec<u32> = bytemuck::allocation::pod_collect_to_vec(code); // bytes built into the program may lie anywhere
-    // SAFETY: the code comes from the Slang compiler, and the module is destroyed only after its last use.
+    // SAFETY: `Code` is what the Slang compiler made, and the module is destroyed only after its last use.
     unsafe {
         let info = vk::ShaderModuleCreateInfo::default().code(&words);
         let module = card.device.create_shader_module(&info, None)?;

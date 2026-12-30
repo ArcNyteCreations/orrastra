@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orrastra_gpu::{Buffer, Card, Compute, Format, How, Image, Memory, Paint, Turns};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Turns};
 
-const CODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drawing.spv"));
+const CODE: Code = orrastra_gpu::code!("drawing");
 const GRAY: [f32; 3] = [43.0 / 255.0; 3];
 const AMBER: [f32; 3] = [245.0 / 255.0, 168.0 / 255.0, 46.0 / 255.0];
 
@@ -116,5 +116,84 @@ fn threads_share_the_card() {
             });
         }
     });
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}
+
+/// Each of these went wrong once: found in the review of pull request 2.
+#[test]
+fn what_is_dropped_goes_when_the_card_is_done() {
+    let card = card();
+    let begin = |turns: &mut Turns| turns.begin(Duration::MAX).unwrap().is_some();
+
+    // One that sent its work and rests must not keep what others drop.
+    let mut rests = Turns::new(&card).unwrap();
+    rests.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
+    let mut turns = Turns::new(&card).unwrap();
+    for _ in 0..8 {
+        let big = Buffer::new(&card, 16 << 20, Memory::Card).unwrap();
+        turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
+        drop(big);
+        turns.finish().unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(200)); // the resting one's work is done by now
+    assert_eq!(card.memory_used(), 0);
+
+    // An image dropped before its first use: later work must not touch it, work that already names it has to.
+    for _ in 0..3 {
+        turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
+        drop(Image::new(&card, [64, 64], Format::Color).unwrap());
+    }
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    let image = Image::new(&card, [64, 64], Format::Color).unwrap();
+    work.paint(&image, None, Some([0.0; 4]), |_| {});
+    drop(image);
+    work.send().unwrap();
+    std::thread::scope(|s| {
+        for n in 0..6 {
+            let card = &card;
+            s.spawn(move || {
+                let mut turns = Turns::new(card).unwrap();
+                for _ in 0..300 {
+                    if n % 2 == 0 {
+                        drop(Image::new(card, [8, 8], Format::Color).unwrap());
+                    } else {
+                        turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
+                    }
+                }
+            });
+        }
+    });
+
+    // A turn that is dropped is as if it never was.
+    for _ in 0..2 {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        work.part("a");
+        work.part("b");
+    }
+    assert!(begin(&mut turns) && begin(&mut turns));
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}
+
+/// What another toolkit does that draws with our card: its own extensions, our handles, the queue to itself for a while.
+#[test]
+fn the_card_can_be_shared() {
+    let card = Arc::new(Card::open_with(None, &[c"VK_KHR_surface"], &[c"VK_KHR_swapchain"]).unwrap());
+    assert!(Card::open_with(None, &[], &[c"VK_no_such_thing"]).is_err());
+    let raw = card.raw();
+    assert!(
+        [raw.instance, raw.physical_device, raw.device, raw.queue]
+            .iter()
+            .all(|h| *h != 0)
+    );
+    let mut turns = Turns::new(&card).unwrap();
+    let work = turns.begin(Duration::MAX).unwrap().unwrap();
+    std::thread::scope(|s| {
+        let held = card.hold();
+        let sends = s.spawn(move || work.send().unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!sends.is_finished(), "ours waits while the queue is held");
+        drop(held);
+    });
+    turns.finish().unwrap();
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }

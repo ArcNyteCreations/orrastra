@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use ash::prelude::VkResult;
+use ash::vk::Handle;
 use ash::{ext, khr, vk};
 use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
 use raw_window_handle::RawDisplayHandle;
 
-use crate::table::Table;
+use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
 const NO_DRIVER: &str = "Orrastra found no Vulkan graphics driver. Install the newest driver for your graphics card, from \
@@ -30,25 +32,35 @@ pub struct Card {
     pub(crate) shows: bool,       // opened for a window system
     pub(crate) lets_go: bool,     // says when a window has let go of an image (VK_EXT_swapchain_maintenance1)
     pub(crate) most: u32,         // the longest side an image may have
+    pub(crate) groups: [u32; 3],  // the most groups of one compute step
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     life: Mutex<Life>,
+    done: vk::Semaphore, // counts the works the card has finished
     name: String,
     pub(crate) vulkan: Vulkan, // last, so it ends after the device
 }
 
 struct Queue {
     queue: vk::Queue,
-    fresh: Vec<(vk::Image, vk::ImageAspectFlags)>, // made, and not yet brought into the one layout all of ours are in
+    fresh: Vec<Fresh>,
+    sent: u64, // how many works were handed over
+}
+
+/// An image that was made, and not yet brought into the one layout all of ours are in.
+struct Fresh {
+    image: vk::Image,
+    aspect: vk::ImageAspectFlags,
+    last: u64, // once dropped, the last work that may name it: later ones leave it alone, as it may be gone by their time
 }
 
 /// Which work is on its way, and what waits for it to be destroyed.
 #[derive(Default)]
 struct Life {
     next: u64,
-    open: BTreeSet<u64>,
-    gone: VecDeque<(u64, Gone)>, // may go when all work numbered lower is done
+    open: BTreeMap<u64, Option<u64>>, // begun, and as the how-manieth it was handed over
+    gone: VecDeque<(u64, Gone)>,      // may go when all work numbered lower is done
 }
 
 /// Something dropped that the card may still be using.
@@ -62,7 +74,12 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        let vulkan = Vulkan::start(display)?;
+        Card::open_with(display, &[], &[])
+    }
+
+    /// The same, with extensions of Vulkan and of the card that someone else needs who draws with it too, such as Qt.
+    pub fn open_with(display: Option<RawDisplayHandle>, vulkan: &[&CStr], card: &[&CStr]) -> Result<Card> {
+        let vulkan = Vulkan::start(display, vulkan)?;
         let shows = display.is_some();
         let Some(Found {
             physical,
@@ -70,7 +87,7 @@ impl Card {
             is,
             lets_go,
             ticks,
-        }) = best(&vulkan.instance, shows)?
+        }) = best(&vulkan.instance, shows, card)?
         else {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
         };
@@ -87,6 +104,7 @@ impl Card {
         if lets_go {
             extensions.push(ext::swapchain_maintenance1::NAME.as_ptr());
         }
+        extensions.extend(card.iter().map(|e| e.as_ptr()));
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
             .queue_priorities(&[1.0])];
@@ -116,9 +134,17 @@ impl Card {
                 buffer_device_address: true,
                 allocation_sizes: Default::default(),
             })?;
-            anyhow::Ok((memory, Table::new(&device)?))
+            let table = Table::new(&device)?;
+            let mut counts = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+            let info = vk::SemaphoreCreateInfo::default().push_next(&mut counts);
+            // SAFETY: plain use of the device.
+            let done = unsafe { device.create_semaphore(&info, None) }.inspect_err(|_| {
+                // SAFETY: nothing uses it yet.
+                unsafe { table.destroy(&device) }
+            })?;
+            anyhow::Ok((memory, table, done))
         })();
-        let (memory, table) = made.inspect_err(|_| {
+        let (memory, table, done) = made.inspect_err(|_| {
             // SAFETY: nothing made with it is left.
             unsafe { device.destroy_device(None) }
         })?;
@@ -127,15 +153,21 @@ impl Card {
         Ok(Card {
             physical,
             device,
-            queue: Mutex::new(Queue { queue, fresh: vec![] }),
+            queue: Mutex::new(Queue {
+                queue,
+                fresh: vec![],
+                sent: 0,
+            }),
             family,
             shows,
             lets_go,
             most: is.limits.max_image_dimension2_d,
+            groups: is.limits.max_compute_work_group_count,
             tick: ticks.then_some(is.limits.timestamp_period),
             memory: Mutex::new(Some(memory)),
             table,
             life: Mutex::default(),
+            done,
             name,
             vulkan,
         })
@@ -158,48 +190,57 @@ impl Card {
         location: MemoryLocation,
         linear: bool,
     ) -> Result<Allocation> {
-        let mut memory = lock(&self.memory);
-        let memory = memory.as_mut().context("the card is closing")?;
-        Ok(memory.allocate(&AllocationCreateDesc {
-            name,
-            requirements,
-            location,
-            linear,
-            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
-        })?)
+        let allocate = || {
+            let mut memory = lock(&self.memory);
+            let memory = memory.as_mut().context("the card is closing")?;
+            anyhow::Ok(memory.allocate(&AllocationCreateDesc {
+                name,
+                requirements,
+                location,
+                linear,
+                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+            })?)
+        };
+        allocate().or_else(|_| {
+            self.clear(); // what was dropped may have been finished with since
+            allocate()
+        })
     }
 
     /// Bytes of memory the card holds for us now.
     pub fn memory_used(&self) -> u64 {
+        self.clear();
         let memory = lock(&self.memory);
         memory.as_ref().map_or(0, |m| m.generate_report().total_allocated_bytes)
     }
 
     /// An image that was just made, to be brought into its layout before the next work starts.
     pub(crate) fn fresh(&self, image: vk::Image, aspect: vk::ImageAspectFlags) {
-        lock(&self.queue).fresh.push((image, aspect));
+        let last = u64::MAX;
+        lock(&self.queue).fresh.push(Fresh { image, aspect, last });
     }
 
-    /// Gives the card work; `done` is signaled when it is finished. `first` is an empty command buffer that runs before
-    /// it and readies new images.
+    /// Gives the card the work of this number. `first` is an empty command buffer that runs before it and readies new
+    /// images.
     ///
     /// # Safety
-    /// Everything `commands` names lives until `done` is signaled, and no other thread uses it, `first`, `wait`,
-    /// `signal` or `done`.
+    /// Everything `commands` names lives until the work is over, and no other thread uses it, `first`, `wait` or
+    /// `signal`.
     pub(crate) unsafe fn submit(
         &self,
+        number: u64,
         first: vk::CommandBuffer,
         commands: vk::CommandBuffer,
         wait: &[vk::Semaphore],
         signal: &[vk::Semaphore],
-        done: vk::Fence,
     ) -> VkResult<()> {
         let mut queue = lock(&self.queue);
         let ready: Vec<_> = queue
             .fresh
             .iter()
-            .map(|(image, aspect)| {
-                turn(*image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL).subresource_range(whole(*aspect))
+            .filter(|f| number <= f.last)
+            .map(|f| {
+                turn(f.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL).subresource_range(whole(f.aspect))
             })
             .collect();
         // SAFETY: the caller's promise, and the lock keeps other threads off the queue. An image can't be used by work
@@ -212,16 +253,24 @@ impl Card {
                 self.device.cmd_pipeline_barrier2(first, &all);
             }
             self.device.end_command_buffer(first)?;
-            let both = [first, commands];
-            let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; wait.len()];
-            let work = vk::SubmitInfo::default()
-                .wait_semaphores(wait)
-                .wait_dst_stage_mask(&stages)
-                .command_buffers(&both)
-                .signal_semaphores(signal);
-            self.device.queue_submit(queue.queue, &[work], done)?;
+            let both = [first, commands].map(|c| vk::CommandBufferSubmitInfo::default().command_buffer(c));
+            let all = |s: &vk::Semaphore| {
+                vk::SemaphoreSubmitInfo::default()
+                    .semaphore(*s)
+                    .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            };
+            let wait: Vec<_> = wait.iter().map(all).collect();
+            let count = all(&self.done).value(queue.sent + 1);
+            let signal: Vec<_> = signal.iter().map(all).chain([count]).collect();
+            let work = vk::SubmitInfo2::default()
+                .wait_semaphore_infos(&wait)
+                .command_buffer_infos(&both)
+                .signal_semaphore_infos(&signal);
+            self.device.queue_submit2(queue.queue, &[work], vk::Fence::null())?;
         }
-        queue.fresh.clear();
+        queue.sent += 1;
+        queue.fresh.retain(|f| number > f.last);
+        lock(&self.life).open.insert(number, Some(queue.sent));
         Ok(())
     }
 
@@ -242,37 +291,72 @@ impl Card {
         unsafe { self.device.device_wait_idle() }
     }
 
-    /// A number for work that starts now. Whatever is dropped from here on stays until [`Card::over`].
+    /// A number for work that starts now. Whatever is dropped from here on stays until that work is over.
     pub(crate) fn begin(&self) -> u64 {
+        self.clear();
         let mut life = lock(&self.life);
         life.next += 1;
         let number = life.next;
-        life.open.insert(number);
+        life.open.insert(number, None);
         number
     }
 
-    /// True when the card is done with the work of this number.
+    /// True when the card is done with the work of this number, or never got it.
     pub(crate) fn is_over(&self, number: u64) -> bool {
-        !lock(&self.life).open.contains(&number)
+        self.clear();
+        !lock(&self.life).open.contains_key(&number)
     }
 
-    /// The card is done with this work, or never got it.
-    pub(crate) fn over(&self, number: u64) {
-        let mut life = lock(&self.life);
-        life.open.remove(&number);
-        self.clear(life);
+    /// Waits until this work is over, for `patience` at most. False when it is not.
+    pub(crate) fn wait(&self, number: u64, patience: Duration) -> VkResult<bool> {
+        let Some(sent) = lock(&self.life).open.get(&number).copied() else {
+            return Ok(true);
+        };
+        let Some(sent) = sent else { return Ok(false) };
+        let (done, values) = ([self.done], [sent]);
+        let info = vk::SemaphoreWaitInfo::default().semaphores(&done).values(&values);
+        let long = patience.as_nanos().try_into().unwrap_or(u64::MAX);
+        // SAFETY: our own semaphore, which lives as long as the card.
+        match unsafe { self.device.wait_semaphores(&info, long) } {
+            Ok(()) => {
+                self.clear();
+                Ok(true)
+            }
+            Err(vk::Result::TIMEOUT) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// This work will never be handed over.
+    pub(crate) fn forget(&self, number: u64) {
+        lock(&self.life).open.remove(&number);
+        self.clear();
     }
 
     /// Destroys this as soon as no work can be using it.
     pub(crate) fn drop_later(&self, what: Gone) {
+        if let Gone::Image(image, ..) = &what {
+            // Only work begun by now can name it. The two locks are never held together this way round.
+            let last = lock(&self.life).next;
+            if let Some(fresh) = lock(&self.queue).fresh.iter_mut().find(|f| f.image == *image) {
+                fresh.last = last;
+            }
+        }
         let mut life = lock(&self.life);
         let next = life.next + 1;
         life.gone.push_back((next, what));
-        self.clear(life);
+        drop(life);
+        self.clear();
     }
 
-    fn clear(&self, mut life: MutexGuard<Life>) {
-        let oldest = life.open.first().copied().unwrap_or(u64::MAX);
+    /// Looks what the card has finished, and destroys what was only waiting for that. Any thread's call does it for all,
+    /// so nothing waits for one that rests.
+    fn clear(&self) {
+        let mut life = lock(&self.life);
+        // SAFETY: only reads our own semaphore. It fails only when the card is lost, and then nothing more is freed.
+        let done = unsafe { self.device.get_semaphore_counter_value(self.done) }.unwrap_or(0);
+        life.open.retain(|_, sent| sent.is_none_or(|sent| sent > done));
+        let oldest = life.open.keys().next().copied().unwrap_or(u64::MAX);
         let free = life.gone.iter().take_while(|(before, _)| *before <= oldest).count();
         let gone: Vec<_> = life.gone.drain(..free).collect();
         drop(life);
@@ -291,7 +375,7 @@ impl Card {
                     Some(held)
                 }
                 Gone::Image(image, view, held, place) => {
-                    lock(&self.queue).fresh.retain(|(i, _)| *i != image);
+                    lock(&self.queue).fresh.retain(|f| f.image != image); // never drawn: no work is left that may name it
                     self.device.destroy_image_view(view, None);
                     self.device.destroy_image(image, None);
                     if let Some(place) = place {
@@ -347,8 +431,40 @@ impl Drop for Card {
         // SAFETY: whatever is made with the card shares it, so it is all gone by now, and the card is done.
         unsafe {
             self.table.destroy(&self.device);
+            self.device.destroy_semaphore(self.done, None);
             self.device.destroy_device(None);
         }
+    }
+}
+
+/// The card's own handles, for a window toolkit that draws with it. Everything stays ours: destroy nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Raw {
+    pub instance: u64,
+    pub physical_device: u64,
+    pub device: u64,
+    pub queue: u64,
+    pub queue_family: u32, // and the first queue in it
+}
+
+/// While this lives, only its holder uses the card's queue. Giving the card work of ours meanwhile, on the same thread,
+/// would wait forever.
+pub struct Held<'a>(#[expect(dead_code, reason = "holds the lock")] MutexGuard<'a, Queue>);
+
+impl Card {
+    pub fn raw(&self) -> Raw {
+        Raw {
+            instance: self.vulkan.instance.handle().as_raw(),
+            physical_device: self.physical.as_raw(),
+            device: self.device.handle().as_raw(),
+            queue: lock(&self.queue).queue.as_raw(),
+            queue_family: self.family,
+        }
+    }
+
+    /// Keeps our own work off the queue, for as long as someone else gives it theirs.
+    pub fn hold(&self) -> Held<'_> {
+        Held(lock(&self.queue))
     }
 }
 
@@ -362,7 +478,7 @@ pub(crate) struct Vulkan {
 }
 
 impl Vulkan {
-    fn start(display: Option<RawDisplayHandle>) -> Result<Vulkan> {
+    fn start(display: Option<RawDisplayHandle>, more: &[&CStr]) -> Result<Vulkan> {
         // SAFETY: the loader is the system's own Vulkan library.
         let entry = unsafe { ash::Entry::load() }.context(NO_DRIVER)?;
         let mut extensions: Vec<*const c_char> = match display {
@@ -372,12 +488,19 @@ impl Vulkan {
         // SAFETY: only asks what is installed.
         let has = unsafe { entry.enumerate_instance_extension_properties(None) }?;
         let both = [ext::surface_maintenance1::NAME, khr::get_surface_capabilities2::NAME];
+        // The variable tries the other way through a resize, which some drivers leave us (ci/see-window.sh).
         let lets_go = display.is_some()
+            && std::env::var_os("ORRASTRA_PLAIN_WINDOW").is_none()
             && both
                 .iter()
                 .all(|n| has.iter().any(|e| e.extension_name_as_c_str() == Ok(*n)));
         if lets_go {
             extensions.extend(both.map(CStr::as_ptr));
+        }
+        for name in more {
+            let known = has.iter().any(|e| e.extension_name_as_c_str() == Ok(*name));
+            ensure!(known, "Vulkan on this computer has no {}", name.to_string_lossy());
+            extensions.push(name.as_ptr());
         }
         // Vulkan's own checker, in debug builds and tests, where it is installed. The automatic build insists on it.
         // SAFETY: only asks what is installed.
@@ -432,6 +555,12 @@ impl Vulkan {
     }
 }
 
+impl Vulkan {
+    pub(crate) fn checked(&self) -> bool {
+        self.messenger.is_some()
+    }
+}
+
 impl Drop for Vulkan {
     fn drop(&mut self) {
         // SAFETY: the card's device is gone: it ends before this, or was never made.
@@ -465,12 +594,14 @@ fn wanted() -> Features {
     let plain = vk::PhysicalDeviceFeatures::default()
         .shader_storage_image_read_without_format(true)
         .shader_storage_image_write_without_format(true)
+        .shader_storage_image_extended_formats(true) // for Format::Gray
         .shader_int64(true);
     let v11 = vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(true);
     let v12 = vk::PhysicalDeviceVulkan12Features::default()
         .buffer_device_address(true)
         .scalar_block_layout(true)
         .host_query_reset(true)
+        .timeline_semaphore(true)
         .runtime_descriptor_array(true)
         .descriptor_binding_partially_bound(true)
         .descriptor_binding_update_unused_while_pending(true)
@@ -493,15 +624,29 @@ fn able(instance: &ash::Instance, card: vk::PhysicalDevice) -> bool {
         .push_next(&mut v13);
     // SAFETY: only asks what the card can do; cards older than 1.3 were left out before.
     unsafe { instance.get_physical_device_features2(card, &mut has) };
+    let mut most = vk::PhysicalDeviceVulkan12Properties::default();
+    let mut is = vk::PhysicalDeviceProperties2::default().push_next(&mut most);
+    // SAFETY: as above.
+    unsafe { instance.get_physical_device_properties2(card, &mut is) };
+    let room = [
+        most.max_descriptor_set_update_after_bind_sampled_images,
+        most.max_descriptor_set_update_after_bind_storage_images,
+        most.max_per_stage_descriptor_update_after_bind_sampled_images,
+        most.max_per_stage_descriptor_update_after_bind_storage_images,
+        most.max_per_stage_update_after_bind_resources / 2,
+        most.max_update_after_bind_descriptors_in_all_pools / 2,
+    ];
     let plain = has.features;
-    [
+    let can = [
         plain.shader_storage_image_read_without_format,
         plain.shader_storage_image_write_without_format,
+        plain.shader_storage_image_extended_formats,
         plain.shader_int64,
         v11.shader_draw_parameters,
         v12.buffer_device_address,
         v12.scalar_block_layout,
         v12.host_query_reset,
+        v12.timeline_semaphore,
         v12.runtime_descriptor_array,
         v12.descriptor_binding_partially_bound,
         v12.descriptor_binding_update_unused_while_pending,
@@ -510,14 +655,13 @@ fn able(instance: &ash::Instance, card: vk::PhysicalDevice) -> bool {
         v12.shader_sampled_image_array_non_uniform_indexing,
         v13.dynamic_rendering,
         v13.synchronization2,
-    ]
-    .iter()
-    .all(|f| *f == vk::TRUE)
+    ];
+    can.iter().all(|f| *f == vk::TRUE) && room.iter().all(|r| *r > PLACES)
 }
 
 /// The best card that can draw, and draw into windows when `shows`: a real one before a built-in one before a driver
 /// on the processor.
-fn best(instance: &ash::Instance, shows: bool) -> Result<Option<Found>> {
+fn best(instance: &ash::Instance, shows: bool, more: &[&CStr]) -> Result<Option<Found>> {
     let mut found = vec![];
     // SAFETY: only reads which cards there are and what they can do.
     unsafe {
@@ -530,7 +674,11 @@ fn best(instance: &ash::Instance, shows: bool) -> Result<Option<Found>> {
             };
             let can = instance.enumerate_device_extension_properties(card)?;
             let has = |name| can.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
-            if is.api_version < vk::API_VERSION_1_3 || (shows && !has(khr::swapchain::NAME)) || !able(instance, card) {
+            if is.api_version < vk::API_VERSION_1_3
+                || (shows && !has(khr::swapchain::NAME))
+                || !more.iter().all(|m| has(m))
+                || !able(instance, card)
+            {
                 continue;
             }
             found.push(Found {

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::card::turn;
-use crate::{Card, Image, Work};
+use crate::{Card, Format, Image, Work};
 
 /// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
 const PATIENCE: u64 = 500_000_000;
+const LAST: Duration = Duration::from_nanos(PATIENCE);
 
 /// The inside of a window, which shows finished pictures. For a window that leaves the drawing to us, as winit's
 /// does. Make it on the window's thread, then give it to the thread that draws: showing waits for the screen.
@@ -97,7 +99,11 @@ impl Screen {
     /// Hands `work` to the card and shows `picture`, which it draws, in a window that is `size` pixels inside. The work is
     /// always done. False when the picture did not get on screen, because the window changed or was not ready: draw
     /// again.
+    ///
+    /// # Panics
+    /// When the picture is a [`Format::Depth`].
     pub fn show(&mut self, mut work: Work, picture: &Image, size: [u32; 2]) -> Result<bool> {
+        assert_ne!(picture.format, Format::Depth, "a window shows colors");
         self.forget_old()?;
         if size.contains(&0) || ((self.chain.stale || self.chain.asked != size) && !self.remake(size)?) {
             work.send()?;
@@ -313,15 +319,19 @@ impl Drop for Screen {
     fn drop(&mut self) {
         let last = std::mem::take(&mut self.chain);
         let all: Vec<_> = self.old.drain(..).chain([last]).collect();
-        // SAFETY: waits until the card, and where it can tell also the window, is done.
+        // SAFETY: waits until the card, and where it can tell also the window, is done with what is ours.
         unsafe {
             let d = &self.card.device;
-            let _ = self.card.wait_idle();
+            let fences: Vec<_> = all.iter().flat_map(|c| &c.images).map(|s| s.let_go).collect();
+            let told = self.card.lets_go
+                && self.taken.iter().all(|(_, n)| self.card.wait(*n, LAST) == Ok(true))
+                && !fences.contains(&vk::Fence::null())
+                && (fences.is_empty() || d.wait_for_fences(&fences, true, PATIENCE).is_ok());
+            // Vulkan's checker before 2024 doesn't know what a present fence says, and calls `drawn` still in use.
+            if !told || self.card.vulkan.checked() {
+                let _ = self.card.wait_idle();
+            }
             for chain in all {
-                let fences: Vec<_> = chain.images.iter().map(|s| s.let_go).collect();
-                if self.card.lets_go && !fences.is_empty() && !fences.contains(&vk::Fence::null()) {
-                    let _ = d.wait_for_fences(&fences, true, PATIENCE);
-                }
                 self.free(chain);
             }
             for (taken, _) in &self.taken {

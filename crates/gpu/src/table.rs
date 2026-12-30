@@ -6,8 +6,8 @@ use ash::vk;
 
 use crate::card::lock;
 
-/// How many images there can be at once. Every card we take allows far more.
-const PLACES: u32 = 16_384;
+/// How many images there can be at once. Cards that allow fewer are not taken.
+pub(crate) const PLACES: u32 = 16_384;
 /// Bytes a program is told with each draw: what every Vulkan card has room for.
 pub(crate) const TOLD: u32 = 128;
 
