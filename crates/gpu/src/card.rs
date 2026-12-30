@@ -36,6 +36,7 @@ pub struct Card {
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
+    fresh: Mutex<Vec<Fresh>>, // beside the queue, so images come and go while someone else holds that
     life: Mutex<Life>,
     done: vk::Semaphore, // counts the works the card has finished
     name: String,
@@ -44,7 +45,6 @@ pub struct Card {
 
 struct Queue {
     queue: vk::Queue,
-    fresh: Vec<Fresh>,
     sent: u64, // how many works were handed over
 }
 
@@ -153,11 +153,7 @@ impl Card {
         Ok(Card {
             physical,
             device,
-            queue: Mutex::new(Queue {
-                queue,
-                fresh: vec![],
-                sent: 0,
-            }),
+            queue: Mutex::new(Queue { queue, sent: 0 }),
             family,
             shows,
             lets_go,
@@ -166,6 +162,7 @@ impl Card {
             tick: ticks.then_some(is.limits.timestamp_period),
             memory: Mutex::new(Some(memory)),
             table,
+            fresh: Mutex::default(),
             life: Mutex::default(),
             done,
             name,
@@ -217,7 +214,7 @@ impl Card {
     /// An image that was just made, to be brought into its layout before the next work starts.
     pub(crate) fn fresh(&self, image: vk::Image, aspect: vk::ImageAspectFlags) {
         let last = u64::MAX;
-        lock(&self.queue).fresh.push(Fresh { image, aspect, last });
+        lock(&self.fresh).push(Fresh { image, aspect, last });
     }
 
     /// Gives the card the work of this number. `first` is an empty command buffer that runs before it and readies new
@@ -235,8 +232,8 @@ impl Card {
         signal: &[vk::Semaphore],
     ) -> VkResult<()> {
         let mut queue = lock(&self.queue);
-        let ready: Vec<_> = queue
-            .fresh
+        let mut fresh = lock(&self.fresh);
+        let ready: Vec<_> = fresh
             .iter()
             .filter(|f| number <= f.last)
             .map(|f| {
@@ -269,7 +266,7 @@ impl Card {
             self.device.queue_submit2(queue.queue, &[work], vk::Fence::null())?;
         }
         queue.sent += 1;
-        queue.fresh.retain(|f| number > f.last);
+        fresh.retain(|f| number > f.last);
         lock(&self.life).open.insert(number, Some(queue.sent));
         Ok(())
     }
@@ -338,7 +335,7 @@ impl Card {
         if let Gone::Image(image, ..) = &what {
             // Only work begun by now can name it. The two locks are never held together this way round.
             let last = lock(&self.life).next;
-            if let Some(fresh) = lock(&self.queue).fresh.iter_mut().find(|f| f.image == *image) {
+            if let Some(fresh) = lock(&self.fresh).iter_mut().find(|f| f.image == *image) {
                 fresh.last = last;
             }
         }
@@ -375,7 +372,7 @@ impl Card {
                     Some(held)
                 }
                 Gone::Image(image, view, held, place) => {
-                    lock(&self.queue).fresh.retain(|f| f.image != image); // never drawn: no work is left that may name it
+                    lock(&self.fresh).retain(|f| f.image != image); // never drawn: no work is left that may name it
                     self.device.destroy_image_view(view, None);
                     self.device.destroy_image(image, None);
                     if let Some(place) = place {
