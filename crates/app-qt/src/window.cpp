@@ -4,6 +4,7 @@
 #include "orrastra-qt/src/items.h"
 
 #include <QtCore/QPointer>
+#include <QtCore/QRunnable>
 #include <QtCore/QTimer>
 #include <QtCore/QtPlugin>
 #include <QtGui/QFont>
@@ -24,21 +25,21 @@
 namespace {
 QPointer<QQuickWindow> window;
 
-// Qt's drawing thread is at work on a picture. The window's thread would wait for it to begin the next one, and stand still
-// as long as the card needs; so the next is asked for when this is done.
-std::atomic<bool> drawing;
+// Pictures that Qt's drawing thread took up, and how many of them it is done with. While it is at work the window's thread
+// would wait for it to begin the next one, and stand still as long as the card needs; so the next is asked for when this is done.
+std::atomic<unsigned> begun, done;
 
 class Hand : public QObject {
 public:
     Hand() {
-        late.setSingleShot(true);
-        late.setInterval(500); // for a picture that was given up, as when the window is hidden
-        connect(&late, &QTimer::timeout, this, &Hand::next);
+        late.setInterval(500);
+        connect(&late, &QTimer::timeout, this, &Hand::ask);
     }
 
     void next() {
+        if (done != begun)
+            return;
         late.stop();
-        drawing = false;
         if (std::exchange(wanted, false) && window)
             window->requestUpdate();
     }
@@ -47,10 +48,23 @@ private:
     QTimer late;
     bool wanted = false;
 
+    // A picture can be given up without a word, as when the window is hidden. What the drawing thread is asked here runs
+    // when it is free, so then nothing is left to wait for.
+    void ask() {
+        auto free = [this] {
+            done = begun.load();
+            QMetaObject::invokeMethod(this, &Hand::next, Qt::QueuedConnection);
+        };
+        if (window && window->isExposed())
+            window->scheduleRenderJob(QRunnable::create(free), QQuickWindow::NoStage);
+        else
+            free();
+    }
+
     bool eventFilter(QObject *, QEvent *event) override {
         switch (event->type()) {
         case QEvent::UpdateRequest:
-            if (!drawing)
+            if (done == begun)
                 break;
             wanted = true;
             if (!late.isActive())
@@ -115,9 +129,10 @@ bool show(const Device &device) {
         reinterpret_cast<VkPhysicalDevice>(device.physical), reinterpret_cast<VkDevice>(device.device), int(device.family)));
     window->installEventFilter(&hand);
     // These come from Qt's drawing thread; the window's thread waits during the first.
-    QObject::connect(window, &QQuickWindow::beforeSynchronizing, window, [] { drawing = true; picture_sent(); }, Qt::DirectConnection);
+    QObject::connect(window, &QQuickWindow::beforeSynchronizing, window, [] { ++begun; picture_sent(); }, Qt::DirectConnection);
     QObject::connect(window, &QQuickWindow::frameSwapped, window, [&hand] {
         picture_handed();
+        done = begun.load();
         QMetaObject::invokeMethod(&hand, &Hand::next, Qt::QueuedConnection);
     }, Qt::DirectConnection);
     QObject::connect(window, &QQuickWindow::sceneGraphInvalidated, window, [] { drawing_ends(); }, Qt::DirectConnection);
