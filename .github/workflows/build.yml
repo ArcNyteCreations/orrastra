@@ -107,7 +107,7 @@ jobs:
             target
           key: linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: linux-
-      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

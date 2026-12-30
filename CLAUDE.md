@@ -62,7 +62,7 @@ cargo fmt
 ```
 
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
-`apt-get install mesa-vulkan-drivers vulkan-validationlayers` (the second is Vulkan's own checker; debug builds and tests use
+`apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
 To try the window without a screen: `ci/see-window.sh`.
 
