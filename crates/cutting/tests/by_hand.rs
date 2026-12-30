@@ -31,6 +31,19 @@ fn first(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters, rays
     canvas.read(&mut turns).unwrap()
 }
 
+/// Draws another part from another place in another size, so nothing of the pictures before is left to go on from. A new
+/// `Look` would do the same, but the software driver takes seconds to make its programs.
+fn forget(card: &Arc<Card>, look: &mut Look, letters: &Letters) {
+    let mut turns = Turns::new(card).unwrap();
+    let canvas = Image::new(card, [16, 9], Format::Color).unwrap();
+    let mut tool = Tool::new([16.0, 9.0], 1.0);
+    tool.camera.yaw += 1.0;
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    look.draw(&mut work, &canvas, &shown(&tool, letters)).unwrap();
+    work.send().unwrap();
+    turns.finish().unwrap();
+}
+
 /// The same once the hand has rested: with all rays.
 fn rested(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters) -> Vec<u8> {
     look.fixed = None;
@@ -178,11 +191,11 @@ fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
     tool.camera.yaw += 0.01;
     let rays = picture(&tool, [16, 9]).0;
     assert!(rays > 1, "{rays} rays in a light view");
-    // then 50 cuts in a big window, which keep moving: far over the budget on the software driver
+    // then 50 cuts in a window, which keep moving: a hundred times over the budget on the software driver
     tool.cuts = example(50);
     let rays = [0; 4].map(|_| {
         tool.camera.yaw += 0.01;
-        picture(&tool, [1920, 1080]).0
+        picture(&tool, SIZE.map(|s| s as u32)).0
     });
     // on a real card this may be a light view too
     assert!(rays[3] == 1 || !card.name().contains("llvmpipe"), "{rays:?}");
@@ -220,16 +233,19 @@ fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
             }),
         ),
     ];
+    // one goes on from change to change, the other starts anew for each
+    let [mut look, mut anew] = [(); 2].map(|()| Look::new(&card, &letters).unwrap());
     // with one ray a pixel a moving picture is drawn another way than with more
     for rays in [1, 2] {
-        let mut look = Look::new(&card, &letters).unwrap();
         let mut tool = Tool::new(SIZE, 1.0);
+        forget(&card, &mut look, &letters);
         tool.cuts = example(50);
         first(&card, &mut look, &tool, &letters, rays);
         for (what, change) in &changes {
             change(&mut tool);
             let now = first(&card, &mut look, &tool, &letters, rays);
-            let fresh = first(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters, rays);
+            forget(&card, &mut anew, &letters);
+            let fresh = first(&card, &mut anew, &tool, &letters, rays);
             // on an edge single pixels may fall to either side when the cells lie elsewhere, so look for 3 x 3 that differ
             let wide = SIZE[0] as usize;
             let differs = |i: usize| now[4 * i].abs_diff(fresh[4 * i]) > 12;
