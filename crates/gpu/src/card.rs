@@ -21,7 +21,6 @@ pub struct Card {
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     mistakes: Box<AtomicU32>,
     name: String,
-    software: bool,
 }
 
 impl Card {
@@ -69,7 +68,7 @@ impl Card {
         });
         let messenger = messenger.transpose()?;
 
-        let Some((physical, family, name, software)) = best(&instance)? else {
+        let Some((physical, family, name)) = best(&instance)? else {
             bail!("no graphics card with Vulkan 1.3: update the graphics card's driver");
         };
         let mut wanted = vec![];
@@ -102,18 +101,12 @@ impl Card {
             messenger,
             mistakes,
             name,
-            software,
         })
     }
 
     /// The card's own name, for example "NVIDIA GeForce RTX 4090".
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// Whether this is a driver that draws on the processor, as the tests use, and not a real card.
-    pub fn is_software(&self) -> bool {
-        self.software
     }
 
     /// How many wrong uses of Vulkan its checker has seen (always 0 where the checker is not installed).
@@ -158,8 +151,7 @@ impl Drop for Card {
 }
 
 /// The best card that can draw: a real one before a built-in one before a driver on the processor.
-#[allow(clippy::type_complexity)]
-fn best(instance: &ash::Instance) -> Result<Option<(vk::PhysicalDevice, u32, String, bool)>> {
+fn best(instance: &ash::Instance) -> Result<Option<(vk::PhysicalDevice, u32, String)>> {
     let mut found = vec![];
     // SAFETY: only reads which cards there are and what they can do.
     unsafe {
@@ -186,7 +178,7 @@ fn best(instance: &ash::Instance) -> Result<Option<(vk::PhysicalDevice, u32, Str
                 .unwrap_or(c"unknown card")
                 .to_string_lossy()
                 .into_owned();
-            found.push((rank, (card, family as u32, name, rank == 3)));
+            found.push((rank, (card, family as u32, name)));
         }
     }
     Ok(found.into_iter().min_by_key(|(rank, _)| *rank).map(|(_, card)| card))
