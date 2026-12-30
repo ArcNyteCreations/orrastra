@@ -53,7 +53,7 @@ pub(super) fn broken(kind: ValueKind) -> ValueKind {
 
 /// What is wired into `value`, else a half.
 pub(super) fn some_value(call: &Call) -> Formula {
-    call.free("value").unwrap_or_else(|| Formula::number(0.5))
+    call.any("value").unwrap_or_else(|| Formula::number(0.5))
 }
 
 fn both(a: Formula, b: Formula) -> Formula {
@@ -243,7 +243,7 @@ fn boolean(call: &Call) -> Result<Vec<Data>> {
 
 fn compare(call: &Call) -> Result<Vec<Data>> {
     let one = |input, setting| {
-        let wired = call.free(input);
+        let wired = call.any(input);
         wired.unwrap_or_else(|| Formula::number(call.number(setting)))
     };
     let (mut a, mut b) = (one("a", "number"), one("b", "than"));

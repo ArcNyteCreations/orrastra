@@ -227,7 +227,7 @@ impl Rows {
 }
 
 /// What a new column takes from an old one: for each row of a range, the row it was.
-pub(crate) trait Taking: Fn(Range<u64>) -> Vec<u64> + Send + Sync + 'static {}
+pub trait Taking: Fn(Range<u64>) -> Vec<u64> + Send + Sync + 'static {}
 impl<T: Fn(Range<u64>) -> Vec<u64> + Send + Sync + 'static> Taking for T {}
 
 impl Column {
@@ -264,7 +264,8 @@ impl Column {
         Ok(Column::from_blocks(kind, blocks))
     }
 
-    /// Other rows than before, from any place in the old column, which is all in memory for that.
+    /// Other rows than before, from any place in the old column, which is all in memory for that. One that the old column hasn't
+    /// got becomes 0, no or nothing.
     pub fn picked(&self, bench: &Bench, cuts: &Cuts, from: &Arc<Vec<u64>>) -> Result<Column> {
         let from = from.clone();
         self.taken(bench, cuts, move |rows| {
@@ -278,12 +279,23 @@ impl Column {
         })
     }
 
-    pub(crate) fn taken(&self, bench: &Bench, cuts: &Cuts, take: impl Taking) -> Result<Column> {
+    /// As [`Column::picked`], with a function that says for each range of new rows which the old ones are.
+    pub fn taken(&self, bench: &Bench, cuts: &Cuts, take: impl Taking) -> Result<Column> {
         fn of<T: Element>(old: &Column, bench: &Bench, cuts: &Cuts, take: impl Taking) -> Result<Column> {
             let (all, size) = (old.all::<T>()?, old.size());
             Column::make(bench, cuts, size, move |rows| {
-                let from = take(rows).into_iter();
-                Ok(from.flat_map(|r| &all[r as usize * size..][..size]).copied().collect())
+                let from = take(rows);
+                let mut new = Vec::with_capacity(from.len() * size);
+                for row in from {
+                    match all
+                        .get((row as usize).saturating_mul(size)..)
+                        .and_then(|all| all.get(..size))
+                    {
+                        Some(row) => new.extend_from_slice(row),
+                        None => new.resize(new.len() + size, T::zeroed()),
+                    }
+                }
+                Ok(new)
             })
         }
         match self.kind {
@@ -291,9 +303,10 @@ impl Column {
             ColumnKind::Whole => of::<i64>(self, bench, cuts, take),
             ColumnKind::Yes => of::<u8>(self, bench, cuts, take),
             ColumnKind::Text => {
-                let all = self.all_texts()?;
+                let (all, none): (_, Arc<str>) = (self.all_texts()?, "".into());
                 Column::texts(bench, cuts, move |rows| {
-                    Ok(take(rows).into_iter().map(|r| all[r as usize].clone()).collect())
+                    let text = |row| all.get(row as usize).unwrap_or(&none).clone();
+                    Ok(take(rows).into_iter().map(text).collect())
                 })
             }
         }

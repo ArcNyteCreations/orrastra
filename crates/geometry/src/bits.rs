@@ -8,6 +8,7 @@ pub struct Bits {
     /// How many yeses there are before every eighth word.
     before: Vec<u64>,
     many: u64,
+    all: u64,
 }
 
 const STEP: usize = 8;
@@ -25,11 +26,27 @@ impl Bits {
             before
         };
         let before = words.chunks(STEP).map(count).collect();
-        Bits { words, before, many }
+        Bits {
+            words,
+            before,
+            many,
+            all: rows,
+        }
     }
 
     pub fn of(rows: impl IntoIterator<Item = bool>) -> Bits {
         BitsMaker::joined(vec![BitsMaker::of(rows)])
+    }
+
+    /// The same for each of so many rows.
+    pub fn same(yes: bool, rows: u64) -> Bits {
+        let word = if yes { u64::MAX } else { 0 };
+        Bits::new(vec![word; rows.div_ceil(64) as usize], rows)
+    }
+
+    /// Yes where this says no.
+    pub fn not(&self) -> Bits {
+        Bits::new(self.words.iter().map(|w| !w).collect(), self.all)
     }
 
     /// How many are yes.

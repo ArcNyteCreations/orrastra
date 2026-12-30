@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
@@ -25,6 +26,8 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// Only when this setting isn't 0: how fast something moves.
+    TimeUnless0(&'static str),
 }
 
 /// How much a node holds and how long it may take.
@@ -102,6 +105,11 @@ impl Call<'_> {
         self.time.expect("its code says it reads the time")
     }
 
+    /// The seconds, or 0 for a type that doesn't read them now.
+    pub fn seconds(&self) -> f64 {
+        self.time.map_or(0.0, Time::seconds)
+    }
+
     /// The graph before it, for a type that has it worked out itself.
     pub fn upstream(&self) -> &Upstream<'_> {
         self.upstream.as_ref().expect("its code says it works that out itself")
@@ -117,19 +125,19 @@ impl Call<'_> {
 
     /// A value that is wired in, as this kind. A matrix is no number: only its rotation can be used as one.
     pub fn wired(&self, input: &str, kind: ValueKind) -> Option<Formula> {
-        self.all(input).find_map(|data| match data {
-            Data::Value(formula) => Some(formula.to(kind)),
-            Data::Matrix(matrix) if kind == ValueKind::Rotation => Some(taken_apart(matrix)[1].clone()),
-            Data::Matrix(_) => Some(no_matrix().to(kind)),
-            _ => None,
-        })
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) if kind == ValueKind::Rotation => Some(taken_apart(matrix)[1].clone()),
+            _ => self.any(input).map(|formula| formula.to(kind)),
+        }
     }
 
     /// A value that is wired in, of whatever kind.
-    pub fn free(&self, input: &str) -> Option<Formula> {
+    pub fn any(&self, input: &str) -> Option<Formula> {
         self.all(input).find_map(|data| match data {
             Data::Value(formula) => Some(formula.clone()),
-            Data::Matrix(_) => Some(no_matrix()),
+            Data::Matrix(_) => Some(Formula::wrong(
+                "A matrix can't be used as a number or vector; take it apart first",
+            )),
             _ => None,
         })
     }
@@ -205,16 +213,29 @@ impl Call<'_> {
         wired.unwrap_or_else(|| self.word(id).into())
     }
 
-    pub fn geometries(&self, input: &str) -> impl Iterator<Item = &Geometry> {
+    /// All geometries that come into an input, their copies as they are.
+    pub fn geometries(&self, input: &str) -> impl Iterator<Item = &Arc<Geometry>> {
         self.all(input).filter_map(|data| match data {
-            Data::Geometry(geometry) => Some(&**geometry),
+            Data::Geometry(geometry) => Some(geometry),
             _ => None,
         })
     }
 
-    pub fn geometry(&self, input: &str) -> Result<&Geometry> {
+    /// What comes in there, its copies as they are: for a node that goes by points, or knows copies.
+    pub fn with_copies(&self, input: &str) -> Result<&Geometry> {
         let found = self.geometries(input).next();
-        found.ok_or_else(|| anyhow!("Nothing is wired into {input}"))
+        found
+            .map(|geometry| &**geometry)
+            .ok_or_else(|| anyhow!("Nothing is wired into {input}"))
+    }
+
+    /// What comes in there, with copies made real.
+    pub fn geometry(&self, input: &str) -> Result<Cow<'_, Geometry>> {
+        let found = self.with_copies(input)?;
+        Ok(match found.may_have_copies() {
+            true => Cow::Owned(found.real(self.bench)?),
+            false => Cow::Borrowed(found),
+        })
     }
 
     pub fn shapes(&self, input: &str) -> impl Iterator<Item = &Arc<Shape>> {
@@ -230,10 +251,6 @@ impl Call<'_> {
     }
 }
 
-fn no_matrix() -> Formula {
-    Formula::wrong("a matrix can't be used as a number or vector; take it apart first")
-}
-
 /// What a muted node gives: for each output, the first input that carries the same.
 pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
     let outputs = call.kind.outputs.iter().map(|out| {
@@ -243,7 +260,7 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
             match all[..] {
                 [] => continue,
                 [Data::Geometry(_), _, ..] => {
-                    let all: Vec<Geometry> = call.geometries(&input.id).cloned().collect();
+                    let all: Vec<Geometry> = call.geometries(&input.id).map(|g| (**g).clone()).collect();
                     return Ok(Geometry::joined(call.bench, &all)?.into());
                 }
                 [first, ..] => return Ok(first.clone()),

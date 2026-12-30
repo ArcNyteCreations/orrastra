@@ -22,7 +22,7 @@ pub(super) const CODES: &[NodeCode] = &[
 const INPUTS: [&str; 4] = ["a", "b", "c", "d"];
 
 fn on_points(call: &Call) -> Result<Vec<Data>> {
-    let from = call.geometry("geometry")?;
+    let from = call.with_copies("geometry")?;
     let code = PointCode::read(call.word("code"))?;
     let chosen = from.chosen(call.bench, Domain::Point, call.word("group"))?;
     let rows = &from.points;
@@ -83,7 +83,7 @@ fn read(name: &str, size: usize, without: [f32; 3]) -> Formula {
 fn expression(call: &Call) -> Result<Vec<Data>> {
     let code = PointCode::read(&call.text("code"))?;
     let given = INPUTS.map(|id| {
-        let wired = call.free(id);
+        let wired = call.any(id);
         (id, wired.unwrap_or_else(|| Formula::number(call.number(id))))
     });
     // it can't look at a geometry, so it goes by what these always have; any other has one number

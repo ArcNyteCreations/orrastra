@@ -32,7 +32,7 @@ pub(super) const CODES: &[NodeCode] = &[
         values([made.clone(), made.sized(1)])
     }),
     quick("value_separate", |call| {
-        let v = call.free("value").unwrap_or_else(|| 0.0.into()).sized(3);
+        let v = call.any("value").unwrap_or_else(|| 0.0.into()).sized(3);
         let parts = match call.word("as") {
             "hsv" => to_hsv(&v),
             "hsl" => to_hsl(&v),

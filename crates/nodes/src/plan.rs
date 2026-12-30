@@ -259,7 +259,14 @@ impl Plan {
             .map(|s| setting_at(scene, node, s, self.within.time, &mut reads));
         let settings: Vec<Value> = settings.collect();
         let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
-        let time = (!muted && code.reads.contains(&Reads::Time)).then_some(self.within.time);
+        let timed = code.reads.iter().any(|reads| match reads {
+            Reads::Time => true,
+            Reads::TimeUnless0(id) => {
+                let i = kind.settings.iter().position(|s| *s.id == **id);
+                settings[i.expect("a setting of this type")].number() != Some(0.0)
+            }
+        });
+        let time = (!muted && timed).then_some(self.within.time);
         let inputs: Vec<_> = before
             .into_iter()
             .map(|(into, from, out)| (into, self.found[&from].clone(), out))
