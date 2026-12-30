@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the debug program under Vulkan's checker and loses its graphics card on purpose (ORRASTRA_LOSE_CARD, crates/app/src/lost.rs).
-# Lost twice, it has to go on and show the same window. Lost three times, it has to close, with the scene in a file. Needs what
+# Lost twice, it has to go on and show the same window. Lost three times, it has to close, and offer the scene at the next start. Needs what
 # see-window.sh needs, and xwd:
 #     xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
 set -euo pipefail
@@ -62,11 +62,14 @@ wait $app || true
 cat "$work/said"
 [ "$(cat "$work/said")" = "$(printf 'the graphics card is lost on purpose\n%.0s' 1 2)" ] # and nothing from the checker
 
+export ORRASTRA_HOME=$work/second # the first one was killed, so its work would be offered now
 start "5 3 3" "$shot"
 for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
 cat "$work/said"
 grep -q "three times within a minute" "$work/said"
-grep -q field_box "$work/scenes/shot-rescued.orrastra"
+grep -q "Your work is safe" "$work/said"
+grep -q field_box "$ORRASTRA_HOME"/local/sessions/*/journal-*
+[ ! -e "$ORRASTRA_HOME"/local/sessions/*/closed ]
 cmp "$shot" "$work/before" # the person's own file is as they saved it
-echo "went on after two losses, and saved the scene after the third"
+echo "went on after two losses, and kept the scene after the third"

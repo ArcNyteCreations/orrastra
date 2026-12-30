@@ -44,6 +44,15 @@ wrong way costs a reader more than no name at all.
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| session, `core::Session` | The folder with all that a crash would lose of one open scene | |
+| journal | The file in it that every change is added to, a line each | What a script prints |
+| change | What one step made different: each setting, object and wire as it was and as it is | |
+| touched, `scene::Touched` | The nodes, objects and wires that a change may be in | |
+| copy (in a session) | A whole scene at one version, written beside the person's file | Copy and paste; an instance of an object |
+| mark, `History::marks` | A name under which a scene is held | |
+| stamp, `scene::Stamp` | Size, date and sum of a file, to see that it is another one now | |
+| conflict, `core::Conflict` | The file on the disk is not the one that was opened or saved here | |
+| thumbnail | A small picture of the 3D view, kept in a session | A picture, which is the whole window |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
@@ -61,6 +70,8 @@ wrong way costs a reader more than no name at all.
 | `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
+| `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
+| `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |

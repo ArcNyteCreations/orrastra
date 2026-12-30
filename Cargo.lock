@@ -1913,6 +1913,7 @@ dependencies = [
  "orrastra-ui",
  "orrastra-window",
  "rfd",
+ "tempfile",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -2072,6 +2073,7 @@ dependencies = [
  "orrastra-ui",
  "orrastra-view",
  "png",
+ "tempfile",
 ]
 
 [[package]]

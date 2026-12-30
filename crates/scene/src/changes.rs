@@ -75,13 +75,13 @@ impl Thing for Object {
 impl Scene {
     /// What was touched since this was last asked.
     pub fn take_touched(&mut self) -> Touched {
-        std::mem::take(&mut self.touched)
+        self.touched.take().map(|t| *t).unwrap_or_default()
     }
 
     /// Another scene in place of this one, as a change of it.
     pub fn replaced_by(&self, other: &Scene) -> Scene {
         let mut new = other.clone();
-        new.touched = Touched::between(self, other);
+        new.touched = Some(Box::new(Touched::between(self, other)));
         new
     }
 
@@ -154,7 +154,7 @@ impl Scene {
                 _ => bail!("{part} is no part of a scene"),
             }
         }
-        scene.touched = Touched::default();
+        scene.touched = None;
         Ok(scene)
     }
 

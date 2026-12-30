@@ -134,7 +134,7 @@ struct Line {
     news: VecDeque<(News, Instant)>,
     view: Option<Value>,
     /// A whole copy is done, or could not be: in which session, its number, version and size.
-    copied: Option<(PathBuf, io::Result<(u64, u64, u64)>)>,
+    copied: Option<(PathBuf, Copied)>,
     /// Everything has to be on the disk itself; whoever waits is told.
     flush: Vec<std::sync::mpsc::Sender<bool>>,
     /// Orrastra ends. Whether the person is done with the scene.
@@ -142,6 +142,9 @@ struct Line {
 }
 
 type Shared = Arc<(Mutex<Line>, Condvar)>;
+
+/// A whole copy: its number, its version and how many bytes it has.
+type Copied = io::Result<(u64, u64, u64)>;
 
 /// Hands to the thread that writes. Nothing here waits, but for [`Journal::flush`] and [`Journal::end`].
 pub(crate) struct Journal {
@@ -555,7 +558,7 @@ impl Writer {
     }
 
     /// A copy is whole on the disk. From here on a new journal, and what nobody needs any more goes.
-    fn copied(&mut self, (folder, did): (PathBuf, io::Result<(u64, u64, u64)>)) -> io::Result<()> {
+    fn copied(&mut self, (folder, did): (PathBuf, Copied)) -> io::Result<()> {
         let view = self.view.clone();
         let Some(open) = self.open.as_mut().filter(|o| o.session.folder == folder) else {
             return Ok(());

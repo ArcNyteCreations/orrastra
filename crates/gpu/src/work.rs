@@ -346,9 +346,12 @@ impl Work<'_> {
     }
 
     /// Copies the upper left part of an image into a buffer, row by row.
-    pub(crate) fn take(&mut self, image: &Image, size: [u32; 2], to: &Buffer) {
+    ///
+    /// # Panics
+    /// When they don't fit.
+    pub fn take(&mut self, image: &Image, size: [u32; 2], to: &Buffer) {
         let bytes = u64::from(size[0]) * u64::from(size[1]) * image.format.bytes();
-        assert!(bytes <= to.bytes());
+        assert!(bytes <= to.bytes() && (0..2).all(|i| size[i] <= image.size()[i]));
         // SAFETY: `commands` is being recorded; both live until this turn is done.
         unsafe {
             let (d, c) = (&self.turn.card.device, self.turn.commands);

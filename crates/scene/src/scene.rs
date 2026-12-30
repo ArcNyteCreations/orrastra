@@ -35,7 +35,7 @@ pub struct Scene {
     of_label: Pairs,
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
-    pub(crate) touched: Touched,
+    pub(crate) touched: Option<Box<Touched>>, // most scenes are only read
 }
 
 type Pairs = Shared<(Name, Name), (), 64>;
@@ -506,13 +506,13 @@ impl Scene {
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");
-        self.touched.nodes.push(name.into());
+        self.touched.get_or_insert_default().nodes.push(name.into());
         self.nodes.set(name, node);
     }
 
     pub fn set_object(&mut self, id: &str, object: Object) {
         self.has("objects");
-        self.touched.objects.push(id.into());
+        self.touched.get_or_insert_default().objects.push(id.into());
         self.put_object(id, object);
     }
 
@@ -553,7 +553,7 @@ impl Scene {
     }
 
     pub fn remove_object(&mut self, id: &str) {
-        self.touched.objects.push(id.into());
+        self.touched.get_or_insert_default().objects.push(id.into());
         self.forget(id, None);
         self.objects.remove(id);
     }
@@ -593,14 +593,17 @@ impl Scene {
 
     /// Removes a node with its wires.
     pub fn remove_node(&mut self, name: &str) {
-        self.touched.nodes.push(name.into());
+        self.touched.get_or_insert_default().nodes.push(name.into());
         self.nodes.remove(name);
         let gone: Vec<_> = Wires::of(&self.wires.into, name)
             .chain(Wires::of(&self.wires.from, name))
             .map(|(place, w)| (place, w.clone()))
             .collect();
         for (place, wire) in gone {
-            self.touched.wires.push((wire.to.clone(), place));
+            self.touched
+                .get_or_insert_default()
+                .wires
+                .push((wire.to.clone(), place));
             self.wires.remove(place, &wire);
         }
         if self.display().is_some_and(|d| &**d == name) {
@@ -610,7 +613,10 @@ impl Scene {
 
     pub fn add_wire(&mut self, wire: Wire) {
         self.has("links");
-        self.touched.wires.push((wire.to.clone(), self.wires.next + 1));
+        self.touched
+            .get_or_insert_default()
+            .wires
+            .push((wire.to.clone(), self.wires.next + 1));
         self.wires.add(wire);
     }
 
@@ -621,7 +627,10 @@ impl Scene {
             .map(|(place, w)| (place, w.clone()))
             .collect();
         for (place, wire) in gone {
-            self.touched.wires.push((wire.to.clone(), place));
+            self.touched
+                .get_or_insert_default()
+                .wires
+                .push((wire.to.clone(), place));
             self.wires.remove(place, &wire);
         }
     }

@@ -8,8 +8,10 @@ mod navigate;
 mod nodes;
 mod overlays;
 mod pen;
+mod recover;
 mod script;
 mod side;
+mod thumbnail;
 mod view;
 mod view_pen;
 
@@ -45,6 +47,9 @@ pub struct Window {
 pub struct Picture {
     frame: Arc<Frame>,
     view: Option<(Shown, [u32; 2])>,
+    /// What the frame shows at the places after the view's.
+    thumbnails: Vec<Arc<thumbnail::Thumbnail>>,
+    wanted: Option<Arc<thumbnail::Wanted>>,
 }
 
 impl Picture {
@@ -109,6 +114,7 @@ struct Inside {
     panel: f32,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
+    recover: recover::Recover,
     closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
@@ -123,6 +129,8 @@ enum Then {
     Close,
     Do(&'static str),
     Open(std::path::PathBuf),
+    /// A session, by its folder.
+    Recover(std::path::PathBuf),
 }
 
 enum At {
@@ -283,6 +291,7 @@ impl Window {
                 list: 0.42,
                 panel: 0.5,
                 leaving: None,
+                recover: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
                 now,
@@ -298,6 +307,11 @@ impl Window {
     /// What this window shows, for tests and for whoever opened it.
     pub fn look(&mut self) -> &mut Look {
         &mut self.inside.look
+    }
+
+    /// Offers the work that a crash left behind, if there is some.
+    pub fn offer(&mut self) {
+        self.inside.offer();
     }
 
     /// The person wants to close. Goes on in pictures until [`Window::closed`].
@@ -354,10 +368,17 @@ impl Window {
         self.ui.begin(input);
         self.inside.number_area = Rect::default();
         let view = self.inside.show(&mut self.ui);
+        let (thumbnails, wanted) = self.inside.recover.thumbnails();
         let title = self.title();
         let (frame, access) = self.ui.end(&title);
         let frame = Arc::new(frame);
-        (Picture { frame, view }, access)
+        let picture = Picture {
+            frame,
+            view,
+            thumbnails,
+            wanted,
+        };
+        (picture, access)
     }
 }
 
@@ -412,6 +433,8 @@ impl Inside {
             self.begin_drag(ui, tool);
         }
 
+        self.keep_look(ui);
+
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
         ui.fill(whole, t::APP, 0.0);
@@ -443,7 +466,9 @@ impl Inside {
         }
         let view = self.view(ui, rest);
         self.messages(ui, rest);
+        self.say_trouble(ui, rest);
         self.over_everything(ui, whole);
+        self.recover_box(ui, whole);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
         view
@@ -570,6 +595,12 @@ impl Inside {
         if std::mem::take(&mut self.look.quit) {
             self.leave_for(ui, Then::Close);
         }
+        match self.ask_about_conflict(ui, whole) {
+            Some(recover::Conflicted::Over) => self.desk.run("save", [("replace", true.into())]),
+            Some(recover::Conflicted::Elsewhere) => self.file = Some(File::Save),
+            Some(recover::Conflicted::Cancel) => self.leaving = None,
+            None => {}
+        }
         let Some(leaving) = &mut self.leaving else { return };
         match leaving.at {
             At::Looks if self.desk.behind() => ui.again(0.0),
@@ -614,6 +645,7 @@ impl Inside {
             }
             Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
+            Some(Then::Recover(folder)) => self.desk.recover(&folder, self.desk.now().version),
             None => {}
         }
     }

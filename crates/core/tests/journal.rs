@@ -107,7 +107,7 @@ fn worker() {
     };
     say(&desk, "began");
     let mut drags = 0;
-    for file in 0.. {
+    for file in 0..u32::MAX {
         for _ in 0..40 + dice.roll(80) {
             let x = dice.roll(100) as f64 / 8.0;
             let by = || ("by", Value::from([x, -0.0, 0.1 + x]));

@@ -2,6 +2,7 @@
 //! Plays the speed trial: moves the mouse and presses keys as a person would, from the same place winit's events come in.
 
 use std::f32::consts::TAU;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_core::{Clocks, Panel, Part, Seen, Trial};
 use orrastra_ui::{Button, Event, Rect, Stroke};
@@ -18,6 +19,8 @@ pub struct Player {
     typed: u32,
     held: Option<Button>,
     asked: bool,
+    /// Prints which version of the scene is there at each picture, for tests/killed.rs.
+    tells: bool,
 }
 
 impl Player {
@@ -29,11 +32,16 @@ impl Player {
             typed: 0,
             held: None,
             asked: false,
+            tells: std::env::var_os("ORRASTRA_TELL_VERSIONS").is_some(),
         }
     }
 
     /// Does the next bit. Gives the report when all is done.
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
+        if self.tells {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            println!("at {} version {}", now.as_millis(), window.desk().now().version);
+        }
         let Some((part, t)) = self.trial.now(clocks) else {
             self.let_go(hands); // no Escape here: it would close the report
             return Some(self.trial.report().to_owned());

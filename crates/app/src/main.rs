@@ -8,6 +8,8 @@ mod hands;
 mod lost;
 mod outside;
 mod play;
+#[cfg(windows)]
+mod shutdown;
 mod trouble;
 
 use std::sync::Arc;
@@ -15,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk};
+use orrastra_core::{Clocks, Desk, Folders};
 use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event};
@@ -45,19 +47,29 @@ fn run() -> Result<()> {
     let events = EventLoop::with_user_event().build()?;
     let to = events.create_proxy();
     let awake = Arc::new(AtomicBool::new(false));
+    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    let mut words = std::env::args_os().skip(1);
+    let word = words.next();
+    let trial = word.as_ref().is_some_and(|w| w == "--trial");
+    // what the trial does is nobody's work, so it is not kept among the person's
+    let own = trial && std::env::var_os("ORRASTRA_HOME").is_none();
+    let aside = own.then(|| std::env::temp_dir().join(format!("orrastra-trial-{}", std::process::id())));
+    let folders = match &aside {
+        Some(aside) => Some(Folders {
+            person: aside.join("person"),
+            local: aside.join("local"),
+        }),
+        None => Folders::usual(),
+    };
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open(move || {
+        Desk::open_in(folders, move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
         })
     };
-    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    let mut words = std::env::args_os().skip(1);
-    let word = words.next();
-    let trial = word.as_ref().is_some_and(|w| w == "--trial");
     if let Some(file) = word.filter(|_| !trial) {
         desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
     }
@@ -71,17 +83,25 @@ fn run() -> Result<()> {
         trial: trial.then(|| words.next().map(|f| f.to_string_lossy().into_owned())),
     };
     let ran = events.run_app(&mut app);
-    desk.close(); // the window is gone; what is being saved gets on disk
+    // the window is gone; what is being saved gets on disk, and after a failure the next start offers the rest
+    let kept = match app.failed {
+        Some(_) => desk.break_off(),
+        None => {
+            desk.close();
+            Ok(())
+        }
+    };
+    if let Some(aside) = aside {
+        let _ = std::fs::remove_dir_all(aside);
+    }
     ran?;
     let Some(why) = app.failed else { return Ok(()) };
-    let now = desk.now();
-    if !now.changed() {
+    if !desk.now().changed() {
         return if app.left { Ok(()) } else { Err(why) };
     }
-    Err(match lost::rescue(&now) {
-        Ok(file) => anyhow!(
-            "{why:#}\n\nYour scene is safe, with everything you did. It is in this file:\n{}\n\nStart Orrastra again and open it",
-            file.display()
+    Err(match kept {
+        Ok(()) => anyhow!(
+            "{why:#}\n\nYour work is safe, with everything you did. Start Orrastra again, and it offers to go on where you were"
         ),
         Err(e) => why.context(format!("Your last changes could not be saved: {e:#}")),
     })
@@ -160,7 +180,12 @@ impl App {
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
         let screen = Screen::new(&card, window.clone(), false)?;
-        let inside = orrastra_window::Window::new(self.desk.clone());
+        let mut inside = orrastra_window::Window::new(self.desk.clone());
+        if self.trial.is_none() {
+            inside.offer();
+        }
+        #[cfg(windows)]
+        shutdown::watch(&window, &self.desk);
         let (to, letters) = (self.to.clone(), inside.ui.text.letters());
         let checker = card.checker();
         drop(card); // the painter has it, and opens another when it is lost

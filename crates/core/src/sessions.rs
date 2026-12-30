@@ -307,9 +307,8 @@ impl Found {
         let mut found = Found::default();
         for (i, journal) in journals.iter().enumerate() {
             let mut text = vec![];
-            if let Err(_) =
-                File::open(folder.join(format!("journal-{journal}"))).and_then(|mut f| f.read_to_end(&mut text))
-            {
+            let file = File::open(folder.join(format!("journal-{journal}")));
+            if file.and_then(|mut f| f.read_to_end(&mut text)).is_err() {
                 found.lost += 1;
                 continue;
             }
