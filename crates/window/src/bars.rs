@@ -217,12 +217,14 @@ impl Inside {
         }
         left.left(8.0);
         // what takes longer than a moment, with a way to stop it
-        let jobs = self.desk.jobs().now();
+        let jobs = self.desk.jobs().oldest(3);
         let shown = jobs.iter().filter(|j| j.since() > Duration::from_millis(300));
         let mut busy = false;
-        for (i, job) in shown.take(3).enumerate() {
+        for (i, job) in shown.enumerate() {
             busy = true;
-            let text = format!("{}  {:.0} s", job.name, job.since().as_secs_f32());
+            let much = job.progress().map(|p| format!("  {:.0} %", (p * 100.0).floor()));
+            let much = much.unwrap_or_default();
+            let text = format!("{}{much}  {:.0} s", job.name, job.since().as_secs_f32());
             let w = ui.width(&text, Face::Plain, t::SMALL) + 20.0;
             let r = left.left(w);
             ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::WARNING, 4.0);

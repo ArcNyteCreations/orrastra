@@ -11,11 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Engine;
 use orrastra_scene::{Name, Scene, Value};
+use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command};
-use crate::{Edit, Jobs, Python, Reading, lock, reading};
+use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
 
+const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const STEPS: usize = 1000; // to undo; each costs only what it changed
 /// What all steps together may hold. The newest can always be undone, however big it is.
 const MOST_BYTES: usize = 1 << 30;
@@ -184,10 +187,11 @@ struct Shared {
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
+    engine: Engine,
     python: Python,
     saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
-    wake: Box<dyn Fn() + Send + Sync>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Desk {
@@ -202,6 +206,12 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
+        let jobs = Jobs::new(cores - 1); // one stays free for the window and the scene
+        let (wake, store) = (Arc::new(wake), Store::new(std::env::temp_dir(), HOLD));
+        let engine = Engine::new(&jobs, &store, &[], {
+            let wake = wake.clone();
+            move || wake()
+        });
         let desk = Desk {
             to,
             shared: Arc::new(Shared {
@@ -213,11 +223,12 @@ impl Desk {
                 notice: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
-                jobs: Jobs::new(cores - 1), // one stays free for the window and the scene
+                jobs,
+                engine,
                 python: Python::default(),
                 saves: Mutex::default(),
                 used: Mutex::new(used),
-                wake: Box::new(wake),
+                wake,
             }),
         };
         let mine = desk.clone();
@@ -241,6 +252,11 @@ impl Desk {
 
     pub fn jobs(&self) -> &Jobs {
         &self.shared.jobs
+    }
+
+    /// Works out nodes for whoever shows something.
+    pub fn engine(&self) -> &Engine {
+        &self.shared.engine
     }
 
     pub fn python(&self) -> &Python {
@@ -338,6 +354,7 @@ impl Desk {
         self.jobs().start(
             "open",
             &name,
+            Urgency::Hand,
             move |_| orrastra_scene::open(&from),
             move |scene| match scene {
                 Ok(scene) => {
@@ -425,15 +442,16 @@ impl Desk {
         let ends = ReadEnds(self.clone());
         let (state, old, desk) = (self.now(), self.reading(), self.clone());
         let query = lock(&self.shared.query).clone();
-        let work = move |job: &crate::Job| reading::read(&state, &old, &query, job);
-        self.jobs().start("reading", "Panels", work, move |read| {
-            let _ends = ends;
-            if let Ok(read) = read {
-                let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));
-                desk.used(old);
-                desk.wake();
-            }
-        });
+        let work = move |job: &Arc<crate::Job>| reading::read(&state, &old, &query, job);
+        self.jobs()
+            .start("reading", "Panels", Urgency::Window, work, move |read| {
+                let _ends = ends;
+                if let Ok(read) = read {
+                    let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));
+                    desk.used(old);
+                    desk.wake();
+                }
+            });
     }
 }
 
