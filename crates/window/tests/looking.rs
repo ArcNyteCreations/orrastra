@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Looking around in the 3D views, with the mouse and the keys.
 
-#[allow(dead_code)] // the other tests use the rest
 mod stage;
 
 use orrastra_core::Args;
@@ -245,6 +244,6 @@ fn framing_all_leaves_out_what_is_far_away() {
     let said = s.window.desk().notice().unwrap().text;
     assert!(said.contains("so far away"), "{said}");
     s.key("Num .");
-    let (camera, far) = (s.window.look().view().camera, at(&s, 3));
-    assert!((camera.target[0] - far[0]).abs() < 5.0, "the picked one is not in view");
+    let camera = s.window.look().view().camera;
+    assert!((camera.target[0] - 5000.0).abs() < 5.0, "the picked one is not in view");
 }
