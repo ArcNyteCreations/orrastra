@@ -39,7 +39,7 @@ pub struct Window {
 #[derive(Clone)]
 pub struct Picture {
     frame: Arc<Frame>,
-    view: Option<(Shown, [u32; 2])>,
+    views: Vec<(Shown, [u32; 2])>,
 }
 
 /// What a file is asked for.
@@ -56,11 +56,14 @@ struct Inside {
     reading: Arc<Reading>,
     parts: Worked<Parts>,
     nodes: Nodes,
+    hand: navigate::Hand,
     /// What is dragged in the view, and whether the mouse was in the view yet.
     drag: Option<(Drag, bool)>,
     /// Ctrl and Shift, as the drag last saw them.
     held: (bool, bool),
     view_area: Rect,
+    /// The 3D views of the picture that is being made.
+    drawn: Vec<(Shown, [u32; 2])>,
     list_area: Rect,
     /// The last number among the settings.
     number_area: Rect,
@@ -186,9 +189,11 @@ impl Window {
                 reading: desk.reading(),
                 parts: Worked::default(),
                 nodes: Nodes::default(),
+                hand: navigate::Hand::default(),
                 drag: None,
                 held: (false, false),
                 view_area: Rect::default(),
+                drawn: vec![],
                 list_area: Rect::default(),
                 number_area: Rect::default(),
                 report: None,
@@ -284,16 +289,16 @@ impl Window {
     pub fn picture(&mut self, input: Input) -> (Picture, Option<TreeUpdate>) {
         self.ui.begin(input);
         self.inside.number_area = Rect::default();
-        let view = self.inside.show(&mut self.ui);
+        let views = self.inside.show(&mut self.ui);
         let title = self.title();
         let (frame, access) = self.ui.end(&title);
         let frame = Arc::new(frame);
-        (Picture { frame, view }, access)
+        (Picture { frame, views }, access)
     }
 }
 
 impl Inside {
-    fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
+    fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
@@ -320,6 +325,8 @@ impl Inside {
         {
             self.begin_drag(ui, tool);
         }
+
+        self.views_go();
 
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
@@ -350,12 +357,13 @@ impl Inside {
                 Panel::Python => self.python(ui, area),
             }
         }
-        let view = self.view(ui, rest);
+        self.view(ui, 0, rest);
         self.messages(ui, rest);
         self.over_everything(ui, whole);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
-        view
+        self.desk.looks(self.look.write());
+        std::mem::take(&mut self.drawn)
     }
 
     /// Does a command as a button, a menu or a key asks for it.
@@ -369,6 +377,8 @@ impl Inside {
                 self.next = Some((Tool::Move, self.now.picked.clone()));
                 self.desk.run(command.id, []);
             }
+            ("save_view", _) => self.save_view(),
+            ("align_to_view", _) => self.align_to_view(),
             ("rename", _) if self.rename_in_list(ui) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
@@ -410,9 +420,11 @@ impl Inside {
 
     fn shortcuts(&mut self, ui: &mut Ui, view: Rect) {
         // What lies over the window has the keys to itself.
-        if self.drag.is_some() || self.form.is_some() || self.look.search || ui.something_open() {
+        let walks = self.hand.walk.is_some();
+        if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
+        let drags = self.drag.is_some();
         let at = match () {
             () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {
                 Where::Nodes
@@ -423,7 +435,14 @@ impl Inside {
         for command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
-            if here && command.keys.iter().any(|k| ui.key(k)) {
+            // while a tool is dragged only the view goes on
+            let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
+            if drags && !moves {
+                continue;
+            }
+            let digits = self.look.navigation.digits && at == Where::View;
+            let pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            if here && command.keys.iter().any(pressed) {
                 match (command.refuses)(&self.now) {
                     Some(why) => self.desk.tell(why, true),
                     None => self.go(ui, command.id),

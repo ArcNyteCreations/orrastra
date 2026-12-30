@@ -1,42 +1,531 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where the 3D view looks from: the mouse, the ball with the axes, and framing.
+//! Where the 3D views look from: the mouse and the wheel, the ball with the axes, walking, framing, and all that takes a
+//! view somewhere else.
 
-use orrastra_core::Seen;
-use orrastra_scene::{Name, V3};
-use orrastra_ui::{Button, Face, Id, Quad, Rect, Touch, Ui, rect, theme as t};
-use orrastra_view::{Empty, Parts};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, View, Ways};
+use orrastra_scene::{Name, V3, Value};
+use orrastra_ui::accesskit::Role;
+use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
+use orrastra_view::{Empty, Part, Parts};
 
 use crate::Inside;
 use crate::overlays::{X, Y, Z, lines_of};
 use crate::view::pointer;
 
+/// How long the window waits to hear what is under the mouse. In nearly every scene it takes a fraction of that; when it
+/// takes longer, the view goes by where it turned last, and by the answer once it is there.
+const PATIENCE: Duration = Duration::from_millis(4);
+/// How far the left or right button goes before it is a drag, in points. Less is a click.
+const DRAGS: f32 = 3.0;
+/// How long a view glides, in seconds.
+const GLIDES: f64 = 0.2;
+
+/// What a hand is doing to the views.
+#[derive(Default)]
+pub(crate) struct Hand {
+    grip: Option<Grip>,
+    pub walk: Option<Walk>,
+    /// The next box is zoomed to.
+    pub zooms: bool,
+    /// What the wheel zooms to, while the mouse stays there: a point of the scene.
+    wheel: Option<([f32; 2], V3)>,
+    /// The point the view turned about last.
+    pivot: Option<V3>,
+    /// The number of the undo step that moves an object with the view, and when it went on last.
+    step: (u64, f64),
+    /// Which scene the views were set up for.
+    opened: Option<u64>,
+    nobody: Arc<HashSet<Name>>,
+    nothing: Parts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Turn,
+    Slide,
+    Zoom,
+    /// Goes ahead, the point it turns about too.
+    Ahead,
+}
+
+/// A button that holds a view.
+struct Grip {
+    way: Way,
+    button: Button,
+    began: bool,
+    /// What it holds: this point stays under the mouse, or is turned about.
+    held: V3,
+    late: Option<Receiver<Reach>>,
+    /// The view stood on its head when it began, so to the side is the other way round.
+    upside_down: bool,
+    /// A click with it puts what is under the mouse in the middle.
+    centers: bool,
+}
+
+pub(crate) struct Walk {
+    before: View,
+    /// Meters a second.
+    speed: f64,
+    at: f64,
+}
+
+/// What a ray into the scene found.
+#[derive(Clone, Copy, Debug, Default)]
+struct Reach {
+    /// How far the first surface is, in meters.
+    far: Option<f64>,
+    /// Asked right in front of a surface or inside a shape: how far it is through it.
+    through: Option<f64>,
+    /// About how big everything is, asked when nothing is hit.
+    size: f64,
+}
+
+impl Reach {
+    fn of(parts: &Parts, [from, way]: [V3; 2], counts: impl Fn(&Part) -> bool + Copy) -> Reach {
+        const CLOSE: f64 = 0.01;
+        let hit = |from, way| parts.hit_of(from, way, counts).map(|h| h.0);
+        let far = hit(from, way);
+        let through = far.filter(|f| *f < CLOSE).and_then(|far| {
+            // from ever farther ahead, back to where the shape ends
+            (0..40).find_map(|i| {
+                let ahead = far + 1e-4 * 2f64.powi(i);
+                let back = hit(along(from, way, ahead), way.map(|w| -w))?;
+                (back > 1e-6 && ahead - back > far).then_some(ahead - back)
+            })
+        });
+        let bounds = if far.is_none() {
+            Parts::bounds(parts.all.iter())
+        } else {
+            None
+        };
+        let size = bounds.map_or(0.0, |(low, high)| {
+            (0..3).map(|i| (high[i] - low[i]).powi(2)).sum::<f64>().sqrt()
+        });
+        Reach { far, through, size }
+    }
+}
+
+fn along(from: V3, way: V3, far: f64) -> V3 {
+    std::array::from_fn(|i| from[i] + way[i] * far)
+}
+
+/// The mouse as [`Camera::place`] counts.
+fn spot(ui: &Ui, view: Rect, at: [f32; 2]) -> [f64; 2] {
+    pointer(ui, view, at).at
+}
+
 impl Inside {
-    fn picked_parts<'a>(&self, parts: &'a Parts) -> Vec<&'a std::sync::Arc<orrastra_view::Part>> {
-        let place = |n: &Name| parts.places.get(n).map(|p| &parts.all[*p as usize]);
-        self.now.picked.iter().filter_map(place).collect()
+    /// Whether this view shows the object, whatever kind it is.
+    pub(crate) fn shows(&self, view: usize) -> impl Fn(&Name) -> bool + Copy + use<'_> {
+        let alone = self.look.views[view].alone.as_ref();
+        move |object| alone.is_none_or(|a| !a.others.contains(object))
     }
 
-    /// Shows what was asked to be framed.
-    pub(crate) fn frame_view(&mut self, ui: &Ui, parts: &Parts) {
-        if self.look.frame.is_some() && !self.frames_nodes(ui) {
-            let all = match self.look.frame.take() {
-                Some(Seen::Picked) => with_empties(
-                    Parts::bounds(self.picked_parts(parts).into_iter()),
-                    parts.empties.iter().filter(|e| self.is_picked.contains(&e.object)),
-                ),
-                _ => with_empties(Parts::bounds(parts.all.iter()), parts.empties.iter()),
-            };
-            if let Some((low, high)) = all {
-                self.look.camera.frame(low, high);
+    /// What this view draws, and what it leaves out.
+    pub(crate) fn drawn_in(&self, view: usize, parts: &Parts) -> (Parts, Arc<HashSet<Name>>) {
+        let look = &self.look.views[view];
+        let parts = if look.shows.shapes { parts } else { &self.hand.nothing };
+        let hidden = look.alone.as_ref().map_or(&self.hand.nobody, |a| &a.others);
+        (parts.clone(), hidden.clone())
+    }
+
+    /// Whether the mouse has hold of a view, so nothing else takes it.
+    pub(crate) fn holds_view(&self) -> bool {
+        self.hand.grip.as_ref().is_some_and(|g| g.began) || self.hand.walk.is_some()
+    }
+
+    fn ask_reach(&self, view: usize, parts: &Parts, ray: [V3; 2]) -> Receiver<Reach> {
+        let (to, from) = channel();
+        let (parts, hidden) = self.drawn_in(view, parts);
+        let desk = self.desk.clone();
+        self.desk.jobs().start(
+            "reach",
+            "Finding what is under the mouse",
+            move |_| Ok(Reach::of(&parts, ray, |p| !hidden.contains(&p.object))),
+            move |reach| {
+                let _ = reach.map(|r| to.send(r)); // the hand may have let go
+                desk.wake();
+            },
+        );
+        from
+    }
+
+    /// What is under a place of the view: at once, or later.
+    fn reach(&self, view: usize, parts: &Parts, at: [f64; 2]) -> Result<Reach, Receiver<Reach>> {
+        let asked = self.ask_reach(view, parts, self.look.views[view].camera.ray(at));
+        asked.recv_timeout(PATIENCE).map_err(|_| asked)
+    }
+
+    /// The point the hand has hold of at a place in the view. Over nothing: as far off as the last one.
+    fn held(&self, view: usize, at: [f64; 2], reach: Option<Reach>, near: bool) -> V3 {
+        let camera = &self.look.views[view].camera;
+        let [from, way] = camera.ray(at);
+        match reach {
+            Some(Reach { far: Some(far), .. }) => along(from, way, far),
+            // toward nothing at all it still goes on, by the size of things
+            Some(Reach { size, .. }) if near && !camera.flat => camera.point(at, camera.distance.max(size * 0.01)),
+            _ => camera.point(at, camera.distance),
+        }
+    }
+
+    /// The point to turn about.
+    fn pivot(&self, view: usize, at: [f64; 2], reach: Option<Reach>, parts: &Parts) -> V3 {
+        let camera = &self.look.views[view].camera;
+        if self.look.navigation.about_picked
+            && let Some((low, high)) = self.bounds(parts, Some(Seen::Picked), view)
+        {
+            return std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
+        }
+        // ground far behind what one looks at doesn't count
+        if let Some(far) = reach.and_then(|r| r.far) {
+            let [from, way] = camera.ray(at);
+            let point = along(from, way, far);
+            if camera.flat || camera.place(point)[2] < 20.0 * camera.distance {
+                return point;
+            }
+        }
+        let seen = |p: &V3| {
+            let [x, y, far] = camera.place(*p);
+            x.abs() < 3.0 && y.abs() < 1.0 && (camera.flat || far > Camera::NEAR)
+        };
+        self.hand.pivot.filter(seen).unwrap_or(camera.target)
+    }
+
+    /// What all views do by themselves, before anything is drawn: they go with objects.
+    pub(crate) fn views_go(&mut self) {
+        if self.hand.opened != Some(self.now.opening()) {
+            if self.hand.opened.replace(self.now.opening()).is_some() || self.now.file.is_some() {
+                self.look.first();
+            }
+            (self.hand.pivot, self.hand.wheel, self.hand.walk, self.hand.grip) = (None, None, None, None);
+            if let Some(look) = self.now.scene.top("look") {
+                self.look.read(look);
+            }
+        }
+        // while the hand moves an object through its view, the object is a moment behind
+        let rests = self.hand.grip.is_none() && !self.desk.behind();
+        let scene = self.now.scene.clone();
+        for view in &mut self.look.views {
+            if let Some(through) = view.through.clone()
+                && rests
+            {
+                let shown = scene.objects().get(&through.object);
+                match shown.and_then(|_| scene.frame(&through.object)) {
+                    Some(frame) => {
+                        let side = |i: usize| -> V3 { std::array::from_fn(|r| frame.turn[r][i]) };
+                        let long = |v: V3| v.map(|x| x / v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12));
+                        let eye = view.camera.eye();
+                        view.camera.look([side(0), side(1), side(2)].map(long));
+                        view.camera.perspective(true);
+                        let now = view.camera.eye();
+                        if (0..3).any(|i| (frame.at[i] - eye[i]).abs() > 1e-9) || now != eye {
+                            view.camera.go(std::array::from_fn(|i| frame.at[i] - now[i]));
+                        }
+                    }
+                    None => {
+                        (view.through, view.camera) = (None, through.before);
+                        self.desk.tell("The object this view looked through is gone", false);
+                    }
+                }
+            }
+            if let Some((object, was)) = view.follows.clone() {
+                let at = scene
+                    .objects()
+                    .get(&object)
+                    .and_then(|_| scene.frame(&object))
+                    .map(|f| f.at);
+                if let (Some(at), Some(was)) = (at, was)
+                    && at != was
+                {
+                    view.camera.go(std::array::from_fn(|i| at[i] - was[i]));
+                }
+                view.follows = at.map(|at| (object, Some(at)));
+                if at.is_none() {
+                    self.desk.tell("The object this view went along with is gone", false);
+                }
             }
         }
     }
 
-    /// The ball with the axes: drag it to turn the view, click an end to look from there.
-    pub(crate) fn ball(&mut self, ui: &mut Ui, r: Rect) {
-        let id = Id::of("ball");
+    /// Does what the view the person is in was asked to do.
+    pub(crate) fn view_does(&mut self, ui: &mut Ui, area: Rect, parts: &Parts) {
+        let at = self.look.at;
+        if let Some(task) = self.look.task.take() {
+            self.do_task(ui, task, at, area, parts);
+        }
+        if self.look.frame.is_some() && !self.frames_nodes(ui) {
+            let which = self.look.frame.take();
+            if self.look.view().through.is_some() {
+                self.look.view_mut().through = None;
+            }
+            self.frame_view(ui, at, area, which, parts);
+        }
+        for i in 1..10 {
+            let typing = ui.focus.is_some() || ui.something_open() || self.form.is_some();
+            if !typing && ui.key(&format!("Alt+{i}")) {
+                self.go_saved(i - 1);
+            }
+        }
+    }
+
+    /// The box around everything shown, or what is picked of it.
+    fn bounds(&self, parts: &Parts, which: Option<Seen>, view: usize) -> Option<(V3, V3)> {
+        let (look, shows) = (&self.look.views[view], self.shows(view));
+        let picked = which == Some(Seen::Picked);
+        let counts = |object: &Name| shows(object) && (!picked || self.is_picked.contains(object));
+        let finite = |b: &(V3, V3)| b.0.iter().chain(&b.1).all(|x| x.is_finite());
+        let all = parts.all.iter().filter(|p| look.shows.shapes && counts(&p.object));
+        let all = all.filter(|p| Parts::bounds(std::iter::once(*p)).is_some_and(|b| finite(&b)));
+        let empties = parts.empties.iter().filter(|e| look.shows.empties && counts(&e.object));
+        with_empties(Parts::bounds(all), empties)
+    }
+
+    fn frame_view(&mut self, ui: &Ui, i: usize, view: Rect, which: Option<Seen>, parts: &Parts) {
+        let found = self.bounds(parts, which, i);
+        // what is picked may be no longer there, or have no shape yet
+        let found = found.or_else(|| self.bounds(parts, Some(Seen::All), i));
+        // The part of the view that nothing lies over.
+        let mut free = view;
+        if view.w > 420.0 && view.h > 260.0 {
+            free.top(46.0);
+            free.cut_right(110.0);
+            free.left(18.0);
+            free.cut_bottom(18.0);
+        }
+        let half = f64::from(view.h / 2.0).max(1.0);
+        let size = [free.w, free.h].map(|x| f64::from(x) / 2.0 / half);
+        let room = [spot(ui, view, free.middle()), size];
+        let look = &mut self.look.views[i];
+        let mut to = look.camera;
+        match found {
+            Some((low, high)) => to.frame(low, high, room),
+            None => (to.target, to.distance) = (Camera::FIRST.target, Camera::FIRST.distance),
+        }
+        look.jump(to);
+        self.look.together();
+    }
+
+    fn do_task(&mut self, ui: &mut Ui, task: Task, i: usize, view: Rect, parts: &Parts) {
+        let active = self.now.active.clone();
+        match task {
+            Task::Center => {
+                let Some(mouse) = ui.mouse().filter(|m| view.has(*m)) else {
+                    return;
+                };
+                self.center(i, spot(ui, view, mouse), parts);
+            }
+            Task::ZoomBox => self.hand.zooms = true,
+            Task::Walk => {
+                let mut before = self.look.views[i].clone();
+                before.glide = None;
+                let look = &mut self.look.views[i];
+                (look.through, look.follows, look.glide) = (None, None, None);
+                if look.camera.flat {
+                    look.camera.perspective(true);
+                }
+                look.camera.roll = 0.0;
+                ui.focus = None;
+                self.hand.walk = Some(Walk {
+                    before,
+                    speed: 2.0,
+                    at: ui.input.time,
+                });
+            }
+            Task::Alone => {
+                if let Some(alone) = self.look.views[i].alone.take() {
+                    self.look.views[i].go(alone.before);
+                    return;
+                }
+                if self.now.picked.is_empty() {
+                    self.desk.tell("Nothing is picked", true);
+                    return;
+                }
+                let all = self.now.scene.objects().iter().map(|(id, _)| id);
+                let others = all.filter(|id| !self.is_picked.contains(*id)).cloned().collect();
+                let look = &mut self.look.views[i];
+                look.alone = Some(Alone {
+                    others: Arc::new(others),
+                    before: look.camera,
+                });
+                self.frame_view(ui, i, view, Some(Seen::Picked), parts);
+            }
+            Task::Without => {
+                let look = &mut self.look.views[i];
+                let mut others = look
+                    .alone
+                    .as_ref()
+                    .map_or(HashSet::new(), |a| HashSet::clone(&a.others));
+                others.extend(self.now.picked.iter().cloned());
+                if self.now.scene.objects().iter().all(|(id, _)| others.contains(id)) {
+                    if let Some(alone) = look.alone.take() {
+                        look.go(alone.before); // the last one: all are back
+                    }
+                    return;
+                }
+                let before = look.alone.as_ref().map_or(look.camera, |a| a.before);
+                look.alone = Some(Alone {
+                    others: Arc::new(others),
+                    before,
+                });
+            }
+            Task::Through => {
+                let look = &mut self.look.views[i];
+                if let Some(through) = look.through.take() {
+                    look.go(through.before);
+                } else if let Some(object) = active {
+                    look.through = Some(Through {
+                        object,
+                        before: look.camera,
+                        moves: false,
+                    });
+                    look.glide = None;
+                } else {
+                    self.desk.tell("Pick an object to look through", true);
+                }
+            }
+            Task::Follow => {
+                let look = &mut self.look.views[i];
+                if look.follows.take().is_some() {
+                    return;
+                }
+                let Some(frame) = active.as_ref().and_then(|a| self.now.scene.frame(a)) else {
+                    self.desk.tell("Pick an object to go along with", true);
+                    return;
+                };
+                look.follows = active.map(|a| (a, Some(frame.at)));
+                let mut to = look.camera;
+                to.target = frame.at;
+                look.jump(to);
+            }
+        }
+        ui.again(0.0);
+    }
+
+    fn center(&mut self, view: usize, at: [f64; 2], parts: &Parts) {
+        let reach = self
+            .reach(view, parts, at)
+            .or_else(|late| late.recv_timeout(20 * PATIENCE));
+        let look = &mut self.look.views[view];
+        let Ok(Reach { far: Some(far), .. }) = reach else {
+            self.desk.tell("There is nothing under the mouse", true);
+            return;
+        };
+        let [from, way] = look.camera.ray(at);
+        let point = along(from, way, far);
+        look.through = None;
+        let mut to = look.camera;
+        to.aim(to.place(point)[2]);
+        to.target = point;
+        look.jump(to);
+        self.hand.pivot = Some(point);
+        self.look.together();
+    }
+
+    /// Fills the view with a box that was drawn in it.
+    pub(crate) fn zoom_to(&mut self, ui: &Ui, view: Rect, area: Rect, parts: &Parts) {
+        let (i, at) = (self.look.at, spot(ui, view, area.middle()));
+        let reach = self.reach(i, parts, at).ok();
+        let point = self.held(i, at, reach, false);
+        let look = self.look.view_mut();
+        look.through = None;
+        let mut to = look.camera;
+        to.aim(to.place(point)[2]);
+        to.target = point;
+        to.distance *= f64::from((area.h / view.h).max(area.w / view.w));
+        look.jump(to);
+        self.look.together();
+    }
+
+    /// Keeps where this view looks from, with the scene.
+    pub(crate) fn save_view(&mut self) {
+        let view = Value::Map(self.look.view().camera.write());
+        self.desk.run("save_view", [("view", view)]);
+    }
+
+    /// Puts the active object where this view looks from.
+    pub(crate) fn align_to_view(&mut self) {
+        if let Some(active) = self.now.active.clone() {
+            self.desk.ask(place_object(&active, &self.look.view().camera, None));
+        } else {
+            self.desk.tell("Nothing is picked", true);
+        }
+    }
+
+    fn saved_views(&self) -> Vec<(Name, Camera)> {
+        let all = self.now.scene.top("views").and_then(Value::list).unwrap_or_default();
+        let one = |v: &Value| match v {
+            Value::Map(all) => Some((all.text("name")?.clone(), Camera::read(all)?)),
+            _ => None,
+        };
+        all.iter().filter_map(one).collect()
+    }
+
+    fn go_saved(&mut self, i: usize) {
+        let Some((_, camera)) = self.saved_views().get(i).cloned() else {
+            self.desk.tell(&format!("There is no saved view {}", i + 1), true);
+            return;
+        };
+        let look = self.look.view_mut();
+        (look.through, look.follows) = (None, None);
+        look.jump(camera);
+    }
+
+    /// The list of saved views, when it is open.
+    fn saved_list(&mut self, ui: &mut Ui, id: Id) {
+        if !ui.is_open(id) {
+            return;
+        }
+        let saved = self.saved_views();
+        let keys: Vec<String> = (1..=saved.len())
+            .map(|i| if i < 10 { format!("Alt+{i}") } else { String::new() })
+            .collect();
+        let first = Item {
+            text: "Save View",
+            help: "Keep where this view looks from",
+            ..Item::default()
+        };
+        let rest = saved.iter().zip(&keys).enumerate().map(|(i, ((name, _), keys))| Item {
+            text: name,
+            keys,
+            help: "Look from there",
+            line: i == 0,
+            ..Item::default()
+        });
+        let items: Vec<Item> = std::iter::once(first).chain(rest).collect();
+        match ui.menu(id, &items) {
+            Some(0) => self.save_view(),
+            Some(i) => self.go_saved(i - 1),
+            None => {}
+        }
+    }
+
+    /// The camera a view is drawn with: the same, but for the moment it glides to another place.
+    pub(crate) fn drawn_from(&mut self, ui: &mut Ui, view: usize) -> Camera {
+        let glides = self.look.navigation.glides;
+        let look = &mut self.look.views[view];
+        let Some((from, since)) = &mut look.glide else {
+            return look.camera;
+        };
+        let part = (ui.input.time - *since.get_or_insert(ui.input.time)) / GLIDES;
+        if !glides || part >= 1.0 || look.through.is_some() {
+            look.glide = None;
+            return look.camera;
+        }
+        ui.again(0.0);
+        let part = part.max(0.0);
+        from.toward(&look.camera, part * part * (3.0 - 2.0 * part))
+    }
+
+    /// The ball with the axes: drag it to turn the view, click an end to look from there, again to look from the other side.
+    fn ball(&mut self, ui: &mut Ui, view: usize, r: Rect) {
+        let id = Id::of(("ball", view));
         let touch = ui.touch(id, r);
-        let ([right, up, back], middle) = (self.look.camera.axes(), r.middle());
+        let ([right, up, back], middle) = (self.look.views[view].camera.axes(), r.middle());
         if touch.hover || touch.down {
             ui.fill(r, t::TEXT.thin(0.12), 44.0);
         }
@@ -47,24 +536,25 @@ impl Inside {
                     middle[0] + (right[axis] * sign) as f32 * 33.0,
                     middle[1] - (up[axis] * sign) as f32 * 33.0,
                 ];
-                (back[axis] * sign, axis, sign, at)
+                (back[axis] * sign, i, at)
             })
             .collect();
         ends.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mouse = ui.mouse().unwrap_or([-1e3; 2]);
         let over = ends
             .iter()
-            .rposition(|e| (e.3[0] - mouse[0]).hypot(e.3[1] - mouse[1]) < 10.0);
-        for (i, (_, axis, sign, at)) in ends.iter().enumerate() {
-            let color = [X, Y, Z][*axis];
+            .rposition(|e| (e.2[0] - mouse[0]).hypot(e.2[1] - mouse[1]) < 10.0);
+        for (k, (_, end, at)) in ends.iter().enumerate() {
+            let (axis, plus) = (end % 3, *end < 3);
+            let color = [X, Y, Z][axis];
             let dot = rect(at[0] - 9.0, at[1] - 9.0, 18.0, 18.0);
-            let lit = touch.hover && over == Some(i);
-            if *sign > 0.0 {
+            let lit = touch.hover && over == Some(k);
+            if plus {
                 ui.line(middle, *at, 2.0, color);
                 ui.fill(dot, color, 9.0);
                 ui.centered(
                     dot,
-                    ["X", "Y", "Z"][*axis],
+                    ["X", "Y", "Z"][axis],
                     Face::Strong,
                     11.0,
                     if lit { t::VALUE } else { t::APP },
@@ -76,49 +566,420 @@ impl Inside {
         }
         let went = ui
             .mouse()
-            .is_some_and(|m| (m[0] - ui.start[0]).hypot(m[1] - ui.start[1]) > 3.0);
+            .is_some_and(|m| (m[0] - ui.start[0]).hypot(m[1] - ui.start[1]) > DRAGS);
         if touch.clicked
             && !went
-            && let Some(i) = over
+            && let Some(k) = over
         {
-            let (_, axis, sign, _) = ends[i];
-            let (turn, tilt) = match (axis, sign > 0.0) {
-                (0, true) => (0.0, 0.0),
-                (0, false) => (180.0, 0.0),
-                (1, true) => (90.0, 0.0),
-                (1, false) => (-90.0, 0.0),
-                (_, true) => (-90.0, 90.0),
-                (_, false) => (-90.0, -90.0),
-            };
-            self.look.camera.from(turn, tilt);
+            self.look.views[view].look_from(ends[k].1, true);
+            self.look.together();
         } else if touch.down && went {
-            let by = ui.moved().map(|m| f64::from(m) / 180.0);
-            self.look.camera.orbit(by);
+            let by = ui.moved().map(|m| f64::from(m) / 60.0);
+            let about = self.look.views[view].camera.target;
+            self.turn(view, about, by);
+            ui.asks.endless = true;
         }
     }
 
-    /// Turns, pans and zooms with the mouse.
-    pub(crate) fn navigate(&mut self, ui: &mut Ui, view: Rect, touch: &Touch) {
-        let camera = self.look.camera;
-        let by = ui.moved().map(|m| f64::from(m / view.h));
-        let turns = ui.held(Button::Middle) || ui.held(Button::Left) && ui.input.alt;
-        if touch.down && turns && !touch.pressed {
-            match (ui.input.shift, ui.input.ctrl) {
-                (true, _) => self.look.camera.pan(by),
-                (_, true) => self.look.camera.zoom(-by[1] * 20.0),
-                _ => self.look.camera.orbit(by),
+    /// The ball and what is under it: buttons that are dragged to slide and to zoom, and the others.
+    pub(crate) fn view_buttons(&mut self, ui: &mut Ui, view: usize, area: Rect, top: f32) {
+        if area.w < 240.0 || area.h < top + 100.0 {
+            return;
+        }
+        self.ball(ui, view, rect(area.right() - 104.0, area.y + top, 88.0, 88.0));
+        let mut column = rect(area.right() - 78.0, area.y + top + 96.0, 36.0, area.h - top - 104.0);
+        let mut next = |ui: &mut Ui| {
+            let r = (column.h >= 40.0).then(|| column.top(40.0).center(34.0, 34.0))?;
+            ui.fill(r, t::APP.thin(0.7), 17.0);
+            Some(r)
+        };
+        for (name, icon, zooms) in [
+            ("Slide the view\nDrag this", "view_pan", false),
+            ("Zoom\nDrag this up and down", "viewzoom", true),
+        ] {
+            let Some(r) = next(ui) else { return };
+            let touch = ui.press(Id::of((name, view)), r);
+            ui.icon(r, icon, 18.0, if touch.hover { t::VALUE } else { t::TEXT });
+            ui.tip(Id::of((name, view)), r, touch.hover, name);
+            ui.say(Id::of((name, view)), Role::Button, name, r, |_| {});
+            if touch.down && ui.moved() != [0.0; 2] {
+                let by = ui.moved().map(|m| f64::from(m / area.h));
+                let about = self.look.views[view].camera.target;
+                if zooms {
+                    self.zoom(view, about, -by[1] * 20.0);
+                } else {
+                    self.slide(view, about, by);
+                }
+                ui.asks.endless = true;
             }
-            self.start = None;
+        }
+        let flat = self.look.views[view].camera.flat;
+        for (command, icon) in [
+            ("frame_picked", "view_zoom"),
+            ("frame_all", "zoom_all"),
+            ("view_flat", if flat { "view_ortho" } else { "view_perspective" }),
+        ] {
+            let Some(r) = next(ui) else { return };
+            self.tool_button(ui, r, command, icon);
+        }
+        let Some(r) = next(ui) else { return };
+        let list = Id::of(("saved views", view));
+        let help = "Saved Views\nPlaces to look from that are kept with the scene";
+        if ui.tool(list.and("button"), r, "view_camera", help, ui.is_open(list), None) {
+            ui.open(list, r);
+        }
+        self.saved_list(ui, list);
+    }
+
+    // What moves a view
+
+    /// Turns by a drag, in parts of the view's height.
+    fn turn(&mut self, view: usize, about: V3, by: [f64; 2]) {
+        let ball = self.look.navigation.ball;
+        let head = self.hand.grip.as_ref().is_some_and(|g| g.upside_down);
+        if self.look.views[view].locked {
+            return self.slide(view, about, by);
+        }
+        self.moved(view, |c| {
+            let by = [if head && !ball { -by[0] } else { by[0] } * 3.0, by[1] * 3.0];
+            if ball {
+                c.roll_ball(about, by)
+            } else {
+                c.orbit(about, by)
+            }
+        });
+    }
+
+    fn slide(&mut self, view: usize, held: V3, by: [f64; 2]) {
+        self.moved(view, |c| c.pan(held, [by[0] * 2.0, -by[1] * 2.0]));
+    }
+
+    fn zoom(&mut self, view: usize, held: V3, steps: f64) {
+        self.moved(view, |c| c.zoom(held, steps));
+    }
+
+    /// Moves a view by hand: it stops gliding, and the object it looks through goes along or is left.
+    fn moved(&mut self, view: usize, how: impl FnOnce(&mut Camera)) {
+        let look = &mut self.look.views[view];
+        look.glide = None;
+        how(&mut look.camera);
+        match &look.through {
+            Some(through) if through.moves => {
+                let ask = place_object(&through.object, &look.camera, Some(self.hand.step.0));
+                self.desk.ask(ask);
+            }
+            Some(_) => look.through = None,
+            None => {}
+        }
+        if view == self.look.at {
+            self.look.together();
+        }
+    }
+
+    /// What a button does to a view, by the ways that are chosen.
+    fn way(&self, ui: &Ui, button: Button) -> Option<Way> {
+        let (ctrl, shift, alt) = (ui.input.ctrl, ui.input.shift, ui.input.alt);
+        let three = |button| match button {
+            Button::Left => Way::Turn,
+            Button::Middle => Way::Slide,
+            Button::Right => Way::Zoom,
+        };
+        match (self.look.navigation.ways, button) {
+            (Ways::Blender, Button::Right) => None,
+            (Ways::Blender, Button::Left) if !alt => None,
+            (Ways::Blender, _) => Some(match (ctrl, shift) {
+                (true, true) => Way::Ahead,
+                (true, _) => Way::Zoom,
+                (_, true) => Way::Slide,
+                _ => Way::Turn,
+            }),
+            (Ways::Max, Button::Middle) => Some(match (ctrl, alt) {
+                (true, true) => Way::Zoom,
+                (_, true) => Way::Turn,
+                _ => Way::Slide,
+            }),
+            (Ways::Max, _) => None,
+            (Ways::Maya, _) => alt.then_some(three(button)),
+            (Ways::Houdini, _) => (alt || ui.down("Space")).then_some(three(button)),
+        }
+    }
+
+    /// The mouse and the wheel move the view. True when they are taken, and nothing else should have them.
+    pub(crate) fn navigate(&mut self, ui: &mut Ui, i: usize, view: Rect, touch: &Touch, parts: &Parts) -> bool {
+        let tall = f64::from(view.h.max(1.0));
+        let pressed = [Button::Left, Button::Middle, Button::Right]
+            .into_iter()
+            .find(|b| ui.pressed(*b));
+        if touch.pressed
+            && let Some(button) = pressed
+            && let Some(way) = self.way(ui, button)
+            // a click ends the drag of a tool
+            && (self.drag.is_none() || button == Button::Middle)
+            && let Some(mouse) = ui.mouse()
+        {
+            ui.drag += 1;
+            self.hand.step.0 = (1 << 62) + ui.drag;
+            self.hand.wheel = None;
+            let at = spot(ui, view, mouse);
+            let mut grip = Grip {
+                way,
+                button,
+                began: button == Button::Middle && !ui.input.alt,
+                held: [0.0; 3],
+                late: None,
+                upside_down: self.look.views[i].camera.upside_down(),
+                centers: button == Button::Middle && ui.input.alt && self.look.navigation.ways == Ways::Blender,
+            };
+            self.look.views[i].glide = None;
+            let reach = self.reach(i, parts, at).map_err(|late| grip.late = Some(late)).ok();
+            self.take_hold(&mut grip, i, at, reach, parts);
+            self.hand.grip = Some(grip);
+        }
+        if let Some(mut grip) = self.hand.grip.take() {
+            if !ui.held(grip.button) {
+                if !grip.began
+                    && grip.centers
+                    && let Some(mouse) = ui.mouse()
+                {
+                    self.center(i, spot(ui, view, mouse), parts);
+                }
+                return true;
+            }
+            let went = ui
+                .mouse()
+                .map_or(0.0, |m| (m[0] - ui.start[0]).hypot(m[1] - ui.start[1]));
+            let by = if grip.began {
+                ui.moved().map(|m| f64::from(m) / tall)
+            } else {
+                [0.0; 2]
+            };
+            grip.began |= went > DRAGS;
+            if let Some(late) = grip.late.as_ref().and_then(|l| l.try_recv().ok())
+                && let Some(mouse) = ui.mouse()
+            {
+                self.take_hold(&mut grip, i, spot(ui, view, mouse), Some(late), parts);
+                grip.late = None;
+            }
+            let (way, held) = (grip.way, grip.held);
+            self.hand.grip = Some(grip);
+            if by != [0.0; 2] {
+                self.for_the_tool(ui, i, view);
+                match way {
+                    Way::Turn => self.turn(i, held, by),
+                    Way::Slide => self.slide(i, held, by),
+                    Way::Zoom => self.zoom(i, held, -by[1] * 20.0),
+                    Way::Ahead => self.moved(i, |c| {
+                        let [_, _, back] = c.axes();
+                        c.go(back.map(|b| b * by[1] * 4.0 * c.distance));
+                    }),
+                }
+            }
+            ui.asks.endless = true;
+            ui.asks.cursor = orrastra_ui::Cursor::Grab;
+            return true;
         }
         let wheel = ui.wheel_over(view);
-        if wheel[1] != 0.0 {
-            // toward what the mouse is on
-            let at = ui.mouse().map_or([0.0; 2], |m| pointer(ui, view, m).at);
-            let before = camera.half();
-            self.look.camera.zoom(f64::from(wheel[1]));
-            let more = (before - self.look.camera.half()) / 2.0 / self.look.camera.half();
-            self.look.camera.pan([-at[0] * more, -at[1] * more]);
+        if wheel != [0.0; 2]
+            && let Some(mouse) = ui.mouse()
+        {
+            if ui.input.time - self.hand.step.1 > 0.5 {
+                ui.drag += 1;
+                self.hand.step.0 = (1 << 62) + ui.drag;
+            }
+            self.hand.step.1 = ui.input.time;
+            self.for_the_tool(ui, i, view);
+            // two fingers bring steps of any size, 40 points each
+            let by = wheel.map(|w| f64::from(w) * 40.0 / tall);
+            if self.look.navigation.touchpad && !ui.input.ctrl {
+                let (at, reach) = (spot(ui, view, mouse), None);
+                if ui.input.shift {
+                    let held = self.held(i, at, reach, false);
+                    self.slide(i, held, by);
+                } else {
+                    let about = self.pivot(i, at, reach, parts);
+                    self.turn(i, about, by);
+                }
+            } else if wheel[1] != 0.0 {
+                self.zoom_at(i, mouse, spot(ui, view, mouse), f64::from(wheel[1]), parts);
+            }
         }
+        false
+    }
+
+    /// A tool that is being dragged goes on from where it is when the view moves under it.
+    fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect) {
+        if let Some((drag, true)) = &mut self.drag
+            && let Some(mouse) = ui.mouse()
+        {
+            let by = ui.moved();
+            let from = pointer(ui, view, [mouse[0] - by[0], mouse[1] - by[1]]);
+            drag.view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
+        }
+    }
+
+    /// Finds what a grip holds, and makes it as far off as the view looks.
+    fn take_hold(&mut self, grip: &mut Grip, i: usize, at: [f64; 2], reach: Option<Reach>, parts: &Parts) {
+        grip.held = match grip.way {
+            Way::Turn => self.pivot(i, at, reach, parts),
+            Way::Zoom if !self.look.navigation.zoom_to_mouse => self.look.views[i].camera.target,
+            _ => self.held(i, at, reach, grip.way != Way::Slide),
+        };
+        self.hand.pivot = Some(grip.held);
+        let camera = &mut self.look.views[i].camera;
+        let far = camera.place(grip.held)[2];
+        if far > Camera::NEAR {
+            camera.aim(far);
+        }
+    }
+
+    /// Zooms to what is under the mouse, and through it when it is right before the eye.
+    fn zoom_at(&mut self, i: usize, mouse: [f32; 2], at: [f64; 2], steps: f64, parts: &Parts) {
+        let camera = self.look.views[i].camera;
+        if !self.look.navigation.zoom_to_mouse {
+            return self.zoom(i, camera.target, steps);
+        }
+        let known = self.hand.wheel.filter(|(m, _)| *m == mouse).map(|k| k.1);
+        let known = known.filter(|k| camera.flat || camera.place(*k)[2] > Camera::NEAR);
+        let mut reach = None;
+        let held = known.unwrap_or_else(|| {
+            reach = self.reach(i, parts, at).ok();
+            self.held(i, at, reach, steps > 0.0)
+        });
+        let far = camera.place(held)[2];
+        if camera.flat || steps < 0.0 || far * 0.87f64.powf(steps) > Camera::NEAR {
+            self.hand.wheel = (reach.is_none_or(|r| r.far.is_some())).then_some((mouse, held));
+            self.hand.pivot = Some(held);
+            self.moved(i, |c| {
+                c.aim(c.place(held)[2].max(Camera::NEAR));
+                c.zoom(held, steps);
+            });
+            return;
+        }
+        let reach = reach.or_else(|| self.reach(i, parts, at).ok()).unwrap_or_default();
+        self.hand.wheel = None;
+        // through the wall, or on by a little
+        let on = reach.through.or(reach.far).unwrap_or(0.0) + 2.0 * Camera::NEAR;
+        let [_, way] = camera.ray(at);
+        self.moved(i, |c| c.go(way.map(|w| w * on)));
+    }
+
+    /// Walks on: the mouse looks around, keys go. A click stays there, Escape goes back.
+    pub(crate) fn walk(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let Some(mut walk) = self.hand.walk.take() else { return };
+        let i = self.look.at;
+        let time = (ui.input.time - std::mem::replace(&mut walk.at, ui.input.time)).clamp(0.0, 0.1);
+        if ui.key("Escape") || ui.pressed(Button::Right) {
+            self.look.views[i] = walk.before;
+            return;
+        }
+        let wheel = ui.wheel_over(rect(0.0, 0.0, ui.input.size[0], ui.input.size[1]))[1];
+        walk.speed = (walk.speed * 1.2f64.powf(f64::from(wheel))).clamp(1e-3, 1e4);
+        let turned = ui.moved().map(|m| f64::from(m / view.h.max(1.0)) * 1.5);
+        let key = |all: [&str; 2]| f64::from(u8::from(all.iter().any(|k| ui.down(k))));
+        let ahead = key(["W", "Up"]) - key(["S", "Down"]);
+        let side = key(["D", "Right"]) - key(["A", "Left"]);
+        let high = key(["E", "E"]) - key(["Q", "Q"]);
+        let pace = match (ui.input.shift, ui.input.alt) {
+            (true, _) => 5.0,
+            (_, true) => 0.2,
+            _ => 1.0,
+        } * walk.speed
+            * time;
+        self.moved(i, |c| {
+            let eye = c.eye();
+            let up = (c.tilt + turned[1]).clamp(-1.55, 1.55) - c.tilt;
+            c.orbit(eye, [turned[0], up]);
+            let [right, _, back] = c.axes();
+            let by: V3 = std::array::from_fn(|i| (right[i] * side - back[i] * ahead) * pace);
+            c.go([by[0], by[1], by[2] + high * pace]);
+        });
+        if ui.key("Space")
+            && let Ok(Reach { far: Some(far), .. }) = self.reach(i, parts, [0.0; 2])
+        {
+            let c = &mut self.look.views[i].camera;
+            let ([from, way], eye) = (c.ray([0.0; 2]), c.eye());
+            let to = along(from, way, far);
+            c.go(std::array::from_fn(|i| to[i] - eye[i] + [0.0, 0.0, 1.6][i])); // as high as eyes are
+        }
+        ui.asks.endless = true;
+        ui.again(0.0);
+        let [x, y] = view.middle();
+        ui.line([x - 8.0, y], [x + 8.0, y], 1.0, t::VALUE);
+        ui.line([x, y - 8.0], [x, y + 8.0], 1.0, t::VALUE);
+        if ui.pressed(Button::Left) || ui.key("Return") || ui.away {
+            let look = &mut self.look.views[i];
+            let there = look.camera;
+            look.camera = walk.before.camera;
+            look.jump(there);
+            look.glide = None;
+        } else {
+            self.hand.walk = Some(walk);
+        }
+    }
+
+    /// What this view does that a person could forget.
+    pub(crate) fn view_signs(&self, i: usize) -> Vec<(String, Color)> {
+        let look = &self.look.views[i];
+        let name = |id: &Name| self.now.scene.label(id).clone();
+        let mut all = vec![];
+        if let Some(walk) = self.hand.walk.as_ref().filter(|_| i == self.look.at) {
+            all.push(format!(
+                "Walking, {:.3} meters a second. The wheel changes that",
+                walk.speed
+            ));
+            all.push("W A S D: go, Q E: down and up, Shift: faster, Alt: slower, Space: jump to what is ahead".into());
+            all.push("Click: stay here, Escape: go back".into());
+        }
+        if self.hand.zooms {
+            all.push("Draw a box to fill the view with it. Escape: don't".into());
+        }
+        if look.alone.is_some() {
+            all.push("Not all objects are shown here. / shows them".into());
+        }
+        if let Some(through) = &look.through {
+            let moves = if through.moves {
+                ", which moves with the view"
+            } else {
+                ""
+            };
+            all.push(format!("Looking through {}{moves}", name(&through.object)));
+        }
+        if let Some((object, _)) = &look.follows {
+            all.push(format!("Goes along with {}", name(object)));
+        }
+        for (off, what) in [
+            (!look.shows.shapes, "Shapes are not shown here"),
+            (!look.shows.empties, "Empties are not shown here"),
+            (!look.picks.shapes, "Shapes can't be picked here"),
+            (!look.picks.empties, "Empties can't be picked here"),
+            (look.locked, "Turning is locked"),
+        ] {
+            if off {
+                all.push(what.into());
+            }
+        }
+        all.into_iter().map(|line| (line, t::AMBER)).collect()
+    }
+}
+
+/// The command that puts an object where a camera is.
+fn place_object(object: &Name, camera: &Camera, drag: Option<u64>) -> Ask {
+    let ([right, up, back], eye) = (camera.axes(), camera.eye());
+    let all = [right, up, back, eye]
+        .into_iter()
+        .flatten()
+        .map(Value::from)
+        .collect::<Vec<_>>();
+    let args: Args = [
+        ("object".into(), Value::Text(object.clone())),
+        ("view".into(), Value::List(all.into())),
+    ]
+    .into_iter()
+    .collect();
+    Ask {
+        id: "align_to_view".into(),
+        args,
+        drag,
     }
 }
 
