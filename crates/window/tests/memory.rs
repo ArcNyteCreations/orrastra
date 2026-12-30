@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Memory and disk in the window: what a person sees of them and sets.
 
-#[allow(dead_code)] // it is made for the other tests
 mod stage;
 
 use orrastra_core::Desk;
