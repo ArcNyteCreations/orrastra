@@ -128,6 +128,13 @@ impl Value {
         }
     }
 
+    pub fn map(&self) -> Option<&Map> {
+        match self {
+            Value::Map(m) => Some(m),
+            _ => None,
+        }
+    }
+
     pub fn text(&self) -> Option<&str> {
         match self {
             Value::Text(t) => Some(t),

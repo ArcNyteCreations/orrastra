@@ -469,7 +469,25 @@ impl Scene {
         all
     }
 
+    /// The file's own entries and the graph's, but for nodes, objects, wires and the header.
+    pub(crate) fn other_parts(&self) -> impl Iterator<Item = (&Name, &Value)> {
+        let own = |(name, _): &(&Name, &Value)| !["nodes", "objects", "links", "collections"].contains(&&***name);
+        let top = self.top.iter().filter(|(name, _)| !["graph", "format"].contains(&&***name));
+        top.chain(self.graph.iter().filter(own))
+    }
+
     // What follows changes this copy.
+
+    pub(crate) fn put_other_part(&mut self, name: &str, value: Value) {
+        let place = if self.top.get(name).is_some() { &mut self.top } else { &mut self.graph };
+        place.set(name, value);
+    }
+
+    /// Puts in all the file says about a node.
+    pub(crate) fn put_node_record(&mut self, id: &str, all: Map) {
+        let kind = all.text("type").cloned().unwrap_or_default();
+        self.nodes.set(id, Node { kind, all });
+    }
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");

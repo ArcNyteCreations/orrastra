@@ -6,6 +6,7 @@ mod ids;
 mod kinds;
 mod matrix;
 mod objects;
+pub mod outside;
 mod places;
 mod recipes;
 mod scene;

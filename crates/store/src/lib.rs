@@ -3,6 +3,7 @@
 //! it. What was not used for longest goes to disk when memory gets short, and comes back when it is read.
 
 mod pack;
+mod pack_file;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use anyhow::{Context, Result};
 
 use pack::{Packer, Place};
+pub use pack_file::{PackFile, packs};
 
 /// Stands for data: the same data has the same, other data another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -20,6 +22,17 @@ pub struct Sum(pub [u8; 32]);
 impl Sum {
     pub fn of(bytes: &[u8]) -> Sum {
         Sum(blake3::hash(bytes).into())
+    }
+
+    /// From how it is written in files: 64 digits.
+    pub fn read(text: &str) -> Option<Sum> {
+        Some(Sum(blake3::Hash::from_hex(text).ok()?.into()))
+    }
+}
+
+impl std::fmt::Display for Sum {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
     }
 }
 

@@ -2,8 +2,10 @@
 //! From a scene to what there is to do, with the key of each result. Nothing is worked out here.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
+use orrastra_scene::outside::{self, Print};
 use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
 
 use crate::call::{SKIPPED, skips};
@@ -31,6 +33,7 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        files: Vec<(&'static str, String)>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Within>,
     },
@@ -260,6 +263,16 @@ impl Plan {
         let settings: Vec<Value> = settings.collect();
         let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
         let time = (!muted && code.reads.contains(&Reads::Time)).then_some(self.within.time);
+        let mut files = vec![];
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::File(setting) = *read else { continue };
+            let place = kind.settings.iter().position(|s| *s.id == *setting);
+            let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
+            if outside::has_frames(path) {
+                self.timed.insert(name.clone());
+            }
+            files.push((setting, outside::at_frame(path, self.within.time.frame)));
+        }
         let inputs: Vec<_> = before
             .into_iter()
             .map(|(into, from, out)| (into, self.found[&from].clone(), out))
@@ -275,6 +288,13 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        for (_, path) in &files {
+            // with its date: of a big one not all is read
+            match Print::of(Path::new(path)) {
+                Ok(print) => key.number(print.date as u64).bytes(&print.sum.0),
+                Err(_) => key.number(0),
+            };
+        }
         for (into, from, out) in &inputs {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
@@ -285,6 +305,7 @@ impl Plan {
             settings,
             muted,
             time,
+            files,
             within: within.then(|| self.within.clone()),
         };
         if time.is_some() {
