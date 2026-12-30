@@ -1,0 +1,1187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
+//! here and nowhere else.
+
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+use anyhow::{Result, anyhow, bail};
+use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kind, kinds};
+
+use crate::look::{Look, Panel, Seen, Shading, Workspace};
+use crate::{Desk, Edit, State};
+
+/// One thing a person, a script or an AI can do.
+pub struct Command {
+    /// What scripts call it. Old names stay where they fit.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// One line for the tooltip.
+    pub help: &'static str,
+    /// Other words people look for.
+    pub words: &'static str,
+    /// "Ctrl+Z"; the first is shown.
+    pub keys: &'static [&'static str],
+    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask.
+    pub menu: Option<(&'static str, u8)>,
+    /// In the tool column, with this icon.
+    pub icon: Option<&'static str>,
+    pub at: Where,
+    pub inputs: Vec<Setting>,
+    /// May take longer than a moment in a huge scene. The others are held to one millisecond by a test.
+    pub long: bool,
+    /// Why it can't be used now, in words.
+    pub refuses: fn(&State) -> Option<&'static str>,
+    pub run: Run,
+}
+
+/// What the mouse is over decides which keys count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Anywhere,
+    View,
+    Nodes,
+}
+
+/// What a command does.
+#[derive(Clone, Copy)]
+pub enum Run {
+    /// Changes the state, and depends on nothing but the state and its inputs: it can be written down and done again.
+    Change(fn(&mut Edit, &Args) -> Result<()>),
+    /// Answers a question of a script.
+    Answer(fn(&State, &Args) -> Result<Value>),
+    /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
+    Outside(fn(&Desk, &State, &Args) -> Result<()>),
+    /// Changes only what this window shows, on the window's own thread.
+    Window(fn(&mut Look, &Args)),
+}
+
+/// What a command is given, by the names of its inputs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Args(pub Map);
+
+impl FromIterator<(Name, Value)> for Args {
+    fn from_iter<I: IntoIterator<Item = (Name, Value)>>(all: I) -> Args {
+        Args(all.into_iter().collect())
+    }
+}
+
+impl Args {
+    fn text(&self, name: &str) -> &str {
+        self.0.get(name).and_then(Value::text).unwrap_or_default()
+    }
+
+    /// Names separated by commas or in a list; what is picked when none are given.
+    fn names(&self, name: &str, state: &State) -> Vec<Name> {
+        let given: Vec<Name> = match self.0.get(name) {
+            Some(Value::List(l)) => l.iter().filter_map(|v| Some(v.text()?.into())).collect(),
+            Some(Value::Text(t)) => t
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(Name::from)
+                .collect(),
+            _ => vec![],
+        };
+        if given.is_empty() { state.picked.to_vec() } else { given }
+    }
+
+    fn three(&self, name: &str) -> [f64; 3] {
+        self.0.get(name).and_then(Value::numbers).unwrap_or_default()
+    }
+}
+
+impl Command {
+    /// The given inputs, checked, with defaults for the rest.
+    pub fn fill(&self, args: &Args) -> Result<Args> {
+        for (name, _) in args.0.iter() {
+            if !self.inputs.iter().any(|i| i.id == *name) {
+                bail!("{} has no input {name}", self.name);
+            }
+        }
+        let fill = |i: &Setting| {
+            let Some(value) = args.0.get(&i.id) else {
+                return Ok((i.id.clone(), i.default.clone()));
+            };
+            let free = matches!(i.kind, Kind::Text); // a script may give a list of names, or any value of a setting
+            match i.refuses(value).filter(|_| !free) {
+                Some(why) => Err(anyhow!(why)),
+                None => Ok((i.id.clone(), value.clone())),
+            }
+        };
+        self.inputs.iter().map(fill).collect()
+    }
+}
+
+pub fn command(id: &str) -> Option<&'static Command> {
+    commands().iter().find(|c| c.id == id)
+}
+
+pub fn commands() -> &'static [Command] {
+    &ALL
+}
+
+/// Something search found: a command, with what to give it.
+pub struct Found {
+    pub command: &'static Command,
+    pub name: Name,
+    pub args: Args,
+}
+
+/// Commands and node types whose name or other words fit, the best first.
+pub fn search(query: &str) -> Vec<Found> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    // Every word has to be somewhere. Better: at the start of the name, then at the start of a word, then anywhere.
+    let rate = |name: &str, more: &str| -> Option<usize> {
+        let (name, more) = (name.to_lowercase(), more.to_lowercase());
+        let each = words.iter().map(|w| {
+            let starts = |t: &str| t.split_whitespace().any(|x| x.starts_with(w.as_str()));
+            match () {
+                () if name.starts_with(w.as_str()) => Some(0),
+                () if starts(&name) => Some(1),
+                () if starts(&more) => Some(2),
+                () if name.contains(w.as_str()) => Some(3),
+                () if more.contains(w.as_str()) => Some(4),
+                () => None,
+            }
+        });
+        Some(each.sum::<Option<usize>>()? * 100 + name.len())
+    };
+    let shown = commands().iter().filter(|c| c.menu.is_some());
+    let mut all: Vec<(usize, Found)> = shown
+        .filter_map(|c| {
+            let found = Found {
+                command: c,
+                name: c.name.into(),
+                args: Args::default(),
+            };
+            Some((rate(c.name, &format!("{} {}", c.words, c.help))?, found))
+        })
+        .collect();
+    if !words.is_empty() {
+        let add = command("add_node").expect("it is in the list");
+        all.extend(kinds().iter().filter_map(|k| {
+            let found = Found {
+                command: add,
+                name: format!("Add {}", k.name).into(),
+                args: [("type".into(), Value::Text(k.id.clone()))].into_iter().collect(),
+            };
+            Some((rate(&k.name, &format!("add node {} {}", k.group, k.id))? + 50, found))
+        }));
+    }
+    all.sort_by_key(|(rate, _)| *rate);
+    all.into_iter().map(|(_, f)| f).collect()
+}
+
+fn text(id: &str, name: &str, help: &str) -> Setting {
+    Setting {
+        id: id.into(),
+        name: name.into(),
+        help: help.into(),
+        unit: "".into(),
+        kind: Kind::Text,
+        default: "".into(),
+    }
+}
+
+fn three(id: &str, name: &str, unit: &str, usual: f64) -> Setting {
+    Setting {
+        id: id.into(),
+        name: name.into(),
+        help: "".into(),
+        unit: unit.into(),
+        kind: Kind::Numbers(Range {
+            min: -1e9,
+            max: 1e9,
+            usual: Some([-usual, usual]),
+            step: 0.01,
+            decimals: 3,
+            whole: false,
+        }),
+        default: [0.0; 3].into(),
+    }
+}
+
+const ALWAYS: fn(&State) -> Option<&'static str> = |_| None;
+const PICKED: fn(&State) -> Option<&'static str> = |s| s.picked.is_empty().then_some("Nothing is picked");
+
+/// A command with nothing special about it, to fill in the rest from.
+fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &'static str, run: Run) -> Command {
+    Command {
+        id,
+        name,
+        help,
+        words: "",
+        keys: &[],
+        menu: Some(menu),
+        icon: None,
+        long: false,
+        at: Where::Anywhere,
+        inputs: vec![],
+        refuses: ALWAYS,
+        run,
+    }
+}
+
+static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
+    let (change, answer, outside) = (Run::Change, Run::Answer, Run::Outside);
+    let window = Run::Window;
+    let nodes = || text("nodes", "Nodes", "Names with commas between; what is picked when empty");
+    let mut all = vec![
+        Command {
+            keys: &["Ctrl+N"],
+            words: "empty clear",
+            ..plain(
+                "new_scene",
+                "New",
+                ("File", 0),
+                "Start an empty scene",
+                outside(|d, _, _| {
+                    d.put(orrastra_scene::Scene::new(), None);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+O"],
+            words: "load file",
+            inputs: vec![text("path", "File", "The scene file to open")],
+            ..plain(
+                "load_scene",
+                "Open...",
+                ("File", 0),
+                "Open a scene file",
+                outside(|d, _, a| {
+                    d.open_file(path(a)?);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+S"],
+            words: "write store",
+            ..plain(
+                "save",
+                "Save",
+                ("File", 1),
+                "Save the scene to its file",
+                outside(|d, s, _| {
+                    let path = s
+                        .file
+                        .clone()
+                        .ok_or_else(|| anyhow!("Use Save As first: this scene has no file yet"))?;
+                    d.save_file(s, path);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Shift+S"],
+            words: "write store copy",
+            inputs: vec![text("path", "File", "Where to save the scene")],
+            ..plain(
+                "save_scene",
+                "Save As...",
+                ("File", 1),
+                "Save the scene to a new file",
+                outside(|d, s, a| {
+                    let mut path = path(a)?;
+                    if path.extension().is_none() {
+                        path.set_extension("orrun");
+                    }
+                    d.save_file(s, path);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Q"],
+            words: "exit close",
+            ..plain(
+                "quit",
+                "Quit",
+                ("File", 9),
+                "Close Orrastra",
+                window(|l, _| l.quit = true),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Z"],
+            words: "back",
+            refuses: |s| s.undo.is_none().then_some("There is nothing to undo"),
+            ..plain(
+                "undo",
+                "Undo",
+                ("Edit", 0),
+                "Take back the last change",
+                outside(|_, _, _| Ok(())),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Shift+Z", "Ctrl+Y"],
+            words: "again forward",
+            refuses: |s| s.redo.is_none().then_some("There is nothing to redo"),
+            ..plain(
+                "redo",
+                "Redo",
+                ("Edit", 0),
+                "Bring back what was undone",
+                outside(|_, _, _| Ok(())),
+            )
+        },
+        Command {
+            keys: &["X", "Delete"],
+            words: "remove erase",
+            inputs: vec![nodes()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "delete_nodes",
+                "Delete",
+                ("Edit", 1),
+                "Remove what is picked",
+                change(delete),
+            )
+        },
+        Command {
+            keys: &["Shift+D"],
+            words: "copy",
+            inputs: vec![nodes()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "duplicate",
+                "Duplicate",
+                ("Edit", 1),
+                "Copy what is picked",
+                change(duplicate),
+            )
+        },
+        Command {
+            keys: &["Ctrl+K", "F3"],
+            words: "find command",
+            ..plain(
+                "search",
+                "Search...",
+                ("Edit", 2),
+                "Find any tool by name",
+                window(|l, _| l.search = true),
+            )
+        },
+        Command {
+            keys: &["A"],
+            words: "everything",
+            long: true,
+            ..plain(
+                "select_all",
+                "All",
+                ("Select", 0),
+                "Pick every object",
+                change(|e, _| {
+                    let ends = e
+                        .state
+                        .scene
+                        .objects()
+                        .iter()
+                        .filter_map(|(_, o)| o.text("node").cloned());
+                    let ends = ends.collect();
+                    e.pick(ends);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Alt+A"],
+            words: "deselect nothing",
+            ..plain(
+                "select_none",
+                "None",
+                ("Select", 0),
+                "Pick nothing",
+                change(|e, _| {
+                    e.pick(vec![]);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "pick",
+            inputs: vec![nodes(), {
+                let mut more = text(
+                    "how",
+                    "How",
+                    "New: only these. More: these too. Toggle: turn each one around",
+                );
+                more.kind = Kind::Choice(["new", "more", "toggle"].map(Name::from).into());
+                more.default = "new".into();
+                more
+            }],
+            ..plain(
+                "select",
+                "By Name...",
+                ("Select", 1),
+                "Pick nodes and objects by name",
+                change(select),
+            )
+        },
+        Command {
+            keys: &["Num ."],
+            words: "zoom to focus",
+            at: Where::Anywhere,
+            refuses: PICKED,
+            ..plain(
+                "frame_picked",
+                "Frame Selected",
+                ("View", 0),
+                "Show what is picked",
+                window(|l, _| l.frame = Some(Seen::Picked)),
+            )
+        },
+        Command {
+            keys: &["Home"],
+            words: "zoom fit everything",
+            ..plain(
+                "frame_all",
+                "Frame All",
+                ("View", 0),
+                "Show everything",
+                window(|l, _| l.frame = Some(Seen::All)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Num 1"],
+            ..plain(
+                "view_front",
+                "Front",
+                ("View", 1),
+                "Look from the front, without perspective",
+                window(|l, _| l.camera.from(-90.0, 0.0)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Num 3"],
+            words: "side",
+            ..plain(
+                "view_right",
+                "Right",
+                ("View", 1),
+                "Look from the right, without perspective",
+                window(|l, _| l.camera.from(0.0, 0.0)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Num 7"],
+            words: "above",
+            ..plain(
+                "view_top",
+                "Top",
+                ("View", 1),
+                "Look from above, without perspective",
+                window(|l, _| l.camera.from(-90.0, 90.0)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Num 5"],
+            words: "orthographic",
+            ..plain(
+                "view_flat",
+                "Perspective",
+                ("View", 1),
+                "Turn perspective on or off",
+                window(|l, _| l.camera.flat = !l.camera.flat),
+            )
+        },
+        Command {
+            words: "shading",
+            ..plain(
+                "shade_solid",
+                "Solid",
+                ("View", 2),
+                "Every object in the same gray",
+                window(|l, _| l.shading = Shading::Solid),
+            )
+        },
+        Command {
+            words: "shading random",
+            ..plain(
+                "shade_color",
+                "Color",
+                ("View", 2),
+                "Each object in a color of its own",
+                window(|l, _| l.shading = Shading::Color),
+            )
+        },
+        Command {
+            words: "ground floor",
+            ..plain(
+                "toggle_grid",
+                "Grid",
+                ("View", 2),
+                "Show or hide the grid",
+                window(|l, _| l.grid = !l.grid),
+            )
+        },
+        Command {
+            keys: &["N"],
+            words: "properties panel outliner",
+            ..plain(
+                "toggle_sidebar",
+                "Sidebar",
+                ("Window", 0),
+                "Show or hide the object list and settings",
+                window(|l, _| l.sidebar = !l.sidebar),
+            )
+        },
+        Command {
+            keys: &["T"],
+            words: "tools column",
+            ..plain(
+                "toggle_tools",
+                "Toolbar",
+                ("Window", 0),
+                "Show or hide the tool column",
+                window(|l, _| l.tools = !l.tools),
+            )
+        },
+        Command {
+            keys: &["Shift+F3"],
+            words: "graph network",
+            ..plain(
+                "toggle_nodes",
+                "Node Editor",
+                ("Window", 1),
+                "Show or hide the nodes",
+                window(|l, _| l.toggle(Panel::Nodes)),
+            )
+        },
+        Command {
+            keys: &["Shift+F4"],
+            words: "script console",
+            ..plain(
+                "toggle_python",
+                "Python",
+                ("Window", 1),
+                "Show or hide the place to write scripts",
+                window(|l, _| l.toggle(Panel::Python)),
+            )
+        },
+        Command {
+            words: "speed fps measure stop",
+            ..plain(
+                "toggle_meter",
+                "Speed",
+                ("Window", 2),
+                "Show how fast the window is",
+                window(|l, _| l.meter = !l.meter),
+            )
+        },
+        Command {
+            inputs: vec![
+                text("type", "Type", "Which node"),
+                text("at", "Place", "Where its card goes"),
+            ],
+            words: "create new",
+            ..plain(
+                "add_node",
+                "Node...",
+                ("Add", 9),
+                "Add any node by its type",
+                change(add_node),
+            )
+        },
+        Command {
+            inputs: vec![nodes(), three("by", "By", "m", 2.0)],
+            keys: &["G"],
+            at: Where::View,
+            words: "translate location",
+            icon: Some("move"),
+            refuses: PICKED,
+            ..plain(
+                "move",
+                "Move",
+                ("Object", 0),
+                "Move what is picked",
+                change(|e, a| moved(e, a, false)),
+            )
+        },
+        Command {
+            inputs: vec![nodes(), three("by", "By", "°", 180.0)],
+            keys: &["R"],
+            at: Where::View,
+            words: "turn",
+            icon: Some("rotate"),
+            refuses: PICKED,
+            ..plain(
+                "rotate",
+                "Rotate",
+                ("Object", 0),
+                "Turn what is picked",
+                change(|e, a| moved(e, a, true)),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Num -"],
+            at: Where::View,
+            words: "boolean subtract difference",
+            icon: Some("cut"),
+            refuses: two,
+            ..plain(
+                "cut",
+                "Cut",
+                ("Object", 1),
+                "Cut the others out of the last picked",
+                change(|e, _| combine(e, "subtract")),
+            )
+        },
+        Command {
+            keys: &["Ctrl+J"],
+            at: Where::View,
+            words: "boolean union merge",
+            icon: Some("join"),
+            refuses: two,
+            ..plain(
+                "join",
+                "Join",
+                ("Object", 1),
+                "Make one object of what is picked",
+                change(|e, _| combine(e, "union")),
+            )
+        },
+        Command {
+            keys: &["H"],
+            words: "invisible",
+            inputs: vec![nodes()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "hide",
+                "Hide",
+                ("Object", 2),
+                "Hide what is picked in the view",
+                change(|e, a| seen(e, a, "view", Some(false))),
+            )
+        },
+        Command {
+            keys: &["Alt+H"],
+            words: "unhide visible",
+            long: true,
+            ..plain(
+                "show_all",
+                "Show All",
+                ("Object", 2),
+                "Show everything that is hidden",
+                change(show_all),
+            )
+        },
+        Command {
+            words: "eye visible",
+            inputs: vec![nodes()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "toggle_view",
+                "Show in View",
+                ("Object", 2),
+                "Show or hide in the view",
+                change(|e, a| seen(e, a, "view", None)),
+            )
+        },
+        Command {
+            words: "camera visible",
+            inputs: vec![nodes()],
+            refuses: PICKED,
+            long: true,
+            ..plain(
+                "toggle_render",
+                "Show in Renders",
+                ("Object", 2),
+                "Show or hide in final renders",
+                change(|e, a| seen(e, a, "render", None)),
+            )
+        },
+        Command {
+            keys: &["F2"],
+            words: "name label",
+            inputs: vec![text("label", "Name", "The new name")],
+            refuses: PICKED,
+            ..plain(
+                "rename",
+                "Rename...",
+                ("Object", 3),
+                "Give the picked object a name",
+                change(rename),
+            )
+        },
+        Command {
+            words: "node value",
+            inputs: vec![
+                text("node", "Node", ""),
+                text("param", "Setting", ""),
+                text("value", "Value", ""),
+            ],
+            ..plain(
+                "set_node_param",
+                "Set a Setting...",
+                ("Node", 0),
+                "Change one setting of a node",
+                change(|e, a| {
+                    let value = a.0.get("value").cloned().unwrap_or(Value::Null);
+                    e.set(a.text("node"), a.text("param"), value)
+                }),
+            )
+        },
+        Command {
+            words: "wire link",
+            inputs: ends(),
+            ..plain(
+                "connect",
+                "Connect...",
+                ("Node", 1),
+                "Wire an output into an input",
+                change(|e, a| {
+                    let end = |n| a.text(n);
+                    e.connect(end("source"), end("output"), end("target"), end("input"))
+                }),
+            )
+        },
+        Command {
+            words: "unwire unlink",
+            inputs: ends().split_off(2),
+            ..plain(
+                "disconnect",
+                "Disconnect...",
+                ("Node", 1),
+                "Take the wires out of an input",
+                change(|e, a| {
+                    let (node, into) = (a.text("target"), a.text("input"));
+                    e.node(node)?;
+                    e.scene().unplug(node, into);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "position card",
+            inputs: vec![nodes(), three("by", "By", "", 100.0)],
+            ..plain(
+                "move_nodes",
+                "Move Cards...",
+                ("Node", 2),
+                "Move the cards of nodes in the editor",
+                change(move_nodes),
+            )
+        },
+        Command {
+            keys: &["Ctrl+Return"],
+            words: "code",
+            inputs: vec![text("code", "Code", "Python; the scene is `app`")],
+            ..plain(
+                "run_script",
+                "Run Script",
+                ("Script", 0),
+                "Run the Python in the panel",
+                outside(|d, _, a| {
+                    d.python().run(d, a.text("code"));
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            keys: &["Ctrl+."],
+            words: "cancel kill endless",
+            ..plain(
+                "stop_script",
+                "Stop Script",
+                ("Script", 0),
+                "Stop the running script, whatever it is doing",
+                outside(|d, _, _| {
+                    d.python().stop();
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "cancel",
+            ..plain(
+                "stop_jobs",
+                "Stop Background Work",
+                ("Edit", 3),
+                "Stop everything that runs in the background",
+                outside(|d, _, _| {
+                    d.jobs().now().iter().filter(|j| !j.must).for_each(|j| j.stop());
+                    Ok(())
+                }),
+            )
+        },
+        // What scripts ask. It is all on screen, so none is in a menu.
+        Command {
+            menu: None,
+            ..plain(
+                "list_nodes",
+                "Nodes",
+                ("", 0),
+                "The names of all nodes",
+                answer(|s, _| {
+                    Ok(Value::List(
+                        s.scene.nodes().iter().map(|(n, _)| Value::Text(n.clone())).collect(),
+                    ))
+                }),
+            )
+        },
+        Command {
+            menu: None,
+            inputs: vec![text("names", "Names", "The nodes to ask about; all when empty")],
+            ..plain(
+                "get_nodes",
+                "Nodes in full",
+                ("", 0),
+                "Everything about many nodes at once",
+                answer(|s, a| {
+                    let names = a.names("names", &State::default());
+                    let one = |(name, node): (&Name, &std::sync::Arc<orrastra_scene::Node>)| {
+                        (name.clone(), Value::Map(node.all().clone()))
+                    };
+                    let nodes = s.scene.nodes();
+                    if names.is_empty() {
+                        return Ok(Value::Map(nodes.iter().map(one).collect()));
+                    }
+                    let get = |n: &Name| {
+                        nodes
+                            .get(n)
+                            .map(|node| one((n, node)))
+                            .ok_or_else(|| anyhow!("There is no node {n}"))
+                    };
+                    Ok(Value::Map(names.iter().map(get).collect::<Result<_>>()?))
+                }),
+            )
+        },
+        Command {
+            menu: None,
+            ..plain(
+                "get_picked",
+                "Picked",
+                ("", 0),
+                "The names of what is picked",
+                answer(|s, _| Ok(Value::List(s.picked.iter().map(|n| Value::Text(n.clone())).collect()))),
+            )
+        },
+    ];
+    for (id, name, icon, help) in [
+        ("add_cube", "Cube", "cube", "field_box"),
+        ("add_cylinder", "Cylinder", "cylinder", "field_cylinder"),
+        ("add_sphere", "Sphere", "sphere", "field_sphere"),
+        ("add_cone", "Cone", "cone", "field_cone"),
+        ("add_torus", "Torus", "torus", "field_torus"),
+        ("add_capsule", "Capsule", "capsule", "field_capsule"),
+    ] {
+        let mut kind = text("type", "Type", "");
+        kind.default = help.into();
+        all.push(Command {
+            icon: Some(icon),
+            words: "shape mesh primitive object create",
+            inputs: vec![kind],
+            ..plain(id, name, ("Add", 0), "Add this shape on the ground", change(add_shape))
+        });
+    }
+    for (id, name, to) in [
+        ("go_layout", "Layout", |l: &mut Look, _: &Args| l.go(Workspace::Layout)),
+        ("go_modeling", "Modeling", |l: &mut Look, _: &Args| {
+            l.go(Workspace::Modeling)
+        }),
+        ("go_shading", "Shading", |l: &mut Look, _: &Args| {
+            l.go(Workspace::Shading)
+        }),
+    ] as [(_, _, fn(&mut Look, &Args)); 3]
+    {
+        all.push(Command {
+            words: "workspace tab",
+            ..plain(id, name, ("Window", 3), "Go to this workspace", window(to))
+        });
+    }
+    all
+});
+
+fn ends() -> Vec<Setting> {
+    vec![
+        text("source", "From", "The node it starts at"),
+        text("output", "Output", ""),
+        text("target", "To", "The node it ends in"),
+        text("input", "Input", ""),
+    ]
+}
+
+fn two(state: &State) -> Option<&'static str> {
+    (state.picked.len() < 2).then_some("Pick two or more objects first; the last one stays")
+}
+
+fn path(args: &Args) -> Result<PathBuf> {
+    match args.text("path") {
+        "" => bail!("Which file?"),
+        path => Ok(PathBuf::from(path)),
+    }
+}
+
+fn select(edit: &mut Edit, args: &Args) -> Result<()> {
+    let state = &edit.state;
+    let given = args.names("nodes", &State::default());
+    // an object is picked through the node it ends in
+    let end = |name: Name| match state.scene.objects().get(&name).and_then(|o| o.text("node")) {
+        Some(node) => node.clone(),
+        None => name,
+    };
+    let given: Vec<Name> = given.into_iter().map(end).collect();
+    if let Some(unknown) = given.iter().find(|n| state.scene.nodes().get(n).is_none()) {
+        bail!("There is no {unknown}");
+    }
+    let mut picked = if args.text("how") == "new" {
+        vec![]
+    } else {
+        state.picked.to_vec()
+    };
+    for name in given {
+        let was = picked.iter().position(|p| *p == name);
+        if let Some(at) = was {
+            picked.remove(at);
+        }
+        if was.is_none() || args.text("how") != "toggle" {
+            picked.push(name);
+        }
+    }
+    edit.pick(picked);
+    Ok(())
+}
+
+fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
+    for name in args.names("nodes", &edit.state) {
+        edit.node(&name)?;
+        // an object goes with the steps only it was made of
+        let object = edit.state.scene.object_of(&name).cloned();
+        let mut next = vec![name];
+        while let Some(name) = next.pop() {
+            if object.is_some() {
+                next.extend(edit.state.scene.wires_in(&name).map(|w| w.from.clone()).filter(|from| {
+                    let mut users = edit.state.scene.wires_out(from);
+                    users.all(|w| w.to == name) && edit.state.scene.object_of(from).is_none()
+                }));
+            }
+            edit.scene().remove_node(&name);
+        }
+        if let Some(object) = object {
+            edit.scene().remove_object(&object);
+        }
+    }
+    let nodes = edit.state.scene.nodes().clone();
+    edit.pick(
+        edit.state
+            .picked
+            .iter()
+            .filter(|n| nodes.get(n).is_some())
+            .cloned()
+            .collect(),
+    );
+    Ok(())
+}
+
+fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
+    let mut picked = vec![];
+    for name in args.names("nodes", &edit.state) {
+        // the node with everything it is made of
+        let mut copies: Vec<(Name, Name)> = vec![];
+        let mut next = vec![name.clone()];
+        while let Some(old) = next.pop() {
+            if copies.iter().any(|(o, _)| *o == old) {
+                continue;
+            }
+            let mut node = edit.node(&old)?;
+            let [x, y] = node.at();
+            node.put_at([x + 40.0, y + 40.0]);
+            let new: Name = edit.state.scene.free_name(&format!("{old}_")).into();
+            edit.scene().set_node(&new, node);
+            next.extend(edit.state.scene.wires_in(&old).map(|w| w.from.clone()));
+            copies.push((old, new));
+        }
+        let new = |old: &Name| copies.iter().find(|(o, _)| o == old).map(|(_, n)| n.clone());
+        for (old, copy) in &copies {
+            let wires: Vec<_> = edit.state.scene.wires_in(old).cloned().collect();
+            for w in wires {
+                let from = new(&w.from).expect("everything it is made of was copied");
+                edit.scene()
+                    .add_wire(orrastra_scene::Wire::new(&from, &w.out, copy, &w.into));
+            }
+        }
+        let copy = new(&name).expect("copied first");
+        if let Some(object) = edit.state.scene.object_of(&name).cloned() {
+            let mut record = edit.object(&object);
+            record.set("node", Value::Text(copy.clone()));
+            record.take("label");
+            edit.scene().set_object(&copy, record);
+        }
+        picked.push(copy);
+    }
+    edit.pick(picked);
+    Ok(())
+}
+
+fn add_node(edit: &mut Edit, args: &Args) -> Result<()> {
+    let at = args.0.get("at").and_then(Value::numbers).unwrap_or_default();
+    edit.add(args.text("type"), at).map(drop)
+}
+
+fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = args.text("type");
+    let below = edit.state.scene.nodes().len() as f64 * 62.0; // a free spot in the node editor, without looking at all
+    let name = edit.add(id, [0.0, below])?;
+    // stands on the ground, a hand's width apart from nothing in particular
+    let node = edit.node(&name)?;
+    let size = |s: &str| node.setting(s).and_then(Value::number).unwrap_or_default();
+    let up = match id {
+        "field_box" => node
+            .setting("size")
+            .and_then(Value::numbers::<3>)
+            .map_or(0.5, |s| s[2] / 2.0),
+        "field_sphere" => size("radius"),
+        "field_torus" => size("minor_radius"),
+        "field_capsule" => size("length") / 2.0 + size("radius"),
+        _ => size("height") / 2.0,
+    };
+    edit.set(&name, "center", [0.0, 0.0, up].into())?;
+    let record = [("node".into(), name.as_str().into())].into_iter().collect();
+    edit.scene().set_object(&name, record);
+    Ok(())
+}
+
+/// Moves or turns: through the shape's own place where it has one, otherwise with a Transform at its end.
+fn moved(edit: &mut Edit, args: &Args, turn: bool) -> Result<()> {
+    let by = args.three("by");
+    for name in args.names("nodes", &edit.state) {
+        let node = edit.node(&name)?;
+        let kind = kind(&node.kind).ok_or_else(|| anyhow!("{name} is of a type Orrastra doesn't have"))?;
+        let own = if turn {
+            ["rotation", "rotate"]
+        } else {
+            ["center", "translate"]
+        };
+        let (target, setting) = match own.iter().find(|s| kind.setting(s).is_some()) {
+            Some(setting) => (name, *setting),
+            None => {
+                if !kind.outputs.iter().any(|o| &*o.carries == "field") {
+                    bail!("{} can't be moved", kind.name);
+                }
+                let [x, y] = node.at();
+                let after = edit.add("field_transform", [x + 220.0, y])?;
+                edit.connect(&name, &kind.outputs[0].id, &after, "field")?;
+                if let Some(object) = edit.state.scene.object_of(&name).cloned() {
+                    let mut record = edit.object(&object);
+                    record.set("node", after.as_str().into());
+                    edit.scene().set_object(&object, record);
+                }
+                let after: Name = after.into();
+                (after, own[1])
+            }
+        };
+        let was = edit
+            .node(&target)?
+            .setting(setting)
+            .and_then(Value::numbers::<3>)
+            .unwrap_or_default();
+        let now: [f64; 3] = std::array::from_fn(|i| {
+            let x = was[i] + by[i];
+            (x * 1e9).round() / 1e9 // 0.1 + 0.2 is 0.3
+        });
+        edit.set(&target, setting, now.into())?;
+    }
+    Ok(())
+}
+
+fn combine(edit: &mut Edit, mode: &str) -> Result<()> {
+    let mut picked = edit.state.picked.to_vec();
+    let main = picked.pop().ok_or_else(|| anyhow!("Nothing is picked"))?;
+    let [x, y] = edit.node(&main)?.at();
+    let object = edit.state.scene.object_of(&main).cloned();
+    let both = edit.add("field_boolean", [x + 220.0, y])?;
+    edit.set(&both, "mode", mode.into())?;
+    edit.connect(&main, "field", &both, "a")?;
+    for other in picked {
+        edit.connect(&other, "field", &both, "b")?;
+        if let Some(object) = edit.state.scene.object_of(&other).cloned() {
+            edit.scene().remove_object(&object);
+        }
+    }
+    let name = object.unwrap_or_else(|| both.as_str().into());
+    let mut record = edit.object(&name);
+    record.set("node", both.as_str().into());
+    edit.scene().set_object(&name, record);
+    Ok(())
+}
+
+/// Turns the eye of objects for the view or for renders on, off or around.
+fn seen(edit: &mut Edit, args: &Args, eye: &str, to: Option<bool>) -> Result<()> {
+    for name in args.names("nodes", &edit.state) {
+        let object = match edit.state.scene.objects().get(&name) {
+            Some(_) => name,
+            None => edit
+                .state
+                .scene
+                .object_of(&name)
+                .cloned()
+                .ok_or_else(|| anyhow!("{name} is not an object of its own"))?,
+        };
+        let mut record = edit.object(&object);
+        let on = record.get(eye) != Some(&Value::Bool(false));
+        match to.unwrap_or(!on) {
+            true => drop(record.take(eye)), // the file only says what is hidden
+            false => record.set(eye, false.into()),
+        }
+        edit.scene().set_object(&object, record);
+    }
+    Ok(())
+}
+
+fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
+    let hidden = |(name, o): (&Name, &std::sync::Arc<Map>)| {
+        (o.get("view") == Some(&Value::Bool(false))).then(|| (name.clone(), Map::clone(o)))
+    };
+    let hidden: Vec<_> = edit.state.scene.objects().iter().filter_map(hidden).collect();
+    for (name, mut record) in hidden {
+        record.take("view");
+        edit.scene().set_object(&name, record);
+    }
+    Ok(())
+}
+
+fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
+    let label = args.text("label").trim().to_owned();
+    if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+        bail!("A name has 1 to 64 letters");
+    }
+    let name = edit.state.picked.last().cloned().unwrap_or_default();
+    let object = edit
+        .state
+        .scene
+        .object_of(&name)
+        .cloned()
+        .ok_or_else(|| anyhow!("{name} is not an object of its own"))?;
+    let mut record = edit.object(&object);
+    if *label == *object {
+        record.take("label");
+    } else {
+        record.set("label", label.as_str().into());
+    }
+    edit.scene().set_object(&object, record);
+    Ok(())
+}
+
+fn move_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
+    let by = args.three("by");
+    for name in args.names("nodes", &edit.state) {
+        let mut node = edit.node(&name)?;
+        let [x, y] = node.at();
+        node.put_at([x + by[0], y + by[1]]);
+        edit.scene().set_node(&name, node);
+    }
+    Ok(())
+}

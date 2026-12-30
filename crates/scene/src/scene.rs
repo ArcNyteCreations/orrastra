@@ -22,6 +22,7 @@ pub struct Scene {
     graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
     nodes: Table<Node>,
     objects: Table<Map>,
+    owners: Shared<(Name, Name), (), 64>, // each object's node, and the object: finds it from its node
     wires: Wires,
 }
 
@@ -161,10 +162,6 @@ impl Scene {
                 version >= OLDEST,
                 "it was saved before December 29, 2026 (format {version}). Orrastra opens scenes since format {OLDEST}"
             );
-            ensure!(
-                version <= FORMAT,
-                "it was saved by a newer Orrastra (format {version}; this one knows up to {FORMAT})"
-            );
             // 67 to 68 to 69 only added settings, whose defaults keep an older scene as it was.
         }
         let mut scene = Scene::default();
@@ -181,7 +178,7 @@ impl Scene {
                     let Value::Map(object) = object else {
                         bail!("object {name} is not a group of settings");
                     };
-                    scene.objects.set(name, object.clone());
+                    scene.put_object(name, object.clone());
                 }
                 graph.set("objects", Value::Null);
             }
@@ -213,11 +210,17 @@ impl Scene {
         Ok(scene)
     }
 
+    /// The format of the file it came from, when a newer Orrastra wrote it. What that one added is kept, and not shown.
+    pub fn newer(&self) -> Option<i64> {
+        let version = self.top.map("format")?.get("version")?.number()? as i64;
+        (version > FORMAT).then_some(version)
+    }
+
     /// The file's text. Old files come out in the newest format.
     pub fn write(&self) -> String {
         let mut header = self.top.map("format").cloned().unwrap_or_default();
         header.set("name", "orrun-scene".into());
-        header.set("version", FORMAT.into());
+        header.set("version", self.newer().unwrap_or(FORMAT).into());
         header.set("app", WRITER.into());
         self.write_with(Value::Map(header))
     }
@@ -284,14 +287,6 @@ impl Scene {
         );
     }
 
-    /// The format of the file it came from, when that is not how it would be written now.
-    pub fn older(&self) -> Option<i64> {
-        let header = self.top.map("format")?;
-        let ours = header.text("app").is_some_and(|a| a.starts_with("orrastra "));
-        let version = header.get("version")?.number()? as i64;
-        (version < FORMAT || !ours).then_some(version)
-    }
-
     /// The scene's own settings and everything else outside the graph, by the names of the file.
     pub fn top(&self, name: &str) -> Option<&Value> {
         self.top.get(name).filter(|_| name != "graph")
@@ -306,18 +301,25 @@ impl Scene {
         &self.objects
     }
 
+    /// The object that ends in this node.
+    pub fn object_of(&self, node: &str) -> Option<&Name> {
+        let first = (Name::from(node), Name::from(""));
+        let ((of, object), ()) = self.owners.range(first..).next()?;
+        (**of == *node).then_some(object)
+    }
+
     /// The node the old editing tools worked on. A scene without objects shows this one alone.
     pub fn display(&self) -> Option<&Name> {
         self.graph.text("display")
     }
 
     /// The wires that end in a node, in the order they were made.
-    pub fn into(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
+    pub fn wires_in(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
         Wires::of(&self.wires.into, node).map(|(_, w)| w)
     }
 
     /// The wires that start from a node.
-    pub fn out_of(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
+    pub fn wires_out(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
         Wires::of(&self.wires.from, node).map(|(_, w)| w)
     }
 
@@ -335,11 +337,27 @@ impl Scene {
 
     pub fn set_object(&mut self, name: &str, object: Map) {
         self.has("objects");
+        self.put_object(name, object);
+    }
+
+    fn put_object(&mut self, name: &str, object: Map) {
+        self.disown(name);
+        let node = object.text("node").cloned();
         self.objects.set(name, object);
+        if let (Some(node), Some(name)) = (node, self.objects.name(name)) {
+            self.owners.insert_cow((node, name.clone()), ());
+        }
     }
 
     pub fn remove_object(&mut self, name: &str) {
+        self.disown(name);
         self.objects.remove(name);
+    }
+
+    fn disown(&mut self, name: &str) {
+        if let Some(node) = self.objects.get(name).and_then(|o| o.text("node")) {
+            self.owners.remove_cow(&(node.clone(), Name::from(name)));
+        }
     }
 
     /// Removes a node with its wires.
@@ -383,12 +401,18 @@ impl Scene {
         }
     }
 
-    /// A name that starts with `like` and is not taken by a node or an object.
+    /// A name that starts with `like` and is not taken by a node or an object. Looks at few, however many there are.
     pub fn free_name(&self, like: &str) -> String {
-        let taken = |n: &str| self.nodes.get(n).is_some() || self.objects.get(n).is_some();
-        (1u64..)
-            .map(|i| format!("{like}{i}"))
-            .find(|n| !taken(n))
-            .expect("one is free")
+        let name = |i: u64| format!("{like}{i}");
+        let taken = |i| self.nodes.get(&name(i)).is_some() || self.objects.get(&name(i)).is_some();
+        let (mut last_taken, mut free) = (0, 1);
+        while taken(free) {
+            (last_taken, free) = (free, free * 2);
+        }
+        while free - last_taken > 1 {
+            let half = last_taken + (free - last_taken) / 2;
+            if taken(half) { last_taken = half } else { free = half }
+        }
+        name(free)
     }
 }

@@ -138,11 +138,25 @@ fn saving_keeps_the_old_file_and_brings_what_lies_beside() {
 }
 
 #[test]
+fn a_file_of_a_newer_orrastra_is_never_saved_over() {
+    let path = std::env::temp_dir().join(format!("orrastra-newer-{}.orrun", std::process::id()));
+    let text = Scene::new().write().replace(
+        &format!("\"version\": {FORMAT}"),
+        &format!("\"version\": {}", FORMAT + 1),
+    );
+    std::fs::write(&path, &text).unwrap();
+    let scene = open(&path).unwrap();
+    assert_eq!(scene.newer(), Some(FORMAT + 1));
+    assert!(save(&scene, &path, Some(&path)).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
 fn what_is_no_scene_is_refused_in_words() {
     let of = |version| format!(r#"{{"format": {{"name": "orrun-scene", "version": {version}}}}}"#);
     for (text, says) in [
         (of(OLDEST - 1), "before December 29, 2026"),
-        (of(FORMAT + 1), "newer Orrastra"),
         ("{\"graph\": {\"nodes\": {\"a\": 1}}}".into(), "node a"),
         ("{\"settings\": {\"fps\": 24".into(), "ends too early, at line 1"),
         ("{\"a\": 01}".into(), "not a number"),

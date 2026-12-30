@@ -25,9 +25,14 @@ pub fn open(path: &Path) -> Result<Scene> {
 
 /// Writes a scene, whole or not at all. `from` is the file it was opened from: what lies beside that one comes along.
 ///
-/// A file that another program or an older Orrastra wrote is kept beside the new one, as `shot.orrun69`.
+/// The file it replaces is kept as `shot.orrun1`, and one that the old app wrote also as `shot.orrun69`, for good.
 pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
     let name = shown(path);
+    ensure!(
+        scene.newer().is_none() || from != Some(path),
+        "{name} was saved by a newer Orrastra. This one keeps what it doesn't know, but can't be sure it still fits: save \
+         under another name"
+    );
     let text = scene.write();
     if let Some(from) = from
         && beside(from) != beside(path)
@@ -36,6 +41,13 @@ pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
         bring(&beside(from), &beside(path)).with_context(|| format!("the shapes beside {name} can't be copied"))?;
     }
     keep_original(path).with_context(|| format!("the old {name} can't be kept, so nothing was saved"))?;
+    if path.exists() {
+        let last = path.with_file_name(format!("{name}1"));
+        let _ = fs::remove_file(&last);
+        fs::hard_link(path, &last)
+            .or_else(|_| fs::copy(path, &last).map(drop)) // some disks have no links
+            .with_context(|| format!("the old {name} can't be kept, so nothing was saved"))?;
+    }
     write_whole(path, &mut text.as_bytes()).with_context(|| format!("{name} can't be saved"))
 }
 

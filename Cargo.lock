@@ -959,6 +959,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-core"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-scene",
+]
+
+[[package]]
 name = "orrastra-gpu"
 version = "0.0.1"
 dependencies = [
