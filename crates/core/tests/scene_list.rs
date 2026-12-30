@@ -133,6 +133,12 @@ fn deleting_a_collection_keeps_what_is_in_it() {
     go(&mut edit, "group", [("objects", "Sphere"), ("label", "Round")]);
     go(&mut edit, "delete_collection_hierarchy", [("collections", "Hall")]);
     assert_eq!(list(&edit), ["Scene", ".[Round]", "..Sphere", ".Cone"]);
+    // excluded is not locked
+    let mut edit = hall();
+    let off = [("objects", ""), ("collections", "Hall"), ("switch", "include")];
+    go(&mut edit, "set_switch", off);
+    go(&mut edit, "delete_collection_hierarchy", [("collections", "Hall")]);
+    assert_eq!(list(&edit), ["Scene", ".Cone"]);
 }
 
 /// It is what the switches are for: one place to turn a hundred things off, and all of it as it was afterwards.
@@ -178,6 +184,12 @@ fn what_hides_an_object_is_said_and_isolating_twice_changes_nothing() {
     assert!(seen(&edit, "Sphere") && !seen(&edit, "Cone"));
     go(&mut edit, "isolate_collection", [("collection", "Shelf")]);
     assert_eq!(as_it_was(&edit), before);
+    // also when something new came in between
+    go(&mut edit, "isolate_collection", [("collection", "Shelf")]);
+    go(&mut edit, "new_collection", [("label", "Shed"), ("inside", "")]);
+    go(&mut edit, "isolate_collection", [("collection", "Shelf")]);
+    go(&mut edit, "isolate_collection", [("collection", "Shelf")]);
+    assert_eq!(as_it_was(&edit), [before, vec![true]].concat());
 }
 
 #[test]

@@ -389,7 +389,7 @@ pub(super) fn with_children(scene: &Scene, objects: &[Name]) -> Vec<Name> {
 /// Removes objects, but for those that are locked against being picked in the view.
 pub(super) fn delete_free(edit: &mut Edit, all: Vec<Name>) -> Result<()> {
     let scene = &edit.state.scene;
-    let free = |id: &Name| scene.objects().get(id).is_none_or(|o| scene.shows(o, "selectable"));
+    let free = |id: &Name| scene.objects().get(id).is_none_or(|o| !scene.is_locked(o));
     let (free, locked): (Vec<Name>, Vec<Name>) = all.into_iter().partition(free);
     if let Some(first) = locked.first() {
         let name = edit.label(first);

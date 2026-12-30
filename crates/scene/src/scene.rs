@@ -433,6 +433,13 @@ impl Scene {
         known.next().is_none_or(|first| lets(first) || known.any(lets))
     }
 
+    /// Whether an object can't be picked in the view because somebody said so: not because it is hidden or excluded.
+    pub fn is_locked(&self, object: &Object) -> bool {
+        let mut known = object.collections().filter(|c| self.collections.get(c).is_some());
+        let lets = |id: &str| self.collection_line(id).all(|(_, c)| c.is("selectable"));
+        !object.is("selectable") || known.next().is_some_and(|first| !lets(first) && !known.any(lets))
+    }
+
     /// A label no object has yet: `Leg`, then `Leg.001`. Copying `Leg.001` goes on from `Leg`. Looks at few, however many there are.
     pub fn free_label(&self, like: &str) -> String {
         let taken = |label: &str| self.called(label).next().is_some();

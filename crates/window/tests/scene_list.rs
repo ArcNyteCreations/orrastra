@@ -103,6 +103,98 @@ fn things_are_dragged_into_collections() {
     assert_eq!(steps(&s), before);
 }
 
+/// It happened: a click that slipped a little took all that was picked into the collection of that row.
+#[test]
+fn a_click_that_slips_moves_nothing() {
+    let mut s = bench();
+    s.click_on("Leg A");
+    s.hold("Ctrl");
+    s.click_on("Lamp");
+    s.hold("");
+    s.until(|n| picked(n).len() == 2);
+    let before = steps(&s);
+    let [x, y] = s.place("Leg A");
+    s.drag([x, y], [x + 8.0, y]);
+    s.drag(s.place("Garage"), [x + 8.0, s.place("Garage")[1]]);
+    s.until(|_| true);
+    assert_eq!(steps(&s), before);
+}
+
+#[test]
+fn rows_are_put_in_order_by_hand() {
+    let mut s = bench();
+    s.click_on("Filter");
+    s.click_on("Sort by Hand");
+    s.key("Escape");
+    s.until(|_| true);
+    s.click_on("Leg A");
+    s.hold("Ctrl");
+    s.click_on("Leg C");
+    s.hold("");
+    s.until(|n| picked(n).len() == 2);
+    // above a row that is carried along
+    let [x, y] = s.place("Leg C");
+    s.drag(s.place("Leg A"), [x, y - 6.0]);
+    let order = |n: &State| -> Vec<String> {
+        let all = n.scene.objects().in_order();
+        all.iter().map(|(id, _)| n.scene.label(id).to_string()).collect()
+    };
+    s.until(|n| order(n) == ["Lamp", "Leg B", "Leg A", "Leg C", "Leg D"]);
+}
+
+/// It happened: a leg was picked and its collection hidden, and X over the view deleted what nobody saw.
+#[test]
+fn tools_in_the_view_leave_hidden_things_alone() {
+    for way in ["the eye", "its collection", "key 1"] {
+        let mut s = bench();
+        s.click_on("Leg A");
+        s.until(|n| picked(n) == ["Leg A"]);
+        let view = [s.size[0] * 0.3, s.size[1] * 0.35];
+        match way {
+            "the eye" => s.click_on(&eye("Leg A")),
+            "its collection" => s.click_on(&eye("Garage")),
+            _ => {
+                s.go(view);
+                s.key("1");
+            }
+        }
+        s.until(|n| !n.scene.shows(&object(n, "Leg A"), "view"));
+        let before = steps(&s);
+        s.go(view);
+        s.key("G");
+        s.go([view[0] + 90.0, view[1]]);
+        s.key("Return");
+        s.key("X");
+        s.until(|_| true);
+        assert_eq!(steps(&s), before, "hidden with {way}");
+        let said = s.window.desk().notice().unwrap().text;
+        assert!(said.starts_with("Leg A is hidden"), "{said}");
+    }
+    // of two only the one that shows; over the list the other too
+    let mut s = bench();
+    s.click_on("Leg A");
+    s.hold("Ctrl");
+    s.click_on("Leg B");
+    s.hold("");
+    s.until(|n| picked(n).len() == 2);
+    s.window.desk().run(
+        "set_switch",
+        [
+            ("objects", "Leg A".into()),
+            ("switch", "view".into()),
+            ("on", false.into()),
+        ],
+    );
+    s.until(|n| !object(n, "Leg A").is("view"));
+    s.go([s.size[0] * 0.3, s.size[1] * 0.35]);
+    s.key("X");
+    s.until(|n| n.scene.objects().len() == 4);
+    assert!(s.now().scene.called("Leg A").next().is_some());
+    s.click_on("Leg A");
+    s.key("X");
+    s.until(|n| n.scene.objects().len() == 3);
+}
+
 /// How deep a collection is.
 fn steps_in(s: &State, label: &str) -> usize {
     s.scene.collection_line(&id(s, label)).count()

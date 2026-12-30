@@ -924,6 +924,10 @@ impl Now {
             let active = self.state.active.clone().ok_or_else(|| anyhow!("Nothing is picked"))?;
             args.0.set("object", Value::Text(active));
         }
+        if let Some(shown) = last.command.in_view(&self.state)? {
+            args.0
+                .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
+        }
         let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
     }

@@ -68,6 +68,25 @@ impl Collection {
     }
 }
 
+/// The color nearest to one of the old app, which had any red, green and blue. None for black, white and gray.
+pub(crate) fn nearest_color(old: [f64; 3]) -> Option<&'static str> {
+    const LIKE: [[f64; 3]; 8] = [
+        [0.94, 0.3, 0.3],
+        [0.95, 0.6, 0.2],
+        [0.94, 0.85, 0.35],
+        [0.4, 0.8, 0.4],
+        [0.35, 0.6, 0.92],
+        [0.6, 0.45, 0.9],
+        [0.91, 0.5, 0.75],
+        [0.6, 0.4, 0.25],
+    ];
+    let most = old.iter().copied().fold(0.0, f64::max);
+    let least = old.iter().copied().fold(1.0, f64::min);
+    let far = |i: &usize| -> f64 { (0..3).map(|k| (LIKE[*i][k] - old[k]).powi(2)).sum() };
+    let nearest = (0..8).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    (most - least > 0.1).then_some(COLORS[nearest])
+}
+
 /// How the file calls a switch, and the value that turns it off. The old app had "pick".
 fn written(switch: &str) -> (&str, bool) {
     match switch {

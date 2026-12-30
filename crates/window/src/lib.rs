@@ -73,6 +73,8 @@ struct Inside {
     wanted: (u64, Option<Name>),
     told: Worked<Told>,
     nodes: Nodes,
+    /// What the tool that was asked for last works on, when that is not all that is picked.
+    on: Option<Value>,
     /// What is dragged in the view, and whether the mouse was in the view yet.
     drag: Option<(Drag, bool)>,
     /// Ctrl and Shift, as the drag last saw them.
@@ -259,6 +261,7 @@ impl Window {
                 wanted: (0, None),
                 told: Worked::default(),
                 nodes: Nodes::default(),
+                on: None,
                 drag: None,
                 held: (false, false),
                 view_area: Rect::default(),
@@ -410,6 +413,7 @@ impl Inside {
         if let Some((tool, before)) = self.next.take_if(|_| !self.desk.behind())
             && !Arc::ptr_eq(&before, &self.now.picked)
         {
+            self.on = None; // the copies, all of them
             self.begin_drag(ui, tool);
         }
 
@@ -453,13 +457,37 @@ impl Inside {
     /// Does a command as a button, a menu or a key asks for it.
     fn go(&mut self, ui: &mut Ui, id: &str) {
         let Some(command) = command(id) else { return };
+        let Ok(objects) = self.not_hidden(command) else { return };
+        self.go_for(ui, command, objects);
+    }
+
+    /// What a command works on when it is not asked for in the scene list: hidden things are left alone, and that is said.
+    /// None is all that is picked. An error is told already.
+    fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
+        let shown = command
+            .in_view(&self.now)
+            .map_err(|why| self.desk.tell(&why.to_string(), true))?;
+        Ok(shown.map(|shown| {
+            let what = match self.now.picked.len() - shown.len() {
+                1 => "1 hidden object is".to_owned(),
+                many => format!("{many} hidden objects are"),
+            };
+            self.desk
+                .tell(&format!("{what} picked too, and left alone here"), false);
+            names(&shown)
+        }))
+    }
+
+    /// The same for these objects, or for all that is picked.
+    fn go_for(&mut self, ui: &mut Ui, command: &'static Command, objects: Option<Value>) {
+        self.on = objects;
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
             ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
             ("scale", _) => self.begin_drag(ui, Tool::Scale),
             ("duplicate" | "duplicate_linked", _) => {
                 self.next = Some((Tool::Move, self.now.picked.clone()));
-                self.desk.run(command.id, []);
+                self.run_on(command.id);
             }
             (id, _) if self.list_does(ui, id) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
@@ -496,7 +524,15 @@ impl Inside {
                 self.form = Some(Form::new(command, &self.now));
                 ui.again(0.0);
             }
-            _ => self.desk.run(command.id, []),
+            _ => self.run_on(command.id),
+        }
+    }
+
+    /// Runs a command on what [`Inside::go_for`] was told.
+    fn run_on(&self, id: &str) {
+        match self.on.clone() {
+            Some(objects) => self.desk.run(id, [("objects", objects)]),
+            None => self.desk.run(id, []),
         }
     }
 
@@ -524,6 +560,7 @@ impl Inside {
                 None if command.keys.len() == 10 => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
+                None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
                 None => self.go(ui, command.id),
             }
         }

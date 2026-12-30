@@ -540,9 +540,20 @@ fn order(edit: &mut Edit, all: &[Name], before: &str) -> Result<()> {
     let these: HashSet<&Name> = all.iter().collect();
     let now = edit.state.scene.objects().in_order().into_iter();
     let now: Vec<Name> = now.map(|(id, _)| id).filter(|id| these.contains(id)).cloned().collect();
+    let all = edit.state.scene.objects().in_order();
+    if stand_before(&all, |id| these.contains(id), before) {
+        return Ok(());
+    }
     edit.bytes += now.len() * 64;
     edit.scene().order_objects(&now, Some(before).filter(|b| !b.is_empty()));
     Ok(())
+}
+
+/// Whether these already stand in a row right before another one, or at the end.
+fn stand_before<T>(all: &[(&Name, &Arc<T>)], these: impl Fn(&Name) -> bool, before: &str) -> bool {
+    let end = all.iter().position(|(id, _)| ***id == *before).unwrap_or(all.len());
+    let many = all.iter().filter(|(id, _)| these(id)).count();
+    many <= end && all[end - many..end].iter().all(|(id, _)| these(id))
 }
 
 fn move_collections(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -569,7 +580,8 @@ fn move_collections(edit: &mut Edit, args: &Args) -> Result<()> {
         one.set("parent", if inside.is_empty() { Value::Null } else { inside.into() });
         edit.put_collection(id, one);
     }
-    if !now.iter().any(|id| **id == *above) {
+    let there = stand_before(&edit.state.scene.collections().in_order(), |id| now.contains(id), above);
+    if !there && !now.iter().any(|id| **id == *above) {
         edit.scene()
             .order_collections(&now, Some(above).filter(|a| !a.is_empty()));
     }
@@ -641,7 +653,7 @@ fn delete_with_all(edit: &mut Edit, args: &Args) -> Result<()> {
     });
     let locked = all.iter().filter(|id| {
         let object = scene.objects().get(id);
-        object.is_some_and(|o| !scene.shows(o, "selectable"))
+        object.is_some_and(|o| scene.is_locked(o))
     });
     let locked = locked.count();
     let many = all.len();

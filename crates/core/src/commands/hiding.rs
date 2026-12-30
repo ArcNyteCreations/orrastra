@@ -2,7 +2,6 @@
 //! What is seen, picked and rendered: the switches of objects and collections.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
 use orrastra_scene::{Collection, Kind, Name, Object, Range, Setting, Value};
@@ -317,31 +316,31 @@ fn others(edit: &Edit, id: &Name) -> Vec<(Name, bool)> {
     all.map(|(c, _)| (c.clone(), line.contains(c))).collect()
 }
 
-/// What was off before is written down with the collection that stands alone, so the way back works after saving too.
+/// What it switched is written down with the collection that stands alone, so the way back works after saving too.
 fn isolate(edit: &mut Edit, args: &Args) -> Result<()> {
     let (id, switch) = (Name::from(args.text("collection")), args.text("switch"));
     ensure!(!id.is_empty(), "Which collection?");
     let mut one = edit.collection(&id)?;
     let all = others(edit, &id);
-    let now = |edit: &Edit, c: &Name| edit.collection(c).is_ok_and(|c| c.is(switch));
-    let alone = all.iter().all(|(c, on)| now(edit, c) == *on);
-    let note = format!("off_before_{switch}");
-    let before = one.all().get(&note).and_then(Value::list).map(<[Value]>::to_vec);
-    if let (true, Some(before)) = (alone, before) {
-        one.set(&note, Value::Null);
-        edit.put_collection(&id, one);
-        let off: HashSet<&str> = before.iter().filter_map(Value::text).collect();
-        for (c, _) in &all {
-            flip(edit, c, |one| one.switch(switch, !off.contains(&**c)))?;
-        }
+    let is_right = |(c, on): &&(Name, bool)| edit.collection(c).is_ok_and(|c| c.is(switch) == *on);
+    let wrong: Vec<Name> = all.iter().filter(|c| !is_right(c)).map(|(c, _)| c.clone()).collect();
+    let note = format!("isolated_{switch}");
+    let noted = one.all().get(&note).and_then(Value::list).unwrap_or_default();
+    let noted: HashSet<Name> = noted.iter().filter_map(|c| Some(c.text()?.into())).collect();
+    // still as it was left then: what is on beside it came later
+    let goes_on = !noted.is_empty() && !wrong.iter().any(|c| noted.contains(c));
+    if wrong.is_empty() && !goes_on {
+        edit.say(format!("Nothing else is on beside {}", label_of(edit, &id)));
         return Ok(());
     }
-    let off = all.iter().filter(|(c, _)| !now(edit, c));
-    let off: Arc<[Value]> = off.map(|(c, _)| Value::Text(c.clone())).collect();
-    one.set(&note, Value::List(off));
+    let back = wrong.is_empty();
+    let switched = |c: &Name| wrong.contains(c) || goes_on && noted.contains(c);
+    let switched: Vec<_> = all.iter().filter(|(c, _)| switched(c)).cloned().collect();
+    let list = switched.iter().map(|(c, _)| Value::Text(c.clone())).collect();
+    one.set(&note, if back { Value::Null } else { Value::List(list) });
     edit.put_collection(&id, one);
-    for (c, on) in &all {
-        flip(edit, c, |one| one.switch(switch, *on))?;
+    for (c, on) in &switched {
+        flip(edit, c, |one| one.switch(switch, *on != back))?;
     }
     Ok(())
 }

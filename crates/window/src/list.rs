@@ -78,7 +78,8 @@ impl Spot {
 struct Carry {
     objects: Vec<Name>,
     collections: Vec<Name>,
-    /// The collection the row under the hand came from.
+    /// The row under the hand, and the collection it came from.
+    held: Spot,
     from: Name,
     what: String,
 }
@@ -90,6 +91,8 @@ enum Drop {
     /// In this collection, before this one, or last.
     Before(Name, Name),
     No(&'static str),
+    /// Back where it was: a click that slipped.
+    Stay,
 }
 
 /// Switches that are set by going over them with the button held.
@@ -123,7 +126,7 @@ pub struct List {
     number: u64,
     /// The scene the open rows belong to.
     opened: Option<u64>,
-    area: Rect,
+    pub area: Rect,
     renaming: Option<Spot>,
     /// Where the keys are, when a row was the last thing used.
     at: Option<Spot>,
@@ -1084,6 +1087,7 @@ impl Inside {
             let text = match &to {
                 None => format!("{}: drop it on a collection", carry.what),
                 Some(Drop::No(why)) => (*why).to_owned(),
+                Some(Drop::Stay) => carry.what.clone(),
                 Some(Drop::Into(to)) if links => format!("{}: also into {}", carry.what, named(to)),
                 Some(Drop::Into(to)) => format!("{}: into {}", carry.what, named(to)),
                 Some(Drop::Before(to, _)) => format!("{}: here, in {}", carry.what, named(to)),
@@ -1154,6 +1158,7 @@ impl Inside {
         Some(Carry {
             objects,
             collections,
+            held: held.clone(),
             from: held.inside.clone(),
             what,
         })
@@ -1163,6 +1168,11 @@ impl Inside {
         let Some(row) = rows.get(i) else {
             return Drop::Into("".into()); // under all rows is the scene itself
         };
+        let carried = |r: &Row| r.kind.is_object() && carry.objects.contains(&r.id);
+        let by_hand = self.list.filter.sort == Sort::ByHand && !links;
+        if carry.held.is(row) || carried(row) && !by_hand {
+            return Drop::Stay;
+        }
         // the next one in the same place, to stand after this one
         let next = |same: &dyn Fn(&Row) -> bool| {
             let mut after = rows[i + 1..].iter().take_while(|r| r.depth >= row.depth);
@@ -1191,10 +1201,10 @@ impl Inside {
         let into = match row.kind {
             RowKind::Scene | RowKind::Light => "".into(),
             RowKind::Collection => row.id.clone(),
-            _ if self.list.filter.sort == Sort::ByHand && !links => {
-                let before = match part < 0.5 {
+            _ if by_hand => {
+                let before = match part < 0.5 && !carried(row) {
                     true => Some(row.id.clone()),
-                    false => next(&|r| r.kind.is_object() && r.inside == row.inside),
+                    false => next(&|r| r.kind.is_object() && r.inside == row.inside && !carried(r)),
                 };
                 return Drop::Before(row.inside.clone(), before.unwrap_or_default());
             }
@@ -1208,7 +1218,7 @@ impl Inside {
 
     fn put_down(&mut self, carry: &Carry, to: Option<Drop>, links: bool) {
         let (into, before) = match to {
-            None => return,
+            None | Some(Drop::Stay) => return,
             Some(Drop::No(why)) => {
                 self.desk.tell(why, true);
                 return;
@@ -1242,8 +1252,6 @@ impl Inside {
         }
         let same = into.text() == Some(&*carry.from);
         match before {
-            // in its place already
-            Some(before) if carry.objects.contains(&before) => {}
             Some(before) if same => {
                 let args = [("objects", objects), ("before", Value::Text(before))];
                 self.desk.run("order_objects", args);
@@ -1312,7 +1320,8 @@ impl Inside {
                 let one = names(std::slice::from_ref(&inside));
                 self.desk.run("remove_from_collection", [("collections", one)]);
             }
-            (id, _) => self.go(ui, id),
+            // in the list hidden things are in sight
+            _ => self.go_for(ui, items[i].0, None),
         }
     }
 
@@ -1619,14 +1628,21 @@ impl Inside {
             "move_to_collection"
         };
         match &all[i].0 {
-            Some(to) => self.desk.run(command, [("collection", Value::Text(to.clone()))]),
+            Some(to) => self.put_all(command, ("collection", Value::Text(to.clone()))),
             None => {
                 let name = match self.list.search.trim() {
                     "" => "Collection",
                     name => name,
                 };
-                self.desk.run(command, [("label", name.into())]);
+                self.put_all(command, ("label", name.into()));
             }
+        }
+    }
+
+    fn put_all(&self, command: &str, to: (&str, Value)) {
+        match self.on.clone() {
+            Some(objects) => self.desk.run(command, [("objects", objects), to]),
+            None => self.desk.run(command, [to]),
         }
     }
 }

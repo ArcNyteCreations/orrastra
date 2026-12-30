@@ -184,11 +184,20 @@ impl Inside {
             match (f.command.refuses)(&self.now) {
                 Some(why) => self.desk.tell(why, true),
                 None if f.args == Args::default() => self.go(ui, f.command.id),
-                None => self.desk.ask(Ask {
-                    id: f.command.id.into(),
-                    args: f.args.clone(),
-                    drag: None,
-                }),
+                None => {
+                    let mut args = f.args.clone();
+                    let Ok(objects) = self.not_hidden(f.command) else {
+                        return;
+                    };
+                    if let Some(objects) = objects {
+                        args.0.set("objects", objects);
+                    }
+                    self.desk.ask(Ask {
+                        id: f.command.id.into(),
+                        args,
+                        drag: None,
+                    });
+                }
             }
         }
         if !self.look.search && ui.is_open(id) {

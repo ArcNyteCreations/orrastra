@@ -193,6 +193,38 @@ impl Command {
         self.inputs.iter().map(fill).collect()
     }
 
+    /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
+    /// picked, because all of it shows or the command is about just that. Says why when nothing is left.
+    pub fn in_view(&self, state: &State) -> Result<Option<Vec<Name>>> {
+        let about_hiding = [
+            "toggle_view",
+            "toggle_render",
+            "set_switch",
+            "select",
+            "select_children",
+        ];
+        let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && !about_hiding.contains(&self.id);
+        if !works_on || !matches!(self.run, Run::Change(_)) {
+            return Ok(None);
+        }
+        let scene = &state.scene;
+        let shows = |id: &&Name| scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+        let shown: Vec<Name> = state.picked.iter().filter(shows).cloned().collect();
+        if shown.len() == state.picked.len() {
+            return Ok(None);
+        }
+        let by_active = ["cut", "join", "parent", "parent_without_inverse", "make_links"].contains(&self.id);
+        let hidden = state.active.as_ref().filter(|a| by_active && !shows(a));
+        if let Some(hidden) = hidden.or(state.picked.first().filter(|_| shown.is_empty())) {
+            bail!(
+                "{} is hidden, so {} does nothing here. Show it first, or do it over the scene list",
+                scene.label(hidden),
+                self.name.trim_end_matches("...")
+            );
+        }
+        Ok(Some(shown))
+    }
+
     /// Whether it makes something, which needs ids.
     pub(crate) fn makes(&self) -> bool {
         self.inputs.iter().any(|i| *i.id == *"new")
