@@ -10,16 +10,15 @@ mod trouble;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use orrastra_gpu::{Box2, Card, Drawing, Screen};
+use orrastra_gpu::{Card, Format, How, Image, News, Paint, Painter, Screen, Work};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::window::{Window, WindowId};
 
-const GRAY: [u8; 3] = [0x2b, 0x2b, 0x2b];
-const AMBER: [u8; 3] = [0xf5, 0xa8, 0x2e];
+const GRAY: f32 = 0x2b as f32 / 255.0;
 
 fn main() {
     std::panic::set_hook(Box::new(|what| {
@@ -32,19 +31,24 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let mut app = App::default();
-    EventLoop::new()?.run_app(&mut app)?;
+    let events = EventLoop::with_user_event().build()?;
+    let mut app = App {
+        news: events.create_proxy(),
+        open: None,
+        failed: None,
+    };
+    events.run_app(&mut app)?;
     app.failed.map_or(Ok(()), Err)
 }
 
-#[derive(Default)]
 struct App {
+    news: EventLoopProxy<News>,
     open: Option<Open>,
     failed: Option<anyhow::Error>,
 }
 
 struct Open {
-    screen: Screen<Window>,
+    painter: Painter<()>,
     window: Arc<Window>,
     card: Arc<Card>,
 }
@@ -57,37 +61,47 @@ impl App {
         let window = Arc::new(events.create_window(look)?);
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
         window.set_title(&format!("Orrastra - {}", card.name()));
-        let screen = Screen::new(card.clone(), window.clone())?;
+        let screen = Screen::new(&card, window.clone(), false)?;
+        let news = self.news.clone();
+        let painter = Painter::start(
+            card.clone(),
+            screen,
+            |card| {
+                let code = include_bytes!(concat!(env!("OUT_DIR"), "/first.spv"));
+                let how = How {
+                    into: Format::Color,
+                    over: false,
+                    sorts: false,
+                };
+                let amber = Paint::new(card, code, "corner", "color", how)?;
+                Ok(move |work: &mut Work, canvas: &Image, _: &()| {
+                    let whole = canvas.size().map(|s| s as f32);
+                    let gray = Some([GRAY, GRAY, GRAY, 1.0]);
+                    work.paint(canvas, None, gray, |p| p.draw(&amber, &whole, 6, 1));
+                    Ok(())
+                })
+            },
+            move |what| {
+                let _ = news.send_event(what); // fails only when the window is gone
+            },
+        )?;
         window.request_redraw();
-        self.open = Some(Open { screen, window, card });
+        self.open = Some(Open { painter, window, card });
         Ok(())
     }
 
-    fn draw(&mut self) -> Result<()> {
-        let Some(Open { screen, window, .. }) = &mut self.open else {
-            return Ok(());
-        };
-        let size = window.inner_size();
-        if !screen.draw(&first_drawing(size.width, size.height), size.width, size.height)? {
-            window.request_redraw();
-        }
-        Ok(())
-    }
-
-    fn check(&mut self, events: &ActiveEventLoop, did: Result<()>) {
-        if let Err(e) = did {
-            self.failed.get_or_insert(e); // the first one is the cause
-            self.close();
-            events.exit();
-        }
+    fn stop(&mut self, events: &ActiveEventLoop, why: anyhow::Error) {
+        self.failed.get_or_insert(why); // the first one is the cause
+        self.close();
+        events.exit();
     }
 
     /// Lets go of the window while its events still run, as winit wants, and counts what Vulkan's checker saw.
     fn close(&mut self) {
-        let Some(Open { screen, window, card }) = self.open.take() else {
+        let Some(Open { painter, window, card }) = self.open.take() else {
             return;
         };
-        drop((screen, window));
+        drop((painter, window));
         if card.mistakes() > 0 {
             self.failed
                 .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", card.mistakes()));
@@ -95,25 +109,27 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<News> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.open.is_none() {
-            let did = self.open(events);
-            self.check(events, did);
+        if self.open.is_none()
+            && let Err(e) = self.open(events)
+        {
+            self.stop(events, e);
+        }
+    }
+
+    fn user_event(&mut self, events: &ActiveEventLoop, news: News) {
+        if let News::Broke(e) = news {
+            self.stop(events, e);
         }
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(open) = &self.open else { return };
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(_) => {
-                if let Some(Open { window, .. }) = &self.open {
-                    window.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                let did = self.draw();
-                self.check(events, did);
+            WindowEvent::Resized(_) | WindowEvent::RedrawRequested => {
+                open.painter.show((), open.window.inner_size().into());
             }
             _ => {}
         }
@@ -121,20 +137,5 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.close();
-    }
-}
-
-/// An amber box in the middle of the gray, a quarter of the window's shorter side: proof that the card draws and
-/// follows the window's size.
-fn first_drawing(width: u32, height: u32) -> Drawing {
-    let side = width.min(height) / 4;
-    let at = [(width - side) / 2, (height - side) / 2].map(|x| x as i32);
-    Drawing {
-        background: GRAY,
-        boxes: vec![Box2 {
-            at,
-            size: [side, side],
-            color: AMBER,
-        }],
     }
 }

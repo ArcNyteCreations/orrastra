@@ -26,6 +26,8 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | --- | --- |
 | `crates/app` | The program, `orrastra.exe` |
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
+| `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
+| `docs/DESIGN.md` | How the parts fit together |
 | `tests/old-app` | What the old app answers, to check ours against. Its README says how to use it |
 | `ci` | Scripts of the automatic build |
 

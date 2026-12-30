@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The graphics card. One Vulkan device draws the window and pictures without a window.
 //!
-//! Nothing here knows which window toolkit is in use. A [`Screen`] takes the raw handles of a window that leaves the
-//! drawing to us (docs/DECISIONS.md says what that means for the choice of toolkit).
+//! - A [`Card`] makes [`Buffer`]s, [`Image`]s and programs ([`Compute`], [`Paint`]).
+//! - [`Turns`] hand out [`Work`] to fill with steps. Every step sees what the ones before it wrote.
+//! - All drawing goes into an [`Image`]. A [`Screen`] shows one in a window, and [`Image::read`] gives its pixels, so
+//!   the same drawing works with and without a window.
+//! - A [`Painter`] does all this on a thread of its own.
+//!
+//! Programs are Slang files, compiled when Orrastra is built (`crates/slang`). Each is told up to 128 bytes, finds buffers
+//! by address and images by number (`shaders/table.slang`), so none needs code to connect it.
+//!
+//! Nothing here knows which window toolkit is in use.
 
 mod card;
-mod drawing;
-mod picture;
+mod painter;
+mod program;
 mod screen;
+mod table;
+mod things;
+mod work;
 
 pub use card::Card;
-pub use drawing::{Box2, Drawing};
-pub use picture::Picture;
+pub use painter::{News, Painter};
+pub use program::{Compute, How, Paint};
 pub use screen::Screen;
+pub use things::{Buffer, Format, Image, Memory};
+pub use work::{Painting, Turns, Work};
