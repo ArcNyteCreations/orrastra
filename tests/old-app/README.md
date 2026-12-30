@@ -7,6 +7,8 @@ scenes, made by a script.
 | File | What |
 | --- | --- |
 | `scenes/67.zip` | 20 scenes saved by the old app's format 67, copied unchanged. **Never made again**: every later build must open them |
+| `scenes/69.zip` | 6 scenes made by `objects.py` and saved by format 69: `places` and `constraints` (an object for every way to place one), `bricks`, `references` (uses `prop` twice), `asset`. Never made again either |
+| `answers/objects/NAME.jsonl` | Where the old app has every object of a scene at frames 0, 1 and 24 |
 | `answers/scenes/NAME.scene.json` | What the old app holds after opening that scene (brought up to its format 69) |
 | `answers/scenes/NAME.nodes.jsonl` | The result of every node in it at frame 0, one line a node |
 | `answers/scenes/NAME.seconds.json` | How long opening it and each node took |
@@ -28,6 +30,18 @@ scenes, made by a script.
 - `{"is": "Settlement"}` and the like: a thing of the old code with no plain meaning. Only its kind is noted. **40 of the 470
   results in `node-results.jsonl` hold no more than that** (all of `camera_*`, most of `skin_*` and `plant*`), so they say that
   the node works, not that its result is right. Don't count them as checked.
+
+## Where an object stands
+
+`answers/objects/NAME.jsonl` starts with a line on what the scene shows: `display` (the one displayed node), `shown` (the other objects
+switched on, also in renders) and `outputs` (Effect Output nodes, always drawn). Then one line for each object and frame:
+
+- Matrices are the upper three rows of a 4 x 4 one, row by row, for columns of `x y z 1`, rounded to 9 places. `own` is the object's place before
+  anything carries it, `hung` what its parent puts in front, `carried` that with its constraints, and `place = carried * own`.
+- `says` is what the old app's sidebar showed. It stands before the parent: a child's `says` is not its place in the world.
+- `box` and `points` (number of the point, place) or `rays` (start, way, how far to the surface, none for a miss) are of the finished shape, in the world.
+- `record` false: the scene has no object record for it, but it is drawn. `props`: its settings as saved. In `places` the names of
+  the objects say what each one is; the `stored_only` boxes have deltas, locks and rotation modes, which the old app kept but never used.
 
 ## What these are good for
 
