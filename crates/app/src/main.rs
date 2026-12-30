@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk};
+use orrastra_core::{Clocks, Desk, Folders};
 use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event};
@@ -48,7 +48,8 @@ fn run() -> Result<()> {
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open(move || {
+        let folders = Folders::usual();
+        Desk::open_in(folders.as_ref().map(|f| &*f.local), move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }

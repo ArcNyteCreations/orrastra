@@ -43,6 +43,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
 - **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
 - **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
+- **Results on the disk are packs and a small log, no database** (stage 2). They are compressed with zstd at its quickest, and only when that saves a tenth: plain numbers hardly get smaller.
+- **Clearing the cache leaves 15% of the drive free, but what is needed right now may use more** (stage 2), down to the last 1 GB. Stopping someone's work on a drive that is 86% full helps nobody.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
@@ -68,5 +70,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
+- **Where the limits for memory and disk are kept** (stage 2). In `limits.json` in the folder of this PC, until there are preferences (piece 17).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

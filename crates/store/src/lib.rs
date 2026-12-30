@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Data in blocks. A block never changes and is known by the sum of what is in it, so the same data is there once, whoever made
-//! it. What was not used for longest goes to disk when memory gets short, and comes back when it is read.
+//! it. What was not used for longest goes to disk when memory gets short, and comes back when it is read. What took long to work
+//! out is kept there for the next time, and all Orrastras that run share it.
 
-mod pack;
+mod budget;
+mod disk;
+mod pack_file;
+mod system;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use anyhow::{Context, Result};
 
-use pack::{Packer, Place};
+pub use budget::{Budget, NoRoom, Share, TooMuch};
+use disk::{Disk, Used};
+pub use pack_file::{PackFile, packs};
+pub use system::{Drive, drive, memory};
 
 /// Stands for data: the same data has the same, other data another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -21,23 +28,45 @@ impl Sum {
     pub fn of(bytes: &[u8]) -> Sum {
         Sum(blake3::hash(bytes).into())
     }
+
+    /// From how it is written in files: 64 digits.
+    pub fn read(text: &str) -> Option<Sum> {
+        Some(Sum(blake3::Hash::from_hex(text).ok()?.into()))
+    }
 }
 
-/// Bytes in memory, which the store counts for as long as anyone has them. They start where any number may start.
+impl std::fmt::Display for Sum {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+/// A block that was on the disk is gone or damaged. Whoever knows how makes it again; [`Store::put`] then heals all copies.
+#[derive(Clone, Copy, Debug)]
+pub struct Lost(pub Sum);
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("A result on the disk is gone or damaged")
+    }
+}
+
+impl std::error::Error for Lost {}
+
+/// Bytes in memory, which the budget counts for as long as anyone has them. They start where any number may start.
 pub struct Bytes {
     words: Vec<u64>,
     long: usize,
-    count: Arc<Count>,
+    budget: Budget,
 }
 
 impl Bytes {
-    fn new(long: usize, count: &Arc<Count>) -> Bytes {
-        let now = count.now.fetch_add(long as u64, Ordering::Relaxed) + long as u64;
-        count.most.fetch_max(now, Ordering::Relaxed);
+    fn new(long: usize, budget: &Budget) -> Bytes {
+        budget.hold(long as u64);
         Bytes {
             words: vec![0; long.div_ceil(8)],
             long,
-            count: count.clone(),
+            budget: budget.clone(),
         }
     }
 
@@ -56,14 +85,8 @@ impl std::ops::Deref for Bytes {
 
 impl Drop for Bytes {
     fn drop(&mut self) {
-        self.count.now.fetch_sub(self.long as u64, Ordering::Relaxed);
+        self.budget.let_go(self.long as u64);
     }
-}
-
-#[derive(Default)]
-struct Count {
-    now: AtomicU64,
-    most: AtomicU64,
 }
 
 /// Data that never changes. A copy is the same block; it is gone when the last copy is.
@@ -73,10 +96,15 @@ pub struct Block(Arc<Inner>);
 struct Inner {
     sum: Sum,
     long: usize,
-    held: Mutex<Option<Arc<Bytes>>>,
-    place: OnceLock<Place>,
+    held: Mutex<Held>,
     used: AtomicU64, // the store's clock when it was last read
     store: Arc<Shared>,
+}
+
+/// Where the bytes are. Nowhere, when they were lost on the disk.
+struct Held {
+    memory: Option<Arc<Bytes>>,
+    disk: Option<Used>,
 }
 
 /// Where blocks are kept. Copies are the same store.
@@ -84,75 +112,165 @@ struct Inner {
 pub struct Store(Arc<Shared>);
 
 struct Shared {
-    folder: PathBuf,
-    hold: u64,
-    count: Arc<Count>,
+    budget: Budget,
+    disk: Disk,
     clock: AtomicU64,
     known: Mutex<HashMap<Sum, Weak<Inner>>>,
     /// What is in memory, about from the longest not used to the newest, with the time it had when it was put here.
     line: Mutex<VecDeque<(u64, Weak<Inner>)>>,
-    packer: Mutex<Packer>,
 }
 
 impl Store {
-    /// Keeps up to `hold` bytes in memory, and the rest in files of its own in this folder.
-    pub fn new(folder: PathBuf, hold: u64) -> Store {
+    /// Blocks have the memory of this budget that nobody else took, and up to `disk` bytes in this folder. With `stays` the
+    /// folder is for all Orrastras and all times, else it goes with the store.
+    pub fn new(folder: PathBuf, stays: bool, budget: &Budget, disk: u64) -> Store {
+        system::give_back();
         Store(Arc::new(Shared {
-            folder,
-            hold,
-            count: Arc::default(),
+            budget: budget.clone(),
+            disk: Disk::new(folder, stays, disk),
             clock: AtomicU64::new(0),
             known: Mutex::default(),
             line: Mutex::default(),
-            packer: Mutex::default(),
         }))
     }
 
     /// Fails when memory is short and the disk takes no more.
     pub fn put(&self, bytes: &[u8]) -> Result<Block> {
         let sum = Sum::of(bytes);
-        if let Some(known) = lock(&self.0.known).get(&sum).and_then(Weak::upgrade) {
-            return Ok(Block(known));
-        }
-        let mut held = Bytes::new(bytes.len(), &self.0.count);
-        held.as_mut().copy_from_slice(bytes);
-        let made = Arc::new(Inner {
-            sum,
-            long: bytes.len(),
-            held: Mutex::new(Some(Arc::new(held))),
-            place: OnceLock::new(),
-            used: AtomicU64::new(0),
-            store: self.0.clone(),
-        });
-        let first = {
-            let mut known = lock(&self.0.known);
-            match known.get(&sum).and_then(Weak::upgrade) {
-                Some(first) => first, // another thread was quicker
-                None => {
-                    known.insert(sum, Arc::downgrade(&made));
-                    made.clone()
-                }
-            }
+        let known = lock(&self.0.known).get(&sum).and_then(Weak::upgrade);
+        let block = match known {
+            Some(known) => known,
+            None => self.0.block(sum, bytes.len(), None),
         };
-        if Arc::ptr_eq(&first, &made) {
-            self.0.line_up(&made);
+        let mut held = lock(&block.held);
+        if held.memory.is_none() && held.disk.is_none() {
+            let mut memory = Bytes::new(bytes.len(), &self.0.budget);
+            memory.as_mut().copy_from_slice(bytes);
+            held.memory = Some(Arc::new(memory));
+            drop(held);
+            self.0.line_up(&block);
+            self.make_room()?;
+        } else {
+            drop(held);
         }
-        self.0.make_room()?;
-        Ok(Block(first))
+        Ok(Block(block))
     }
 
-    /// How many bytes it may keep in memory.
-    pub fn hold(&self) -> u64 {
-        self.0.hold
+    /// The block with this sum and length, if it is known here or was kept on the disk.
+    pub fn find(&self, sum: Sum, long: u64) -> Option<Block> {
+        if let Some(known) = lock(&self.0.known).get(&sum).and_then(Weak::upgrade) {
+            return Some(Block(known));
+        }
+        let there = self.0.disk.find(&sum)?;
+        Some(Block(self.0.block(sum, usize::try_from(long).ok()?, Some(there))))
     }
 
-    /// How many bytes are in memory now, and the most there ever were.
-    pub fn held(&self) -> [u64; 2] {
-        [&self.0.count.now, &self.0.count.most].map(|n| n.load(Ordering::Relaxed))
+    /// Lets go of blocks until the rest fits. What someone is reading stays for as long as they do. To be called by whoever took
+    /// a share of the budget, and not while anybody waits. Fails when the disk takes no more.
+    pub fn make_room(&self) -> Result<()> {
+        self.0.make_room()
+    }
+
+    pub fn budget(&self) -> &Budget {
+        &self.0.budget
+    }
+
+    /// How many bytes there may be from now on, in memory and on the disk. Clears what is too much.
+    pub fn limit(&self, memory: u64, disk: u64) -> Result<()> {
+        self.0.budget.set(memory);
+        self.0.disk.set(disk);
+        self.0.make_room()
+    }
+
+    /// How much there is now.
+    pub fn use_now(&self) -> Use {
+        let budget = &self.0.budget;
+        Use {
+            memory: budget.blocks() + budget.shares(),
+            most_memory: budget.most(),
+            disk: self.0.disk.used(),
+            most_disk: self.0.disk.most(),
+        }
+    }
+
+    /// Whether results are kept for the next time, and there is room for more of them.
+    pub fn keeps(&self) -> bool {
+        self.0.disk.has_room()
+    }
+
+    /// Keeps a result for the next time: what is told about it in `record`, and the blocks that tells of.
+    pub fn keep<'a>(&self, key: &[u8; 32], record: &[u8], blocks: impl Iterator<Item = &'a Block>) -> Result<()> {
+        for block in blocks {
+            block.0.write()?;
+        }
+        let sum = Sum::of(record);
+        let _there = self.0.disk.write(&sum, record)?;
+        self.0.disk.log(key, &sum, record.len() as u64)
+    }
+
+    /// Whether a result with this key is on the disk. Takes no time.
+    pub fn has(&self, key: &[u8; 32]) -> bool {
+        self.0.disk.result(key).is_some()
+    }
+
+    /// What was told about a result when it was kept.
+    pub fn record(&self, key: &[u8; 32]) -> Option<Vec<u8>> {
+        let (sum, long) = self.0.disk.result(key)?;
+        let there = self.0.disk.find(&sum)?;
+        let mut record = vec![0; usize::try_from(long).ok()?];
+        self.0.disk.read(&sum, &there, &mut record).ok()?;
+        Some(record)
+    }
+
+    /// A result turned out not to be there after all.
+    pub fn forget(&self, key: &[u8; 32]) {
+        self.0.disk.forget(key);
+    }
+
+    /// Takes in what other Orrastras kept since. Reads files, so for jobs.
+    pub fn look(&self) {
+        self.0.disk.look();
+    }
+
+    /// Clears everything on the disk that is not needed now. Gives how many bytes that were.
+    pub fn clear(&self) -> Result<u64> {
+        self.0.disk.clear()
+    }
+
+    /// Leaves the disk in order for the next time.
+    pub fn close(&self) {
+        self.0.disk.close();
     }
 }
 
+/// How many bytes are used, and how many may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Use {
+    pub memory: u64,
+    pub most_memory: u64,
+    pub disk: u64,
+    pub most_disk: u64,
+}
+
 impl Shared {
+    /// The block for a sum: this one, or that of whoever was quicker.
+    fn block(self: &Arc<Self>, sum: Sum, long: usize, disk: Option<Used>) -> Arc<Inner> {
+        let made = Arc::new(Inner {
+            sum,
+            long,
+            held: Mutex::new(Held { memory: None, disk }),
+            used: AtomicU64::new(0),
+            store: self.clone(),
+        });
+        let mut known = lock(&self.known);
+        if let Some(first) = known.get(&sum).and_then(Weak::upgrade) {
+            drop(known); // `made` takes this lock when it goes
+            return first;
+        }
+        known.insert(sum, Arc::downgrade(&made));
+        made
+    }
+
     fn line_up(&self, block: &Arc<Inner>) {
         let now = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         block.used.store(now, Ordering::Relaxed);
@@ -163,9 +281,8 @@ impl Shared {
         }
     }
 
-    /// Lets go of blocks until the rest fits. What someone is reading stays for as long as they do.
     fn make_room(&self) -> Result<()> {
-        while self.count.now.load(Ordering::Relaxed) > self.hold {
+        while self.budget.over() {
             let Some((when, block)) = lock(&self.line).pop_front() else {
                 break;
             };
@@ -175,22 +292,38 @@ impl Shared {
                 lock(&self.line).push_back((used, Arc::downgrade(&block))); // it was read since
                 continue;
             }
-            let mut held = lock(&block.held);
-            if let (Some(bytes), None) = (&*held, block.place.get()) {
-                let place = lock(&self.packer).write(&self.folder, &block.sum, bytes);
-                match place {
-                    Ok(place) => {
-                        let _ = block.place.set(place); // nobody else sets it: this thread has `held`
-                    }
-                    Err(e) => {
-                        drop(held);
-                        lock(&self.line).push_front((when, Arc::downgrade(&block)));
-                        return Err(e).context("Results no longer fit in memory, and the disk takes none");
-                    }
-                }
+            if !Block(block.clone()).in_memory() {
+                continue; // it was lost, and nobody made it again
             }
-            *held = None;
+            if let Err(e) = block.write() {
+                lock(&self.line).push_front((when, Arc::downgrade(&block)));
+                return Err(e).context("Results no longer fit in memory, and the disk takes none");
+            }
+            lock(&block.held).memory = None;
         }
+        Ok(())
+    }
+}
+
+impl Inner {
+    /// Sees that it is on the disk.
+    fn write(&self) -> Result<()> {
+        let mut held = lock(&self.held);
+        let Held { memory, disk } = &mut *held;
+        if disk.as_ref().is_some_and(|there| !there.gone()) {
+            return Ok(());
+        }
+        let bytes = match (memory, &disk) {
+            (Some(bytes), _) => bytes.clone(),
+            (None, Some(there)) => {
+                let mut bytes = Bytes::new(self.long, &self.store.budget);
+                let read = self.store.disk.read(&self.sum, there, bytes.as_mut());
+                read.map_err(|_| Lost(self.sum))?;
+                Arc::new(bytes)
+            }
+            (None, None) => return Err(Lost(self.sum).into()),
+        };
+        *disk = Some(self.store.disk.write(&self.sum, &bytes)?);
         Ok(())
     }
 }
@@ -208,19 +341,28 @@ impl Block {
         self.0.long == 0
     }
 
-    /// What is in it, from the disk when it is not in memory.
+    pub fn in_memory(&self) -> bool {
+        lock(&self.0.held).memory.is_some()
+    }
+
+    /// What is in it, from the disk when it is not in memory. Fails with [`Lost`] when it is not there any more.
     pub fn read(&self) -> Result<Arc<Bytes>> {
         let store = &self.0.store;
         let bytes = {
             let mut held = lock(&self.0.held);
-            if let Some(bytes) = &*held {
+            if let Some(bytes) = &held.memory {
                 let now = store.clock.fetch_add(1, Ordering::Relaxed) + 1;
                 self.0.used.store(now, Ordering::Relaxed);
                 return Ok(bytes.clone());
             }
-            let place = self.0.place.get().expect("it leaves memory only when it is on disk");
-            let bytes = Arc::new(place.read(&self.0.sum, Bytes::new(self.0.long, &store.count))?);
-            *held = Some(bytes.clone());
+            let mut bytes = Bytes::new(self.0.long, &store.budget);
+            let there = held.disk.as_ref().ok_or(Lost(self.0.sum))?;
+            if store.disk.read(&self.0.sum, there, bytes.as_mut()).is_err() {
+                held.disk = None;
+                return Err(Lost(self.0.sum).into());
+            }
+            let bytes = Arc::new(bytes);
+            held.memory = Some(bytes.clone());
             bytes
         };
         store.line_up(&self.0);
@@ -236,6 +378,16 @@ impl Drop for Inner {
         if known.get(&self.sum).is_some_and(|b| b.strong_count() == 0) {
             known.remove(&self.sum);
         }
+    }
+}
+
+/// So many bytes, in words. Counted as Windows does.
+pub fn size(bytes: u64) -> String {
+    const MB: f64 = (1 << 20) as f64;
+    match bytes as f64 / MB {
+        mb if mb < 1.0 => format!("{:.0} KB", (mb * 1024.0).ceil()),
+        mb if mb < 1023.5 => format!("{mb:.0} MB"),
+        mb => format!("{:.1} GB", mb / 1024.0),
     }
 }
 

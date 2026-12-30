@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -13,15 +13,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Name, Scene, Value};
-use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command};
+use crate::memory::Memory;
 use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
 
-const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const STEPS: usize = 1000; // to undo; each costs only what it changed
-/// What all steps together may hold. The newest can always be undone, however big it is.
-const MOST_BYTES: usize = 1 << 30;
 const PICKS: usize = 100; // to go back to
 
 /// The scene and what goes with it, at one moment. It never changes: the next one replaces it.
@@ -70,6 +67,8 @@ pub struct History {
     pub undone: Vec<(Name, Who)>,
     /// Steps before these were dropped.
     pub dropped: bool,
+    /// What the steps hold.
+    pub bytes: usize,
 }
 
 /// Something to tell the person, in words.
@@ -186,6 +185,7 @@ struct Shared {
     notice: Mutex<Option<Notice>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
+    memory: Memory,
     jobs: Jobs,
     engine: Engine,
     python: Python,
@@ -197,6 +197,11 @@ struct Shared {
 impl Desk {
     /// `wake` is called from other threads whenever there is something new to see.
     pub fn open(wake: impl Fn() + Send + Sync + 'static) -> Desk {
+        Desk::open_in(None, wake)
+    }
+
+    /// The same with a folder where the results of heavy scenes stay for the next time.
+    pub fn open_in(folder: Option<&Path>, wake: impl Fn() + Send + Sync + 'static) -> Desk {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (to, from) = channel();
         let (used, drops) = channel::<Box<dyn Send>>();
@@ -206,9 +211,9 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let jobs = Jobs::new(cores - 1); // one stays free for the window and the scene
-        let (wake, store) = (Arc::new(wake), Store::new(std::env::temp_dir(), HOLD));
-        let engine = Engine::new(&jobs, &store, &[], {
+        let (wake, memory) = (Arc::new(wake), Memory::open(folder));
+        let jobs = Jobs::new(cores - 1, memory.store.budget()); // one stays free for the window and the scene
+        let engine = Engine::new(&jobs, &memory.store, &[], {
             let wake = wake.clone();
             move || wake()
         });
@@ -223,6 +228,7 @@ impl Desk {
                 notice: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
+                memory,
                 jobs,
                 engine,
                 python: Python::default(),
@@ -248,6 +254,10 @@ impl Desk {
     /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
     pub fn reading(&self) -> Arc<Reading> {
         lock(&self.shared.reading).clone()
+    }
+
+    pub(crate) fn memory(&self) -> &Memory {
+        &self.shared.memory
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -335,6 +345,7 @@ impl Desk {
         }
         self.python().end();
         self.jobs().end();
+        self.memory().store.close();
     }
 
     /// Asks the window for another picture, from any thread.
@@ -821,9 +832,9 @@ impl Now {
                 did: did.clone(),
                 bytes: edit.bytes,
             });
-            while self.undo.len() > STEPS
-                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > MOST_BYTES
-            {
+            let most = desk.memory().undo() as usize;
+            // the newest can always be undone, however big it is
+            while self.undo.len() > STEPS || self.undo.len() > 1 && bytes(&self.undo) > most {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {
                     desk.tell("The oldest steps can no longer be undone, to save memory", false);
@@ -992,8 +1003,13 @@ impl Now {
             done: all(&self.undo),
             undone,
             dropped: self.dropped,
+            bytes: bytes(&self.undo) + bytes(&self.redo),
         });
     }
+}
+
+fn bytes(steps: &VecDeque<Step>) -> usize {
+    steps.iter().map(|s| s.bytes).sum()
 }
 
 /// What a step is called: the tool, and what it worked on.

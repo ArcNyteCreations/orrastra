@@ -267,6 +267,7 @@ impl Inside {
         }
 
         let mut right = bar.shrink(12.0, 0.0);
+        self.memory_button(ui, &mut right);
         let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n), if n == 1 { "" } else { "s" });
         let mut said = format!(
             "{}   {}",

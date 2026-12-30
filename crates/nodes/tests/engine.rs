@@ -147,7 +147,7 @@ fn a_column_may_be_bigger_than_the_memory() {
     }
     assert_eq!(last, [1.1, 1.2, 0.3]);
     // what the threads work on at a time comes on top
-    let most = works.store.held()[1];
+    let most = works.store.budget().peak();
     assert!(most < HOLD + (6 << 20), "held {most} bytes");
 }
 
