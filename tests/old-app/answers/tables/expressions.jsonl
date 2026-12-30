@@ -1,0 +1,273 @@
+{"text":"F * 2 + T","at":[0.0,2.041666666667,21.4375,-14.29166666667]}
+{"text":"FPS","at":[24.0,24.0,24.0,24.0]}
+{"text":"value * 1.5","at":[3.75,3.75,3.75,3.75]}
+{"text":"I","at":[3.0,3.0,3.0,3.0]}
+{"text":"pi * e","at":[8.539734222674,8.539734222674,8.539734222674,8.539734222674]}
+{"text":"1 + 2 * 3 - 4 / 5","at":[6.2,6.2,6.2,6.2]}
+{"text":"-2 ** 2","at":[-4.0,-4.0,-4.0,-4.0]}
+{"text":"2 ** -1","at":[0.5,0.5,0.5,0.5]}
+{"text":"2 ** 3 ** 2","at":[512.0,512.0,512.0,512.0]}
+{"text":"(-8) ** (1 / 3)","at":[{"refused":"expression '(-8) ** (1 / 3)' gave (1.0000000000000002+1.7320508075688772j) at frame 0.0, not a finite number"},{"refused":"expression '(-8) ** (1 / 3)' gave (1.0000000000000002+1.7320508075688772j) at frame 1.0, not a finite number"},{"refused":"expression '(-8) ** (1 / 3)' gave (1.0000000000000002+1.7320508075688772j) at frame 10.5, not a finite number"},{"refused":"expression '(-8) ** (1 / 3)' gave (1.0000000000000002+1.7320508075688772j) at frame -7.0, not a finite number"}]}
+{"text":"7 // 2","at":[3.0,3.0,3.0,3.0]}
+{"text":"-7 // 2","at":[-4.0,-4.0,-4.0,-4.0]}
+{"text":"7 % 3","at":[1.0,1.0,1.0,1.0]}
+{"text":"-7 % 3","at":[2.0,2.0,2.0,2.0]}
+{"text":"7.5 % -2","at":[-0.5,-0.5,-0.5,-0.5]}
+{"text":"F // 4 + F % 4","at":[0.0,1.0,4.5,-1.0]}
+{"text":"1e3 + .5 + 5. + 1_000","at":[2005.5,2005.5,2005.5,2005.5]}
+{"text":"0x1F + 0b101 + 0o17","at":[51.0,51.0,51.0,51.0]}
+{"text":"+F - -F","at":[0.0,2.0,21.0,-14.0]}
+{"text":"not F","at":[1.0,0.0,0.0,0.0]}
+{"text":"not 0","at":[1.0,1.0,1.0,1.0]}
+{"text":"F and 5","at":[0.0,1.0,1.0,1.0]}
+{"text":"F or 5","at":[1.0,1.0,1.0,1.0]}
+{"text":"0 or 0","at":[0.0,0.0,0.0,0.0]}
+{"text":"1 < 2 < 3","at":[1.0,1.0,1.0,1.0]}
+{"text":"1 < F < 5","at":[0.0,0.0,0.0,0.0]}
+{"text":"3 > 2 > 2","at":[0.0,0.0,0.0,0.0]}
+{"text":"F == 1","at":[0.0,1.0,0.0,0.0]}
+{"text":"F != 1","at":[1.0,0.0,1.0,1.0]}
+{"text":"F >= 1","at":[0.0,1.0,1.0,0.0]}
+{"text":"F <= 1","at":[1.0,1.0,0.0,1.0]}
+{"text":"1 if F > 5 else 2","at":[2.0,2.0,1.0,2.0]}
+{"text":"(1 if F > 5 else 2) + 3","at":[5.0,5.0,4.0,5.0]}
+{"text":"1 if F > 5 else 2 if F > 0 else 3","at":[3.0,2.0,1.0,3.0]}
+{"text":"True + True","at":[2.0,2.0,2.0,2.0]}
+{"text":"True","at":[1.0,1.0,1.0,1.0]}
+{"text":"round(0.5) + 10 * round(1.5) + 100 * round(2.5)","at":[220.0,220.0,220.0,220.0]}
+{"text":"round(-0.5)","at":[0.0,0.0,0.0,0.0]}
+{"text":"round(2.675, 2)","at":[2.67,2.67,2.67,2.67]}
+{"text":"round(1234.5, -2)","at":[1200.0,1200.0,1200.0,1200.0]}
+{"text":"sin(F * 0.1) * 0.2 + 1","at":[1.0,1.019966683329,1.173484645119,0.8711564625525]}
+{"text":"ch(\"box.size.x\") * 2","at":[1.5,1.5,1.5,1.5]}
+{"text":"ch('ball.radius') + F","at":[1.25,2.25,11.75,-5.75]}
+{"text":"value + noise(T * 3) * 0.05","at":[2.45,2.453795476129,2.527852719723,2.469213370168]}
+{"text":"fit(F, 0, 48, 0, 2)","at":[0.0,0.04166666666667,0.4375,0.0]}
+{"text":"rand(F)","at":[0.0,0.8833108082136,0.9517017648608,0.5061826265957]}
+{"text":"rand(F + 0.5, 3)","at":[0.7216842191694,0.1851692133625,0.07756689513051,0.4816497449549]}
+{"text":"rand(2, 1.9)","at":[0.2472329015716,0.2472329015716,0.2472329015716,0.2472329015716]}
+{"text":"rand(-3) - rand(3)","at":[0.3500606338735,0.3500606338735,0.3500606338735,0.3500606338735]}
+{"text":"rand(1e12)","at":[0.2215493963719,0.2215493963719,0.2215493963719,0.2215493963719]}
+{"text":"noise(-0.5, 2)","at":[-0.2857882897094,-0.2857882897094,-0.2857882897094,-0.2857882897094]}
+{"text":"noise(F * 0.37, -4)","at":[0.899226124947,0.3720603847421,-0.563388860158,-0.03654865096048]}
+{"text":"abs(-3) + floor(-1.5) + ceil(-1.5)","at":[0.0,0.0,0.0,0.0]}
+{"text":"min(3, 1, 2) + max(3, 1, 2)","at":[4.0,4.0,4.0,4.0]}
+{"text":"(1,)","refused":"expression '(1,)': Tuple is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"[1, 2]","refused":"expression '[1, 2]': List is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"x","refused":"expression: unknown name 'x'; use F (frame), T (seconds), FPS, value, I (zone pass), pi, e, ch(\"node.param\") or a function (abs, acos, asin, atan, atan2, ceil, clamp, cos, degrees, exp, fit, floor, lerp, log, max, min, noise, pow, radians, rand, round, sign, sin, smoothstep, sqrt, tan)"}
+{"text":"f","refused":"expression: unknown name 'f'; use F (frame), T (seconds), FPS, value, I (zone pass), pi, e, ch(\"node.param\") or a function (abs, acos, asin, atan, atan2, ceil, clamp, cos, degrees, exp, fit, floor, lerp, log, max, min, noise, pow, radians, rand, round, sign, sin, smoothstep, sqrt, tan)"}
+{"text":"sin","refused":"expression: unknown name 'sin'; use F (frame), T (seconds), FPS, value, I (zone pass), pi, e, ch(\"node.param\") or a function (abs, acos, asin, atan, atan2, ceil, clamp, cos, degrees, exp, fit, floor, lerp, log, max, min, noise, pow, radians, rand, round, sign, sin, smoothstep, sqrt, tan)"}
+{"text":"sin()","at":[{"refused":"expression 'sin()' failed at frame 0.0: math.sin() takes exactly one argument (0 given)"},{"refused":"expression 'sin()' failed at frame 1.0: math.sin() takes exactly one argument (0 given)"},{"refused":"expression 'sin()' failed at frame 10.5: math.sin() takes exactly one argument (0 given)"},{"refused":"expression 'sin()' failed at frame -7.0: math.sin() takes exactly one argument (0 given)"}]}
+{"text":"sin(1, 2)","at":[{"refused":"expression 'sin(1, 2)' failed at frame 0.0: math.sin() takes exactly one argument (2 given)"},{"refused":"expression 'sin(1, 2)' failed at frame 1.0: math.sin() takes exactly one argument (2 given)"},{"refused":"expression 'sin(1, 2)' failed at frame 10.5: math.sin() takes exactly one argument (2 given)"},{"refused":"expression 'sin(1, 2)' failed at frame -7.0: math.sin() takes exactly one argument (2 given)"}]}
+{"text":"sin(x=1)","refused":"expression 'sin(x=1)': Call is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"tanh(1)","refused":"expression: unknown function 'tanh'; functions are abs, acos, asin, atan, atan2, ceil, clamp, cos, degrees, exp, fit, floor, lerp, log, max, min, noise, pow, radians, rand, round, sign, sin, smoothstep, sqrt, tan and ch()"}
+{"text":"F.real","refused":"expression 'F.real': Attribute is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"F[0]","refused":"expression 'F[0]': Subscript is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"\"text\"","at":[{"refused":"expression '\"text\"' gave 'text' at frame 0.0, not a finite number"},{"refused":"expression '\"text\"' gave 'text' at frame 1.0, not a finite number"},{"refused":"expression '\"text\"' gave 'text' at frame 10.5, not a finite number"},{"refused":"expression '\"text\"' gave 'text' at frame -7.0, not a finite number"}]}
+{"text":"\"a\" * 3","at":[{"refused":"expression '\"a\" * 3': arithmetic on text; quoted text only goes into ch()"},{"refused":"expression '\"a\" * 3': arithmetic on text; quoted text only goes into ch()"},{"refused":"expression '\"a\" * 3': arithmetic on text; quoted text only goes into ch()"},{"refused":"expression '\"a\" * 3': arithmetic on text; quoted text only goes into ch()"}]}
+{"text":"1 +","refused":"expression '1 +' does not parse: invalid syntax"}
+{"text":"1 2","refused":"expression '1 2' does not parse: invalid syntax"}
+{"text":")","refused":"expression ')' does not parse: unmatched ')'"}
+{"text":"F = 3","refused":"expression 'F = 3' does not parse: invalid syntax"}
+{"text":"F & 1","refused":"expression 'F & 1': BinOp is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"F | 1","refused":"expression 'F | 1': BinOp is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"~1","refused":"expression '~1': UnaryOp is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"1 << 2","refused":"expression '1 << 2': BinOp is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"F is 1","refused":"expression 'F is 1': Compare is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"1 in (1, 2)","refused":"expression '1 in (1, 2)': Compare is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"lambda: 1","refused":"expression 'lambda: 1': Lambda is not allowed (only numbers, arithmetic, comparisons, a if c else b, functions and ch())"}
+{"text":"__import__(\"os\")","refused":"expression: unknown function '__import__'; functions are abs, acos, asin, atan, atan2, ceil, clamp, cos, degrees, exp, fit, floor, lerp, log, max, min, noise, pow, radians, rand, round, sign, sin, smoothstep, sqrt, tan and ch()"}
+{"text":"ch(F)","refused":"ch() takes one quoted channel, like ch(\"box1.density\") or ch(\"box1.position.z\")"}
+{"text":"ch()","refused":"ch() takes one quoted channel, like ch(\"box1.density\") or ch(\"box1.position.z\")"}
+{"text":"ch(\"nobody.size\")","at":[{"refused":"nothing is called 'nobody.size'"},{"refused":"nothing is called 'nobody.size'"},{"refused":"nothing is called 'nobody.size'"},{"refused":"nothing is called 'nobody.size'"}]}
+{"text":"ch(\"box.size.x\", 2)","refused":"ch() takes one quoted channel, like ch(\"box1.density\") or ch(\"box1.position.z\")"}
+{"text":"None","refused":"expression: None is not a number"}
+{"text":"1j","refused":"expression: 1j is not a number"}
+{"text":"1 / 0","at":[{"refused":"expression '1 / 0' failed at frame 0.0: division by zero"},{"refused":"expression '1 / 0' failed at frame 1.0: division by zero"},{"refused":"expression '1 / 0' failed at frame 10.5: division by zero"},{"refused":"expression '1 / 0' failed at frame -7.0: division by zero"}]}
+{"text":"1 % 0","at":[{"refused":"expression '1 % 0' failed at frame 0.0: integer modulo by zero"},{"refused":"expression '1 % 0' failed at frame 1.0: integer modulo by zero"},{"refused":"expression '1 % 0' failed at frame 10.5: integer modulo by zero"},{"refused":"expression '1 % 0' failed at frame -7.0: integer modulo by zero"}]}
+{"text":"F / (F - 1)","at":[-0.0,{"refused":"expression 'F / (F - 1)' failed at frame 1.0: float division by zero"},1.105263157895,0.875]}
+{"text":"sqrt(-1)","at":[{"refused":"expression 'sqrt(-1)' failed at frame 0.0: math domain error"},{"refused":"expression 'sqrt(-1)' failed at frame 1.0: math domain error"},{"refused":"expression 'sqrt(-1)' failed at frame 10.5: math domain error"},{"refused":"expression 'sqrt(-1)' failed at frame -7.0: math domain error"}]}
+{"text":"log(0)","at":[{"refused":"expression 'log(0)' failed at frame 0.0: math domain error"},{"refused":"expression 'log(0)' failed at frame 1.0: math domain error"},{"refused":"expression 'log(0)' failed at frame 10.5: math domain error"},{"refused":"expression 'log(0)' failed at frame -7.0: math domain error"}]}
+{"text":"asin(2)","at":[{"refused":"expression 'asin(2)' failed at frame 0.0: math domain error"},{"refused":"expression 'asin(2)' failed at frame 1.0: math domain error"},{"refused":"expression 'asin(2)' failed at frame 10.5: math domain error"},{"refused":"expression 'asin(2)' failed at frame -7.0: math domain error"}]}
+{"text":"exp(1000)","at":[{"refused":"expression 'exp(1000)' failed at frame 0.0: math range error"},{"refused":"expression 'exp(1000)' failed at frame 1.0: math range error"},{"refused":"expression 'exp(1000)' failed at frame 10.5: math range error"},{"refused":"expression 'exp(1000)' failed at frame -7.0: math range error"}]}
+{"text":"10.0 ** 400","at":[{"refused":"expression '10.0 ** 400' failed at frame 0.0: (34, 'Numerical result out of range')"},{"refused":"expression '10.0 ** 400' failed at frame 1.0: (34, 'Numerical result out of range')"},{"refused":"expression '10.0 ** 400' failed at frame 10.5: (34, 'Numerical result out of range')"},{"refused":"expression '10.0 ** 400' failed at frame -7.0: (34, 'Numerical result out of range')"}]}
+{"text":"2 ** 1001","at":[{"refused":"expression '2 ** 1001': power 1001.0 is too large"},{"refused":"expression '2 ** 1001': power 1001.0 is too large"},{"refused":"expression '2 ** 1001': power 1001.0 is too large"},{"refused":"expression '2 ** 1001': power 1001.0 is too large"}]}
+{"text":"2 ** 1000","at":[1.071508607186e+301,1.071508607186e+301,1.071508607186e+301,1.071508607186e+301]}
+{"text":"9 ** 999","at":[{"refused":"expression '9 ** 999' failed at frame 0.0: (34, 'Numerical result out of range')"},{"refused":"expression '9 ** 999' failed at frame 1.0: (34, 'Numerical result out of range')"},{"refused":"expression '9 ** 999' failed at frame 10.5: (34, 'Numerical result out of range')"},{"refused":"expression '9 ** 999' failed at frame -7.0: (34, 'Numerical result out of range')"}]}
+{"text":"1e308 * 10","at":[{"refused":"expression '1e308 * 10' gave inf at frame 0.0, not a finite number"},{"refused":"expression '1e308 * 10' gave inf at frame 1.0, not a finite number"},{"refused":"expression '1e308 * 10' gave inf at frame 10.5, not a finite number"},{"refused":"expression '1e308 * 10' gave inf at frame -7.0, not a finite number"}]}
+{"text":"floor(1e300)","at":[1e+300,1e+300,1e+300,1e+300]}
+{"text":"rand(1e300)","at":[0.0,0.0,0.0,0.0]}
+{"text":"max()","at":[{"refused":"expression 'max()' failed at frame 0.0: max expected at least 1 argument, got 0"},{"refused":"expression 'max()' failed at frame 1.0: max expected at least 1 argument, got 0"},{"refused":"expression 'max()' failed at frame 10.5: max expected at least 1 argument, got 0"},{"refused":"expression 'max()' failed at frame -7.0: max expected at least 1 argument, got 0"}]}
+{"text":"clamp(5, 3, 1)","at":[3.0,3.0,3.0,3.0]}
+{"text":"# nothing","refused":"expression '# nothing' does not parse: invalid syntax"}
+{"text":"F # with a note","at":[0.0,1.0,10.5,-7.0]}
+{"text":" F + 1 ","at":[1.0,2.0,11.5,-6.0]}
+{"text":"F +\t1","at":[1.0,2.0,11.5,-6.0]}
+{"text":"F","at":[0.0,1.0,10.5,-7.0]}
+{"text":"","refused":"an expression is non-empty text"}
+{"text":"   ","refused":"an expression is non-empty text"}
+{"text":"(F\n+ 1)","at":[1.0,2.0,11.5,-6.0]}
+{"text":"F\n+ 1","refused":"expression 'F\\n+ 1' does not parse: invalid syntax"}
+{"text":"1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1","refused":"an expression is at most 2000 characters"}
+{"text":"1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1","at":[50.0,50.0,50.0,50.0]}
+{"text":"(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((F)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))","at":[0.0,1.0,10.5,-7.0]}
+{"text":"------------------------------------------------------------1","at":[1.0,1.0,1.0,1.0]}
+{"text":"-------------------------------------------------------------1","refused":"expression is nested too deeply"}
+{"text":"1;2","refused":"expression '1;2' does not parse: invalid syntax"}
+{"text":"F、1","refused":"expression 'F、1' does not parse: invalid character '、' (U+3001)"}
+{"text":"½","refused":"expression '½' does not parse: invalid character '½' (U+00BD)"}
+{"text":"٣","refused":"expression '٣' does not parse: invalid character '٣' (U+0663)"}
+{"text":"abs(0.3)","at":[0.3,0.3,0.3,0.3]}
+{"text":"abs(-0.7)","at":[0.7,0.7,0.7,0.7]}
+{"text":"abs(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"abs(F * 0.1)","at":[0.0,0.1,1.05,0.7]}
+{"text":"abs(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"acos(0.3)","at":[1.266103672779,1.266103672779,1.266103672779,1.266103672779]}
+{"text":"acos(-0.7)","at":[2.346193823406,2.346193823406,2.346193823406,2.346193823406]}
+{"text":"acos(0)","at":[1.570796326795,1.570796326795,1.570796326795,1.570796326795]}
+{"text":"acos(F * 0.1)","at":[1.570796326795,1.470628905633,{"refused":"expression 'acos(F * 0.1)' failed at frame 10.5: math domain error"},2.346193823406]}
+{"text":"acos(1)","at":[0.0,0.0,0.0,0.0]}
+{"text":"asin(0.3)","at":[0.3046926540154,0.3046926540154,0.3046926540154,0.3046926540154]}
+{"text":"asin(-0.7)","at":[-0.7753974966108,-0.7753974966108,-0.7753974966108,-0.7753974966108]}
+{"text":"asin(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"asin(F * 0.1)","at":[0.0,0.1001674211616,{"refused":"expression 'asin(F * 0.1)' failed at frame 10.5: math domain error"},-0.7753974966108]}
+{"text":"asin(1)","at":[1.570796326795,1.570796326795,1.570796326795,1.570796326795]}
+{"text":"atan(0.3)","at":[0.2914567944779,0.2914567944779,0.2914567944779,0.2914567944779]}
+{"text":"atan(-0.7)","at":[-0.6107259643892,-0.6107259643892,-0.6107259643892,-0.6107259643892]}
+{"text":"atan(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"atan(F * 0.1)","at":[0.0,0.09966865249116,0.8097835725702,-0.6107259643892]}
+{"text":"atan(1)","at":[0.7853981633974,0.7853981633974,0.7853981633974,0.7853981633974]}
+{"text":"atan2(0.3, 2)","at":[0.1488899476095,0.1488899476095,0.1488899476095,0.1488899476095]}
+{"text":"atan2(-0.7, 0.5)","at":[-0.9505468408121,-0.9505468408121,-0.9505468408121,-0.9505468408121]}
+{"text":"atan2(F, 7)","at":[0.0,0.1418970546042,0.9827937232473,-0.7853981633974]}
+{"text":"atan2(2, F)","at":[1.570796326795,1.107148717794,0.1882215053048,2.863292994585]}
+{"text":"ceil(0.3)","at":[1.0,1.0,1.0,1.0]}
+{"text":"ceil(-0.7)","at":[0.0,0.0,0.0,0.0]}
+{"text":"ceil(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"ceil(F * 0.1)","at":[0.0,1.0,2.0,0.0]}
+{"text":"ceil(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"clamp(F, 0, 5)","at":[0.0,1.0,5.0,0.0]}
+{"text":"clamp(0.3, 5, 0)","at":[5.0,5.0,5.0,5.0]}
+{"text":"clamp(0, 2, F * 0.1)","at":[2.0,2.0,2.0,2.0]}
+{"text":"clamp(1, 1, 1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"cos(0.3)","at":[0.9553364891256,0.9553364891256,0.9553364891256,0.9553364891256]}
+{"text":"cos(-0.7)","at":[0.7648421872845,0.7648421872845,0.7648421872845,0.7648421872845]}
+{"text":"cos(0)","at":[1.0,1.0,1.0,1.0]}
+{"text":"cos(F * 0.1)","at":[1.0,0.995004165278,0.4975710478917,0.7648421872845]}
+{"text":"cos(1)","at":[0.5403023058681,0.5403023058681,0.5403023058681,0.5403023058681]}
+{"text":"degrees(0.3)","at":[17.18873385392,17.18873385392,17.18873385392,17.18873385392]}
+{"text":"degrees(-0.7)","at":[-40.10704565916,-40.10704565916,-40.10704565916,-40.10704565916]}
+{"text":"degrees(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"degrees(F * 0.1)","at":[0.0,5.729577951308,60.16056848874,-40.10704565916]}
+{"text":"degrees(1)","at":[57.29577951308,57.29577951308,57.29577951308,57.29577951308]}
+{"text":"exp(0.3)","at":[1.349858807576,1.349858807576,1.349858807576,1.349858807576]}
+{"text":"exp(-0.7)","at":[0.4965853037914,0.4965853037914,0.4965853037914,0.4965853037914]}
+{"text":"exp(0)","at":[1.0,1.0,1.0,1.0]}
+{"text":"exp(F * 0.1)","at":[1.0,1.105170918076,2.857651118063,0.4965853037914]}
+{"text":"exp(1)","at":[2.718281828459,2.718281828459,2.718281828459,2.718281828459]}
+{"text":"fit(F, 0, 10, 2, 4)","at":[2.0,2.2,4.0,2.0]}
+{"text":"fit(F, 5, 5, 2, 4)","at":[2.0,2.0,2.0,2.0]}
+{"text":"fit(F, 10, 0, -1, 1)","at":[1.0,0.8,-1.0,1.0]}
+{"text":"floor(0.3)","at":[0.0,0.0,0.0,0.0]}
+{"text":"floor(-0.7)","at":[-1.0,-1.0,-1.0,-1.0]}
+{"text":"floor(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"floor(F * 0.1)","at":[0.0,0.0,1.0,-1.0]}
+{"text":"floor(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"lerp(F, 0, 5)","at":[0.0,-4.0,-42.0,28.0]}
+{"text":"lerp(0.3, 5, 0)","at":[0.3,0.3,0.3,0.3]}
+{"text":"lerp(0, 2, F * 0.1)","at":[0.0,0.2,2.1,-1.4]}
+{"text":"lerp(1, 1, 1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"log(0.3)","at":[-1.203972804326,-1.203972804326,-1.203972804326,-1.203972804326]}
+{"text":"log(-0.7)","at":[{"refused":"expression 'log(-0.7)' failed at frame 0.0: math domain error"},{"refused":"expression 'log(-0.7)' failed at frame 1.0: math domain error"},{"refused":"expression 'log(-0.7)' failed at frame 10.5: math domain error"},{"refused":"expression 'log(-0.7)' failed at frame -7.0: math domain error"}]}
+{"text":"log(F * 0.1)","at":[{"refused":"expression 'log(F * 0.1)' failed at frame 0.0: math domain error"},-2.302585092994,0.04879016416943,{"refused":"expression 'log(F * 0.1)' failed at frame -7.0: math domain error"}]}
+{"text":"log(1)","at":[0.0,0.0,0.0,0.0]}
+{"text":"log(0.3, 2)","at":[-1.736965594166,-1.736965594166,-1.736965594166,-1.736965594166]}
+{"text":"log(-0.7, 0.5)","at":[{"refused":"expression 'log(-0.7, 0.5)' failed at frame 0.0: math domain error"},{"refused":"expression 'log(-0.7, 0.5)' failed at frame 1.0: math domain error"},{"refused":"expression 'log(-0.7, 0.5)' failed at frame 10.5: math domain error"},{"refused":"expression 'log(-0.7, 0.5)' failed at frame -7.0: math domain error"}]}
+{"text":"log(F, 7)","at":[{"refused":"expression 'log(F, 7)' failed at frame 0.0: math domain error"},0.0,1.208367846946,{"refused":"expression 'log(F, 7)' failed at frame -7.0: math domain error"}]}
+{"text":"log(2, F)","at":[{"refused":"expression 'log(2, F)' failed at frame 0.0: math domain error"},{"refused":"expression 'log(2, F)' failed at frame 1.0: float division by zero"},0.2947837349433,{"refused":"expression 'log(2, F)' failed at frame -7.0: math domain error"}]}
+{"text":"max(0.3)","at":[{"refused":"expression 'max(0.3)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'max(0.3)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'max(0.3)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'max(0.3)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"max(-0.7)","at":[{"refused":"expression 'max(-0.7)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'max(-0.7)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'max(-0.7)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'max(-0.7)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"max(0)","at":[{"refused":"expression 'max(0)' failed at frame 0.0: 'int' object is not iterable"},{"refused":"expression 'max(0)' failed at frame 1.0: 'int' object is not iterable"},{"refused":"expression 'max(0)' failed at frame 10.5: 'int' object is not iterable"},{"refused":"expression 'max(0)' failed at frame -7.0: 'int' object is not iterable"}]}
+{"text":"max(F * 0.1)","at":[{"refused":"expression 'max(F * 0.1)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'max(F * 0.1)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'max(F * 0.1)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'max(F * 0.1)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"max(1)","at":[{"refused":"expression 'max(1)' failed at frame 0.0: 'int' object is not iterable"},{"refused":"expression 'max(1)' failed at frame 1.0: 'int' object is not iterable"},{"refused":"expression 'max(1)' failed at frame 10.5: 'int' object is not iterable"},{"refused":"expression 'max(1)' failed at frame -7.0: 'int' object is not iterable"}]}
+{"text":"max(0.3, 2)","at":[2.0,2.0,2.0,2.0]}
+{"text":"max(-0.7, 0.5)","at":[0.5,0.5,0.5,0.5]}
+{"text":"max(F, 7)","at":[7.0,7.0,10.5,7.0]}
+{"text":"max(2, F)","at":[2.0,2.0,10.5,2.0]}
+{"text":"max(F, 0, 5)","at":[5.0,5.0,10.5,5.0]}
+{"text":"max(0.3, 5, 0)","at":[5.0,5.0,5.0,5.0]}
+{"text":"max(0, 2, F * 0.1)","at":[2.0,2.0,2.0,2.0]}
+{"text":"max(1, 1, 1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"min(0.3)","at":[{"refused":"expression 'min(0.3)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'min(0.3)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'min(0.3)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'min(0.3)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"min(-0.7)","at":[{"refused":"expression 'min(-0.7)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'min(-0.7)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'min(-0.7)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'min(-0.7)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"min(0)","at":[{"refused":"expression 'min(0)' failed at frame 0.0: 'int' object is not iterable"},{"refused":"expression 'min(0)' failed at frame 1.0: 'int' object is not iterable"},{"refused":"expression 'min(0)' failed at frame 10.5: 'int' object is not iterable"},{"refused":"expression 'min(0)' failed at frame -7.0: 'int' object is not iterable"}]}
+{"text":"min(F * 0.1)","at":[{"refused":"expression 'min(F * 0.1)' failed at frame 0.0: 'float' object is not iterable"},{"refused":"expression 'min(F * 0.1)' failed at frame 1.0: 'float' object is not iterable"},{"refused":"expression 'min(F * 0.1)' failed at frame 10.5: 'float' object is not iterable"},{"refused":"expression 'min(F * 0.1)' failed at frame -7.0: 'float' object is not iterable"}]}
+{"text":"min(1)","at":[{"refused":"expression 'min(1)' failed at frame 0.0: 'int' object is not iterable"},{"refused":"expression 'min(1)' failed at frame 1.0: 'int' object is not iterable"},{"refused":"expression 'min(1)' failed at frame 10.5: 'int' object is not iterable"},{"refused":"expression 'min(1)' failed at frame -7.0: 'int' object is not iterable"}]}
+{"text":"min(0.3, 2)","at":[0.3,0.3,0.3,0.3]}
+{"text":"min(-0.7, 0.5)","at":[-0.7,-0.7,-0.7,-0.7]}
+{"text":"min(F, 7)","at":[0.0,1.0,7.0,-7.0]}
+{"text":"min(2, F)","at":[0.0,1.0,2.0,-7.0]}
+{"text":"min(F, 0, 5)","at":[0.0,0.0,0.0,-7.0]}
+{"text":"min(0.3, 5, 0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"min(0, 2, F * 0.1)","at":[0.0,0.0,0.0,-0.7]}
+{"text":"min(1, 1, 1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"noise(0.3)","at":[-0.6184097308517,-0.6184097308517,-0.6184097308517,-0.6184097308517]}
+{"text":"noise(-0.7)","at":[-0.6852081431653,-0.6852081431653,-0.6852081431653,-0.6852081431653]}
+{"text":"noise(0)","at":[-1.0,-1.0,-1.0,-1.0]}
+{"text":"noise(F * 0.1)","at":[-1.0,-0.95053459474,0.7600707656654,-0.6852081431653]}
+{"text":"noise(1)","at":[0.7666216164273,0.7666216164273,0.7666216164273,0.7666216164273]}
+{"text":"noise(0.3, 2)","at":[-0.732096369778,-0.732096369778,-0.732096369778,-0.732096369778]}
+{"text":"noise(-0.7, 0.5)","at":[-0.6852081431653,-0.6852081431653,-0.6852081431653,-0.6852081431653]}
+{"text":"noise(F, 7)","at":[-0.002238788267414,-0.4051859006843,-0.01659510459541,0.1898434739394]}
+{"text":"noise(2, F)","at":[-0.136944005903,-0.5055341968569,0.3766086280375,-0.4670278130718]}
+{"text":"pow(0.3, 2)","at":[0.09,0.09,0.09,0.09]}
+{"text":"pow(-0.7, 0.5)","at":[{"refused":"expression 'pow(-0.7, 0.5)' failed at frame 0.0: math domain error"},{"refused":"expression 'pow(-0.7, 0.5)' failed at frame 1.0: math domain error"},{"refused":"expression 'pow(-0.7, 0.5)' failed at frame 10.5: math domain error"},{"refused":"expression 'pow(-0.7, 0.5)' failed at frame -7.0: math domain error"}]}
+{"text":"pow(F, 7)","at":[0.0,1.0,14071004.22656,-823543.0]}
+{"text":"pow(2, F)","at":[1.0,2.0,1448.15468787,0.0078125]}
+{"text":"radians(0.3)","at":[0.005235987755983,0.005235987755983,0.005235987755983,0.005235987755983]}
+{"text":"radians(-0.7)","at":[-0.01221730476396,-0.01221730476396,-0.01221730476396,-0.01221730476396]}
+{"text":"radians(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"radians(F * 0.1)","at":[0.0,0.001745329251994,0.01832595714594,-0.01221730476396]}
+{"text":"radians(1)","at":[0.01745329251994,0.01745329251994,0.01745329251994,0.01745329251994]}
+{"text":"rand(0.3)","at":[0.7206003634021,0.7206003634021,0.7206003634021,0.7206003634021]}
+{"text":"rand(-0.7)","at":[0.2683376031507,0.2683376031507,0.2683376031507,0.2683376031507]}
+{"text":"rand(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"rand(F * 0.1)","at":[0.0,0.9377139930871,0.8821590593637,0.2683376031507]}
+{"text":"rand(1)","at":[0.8833108082136,0.8833108082136,0.8833108082136,0.8833108082136]}
+{"text":"rand(0.3, 2)","at":[0.6532536558415,0.6532536558415,0.6532536558415,0.6532536558415]}
+{"text":"rand(-0.7, 0.5)","at":[0.2683376031507,0.2683376031507,0.2683376031507,0.2683376031507]}
+{"text":"rand(F, 7)","at":[0.4988806058663,0.2974070496578,0.2534259586988,0.5949217369697]}
+{"text":"rand(2, F)","at":[0.4315279970485,0.2472329015716,0.6883043140188,0.2664860934641]}
+{"text":"round(0.3)","at":[0.0,0.0,0.0,0.0]}
+{"text":"round(-0.7)","at":[-1.0,-1.0,-1.0,-1.0]}
+{"text":"round(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"round(F * 0.1)","at":[0.0,0.0,1.0,-1.0]}
+{"text":"round(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"round(0.3, 2)","at":[0.3,0.3,0.3,0.3]}
+{"text":"round(-0.7, 0.5)","at":[{"refused":"expression 'round(-0.7, 0.5)' failed at frame 0.0: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(-0.7, 0.5)' failed at frame 1.0: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(-0.7, 0.5)' failed at frame 10.5: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(-0.7, 0.5)' failed at frame -7.0: 'float' object cannot be interpreted as an integer"}]}
+{"text":"round(F, 7)","at":[0.0,1.0,10.5,-7.0]}
+{"text":"round(2, F)","at":[{"refused":"expression 'round(2, F)' failed at frame 0.0: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(2, F)' failed at frame 1.0: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(2, F)' failed at frame 10.5: 'float' object cannot be interpreted as an integer"},{"refused":"expression 'round(2, F)' failed at frame -7.0: 'float' object cannot be interpreted as an integer"}]}
+{"text":"sign(0.3)","at":[1.0,1.0,1.0,1.0]}
+{"text":"sign(-0.7)","at":[-1.0,-1.0,-1.0,-1.0]}
+{"text":"sign(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"sign(F * 0.1)","at":[0.0,1.0,1.0,-1.0]}
+{"text":"sign(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"sin(0.3)","at":[0.2955202066613,0.2955202066613,0.2955202066613,0.2955202066613]}
+{"text":"sin(-0.7)","at":[-0.6442176872377,-0.6442176872377,-0.6442176872377,-0.6442176872377]}
+{"text":"sin(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"sin(F * 0.1)","at":[0.0,0.09983341664683,0.867423225594,-0.6442176872377]}
+{"text":"sin(1)","at":[0.8414709848079,0.8414709848079,0.8414709848079,0.8414709848079]}
+{"text":"smoothstep(F, 0, 5)","at":[1.0,0.0,0.5356872907893,1.0]}
+{"text":"smoothstep(0.3, 5, 0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"smoothstep(0, 2, F * 0.1)","at":[0.0,0.00725,0.53746875,0.0]}
+{"text":"smoothstep(1, 1, 1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"sqrt(0.3)","at":[0.5477225575052,0.5477225575052,0.5477225575052,0.5477225575052]}
+{"text":"sqrt(-0.7)","at":[{"refused":"expression 'sqrt(-0.7)' failed at frame 0.0: math domain error"},{"refused":"expression 'sqrt(-0.7)' failed at frame 1.0: math domain error"},{"refused":"expression 'sqrt(-0.7)' failed at frame 10.5: math domain error"},{"refused":"expression 'sqrt(-0.7)' failed at frame -7.0: math domain error"}]}
+{"text":"sqrt(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"sqrt(F * 0.1)","at":[0.0,0.3162277660168,1.024695076596,{"refused":"expression 'sqrt(F * 0.1)' failed at frame -7.0: math domain error"}]}
+{"text":"sqrt(1)","at":[1.0,1.0,1.0,1.0]}
+{"text":"tan(0.3)","at":[0.3093362496096,0.3093362496096,0.3093362496096,0.3093362496096]}
+{"text":"tan(-0.7)","at":[-0.8422883804631,-0.8422883804631,-0.8422883804631,-0.8422883804631]}
+{"text":"tan(0)","at":[0.0,0.0,0.0,0.0]}
+{"text":"tan(F * 0.1)","at":[0.0,0.1003346720855,1.743315309983,-0.8422883804631]}
+{"text":"tan(1)","at":[1.557407724655,1.557407724655,1.557407724655,1.557407724655]}

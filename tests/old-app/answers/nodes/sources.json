@@ -75,6 +75,33 @@
 "numbers": "0-2 5 9"
 }
 },
+"clashing": {
+"type": "attribute_create",
+"params": {
+"element": "point",
+"name": "pscale",
+"type": "string",
+"text": "wide"
+}
+},
+"worded_corners": {
+"type": "attribute_create",
+"params": {
+"element": "vertex",
+"name": "text",
+"type": "string",
+"text": "corner"
+}
+},
+"worded_all": {
+"type": "attribute_create",
+"params": {
+"element": "detail",
+"name": "text",
+"type": "string",
+"text": "whole"
+}
+},
 "crated": {
 "type": "scatter",
 "params": {
@@ -556,6 +583,24 @@
 "text": "fox"
 }
 },
+"word": {
+"type": "text_text",
+"params": {
+"text": "Cd"
+}
+},
+"text_path": {
+"type": "text_text",
+"params": {
+"text": "FILES/words.txt"
+}
+},
+"picture_path": {
+"type": "text_text",
+"params": {
+"text": "FILES/picture.png"
+}
+},
 "tick": {
 "type": "text_from_number",
 "params": {
@@ -675,6 +720,18 @@
 [
 "flat.geometry",
 "told.geometry"
+],
+[
+"flat.geometry",
+"clashing.geometry"
+],
+[
+"flat.geometry",
+"worded_corners.geometry"
+],
+[
+"flat.geometry",
+"worded_all.geometry"
 ],
 [
 "dots.geometry",

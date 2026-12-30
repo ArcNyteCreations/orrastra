@@ -18,6 +18,9 @@ scenes, made by a script.
 | `answers/nodes/FAMILY.jsonl` | The 198 node types of stage 2 with other settings, real and wrong things wired in, and at frames 0, 1 and 24: one case a line |
 | `answers/nodes/sources.json`, `sources.jsonl` | The small nodes that are wired into those cases, and all that each of them gives at frame 0 |
 | `answers/nodes/no-difference.jsonl` | Settings that never changed an answer there, however they were tried: those cases don't prove that the setting works |
+| `answers/tables/*.jsonl` | Expressions, Point Code, key curves and random numbers, one case a line |
+| `answers/commands.jsonl` | All 749 commands with their inputs |
+| `coming.tsv` | Every old node type and command: which stage of the plan brings it, or `dropped`, and its group. Change a line when the plan changes; a test fails when one is missing |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
 | `answers/pictures.jsonl` | Which node was shown, for a scene saved with none shown |
 | `files` | A picture, a sound, a lamp and three texts for the nodes that read files, made by `cases.py` |
@@ -47,6 +50,19 @@ scenes, made by a script.
   has them all; a longer one is an array as above. `made_real` is a geometry of copies after making them real.
 - A field also has `rays` (start, way, how far to the surface, none for a miss) and `tags` (what its parts are made of).
 
+## The tables
+
+- `expressions`: `at` is the answer at frames 0, 1, 10.5 and -7, at 24 frames a second, where `value` is 2.5, `I` is 3, `ch("box.size.x")` is 0.75 and
+  `ch("ball.radius")` is 1.25. `refused` in place of `at`: it can't be read at all.
+- `point-code`: run by the Point Code node on `sheet` of `sources.json` at frame 10, with a, b, c, d = 1.5, 0.25, -2, 10. The result names what the code changed.
+- `keys`: a channel as a scene file holds it, and its value at the frames in the first line.
+- `random`: what NumPy 2 draws from a seed, which the old nodes scatter and shuffle with; also Python's own and the ones in expressions.
+
+These come from `tables.py`. Numbers keep 13 digits, in `point-code` 7.
+
+`coming.tsv` follows `KEEP-OR-DROP-GAPS.md` and section 7 of the plan. Where those name no stage (import, the library, reference pictures), it is a guess, and
+each stage settles its own when it starts.
+
 ## Where an object stands
 
 `answers/objects/NAME.jsonl` starts with a line on what the scene shows: `display` (the one displayed node), `shown` (the other objects
@@ -56,6 +72,7 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
   anything carries it, `hung` what its parent puts in front, `carried` that with its constraints, and `place = carried * own`.
 - `says` is what the old app's sidebar showed. It stands before the parent: a child's `says` is not its place in the world.
 - `box` and `points` (number of the point, place) or `rays` (start, way, how far to the surface, none for a miss) are of the finished shape, in the world.
+- In `places`, `c14` takes only the turn of a parent that is purely mirrored. Which axis the old app picks there hangs on rounding: don't compare it.
 - `record` false: the scene has no object record for it, but it is drawn. `props`: its settings as saved. In `places` the names of
   the objects say what each one is; the `stored_only` boxes have deltas, locks and rotation modes, which the old app kept but never used.
 

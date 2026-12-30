@@ -77,6 +77,8 @@ SOURCES: dict[str, tuple[str, dict]] = {
     "worded": ("attribute_create", {"element": "point", "name": "text", "type": "string", "text": "fox"}),
     "material": ("attribute_create", {"element": "prim", "name": "material", "type": "string", "text": "steel", "group": "0-3"}),
     "sheet": ("group_create", {"element": "point", "name": "left", "mode": "numbers", "numbers": "0-2 5 9"}),
+    "clashing": ("attribute_create", {"element": "point", "name": "pscale", "type": "string", "text": "wide"}), "worded_corners": ("attribute_create", {"element": "vertex", "name": "text", "type": "string", "text": "corner"}),
+    "worded_all": ("attribute_create", {"element": "detail", "name": "text", "type": "string", "text": "whole"}),
     "crated": ("scatter", {"count": 6, "seed": 2}), "crate": ("box_mesh", {"size": [0.6, 0.4, 0.3], "center": [0.1, 0.05, 0.2]}),
     "solid": ("transform_geometry", {"rotate": [10.0, 20.0, 30.0]}),
     "ball": ("sphere_mesh", {"radius": 0.3, "rows": 5, "columns": 6, "center": [0.05, 0.0, 0.25]}),
@@ -112,13 +114,13 @@ SOURCES: dict[str, tuple[str, dict]] = {
     "mat": ("value_transform", {"scale": [1.2, 0.8, 1.5]}), "mat2": ("value_transform", {"move": [0.1, 0.2, -0.3], "turn": [20.0, 0.0, 45.0]}),
     "swing": ("value_math", {"operation": "sine"}), "swung": ("value_transform", {"scale": [1.1, 0.9, 1.0]}), "fa": ("function_input", {"name": "a"}), "fb": ("function_input", {"name": "b"}), "func": ("value_math", {"operation": "multiply_add", "c": 0.25}),
     # the rest
-    "fox": ("text_text", {"text": "Red fox, blue fox"}), "sheep": ("text_text", {"text": "fox"}), "tick": ("text_from_number", {"decimals": 1}),
+    "fox": ("text_text", {"text": "Red fox, blue fox"}), "sheep": ("text_text", {"text": "fox"}), "word": ("text_text", {"text": "Cd"}), "text_path": ("text_text", {"text": "FILES/words.txt"}), "picture_path": ("text_text", {"text": "FILES/picture.png"}), "tick": ("text_from_number", {"decimals": 1}),
     "pack": ("bundle_put", {"name": "wheel_1"}), "pack2": ("bundle_put", {"name": "car/door"}), "paint": ("look_surface", {}), "layer": ("paint_fill", {}), "box": ("rigid_box", {}), "solver": ("rigid_solver", {}),
 }  # fmt: skip
 WIRES = """flat.geometry bent.geometry, bent.geometry harder.geometry, harder.geometry faced.geometry, faced.geometry worded.geometry, worded.geometry material.geometry,
 material.geometry sheet.geometry, crate.geometry solid.geometry, crate.geometry crated.geometry, sheet.geometry moving.geometry, stick.geometry zigzag.geometry, ring.geometry curves.geometry, zigzag.geometry curves.geometry,
 spiral.geometry curves.geometry, zigzag.geometry dots.geometry, solid.geometry parts.geometry, sheet.geometry parts.geometry, ball.geometry parts.geometry, dots.geometry copies.points, solid.geometry copies.things,
-stick.geometry copies.things, flat.geometry told.geometry, dots.geometry nested.points, copies.geometry nested.things, flat.geometry nothing.geometry, ball.geometry fog.geometry, pos.index steps.a, steps.value numbers.value, fbox.field fpart.field, plain.field fmoving.field, fbox.field frig.field, plain.field ppart.field, plain.field notch.a, fpost.field notch.b, vi.number whole.value, vhb.number whole2.value,
+stick.geometry copies.things, flat.geometry told.geometry, flat.geometry clashing.geometry, flat.geometry worded_corners.geometry, flat.geometry worded_all.geometry, dots.geometry nested.points, copies.geometry nested.things, flat.geometry nothing.geometry, ball.geometry fog.geometry, pos.index steps.a, steps.value numbers.value, fbox.field fpart.field, plain.field fmoving.field, fbox.field frig.field, plain.field ppart.field, plain.field notch.a, fpost.field notch.b, vi.number whole.value, vhb.number whole2.value,
 vna.number yes.a, vnb.number yes2.a, pos.position three.a, vha.number hard3.x, vhb.number hard3.y, vhc.number hard3.z, vhb.number hard3b.x, vhc.number hard3b.y, vha.number hard3b.z, vv.vector turn.euler, pos.position mat.move, turn.value mat.turn,
 clock.seconds swing.a, swing.value swung.move, fa.value func.a, fb.value func.b, clock.frame tick.value, vna.number pack.value, fox.text pack.text, sheet.geometry pack2.geometry, pack.bundle pack2.bundle, box.objects solver.objects"""  # noqa: E501
 LINKS = [(a.split(".")[0], a.split(".")[1], b.split(".")[0], b.split(".")[1]) for a, b in (w.split() for w in WIRES.replace("\n", " ").split(", "))]
@@ -179,7 +181,7 @@ TEXTS: dict[str, dict[str, list[str]]] = {
     "point_code": {"code": ["@P = @P * $a + vec($b, $c, $d)", "@new = length(@P)\nif @new > 0.4:\n    @Cd = vec(1, 0, 0)\nelse:\n    @pscale *= 2"]}, "point_math": {"attribute": ["pscale", "Cd", "P"], "other": ["na", "nb"], "result": ["out", "Cd"]}, "point_noise": {"attribute": ["P", "pscale", "fresh"]},
     "point_remap": {"source": ["na", "v"], "result": ["Cd", "pscale", "glow"]}, "scatter": {"group": ["0-2"]}, "scene_bone": {"bone": ["fbox", "nobody"]}, "shape_name": {"name": ["part", "door"]}, "text_change": {"text": ["Red fox, blue fox", "  über  STRASSE  "], "find": ["fox", "x"], "with": ["hen", ""]},
     "text_file": {"file": ["FILES/words.txt", "FILES/count_####.txt"]}, "text_find": {"text": ["Red fox, blue fox", ""], "find": ["fox", "FOX", ""]}, "text_format": {"form": ["{a:04} of {b}", "{} and {}, {{{0}}}", "{a:x}|{0:>4}|{a:+}", "n\\t{b:.3f}", "{b:.1%}", "{a:e}"]},
-    "text_from_points": {"name": ["text", "pscale"]}, "text_join": {"between": [", ", "\\n"], "name": ["text"]}, "text_number": {"text": ["-12.5 kg", "ff", "1e3", "0x1F", "", "7,5", "  42"]},
+    "text_from_points": {"name": ["text", "pscale"]}, "text_join": {"between": [", ", "\\n"], "name": ["text", "says"]}, "text_number": {"text": ["-12.5 kg", "ff", "1e3", "0x1F", "", "7,5", "  42"]},
     "text_shape": {"text": ["Hi [b]bo[/b] [i]it[/i]", "AVA To\\nfi", "", "1 2 3 4 5 6 7 8"], "font": ["Cinzel", "Rajdhani", "EB Garamond"], "bold_font": ["Cinzel"], "italic_font": ["Cinzel"], "both_font": ["Cinzel"]}, "text_split": {"text": ["one,two,,four", "abc", ""], "at": [",", "", "\\n", "o"]},
     "text_tags": {"filter": ["wood+wet", "!broken", "a, b*", "", "c, a+!b"], "tags": ["wood,wet", "broken", "a,b/c", ""]}, "text_text": {"text": ["Hello", "two\\nlines\\tand a tab", "ü 字"]}, "text_warning": {"message": ["Check this", ""]}, "transform_geometry": {"group": ["left", "0-4"]},
     "value_attribute": {"name": ["Cd", "pscale", "nobody", "i"]}, "value_choose": {"menu": ["day, night", "a,b,c,d,e,f"], "pick": ["night", "c"]}, "value_code": {"code": ["out = $a + $b * 2 - $c / 3\nout2 = vec($a, $b, 1)\nout3 = $d", "x = @P.x\nout = 0\nif x > 0:\n    out = noise(@P * 4)\nelse:\n    out = -x"]},
@@ -190,10 +192,10 @@ TEXTS: dict[str, dict[str, list[str]]] = {
 BAD = ["", "1 bad name!", "nobody", "((", "[[1, 2]", "FILES/none.txt", "FILES/words.txt"]
 FIXED = {"field_to_mesh.resolution": [16, 28], "scatter.count": [10, 200], "field_paint.resolution": [16, 48], "field_paint.detail": [16, 32], "function_repeat.times": [1, 4], "repeat_begin.iterations": [1, 4], "foreach_begin.copies": [2, 5], "sim_begin.substeps": [2, 3],
          "sim_begin.start": [3, -2], "field_filter.steps": [1, 3], "field_morph.detail": [24, 40], "field_filter.cell": [0.025, 0.04], "copies_array.count": [2, 7], "copies_array.layers": [2, 3], "copies_array.columns": [2, 3], "instance_realize.levels": [1, 2], "list_make.count": [1, 6],
-         "text_shape.smooth": [1, 3], "text_shape.width": [0.8, 1.5], "text_shape.height": [0.7, 1.2], "text_shape.size": [0.5, 2.0], "sphere_mesh.rows": [4, 9], "sphere_mesh.columns": [5, 9], "grid.rows": [2, 7], "grid.columns": [3, 6], "field_nurbs_surface.rows": [4, 7], "field_nurbs_surface.columns": [5, 8],
+         "text_shape.smooth": [1, 3], "text_shape.width": [0.8, 1.5], "text_shape.height": [0.7, 1.2], "text_shape.size": [0.5, 2.0], "sphere_mesh.rows": [4, 9], "sphere_mesh.columns": [5, 9], "grid.rows": [2, 7], "grid.columns": [3, 6], "field_nurbs_surface.rows": [5, 7], "field_nurbs_surface.columns": [5, 8],
          "field_lattice_deform.counts": [], "field_radial.count": [3, 7], "field_array.count": [2, 5], "copies_on_parts.every": [2, 3], "value_position.x": [], "hold_frames.step": [3, 7], "hold_frames.start": [2, 5], "text_shape.edge_steps": [1, 3], "value_sound.start": [0.2, 0.6], "value_sound.channel": [1, 2],
-         "curve_shape.points": [5, 14], "line.points": [2, 6], "value_blackbody.kelvin": [1500.0, 9000.0], "value_wavelength.nm": [450.0, 620.0], "geometry_move.seconds": [0.5, 2.5], "field_move.seconds": [0.5, 2.5], "geometry_move.start_frame": [-10.0, 6.0], "field_move.start_frame": [-10.0, 6.0],
-         "text_from_number.base": [2, 16], "text_number.base": [8, 16], "scene_camera.near": [0.5, 2.0], "scene_camera.far": [5.0, 50.0], "near_blur.times": [1, 4]}  # fmt: skip
+         "curve_shape.points": [5, 14], "line.points": [2, 6], "value_blackbody.kelvin": [1800.0, 9000.0], "value_wavelength.nm": [450.0, 620.0], "geometry_move.seconds": [0.5, 2.5], "field_move.seconds": [0.5, 2.5], "geometry_move.start_frame": [-10.0, 6.0], "field_move.start_frame": [-10.0, 6.0],
+         "text_from_number.base": [2, 16], "text_number.base": [8, 16], "scene_camera.near": [0.5, 2.0], "scene_camera.far": [5.0, 50.0], "near_blur.times": [2, 4]}  # fmt: skip
 VARY = {"vary_move": [0.1, 0.2, 0.05], "vary_scale": 0.4, "vary_turn": [30.0, 20.0, 60.0]}
 # what else has to be set before some settings do anything; every setting of the type is also tried under these
 UNDER: dict[str, list[dict]] = {
@@ -210,7 +212,7 @@ UNDER: dict[str, list[dict]] = {
     "value_switch": [{"wired": {"switch": ["yes.value"]}}, {"switch": True, "wired": {}}, {"wired": {"switch": ["yes.value"], "no": ["pos.position"]}}], "value_rotate_vector": [{"angle": 40.0, "wired": {"vector": ["pos.position"]}}],
     "value_brick": [{"scale": 2.0, "wired": {"at": ["pos.position"]}}, {"scale": 6.0, "squash": 0.6, "wired": {"at": ["pos.position"]}}, {"scale": 6.0, "mortar": 0.2, "wired": {"at": ["pos.position"]}}], "value_sound": [{"file": "FILES/tones.wav", "size": "512", "low": 1000.0, "wired": {}}],
     "shape_join": [{"by": "number", "wired": {"geometry": ["sheet.geometry"]}}, {"by": "along edges", "wired": {"geometry": ["sheet.geometry"]}}], "near_cluster": [{"distance": 0.6, "wired": {}}], "group_create": [{"mode": "attribute"}, {"mode": "attribute", "value": 0.2}],
-    "text_from_points": [{"wired": {"geometry": ["sheet.geometry"]}, "name": "material"}], "attribute_promote": [{"name": "about", "to": "point", "wired": {"geometry": ["told.geometry"]}}], "sim_begin": [{"frame": 8}], "text_file": [{"frame": 24}], "field_copy_to_points": [{"wired": {"field": ["fpost.field"], "points": ["crated.geometry"]}}],
+    "text_from_points": [{"wired": {"geometry": ["worded_corners.geometry"]}}, {"wired": {"geometry": ["worded_all.geometry"]}}, {"wired": {"geometry": ["sheet.geometry"]}, "name": "material"}], "attribute_promote": [{"name": "about", "to": "point", "wired": {"geometry": ["told.geometry"]}}], "sim_begin": [{"frame": 8}], "text_file": [{"frame": 24}], "field_copy_to_points": [{"wired": {"field": ["fpost.field"], "points": ["crated.geometry"]}}],
     "function_input": [{"unwired": 1.0}], "text_warning": [{"show": True}], "text_change": [{"change": "trim", "text": "  a b  "}], "field_edge_bevel": [], "instance_realize": [{"wired": {"geometry": ["nested.geometry"]}}],
     "curve_normal": [{"how": "level"}, {"how": "free"}], "value_matrix_apply": [{"wired": {"vector": ["pos.position"], "matrix": ["mat2.matrix"]}}], "function_use": [{"wired": {"function": ["func.value"], "a": ["vna.number"], "b": ["vnb.number"]}}], "edge_paths_curves": [{"wired": {"geometry": ["sheet.geometry"]}}], "attribute_transfer": [{"names": "nobody"}], "field_paint": [], "shape_bounds": [{"wired": {"geometry": ["ball.geometry"]}}],
 }  # fmt: skip
@@ -326,6 +328,8 @@ def held(v, on: Geometry, frame: float, came: dict[str, Geometry] | None = None)
         same = n > 1 and bool((flat == flat[:1]).all())
         rows = [[number(x) for x in r] if v.size > 1 or isinstance(v, V.Matrix) else number(r[0]) for r in flat[:1 if same else n]] if isinstance(v, V.Value) else [[number(x) for x in r] for r in flat[:1 if same else n]]
         return {"is": "matrix" if isinstance(v, V.Matrix) else "value", "kind": getattr(v, "kind", ""), **({"everywhere": rows[0]} if same else {"rows": rows})}
+    if isinstance(v, str):
+        return answer(no_paths(v))
     if isinstance(v, FieldModel):
         return answer(v) | {"rays": rays(v)} | ({"tags": answer(v.tags)} if v.tags else {})  # what each part is made of, and what it is like inside
     if isinstance(v, Geometry):
@@ -549,11 +553,10 @@ class Asker:
         def one(why, case):
             got = self.ask(case)
             text = got.get("refused")
-            if text and text not in said and len(said) < 9:
+            if text and text not in said and len(said) < 10:
                 said.add(text)
                 self.keep(f"wrong: {why}", case)
 
-        kinds = kinds_of(t)
         for name, spec in t.params.items():
             if spec.choices and not any("must be one of" in s for s in said):
                 one("no such choice", self.case({**self.base, name: "nobody"}))
@@ -572,19 +575,22 @@ class Asker:
                 one(f"{w} into {s.name}", self.case(self.base, {**self.wires, s.name: [w]}))
             if s.name in self.wires and len(self.wires) > 1:
                 one(f"{s.name} left open", self.case(self.base, {k: v for k, v in self.wires.items() if k != s.name}))
+        for s in t.inputs[:1]:
+            one("a wire of another kind", self.case(self.base, {**self.wires, s.name: ["fox.text" if s.type != "text" else "sheet.geometry"]}))
         for name, spec in t.params.items():
             if spec.text:
+                one("a number for a text", self.case({**self.base, name: 5}))
                 for bad in BAD:
                     one(f"{name} = {bad!r}", self.case({**self.base, name: bad}, {k: v for k, v in self.wires.items() if k != name}))
             elif spec.toggle:
                 one("neither on nor off", self.case({**self.base, name: 2}))
-        del kinds
-
     def everything(self) -> None:
         t = self.t
         self.keep("wired", self.case(self.base))
         if self.wires:
             self.keep("nothing wired in", self.case(self.base, {}))
+        elif t.inputs:
+            self.keep("something wired in", self.case(self.base, {s.name: [(VALUES["number"] if s.type == "value" else OTHERS[s.type])[0]] for s in t.inputs[:1]}))
         kinds = kinds_of(t)
         if "any" in kinds.values():
             for what, row in ANY.items():
@@ -623,10 +629,11 @@ class Asker:
 HARDER: set[str] = set()
 STEP = {"offset": ["pos.normal"], "position": ["pos.position"]}
 EXTRA: dict[str, list[dict]] = {
+    "text_file": [{"name": "file wired", "wires": {"file": ["text_path.text"]}}], "value_attribute": [{"name": "name wired", "wires": {"name": ["word.text"]}}], "value_image_info": [{"name": "image wired", "wires": {"image": ["picture_path.text"]}}],
     "value_position_set": [{"name": "its own normal", "wires": {"geometry": [g], **STEP}} for g in ("flat.geometry", "crate.geometry", "ball.geometry")]
     + [{"name": "where", "wires": {"geometry": [g], **STEP, "where": ["yes.value"]}} for g in ("sheet.geometry",)] + [{"name": "position", "wires": {"geometry": ["crate.geometry"], "position": ["three.value"]}}],
     "field_lattice_deform": [{"name": f"counts = {c}", "settings": {"counts": c, "offsets": LATTICES[n]}} for n, c in ((12, [2, 3, 2]), (36, [3, 3, 4]))],
-    "merge_geometry": [{"name": "one input", "wires": {"geometry": ["sheet.geometry"]}}, {"name": "twice the same", "wires": {"geometry": ["crate.geometry", "crate.geometry"]}}, {"name": "copies and a mesh", "wires": {"geometry": ["copies.geometry", "sheet.geometry"]}}, {"name": "empty first", "wires": {"geometry": ["nothing.geometry", "ball.geometry"]}}],
+    "merge_geometry": [{"name": "wrong: one attribute of two kinds", "wires": {"geometry": ["sheet.geometry", "clashing.geometry"]}}, {"name": "one input", "wires": {"geometry": ["sheet.geometry"]}}, {"name": "twice the same", "wires": {"geometry": ["crate.geometry", "crate.geometry"]}}, {"name": "copies and a mesh", "wires": {"geometry": ["copies.geometry", "sheet.geometry"]}}, {"name": "empty first", "wires": {"geometry": ["nothing.geometry", "ball.geometry"]}}],
     "shape_sort": [{"name": f"{on}, by {by}, {'down' if down else 'up'}", "settings": {"on": on, "down": down}, "wires": {"geometry": ["sheet.geometry"], "by": [by], **({"group": ["whole.value"]} if g else {})}} for on in ("point", "prim") for by in ("vnb.number", "vi.number") for down in (False, True) for g in (False, True)],
     "output": [{"name": "nothing wired in", "wires": {}}], "scene_final": [{"name": "for the final picture", "final": True}],
     "field_boolean": [{"name": f"{m}, {s}", "settings": {"mode": m, "seam": s, "radius": 0.04}} for m in ("union", "subtract", "intersect") for s in ("sharp", "round", "chamfer", "smooth")],
@@ -678,7 +685,7 @@ def source(k: str) -> dict:
     used, links = needed({}, [(k, "", "", "")])
     g = G.Graph()
     for n, (kind, settings) in used.items():
-        g.add_node(kind, n, settings, pos=[0.0, 0.0])
+        g.add_node(kind, n, {a: real_paths(v) for a, v in settings.items()}, pos=[0.0, 0.0])
     for a, o, b, i in links:
         if b:
             g.connect(a, o, b, i)
@@ -700,7 +707,7 @@ def main(out: str, types: str, *names: str) -> None:
         multiprocessing.get_context("fork").Pool(1).apply(sources, (folder,))
     done, idle = {}, []
     with multiprocessing.get_context("fork").Pool(4, maxtasksperchild=4) as pool:
-        for kind, cases, quiet, took in pool.imap_unordered(one_type, kinds, chunksize=1):
+        for kind, cases, quiet, took in pool.imap_unordered(one_type, sorted(kinds, key=lambda k: k not in SLOW), chunksize=1):
             done[kind] = cases
             idle += [[kind, *q] for q in quiet]
             print(kind, len(cases), sum("refused" in c for c in cases), f"{took:.1f} s", flush=True)
