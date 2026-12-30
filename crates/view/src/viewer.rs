@@ -292,8 +292,15 @@ impl Viewer {
             if body.sorts() {
                 sorts.push(field);
             } else {
-                // every step matters everywhere, after "nothing here yet"
-                let cell = [(1u32 << packed.len()) - 1, 0, 0, 0, 1.0e6f32.to_bits()];
+                // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
+                let cell = [
+                    (1u32 << packed.len()) - 1,
+                    0,
+                    0,
+                    0,
+                    1.0e6f32.to_bits(),
+                    1.0f32.to_bits(),
+                ];
                 let all = &mut data[at + steps as usize..][..(body.cells.many() * Cells::BYTES) as usize];
                 all.copy_from_slice(&bytemuck::cast_slice(&cell).repeat(body.cells.many() as usize));
             }

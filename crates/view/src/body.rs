@@ -118,9 +118,10 @@ impl Body {
         matches!(self.shape, Shape::Round(_))
     }
 
-    /// Whether the card sorts its steps into cells.
+    /// Whether the card sorts its steps into cells. With seams it always does: it then works out how far a ray may go at once.
     pub(crate) fn sorts(&self) -> bool {
-        self.packed.len() > FEW
+        let seams = |r: &Recipe| r.steps.iter().any(|s| s.seam.size > 0.0);
+        self.packed.len() > FEW || matches!(&self.shape, Shape::Recipe(r) if seams(r))
     }
 
     /// Where a ray meets it, all in its units.

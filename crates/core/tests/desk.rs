@@ -272,7 +272,10 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.ask(second.ask(&camera, at(0.1)));
     desk.run("rename", [("label", "Pipe".into())]);
     let there = until(&desk, |s| {
-        s.scene.objects().iter().any(|(_, o)| o.text("label").is_some())
+        s.scene
+            .objects()
+            .iter()
+            .any(|(_, o)| o.text("label").is_some_and(|l| &**l == "Pipe"))
     });
     desk.ask(second.ask(&camera, at(0.2)));
     desk.run("select_none", []);
