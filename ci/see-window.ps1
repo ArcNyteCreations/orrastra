@@ -45,7 +45,7 @@ function Wait-For($what, $seconds, [scriptblock] $test) {
 # Once as it is, and once losing its graphics card twice: the window has to go on and follow its size.
 foreach ($lose in "", "5 1") {
     $name = if ($lose) { "-lost" } else { "" }
-    $losses = @(-split $lose).Count
+    $losses = @($lose -split " " | Where-Object { $_ }).Count
     $env:ORRASTRA_LOSE_CARD = $lose  # crates/app/src/lost.rs
     $said = Join-Path (Resolve-Path $Pictures) "said$name.txt"
     $app = Start-Process $Program -PassThru -RedirectStandardError $said
