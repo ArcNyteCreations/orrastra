@@ -84,6 +84,8 @@ struct Pack {
     whole: AtomicBool,
     /// It was deleted. Who has it open can still read it.
     gone: AtomicBool,
+    /// Something in it could not be read, so nobody counts on the rest.
+    bad: AtomicBool,
     /// How many blocks in memory count on it.
     users: AtomicUsize,
     touched: AtomicU64, // seconds since the disk was opened, and one
@@ -104,6 +106,10 @@ impl Used {
     pub fn gone(&self) -> bool {
         self.0.pack.gone.load(Ordering::Relaxed)
     }
+
+    pub fn bad(&self) -> bool {
+        self.0.pack.bad.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Used {
@@ -120,6 +126,7 @@ impl Pack {
             blocks: Mutex::default(),
             whole: AtomicBool::new(false),
             gone: AtomicBool::new(false),
+            bad: AtomicBool::new(false),
             users: AtomicUsize::new(0),
             touched: AtomicU64::new(0),
         })
@@ -181,6 +188,7 @@ impl Disk {
         let stored = pack_file::squeezed(bytes);
         let mut writer = lock(&self.writer);
         let full = FULL.min(self.most() / 4); // or a small limit would have no room for a second one
+        writer.now.take_if(|now| now.pack.bad.load(Ordering::Relaxed));
         let is_full = |now: &Growing| now.end + stored.len() as u64 > full && now.end > FIRST;
         if writer.now.as_ref().is_some_and(is_full) {
             self.finish(&mut writer);
@@ -239,14 +247,15 @@ impl Disk {
         self.opened(&now.pack);
     }
 
-    /// Reads a block. When it can't be read or is not what it was, nobody finds it any more.
+    /// Reads a block. When it can't be read or is not what it was, the pack goes: what else is in it may be no better, and one
+    /// that stays would be found damaged again at every start.
     pub fn read(&self, sum: &Sum, at: &Used, into: &mut [u8]) -> Result<()> {
-        let did = self.file(&at.0.pack).and_then(|file| at.0.place.read(&file, sum, into));
-        if did.is_err() {
-            let mut index = lock(&self.index);
-            if index.places.get(sum).is_some_and(|s| Arc::ptr_eq(&s.pack, &at.0.pack)) {
-                index.places.remove(sum);
-            }
+        let pack = &at.0.pack;
+        let did = self.file(pack).and_then(|file| at.0.place.read(&file, sum, into));
+        if did.is_err() && !pack.bad.swap(true, Ordering::Relaxed) {
+            let _ = fs::remove_file(&pack.path);
+            let name = pack.path.file_name().and_then(|name| name.to_str());
+            self.gone(&mut lock(&self.looker), &[name.unwrap_or_default().into()]);
         }
         did
     }

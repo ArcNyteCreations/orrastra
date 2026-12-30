@@ -124,7 +124,9 @@ pub fn geometry(results: &Results, node: &str) -> Arc<Geometry> {
 
 /// The same as the window reads it: what was lost on the disk is made again.
 pub fn bytes_of(works: &Works, node: &str) -> Vec<u8> {
+    let began = Instant::now();
     loop {
+        assert!(began.elapsed() < Duration::from_secs(20), "it stays lost");
         let results = works.wait();
         assert!(results.wrong.is_empty(), "{:?}", results.wrong);
         let geometry = geometry(&results, node);

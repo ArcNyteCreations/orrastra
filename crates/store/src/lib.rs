@@ -107,6 +107,12 @@ struct Held {
     disk: Option<Used>,
 }
 
+impl Held {
+    fn lost(&self) -> bool {
+        self.memory.is_none() && self.disk.as_ref().is_none_or(Used::bad)
+    }
+}
+
 /// Where blocks are kept. Copies are the same store.
 #[derive(Clone)]
 pub struct Store(Arc<Shared>);
@@ -143,7 +149,8 @@ impl Store {
             None => self.0.block(sum, bytes.len(), None),
         };
         let mut held = lock(&block.held);
-        if held.memory.is_none() && held.disk.is_none() {
+        if held.lost() {
+            held.disk = None;
             let mut memory = Bytes::new(bytes.len(), &self.0.budget);
             memory.as_mut().copy_from_slice(bytes);
             held.memory = Some(Arc::new(memory));
@@ -343,6 +350,11 @@ impl Block {
 
     pub fn in_memory(&self) -> bool {
         lock(&self.0.held).memory.is_some()
+    }
+
+    /// Whether it is gone from the disk, or was in a file there that turned out to be damaged.
+    pub fn is_lost(&self) -> bool {
+        lock(&self.0.held).lost()
     }
 
     /// What is in it, from the disk when it is not in memory. Fails with [`Lost`] when it is not there any more.

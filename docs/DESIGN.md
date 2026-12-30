@@ -147,8 +147,8 @@ can show one node, each with its own place and origin.
   last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
 - **What took over a second to work out is kept there at once,** and what is slower to make than to read once the scene is left alone for two seconds. So it is there the next time, also after a crash. Formulas and shapes are never kept: they are made quicker than they are read.
 - **When it is full** the pack goes that was not used for longest, whole. 15% of the drive stay free of what is only kept for later. What is needed right now may use more, down to the last 1 GB, because the other way is to stop working.
-- **Anything there may be gone or wrong at any moment.** Files are never mapped and can be deleted while they are open, on Windows too. Each block is checked when it is read. One that is gone or damaged fails with `store::Lost`: the
-  engine then forgets all results with it and works them out again. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
+- **Anything there may be gone or wrong at any moment.** Files are never mapped and can be deleted while they are open, on Windows too. Each block is checked when it is read. One that is gone or damaged fails with `store::Lost`: its
+  pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
 - **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
 

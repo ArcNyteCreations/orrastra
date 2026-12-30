@@ -956,7 +956,11 @@ impl State {
             (Again::Gone | Again::Room(_), None) => {}
             (Again::Lost(sum), task) => {
                 task.iter_mut().for_each(|task| task.tries += 1);
-                let has = |made: &Made| made.data.iter().any(|d| blocks(d).any(|b| b.sum() == sum));
+                let has = |made: &Made| {
+                    made.data
+                        .iter()
+                        .any(|d| blocks(d).any(|b| b.sum() == sum || b.is_lost()))
+                };
                 gone.extend(self.made.iter().filter(|(_, made)| has(made)).map(|(key, _)| *key));
                 for key in &gone {
                     self.store.forget(key.bytes());
@@ -969,10 +973,11 @@ impl State {
         let counted = |task: &Task| task.job.is_none() && task.spec.waits() && !task.kept;
         let mut others: Vec<(Key, HashSet<Key>)> = vec![];
         let urgency = task.as_ref().map_or(Urgency::View, |task| task.urgency);
-        let mut specs: Vec<Arc<Spec>> = match &task {
-            Some(task) => vec![task.spec.clone()],
-            None => self.wanted().filter(|s| gone.contains(&s.key)).cloned().collect(),
-        };
+        let mut specs: Vec<Arc<Spec>> = task.iter().map(|task| task.spec.clone()).collect();
+        if let Again::Lost(_) = why {
+            let nowhere = |s: &&Arc<Spec>| !self.made.contains_key(&s.key) && !self.tasks.contains_key(&s.key);
+            specs.extend(self.wanted().filter(nowhere).cloned());
+        }
         let mut waiting: HashSet<Key> = specs.iter().map(|s| s.key).collect();
         for (key, other) in self.tasks.iter().filter(|(_, task)| !gone.is_empty() && counted(task)) {
             let lost = other.spec.inputs.iter().filter(|(_, from, _)| gone.contains(&from.key));
@@ -996,10 +1001,7 @@ impl State {
             self.tasks.get_mut(other).expect("it waits").missing += lost.len();
         }
         for round in self.whos.values_mut().flat_map(|who| &mut who.rounds) {
-            let wanted = round
-                .wants
-                .iter()
-                .any(|(_, s)| gone.contains(&s.key) && waiting.contains(&s.key));
+            let wanted = round.wants.iter().any(|(_, s)| waiting.contains(&s.key));
             if wanted || !round.needs.is_disjoint(&waiting) {
                 round.needs.extend(&needs);
             }

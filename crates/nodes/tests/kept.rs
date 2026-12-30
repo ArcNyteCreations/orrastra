@@ -19,21 +19,35 @@ use works::{Works, bytes_of, node, want, wire};
 macro_rules! slow {
     ($count:ident, $codes:ident) => {
         static $count: AtomicUsize = AtomicUsize::new(0);
-        static $codes: &[NodeCode] = &[NodeCode {
-            of: "attribute_create",
-            version: 1,
-            reads: &[],
-            sort: Sort::Rows,
-            work: |call| {
-                $count.fetch_add(1, Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(1100));
-                let place = Formula::place() * Formula::number(1.5);
-                let moved = call
-                    .geometry("geometry")?
-                    .set(call.bench, Domain::Point, &[("P", place)], None)?;
-                Ok(vec![moved.into()])
+        static $codes: &[NodeCode] = &[
+            NodeCode {
+                of: "attribute_create",
+                version: 1,
+                reads: &[],
+                sort: Sort::Rows,
+                work: |call| {
+                    $count.fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(1100));
+                    let place = Formula::place() * Formula::number(1.5);
+                    let moved = call
+                        .geometry("geometry")?
+                        .set(call.bench, Domain::Point, &[("P", place)], None)?;
+                    Ok(vec![moved.into()])
+                },
             },
-        }];
+            // and one that reads all there is
+            NodeCode {
+                of: "attribute_delete",
+                version: 1,
+                reads: &[],
+                sort: Sort::Rows,
+                work: |call| {
+                    let geometry = call.geometry("geometry")?;
+                    geometry.blocks().try_for_each(|block| block.read().map(drop))?;
+                    Ok(vec![geometry.clone().into()])
+                },
+            },
+        ];
     };
 }
 
@@ -135,6 +149,45 @@ fn a_heavy_scene_is_there_again() {
         close(&damaged);
     }
     assert!(MADE.load(Ordering::Relaxed) > 1, "nobody noticed");
+}
+
+/// Its corners are the same blocks for all three. Once only the one that ran into the damage was made again.
+#[test]
+fn what_several_share_is_made_again_for_all() {
+    slow!(MADE, CODES);
+    let folder = tempfile::tempdir().unwrap();
+    let start = || Works::in_folder(folder.path(), true, 4, 1 << 30, CODES);
+    let mut scene = scene(300);
+    for (name, kind, from) in [
+        ("other", "attribute_create", "last"),
+        ("reads", "attribute_delete", "slow"),
+    ] {
+        node(&mut scene, name, kind, []);
+        wire(&mut scene, &format!("{from}.geometry"), &format!("{name}.geometry"));
+    }
+    let first = start();
+    let mut seen = HashSet::new();
+    for name in ["slow", "other"] {
+        first.work(&scene, [name]);
+        until_kept(&first, &mut seen);
+    }
+    let right = bytes_of(&first, "other");
+    close(&first);
+
+    // in many blocks, but in none of the records, which are small
+    for pack in files(folder.path(), "pack") {
+        let mut bytes = fs::read(&pack).unwrap();
+        let far = bytes.len() / 24;
+        bytes.iter_mut().step_by(far).skip(1).for_each(|b| *b ^= 4);
+        fs::write(&pack, bytes).unwrap();
+    }
+    let next = start();
+    next.work(&scene, ["slow", "other"]);
+    assert_eq!(MADE.load(Ordering::Relaxed), 2, "they were not kept");
+    next.work(&scene, ["slow", "other", "reads"]);
+    assert!(bytes_of(&next, "other") == right);
+    assert!(MADE.load(Ordering::Relaxed) > 2, "nobody noticed");
+    close(&next);
 }
 
 /// They run at the same time, with so little memory that they count on the disk.
