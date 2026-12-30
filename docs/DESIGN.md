@@ -151,5 +151,5 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 
 ## Not in this stage
 
-Autosave and the journal, recovery, a lost card, loading in chunks, sandboxing, AI connection: stage 2. The design leaves room: states are complete
-and cheap to hand to a saving job, commands can be written down, and results are found by key, so they can live on disk.
+Autosave and the journal, recovery, a lost card, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
+above (objects get a place of their own, files get a format of our own, the journal holds changes and not commands), is in [STAGE2.md](STAGE2.md).
