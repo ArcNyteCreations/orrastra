@@ -44,7 +44,8 @@ jobs:
         run: |
           ../../ci/qt/get.sh "$(cygpath -m "$RUNNER_TEMP")/qt"
           echo "QMAKE=$(cygpath -m "$RUNNER_TEMP")/qt/Library/bin/qmake6.exe" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked
+      - name: Build  # Qt is on the PATH only here and for packing, so that the packed program is tried without it
+        run: PATH="$(cygpath "$RUNNER_TEMP")/qt/Library/bin:$PATH" cargo build --release --locked
       - name: Pack, with Qt, Python and the licences of everything inside
         run: |
           cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -54,7 +55,7 @@ jobs:
           cp target/release/orrastra-qt.exe ../../LICENSE dist/
           cp ../../assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
           cp ../../assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
-          PATH="$PATH:/c/Program Files/LLVM/bin" python ../../ci/qt/pack.py "$(cygpath -m "$RUNNER_TEMP")/qt" dist
+          PATH="$PATH:/c/Program Files/LLVM/bin:$(cygpath "$RUNNER_TEMP")/qt/Library/bin" python ../../ci/qt/pack.py "$(cygpath -m "$RUNNER_TEMP")/qt" dist
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
           tar -xzf python.tar.gz -C dist

@@ -68,6 +68,9 @@ fn main() {
         builder.cc_builder(|cc| {
             let gui = headers.join("QtGui").join(&version);
             cc.include(&gui).include(gui.join("QtGui"));
+            if cfg!(windows) {
+                cc.include(headers.join("..")); // Vulkan's headers; Linux has them in its own place
+            }
         })
     };
     builder.build();

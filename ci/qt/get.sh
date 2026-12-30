@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Puts Qt into a new folder, from the packages listed beside this file, each checked against its checksum:
 #     ci/qt/get.sh FOLDER
-# Then build with QMAKE set to FOLDER/bin/qmake6 (Linux) or FOLDER/Library/bin/qmake6.exe (Windows).
-# To take a newer Qt: `micromamba create --dry-run --json --platform win-64 -c conda-forge qt6-main=VERSION` names the packages.
+# Then build with QMAKE set to FOLDER/bin/qmake6 (Linux) or
+# FOLDER/Library/bin/qmake6.exe (Windows; also put FOLDER/Library/bin on the PATH, Qt's own tools need it).
+# To take a newer Qt: `micromamba create --dry-run --json --platform win-64 -c conda-forge qt6-main=VERSION
+# libvulkan-headers` names the packages (Linux: linux-64, and the headers from the system).
 set -euo pipefail
 case "$(uname -s)" in
     Linux) kind=linux-64 sum=73ffc9f5294c552c6abf3c647a014e3076a19e6dccd01286302e923a1cba9d1d ;;
