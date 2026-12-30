@@ -107,6 +107,12 @@ impl Filter {
         };
     }
 
+    /// Whether a note has this in it.
+    fn noted(&self, note: Option<&Value>) -> bool {
+        let note = note.and_then(Value::text).map(|n| n.to_lowercase());
+        note.is_some_and(|n| n.contains(&self.query.to_lowercase()))
+    }
+
     fn fits(&self, state: &State, picked: &HashSet<&Name>, line: &Line) -> bool {
         let (scene, id) = (&state.scene, &line.id);
         let object = scene.objects().get(id).filter(|_| line.kind.is_object());
@@ -137,10 +143,13 @@ impl Filter {
                 true => (label.to_string(), self.query.clone()),
                 false => (label.to_lowercase(), self.query.to_lowercase()),
             };
-            if self.exact {
-                label == query
-            } else {
-                label.contains(&query)
+            let note = match line.kind {
+                RowKind::Collection => scene.collections().get(id).and_then(|c| c.all().get("note")),
+                _ => object.and_then(|o| o.all().get("note")),
+            };
+            match self.exact {
+                true => label == query,
+                false => label.contains(&query) || self.noted(note),
             }
         };
         line.kind != RowKind::Scene && (self.query.is_empty() || named()) && states() != (self.not && self.has_states())

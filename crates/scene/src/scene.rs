@@ -594,7 +594,12 @@ impl Scene {
 
     /// Every text outside nodes, objects and collections.
     pub(crate) fn each_text(&self, but: &[&str], how: &mut dyn FnMut(&str)) {
-        for (_, value) in self.top.iter().chain(self.graph.iter()).filter(|(name, _)| !but.contains(&&***name)) {
+        for (_, value) in self
+            .top
+            .iter()
+            .chain(self.graph.iter())
+            .filter(|(name, _)| !but.contains(&&***name))
+        {
             value.changed(but, &mut |v| {
                 v.text().into_iter().for_each(&mut *how);
                 None

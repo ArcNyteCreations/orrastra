@@ -380,6 +380,13 @@ impl Jobs {
         (0..many).for_each(|_| self.0.call(urgency));
     }
 
+    /// Stops the job of this key. False when there is none.
+    pub fn stop(&self, key: &str) -> bool {
+        let todo = lock(&self.0.todo);
+        let job = todo.all.values().find(|job| *job.key == *key && !job.stopped());
+        job.inspect(|job| job.stop()).is_some()
+    }
+
     /// Whether it was ended. Nothing new begins then.
     pub fn over(&self) -> bool {
         lock(&self.0.todo).over

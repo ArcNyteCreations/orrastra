@@ -72,7 +72,7 @@ impl Form {
 }
 
 /// A box in the upper middle of the window.
-fn middle(whole: Rect, w: f32, h: f32) -> Rect {
+pub fn middle(whole: Rect, w: f32, h: f32) -> Rect {
     let w = w.min(whole.w - 20.0);
     rect(
         whole.x + (whole.w - w) / 2.0,
@@ -88,6 +88,7 @@ impl Inside {
         self.form_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
+        self.files_box(ui, whole);
         self.report_box(ui, whole);
     }
 

@@ -172,7 +172,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 2),
                 "Save a copy elsewhere, and go on with this file",
                 outside(|d, s, a| {
-                    d.save_file(s, named(path(a)?), true);
+                    d.save_file(s, elsewhere(s, a)?, true);
                     Ok(())
                 }),
             )
@@ -314,7 +314,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 4),
                 "Write the scene with everything it uses into one file, to send it or put it away",
                 outside(|d, s, a| {
-                    let (to, desk) = (named(path(a)?), d.clone());
+                    let (to, desk) = (elsewhere(s, a)?, d.clone());
                     let (scene, from) = (s.scene.clone(), s.file.clone().or_else(|| s.beside.clone()));
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
@@ -488,9 +488,9 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![maybe(file("The file; all when left out"))],
             ..plain(
                 "forget_recent",
-                "Forget Recent File...",
+                "Clear Recent Files",
                 ("Files", 0),
-                "Take a file out of the list of recent files. The file itself stays",
+                "Empty the list of recent files. The files themselves stay",
                 outside(|d, _, a| {
                     let path = Some(PathBuf::from(a.text("path"))).filter(|p| !p.as_os_str().is_empty());
                     d.quietly(move |desk| desk.home().map_or(Ok(()), |h| h.forget(path.as_deref())));
@@ -499,14 +499,15 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            inputs: vec![file("What to show")],
+            inputs: vec![maybe(file("What to show; the scene's own file when left out"))],
             ..plain(
                 "show_in_folder",
-                "Show in Folder...",
-                ("Files", 0),
-                "Show a file where it is, in the system's own window",
-                outside(|d, _, a| {
-                    let path = path(a)?;
+                "Show in Folder",
+                ("File", 5),
+                "Show the scene's file where it is, in the system's own window",
+                outside(|d, s, a| {
+                    let own = s.file.clone().filter(|_| a.text("path").is_empty());
+                    let path = own.map_or_else(|| path(a), Ok).context(NO_FILE)?;
                     d.quietly(move |_| show(&path));
                     Ok(())
                 }),
@@ -550,6 +551,22 @@ fn named(mut path: PathBuf) -> PathBuf {
     path
 }
 
+/// The same, and not the file the scene itself is in.
+fn elsewhere(state: &State, args: &Args) -> Result<PathBuf> {
+    let path = named(path(args)?);
+    let same = |own: &PathBuf| {
+        *own == path
+            || own
+                .canonicalize()
+                .is_ok_and(|a| path.canonicalize().is_ok_and(|b| a == b))
+    };
+    ensure!(
+        !state.file.as_ref().is_some_and(same),
+        "That is the file of this scene. Choose another name"
+    );
+    Ok(path)
+}
+
 fn files(many: usize) -> String {
     format!("{many} file{}", if many == 1 { "" } else { "s" })
 }
@@ -558,7 +575,8 @@ fn things(many: usize) -> String {
     format!("{many} thing{}", if many == 1 { "" } else { "s" })
 }
 
-pub(crate) fn unused(scene: &Scene) -> (Vec<Name>, Vec<Name>) {
+/// What nothing in the scene uses: nodes, and nodes made of nodes.
+pub fn unused(scene: &Scene) -> (Vec<Name>, Vec<Name>) {
     // of a type that isn't worked out here yet nobody can say that it does nothing
     scene.unused(|kind| !orrastra_nodes::codes().any(|c| *c.of == *kind))
 }

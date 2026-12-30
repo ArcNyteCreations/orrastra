@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, anyhow};
 use orrastra_scene::{Map, Scene, Value, write_whole};
 
-use crate::lock;
+use crate::{Folders, lock};
 
 const MANY: usize = 20;
 
@@ -24,8 +24,8 @@ pub struct Recent {
     pub there: bool,
 }
 
-/// The person's own folder.
-pub struct Home(PathBuf);
+/// The person's own folders.
+pub struct Home(Folders);
 
 /// One change at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -36,26 +36,13 @@ pub(crate) fn seconds() -> i64 {
 }
 
 impl Home {
-    pub fn new(folder: PathBuf) -> Home {
-        Home(folder)
-    }
-
-    /// Where the system wants such things. None when it doesn't say.
-    pub fn usual() -> Option<Home> {
-        let from = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let folder = if cfg!(windows) {
-            from("APPDATA")?.join("Orrastra")
-        } else {
-            from("XDG_CONFIG_HOME")
-                .or_else(|| Some(std::env::home_dir()?.join(".config")))?
-                .join("orrastra")
-        };
-        Some(Home(folder))
+    pub fn new(folders: Folders) -> Home {
+        Home(folders)
     }
 
     /// The scene that New starts with, once the person saved one.
     pub(crate) fn startup(&self) -> PathBuf {
-        self.0.join("startup.orrastra")
+        self.0.person.join("startup.orrastra")
     }
 
     /// The scene for New. One that is damaged is set aside, and Orrastra's own is given with a word about it.
@@ -79,7 +66,7 @@ impl Home {
     }
 
     fn list(&self) -> PathBuf {
-        self.0.join("recent.json")
+        self.0.local.join("recent.json")
     }
 
     /// The newest first. Looks whether each is there, which can take long for one on a server that is gone.
@@ -144,7 +131,7 @@ impl Home {
         };
         let mut text = Map::default();
         text.set("files", Value::List(all.iter().map(one).collect()));
-        std::fs::create_dir_all(&self.0).with_context(|| format!("{} can't be made", self.0.display()))?;
+        std::fs::create_dir_all(&self.0.local).with_context(|| format!("{} can't be made", self.0.local.display()))?;
         write_whole(&self.list(), &mut Value::Map(text).write_short().as_bytes())
             .map_err(|e| anyhow!("The list of recent files was not written: {e:#}"))
     }

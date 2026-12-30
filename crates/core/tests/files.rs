@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Copied, Desk, Home, State};
+use orrastra_core::{Copied, Desk, Folders, Home, State};
 use orrastra_scene::{Name, Scene, Value};
 
 fn until<T>(desk: &Desk, what: impl Fn(&State) -> Option<T>) -> T {
@@ -162,7 +162,10 @@ fn saving_opening_and_going_back() {
     let file = |name: &str| folder.path().join(name);
     let at = |name: &str| file(name).to_string_lossy().into_owned();
     let desk = Desk::open(|| ());
-    desk.live_in(Home::new(file("home")));
+    desk.live_in(Home::new(Folders {
+        person: file("home"),
+        local: file("here"),
+    }));
     let is_at = |name: &str| {
         until(&desk, |s| {
             (s.file.as_ref() == Some(&file(name)) && !s.changed()).then_some(())

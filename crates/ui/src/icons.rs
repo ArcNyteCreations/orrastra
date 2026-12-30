@@ -23,6 +23,7 @@ icons![
     "console",
     "empty_arrows",
     "error",
+    "file_folder",
     "filter",
     "grid",
     "hide_off",
