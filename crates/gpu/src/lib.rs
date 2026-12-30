@@ -12,6 +12,7 @@
 //!
 //! Nothing here knows which window toolkit is in use.
 
+mod awake;
 mod card;
 mod painter;
 mod program;

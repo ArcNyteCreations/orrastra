@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::ffi::c_char;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use ash::prelude::VkResult;
 use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
+use crate::awake::Awake;
 use crate::card::{Checker, STUCK, turn};
 use crate::{Card, Format, Image, Work};
 
@@ -217,7 +218,7 @@ impl Screen {
         // `let_go` tells where the card can.
         unsafe {
             if to.let_go != vk::Fence::null() {
-                let began = Instant::now();
+                let began = Awake::now();
                 while let Err(e) = self.card.ask(|d| d.wait_for_fences(&[to.let_go], true, PATIENCE)) {
                     if e != vk::Result::TIMEOUT || began.elapsed() > STUCK {
                         return Err(e).context("the window does not let go of its image");

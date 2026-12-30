@@ -13,6 +13,7 @@ use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
 use raw_window_handle::RawDisplayHandle;
 
+use crate::awake::Awake;
 use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -45,8 +46,8 @@ pub struct Card {
     done: vk::Semaphore, // counts the works the card has finished
     name: String,
     lost: AtomicBool, // the driver was reset, or the card is gone: nothing works any more, for good
-    moved: Mutex<(u64, Instant)>, // how many works were done when it last finished one, and when that was
-    asking: Mutex<HashMap<ThreadId, Instant>>, // who waits for the driver to answer, and since when
+    moved: Mutex<(u64, Awake)>, // how many works were done when it last finished one, and when that was
+    asking: Mutex<HashMap<ThreadId, Awake>>, // who waits for the driver to answer, and since when
     #[cfg(test)]
     pub(crate) calls: Arc<Calls>,
     pub(crate) vulkan: Vulkan, // last, so it ends after the device
@@ -206,7 +207,7 @@ impl Card {
             done,
             name,
             lost: AtomicBool::new(false),
-            moved: Mutex::new((0, Instant::now())),
+            moved: Mutex::new((0, Awake::now())),
             asking: Mutex::default(),
             #[cfg(test)]
             calls: Arc::default(),
@@ -245,7 +246,7 @@ impl Card {
             return Err(vk::Result::ERROR_DEVICE_LOST);
         }
         let me = std::thread::current().id();
-        lock(&self.asking).insert(me, Instant::now());
+        lock(&self.asking).insert(me, Awake::now());
         let got = what(&self.device);
         lock(&self.asking).remove(&me);
         if matches!(got, Err(vk::Result::ERROR_DEVICE_LOST)) {
@@ -257,7 +258,7 @@ impl Card {
     /// How long the driver has not answered by now, to the thread that has waited longest.
     pub(crate) fn silent(&self) -> Duration {
         let asking = lock(&self.asking);
-        asking.values().map(Instant::elapsed).max().unwrap_or_default()
+        asking.values().map(Awake::elapsed).max().unwrap_or_default()
     }
 
     /// Fails when the card is lost, also one that has nothing to do: that one gets an empty work, and is asked whether it came
@@ -270,7 +271,7 @@ impl Card {
             if done < queue.sent {
                 return self.moves();
             }
-            *lock(&self.moved) = (done, Instant::now());
+            *lock(&self.moved) = (done, Awake::now());
             let count = [vk::SemaphoreSubmitInfo::default()
                 .semaphore(self.done)
                 .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -290,7 +291,7 @@ impl Card {
         let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) })?;
         let mut moved = lock(&self.moved);
         if moved.0 != done {
-            *moved = (done, Instant::now());
+            *moved = (done, Awake::now());
         } else if moved.1.elapsed() > STUCK {
             self.lose();
             return Err(vk::Result::ERROR_DEVICE_LOST);
@@ -403,7 +404,7 @@ impl Card {
                 .command_buffer_infos(&both)
                 .signal_semaphore_infos(&signal);
             if self.device.get_semaphore_counter_value(self.done) == Ok(queue.sent) {
-                *lock(&self.moved) = (queue.sent, Instant::now()); // it rested until now
+                *lock(&self.moved) = (queue.sent, Awake::now()); // it rested until now
             }
             self.ask(|d| d.queue_submit2(queue.queue, &[work], vk::Fence::null()))?;
         }

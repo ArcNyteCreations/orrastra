@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use ash::vk;
 
+use crate::awake::Awake;
 use crate::card::{Checker, STUCK, lock};
 use crate::screen::Place;
 use crate::things::Format;
@@ -168,7 +169,7 @@ where
     let first = screen.card().name().to_owned();
     let mut losses: Vec<Instant> = vec![];
     let mut refused: Option<(Instant, String)> = None;
-    let mut since: Option<Instant> = None; // when the card was lost that nothing was shown after yet
+    let mut since: Option<Awake> = None; // when the card was lost that nothing was shown after yet
     loop {
         let card = screen.card().clone();
         let shown = AtomicBool::new(false);
@@ -203,22 +204,24 @@ where
         let shown = shown.into_inner();
         if shown || since.is_none() {
             tell(News::Lost);
-            since = Some(Instant::now());
+            since = Some(Awake::now());
             losses.retain(|l| l.elapsed() < WHILE);
             losses.push(Instant::now());
+        }
+        let began = since.expect("set above");
+        if losses.len() == LOSSES || began.elapsed() > AWAY {
+            eprintln!("What the graphics card said last: {why:#}"); // no words for the person
         }
         if losses.len() == LOSSES {
             return Err(anyhow!(
                 "The graphics card stopped working three times within a minute, so Orrastra can't draw any more. Restart the \
-                 PC. If it happens again, install the newest driver for the card, from the website of its maker.\n\n\
-                 What the card said last: {why:#}"
+                 PC. If it happens again, install the newest driver for the card, from the website of its maker"
             ));
         }
-        let began = since.expect("set above");
         if began.elapsed() > AWAY {
-            return Err(
-                why.context("The graphics card stopped working, and nothing can be drawn on it since. Restart the PC")
-            );
+            return Err(anyhow!(
+                "The graphics card stopped working, and nothing can be drawn on it since. Restart the PC"
+            ));
         }
         let (place, checker) = (screen.place(), card.checker());
         // The driver takes a card away only when nobody holds it, and a window takes one at a time.
@@ -244,7 +247,7 @@ fn reopen<T>(
     place: &Place,
     checker: &Checker,
     name: &str,
-    lost: Instant,
+    lost: Awake,
     mut at_once: bool,
     shared: &(Mutex<Waiting<T>>, Condvar),
 ) -> Result<Option<Screen>> {
