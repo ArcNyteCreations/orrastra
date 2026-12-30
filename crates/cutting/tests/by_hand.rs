@@ -194,12 +194,13 @@ fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
     let letters = Letters::new(14.0).unwrap();
     type Change = Box<dyn Fn(&mut Tool)>;
     let changes: [(&str, Change); 6] = [
-        // its shadow falls over the tower's foot and the face
+        // tall, so it stands before the open and its shadow falls far over the face
         (
             "a block is raised",
             Box::new(|t| {
                 let mut new = t.cuts[0];
-                (new.kind, new.place.at, new.half, new.depth) = (Kind::Raise, [20.0, -60.0, 40.0], [15.0, 10.0], 50.0);
+                (new.kind, new.place.at, new.half, new.depth) =
+                    (Kind::Raise, [-150.0, -60.0, 40.0], [15.0, 10.0], 130.0);
                 t.cuts.push(new);
             }),
         ),
@@ -229,12 +230,16 @@ fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
             change(&mut tool);
             let now = first(&card, &mut look, &tool, &letters, rays);
             let fresh = first(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters, rays);
-            let off = now
-                .chunks(4)
-                .zip(fresh.chunks(4))
-                .filter(|(a, b)| a[0].abs_diff(b[0]) > 12)
+            // on an edge single pixels may fall to either side when the cells lie elsewhere, so look for 3 x 3 that differ
+            let wide = SIZE[0] as usize;
+            let differs = |i: usize| now[4 * i].abs_diff(fresh[4 * i]) > 12;
+            let off = (wide + 1..now.len() / 4 - wide - 1)
+                .filter(|&i| {
+                    let mut near = [i - wide - 1, i - 1, i + wide - 1].into_iter().flat_map(|a| a..a + 3);
+                    differs(i) && near.all(differs)
+                })
                 .count();
-            assert!(off < 60, "{what}: {off} pixels differ from a new picture");
+            assert_eq!(off, 0, "{what}: spots that differ from a new picture");
         }
     }
 }

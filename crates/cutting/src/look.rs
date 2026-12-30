@@ -213,7 +213,8 @@ impl Look {
             if let Some(i) = RAYS.iter().position(|r| *r == name) {
                 self.ray = took / (i + 1) as f32;
             } else if let Some(i) = SOME.iter().position(|r| *r == name) {
-                self.ray = self.ray.max(took / (i + 1) as f32); // all pixels would take at least that
+                // all pixels would take at least that; what an earlier picture took counts a little less each time
+                self.ray = (0.9 * self.ray).max(took / (i + 1) as f32);
             }
         }
         let [width, height] = canvas.size();
@@ -229,6 +230,8 @@ impl Look {
             .as_ref()
             .filter(|of| of.camera == camera && self.sum.bytes() == 16 * pixels);
         let changed = last.and_then(|of| shown.recipe.changed(&of.recipe));
+        // when the recipe is another one and nothing says where, all of it is drawn again
+        let last = last.filter(|_| sorted || changed.is_some());
         let (afresh, same) = (last.is_none(), last.is_some() && sorted);
         let grid = shown.recipe.cells(CELLS).expect("the block is always there");
         let samples = (BUDGET / self.ray).clamp(1.0, RAYS.len() as f32) as u32;
