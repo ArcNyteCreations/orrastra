@@ -1,0 +1,827 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Everything that is done to a scene goes to disk while it is done, on a thread of its own, so a crash or a power cut loses a
+//! second at most. The scene's thread only hands over states, which cost nothing to keep. What lies on disk, and how it is
+//! read again, is in `sessions.rs`.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use orrastra_scene::{FORMAT, Map, Name, Stamp, Touched, Value};
+
+use crate::desk::Picked;
+use crate::sessions::{self, Found, copy_text, line, way, without_long, write_picked};
+use crate::{State, Who, lock};
+
+/// What is written goes from the system to the disk itself this often.
+const SYNC: Duration = Duration::from_secs(1);
+/// A drag, picking and looking around are written this often while they go on.
+const DRAG: Duration = Duration::from_secs(1);
+/// The same for a drag that writes more than [`MUCH`] each time.
+const BIG_DRAG: Duration = Duration::from_secs(10);
+const MUCH: u64 = 1 << 20;
+/// A hand that holds still for so long may have let go.
+const RESTS: Duration = Duration::from_millis(300);
+/// The whole scene is written this often, and when the journal has grown longer than it, but not for less than [`LEAST`].
+const COPY: Duration = Duration::from_secs(300);
+const LEAST: u64 = 64 << 10;
+/// When the disk refused something, it is asked again after this.
+const AGAIN: Duration = Duration::from_secs(2);
+/// A scene that was brought back and is still there after this did not end Orrastra.
+const TRIED: Duration = Duration::from_secs(10);
+
+/// How things stand after something was done.
+pub(crate) struct Moment {
+    pub state: Arc<State>,
+    /// What was done, when the scene is another one now.
+    pub step: Option<Done>,
+    /// The version redo reaches last.
+    pub tip: u64,
+    /// Versions that can be asked for by other ways than undo: marks, and steps that were just dropped.
+    pub marks: Vec<(Name, u64)>,
+    pub spare: Option<u64>,
+    /// How many steps can be undone, and the version that undo ends at.
+    pub undo: usize,
+    pub oldest: u64,
+}
+
+pub(crate) struct Done {
+    pub before: Arc<State>,
+    pub name: Name,
+    pub who: Who,
+    pub touched: Touched,
+    /// The gesture it belongs to. The next step of the same gesture takes its place.
+    pub drag: Option<u64>,
+}
+
+/// Where the state of another scene comes from.
+pub(crate) enum Origin {
+    /// Made or opened: a new session begins.
+    New,
+    /// Brought back: its session goes on. Versions in it are lower than here by the last number.
+    Back(Box<Session>),
+}
+
+/// An open session, as far as its folder goes.
+pub(crate) struct Session {
+    folder: PathBuf,
+    lock: File,
+    /// Of the journals and copies in it, the last number used.
+    last: u64,
+    steps: HashMap<u64, (u64, u64)>, // each version: the one before it, and the journal it is in
+    copies: Vec<(u64, u64)>,         // number and version
+    first: u64,
+    shift: u64,
+}
+
+impl Session {
+    pub fn of(folder: PathBuf, lock: File, found: &Found, shift: u64) -> Session {
+        let all = ["journal-", "copy-"].map(|kind| sessions::numbered(&folder, kind));
+        Session {
+            last: all.iter().flatten().max().copied().unwrap_or(0),
+            steps: found.steps.iter().map(|(v, s)| (*v, (s.after, s.journal))).collect(),
+            copies: all[1]
+                .iter()
+                .filter_map(|n| Some((*n, sessions::copy_version(&folder, *n)?)))
+                .collect(),
+            first: found.first,
+            folder,
+            lock,
+            shift,
+        }
+    }
+}
+
+enum News {
+    Scene(Origin, Moment, Option<Stamp>),
+    Now(Moment, Option<Stamp>),
+}
+
+impl News {
+    fn moment(&self) -> &Moment {
+        match self {
+            News::Scene(_, m, _) | News::Now(m, _) => m,
+        }
+    }
+
+    /// Whether more of the same is likely to come at once: then only the newest is written, once a second.
+    fn goes_on(&self) -> bool {
+        match self {
+            News::Scene(..) => false,
+            News::Now(m, _) => m.step.as_ref().is_none_or(|s| s.drag.is_some()),
+        }
+    }
+
+    /// Whether this one says all that `last` did.
+    fn replaces(&self, last: &News) -> bool {
+        let (News::Now(new, _), News::Now(old, _)) = (self, last) else {
+            return false;
+        };
+        match (&new.step, &old.step) {
+            (Some(new), Some(old)) => new.drag.is_some() && new.drag == old.drag,
+            (None, None) => new.state.version == old.state.version, // picks belong to a version
+            _ => false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Line {
+    news: VecDeque<(News, Instant)>,
+    view: Option<Value>,
+    /// A whole copy is done, or could not be: in which session, its number, version and size.
+    copied: Option<(PathBuf, io::Result<(u64, u64, u64)>)>,
+    /// Everything has to be on the disk itself; whoever waits is told.
+    flush: Vec<std::sync::mpsc::Sender<bool>>,
+    /// Orrastra ends. Whether the person is done with the scene.
+    over: Option<bool>,
+}
+
+type Shared = Arc<(Mutex<Line>, Condvar)>;
+
+/// Hands to the thread that writes. Nothing here waits, but for [`Journal::flush`] and [`Journal::end`].
+pub(crate) struct Journal {
+    line: Shared,
+    trouble: Arc<Mutex<Option<String>>>,
+    folder: Arc<Mutex<Option<PathBuf>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Journal {
+    /// Sessions go into folders in `root`. `wake` is called when [`Journal::trouble`] changes.
+    pub fn start(root: PathBuf, wake: impl Fn() + Send + 'static) -> Journal {
+        let line = Shared::default();
+        let (trouble, folder) = (Arc::default(), Arc::default());
+        let mut writer = Writer {
+            root,
+            line: line.clone(),
+            trouble: Arc::clone(&trouble),
+            place: Arc::clone(&folder),
+            wake: Box::new(wake),
+            open: None,
+            view: None,
+            looked: None,
+            spoke: None,
+            again: None,
+        };
+        let thread = std::thread::Builder::new()
+            .name("journal".into())
+            .spawn(move || writer.run())
+            .expect("a thread can start");
+        Journal {
+            line,
+            trouble,
+            folder,
+            thread: Mutex::new(Some(thread)),
+        }
+    }
+
+    /// Another scene is open now.
+    pub fn scene(&self, origin: Origin, moment: Moment, stamp: Option<Stamp>) {
+        self.add(News::Scene(origin, moment, stamp));
+    }
+
+    /// Something was done. Gives back what need not be written any more, to be dropped where time doesn't matter.
+    pub fn now(&self, moment: Moment, stamp: Option<Stamp>) -> Option<impl Send + 'static> {
+        self.add(News::Now(moment, stamp))
+    }
+
+    fn add(&self, news: News) -> Option<News> {
+        let mut line = lock(&self.line.0);
+        let old = line.news.pop_back_if(|(last, _)| news.replaces(last));
+        line.news.push_back((news, Instant::now()));
+        drop(line);
+        self.line.1.notify_one();
+        old.map(|(news, _)| news)
+    }
+
+    /// Where the window looks.
+    pub fn view(&self, view: Value) {
+        lock(&self.line.0).view = Some(view);
+        self.line.1.notify_one();
+    }
+
+    /// Why nothing can be written, while that is so.
+    pub fn trouble(&self) -> Option<String> {
+        lock(&self.trouble).clone()
+    }
+
+    /// The folder of the session that is open.
+    pub fn folder(&self) -> Option<PathBuf> {
+        lock(&self.folder).clone()
+    }
+
+    /// Waits until everything so far is on the disk itself, but no longer than this. False when it is not.
+    pub fn flush(&self, longest: Duration) -> bool {
+        let (done, told) = std::sync::mpsc::channel();
+        lock(&self.line.0).flush.push(done);
+        self.line.1.notify_one();
+        told.recv_timeout(longest).unwrap_or(false)
+    }
+
+    /// Writes what is left and ends. `done` says that the person needs none of it any more; otherwise the next start offers it.
+    pub fn end(&self, done: bool) {
+        lock(&self.line.0).over = Some(done);
+        self.line.1.notify_one();
+        if let Some(thread) = lock(&self.thread).take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The session that is written to.
+struct Open {
+    session: Session,
+    number: u64,
+    file: File,
+    /// How much of the journal is whole, and whether something half written may follow.
+    good: u64,
+    torn: bool,
+    /// Since when something is with the system and not on the disk itself.
+    waits: bool,
+    synced: Option<Instant>,
+    /// What the journal says now.
+    state: Arc<State>,
+    tip: u64,
+    marks: Vec<(Name, u64)>,
+    spare: Option<u64>,
+    oldest: u64,
+    undo: usize,
+    stamp: Option<Stamp>,
+    /// Something was done in it.
+    changed: bool,
+    /// Since the last whole copy: how long, how much, and how big that copy was. `copying` while a new one is made.
+    since: Instant,
+    written: u64,
+    copy: u64,
+    copying: bool,
+    /// One is needed now, or as soon as five minutes are over.
+    fresh: bool,
+    dirty: bool,
+    /// Taken away once it is sure that this scene doesn't end Orrastra.
+    tried: Option<Instant>,
+    /// How much the last entry of a drag took.
+    much: u64,
+}
+
+struct Writer {
+    root: PathBuf,
+    line: Shared,
+    trouble: Arc<Mutex<Option<String>>>,
+    place: Arc<Mutex<Option<PathBuf>>>,
+    wake: Box<dyn Fn() + Send>,
+    open: Option<Open>,
+    view: Option<Value>, // that the journal has
+    looked: Option<Instant>,
+    /// When the last entry of a drag was written, or of picking.
+    spoke: Option<Instant>,
+    again: Option<Instant>,
+}
+
+impl Writer {
+    fn run(&mut self) {
+        let shared = self.line.clone();
+        let mut line = lock(&shared.0);
+        loop {
+            let now = Instant::now();
+            let over = line.over.is_some();
+            let hurry = over || !line.flush.is_empty();
+            let mut next: Option<Instant> = None;
+            let mut wait_for = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
+
+            if let Some(copied) = line.copied.take() {
+                drop(line);
+                let did = self.copied(copied);
+                line = self.tell(&shared, did);
+                continue;
+            }
+            // while the disk refuses, everything stays in line, but for one try before the end
+            if let Some(again) = self.again.filter(|t| *t > now && !hurry) {
+                line = wait(&shared, line, Some(again));
+                if line.over.is_none() && Instant::now() < again {
+                    continue;
+                }
+            }
+            if let Some((news, since)) = line.news.front() {
+                let due = if hurry || line.news.len() > 1 || !news.goes_on() {
+                    now
+                } else {
+                    let much = self.open.as_ref().is_some_and(|o| o.much > MUCH) && news.moment().step.is_some();
+                    let pace = if much { BIG_DRAG } else { DRAG };
+                    self.spoke.map_or(now, |last| (last + pace).min(*since + RESTS))
+                };
+                if due <= now {
+                    let (news, since) = line.news.pop_front().expect("just seen");
+                    drop(line);
+                    let went_on = news.goes_on();
+                    let did = self.write(&news);
+                    if went_on && did.is_ok() {
+                        self.spoke = Some(Instant::now());
+                    }
+                    let failed = did.is_err();
+                    line = self.tell(&shared, did);
+                    if failed {
+                        // it stays the first, unless a newer one of the same drag came meanwhile
+                        if line.news.front().is_none_or(|(newer, _)| !newer.replaces(&news)) {
+                            line.news.push_front((news, since));
+                        }
+                        if line.over.is_some() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                wait_for(due);
+            }
+            if let Some(view) = line.view.clone().filter(|v| self.view.as_ref() != Some(v))
+                && self.open.as_ref().is_some_and(|o| o.changed)
+            {
+                let due = self.looked.map_or(now, |t| t + DRAG);
+                if hurry || due <= now {
+                    drop(line);
+                    let did = self.look(view);
+                    line = self.tell(&shared, did);
+                    if self.again.is_none() || line.over.is_none() {
+                        continue;
+                    }
+                } else {
+                    wait_for(due);
+                }
+            }
+            if let Some(open) = self.open.as_mut().filter(|o| o.waits) {
+                let due = open.synced.map_or(now, |t| t + SYNC);
+                if hurry || due <= now {
+                    drop(line);
+                    let did = open.sync();
+                    line = self.tell(&shared, did);
+                    if self.again.is_none() || line.over.is_none() {
+                        continue;
+                    }
+                } else {
+                    wait_for(due);
+                }
+            }
+            if let Some(open) = &mut self.open {
+                if open.tried.is_some_and(|t| now >= t + TRIED) {
+                    open.tried = None;
+                    let _ = fs::remove_file(open.session.folder.join("tried"));
+                }
+                open.tried.iter().for_each(|t| wait_for(*t + TRIED));
+                let grown = open.written > open.copy.max(LEAST);
+                let long = open.dirty && now >= open.since + COPY;
+                let bare = hurry && line.over != Some(true) && open.is_bare() && self.again.is_none();
+                if !open.copying && (bare || !over && (grown || long || open.fresh)) {
+                    drop(line);
+                    self.make_copy();
+                    line = lock(&shared.0);
+                    continue;
+                }
+                if bare {
+                    line = wait(&shared, line, None); // until that copy is whole
+                    continue;
+                }
+                if !open.copying && open.dirty {
+                    wait_for(open.since + COPY);
+                }
+            }
+            line.flush
+                .drain(..)
+                .for_each(|f| f.send(self.again.is_none()).unwrap_or(()));
+            if over {
+                break;
+            }
+            line = wait(&shared, line, next);
+        }
+        let done = line.over.unwrap_or(false);
+        drop(line);
+        self.leave(done);
+    }
+
+    /// Remembers whether the disk takes what it is given, and lets the person know.
+    fn tell<'a>(&mut self, shared: &'a Shared, did: io::Result<()>) -> MutexGuard<'a, Line> {
+        let text = did.err().map(|e| e.to_string());
+        self.again = text.as_ref().map(|_| Instant::now() + AGAIN);
+        let mut trouble = lock(&self.trouble);
+        if *trouble != text {
+            *trouble = text;
+            drop(trouble);
+            (self.wake)();
+        } else {
+            drop(trouble);
+        }
+        let mut line = lock(&shared.0);
+        if self.again.is_some() {
+            line.flush.drain(..).for_each(|f| f.send(false).unwrap_or(()));
+        }
+        line
+    }
+
+    fn write(&mut self, news: &News) -> io::Result<()> {
+        match news {
+            News::Now(moment, stamp) => {
+                let Some(open) = &mut self.open else {
+                    return self.begin(&Origin::New, moment, stamp); // the disk had refused it so far
+                };
+                if !open.session.folder.is_dir() {
+                    self.open = None; // someone deleted it
+                    return self.begin(&Origin::New, moment, stamp);
+                }
+                open.now(moment, stamp)
+            }
+            News::Scene(origin, moment, stamp) => {
+                self.leave(true);
+                self.begin(origin, moment, stamp)
+            }
+        }
+    }
+
+    /// The scene of this session is no longer open.
+    fn leave(&mut self, done: bool) {
+        let Some(open) = self.open.take() else { return };
+        *lock(&self.place) = None;
+        let folder = open.session.folder.clone();
+        if !done {
+            return; // the lock goes, and the next start finds it
+        }
+        let _ = fs::remove_file(folder.join("tried"));
+        let (changed, copying) = (open.changed, open.copying);
+        if changed {
+            let _ = File::create(folder.join("closed"));
+        }
+        drop(open);
+        if !changed && !copying {
+            let _ = fs::remove_dir_all(folder); // otherwise the next start does it
+        }
+    }
+
+    fn begin(&mut self, origin: &Origin, moment: &Moment, stamp: &Option<Stamp>) -> io::Result<()> {
+        let session = match origin {
+            Origin::Back(session) => Session {
+                folder: session.folder.clone(),
+                lock: session.lock.try_clone()?,
+                last: session.last,
+                steps: session.steps.clone(),
+                copies: session.copies.clone(),
+                first: session.first,
+                shift: session.shift,
+            },
+            Origin::New => {
+                let (folder, lock) = new_folder(&self.root)?;
+                Session {
+                    folder,
+                    lock,
+                    last: 0,
+                    steps: HashMap::new(),
+                    copies: vec![],
+                    first: moment.state.version,
+                    shift: 0,
+                }
+            }
+        };
+        let back = matches!(origin, Origin::Back(_));
+        let (number, state) = (session.last + 1, moment.state.clone());
+        let folder = session.folder.clone();
+        let mut open = Open {
+            number,
+            file: File::options()
+                .append(true)
+                .create(true)
+                .open(folder.join(format!("journal-{number}")))?,
+            good: 0,
+            torn: false,
+            waits: false,
+            synced: None,
+            state,
+            tip: moment.tip,
+            marks: moment.marks.clone(),
+            spare: moment.spare,
+            oldest: moment.oldest,
+            undo: moment.undo,
+            stamp: stamp.clone(),
+            changed: back || moment.step.is_some(),
+            dirty: false,
+            since: Instant::now(),
+            written: 0,
+            copy: 0,
+            copying: false,
+            fresh: true,
+            tried: back.then(Instant::now),
+            much: 0,
+            session,
+        };
+        open.session.last = number;
+        let header = open.header(self.view.as_ref());
+        open.put(header)?;
+        if back {
+            let _ = fs::remove_file(folder.join("closed"));
+        }
+        *lock(&self.place) = Some(folder);
+        self.open = Some(open);
+        (self.wake)();
+        Ok(())
+    }
+
+    fn look(&mut self, view: Value) -> io::Result<()> {
+        let Some(open) = &mut self.open else { return Ok(()) };
+        self.looked = Some(Instant::now());
+        open.put([("view".into(), view.clone())].into_iter().collect())?;
+        self.view = Some(view);
+        Ok(())
+    }
+
+    /// Has the whole scene written by a thread of its own, as the journal has it now.
+    fn make_copy(&mut self) {
+        let Some(open) = &mut self.open else { return };
+        (open.copying, open.fresh) = (true, false);
+        (open.since, open.written, open.dirty) = (Instant::now(), 0, false);
+        open.session.last += 1;
+        let (number, state, line) = (open.session.last, open.state.clone(), self.line.clone());
+        let (folder, version) = (open.session.folder.clone(), open.own(state.version));
+        std::thread::spawn(move || {
+            let write = || {
+                let text = copy_text(&state.scene, version, &state.all_picked());
+                write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
+                Ok((number, version, text.len() as u64))
+            };
+            let did = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+            let did = did.unwrap_or_else(|_| Err(io::Error::other("Something in Orrastra broke")));
+            lock(&line.0).copied = Some((folder, did));
+            line.1.notify_one();
+        });
+    }
+
+    /// A copy is whole on the disk. From here on a new journal, and what nobody needs any more goes.
+    fn copied(&mut self, (folder, did): (PathBuf, io::Result<(u64, u64, u64)>)) -> io::Result<()> {
+        let view = self.view.clone();
+        let Some(open) = self.open.as_mut().filter(|o| o.session.folder == folder) else {
+            return Ok(());
+        };
+        open.copying = false;
+        let (number, version, bytes) = did.inspect_err(|_| open.fresh = true)?;
+        open.copy = bytes;
+        open.session.copies.push((number, version));
+        open.sync()?;
+        let next = open.session.last + 1;
+        let path = open.session.folder.join(format!("journal-{next}"));
+        let text = line(open.header(view.as_ref()));
+        write_whole(&path, text.as_bytes())?;
+        open.file = OpenOptions::new().append(true).open(&path)?;
+        (open.number, open.session.last) = (next, next);
+        (open.good, open.torn) = (text.len() as u64, false);
+        open.drop_old();
+        Ok(())
+    }
+}
+
+impl Open {
+    /// How the session numbers this version.
+    fn own(&self, version: u64) -> u64 {
+        version.saturating_sub(self.session.shift)
+    }
+
+    /// Whether nothing whole is on the disk yet that the journal could start from.
+    fn is_bare(&self) -> bool {
+        let from_file = self.stamp.is_some() && self.own(self.state.saved) == self.session.first;
+        self.changed && self.session.copies.is_empty() && !from_file
+    }
+
+    fn status(&self) -> Vec<(&'static str, Value)> {
+        let number = |n: u64| Value::Int(n as i64);
+        vec![
+            ("at", number(self.own(self.state.version))),
+            ("tip", number(self.own(self.tip))),
+            ("undo", number(self.undo as u64)),
+            ("objects", number(self.state.scene.objects().len() as u64)),
+        ]
+    }
+
+    fn on_disk(&self) -> Vec<(&'static str, Value)> {
+        let file = self.state.file.as_ref().map(|f| f.to_string_lossy());
+        vec![
+            ("saved", Value::Int(self.own(self.state.saved) as i64)),
+            ("file", file.map_or(Value::Null, |f| (&*f).into())),
+            ("stamp", self.stamp.as_ref().map_or(Value::Null, Stamp::write)),
+        ]
+    }
+
+    fn marked(&self) -> Value {
+        let all = self
+            .marks
+            .iter()
+            .map(|(name, v)| (name.clone(), Value::Int(self.own(*v) as i64)));
+        Value::Map(all.collect())
+    }
+
+    /// The first line of a journal says how things stand, so the ones before it can go.
+    fn header(&self, view: Option<&Value>) -> Map {
+        let mut all = vec![
+            ("format", Value::Int(FORMAT)),
+            ("first", Value::Int(self.session.first as i64)),
+            ("changed", self.changed.into()),
+            ("marks", self.marked()),
+            ("picked", write_picked(&self.state.all_picked())),
+        ];
+        all.extend(self.status());
+        all.extend(self.on_disk());
+        all.extend(view.map(|v| ("view", v.clone())));
+        entry(all)
+    }
+
+    fn now(&mut self, moment: &Moment, stamp: &Option<Stamp>) -> io::Result<()> {
+        let old = std::mem::replace(&mut self.state, moment.state.clone());
+        let before = (old.clone(), self.tip, self.undo, self.oldest, self.changed);
+        let on_side = (self.stamp.clone(), self.marks.clone());
+        (self.tip, self.undo, self.oldest) = (moment.tip, moment.undo, moment.oldest);
+        self.spare = moment.spare;
+        let did = self.write(&old, before.1, moment, stamp);
+        if did.is_err() {
+            // as the journal has it, so the next try finds the same to say
+            (self.state, self.tip, self.undo, self.oldest, self.changed) = before;
+            (self.stamp, self.marks) = on_side;
+        }
+        did
+    }
+
+    fn write(&mut self, old: &State, tip: u64, moment: &Moment, stamp: &Option<Stamp>) -> io::Result<()> {
+        let state = &moment.state;
+        let mut all = vec![];
+        let picked: Option<Picked>;
+        if let Some(step) = &moment.step {
+            let change = step.before.scene.change_to(&state.scene, step.touched.clone());
+            let Value::Map(change) = self.without_long(&Value::Map(change))? else {
+                unreachable!("a map stays one")
+            };
+            let (version, after) = (self.own(state.version), self.own(step.before.version));
+            all.extend([
+                ("step", Value::Int(version as i64)),
+                ("after", Value::Int(after as i64)),
+                ("name", Value::Text(step.name.clone())),
+                ("who", if step.who == Who::Script { "script" } else { "person" }.into()),
+                ("change", Value::Map(change)),
+            ]);
+            self.changed = true;
+            self.session.steps.insert(version, (after, self.number));
+            all.extend(self.status().into_iter().filter(|(n, _)| *n != "at" && *n != "tip"));
+            picked = Some(state.all_picked());
+        } else {
+            if old.version != state.version || tip != moment.tip {
+                all.extend(self.status());
+            }
+            picked = (old.all_picked() != state.all_picked() || !all.is_empty()).then(|| state.all_picked());
+        }
+        all.extend(picked.map(|p| ("picked", write_picked(&p))));
+        if (&old.file, old.saved) != (&state.file, state.saved) || self.stamp != *stamp {
+            self.stamp.clone_from(stamp);
+            all.extend(self.on_disk());
+        }
+        if self.marks != moment.marks {
+            self.marks.clone_from(&moment.marks);
+            all.push(("marks", self.marked()));
+        }
+        if all.is_empty() {
+            return Ok(());
+        }
+        self.dirty |= old.version != state.version;
+        let bytes = self.good;
+        self.put(entry(all))?;
+        if moment.step.is_some() {
+            self.much = self.good - bytes;
+        }
+        Ok(())
+    }
+
+    /// Long texts go into files of their own, which are on the disk before the line that names them.
+    fn without_long(&self, value: &Value) -> io::Result<Value> {
+        let folder = self.session.folder.join("big");
+        without_long(value, &mut |sum, text| {
+            let path = folder.join(sum);
+            if path.exists() {
+                return Ok(());
+            }
+            fs::create_dir_all(&folder)?;
+            write_whole(&path, text.as_bytes())
+        })
+    }
+
+    /// Adds a line, whole or not at all.
+    fn put(&mut self, what: Map) -> io::Result<()> {
+        if self.torn {
+            self.file.set_len(self.good)?;
+        }
+        let text = line(what);
+        self.torn = true;
+        self.file.write_all(text.as_bytes())?;
+        self.torn = false;
+        self.good += text.len() as u64;
+        self.written += text.len() as u64;
+        self.waits = true;
+        Ok(())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.synced = Some(Instant::now());
+        self.waits = false;
+        let did = self.file.sync_data();
+        if did.is_err() {
+            self.fresh = true; // nobody knows what the disk has now, so it gets all of it again
+        }
+        did
+    }
+
+    /// Deletes journals and copies that no version anyone can still ask for hangs on. The last two copies stay: when one is
+    /// damaged, the other and the journals between them give the same.
+    fn drop_old(&mut self) {
+        let keep = self
+            .session
+            .copies
+            .split_off(self.session.copies.len().saturating_sub(2));
+        let old = std::mem::replace(&mut self.session.copies, keep);
+        let folder = &self.session.folder;
+        old.iter()
+            .for_each(|(n, _)| drop(fs::remove_file(folder.join(format!("copy-{n}")))));
+
+        let steps = &self.session.steps;
+        let at = self.own(self.state.version);
+        let marks = self.marks.iter().map(|(_, v)| *v).chain(self.spare);
+        let ends = marks.chain([self.tip, self.oldest]).map(|v| self.own(v));
+        let ends = ends.chain(self.session.copies.iter().map(|(_, v)| *v));
+        let mut needed = HashSet::from([self.number]);
+        for end in ends {
+            let Some((down, up)) = way(at, end, |v| steps.get(&v).map(|s| s.0)) else {
+                continue;
+            };
+            needed.extend(down.iter().chain(&up).filter_map(|v| Some(steps.get(v)?.1)));
+        }
+        for n in sessions::numbered(folder, "journal-") {
+            if n < self.number && !needed.contains(&n) {
+                let _ = fs::remove_file(folder.join(format!("journal-{n}")));
+            }
+        }
+        self.session.steps.retain(|_, (_, journal)| needed.contains(journal));
+    }
+}
+
+fn entry(all: Vec<(&'static str, Value)>) -> Map {
+    let when = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let when = ("when", Value::Int(when.as_millis() as i64));
+    all.into_iter().chain([when]).map(|(n, v)| (n.into(), v)).collect()
+}
+
+fn new_folder(root: &Path) -> io::Result<(PathBuf, File)> {
+    fs::create_dir_all(root)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    for i in 0.. {
+        let folder = root.join(format!("{now}-{}-{i}", std::process::id()));
+        match fs::create_dir(&folder) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            did => did?,
+        }
+        // another Orrastra that looks around may hold it for a moment
+        for _ in 0..100 {
+            if let Some(held) = sessions::lock(&folder) {
+                return Ok((folder, held));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = fs::remove_dir_all(&folder);
+        break;
+    }
+    Err(io::Error::other(format!(
+        "{} can't be used for what a crash would lose",
+        root.display()
+    )))
+}
+
+/// Writes beside the place, then moves it there, so there is never half a file of that name.
+fn write_whole(path: &Path, what: &[u8]) -> io::Result<()> {
+    let fresh = path.with_extension("part");
+    let mut file = File::create(&fresh)?;
+    file.write_all(what)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&fresh, path)?;
+    #[cfg(unix)] // so the new name itself is on the disk too
+    if let Some(folder) = path.parent() {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
+fn wait<'a>(shared: &'a Shared, line: MutexGuard<'a, Line>, until: Option<Instant>) -> MutexGuard<'a, Line> {
+    let Some(until) = until else {
+        return shared.1.wait(line).unwrap_or_else(PoisonError::into_inner);
+    };
+    let left = until.saturating_duration_since(Instant::now());
+    shared
+        .1
+        .wait_timeout(line, left)
+        .unwrap_or_else(PoisonError::into_inner)
+        .0
+}

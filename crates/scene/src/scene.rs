@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::value::{group, quoted};
-use crate::{Map, Name, Object, Table, V3, Value, steps};
+use crate::{Map, Name, Object, Table, Touched, V3, Value, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
 pub const FORMAT: i64 = 1;
@@ -25,16 +25,17 @@ pub(crate) static WRITER: LazyLock<String> =
 /// What is not known here stays as it was read, at every level, and is written back.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    top: Map,   // the file's own entries in their order; "graph" only marks its place
-    graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
-    nodes: Table<Node>,
-    objects: Table<Object>,
+    pub(crate) top: Map,   // the file's own entries in their order; "graph" only marks its place
+    pub(crate) graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
+    pub(crate) nodes: Table<Node>,
+    pub(crate) objects: Table<Object>,
     // each finds objects: from their node, their parent, their label
     of_node: Pairs,
     of_parent: Pairs,
     of_label: Pairs,
-    wires: Wires,
+    pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+    pub(crate) touched: Touched,
 }
 
 type Pairs = Shared<(Name, Name), (), 64>;
@@ -61,13 +62,13 @@ pub struct Wire {
     pub out: Name,
     pub to: Name,
     pub into: Name,
-    all: Map,
+    pub(crate) all: Map,
 }
 
 /// Found from either end, by node and place in the file.
 #[derive(Clone, Default)]
-struct Wires {
-    into: Shared<(Name, u64), Arc<Wire>, 64>,
+pub(crate) struct Wires {
+    pub into: Shared<(Name, u64), Arc<Wire>, 64>,
     from: Shared<(Name, u64), Arc<Wire>, 64>,
     next: u64,
 }
@@ -80,10 +81,14 @@ impl std::fmt::Debug for Wires {
 
 impl Wires {
     fn add(&mut self, wire: Wire) {
-        self.next += 1;
-        let wire = Arc::new(wire);
-        self.from.insert_cow((wire.from.clone(), self.next), wire.clone());
-        self.into.insert_cow((wire.to.clone(), self.next), wire);
+        self.put(self.next + 1, wire);
+    }
+
+    pub fn put(&mut self, place: u64, wire: impl Into<Arc<Wire>>) {
+        self.next = self.next.max(place);
+        let wire = wire.into();
+        self.from.insert_cow((wire.from.clone(), place), wire.clone());
+        self.into.insert_cow((wire.to.clone(), place), wire);
     }
 
     fn of<'a>(all: &'a Shared<(Name, u64), Arc<Wire>, 64>, node: &str) -> impl Iterator<Item = (u64, &'a Arc<Wire>)> {
@@ -92,7 +97,7 @@ impl Wires {
             .map(|((_, place), w)| (*place, w))
     }
 
-    fn remove(&mut self, place: u64, wire: &Wire) {
+    pub fn remove(&mut self, place: u64, wire: &Wire) {
         self.from.remove_cow(&(wire.from.clone(), place));
         self.into.remove_cow(&(wire.to.clone(), place));
     }
@@ -108,7 +113,7 @@ impl Node {
         Node { kind: kind.into(), all }
     }
 
-    fn read(value: Value) -> Result<Node> {
+    pub(crate) fn read(value: Value) -> Result<Node> {
         let Value::Map(all) = value else {
             bail!("it is not a group of settings");
         };
@@ -163,6 +168,18 @@ impl Wire {
         }
     }
 
+    /// None when one of its ends is missing.
+    pub(crate) fn read(all: Map) -> Option<Wire> {
+        let end = |name| all.text(name).cloned();
+        Some(Wire {
+            from: end("from")?,
+            out: end("out")?,
+            to: end("to")?,
+            into: end("in")?,
+            all,
+        })
+    }
+
     /// The same wire, with all the file said about it, between other nodes.
     pub fn between(&self, from: &str, to: &str) -> Wire {
         let mut wire = self.clone();
@@ -207,6 +224,32 @@ impl Scene {
                 _ => bail!("it is not a scene"),
             }
         }
+        Scene::of(top)
+    }
+
+    /// Reads a scene that this Orrastra or an earlier one wrote into a journal: in the format it has, so that changes in that format fit.
+    /// [`Scene::brought_up`] comes after them.
+    pub fn read_as_it_is(text: &str) -> Result<Scene> {
+        match Value::read(text)? {
+            Value::Map(top) => Scene::of(top),
+            _ => bail!("it holds no scene"),
+        }
+    }
+
+    /// The same scene in the newest format.
+    pub fn brought_up(self) -> Result<Scene> {
+        match self.top.map("format") {
+            Some(header) if self.format() < FORMAT => Scene::read(&self.write_with(Value::Map(header.clone()))),
+            _ => Ok(self),
+        }
+    }
+
+    fn format(&self) -> i64 {
+        let version = self.top.map("format").and_then(|f| f.get("version"));
+        version.and_then(Value::number).map_or(FORMAT, |v| v as i64)
+    }
+
+    fn of(mut top: Map) -> Result<Scene> {
         let mut scene = Scene::default();
         if let Some(Value::Map(mut graph)) = top.get("graph").cloned() {
             if let Some(Value::Map(nodes)) = graph.get("nodes") {
@@ -228,23 +271,14 @@ impl Scene {
             if let Some(Value::List(links)) = graph.get("links") {
                 let mut loose = vec![];
                 for link in links.iter() {
-                    let end = |name| match link {
-                        Value::Map(m) => m.text(name).cloned(),
+                    let wire = match link {
+                        Value::Map(all) => Wire::read(all.clone()),
                         _ => None,
                     };
-                    let (Some(from), Some(out), Some(to), Some(into), Value::Map(all)) =
-                        (end("from"), end("out"), end("to"), end("in"), link)
-                    else {
-                        loose.push(link.clone());
-                        continue;
-                    };
-                    scene.wires.add(Wire {
-                        from,
-                        out,
-                        to,
-                        into,
-                        all: all.clone(),
-                    });
+                    match wire {
+                        Some(wire) => scene.wires.add(wire),
+                        None => loose.push(link.clone()),
+                    }
                 }
                 scene.loose = loose.into();
                 graph.set("links", Value::Null);
@@ -260,8 +294,7 @@ impl Scene {
 
     /// The format of the file it came from, when a newer Orrastra wrote it. What that one added is kept, and not shown.
     pub fn newer(&self) -> Option<i64> {
-        let version = self.top.map("format")?.get("version")?.number()? as i64;
-        (version > FORMAT).then_some(version)
+        Some(self.format()).filter(|version| *version > FORMAT)
     }
 
     /// The file's text, always in the newest format.
@@ -473,18 +506,34 @@ impl Scene {
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");
+        self.touched.nodes.push(name.into());
         self.nodes.set(name, node);
     }
 
     pub fn set_object(&mut self, id: &str, object: Object) {
         self.has("objects");
+        self.touched.objects.push(id.into());
         self.put_object(id, object);
     }
 
     fn put_object(&mut self, id: &str, object: Object) {
         self.forget(id, Some(&object));
         self.objects.set(id, object);
-        let (id, object) = self.objects.full(id).expect("just put in");
+        self.find(id);
+    }
+
+    /// The same at a place in the order, or gone.
+    pub(crate) fn put_object_at(&mut self, id: &str, what: Option<(u64, Object)>) {
+        self.forget(id, what.as_ref().map(|(_, object)| object));
+        self.objects.put(id, what);
+        self.find(id);
+    }
+
+    /// Writes down what finds an object.
+    fn find(&mut self, id: &str) {
+        let Some((id, object)) = self.objects.full(id) else {
+            return;
+        };
         let id = id.clone();
         let new = [
             object.node().cloned(),
@@ -504,6 +553,7 @@ impl Scene {
     }
 
     pub fn remove_object(&mut self, id: &str) {
+        self.touched.objects.push(id.into());
         self.forget(id, None);
         self.objects.remove(id);
     }
@@ -543,12 +593,14 @@ impl Scene {
 
     /// Removes a node with its wires.
     pub fn remove_node(&mut self, name: &str) {
+        self.touched.nodes.push(name.into());
         self.nodes.remove(name);
         let gone: Vec<_> = Wires::of(&self.wires.into, name)
             .chain(Wires::of(&self.wires.from, name))
             .map(|(place, w)| (place, w.clone()))
             .collect();
         for (place, wire) in gone {
+            self.touched.wires.push((wire.to.clone(), place));
             self.wires.remove(place, &wire);
         }
         if self.display().is_some_and(|d| &**d == name) {
@@ -558,6 +610,7 @@ impl Scene {
 
     pub fn add_wire(&mut self, wire: Wire) {
         self.has("links");
+        self.touched.wires.push((wire.to.clone(), self.wires.next + 1));
         self.wires.add(wire);
     }
 
@@ -568,6 +621,7 @@ impl Scene {
             .map(|(place, w)| (place, w.clone()))
             .collect();
         for (place, wire) in gone {
+            self.touched.wires.push((wire.to.clone(), place));
             self.wires.remove(place, &wire);
         }
     }

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, bail};
 
+use orrastra_scene::{Kind, Setting};
+
 use super::{Args, Command, Run, plain, text};
 use crate::Urgency;
 
@@ -62,19 +64,30 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+S"],
             words: "write store",
+            inputs: vec![replace()],
             ..plain(
                 "save",
                 "Save",
                 ("File", 1),
                 "Save the scene to its file",
-                outside(|d, s, _| {
+                outside(|d, s, a| {
                     let path = s
                         .file
                         .clone()
                         .ok_or_else(|| anyhow!("Use Save As first: this scene has no file yet"))?;
-                    d.save_file(s, path);
+                    d.save_file(s, path, a.is("replace"));
                     Ok(())
                 }),
+            )
+        },
+        Command {
+            words: "crash lost autosave last session unsaved",
+            ..plain(
+                "recover",
+                "Recover...",
+                ("File", 0),
+                "Open work that was not saved: after a crash, or closed in the last 7 days",
+                Run::Window(|l, _| l.recover = true),
             )
         },
         Command {
@@ -91,7 +104,7 @@ pub(super) fn list() -> Vec<Command> {
                     if path.extension().is_none() {
                         path.set_extension("orrastra");
                     }
-                    d.save_file(s, path);
+                    d.save_file(s, path, true);
                     Ok(())
                 }),
             )
@@ -103,5 +116,17 @@ fn path(args: &Args) -> Result<PathBuf> {
     match args.text("path") {
         "" => bail!("Which file?"),
         path => Ok(PathBuf::from(path)),
+    }
+}
+
+fn replace() -> Setting {
+    Setting {
+        kind: Kind::Switch,
+        default: false.into(),
+        ..text(
+            "replace",
+            "Replace",
+            "Also when someone else changed the file since. Theirs is kept beside it",
+        )
     }
 }

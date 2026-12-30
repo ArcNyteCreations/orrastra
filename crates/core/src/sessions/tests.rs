@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What is left of a session when Orrastra ends in the middle of writing it, made by hand from the files of a whole one.
+
+use super::*;
+use crate::{Desk, Folders};
+
+const LONGEST: Duration = Duration::from_secs(30);
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let there = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy(&entry.path(), &there),
+            false => drop(fs::copy(entry.path(), there).unwrap()),
+        }
+    }
+}
+
+fn go<const N: usize>(desk: &Desk, id: &str, args: [(&str, Value); N]) {
+    desk.run(id, args);
+    while desk.behind() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn open(home: &Path) -> Desk {
+    let folders = Folders {
+        person: home.join("person"),
+        local: home.join("local"),
+    };
+    Desk::open_in(Some(folders), || {})
+}
+
+/// The scene, and the names of the steps to undo and to redo.
+type Said = (String, Vec<Name>, Vec<Name>, Option<String>);
+
+fn said(folder: &Path) -> Result<Said> {
+    let back = bring_back(folder)?;
+    let names = |all: Vec<Undoable>| all.into_iter().map(|s| s.name).collect();
+    Ok((back.now.scene.write(), names(back.undo), names(back.redo), back.short))
+}
+
+/// Waits until a whole copy is done, with a new journal after it.
+fn copied(desk: &Desk) -> PathBuf {
+    let folder = desk.session().expect("it has begun");
+    loop {
+        assert!(desk.flush(LONGEST));
+        let (copies, journals) = (numbered(&folder, "copy-"), numbered(&folder, "journal-"));
+        if copies.last().is_some_and(|c| journals.last() > Some(c)) {
+            return folder;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn begun(home: &Path) -> (Desk, PathBuf) {
+    let desk = open(home);
+    go(&desk, "add_cube", []);
+    let folder = copied(&desk);
+    (desk, folder)
+}
+
+#[test]
+fn a_journal_cut_off_anywhere_keeps_what_came_before() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    go(&desk, "move", [("by", [1.0, 2.0, 3.0].into())]);
+    go(&desk, "undo", []);
+    go(&desk, "add_sphere", []);
+    go(&desk, "rename", [("label", "x".repeat(LONG + 1).as_str().into())]);
+    go(&desk, "undo", []);
+    assert!(desk.flush(LONGEST));
+    let last = *numbered(&folder, "journal-").last().unwrap();
+    let there = home.path().join("cut");
+    copy(&folder, &there);
+    let journal = fs::read(folder.join(format!("journal-{last}"))).unwrap();
+    let cut = |bytes: usize| {
+        fs::write(there.join(format!("journal-{last}")), &journal[..bytes]).unwrap();
+        said(&there).unwrap()
+    };
+    let ends: Vec<usize> = (1..=journal.len()).filter(|i| journal[i - 1] == b'\n').collect();
+    let whole: Vec<_> = ends.iter().map(|end| cut(*end)).collect();
+    assert_eq!(whole.last().unwrap().0, desk.now().scene.write());
+    assert!(whole.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
+    for bytes in 0..journal.len() {
+        match ends.iter().rposition(|end| *end <= bytes) {
+            Some(line) => assert_eq!(cut(bytes), whole[line], "cut at {bytes}"),
+            // A journal gets its name when its first line is on the disk. Should that fail, the copy beside it is there.
+            None => assert_eq!(cut(bytes).0, whole[0].0, "cut at {bytes}"),
+        }
+    }
+    desk.close();
+}
+
+#[test]
+fn a_stop_while_a_whole_copy_is_made_loses_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    let [before, after, there] = ["before", "after", "there"].map(|n| home.path().join(n));
+    // until the journal is longer than the scene
+    let first = numbered(&folder, "copy-").len();
+    while numbered(&folder, "copy-").len() == first {
+        let _ = fs::remove_dir_all(&before);
+        assert!(desk.flush(LONGEST));
+        copy(&folder, &before);
+        (0..20).for_each(|i| go(&desk, "move", [("by", [f64::from(i), 0.1, 0.0].into())]));
+        assert!(desk.flush(LONGEST));
+    }
+    copied(&desk);
+    copy(&folder, &after);
+    let end = said(&after).unwrap();
+    assert_eq!(end.0, desk.now().scene.write());
+    assert_eq!(end.1.len(), desk.history().done.len());
+
+    // the journal it began with has gone on until the copy was whole
+    let (copy_, journal) = (
+        *numbered(&after, "copy-").last().unwrap(),
+        *numbered(&after, "journal-").last().unwrap(),
+    );
+    let old = *numbered(&before, "journal-").last().unwrap();
+    let start = || {
+        let _ = fs::remove_dir_all(&there);
+        copy(&before, &there);
+        fs::copy(
+            after.join(format!("journal-{old}")),
+            there.join(format!("journal-{old}")),
+        )
+        .unwrap();
+    };
+    let half = |name: &str| {
+        let text = fs::read(after.join(name)).unwrap();
+        fs::write(there.join(name).with_extension("part"), &text[..text.len() / 2]).unwrap();
+    };
+    start();
+    let at_copy = said(&there).unwrap();
+    half(&format!("copy-{copy_}"));
+    assert_eq!(said(&there).unwrap(), at_copy);
+    fs::copy(after.join(format!("copy-{copy_}")), there.join(format!("copy-{copy_}"))).unwrap();
+    assert_eq!(said(&there).unwrap(), at_copy);
+    half(&format!("journal-{journal}"));
+    assert_eq!(said(&there).unwrap(), at_copy);
+    fs::copy(
+        after.join(format!("journal-{journal}")),
+        there.join(format!("journal-{journal}")),
+    )
+    .unwrap();
+    assert_eq!(said(&there).unwrap(), end);
+
+    // a copy that is damaged costs nothing
+    for name in [
+        format!("copy-{copy_}"),
+        format!("copy-{}", numbered(&after, "copy-")[0]),
+    ] {
+        start();
+        copy(&after, &there);
+        let mut text = fs::read(there.join(&name)).unwrap();
+        let middle = text.len() / 2;
+        text[middle] ^= 1;
+        fs::write(there.join(&name), text).unwrap();
+        assert_eq!(said(&there).unwrap(), end, "{name}");
+    }
+    desk.close();
+}
+
+#[test]
+fn a_damaged_entry_is_left_out_with_a_word() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    for x in [1.0, 2.0, 4.0] {
+        go(&desk, "add_sphere", []);
+        go(&desk, "move", [("by", [x, 0.0, 0.0].into())]);
+    }
+    assert!(desk.flush(LONGEST));
+    let end = said(&{
+        copy(&folder, &home.path().join("whole"));
+        home.path().join("whole")
+    })
+    .unwrap();
+    let last = format!("journal-{}", numbered(&folder, "journal-").last().unwrap());
+    let there = home.path().join("damaged");
+    copy(&folder, &there);
+    let text = fs::read_to_string(folder.join(&last)).unwrap();
+    let moved = text.match_indices("\"Move").nth(1).unwrap().0;
+    let mut text = text.into_bytes();
+    text[moved + 1] = b'Z';
+    fs::write(there.join(&last), text).unwrap();
+    let (scene, undo, _, short) = said(&there).unwrap();
+    assert!(short.unwrap().starts_with("One step could not be read"));
+    assert_eq!(undo.len(), end.1.len());
+    assert_eq!(scene.matches("Sphere").count(), end.0.matches("Sphere").count());
+    let gone = end.0.lines().zip(scene.lines()).filter(|(a, b)| a != b).count();
+    assert!(
+        gone > 0 && end.0.lines().count().abs_diff(scene.lines().count()) < 8,
+        "only one move is missing"
+    );
+    desk.close();
+}

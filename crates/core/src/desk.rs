@@ -10,18 +10,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{Name, Scene, Stamp, Touched, Value};
 use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command};
-use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
+use crate::journal::{Done, Journal, Moment, Origin, Session};
+use crate::sessions::{self, Back, Then};
+use crate::{Conflict, Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
 const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
-const STEPS: usize = 1000; // to undo; each costs only what it changed
+pub(crate) const STEPS: usize = 1000; // to undo; each costs only what it changed
 /// What all steps together may hold. The newest can always be undone, however big it is.
-const MOST_BYTES: usize = 1 << 30;
+pub(crate) const MOST_BYTES: usize = 1 << 30;
+/// Dropping as many undone steps is told.
+const WORTH_SAYING: usize = 4;
 const PICKS: usize = 100; // to go back to
 
 /// The scene and what goes with it, at one moment. It never changes: the next one replaces it.
@@ -44,6 +48,8 @@ pub struct State {
     /// Names what undo and redo would do now.
     pub undo: Option<Name>,
     pub redo: Option<Name>,
+    /// How many undone steps the last change dropped. They can be brought back until the next one.
+    pub spare: usize,
     /// The last thing done, when it can be done over with other inputs.
     pub last: Option<Arc<Last>>,
     /// Names what Repeat Last would do.
@@ -70,6 +76,8 @@ pub struct History {
     pub undone: Vec<(Name, Who)>,
     /// Steps before these were dropped.
     pub dropped: bool,
+    /// The names under which the scene is held, to fetch it again. The oldest first.
+    pub marks: Vec<Name>,
 }
 
 /// Something to tell the person, in words.
@@ -101,12 +109,14 @@ pub struct Ask {
     pub drag: Option<u64>,
 }
 
-enum Message {
+pub(crate) enum Message {
     Ask(Ask),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
     /// Another scene, its file, and the version it was asked for in place of.
-    Put(Scene, Option<PathBuf>, u64),
+    Put(Scene, Option<(PathBuf, Option<Stamp>)>, u64),
+    /// A session is read back from disk. The version it was asked for in place of.
+    Back(Box<Back>, u64),
     /// A version is on disk.
     Saved(Saved),
     /// What a script made of this state. The answer: nothing when it was put in, or the state it has to be made from anew.
@@ -121,11 +131,12 @@ enum Message {
     Over(Sender<()>),
 }
 
-struct Saved {
+pub(crate) struct Saved {
     opened: u64,
     version: u64,
     path: PathBuf,
     turn: u64,
+    stamp: Option<Stamp>,
 }
 
 /// What is picked: the objects, the active one, the nodes.
@@ -160,7 +171,7 @@ pub(crate) struct Asked {
 #[derive(Clone)]
 pub struct Desk {
     to: Sender<Message>,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 /// Saves are done one at a time, each in its turn.
@@ -168,6 +179,8 @@ pub struct Desk {
 struct Saves {
     turns: u64,
     done: HashMap<PathBuf, u64>,
+    /// What each file was like when it was opened or saved here, and in which opened scene.
+    stamps: HashMap<PathBuf, (u64, Stamp)>,
 }
 
 /// Whether the panels are being read, and whether there is something newer to read after that.
@@ -177,7 +190,7 @@ struct Reads {
     again: bool,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
@@ -192,11 +205,21 @@ struct Shared {
     saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
+    folders: Option<Folders>,
+    journal: Option<Journal>,
+    pub came: Mutex<Option<Value>>, // where a scene that was brought back was looked at from
+    pub conflict: Mutex<Option<Conflict>>,
 }
 
 impl Desk {
-    /// `wake` is called from other threads whenever there is something new to see.
+    /// A desk that keeps nothing of its own on disk.
     pub fn open(wake: impl Fn() + Send + Sync + 'static) -> Desk {
+        Desk::open_in(None, wake)
+    }
+
+    /// `wake` is called from other threads whenever there is something new to see. What is done goes into a session in the folders, so
+    /// a crash doesn't cost it.
+    pub fn open_in(folders: Option<Folders>, wake: impl Fn() + Send + Sync + 'static) -> Desk {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (to, from) = channel();
         let (used, drops) = channel::<Box<dyn Send>>();
@@ -211,6 +234,10 @@ impl Desk {
         let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
             move || wake()
+        });
+        let journal = folders.as_ref().map(|folders| {
+            let wake = wake.clone();
+            Journal::start(folders.local.join("sessions"), move || wake())
         });
         let desk = Desk {
             to,
@@ -229,6 +256,10 @@ impl Desk {
                 saves: Mutex::default(),
                 used: Mutex::new(used),
                 wake,
+                folders,
+                journal,
+                came: Mutex::default(),
+                conflict: Mutex::default(),
             }),
         };
         let mine = desk.clone();
@@ -259,6 +290,15 @@ impl Desk {
         &self.shared.engine
     }
 
+    /// Where what belongs to the person is kept. None in tests that leave nothing behind.
+    pub fn folders(&self) -> Option<&Folders> {
+        self.shared.folders.as_ref()
+    }
+
+    pub(crate) fn journal(&self) -> Option<&Journal> {
+        self.shared.journal.as_ref()
+    }
+
     pub fn python(&self) -> &Python {
         &self.shared.python
     }
@@ -278,7 +318,7 @@ impl Desk {
         self.tell_scene(Message::TakeBack(drag));
     }
 
-    fn tell_scene(&self, what: Message) {
+    pub(crate) fn tell_scene(&self, what: Message) {
         self.shared.behind.fetch_add(1, Ordering::AcqRel);
         let _ = self.to.send(what); // fails only while closing
     }
@@ -327,14 +367,22 @@ impl Desk {
         lock(&self.shared.slowest).clone()
     }
 
-    /// Ends jobs and scripts. Waits until what is being saved is on disk, so not for the window's thread.
+    /// Ends jobs and scripts, when the person is done. Waits until what is being saved is on disk, so not for the window's thread.
     pub fn close(&self) {
-        let (over, done) = channel();
+        self.finish(true);
+    }
+
+    /// Ends it all. `done` says that the person needs what is not saved no more.
+    pub(crate) fn finish(&self, done: bool) {
+        let (over, ended) = channel();
         if self.to.send(Message::Over(over)).is_ok() {
-            let _ = done.recv(); // a save that was just asked for is a job by now
+            let _ = ended.recv(); // a save that was just asked for is a job by now
         }
         self.python().end();
         self.jobs().end();
+        if let Some(journal) = self.journal() {
+            journal.end(done);
+        }
     }
 
     /// Asks the window for another picture, from any thread.
@@ -343,21 +391,28 @@ impl Desk {
     }
 
     /// `over` is the version that was open when this was asked for. What was changed since is not taken away.
-    pub(crate) fn put(&self, scene: Scene, file: Option<PathBuf>, over: u64) {
+    pub(crate) fn put(&self, scene: Scene, file: Option<(PathBuf, Option<Stamp>)>, over: u64) {
         let _ = self.to.send(Message::Put(scene, file, over));
     }
 
     /// Opens a scene in a job. What is open now stays until the new one is there.
     pub(crate) fn open_file(&self, path: PathBuf, over: u64) {
+        let path = std::path::absolute(&path).unwrap_or(path); // it has to be found after a crash, wherever that start is from
         let (desk, from) = (self.clone(), path.clone());
+        let (folders, mine) = (self.folders().cloned(), self.session());
         let name = format!("Opening {}", file_name(&path));
         self.jobs().start(
             "open",
             &name,
             Urgency::Hand,
-            move |_| orrastra_scene::open(&from),
-            move |scene| match scene {
-                Ok(scene) => {
+            move |_| {
+                let stamp = Stamp::of(&from).ok(); // first: what is changed while it is read counts as changed
+                let scene = orrastra_scene::open(&from)?;
+                let twice = folders.is_some_and(|f| sessions::others(&f.local.join("sessions"), &from, mine.as_deref()));
+                Ok((scene, stamp, twice))
+            },
+            move |did| match did {
+                Ok((scene, stamp, twice)) => {
                     if let Some(format) = scene.newer() {
                         let text = format!(
                             "{} was saved by a newer Orrastra (format {format}). What this one doesn't know is kept, but not shown",
@@ -365,15 +420,25 @@ impl Desk {
                         );
                         desk.tell(&text, true);
                     }
-                    desk.put(scene, Some(path), over);
+                    if twice {
+                        let text = format!(
+                            "{} is also open in another Orrastra. Whoever saves second is asked first",
+                            file_name(&path)
+                        );
+                        desk.tell(&text, true);
+                    }
+                    desk.put(scene, Some((path, stamp)), over);
                 }
                 Err(e) => desk.tell(&format!("{e:#}"), true),
             },
         );
     }
 
-    /// Saves the scene of this state in a job.
-    pub(crate) fn save_file(&self, state: &State, path: PathBuf) {
+    /// Saves the scene of this state in a job. When someone else changed the file since it was opened, the person is asked first,
+    /// and with `replace` theirs is kept beside it.
+    pub(crate) fn save_file(&self, state: &State, path: PathBuf, replace: bool) {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        *lock(&self.shared.conflict) = None;
         let (desk, to, from) = (self.clone(), path.clone(), state.file.clone());
         let (scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
         let turn = {
@@ -387,16 +452,43 @@ impl Desk {
             move |_| {
                 static ONE: Mutex<()> = Mutex::new(());
                 let _one = lock(&ONE);
-                let newest = lock(&all.shared.saves).done.get(&to).copied();
-                if newest.is_none_or(|n| n < turn) {
-                    orrastra_scene::save(&scene, &to, from.as_deref())?;
-                    lock(&all.shared.saves).done.insert(to, turn);
+                let (newest, known) = {
+                    let saves = lock(&all.shared.saves);
+                    (saves.done.get(&to).copied(), saves.stamps.get(&to).cloned())
+                };
+                if newest.is_some_and(|n| n > turn) {
+                    return Ok(known.map(|(_, stamp)| stamp)); // a later save is there already
                 }
-                Ok(())
+                if let Some((_, stamp)) = known.filter(|(of, _)| *of == opened)
+                    && to.exists()
+                    && !stamp.still(&to)?
+                {
+                    if !replace {
+                        let theirs = Stamp::of(&to)?;
+                        *lock(&all.shared.conflict) = Some(Conflict {
+                            file: to,
+                            bytes: theirs.bytes,
+                            written: theirs.written,
+                        });
+                        all.wake();
+                        bail!(Asks);
+                    }
+                    keep_theirs(&to)?;
+                }
+                orrastra_scene::save(&scene, &to, from.as_deref())?;
+                let stamp = Stamp::of(&to).ok();
+                let mut saves = lock(&all.shared.saves);
+                saves.done.insert(to.clone(), turn);
+                match &stamp {
+                    Some(stamp) => drop(saves.stamps.insert(to, (opened, stamp.clone()))),
+                    None => drop(saves.stamps.remove(&to)),
+                }
+                Ok(stamp)
             },
             move |did| match did {
-                Ok(()) => {
+                Ok(stamp) => {
                     let _ = desk.to.send(Message::Saved(Saved {
+                        stamp,
                         opened,
                         version,
                         path,
@@ -404,6 +496,7 @@ impl Desk {
                     }));
                     desk.tell(&format!("Saved {name}"), false);
                 }
+                Err(e) if e.is::<Asks>() => {}
                 Err(e) => desk.tell(&format!("{e:#}"), true),
             },
         );
@@ -471,6 +564,31 @@ impl Drop for ReadEnds {
     }
 }
 
+/// The person has to be asked before this can be saved.
+#[derive(Debug)]
+struct Asks;
+
+impl std::fmt::Display for Asks {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Someone else changed the file")
+    }
+}
+
+impl std::error::Error for Asks {}
+
+/// Copies a file that is about to be replaced to `shot (theirs).orrastra`.
+fn keep_theirs(path: &std::path::Path) -> Result<()> {
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ending) = (part(path.file_stem()), part(path.extension()));
+    let name = |i| match i {
+        1 => format!("{stem} (theirs).{ending}"),
+        _ => format!("{stem} (theirs {i}).{ending}"),
+    };
+    let free = (1..).map(|i| path.with_file_name(name(i))).find(|p| !p.exists());
+    std::fs::copy(path, free.expect("one is free")).context("The other file can't be kept, so nothing was saved")?;
+    Ok(())
+}
+
 fn file_name(path: &std::path::Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
@@ -532,6 +650,7 @@ pub(crate) fn number(answer: &Value) -> u64 {
     hash.finish()
 }
 
+#[derive(Clone)]
 struct Step {
     name: Name,
     who: Who,
@@ -558,6 +677,16 @@ struct File {
     path: Option<PathBuf>,
     version: u64,
     turn: u64,
+    stamp: Option<Stamp>,
+}
+
+/// Undone steps that a change dropped. They come back with one command until the next change.
+struct Spare {
+    /// The version it can be done at.
+    at: u64,
+    steps: VecDeque<Step>,
+    /// The change that dropped them goes when they come back, and is the spare then.
+    after_step: bool,
 }
 
 /// What only the scene's thread has.
@@ -573,6 +702,10 @@ struct Now {
     earlier: VecDeque<Picked>,
     later: Vec<Picked>,
     repeat: Option<Arc<Last>>,
+    spare: Option<Spare>,
+    marks: Vec<(Name, Arc<State>)>,
+    /// What the last change touched, for the journal.
+    touched: Option<Touched>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -583,6 +716,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             path: None,
             version: state.saved,
             turn: 0,
+            stamp: None,
         }],
         state,
         undo: VecDeque::new(),
@@ -592,7 +726,13 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         earlier: VecDeque::new(),
         later: vec![],
         repeat: None,
+        spare: None,
+        marks: vec![],
+        touched: None,
     };
+    if let Some(journal) = desk.journal() {
+        journal.scene(Origin::New, now.moment(), None);
+    }
     let mut line = VecDeque::new();
     desk.read_again();
     loop {
@@ -613,7 +753,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         let began = Instant::now();
         let last = now.state.clone();
-        let mut tell = None;
+        let (mut tell, mut origin) = (None, None);
         let asked = matches!(message, Message::Ask(_) | Message::TakeBack(_));
         let (id, did) = match message {
             Message::Over(done) => {
@@ -631,7 +771,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 ("undo".into(), Ok(()))
             }
             Message::Put(_, file, over) if now.state.changed() && now.state.version != over => {
-                let name = file.map_or("The other scene".into(), |f| file_name(&f));
+                let name = file.map_or("The other scene".into(), |(f, _)| file_name(&f));
                 let why = anyhow!("{name} was not opened, because you changed this scene meanwhile. Open it again");
                 ("open".into(), Err(why))
             }
@@ -641,12 +781,21 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 edit.pick(vec![]);
                 edit.state.opened = now.files.len() as u64;
                 now.open(desk, edit);
-                now.files.push(File {
-                    path: file,
-                    version: now.state.version,
-                    turn: 0,
-                });
+                let (path, stamp) = file.unzip();
+                now.opened(desk, path, stamp.flatten(), now.state.version);
+                origin = Some(Origin::New);
                 ("open".into(), Ok(()))
+            }
+            Message::Back(_, over) if now.state.changed() && now.state.version != over => {
+                let why =
+                    anyhow!("Nothing was brought back, because you changed this scene meanwhile. Ask for it again");
+                desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
+                ("recover".into(), Err(why))
+            }
+            Message::Back(back, _) => {
+                origin = Some(now.bring_back(desk, *back));
+                desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
+                ("recover".into(), Ok(()))
             }
             Message::Saved(s) => {
                 let file = &mut now.files[s.opened as usize];
@@ -655,6 +804,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                         path: Some(s.path),
                         version: s.version,
                         turn: s.turn,
+                        stamp: s.stamp,
                     };
                 }
                 ("saved".into(), Ok(()))
@@ -698,7 +848,8 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             let state = Arc::make_mut(&mut now.state);
             (state.file, state.saved) = (file.path.clone(), file.version);
         }
-        if !Arc::ptr_eq(&last, &now.state) {
+        let moved = !Arc::ptr_eq(&last, &now.state);
+        if moved {
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
@@ -706,6 +857,15 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 desk.read_again();
             }
             desk.wake();
+        }
+        if let Some(journal) = desk.journal()
+            && (moved || origin.is_some())
+        {
+            let (moment, stamp) = (now.moment(), now.files[now.state.opened as usize].stamp.clone());
+            match origin {
+                Some(origin) => journal.scene(origin, moment, stamp),
+                None => desk.used(journal.now(moment, stamp)),
+            }
         }
         if asked {
             desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
@@ -738,6 +898,9 @@ impl Now {
                 "select_next" => self.pick_back(false)?,
                 "adjust_last" => return self.adjust(desk, args.0.get("inputs")),
                 "repeat_last" => return self.repeat(desk),
+                "restore_undone" => self.restore_undone(desk)?,
+                "hold" => self.hold(desk, args.text("mark")),
+                "fetch" => self.fetch(desk, args.text("mark"))?,
                 _ => run(desk, &self.state, &args)?,
             }
             return Ok(());
@@ -786,6 +949,7 @@ impl Now {
                 going.redo = std::mem::take(&mut self.redo);
             }
             self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+            self.drops(desk, going.redo.clone(), !stepped);
         } else if stepped {
             self.redo = std::mem::take(&mut going.redo); // back where it began: as if nothing had been
         }
@@ -811,6 +975,7 @@ impl Now {
         edit.state.last = None;
         if edit.changed {
             let did = did.map(Arc::new);
+            self.touched = Some(edit.state.scene.take_touched());
             if let Some(drag) = &mut self.drag {
                 drag.over = true;
             }
@@ -829,8 +994,9 @@ impl Now {
                     desk.tell("The oldest steps can no longer be undone, to save memory", false);
                 }
             }
-            desk.used(self.redo.drain(..).map(|s| s.before).collect::<Vec<_>>());
             self.versions += 1;
+            let redo = std::mem::take(&mut self.redo);
+            self.drops(desk, redo, true);
             edit.state.version = self.versions;
             if did.is_some() {
                 self.repeat.clone_from(&did);
@@ -851,6 +1017,189 @@ impl Now {
         self.state = Arc::new(edit.state);
     }
 
+    /// The change just made drops these undone steps. They stay until the next one.
+    fn drops(&mut self, desk: &Desk, steps: VecDeque<Step>, tell: bool) {
+        let count = steps.len();
+        let new = (count > 0).then_some(Spare {
+            at: self.versions,
+            steps,
+            after_step: true,
+        });
+        desk.used(std::mem::replace(&mut self.spare, new).map(|s| s.steps));
+        if tell && count >= WORTH_SAYING {
+            let text = format!(
+                "{count} undone steps were dropped. Edit > Bring Back Undone Steps returns them, until the next change"
+            );
+            desk.tell(&text, false);
+        }
+    }
+
+    /// Brings back the undone steps that the last change dropped, to be redone. Done again, it brings back that change.
+    fn restore_undone(&mut self, desk: &Desk) -> Result<()> {
+        let spare = self.spare.take_if(|s| s.at == self.state.version);
+        let spare = spare.ok_or_else(|| anyhow!("No undone steps were dropped by the last change"))?;
+        let mut gone = std::mem::replace(&mut self.redo, spare.steps);
+        if spare.after_step
+            && let Some(step) = self.undo.pop_back()
+        {
+            let before = self.state.clone();
+            self.state = step.before.clone();
+            gone = VecDeque::from([Step { before, ..step }]);
+        }
+        self.spare = Some(Spare {
+            at: self.state.version,
+            steps: gone,
+            after_step: false,
+        });
+        if let Some(drag) = &mut self.drag {
+            drag.over = true;
+        }
+        self.state = Arc::new(State {
+            last: None,
+            ..State::clone(&self.state)
+        });
+        desk.tell(
+            &format!("{} undone steps are back. Redo does them", self.redo.len()),
+            false,
+        );
+        Ok(())
+    }
+
+    /// Keeps the scene as it is now under a name, whatever undo forgets.
+    fn hold(&mut self, desk: &Desk, name: &str) {
+        let name = match name.trim() {
+            "" => (1..)
+                .map(|i| format!("Mark {i}"))
+                .find(|n| self.marks.iter().all(|m| *m.0 != **n)),
+            name => Some(name.to_owned()),
+        };
+        let name = Name::from(name.expect("one is free"));
+        self.marks.retain(|m| m.0 != name);
+        self.marks.push((name.clone(), self.state.clone()));
+        self.state = Arc::new(State::clone(&self.state)); // so that whoever looks sees it
+        desk.tell(
+            &format!("Held as {name}. Edit > Fetch brings the scene back to it"),
+            false,
+        );
+    }
+
+    /// Brings the scene back to a mark, as one step.
+    fn fetch(&mut self, desk: &Desk, name: &str) -> Result<()> {
+        let mark = match name.trim() {
+            "" => self.marks.last(),
+            name => self.marks.iter().find(|m| *m.0 == *name),
+        };
+        let (name, held) = mark.ok_or_else(|| match name {
+            "" => anyhow!("Nothing is held yet"),
+            _ => anyhow!("Nothing is held as {name}"),
+        })?;
+        ensure!(held.version != self.state.version, "The scene is as it was at {name}");
+        let mut edit = Edit::new(State::clone(&self.state));
+        let new = self.state.scene.replaced_by(&held.scene);
+        edit.bytes = (new.nodes().len() + new.objects().len()) * 64;
+        *edit.scene() = new;
+        edit.state.pick_again(&held.all_picked());
+        let name = format!("Fetch {name}");
+        self.take(desk, edit, name.into(), Who::Person, None);
+        Ok(())
+    }
+
+    /// Another scene is open: where it is on disk, and what that file was like.
+    fn opened(&mut self, desk: &Desk, path: Option<PathBuf>, stamp: Option<Stamp>, version: u64) {
+        if let (Some(path), Some(stamp)) = (&path, &stamp) {
+            let known = (self.files.len() as u64, stamp.clone());
+            lock(&desk.shared.saves).stamps.insert(path.clone(), known);
+        }
+        self.files.push(File {
+            path,
+            version,
+            turn: 0,
+            stamp,
+        });
+    }
+
+    /// Goes on with a session from disk. Its versions get numbers no other scene had here.
+    fn bring_back(&mut self, desk: &Desk, back: Back) -> Origin {
+        let shift = self.versions;
+        let found = &back.found;
+        let opened = self.files.len() as u64;
+        let saved = if found.saved == 0 { 0 } else { found.saved + shift };
+        let state = |then: Then| {
+            let mut state = State {
+                scene: then.scene,
+                file: found.file.clone(),
+                opened,
+                version: then.version + shift,
+                saved,
+                ..State::default()
+            };
+            state.pick_again(&then.picked);
+            Arc::new(state)
+        };
+        let step = |step: sessions::Undoable| Step {
+            name: step.name,
+            who: step.who,
+            before: state(step.to),
+            did: None,
+            bytes: step.bytes,
+        };
+        let new = Now {
+            versions: shift + found.steps.keys().copied().max().unwrap_or(0).max(found.at),
+            files: std::mem::take(&mut self.files),
+            state: state(back.now),
+            undo: back.undo.into_iter().map(step).collect(),
+            redo: back.redo.into_iter().rev().map(step).collect(),
+            dropped: back.dropped,
+            drag: None,
+            earlier: VecDeque::new(),
+            later: vec![],
+            repeat: None,
+            spare: None,
+            marks: back.marks.into_iter().map(|(name, then)| (name, state(then))).collect(),
+            touched: None,
+        };
+        let old = std::mem::replace(self, new);
+        desk.used((old.state, old.undo.into_iter().map(|s| s.before).collect::<Vec<_>>()));
+        self.opened(desk, found.file.clone(), found.stamp.clone(), saved);
+        lock(&desk.shared.came).clone_from(&found.view);
+        let text = back.short.clone().unwrap_or_else(|| match self.undo.len() {
+            0 => "Your work is back".into(),
+            1 => "Your work is back, with the last step to undo".into(),
+            many => format!("Your work is back, with {many} steps to undo"),
+        });
+        desk.tell(&text, back.short.is_some());
+        if found.format < orrastra_scene::FORMAT {
+            let _ = std::fs::File::create(back.folder.join("closed")); // a session holds one format: a new one begins
+            return Origin::New;
+        }
+        Origin::Back(Box::new(Session::of(back.folder, back.lock, found, shift)))
+    }
+
+    /// How things stand, for the journal.
+    fn moment(&mut self) -> Moment {
+        let version = |s: Option<&Step>| s.map(|s| s.before.version);
+        let step = self.touched.take().and_then(|touched| {
+            let step = self.undo.back()?;
+            let goes_on = self.drag.as_ref().filter(|d| d.stepped && !d.over);
+            Some(Done {
+                before: step.before.clone(),
+                name: step.name.clone(),
+                who: step.who,
+                touched,
+                drag: goes_on.map(|d| d.number),
+            })
+        });
+        Moment {
+            step,
+            tip: version(self.redo.front()).unwrap_or(self.state.version),
+            marks: self.marks.iter().map(|(name, s)| (name.clone(), s.version)).collect(),
+            spare: self.spare.as_ref().and_then(|s| version(s.steps.front())),
+            undo: self.undo.len(),
+            oldest: version(self.undo.front()).unwrap_or(self.state.version),
+            state: self.state.clone(),
+        }
+    }
+
     /// Another scene was opened. Undo stops here: it never brings back the scene of another file.
     fn open(&mut self, desk: &Desk, edit: Edit) {
         self.take(desk, edit, "Open".into(), Who::Person, None);
@@ -860,6 +1209,9 @@ impl Now {
         self.later.clear();
         self.repeat = None;
         self.drag = None;
+        self.spare = None;
+        self.marks.clear();
+        self.touched = None;
     }
 
     /// Does the last step over with other inputs. It stays one step.
@@ -985,6 +1337,11 @@ impl Now {
         let repeat = self.repeat.as_ref().map(|r| r.command.name.into());
         let state = Arc::make_mut(&mut self.state);
         (state.undo, state.redo, state.repeat) = (undo, redo, repeat);
+        state.spare = self
+            .spare
+            .as_ref()
+            .filter(|s| s.at == state.version)
+            .map_or(0, |s| s.steps.len());
         let all = |s: &VecDeque<Step>| s.iter().map(|s| (s.name.clone(), s.who)).collect::<Vec<_>>();
         let mut undone = all(&self.redo);
         undone.reverse();
@@ -992,6 +1349,7 @@ impl Now {
             done: all(&self.undo),
             undone,
             dropped: self.dropped,
+            marks: self.marks.iter().map(|m| m.0.clone()).collect(),
         });
     }
 }

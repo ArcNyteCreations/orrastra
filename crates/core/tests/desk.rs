@@ -146,7 +146,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
 
 const NODE: &str = "~00000000000000000000000abc";
 
-/// What a journal after a crash, scripts and recorded sessions rest on: a command is data, and gives the same again.
+/// What scripts and recorded sessions rest on: a command is data, and gives the same again.
 #[test]
 fn commands_can_be_written_down_and_done_again() {
     let mut first = Edit::new(State::default());
@@ -178,6 +178,27 @@ fn commands_can_be_written_down_and_done_again() {
 }
 
 /// The corners of a cube in the world, whatever steps its shape has.
+/// What the journal rests on: whatever a command does is noted, and can be done and taken back from what was noted.
+#[test]
+fn every_change_can_be_written_down_and_taken_back() {
+    let mut now = State::default();
+    for (id, args) in some_of_each() {
+        let mut edit = Edit::new(now.clone());
+        go(&mut edit, id, args);
+        let (old, touched) = (now.scene, edit.state.scene.take_touched());
+        let change = Value::Map(old.change_to(&edit.state.scene, touched)).write_short();
+        let Value::Map(change) = Value::read(&change).unwrap() else {
+            panic!()
+        };
+        let new = old.changed_by(&change, true).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        assert_eq!(new.write(), edit.state.scene.write(), "{id}");
+        assert_eq!(new.numbers(), edit.state.scene.numbers(), "{id}");
+        let again = new.changed_by(&change, false).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        assert_eq!(again.write(), old.write(), "{id} taken back");
+        now = edit.state;
+    }
+}
+
 fn corners(state: &State, object: &str) -> Vec<V3> {
     let scene = &state.scene;
     let id = id(state, object);

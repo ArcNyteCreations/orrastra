@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Nothing a person did is lost, whenever the program ends: it is killed for real here, and brought back.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use orrastra_core::{Ask, Desk, Folders, Session, State};
+use orrastra_scene::Value;
+
+const LONG: Duration = Duration::from_secs(30);
+
+fn folders(home: &Path) -> Option<Folders> {
+    Some(Folders {
+        person: home.join("person"),
+        local: home.join("local"),
+    })
+}
+
+fn open(home: &Path) -> Desk {
+    Desk::open_in(folders(home), || {})
+}
+
+fn until(desk: &Desk, what: impl Fn(&State) -> bool) -> Arc<State> {
+    let began = Instant::now();
+    while desk.behind() || !what(&desk.now()) {
+        assert!(began.elapsed() < LONG, "it never came; notice: {:?}", desk.notice());
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    desk.now()
+}
+
+/// Does a command and waits for it.
+fn go<const N: usize>(desk: &Desk, id: &str, args: [(&str, Value); N]) -> Arc<State> {
+    desk.run(id, args);
+    until(desk, |_| true)
+}
+
+fn sessions(desk: &Desk) -> Vec<Session> {
+    let (to, from) = channel();
+    desk.sessions(move |all| to.send(all).unwrap());
+    from.recv_timeout(LONG).unwrap()
+}
+
+/// Brings back the newest crashed session.
+fn recover(home: &Path) -> (Desk, Arc<State>) {
+    let desk = open(home);
+    let all = sessions(&desk);
+    let one = all
+        .iter()
+        .find(|s| s.crashed)
+        .unwrap_or_else(|| panic!("nothing crashed in {all:?}"));
+    let before = desk.now().version;
+    desk.recover(&one.folder, before);
+    let now = until(&desk, |s| s.version != before);
+    (desk, now)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+fn hash(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_hex()[..16].to_owned()
+}
+
+/// The scene; and with it what is picked and all there is to undo and redo.
+fn sums(desk: &Desk) -> [String; 2] {
+    let (state, history) = (desk.now(), desk.history());
+    let scene = hash(&state.scene.write());
+    let steps = [&history.done, &history.undone];
+    let all = format!("{scene}{:?}{:?}{steps:?}", state.picked, state.active);
+    [scene, hash(&all)]
+}
+
+/// Numbers that look like chance and are the same each time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+/// Not a test of its own: what is killed below. It works like a restless person, and writes down when it began each thing and what
+/// the scene was after it.
+#[test]
+fn worker() {
+    let Some(home) = std::env::var_os("ORRASTRA_KILLED").map(PathBuf::from) else {
+        return;
+    };
+    let seed: u64 = std::env::var("ORRASTRA_SEED").unwrap().parse().unwrap();
+    let mut dice = Dice(seed * 7919 + 1);
+    let mut log = fs::File::create(home.join("log")).unwrap();
+    let desk = open(&home);
+    let mut say = |desk: &Desk, what: &str| {
+        let [scene, all] = sums(desk);
+        writeln!(log, "{} {scene} {all} {what}", now_ms()).unwrap();
+    };
+    say(&desk, "began");
+    let mut drags = 0;
+    for file in 0.. {
+        for _ in 0..40 + dice.roll(80) {
+            let x = dice.roll(100) as f64 / 8.0;
+            let by = || ("by", Value::from([x, -0.0, 0.1 + x]));
+            match dice.roll(16) {
+                0..=2 => drop(go(&desk, "add_cube", [])),
+                3 => drop(go(&desk, "add_sphere", [])),
+                4 => drop(go(&desk, "select_all", [])),
+                5 => drop(go(&desk, "undo", [])),
+                6 => (0..dice.roll(6)).for_each(|_| drop(go(&desk, "undo", []))),
+                7 => drop(go(&desk, "redo", [])),
+                8 => drop(go(&desk, "duplicate", [])),
+                9 => drop(go(&desk, "delete", [])),
+                10 => drop(go(&desk, "parent", [])),
+                11 => drop(go(&desk, "rename", [("label", "Ding \"ö\"\n".into())])),
+                12 if desk.now().scene.objects().len() < 200 => {
+                    let code = "for i in range(3):\n    app.add_cube()\n    app.move(by=[i, 0, 0])\n";
+                    go(&desk, "run_script", [("code", code.into())]);
+                    while desk.python().running() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                13 => {
+                    drags += 1;
+                    for i in 0..dice.roll(60) {
+                        desk.ask(Ask {
+                            id: "move".into(),
+                            args: [("by".into(), [i as f64 / 7.0, x, 0.0].into())].into_iter().collect(),
+                            drag: Some(drags),
+                        });
+                        until(&desk, |_| true);
+                        say(&desk, "drags");
+                        std::thread::sleep(Duration::from_millis(4));
+                    }
+                }
+                14 => {
+                    let path = home.join(format!("shot{file}.orrastra"));
+                    desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
+                    until(&desk, |s| s.file.as_ref() == Some(&path));
+                }
+                _ => drop(go(&desk, "move", [by()])),
+            }
+            say(&desk, "did");
+        }
+        let (path, opened) = (home.join(format!("shot{file}.orrastra")), desk.now());
+        desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
+        until(&desk, |s| !s.changed());
+        say(&desk, "saved");
+        desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+        until(&desk, |s| s.version > opened.version && s.undo.is_none());
+        say(&desk, "opened");
+    }
+}
+
+fn start(home: &Path, seed: u64) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["worker", "--exact", "--nocapture"])
+        .env("ORRASTRA_KILLED", home)
+        .env("ORRASTRA_SEED", seed.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// Kills it at some moment and compares what comes back with what was there.
+fn kill_once(seed: u64) {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = start(home.path(), seed);
+    let wait = Dice(seed * 31 + 5).roll(2500) + 300;
+    std::thread::sleep(Duration::from_millis(wait));
+    child.kill().unwrap();
+    let killed = now_ms();
+    child.wait().unwrap();
+
+    let log = fs::read_to_string(home.path().join("log")).unwrap();
+    let whole = log.rsplit_once('\n').map_or("", |l| l.0);
+    let log: Vec<Vec<&str>> = whole.lines().map(|l| l.split(' ').collect()).collect();
+    let time = |line: &[&str]| line[0].parse::<u64>().unwrap();
+    let Some(last) = log.last() else {
+        return; // it was still starting
+    };
+    let desk = open(home.path());
+    let Some(one) = sessions(&desk).into_iter().find(|s| s.crashed) else {
+        // it had just begun, or saved, or opened what it saved
+        let all = fs::read_dir(home.path()).unwrap().flatten().map(|f| f.path());
+        let saved = all.filter(|p| p.extension().is_some_and(|e| e == "orrastra"));
+        let mut known: HashSet<String> = saved
+            .map(|p| hash(&orrastra_scene::open(&p).unwrap().write()))
+            .collect();
+        known.insert(log[0][1].into());
+        let there = log.iter().rposition(|l| known.contains(l[1]));
+        let ended = there.and_then(|i| log.get(i + 1)).map_or(killed, |l| time(l));
+        assert!(
+            there.is_some() && killed.saturating_sub(ended) <= 1000,
+            "seed {seed}: the last scene is nowhere"
+        );
+        return;
+    };
+    desk.recover(&one.folder, desk.now().version);
+    until(&desk, |s| s.version > 1);
+    assert!(!desk.notice().unwrap().bad, "seed {seed}: {:?}", desk.notice());
+    let [_, back] = sums(&desk);
+    // the last time it was like this, and when that ended
+    let ended = match log.iter().rposition(|l| l[2] == back) {
+        Some(i) => log.get(i + 1).map_or(killed, |l| time(l)),
+        None => {
+            // what was being done when it was killed, and not written into the log any more
+            assert!(killed < time(last) + 1500, "seed {seed}: what came back never was");
+            killed
+        }
+    };
+    assert!(
+        killed.saturating_sub(ended) <= 1000,
+        "seed {seed}: {} ms are lost",
+        killed - ended
+    );
+
+    let known: HashSet<&str> = log.iter().map(|l| l[1]).collect();
+    let steps = desk.history().done.len();
+    assert_eq!(steps, one.steps, "seed {seed}");
+    for left in (0..steps).rev() {
+        go(&desk, "undo", []);
+        assert_eq!(desk.history().done.len(), left, "seed {seed}");
+        assert!(known.contains(&*sums(&desk)[0]), "seed {seed}: step {left} never was");
+    }
+    desk.close();
+}
+
+#[test]
+fn killed_at_any_moment_it_comes_back() {
+    let many: u64 = std::env::var("ORRASTRA_KILLS").map_or(30, |n| n.parse().unwrap());
+    let next = std::sync::atomic::AtomicU64::new(1);
+    std::thread::scope(|scope| {
+        for _ in 0..5 {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed > many {
+                        return;
+                    }
+                    kill_once(seed);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn every_crashed_session_is_offered_and_goes_on() {
+    let home = tempfile::tempdir().unwrap();
+    for i in 1..=2 {
+        let desk = open(home.path());
+        (0..i).for_each(|_| drop(go(&desk, "add_cube", [])));
+        assert_eq!(sessions(&desk).len(), i - 1, "one that is open is not offered");
+        desk.break_off().unwrap();
+    }
+    // one that was only looked at leaves nothing
+    let idle = open(home.path());
+    idle.close();
+    let desk = open(home.path());
+    let all = sessions(&desk);
+    let about: Vec<_> = all.iter().map(|s| (s.crashed, s.objects, s.steps, &*s.name)).collect();
+    assert_eq!(about, [(true, 2, 2, "untitled"), (true, 1, 1, "untitled")]);
+    let (told, tell) = channel();
+    desk.put_away(&all[0].folder, move || told.send(()).unwrap());
+    tell.recv_timeout(LONG).unwrap();
+    let about: Vec<_> = sessions(&desk).iter().map(|s| (s.crashed, s.objects)).collect();
+    assert_eq!(about, [(false, 2), (true, 1)]);
+    desk.close();
+
+    // what is brought back goes on in the same session: another crash loses nothing either, nor the undo history
+    let (desk, now) = recover(home.path());
+    assert!(now.changed());
+    go(&desk, "add_sphere", []);
+    desk.run("hold", [("mark", "good".into())]);
+    go(&desk, "select_all", []);
+    go(&desk, "delete", []);
+    go(&desk, "undo", []);
+    let sum = sums(&desk);
+    desk.break_off().unwrap();
+    let (desk, now) = recover(home.path());
+    assert_eq!(sums(&desk), sum);
+    let history = desk.history();
+    assert_eq!(
+        (history.done.len(), history.undone.len(), history.marks.len()),
+        (2, 1, 1)
+    );
+    assert_eq!(go(&desk, "redo", []).scene.objects().len(), 0);
+    go(&desk, "fetch", []);
+    assert_eq!(desk.now().scene.write(), now.scene.write());
+    assert_eq!(go(&desk, "undo", []).scene.objects().len(), 0, "fetching is a step");
+
+    // closed by hand: not offered, and there for some days
+    desk.close();
+    let desk = open(home.path());
+    let all = sessions(&desk);
+    assert_eq!(all.iter().map(|s| s.crashed).collect::<Vec<_>>(), [false, false]);
+    desk.close();
+}
+
+#[test]
+fn undone_steps_come_back_after_a_change_by_mistake() {
+    let desk = Desk::open(|| {});
+    (0..5).for_each(|_| drop(go(&desk, "add_cube", [])));
+    let five = desk.now().scene.write();
+    (0..4).for_each(|_| drop(go(&desk, "undo", [])));
+    go(&desk, "add_sphere", []);
+    assert!(desk.notice().unwrap().text.contains("4 undone steps were dropped"));
+    let sphere = desk.now().scene.write();
+    go(&desk, "restore_undone", []);
+    assert_eq!(desk.history().undone.len(), 4);
+    go(&desk, "restore_undone", []);
+    assert_eq!(
+        go(&desk, "redo", []).scene.write(),
+        sphere,
+        "the change is not lost either"
+    );
+    go(&desk, "undo", []);
+    go(&desk, "restore_undone", []);
+    (0..4).for_each(|_| drop(go(&desk, "redo", [])));
+    assert_eq!(desk.now().scene.write(), five);
+    go(&desk, "add_cube", []);
+    assert_eq!(desk.now().spare, 0);
+}
+
+#[test]
+fn a_file_that_someone_else_changed_is_not_saved_over() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("shot.orrastra");
+    let save = |desk: &Desk| desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
+    let open_it = |desk: &Desk| {
+        desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+        until(desk, |s| s.file.is_some());
+    };
+    let mine = open(home.path());
+    go(&mine, "add_cube", []);
+    save(&mine);
+    until(&mine, |s| !s.changed());
+    let theirs = open(home.path());
+    open_it(&theirs);
+    assert!(theirs.notice().unwrap().text.contains("open in another Orrastra"));
+    go(&theirs, "add_sphere", []);
+    theirs.run("save", []);
+    until(&theirs, |s| !s.changed());
+    let their_file = fs::read(&path).unwrap();
+
+    go(&mine, "add_cone", []);
+    mine.run("save", []);
+    until(&mine, |_| mine.conflict().is_some());
+    assert_eq!(mine.conflict().unwrap().bytes, their_file.len() as u64);
+    assert!(mine.now().changed());
+    assert_eq!(fs::read(&path).unwrap(), their_file);
+    mine.run("save", [("replace", true.into())]);
+    until(&mine, |s| !s.changed());
+    assert!(mine.conflict().is_none());
+    assert_eq!(
+        fs::read(home.path().join("shot (theirs).orrastra")).unwrap(),
+        their_file
+    );
+    assert_eq!(orrastra_scene::open(&path).unwrap().write(), mine.now().scene.write());
+
+    // another date alone is no change
+    let file = fs::File::options().append(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(9)).unwrap();
+    drop(file);
+    go(&mine, "add_cube", []);
+    mine.run("save", []);
+    until(&mine, |s| !s.changed());
+
+    // after a crash too: what is brought back knows that the file is no longer the one it was made from
+    go(&mine, "add_cube", []);
+    mine.break_off().unwrap();
+    fs::write(&path, &their_file).unwrap();
+    let (mine, _) = recover(home.path());
+    assert_eq!(mine.now().file.as_ref(), Some(&path));
+    mine.run("save", []);
+    until(&mine, |_| mine.conflict().is_some());
+    mine.close();
+    theirs.close();
+}
+
+/// A big change is written beside the scene's thread, and small.
+#[test]
+fn moving_50_000_objects_writes_little_and_holds_nobody_up() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("many.orrastra");
+    let one = |i: i64| {
+        let at = [i as f64 * 1.37, (i % 211) as f64 / 7.0, 0.1].into();
+        let all = [("label", format!("Thing {i}").as_str().into()), ("location", at)];
+        let id = orrastra_scene::new_id(i as u128 * 0x1_0000_0001_0000_0001_0000_0001);
+        (id, Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()))
+    };
+    let map = |name: &str, what: Value| Value::Map([(name.into(), what)].into_iter().collect());
+    let objects = Value::Map((1..=50_000).map(one).collect());
+    fs::write(&path, map("graph", map("objects", objects)).write_short()).unwrap();
+    let time = |desk: Desk| {
+        desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+        until(&desk, |s| s.scene.objects().len() == 50_000);
+        go(&desk, "select_all", []);
+        assert!(desk.flush(LONG));
+        let began = Instant::now();
+        go(&desk, "move", [("by", [0.1, 0.2, 0.3].into())]);
+        (began.elapsed(), desk)
+    };
+    let (without, desk) = time(Desk::open(|| {}));
+    desk.close();
+    let (with, desk) = time(open(home.path()));
+    let began = Instant::now();
+    assert!(desk.flush(LONG));
+    let wrote = began.elapsed();
+    let folder = desk.session().unwrap();
+    let journals = fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().starts_with("journal-"));
+    let step = |f: fs::DirEntry| {
+        let text = fs::read_to_string(f.path()).unwrap();
+        text.lines().filter(|l| l.contains("\"step\"")).map(str::len).max()
+    };
+    let bytes = journals.filter_map(step).max().unwrap();
+    println!(
+        "the scene's thread: {without:?} without, {with:?} with a journal; written after {wrote:?}: {bytes} bytes"
+    );
+    assert!(bytes < 10_000_000, "{bytes} bytes");
+    if !cfg!(debug_assertions) {
+        assert!(wrote < Duration::from_millis(200), "{wrote:?}");
+    }
+    let sum = sums(&desk);
+    desk.break_off().unwrap();
+    let (desk, _) = recover(home.path());
+    assert_eq!(sums(&desk), sum);
+    desk.close();
+}
+
+#[test]
+fn a_disk_that_refuses_is_said_and_tried_again() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("local"), "in the way").unwrap();
+    let desk = open(home.path());
+    go(&desk, "add_cube", []);
+    until(&desk, |_| desk.trouble().is_some());
+    go(&desk, "add_sphere", []);
+    fs::remove_file(home.path().join("local")).unwrap();
+    until(&desk, |_| desk.trouble().is_none());
+    let sum = sums(&desk);
+    desk.break_off().unwrap();
+    let (desk, now) = recover(home.path());
+    assert_eq!(now.scene.objects().len(), 2);
+    assert_eq!(sums(&desk)[0], sum[0]);
+    desk.close();
+}
+
+/// Not a test of its own: works on a disk that gets full, until it is told so.
+#[test]
+fn filler() {
+    let Some(home) = std::env::var_os("ORRASTRA_FULL").map(PathBuf::from) else {
+        return;
+    };
+    let desk = open(&home);
+    let mut all = String::new();
+    while desk.trouble().is_none() {
+        go(&desk, "add_cube", []);
+        assert!(desk.now().scene.objects().len() < 1000, "the disk never got full");
+        all += &format!("{}\n", sums(&desk)[1]);
+        desk.flush(LONG);
+    }
+    // the work goes on
+    let before = desk.now().scene.objects().len();
+    assert_eq!(go(&desk, "add_cube", []).scene.objects().len(), before + 1);
+    fs::write(home.join("log"), all).unwrap();
+    std::process::exit(7); // as it would be after a crash
+}
+
+#[cfg(unix)]
+#[test]
+fn a_full_disk_costs_only_what_it_did_not_take() {
+    let home = tempfile::tempdir().unwrap();
+    let me = std::env::current_exe().unwrap();
+    // no file may get longer than some kilobytes; it hears of that as of a full disk
+    let ended = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 40; exec \"$0\" filler --exact"])
+        .arg(me)
+        .env("ORRASTRA_FULL", home.path())
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(ended.code(), Some(7));
+    let log = fs::read_to_string(home.path().join("log")).unwrap();
+    let log: Vec<&str> = log.lines().collect();
+    let (desk, now) = recover(home.path());
+    assert!(!desk.notice().unwrap().bad);
+    assert_eq!(
+        now.scene.objects().len(),
+        log.len() - 1,
+        "all but the one that found no room"
+    );
+    assert_eq!(sums(&desk)[1], log[log.len() - 2]);
+    desk.close();
+}

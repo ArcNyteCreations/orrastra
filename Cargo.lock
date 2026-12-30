@@ -1922,6 +1922,7 @@ name = "orrastra-core"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "getrandom",
  "icu_normalizer",
  "libc",
@@ -1929,6 +1930,7 @@ dependencies = [
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-store",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -2008,6 +2010,7 @@ name = "orrastra-scene"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "immutable-chunkmap",
 ]
 
