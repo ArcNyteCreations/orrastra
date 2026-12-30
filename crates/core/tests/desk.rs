@@ -292,6 +292,10 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     }
     assert_eq!(center(&desk.now(), "field_box1"), center(&there, "field_box1"));
     assert_eq!(desk.now().undo.as_deref(), Some("Rename"));
+    assert!(
+        desk.notice().unwrap().text.contains("stays"),
+        "the second drag is still there"
+    );
     for _ in 0..4 {
         desk.run("undo", []);
     }
@@ -301,11 +305,10 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     // What can't be done says why, and changes nothing.
     desk.run("delete_nodes", []);
     let began = Instant::now();
-    while desk.notice().is_none() {
+    while desk.notice().is_none_or(|n| &*n.text != "Nothing is picked") {
         assert!(began.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(&*desk.notice().unwrap().text, "Nothing is picked");
     desk.close();
 }
 
@@ -362,7 +365,6 @@ fn saving_and_opening_can_be_undone_but_not_lost() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-/// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
 /// Each change once stopped the reading of the one before, so in a big scene nothing new was read until the drag was over.
 #[test]
 fn panels_keep_up_with_a_drag() {
@@ -385,6 +387,7 @@ fn panels_keep_up_with_a_drag() {
     desk.close();
 }
 
+/// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
 #[test]
 fn every_tool_can_be_found_on_screen() {
     let mut keys: Vec<(&str, Where, &str)> = vec![];

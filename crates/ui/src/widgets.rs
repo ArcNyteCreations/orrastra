@@ -137,6 +137,7 @@ impl Ui {
             self.scrub = Some(Scrub {
                 id,
                 from: x,
+                sent: x,
                 by: 0.0,
                 went: false,
             });
@@ -161,7 +162,9 @@ impl Ui {
                     .max(how.step * if steps { 10.0 } else { 1.0 });
                 let to = how.fit(((s.from + s.by) / round).round() * round);
                 let to = format!("{to:.*}", how.decimals).parse().unwrap_or(to);
-                new = (to != x).then_some((to, Some(self.drag)));
+                // `x` can be a moment behind the hand.
+                new = (to != s.sent).then_some((to, Some(self.drag)));
+                s.sent = to;
                 self.asks.cursor = Cursor::Wide;
             }
         }
