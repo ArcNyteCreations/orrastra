@@ -11,15 +11,16 @@ Question {
     text: command.help
     answers: [title, "Cancel"]
     function ask(what) {
-        given = ({})
         command = what
+        // what gets the name is what is picked now: a script can pick something else while this is open
+        given = what.id === "rename" ? { nodes: App.pickedNode() } : {}
         open()
         Qt.callLater(() => fields.itemAt(0)?.start())
     }
     onAnswered: which => { if (which === 0) App.runWith(command.id, JSON.stringify(given)) }
     Repeater {
         id: fields
-        model: form.command.inputs
+        model: form.command.inputs.filter(i => !form.given.nodes || i.id !== "nodes")
         Column {
             id: input
             required property var modelData

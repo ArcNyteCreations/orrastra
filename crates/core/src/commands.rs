@@ -789,7 +789,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         Command {
             keys: &["F2"],
             words: "name label",
-            inputs: vec![text("label", "Name", "The new name")],
+            inputs: vec![nodes(), text("label", "Name", "The new name")],
             refuses: PICKED,
             ..plain(
                 "rename",
@@ -1283,7 +1283,10 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
     if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
         bail!("A name has 1 to 64 letters");
     }
-    let name = edit.state.picked.last().cloned().unwrap_or_default();
+    let name = args.nodes(&edit.state)?.pop().unwrap_or_default();
+    if edit.state.scene.nodes().get(&name).is_none() {
+        bail!("There is no {name}");
+    }
     let object = edit
         .state
         .scene

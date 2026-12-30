@@ -190,6 +190,9 @@ pub mod ffi {
         fn set(self: &App, node: &QString, setting: &QString, part: i32, value: &QString, drag: i32) -> bool;
         #[qinvokable]
         fn rename(self: &App, node: &QString, label: &QString);
+        /// The one that was picked last.
+        #[qinvokable]
+        fn picked_node(self: &App) -> QString;
         /// Where an object is in the list now, and a setting on its page. -1 when it isn't there.
         #[qinvokable]
         fn object_row(self: &App, node: &QString) -> i32;
@@ -1418,17 +1421,12 @@ impl ffi::App {
     }
 
     fn rename(&self, node: &QString, label: &QString) {
-        let node = Name::from(node.to_string());
-        let picked = DESK.now().picked.clone();
-        let other = picked.last() != Some(&node);
-        let pick = |all: Value| DESK.run("select", [("nodes", all), ("how", "new".into())]);
-        if other {
-            pick(names([&node].into_iter())); // the command is for what is picked last
-        }
-        DESK.run("rename", [("label", label.to_string().as_str().into())]);
-        if other {
-            pick(names(picked.iter()));
-        }
+        let text = |t: &QString| Value::Text(t.to_string().into());
+        DESK.run("rename", [("nodes", text(node)), ("label", text(label))]);
+    }
+
+    fn picked_node(&self) -> QString {
+        self.state.picked.last().map_or_else(QString::default, |n| text(n))
     }
 
     fn object_row(&self, node: &QString) -> i32 {
