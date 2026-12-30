@@ -126,7 +126,12 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   picture though no thread waits. No single `send` may take longer than 4 ms on the reference card, whoever sends it; `Work::part` measures it, and long work gives way when the painter waits. Until the build has a real card, the
   measuring run on the owner's PC checks this.
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
-- **The card holds nothing that can't be made again** from the scene and from results on disk. That is what makes a lost card survivable.
+- **The card holds nothing that can't be made again** from the scene and from results on disk. So everything made with it belongs to
+  the painter, made by one function that is given a card, and nobody else keeps a hold of the `Card`.
+- **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. The painter drops all of it, waits up to half a minute for
+  a card, for 5 seconds only for the same one, and draws the newest picture there. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
+  three losses in a minute it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
+  after 1, to try it out; nothing happens to the driver or to other programs.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
@@ -150,5 +155,5 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 
 ## Not in this stage
 
-Autosave and the journal, recovery, a lost card, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
+Autosave and the journal, recovery, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
 above (objects get a place of their own, files get a format of our own, the journal holds changes and not commands), is in [STAGE2.md](STAGE2.md).

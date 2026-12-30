@@ -138,7 +138,8 @@ impl Turn {
         // SAFETY: the card is done with this turn, so all of its marks are written; an unsent one has none.
         unsafe {
             let how = vk::QueryResultFlags::TYPE_64;
-            self.card.device.get_query_pool_results(self.clock, 0, &mut at, how)?;
+            self.card
+                .ask(|d| d.get_query_pool_results(self.clock, 0, &mut at, how))?;
         }
         let took = |i: usize| at[i + 1].wrapping_sub(at[i]) as f32 * tick / 1e6;
         Ok((0..at.len() - 1).map(|i| (self.marks[i], took(i))).collect())
@@ -172,7 +173,9 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let _ = self.wait(Duration::MAX); // fails only when the card is lost, and then nothing is in use
+        if self.wait(Duration::MAX).is_err() {
+            let _ = self.card.wait_idle(); // the card is lost: only the driver knows when it has let go
+        }
         // SAFETY: the card is done with it; what was never made is null, which Vulkan ignores.
         unsafe {
             let d = &self.card.device;
@@ -349,6 +352,19 @@ impl Work<'_> {
         self.settle();
     }
 
+    /// Copies the upper left part of an image into a buffer, row by row.
+    pub(crate) fn take(&mut self, image: &Image, size: [u32; 2], to: &Buffer) {
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * image.format.bytes();
+        assert!(bytes <= to.bytes());
+        // SAFETY: `commands` is being recorded; both live until this turn is done.
+        unsafe {
+            let (d, c) = (&self.turn.card.device, self.turn.commands);
+            let what = [part(image, [0, 0], size)];
+            d.cmd_copy_image_to_buffer(c, image.image, vk::ImageLayout::GENERAL, to.buffer, &what);
+        }
+        self.settle();
+    }
+
     /// Hands the turn to the card. It is done when [`Turns::finish`] or a later [`Turns::begin`] says so.
     pub fn send(self) -> Result<()> {
         // SAFETY: nothing to wait for or to signal.
@@ -520,17 +536,11 @@ impl Image {
     /// The bytes of every pixel, row by row from the top. Waits for the card, so not for the window's thread.
     pub fn read(&self, turns: &mut Turns) -> Result<Vec<u8>> {
         let bytes = u64::from(self.size()[0]) * u64::from(self.size()[1]) * self.format.bytes();
-        let Some(work) = turns.begin(Duration::MAX)? else {
+        let Some(mut work) = turns.begin(Duration::MAX)? else {
             bail!("the graphics card did not finish");
         };
         let to = Buffer::new(work.card(), bytes, Memory::Read)?;
-        // SAFETY: `commands` is being recorded; both live until this turn is done.
-        unsafe {
-            let (d, c) = (&work.turn.card.device, work.turn.commands);
-            let what = [part(self, [0, 0], self.size())];
-            d.cmd_copy_image_to_buffer(c, self.image, vk::ImageLayout::GENERAL, to.buffer, &what);
-        }
-        work.settle();
+        work.take(self, self.size(), &to);
         work.send()?;
         turns.finish()?;
         Ok(to.read())

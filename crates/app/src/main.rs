@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod hands;
+mod lost;
 mod outside;
 mod play;
 mod trouble;
@@ -15,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use orrastra_core::{Clocks, Desk};
-use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
+use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
+use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event};
 use orrastra_window::{File, Pen, Picture};
 use winit::application::ApplicationHandler;
@@ -70,7 +72,18 @@ fn run() -> Result<()> {
     let ran = events.run_app(&mut app);
     desk.close(); // the window is gone; what is being saved gets on disk
     ran?;
-    app.failed.map_or(Ok(()), Err)
+    let Some(why) = app.failed else { return Ok(()) };
+    let now = desk.now();
+    if !now.changed() {
+        return Err(why);
+    }
+    Err(match lost::rescue(&now) {
+        Ok(file) => anyhow!(
+            "{why:#}\n\nYour scene is safe, with everything you did. It is in this file:\n{}\n\nStart Orrastra again and open it",
+            file.display()
+        ),
+        Err(e) => why.context(format!("Your last changes could not be saved: {e:#}")),
+    })
 }
 
 /// What reaches the window's thread from others.
@@ -108,7 +121,7 @@ struct App {
 struct Open {
     painter: Painter<Picture>,
     window: Arc<Window>,
-    card: Arc<Card>,
+    checker: Checker,
     inside: orrastra_window::Window,
     access: accesskit_winit::Adapter,
     hands: Hands,
@@ -144,11 +157,16 @@ impl App {
         let screen = Screen::new(&card, window.clone(), false)?;
         let inside = orrastra_window::Window::new(self.desk.clone());
         let (to, letters) = (self.to.clone(), inside.ui.text.letters());
+        let checker = card.checker();
+        drop(card); // the painter has it, and opens another when it is lost
+        let mut losses = lost::losses();
         let painter = Painter::start(
-            card.clone(),
             screen,
-            |card| {
-                let mut pen = Pen::new(card, letters)?;
+            move |card| {
+                if let Some(after) = losses.next() {
+                    lost::lose(card, after);
+                }
+                let mut pen = Pen::new(card, letters.clone())?;
                 Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
             },
             move |news| {
@@ -163,7 +181,7 @@ impl App {
         let now = Instant::now();
         let open = Open {
             painter,
-            card,
+            checker,
             inside,
             access,
             hands: Hands::default(),
@@ -187,6 +205,10 @@ impl App {
 
     fn stop(&mut self, events: &ActiveEventLoop, why: anyhow::Error) {
         self.failed.get_or_insert(why); // the first one is the cause
+        if let Some(open) = &mut self.open {
+            open.inside.close(); // what is still being typed goes into the scene
+            open.take_in();
+        }
         self.close();
         events.exit();
     }
@@ -195,11 +217,11 @@ impl App {
     fn close(&mut self) {
         let Some(open) = self.open.take() else { return };
         open.window.set_visible(false); // the painter may need a moment to stop
-        let card = open.card.clone();
+        let checker = open.checker.clone();
         drop(open);
-        if card.mistakes() > 0 {
+        if checker.mistakes() > 0 {
             self.failed
-                .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", card.mistakes()));
+                .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", checker.mistakes()));
         }
     }
 }
@@ -225,22 +247,7 @@ impl Open {
             self.inside.measured(self.clocks.take());
         }
         self.stale = false;
-        let scale = self.window.scale_factor() as f32;
-        let time = self.began.elapsed().as_secs_f64();
-        let (picture, tree) = loop {
-            let input = self.hands.input([size.width, size.height], scale, time);
-            let (picture, tree) = self.inside.picture(input);
-            let asks = &mut self.inside.ui.asks;
-            if let Some(text) = asks.copy.take() {
-                self.clipboard.copy(text);
-            }
-            if std::mem::take(&mut asks.paste) {
-                self.clipboard.paste();
-            }
-            if !self.hands.more() {
-                break (picture, tree);
-            }
-        };
+        let (picture, tree) = self.take_in();
         self.clocks.sent();
         if self.player.is_some() {
             self.changed(true); // the hand never rests
@@ -280,6 +287,27 @@ impl Open {
             && !std::mem::replace(&mut self.asks_file, true)
         {
             outside::ask_file(file, &self.inside.desk().now().name(), &self.window, to.clone());
+        }
+    }
+
+    /// Answers everything the person did since the last picture, and gives the one that shows it.
+    fn take_in(&mut self) -> (Picture, Option<TreeUpdate>) {
+        let size = self.window.inner_size();
+        let scale = self.window.scale_factor() as f32;
+        let time = self.began.elapsed().as_secs_f64();
+        loop {
+            let input = self.hands.input([size.width, size.height], scale, time);
+            let (picture, tree) = self.inside.picture(input);
+            let asks = &mut self.inside.ui.asks;
+            if let Some(text) = asks.copy.take() {
+                self.clipboard.copy(text);
+            }
+            if std::mem::take(&mut asks.paste) {
+                self.clipboard.paste();
+            }
+            if !self.hands.more() {
+                return (picture, tree);
+            }
         }
     }
 
@@ -327,6 +355,15 @@ impl ApplicationHandler<What> for App {
                     );
                 }
                 open.clocks.shown(at);
+            }
+            What::Painter(News::Lost) => {
+                open.title = "Waiting for the graphics card - Orrastra".into(); // until the next picture
+                open.window.set_title(&open.title);
+            }
+            What::Painter(News::Back) => {
+                let text = "The graphics card was restarted. Nothing is lost";
+                open.inside.desk().tell(text, false);
+                open.changed(false);
             }
             What::Painter(News::Broke(e)) => self.stop(events, e),
             What::Pasted(text) => {

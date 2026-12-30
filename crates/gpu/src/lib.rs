@@ -20,7 +20,7 @@ mod table;
 mod things;
 mod work;
 
-pub use card::Card;
+pub use card::{Card, Checker};
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
 pub use screen::Screen;

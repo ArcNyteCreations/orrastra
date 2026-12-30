@@ -11,6 +11,7 @@ accesskit_winit = { version = "0.34", default-features = false, features = ["acc
 anyhow.workspace = true
 orrastra-core = { path = "../core" }
 orrastra-gpu = { path = "../gpu" }
+orrastra-scene = { path = "../scene" }
 orrastra-ui = { path = "../ui" }
 orrastra-window = { path = "../window" }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A thread that draws, so the window's thread never waits for the card or the screen.
+//!
+//! When the card is lost (its driver was reset or updated, or it was unplugged), the thread lets go of all that was made with it,
+//! opens a card again, and draws the newest picture there. The window only hears of it.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 
-use crate::card::lock;
+use crate::card::{Checker, lock};
+use crate::screen::Place;
 use crate::things::Format;
 use crate::{Card, Image, Screen, Turns, Work};
 
@@ -22,6 +26,16 @@ const SLOW: f32 = 0.85;
 const FAST: f32 = 0.7;
 /// A covered window may never show its picture.
 const SEEN: Duration = Duration::from_millis(100);
+/// While nothing is drawn, it looks this often whether the card is still there: a lost one can leave the window black.
+const LOOKS: Duration = Duration::from_secs(1);
+/// A card that is lost this often within [`WHILE`] is not tried again.
+const LOSSES: usize = 3;
+const WHILE: Duration = Duration::from_secs(60);
+/// How long there may be no card, as while a driver is updated.
+const AWAY: Duration = Duration::from_secs(30);
+/// For so long only the card from before will do. Then any is better than none, such as the one built into the processor.
+const SAME: Duration = Duration::from_secs(5);
+const AGAIN: Duration = Duration::from_millis(250);
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -45,6 +59,10 @@ pub enum News {
     Ready,
     /// The card finished the oldest picture not told of yet, then. The screen shows it with its next refresh.
     Shown(Instant),
+    /// The card is lost. The window keeps its last picture until there is one again, half a minute at most.
+    Lost,
+    /// It draws again, on a new card. Nothing is missing.
+    Back,
     /// It has stopped and draws nothing any more.
     Broke(anyhow::Error),
 }
@@ -52,10 +70,12 @@ pub enum News {
 impl<T: Send + 'static> Painter<T> {
     /// `prepare` runs on the new thread, so it may take its time to make programs. What it returns draws one `T` into an
     /// image as big as the window. If it gives a time, it is asked to draw the same again when nothing newer came until then.
+    ///
+    /// When the card is lost, what `prepare` returned is dropped, and it is asked again with a new card. So everything on the card
+    /// belongs into what it returns, made only from what is not on the card, and nobody else keeps a hold of the card.
     pub fn start<D>(
-        card: Arc<Card>,
-        mut screen: Screen,
-        prepare: impl FnOnce(&Arc<Card>) -> Result<D> + Send + 'static,
+        screen: Screen,
+        prepare: impl FnMut(&Arc<Card>) -> Result<D> + Send + 'static,
         tell: impl Fn(News) + Send + Sync + 'static,
     ) -> Result<Painter<T>>
     where
@@ -74,16 +94,8 @@ impl<T: Send + 'static> Painter<T> {
         let mine = shared.clone();
         std::thread::Builder::new().name("draws".into()).spawn(move || {
             // A panic would end this thread without a word, and leave a window that never changes again.
-            let did = catch_unwind(AssertUnwindSafe(|| {
-                let draw = prepare(&card)?;
-                std::thread::scope(|s| {
-                    let (done, pictures) = channel();
-                    s.spawn(|| watch(&card, pictures, &tell));
-                    paint(&card, &mut screen, draw, &mine, &tell, &done)
-                })
-            }));
+            let did = catch_unwind(AssertUnwindSafe(|| keep_painting(screen, prepare, &mine, &tell)));
             let did = did.unwrap_or_else(|_| Err(anyhow!("Drawing the window broke")));
-            drop((screen, card));
             if let Err(e) = did {
                 tell(News::Broke(e));
             }
@@ -128,6 +140,94 @@ impl<T> Waiting<T> {
     }
 }
 
+/// What outlives a card.
+struct Kept<T> {
+    /// What the window shows, or would.
+    now: Option<(T, [u32; 2])>,
+    /// Pictures the window still has to hear of.
+    owed: u32,
+}
+
+/// Paints until the window closes, on one card after another.
+fn keep_painting<T, D>(
+    mut screen: Screen,
+    mut prepare: impl FnMut(&Arc<Card>) -> Result<D>,
+    shared: &(Mutex<Waiting<T>>, Condvar),
+    tell: &(impl Fn(News) + Sync),
+) -> Result<()>
+where
+    D: FnMut(&mut Work, &Image, &T) -> Result<Option<Duration>>,
+{
+    let mut kept = Kept { now: None, owed: 0 };
+    let mut losses = vec![];
+    loop {
+        let card = screen.card().clone();
+        let did = prepare(&card).and_then(|draw| {
+            if !losses.is_empty() {
+                tell(News::Back);
+            }
+            let (done, pictures) = channel();
+            std::thread::scope(|s| {
+                let watches = s.spawn(|| watch(&card, pictures, tell));
+                let did = paint(&card, &mut screen, draw, shared, tell, &done, &mut kept);
+                drop(done);
+                kept.owed += watches.join().unwrap_or(0);
+                did
+            })
+        });
+        let Err(why) = did else { return Ok(()) };
+        if lock(&shared.0).over {
+            return Ok(()); // nobody waits for a picture any more
+        }
+        if !card.gave_up(&why) {
+            return Err(why);
+        }
+        lock(&shared.0).free = false;
+        tell(News::Lost);
+        losses.retain(|l: &Instant| l.elapsed() < WHILE);
+        losses.push(Instant::now());
+        if losses.len() == LOSSES {
+            return Err(anyhow!(
+                "The graphics card stopped working three times within a minute, so Orrastra can't draw any more. Restart the \
+                 PC. If it happens again, install the newest driver for the card, from the website of its maker.\n\n\
+                 What the card said last: {why:#}"
+            ));
+        }
+        let (place, checker, name) = (screen.place(), card.checker(), card.name().to_owned());
+        drop((screen, card)); // the driver takes a card away only when nobody holds it
+        let Some(new) = reopen(&place, &checker, &name, shared)? else {
+            return Ok(());
+        };
+        screen = new;
+    }
+}
+
+/// Opens a card in place of the one of this name. `None` when the window closes meanwhile.
+fn reopen<T>(
+    place: &Place,
+    checker: &Checker,
+    name: &str,
+    shared: &(Mutex<Waiting<T>>, Condvar),
+) -> Result<Option<Screen>> {
+    let began = Instant::now();
+    loop {
+        let new = Screen::reopen(place.clone(), checker.clone());
+        match new {
+            Ok(new) if new.card().name() == name || began.elapsed() > SAME => return Ok(Some(new)),
+            Err(e) if began.elapsed() > AWAY => return Err(e).context(
+                    "The graphics card stopped working and did not come back. Restart the PC, and see that the card's driver \
+                     is installed",
+                ),
+            _ => {}
+        }
+        drop(new);
+        let waiting = shared.1.wait_timeout_while(lock(&shared.0), AGAIN, |w| !w.over);
+        if waiting.unwrap_or_else(PoisonError::into_inner).0.over {
+            return Ok(None);
+        }
+    }
+}
+
 fn paint<T>(
     card: &Arc<Card>,
     screen: &mut Screen,
@@ -135,16 +235,15 @@ fn paint<T>(
     shared: &(Mutex<Waiting<T>>, Condvar),
     tell: &impl Fn(News),
     done: &Sender<Sent>,
+    Kept { now, owed }: &mut Kept<T>,
 ) -> Result<()> {
     let mut turns = Turns::new(card)?;
     let mut canvas: Option<Image> = None;
-    let mut now: Option<(T, [u32; 2])> = None;
-    let mut again = false; // what is on screen is not what it should be
+    let mut again = now.is_some(); // what is on screen is not what it should be
     let mut later: Option<Instant> = None; // then it draws the same once more, unless something new comes
     let mut told = false;
     let mut slow = false;
     let mut here = 0.0; // what the last picture took on this thread, in milliseconds
-    let mut owed = 0; // pictures the window still has to hear of
     loop {
         // One picture at a time. A second one would only wait behind it, and show the hand as it was by then.
         let free = turns.free(slow || !screen.no_line(), Duration::from_secs(1))?;
@@ -159,18 +258,18 @@ fn paint<T>(
         let (next, refresh) = {
             let waiting = lock(&shared.0);
             let idle = |w: &mut Waiting<T>| free && w.next.is_none() && !w.over && !again;
-            let mut waiting = if let Some(later) = later {
-                let long = later.saturating_duration_since(Instant::now());
-                let woke = shared.1.wait_timeout_while(waiting, long, idle);
-                woke.unwrap_or_else(PoisonError::into_inner).0
-            } else {
-                let woke = shared.1.wait_while(waiting, idle);
-                woke.unwrap_or_else(PoisonError::into_inner)
-            };
+            let long = later.map_or(LOOKS, |l| l.saturating_duration_since(Instant::now()).min(LOOKS));
+            let woke = shared.1.wait_timeout_while(waiting, long, idle);
+            let (mut waiting, woke) = woke.unwrap_or_else(PoisonError::into_inner);
             if waiting.over {
                 return turns.finish();
             }
             if !free {
+                continue;
+            }
+            if woke.timed_out() && later.is_none_or(|l| l > Instant::now()) {
+                drop(waiting);
+                card.look()?;
                 continue;
             }
             let next = waiting.take();
@@ -186,9 +285,9 @@ fn paint<T>(
             (next, waiting.refresh)
         };
         if next.is_some() {
-            now = next;
+            *now = next;
             again = true;
-            owed += 1;
+            *owed += 1;
         }
         let Some((what, size)) = now.as_ref().filter(|_| again) else {
             continue;
@@ -210,8 +309,8 @@ fn paint<T>(
         here = began.elapsed().as_secs_f32() * 1000.0; // without the wait for the screen's image
         again = !screen.show(work, canvas, *size)?;
         if !again {
-            let pictures = std::mem::take(&mut owed);
-            let _ = done.send(Sent { number, pictures }); // the other end goes only when the card is lost
+            let pictures = std::mem::take(owed);
+            let _ = done.send(Sent { number, pictures }); // the other end stays until we go
         }
     }
 }
@@ -223,17 +322,20 @@ struct Sent {
 }
 
 /// Says when the card is done with each picture. On a thread of its own, since the one that draws
-/// is busy with the next by then.
-fn watch(card: &Card, pictures: Receiver<Sent>, tell: &impl Fn(News)) {
+/// is busy with the next by then. Gives how many it could not tell of, because the card was lost.
+fn watch(card: &Card, pictures: Receiver<Sent>, tell: &impl Fn(News)) -> u32 {
+    let mut left = 0;
     for sent in pictures {
         if card.wait(sent.number, Duration::MAX).is_err() {
-            return; // the thread that draws finds out too, and tells
+            left += sent.pictures; // the thread that draws finds out too
+            continue;
         }
         let now = Instant::now();
         for _ in 0..sent.pictures {
             tell(News::Shown(now));
         }
     }
+    left
 }
 
 impl<T> Drop for Painter<T> {
@@ -267,5 +369,151 @@ mod tests {
         waiting.next = Some(("typed", [1, 1]));
         assert_eq!(waiting.take(), Some(("typed", [1, 1])));
         assert!(!waiting.ready(), "one picture at a time: the next waits for the card");
+    }
+}
+
+/// Loses cards while they draw, into a window that isn't there. Windows' drivers have none of those; there and with a real
+/// window `ci/lose-card.sh` and `ci/see-window.ps1` try the whole program.
+#[cfg(all(test, target_os = "linux"))]
+mod losing {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, WebDisplayHandle,
+        WebWindowHandle, WindowHandle,
+    };
+
+    use super::*;
+    use crate::card::Calls;
+    use crate::{Buffer, Memory, Paint};
+
+    struct NoWindow;
+
+    impl HasDisplayHandle for NoWindow {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            // SAFETY: it holds nothing.
+            Ok(unsafe { DisplayHandle::borrow_raw(WebDisplayHandle::new().into()) })
+        }
+    }
+
+    impl HasWindowHandle for NoWindow {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            // SAFETY: only a number.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Web(WebWindowHandle::new(1))) })
+        }
+    }
+
+    type Picture = [u8; 4]; // all of one color
+
+    /// Fills the canvas from a buffer on the card, and compares what the picture before came out as.
+    fn prepare(
+        card: &Arc<Card>,
+    ) -> Result<impl FnMut(&mut Work, &Image, &Picture) -> Result<Option<Duration>> + use<>> {
+        let how = crate::How {
+            into: Format::Color,
+            over: false,
+            sorts: false,
+        };
+        let _program = Paint::new(card, crate::code!("drawing"), "corner", "color", how)?;
+        let seen = Buffer::new(card, 4, Memory::Read)?;
+        let (card, mut before) = (card.clone(), None);
+        Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+            if let Some(before) = before.replace(*picture) {
+                assert_eq!(seen.read::<u8>(), before, "the picture before this one came out wrong");
+            }
+            let [w, h] = canvas.size();
+            let color = Buffer::of(&card, &picture.repeat((w * h) as usize))?;
+            work.fill(canvas, [0, 0], [w, h], &color, 0);
+            work.take(canvas, [1, 1], &seen);
+            Ok(None)
+        })
+    }
+
+    /// Shows five pictures in windows of several sizes. The first card is lost when it is asked something for the `at`th time.
+    /// Gives how often it was asked, and whether it was lost before the window closed.
+    fn show(at: u32) -> (u32, bool) {
+        let window = Arc::new(NoWindow);
+        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let screen = Screen::new(&card, window, false).unwrap();
+        let (calls, checker): (Arc<Calls>, _) = (card.calls.clone(), card.checker());
+        calls.count.store(0, Ordering::Relaxed);
+        calls.last.store(at, Ordering::Relaxed);
+        drop(card);
+        let (tell, news) = channel();
+        let painter = Painter::start(screen, prepare, move |n| {
+            let _ = tell.send(n);
+        })
+        .unwrap();
+        let mut lost = 0;
+        for (i, size) in [[64, 64], [96, 64], [96, 64], [0, 0], [32, 48]].into_iter().enumerate() {
+            painter.show([i as u8 * 40, 255 - i as u8, 7, 255], size);
+            loop {
+                match news.recv_timeout(Duration::from_secs(20)) {
+                    Ok(News::Shown(_)) => break,
+                    Ok(News::Lost) => lost += 1,
+                    Ok(News::Ready | News::Back) => {}
+                    other => panic!("lost at {at}, picture {i}: {other:?}"),
+                }
+            }
+        }
+        drop(painter);
+        for left in news.try_iter() {
+            assert!(
+                !matches!(left, News::Shown(_) | News::Broke(_)),
+                "lost at {at}: {left:?}"
+            );
+        }
+        assert!(lost <= 1, "lost at {at}: the second card is fine");
+        assert_eq!(
+            checker.mistakes(),
+            0,
+            "lost at {at}: Vulkan's checker found mistakes, printed above"
+        );
+        (calls.count.load(Ordering::Relaxed), lost == 1)
+    }
+
+    /// Every picture is shown, once, and right, wherever the card is lost.
+    #[test]
+    fn a_card_can_be_lost_at_any_moment() {
+        let (all, _) = show(0);
+        let (next, lost) = (AtomicU32::new(1), AtomicU32::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while let at = next.fetch_add(1, Ordering::Relaxed)
+                        && at <= all
+                    {
+                        lost.fetch_add(show(at).1.into(), Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        let lost = lost.into_inner();
+        println!("lost {lost} cards, at each of {all} moments");
+        assert!(lost > 20, "the card was lost only {lost} times");
+    }
+
+    #[test]
+    fn one_that_is_lost_again_and_again_is_given_up() {
+        let window = Arc::new(NoWindow);
+        let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
+        let screen = Screen::new(&card, window, false).unwrap();
+        drop(card);
+        let (tell, news) = channel();
+        let losing = |card: &Arc<Card>| {
+            card.lose();
+            prepare(card)
+        };
+        let _painter = Painter::start(screen, losing, move |n| {
+            let _ = tell.send(n);
+        })
+        .unwrap();
+        let all: Vec<_> = (0..4)
+            .map(|_| news.recv_timeout(Duration::from_secs(20)).unwrap())
+            .collect();
+        let [News::Lost, News::Lost, News::Lost, News::Broke(why)] = &all[..] else {
+            panic!("{all:?}");
+        };
+        assert!(format!("{why:#}").contains("three times within a minute"), "{why:#}");
     }
 }

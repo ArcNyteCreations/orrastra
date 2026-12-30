@@ -124,7 +124,7 @@ jobs:
             target
           key: linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: linux-
-      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -133,5 +133,10 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
           ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
-      - name: The same for the cutting test
+      - name: Lose the graphics card, twice and then three times
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra & first=$!
+          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
+          wait $first
+      - name: Resize, hide and close the window of the cutting test
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
