@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Giving the card work: a [`Turns`] hands out [`Work`] to fill, two at a time, so one is prepared while the card does
+//! the other.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use ash::vk;
+use bytemuck::Pod;
+
+use crate::table::TOLD;
+use crate::things::Format;
+use crate::{Buffer, Card, Compute, Image, Memory, Paint};
+
+const MARKS: u32 = 64; // times taken in one turn, at most
+
+/// Hands out [`Work`], one turn after another.
+pub struct Turns {
+    turns: [Option<Turn>; 2],
+    next: usize,
+}
+
+struct Turn {
+    card: Arc<Card>,
+    pool: vk::CommandPool,
+    first: vk::CommandBuffer,
+    commands: vk::CommandBuffer,
+    clock: vk::QueryPool,
+    marks: Vec<&'static str>,  // what each time taken stands for
+    number: Option<u64>,       // while the card may be busy with it
+    fresh: Vec<(Buffer, u64)>, // written anew each turn, and how full each is
+}
+
+impl Turns {
+    pub fn new(card: &Arc<Card>) -> Result<Turns> {
+        Ok(Turns {
+            turns: [Some(Turn::new(card)?), Some(Turn::new(card)?)],
+            next: 0,
+        })
+    }
+
+    /// The next turn, empty. Waits while the card is still busy with the one before the last, for `patience` at most;
+    /// `None` when it still is. Not for the window's thread.
+    pub fn begin(&mut self, patience: Duration) -> Result<Option<Work<'_>>> {
+        let slot = &mut self.turns[self.next];
+        let turn = slot.as_mut().expect("given back when its work ends");
+        if !turn.wait(patience)? {
+            return Ok(None);
+        }
+        let times = turn.times()?;
+        turn.start()?;
+        self.next = 1 - self.next;
+        Ok(Some(Work {
+            turn,
+            times,
+            sent: false,
+        }))
+    }
+
+    /// Waits until the card has done everything handed over so far.
+    pub fn finish(&mut self) -> Result<()> {
+        for turn in self.turns.iter_mut().flatten() {
+            if !turn.wait(Duration::MAX)? {
+                bail!("the graphics card did not finish");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Turn {
+    fn new(card: &Arc<Card>) -> Result<Turn> {
+        let d = &card.device;
+        let mut turn = Turn {
+            card: card.clone(),
+            pool: vk::CommandPool::null(),
+            first: vk::CommandBuffer::null(),
+            commands: vk::CommandBuffer::null(),
+            clock: vk::QueryPool::null(),
+            marks: vec![],
+            number: None,
+            fresh: vec![],
+        };
+        // SAFETY: plain use of the card; `turn` cleans up when a later step fails.
+        unsafe {
+            let info = vk::CommandPoolCreateInfo::default()
+                .flags(vk::CommandPoolCreateFlags::TRANSIENT)
+                .queue_family_index(card.family);
+            turn.pool = d.create_command_pool(&info, None)?;
+            let info = vk::CommandBufferAllocateInfo::default()
+                .command_pool(turn.pool)
+                .command_buffer_count(2);
+            let both = d.allocate_command_buffers(&info)?;
+            (turn.first, turn.commands) = (both[0], both[1]);
+            if card.tick.is_some() {
+                let info = vk::QueryPoolCreateInfo::default()
+                    .query_type(vk::QueryType::TIMESTAMP)
+                    .query_count(MARKS);
+                turn.clock = d.create_query_pool(&info, None)?;
+            }
+        }
+        Ok(turn)
+    }
+
+    /// True once the card is done with it.
+    fn wait(&mut self, patience: Duration) -> Result<bool> {
+        if let Some(number) = self.number {
+            let over = self.card.wait(number, patience);
+            if !over.context("the graphics card stopped answering")? {
+                return Ok(false);
+            }
+            self.number = None;
+        }
+        Ok(true)
+    }
+
+    /// What the last turn's parts took, in milliseconds.
+    fn times(&mut self) -> Result<Vec<(&'static str, f32)>> {
+        let (Some(tick), true) = (self.card.tick, self.marks.len() > 1) else {
+            return Ok(vec![]);
+        };
+        let mut at = vec![0u64; self.marks.len()];
+        // SAFETY: the card is done with this turn, so all of its marks are written; an unsent one has none.
+        unsafe {
+            let how = vk::QueryResultFlags::TYPE_64;
+            self.card.device.get_query_pool_results(self.clock, 0, &mut at, how)?;
+        }
+        let took = |i: usize| at[i + 1].wrapping_sub(at[i]) as f32 * tick / 1e6;
+        Ok((0..at.len() - 1).map(|i| (self.marks[i], took(i))).collect())
+    }
+
+    fn start(&mut self) -> Result<()> {
+        let d = &self.card.device;
+        // A buffer that was too small has a bigger one behind it; only that one is kept.
+        self.fresh.drain(..self.fresh.len().saturating_sub(1));
+        if let Some((_, full)) = self.fresh.last_mut() {
+            *full = 0;
+        }
+        self.marks.clear();
+        self.number = Some(self.card.begin());
+        // SAFETY: the card is done with everything of this turn.
+        unsafe {
+            d.reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())?;
+            if self.clock != vk::QueryPool::null() {
+                d.reset_query_pool(self.clock, 0, MARKS);
+            }
+            let once = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            d.begin_command_buffer(self.commands, &once)?;
+            let sets = [self.card.table.set];
+            for point in [vk::PipelineBindPoint::COMPUTE, vk::PipelineBindPoint::GRAPHICS] {
+                d.cmd_bind_descriptor_sets(self.commands, point, self.card.table.layout, 0, &sets, &[]);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = self.wait(Duration::MAX); // fails only when the card is lost, and then nothing is in use
+        // SAFETY: the card is done with it; what was never made is null, which Vulkan ignores.
+        unsafe {
+            let d = &self.card.device;
+            d.destroy_query_pool(self.clock, None);
+            d.destroy_command_pool(self.pool, None);
+        }
+    }
+}
+
+/// One turn being filled. Steps run in order, and each sees what the ones before it wrote. Dropped without
+/// [`Work::send`] or [`crate::Screen::show`], it is forgotten.
+pub struct Work<'a> {
+    turn: &'a mut Turn,
+    times: Vec<(&'static str, f32)>,
+    sent: bool,
+}
+
+impl Work<'_> {
+    /// How long the parts of an earlier turn took on the card, in milliseconds, by the names given to [`Work::part`].
+    pub fn times(&self) -> &[(&'static str, f32)] {
+        &self.times
+    }
+
+    /// Everything from here to the next part is timed under this name.
+    pub fn part(&mut self, name: &'static str) {
+        let turn = &mut *self.turn;
+        if turn.clock != vk::QueryPool::null() && turn.marks.len() < MARKS as usize {
+            // SAFETY: `commands` is being recorded, and this mark was not written since the clock was reset.
+            unsafe {
+                turn.card.device.cmd_write_timestamp2(
+                    turn.commands,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    turn.clock,
+                    turn.marks.len() as u32,
+                );
+            }
+            turn.marks.push(name);
+        }
+    }
+
+    /// Puts `what` where programs of this turn can read it, and gives its address.
+    pub fn put<T: Pod>(&mut self, what: &[T]) -> Result<u64> {
+        let bytes: &[u8] = bytemuck::cast_slice(what);
+        let turn = &mut *self.turn;
+        let need = bytes.len() as u64;
+        let room = |(b, full): &(Buffer, u64)| b.bytes() - full >= need;
+        if !turn.fresh.last().is_some_and(room) {
+            let size = turn.fresh.last().map_or(0, |(b, _)| b.bytes() * 2);
+            let size = size.max(need).max(1 << 16).next_power_of_two();
+            turn.fresh.push((Buffer::new(&turn.card, size, Memory::Write)?, 0));
+        }
+        let (buffer, full) = turn.fresh.last_mut().expect("just made");
+        let at = *full;
+        buffer.write(at, bytes);
+        *full = (at + need).next_multiple_of(16).min(buffer.bytes());
+        Ok(buffer.address() + at)
+    }
+
+    /// Runs a compute program `groups` times. `told` is what it reads as its push constant.
+    ///
+    /// # Panics
+    /// When that is more than the card can do in one step (at least 65,535 each way).
+    pub fn compute(&mut self, program: &Compute, told: &impl Pod, groups: [u32; 3]) {
+        let most = self.turn.card.groups;
+        assert!((0..3).all(|i| groups[i] <= most[i]), "{groups:?} is more than {most:?}");
+        self.tell(told);
+        let (d, c) = (&self.turn.card.device, self.turn.commands);
+        // SAFETY: `commands` is being recorded; the program lives until this turn is done, even when dropped now.
+        unsafe {
+            d.cmd_bind_pipeline(c, vk::PipelineBindPoint::COMPUTE, program.pipeline);
+            d.cmd_dispatch(c, groups[0], groups[1], groups[2]);
+        }
+        self.settle();
+    }
+
+    /// Draws into an image. `clear` empties it to that color first (and its depth to farthest). `draw` says what.
+    ///
+    /// # Panics
+    /// When `depth` is not [`Format::Depth`], `into` is, or they are not of one size.
+    pub fn paint(
+        &mut self,
+        into: &Image,
+        depth: Option<&Image>,
+        clear: Option<[f32; 4]>,
+        draw: impl FnOnce(&mut Painting),
+    ) {
+        assert_ne!(into.format, Format::Depth, "colors can't be drawn into it");
+        let load = match clear {
+            Some(_) => vk::AttachmentLoadOp::CLEAR,
+            None => vk::AttachmentLoadOp::LOAD,
+        };
+        let to = |image: &Image, value| {
+            vk::RenderingAttachmentInfo::default()
+                .image_view(image.view)
+                .image_layout(vk::ImageLayout::GENERAL)
+                .load_op(load)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(value)
+        };
+        let float32 = clear.unwrap_or_default();
+        let color = vk::ClearValue {
+            color: vk::ClearColorValue { float32 },
+        };
+        let color = [to(into, color)];
+        let [width, height] = into.size();
+        let size = vk::Extent2D { width, height };
+        let mut info = vk::RenderingInfo::default()
+            .render_area(size.into())
+            .layer_count(1)
+            .color_attachments(&color);
+        let sorted = depth.map(|image| {
+            assert_eq!((image.format, image.size()), (Format::Depth, into.size()));
+            to(image, vk::ClearValue::default()) // 0 is farthest
+        });
+        if let Some(depth) = &sorted {
+            info = info.depth_attachment(depth);
+        }
+        // SAFETY: `commands` is being recorded, outside any other drawing; the images live until this turn is done.
+        unsafe {
+            let (d, c) = (&self.turn.card.device, self.turn.commands);
+            d.cmd_begin_rendering(c, &info);
+        }
+        let mut painting = Painting {
+            work: self,
+            into: into.format,
+            sorted: sorted.is_some(),
+            size,
+        };
+        painting.within([0, 0], [width, height]);
+        draw(&mut painting);
+        // SAFETY: begun just above.
+        unsafe { self.turn.card.device.cmd_end_rendering(self.turn.commands) };
+        self.settle();
+    }
+
+    /// Copies `bytes` from one buffer to another.
+    ///
+    /// # Panics
+    /// When they don't fit.
+    pub fn copy(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
+        assert!(fits(from_at, bytes, from.bytes()) && fits(to_at, bytes, to.bytes()));
+        if bytes == 0 {
+            return;
+        }
+        let what = [vk::BufferCopy::default()
+            .src_offset(from_at)
+            .dst_offset(to_at)
+            .size(bytes)];
+        // SAFETY: `commands` is being recorded; both buffers live until this turn is done.
+        unsafe {
+            let (d, c) = (&self.turn.card.device, self.turn.commands);
+            d.cmd_copy_buffer(c, from.buffer, to.buffer, &what);
+        }
+        self.settle();
+    }
+
+    /// Fills part of an image with pixels from a buffer, row by row.
+    ///
+    /// # Panics
+    /// When they don't fit.
+    pub fn fill(&mut self, image: &Image, at: [u32; 2], size: [u32; 2], from: &Buffer, from_at: u64) {
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * image.format.bytes();
+        assert!(fits(from_at, bytes, from.bytes()));
+        assert!((0..2).all(|i| fits(at[i].into(), size[i].into(), image.size()[i].into())));
+        if bytes == 0 {
+            return;
+        }
+        let what = [part(image, at, size).buffer_offset(from_at)];
+        // SAFETY: `commands` is being recorded; both live until this turn is done.
+        unsafe {
+            let (d, c) = (&self.turn.card.device, self.turn.commands);
+            d.cmd_copy_buffer_to_image(c, from.buffer, image.image, vk::ImageLayout::GENERAL, &what);
+        }
+        self.settle();
+    }
+
+    /// Hands the turn to the card. It is done when [`Turns::finish`] or a later [`Turns::begin`] says so.
+    pub fn send(self) -> Result<()> {
+        // SAFETY: nothing to wait for or to signal.
+        unsafe { self.submit(&[], &[]) }
+    }
+
+    /// # Safety
+    /// The semaphores are ours alone, and live until the turn is done.
+    pub(crate) unsafe fn submit(mut self, wait: &[vk::Semaphore], signal: &[vk::Semaphore]) -> Result<()> {
+        self.part("");
+        let turn = &mut *self.turn;
+        let number = turn.number.expect("set while it is being filled");
+        // SAFETY: recording was begun by `start`; everything recorded lives until this number is over, see `drop_later`.
+        unsafe {
+            let d = &turn.card.device;
+            d.end_command_buffer(turn.commands)?;
+            turn.card
+                .submit(number, turn.first, turn.commands, wait, signal)
+                .context("the graphics card did not take the work")?;
+        }
+        self.sent = true;
+        Ok(())
+    }
+
+    pub(crate) fn card(&self) -> &Arc<Card> {
+        &self.turn.card
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.turn.number.expect("set while it is being filled")
+    }
+
+    pub(crate) fn commands(&self) -> vk::CommandBuffer {
+        self.turn.commands
+    }
+
+    fn tell(&self, told: &impl Pod) {
+        let bytes = bytemuck::bytes_of(told);
+        assert!(bytes.len() <= TOLD as usize, "programs are told {TOLD} bytes at most");
+        // SAFETY: `commands` is being recorded, and the size was just checked.
+        unsafe {
+            let (d, c) = (&self.turn.card.device, self.turn.commands);
+            d.cmd_push_constants(c, self.turn.card.table.layout, vk::ShaderStageFlags::ALL, 0, bytes);
+        }
+    }
+
+    /// Lets the next step see what the last one wrote.
+    fn settle(&self) {
+        let all = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS | vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(
+                vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE | vk::AccessFlags2::HOST_READ,
+            )];
+        // SAFETY: `commands` is being recorded, outside any drawing.
+        unsafe {
+            let info = vk::DependencyInfo::default().memory_barriers(&all);
+            self.turn.card.device.cmd_pipeline_barrier2(self.turn.commands, &info);
+        }
+    }
+}
+
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        if !self.sent {
+            self.turn.marks.clear(); // the card never writes them
+            if let Some(number) = self.turn.number.take() {
+                self.turn.card.forget(number);
+            }
+        }
+    }
+}
+
+/// Drawing into one image, from [`Work::paint`].
+pub struct Painting<'a, 'b> {
+    work: &'a mut Work<'b>,
+    into: Format,
+    sorted: bool,
+    size: vk::Extent2D,
+}
+
+impl Painting<'_, '_> {
+    /// Draws `corners` corners (three a triangle), `times` times over.
+    ///
+    /// # Panics
+    /// When the program was made for another kind of image.
+    pub fn draw(&mut self, program: &Paint, told: &impl Pod, corners: u32, times: u32) {
+        assert_eq!((program.into, program.sorts), (self.into, self.sorted));
+        self.work.tell(told);
+        let (d, c) = (&self.work.turn.card.device, self.work.turn.commands);
+        // SAFETY: inside a drawing; the program lives until this turn is done, even when dropped now.
+        unsafe {
+            d.cmd_bind_pipeline(c, vk::PipelineBindPoint::GRAPHICS, program.pipeline);
+            d.cmd_draw(c, corners, times, 0, 0);
+        }
+    }
+
+    /// Draws only inside this part of the image from here on; the part is also what programs see as their whole picture.
+    pub fn within(&mut self, at: [u32; 2], size: [u32; 2]) {
+        let x = at[0].min(self.size.width);
+        let y = at[1].min(self.size.height);
+        let width = size[0].min(self.size.width - x);
+        let height = size[1].min(self.size.height - y);
+        let view = vk::Viewport {
+            x: x as f32,
+            y: y as f32,
+            width: width.max(1) as f32,
+            height: height.max(1) as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let cut = vk::Rect2D {
+            offset: vk::Offset2D {
+                x: x as i32,
+                y: y as i32,
+            },
+            extent: vk::Extent2D { width, height },
+        };
+        let (d, c) = (&self.work.turn.card.device, self.work.turn.commands);
+        // SAFETY: inside a drawing, and the part was just fitted to the image.
+        unsafe {
+            d.cmd_set_viewport(c, 0, &[view]);
+            d.cmd_set_scissor(c, 0, &[cut]);
+        }
+    }
+}
+
+fn fits(at: u64, size: u64, whole: u64) -> bool {
+    at.checked_add(size).is_some_and(|end| end <= whole)
+}
+
+fn part(image: &Image, at: [u32; 2], size: [u32; 2]) -> vk::BufferImageCopy {
+    vk::BufferImageCopy::default()
+        .image_subresource(
+            vk::ImageSubresourceLayers::default()
+                .aspect_mask(image.format.aspect())
+                .layer_count(1),
+        )
+        .image_offset(vk::Offset3D {
+            x: at[0] as i32,
+            y: at[1] as i32,
+            z: 0,
+        })
+        .image_extent(vk::Extent3D {
+            width: size[0],
+            height: size[1],
+            depth: 1,
+        })
+}
+
+impl Image {
+    /// The bytes of every pixel, row by row from the top. Waits for the card, so not for the window's thread.
+    pub fn read(&self, turns: &mut Turns) -> Result<Vec<u8>> {
+        let bytes = u64::from(self.size()[0]) * u64::from(self.size()[1]) * self.format.bytes();
+        let Some(work) = turns.begin(Duration::MAX)? else {
+            bail!("the graphics card did not finish");
+        };
+        let to = Buffer::new(work.card(), bytes, Memory::Read)?;
+        // SAFETY: `commands` is being recorded; both live until this turn is done.
+        unsafe {
+            let (d, c) = (&work.turn.card.device, work.turn.commands);
+            let what = [part(self, [0, 0], self.size())];
+            d.cmd_copy_image_to_buffer(c, self.image, vk::ImageLayout::GENERAL, to.buffer, &what);
+        }
+        work.settle();
+        work.send()?;
+        turns.finish()?;
+        Ok(to.read())
+    }
+}

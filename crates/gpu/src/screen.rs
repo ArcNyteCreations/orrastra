@@ -1,30 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
-use crate::drawing::{WHOLE, turn};
-use crate::{Card, Drawing};
+use crate::card::turn;
+use crate::{Card, Format, Image, Work};
 
-/// The longest one wait may hold up the window's thread, in nanoseconds: two of them stay under 0.1 s.
-const PATIENCE: u64 = 40_000_000;
+/// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
+const PATIENCE: u64 = 500_000_000;
+const LAST: Duration = Duration::from_nanos(PATIENCE);
 
-/// The inside of a window, which the card draws into. For a window that leaves the drawing
-/// to us, as winit's does.
-pub struct Screen<W> {
+/// The inside of a window, which shows finished pictures. For a window that leaves the drawing to us, as winit's
+/// does. Make it on the window's thread, then give it to the thread that draws: showing waits for the screen.
+pub struct Screen {
     card: Arc<Card>,
     surfaces: khr::surface::Instance,
     swapchains: khr::swapchain::Device,
     surface: vk::SurfaceKHR,
     format: vk::SurfaceFormatKHR,
-    pool: vk::CommandPool,
-    commands: vk::CommandBuffer,
-    taken: vk::Semaphore, // the window gave an image to draw into
-    done: vk::Fence,      // the card finished the last drawing
+    mode: vk::PresentModeKHR,
+    taken: Vec<(vk::Semaphore, u64)>, // says the window gave an image, and the number of the work that waited for it
     chain: Chain,
-    _window: Arc<W>, // last, so the window outlives its surface
+    old: Vec<Chain>,               // the window may still be showing one of their images
+    _window: Arc<dyn Send + Sync>, // last, so the window outlives its surface
 }
 
 /// The images the window shows in turn. They fit one window size and are made again when it changes.
@@ -32,13 +33,24 @@ pub struct Screen<W> {
 struct Chain {
     chain: vk::SwapchainKHR,
     size: vk::Extent2D,
-    asked: vk::Extent2D, // the size `draw` was told; the window system may differ for a moment
-    images: Vec<(vk::Image, vk::ImageView, vk::Semaphore)>, // the last says this image is drawn
+    asked: [u32; 2], // the size `show` was told; the window system may differ for a moment
+    images: Vec<Shown>,
     stale: bool,
 }
 
-impl<W: HasDisplayHandle + HasWindowHandle> Screen<W> {
-    pub fn new(card: Arc<Card>, window: Arc<W>) -> Result<Screen<W>> {
+#[derive(Clone, Copy, Default)]
+struct Shown {
+    image: vk::Image,
+    drawn: vk::Semaphore, // the picture is in it
+    let_go: vk::Fence,    // the window is done with `drawn`, where the card can say so
+}
+
+impl Screen {
+    /// `at_once` shows pictures without waiting for the screen's rhythm, which can tear: only for measuring.
+    pub fn new<W>(card: &Arc<Card>, window: Arc<W>, at_once: bool) -> Result<Screen>
+    where
+        W: HasDisplayHandle + HasWindowHandle + Send + Sync + 'static,
+    {
         ensure!(card.shows, "this card was opened without a window system");
         let (display, handle) = (window.display_handle()?.as_raw(), window.window_handle()?.as_raw());
         let surfaces = khr::surface::Instance::new(&card.vulkan.entry, &card.vulkan.instance);
@@ -48,138 +60,173 @@ impl<W: HasDisplayHandle + HasWindowHandle> Screen<W> {
             unsafe { ash_window::create_surface(&card.vulkan.entry, &card.vulkan.instance, display, handle, None) }?;
         // Kept from here on, so whatever is made below is cleaned up when a later step fails.
         let mut screen = Screen {
-            card,
+            card: card.clone(),
             surfaces,
             swapchains,
             surface,
             format: vk::SurfaceFormatKHR::default(),
-            pool: vk::CommandPool::null(),
-            commands: vk::CommandBuffer::null(),
-            taken: vk::Semaphore::null(),
-            done: vk::Fence::null(),
+            mode: vk::PresentModeKHR::FIFO,
+            taken: vec![],
             chain: Chain {
                 stale: true,
                 ..Chain::default()
             },
+            old: vec![],
             _window: window,
         };
-        let card = &screen.card;
-        // SAFETY: plain use of the card's own handles.
+        // SAFETY: only asks what the window can do.
         unsafe {
+            let s = &screen.surfaces;
             ensure!(
-                screen
-                    .surfaces
-                    .get_physical_device_surface_support(card.physical, card.family, surface)?,
+                s.get_physical_device_surface_support(card.physical, card.family, surface)?,
                 "{} can't draw into a window",
                 card.name()
             );
-            let formats = screen
-                .surfaces
-                .get_physical_device_surface_formats(card.physical, surface)?;
+            let formats = s.get_physical_device_surface_formats(card.physical, surface)?;
             let plain = [vk::Format::B8G8R8A8_UNORM, vk::Format::R8G8B8A8_UNORM];
+            let modes = s.get_physical_device_surface_present_modes(card.physical, surface)?;
             screen.format = *formats
                 .iter()
                 .find(|f| plain.contains(&f.format) && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR)
                 .context("the window takes no ordinary 8-bit colors")?;
-            let info = vk::CommandPoolCreateInfo::default()
-                .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
-                .queue_family_index(card.family);
-            screen.pool = card.device.create_command_pool(&info, None)?;
-            let info = vk::CommandBufferAllocateInfo::default()
-                .command_pool(screen.pool)
-                .command_buffer_count(1);
-            screen.commands = card.device.allocate_command_buffers(&info)?[0];
-            screen.taken = card
-                .device
-                .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?;
-            let ready = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
-            screen.done = card.device.create_fence(&ready, None)?;
+            if at_once && modes.contains(&vk::PresentModeKHR::IMMEDIATE) {
+                screen.mode = vk::PresentModeKHR::IMMEDIATE;
+            }
         }
         Ok(screen)
     }
 
-    /// Draws into a window that is `width` by `height` pixels inside. False when the window or the card was not ready:
-    /// nothing changed on screen, and the caller asks for another redraw. Nothing to do while it is minimized.
-    pub fn draw(&mut self, drawing: &Drawing, width: u32, height: u32) -> Result<bool> {
-        if width == 0 || height == 0 {
-            return Ok(true);
+    /// Hands `work` to the card and shows `picture`, which it draws, in a window that is `size` pixels inside. The work is
+    /// always done. False when the picture did not get on screen, because the window changed or was not ready: draw
+    /// again.
+    ///
+    /// # Panics
+    /// When the picture is a [`Format::Depth`].
+    pub fn show(&mut self, mut work: Work, picture: &Image, size: [u32; 2]) -> Result<bool> {
+        assert_ne!(picture.format, Format::Depth, "a window shows colors");
+        self.forget_old()?;
+        if size.contains(&0) || ((self.chain.stale || self.chain.asked != size) && !self.remake(size)?) {
+            work.send()?;
+            return Ok(true); // minimized: there is nothing to show it in
         }
-        // SAFETY: only waits for our own fence.
-        match unsafe { self.card.device.wait_for_fences(&[self.done], true, PATIENCE) } {
-            Ok(()) => {}
-            Err(vk::Result::TIMEOUT) => return Ok(false),
-            Err(e) => return Err(e).context("the graphics card stopped answering"),
-        }
-        let wanted = vk::Extent2D { width, height };
-        if (self.chain.stale || self.chain.asked != wanted) && !self.remake(wanted)? {
-            return Ok(true);
-        }
-        // SAFETY: the fence says the card is done with `taken` from the last drawing.
-        let taken = unsafe {
+        work.part("show");
+        let taken = self.free_semaphore()?;
+        // SAFETY: no work waits for `taken` any more.
+        let got = unsafe {
+            let none = vk::Fence::null();
             self.swapchains
-                .acquire_next_image(self.chain.chain, PATIENCE, self.taken, vk::Fence::null())
+                .acquire_next_image(self.chain.chain, PATIENCE, self.taken[taken].0, none)
         };
-        match taken {
+        let index = match got {
             Ok((index, changed)) => {
                 self.chain.stale = changed;
-                self.show(drawing, index)?;
-                Ok(true)
+                index
             }
-            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => Ok(false),
+            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
+                work.send()?;
+                return Ok(false);
+            }
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 self.chain.stale = true; // the window changed size since the last step
-                Ok(false)
+                work.send()?;
+                return Ok(false);
             }
-            Err(e) => Err(e).context("the window gave nothing to draw into"),
-        }
-    }
-
-    /// Draws into image `index` and hands it to the window.
-    fn show(&mut self, drawing: &Drawing, index: u32) -> Result<()> {
-        let (image, view, drawn) = self.chain.images[index as usize];
-        let (card, d) = (&*self.card, &self.card.device);
-        // SAFETY: the card is done with everything of the last drawing (see `draw`), and image `index` is ours.
+            Err(e) => return Err(e).context("the window gave nothing to draw into"),
+        };
+        let to = self.chain.images[index as usize];
+        let d = &self.card.device;
+        // SAFETY: the image is ours until it is presented, and its last trip through the window is over, which
+        // `let_go` tells where the card can.
         unsafe {
-            let once = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            d.begin_command_buffer(self.commands, &once)?;
-            let on = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
-            turn(card, self.commands, image, vk::ImageLayout::UNDEFINED, on);
-            drawing.record(card, self.commands, view, self.chain.size);
-            turn(card, self.commands, image, on, vk::ImageLayout::PRESENT_SRC_KHR);
-            d.end_command_buffer(self.commands)?;
-            let (taken, commands, drawn) = ([self.taken], [self.commands], [drawn]);
-            let work = vk::SubmitInfo::default()
-                .wait_semaphores(&taken)
-                .wait_dst_stage_mask(&[vk::PipelineStageFlags::ALL_COMMANDS])
-                .command_buffers(&commands)
-                .signal_semaphores(&drawn);
-            d.reset_fences(&[self.done])?;
-            card.submit(work, self.done)?;
-            let (chains, indices) = ([self.chain.chain], [index]);
-            let give = vk::PresentInfoKHR::default()
+            if to.let_go != vk::Fence::null() {
+                d.wait_for_fences(&[to.let_go], true, u64::MAX)?;
+                d.reset_fences(&[to.let_go])?;
+            }
+            self.record(&work, picture, to.image);
+            self.taken[taken].1 = work.number();
+            work.submit(&[self.taken[taken].0], &[to.drawn])?;
+            let (chains, indices, drawn, let_go) = ([self.chain.chain], [index], [to.drawn], [to.let_go]);
+            let mut fences = vk::SwapchainPresentFenceInfoEXT::default().fences(&let_go);
+            let mut give = vk::PresentInfoKHR::default()
                 .wait_semaphores(&drawn)
                 .swapchains(&chains)
                 .image_indices(&indices);
-            match card.present(&self.swapchains, &give) {
+            if self.card.lets_go {
+                give = give.push_next(&mut fences);
+            }
+            match self.card.present(&self.swapchains, &give) {
                 Ok(changed) => self.chain.stale |= changed,
-                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => self.chain.stale = true,
+                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+                    self.chain.stale = true;
+                    return Ok(false);
+                }
                 Err(e) => return Err(e).context("the window did not take the drawing"),
             }
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// Copies the picture into the window's image, stretched if the sizes differ for a moment.
+    ///
+    /// # Safety
+    /// The image was just taken from the window.
+    unsafe fn record(&self, work: &Work, picture: &Image, to: vk::Image) {
+        let corner = |[x, y]: [u32; 2]| vk::Offset3D {
+            x: x as i32,
+            y: y as i32,
+            z: 1,
+        };
+        let all = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let zero = vk::Offset3D::default();
+        let size = [self.chain.size.width, self.chain.size.height];
+        let what = [vk::ImageBlit::default()
+            .src_subresource(all)
+            .src_offsets([zero, corner(picture.size())])
+            .dst_subresource(all)
+            .dst_offsets([zero, corner(size)])];
+        let (from, into) = (vk::ImageLayout::GENERAL, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+        let before = [turn(to, vk::ImageLayout::UNDEFINED, into)];
+        let after = [turn(to, into, vk::ImageLayout::PRESENT_SRC_KHR)];
+        let (d, c) = (&self.card.device, work.commands());
+        // SAFETY: `commands` is being recorded, and both images live until it is done.
+        unsafe {
+            d.cmd_pipeline_barrier2(c, &vk::DependencyInfo::default().image_memory_barriers(&before));
+            d.cmd_blit_image(c, picture.image, from, to, into, &what, vk::Filter::NEAREST);
+            d.cmd_pipeline_barrier2(c, &vk::DependencyInfo::default().image_memory_barriers(&after));
+        }
+    }
+
+    /// The place in `taken` of a semaphore no work waits for.
+    fn free_semaphore(&mut self) -> Result<usize> {
+        if let Some(free) = self.taken.iter().position(|(_, number)| self.card.is_over(*number)) {
+            return Ok(free);
+        }
+        // SAFETY: plain use of the card.
+        let new = unsafe {
+            self.card
+                .device
+                .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?
+        };
+        self.taken.push((new, 0));
+        Ok(self.taken.len() - 1)
     }
 
     /// Makes the images again for the window's size. False while the window has no inside to draw into.
-    fn remake(&mut self, wanted: vk::Extent2D) -> Result<bool> {
+    fn remake(&mut self, wanted: [u32; 2]) -> Result<bool> {
         let (card, d) = (&self.card, &self.card.device);
-        // SAFETY: the old images are let go only once the card is done with them.
+        // SAFETY: plain use of the card and the window. The old images are let go in `forget_old` or after waiting.
         unsafe {
             let can = self
                 .surfaces
                 .get_physical_device_surface_capabilities(card.physical, self.surface)?;
             // the window system knows its size better than the caller, except where it leaves the choice (Wayland)
             let size = if can.current_extent.width == u32::MAX {
-                wanted
+                vk::Extent2D {
+                    width: wanted[0],
+                    height: wanted[1],
+                }
             } else {
                 can.current_extent
             };
@@ -194,10 +241,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Screen<W> {
             let alpha = [vk::CompositeAlphaFlagsKHR::OPAQUE, vk::CompositeAlphaFlagsKHR::INHERIT];
             let alpha = alpha.into_iter().find(|a| can.supported_composite_alpha.contains(*a));
             let alpha = alpha.context("the window can only be see-through")?;
-            // The last drawing is done, but only this says that the window has let go of it too. It waits for all work
-            // on the card, so it has to go before anything long runs there (docs/DECISIONS.md, "Which thread draws").
-            card.wait_idle()?;
-            let old = std::mem::take(&mut self.chain);
             let info = vk::SwapchainCreateInfoKHR::default()
                 .surface(self.surface)
                 .min_image_count((can.min_image_count + 1).min(most))
@@ -205,58 +248,95 @@ impl<W: HasDisplayHandle + HasWindowHandle> Screen<W> {
                 .image_color_space(self.format.color_space)
                 .image_extent(size)
                 .image_array_layers(1)
-                .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+                .image_usage(vk::ImageUsageFlags::TRANSFER_DST)
                 .pre_transform(can.current_transform)
                 .composite_alpha(alpha)
-                .present_mode(vk::PresentModeKHR::FIFO)
+                .present_mode(self.mode)
                 .clipped(true)
-                .old_swapchain(old.chain);
+                .old_swapchain(self.chain.chain);
             let made = self.swapchains.create_swapchain(&info, None);
-            self.free(old);
+            let old = std::mem::take(&mut self.chain);
+            if card.lets_go {
+                self.old.push(old);
+            } else {
+                card.wait_idle()?; // the only way left to know that the window has let go of them
+                self.free(old);
+            }
             self.chain.chain = made.context("the window can't be drawn into")?;
             (self.chain.size, self.chain.asked) = (size, wanted);
             for image in self.swapchains.get_swapchain_images(self.chain.chain)? {
-                let info = vk::ImageViewCreateInfo::default()
-                    .image(image)
-                    .view_type(vk::ImageViewType::TYPE_2D)
-                    .format(self.format.format)
-                    .subresource_range(WHOLE);
-                let view = d.create_image_view(&info, None)?;
-                self.chain.images.push((image, view, vk::Semaphore::null()));
-                let drawn = d.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?;
-                self.chain.images.last_mut().expect("just added").2 = drawn;
+                self.chain.images.push(Shown {
+                    image,
+                    ..Shown::default()
+                });
+                let new = self.chain.images.last_mut().expect("just added");
+                new.drawn = d.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?;
+                if card.lets_go {
+                    let free = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+                    new.let_go = d.create_fence(&free, None)?;
+                }
             }
         }
         Ok(true)
     }
-}
 
-impl<W> Screen<W> {
+    /// Destroys the images of earlier sizes that the window has let go of.
+    fn forget_old(&mut self) -> Result<()> {
+        let mut i = 0;
+        while i < self.old.len() {
+            let mut free = true;
+            for shown in &self.old[i].images {
+                // SAFETY: only looks at our own fence.
+                free &= unsafe { self.card.device.get_fence_status(shown.let_go) }?;
+            }
+            if free {
+                let old = self.old.swap_remove(i);
+                // SAFETY: the window is done with all of its images, so the card is too: it drew them first.
+                unsafe { self.free(old) };
+            } else {
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// # Safety
-    /// The card no longer uses the chain.
+    /// Neither the card nor the window uses the chain any more.
     unsafe fn free(&self, chain: Chain) {
-        // SAFETY: the caller's promise.
+        let d = &self.card.device;
+        // SAFETY: the caller's promise; what was never made is null, which Vulkan ignores.
         unsafe {
-            for (_, view, drawn) in chain.images {
-                self.card.device.destroy_image_view(view, None);
-                self.card.device.destroy_semaphore(drawn, None);
+            for shown in chain.images {
+                d.destroy_semaphore(shown.drawn, None);
+                d.destroy_fence(shown.let_go, None);
             }
             self.swapchains.destroy_swapchain(chain.chain, None);
         }
     }
 }
 
-impl<W> Drop for Screen<W> {
+impl Drop for Screen {
     fn drop(&mut self) {
-        let chain = std::mem::take(&mut self.chain);
-        // SAFETY: waits until the card is done; what was never made is null, which Vulkan ignores.
+        let last = std::mem::take(&mut self.chain);
+        let all: Vec<_> = self.old.drain(..).chain([last]).collect();
+        // SAFETY: waits until the card, and where it can tell also the window, is done with what is ours.
         unsafe {
             let d = &self.card.device;
-            let _ = self.card.wait_idle();
-            self.free(chain);
-            d.destroy_fence(self.done, None);
-            d.destroy_semaphore(self.taken, None);
-            d.destroy_command_pool(self.pool, None);
+            let fences: Vec<_> = all.iter().flat_map(|c| &c.images).map(|s| s.let_go).collect();
+            let told = self.card.lets_go
+                && self.taken.iter().all(|(_, n)| self.card.wait(*n, LAST) == Ok(true))
+                && !fences.contains(&vk::Fence::null())
+                && (fences.is_empty() || d.wait_for_fences(&fences, true, PATIENCE).is_ok());
+            // Vulkan's checker before 2024 doesn't know what a present fence says, and calls `drawn` still in use.
+            if !told || self.card.vulkan.checked() {
+                let _ = self.card.wait_idle();
+            }
+            for chain in all {
+                self.free(chain);
+            }
+            for (taken, _) in &self.taken {
+                d.destroy_semaphore(*taken, None);
+            }
             self.surfaces.destroy_surface(self.surface, None);
         }
     }

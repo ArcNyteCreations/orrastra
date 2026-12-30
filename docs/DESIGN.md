@@ -1,0 +1,153 @@
+# How Orrastra is put together
+
+The core design of stage 1. The plan's section 3 says what it is for; this says how. What is settled in code is in [DECISIONS.md](DECISIONS.md).
+
+## The parts
+
+| Crate | What | Knows nothing of |
+| --- | --- | --- |
+| `slang` | Build scripts turn Slang files into programs for the card | everything else |
+| `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
+| `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
+| `core` | The one list of commands, tools that are dragged, undo, jobs, Python, what the panels read | the card, toolkits |
+| `view` | The 3D view: draws shapes into an image | toolkits |
+| `ui`, `app` | Our own toolkit, and the window made with it | |
+| `app-qt` | The same window with Qt Quick, for the contest | `ui` |
+
+**What both windows get**, and all they get:
+
+- From `core`: the list of commands with everything a menu, search or key needs; `ask(command, inputs)`; the newest `State`; what panels read;
+  the running jobs; the tool layer, which takes plain input (the ray under the pointer, keys, pressure) and gives commands and lines to draw.
+- From `view`: `draw(work, image, camera, state)`. The image is the hand-over: our window draws it like any other, Qt gets its raw handle.
+- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and keeps our work off the queue while Qt
+  uses it (`Card::hold`).
+
+Two things in `gpu` serve only a window that leaves the drawing to us: `Screen` and `Painter`. Qt makes its own swapchain and its own
+drawing thread, and uses its own scene graph for them. Neither window may ask for anything else in the shared crates that the other can't use.
+
+Both windows are built in stage 1: ours first, Qt's right after it by a session that has not worked on ours, against the
+same list above. Both are then judged by the plan's pass list, with the clocks and the recorded input of
+"Measuring" below, and the owner decides after trying both.
+
+## Threads
+
+| Thread | Does | Never |
+| --- | --- | --- |
+| Window | Takes input, lays out what is visible, hands over a list of things to draw | Files, waiting, work that grows with the scene, freeing a scene |
+| Draw (ours; Qt has its own) | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
+| Scene | Decides the order of changes and publishes the new version | Files, long work |
+| Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
+| Python | Processes of their own (below) | |
+
+**One way in, one way out.** Whoever wants a change sends a command to the scene thread. Whoever wants to know reads the newest
+`State`, a pointer swapped whole. No lock is held longer than it takes to copy a pointer, so nobody can hold up the window.
+
+**A limit, kept by a test.** Every command runs on a made-up scene of 50,000 nodes, and the test fails above 1 ms, unless the command says it
+is long. A long one, and a whole script, is worked out on a worker from the version it saw and put in with one swap. If the
+scene changed meanwhile, it is worked out again on the newer one. Commands that wait in line give way to a newer one of the same drag. A command is never cut off
+halfway; in use each is timed, and slow ones are named in the log.
+
+**Old versions are freed by a worker.** Dropping the last pointer to a version frees all that only it held. So versions that fall out of undo, and
+those the window has read, are sent to a worker to be dropped.
+
+## The scene
+
+- A `Scene` never changes. An edit makes a new one that shares everything untouched, so a version costs what the edit touched. Nodes
+  and wires sit in shared sorted maps; a node is `Arc`ed and has its type, settings, place in the file, and *whatever else the file said
+  about it*.
+- **Nothing in a file is lost:** what we don't know, at any level, stays beside what we know, through edits, moves and copies, and is written back.
+  Older formats are converted step by step as plain data, before anything is typed, so a step carries unknown parts along.
+- **Numbers** are written as Python writes them. Only one that would come out differently keeps its text.
+- **Stage 1 writes format 69**, the old app's newest, so the old app can open what we save. A scene that is already in it comes back byte for
+  byte. A converted one holds the same data as the old app's own conversion (`tests/old-app/answers/scenes`), with unknown parts untouched.
+- **A file from a newer Orrastra** opens with what we know, says so, and is not saved over without asking.
+- **Saving** writes beside the file, forces it to the disk, then swaps it in, and keeps the one before as `.orrun1`, as the old app does.
+- `State` = the scene, what is picked, and which version is on disk. **Undo** is a list of states with names, so it brings back what was picked too. The
+  frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
+- A drag is one step: its commands carry the same gesture number, and each replaces the last.
+- Settings that hold big text in old files (strokes, parts) stay as shared text with their hash beside them; nothing copies them. Their own store comes in stage 2.
+
+## Nodes
+
+- One description a type: name, group, inputs, outputs, and settings with unit, limits, usual range, step, choices, help and default. The
+  settings panel, search, Python, AI and checks read it. The 524 old types come from the table exported in stage 0; a type
+  that Rust can work out adds a function. One it can't yet is shown with all its settings and marked "not here yet".
+- **A result's key holds everything the result depends on**, in 128 bits or more (BLAKE3): the type, *the version of the code that works it out*,
+  the settings, the keys of what is wired in, and whatever else the type declares it reads: the frame, a file (by its content, not its path), the camera or other parts of
+  the scene. A type can only read what it declared: its function is given nothing else.
+- So a correction to a node makes its old results old, on disk too, and "looks exactly the same" for a finished town means keeping
+  results with their keys pinned.
+- **Working out:** a new version is compared with the last by pointers, only new keys are worked out, on all cores, and an old result stays in view until
+  the new one is there. Results have a memory budget.
+- Expressions and formulas in old scenes are written in Python's grammar with Python's number rules. They get a small evaluator in Rust that gives the
+  same numbers. Opening a scene never needs Python.
+
+## Commands: the one list of tools
+
+- **A command is data:** a name plus inputs, described like node settings. The same command on the same state always gives the same new state. It may not look at the
+  clock, chance, files or the window; what it needs from there comes as an input. A test writes every command to
+  bytes and back, and replays a list of them to the same state.
+- That record is what goes to Python and AI and back, what a log of an AI's work shows, what a recorded session for measuring is made of, and, in
+  stage 2, the journal that keeps a crash from costing more than a minute: the last save plus the commands since.
+- What does something outside the scene is asked for by name in the same list, but marked as such and never replayed: opening, saving, running a script, undo, quitting, what the window shows.
+  The scene a file held then arrives as an ordinary change.
+- A command also has search words, one line of help, keys, where it applies, its place in the menus, and a check that says **why not** in words.
+- Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
+  to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
+- **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
+  a command with the drag's gesture number. Both windows, scripts and tests drive the very same tool.
+- "Where am I" is one value, the workspace. It decides the tool column and the open panels.
+- Old command names stay where they fit, so old scripts mostly read the same.
+
+## Jobs
+
+A name, progress, a stop flag and a key. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
+pointless. A job never changes the scene: it hands its result to the scene thread. The window lists what runs
+longer than a moment, with a stop button.
+
+## What panels read
+
+Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job **from what differs from the last
+version**, and published like the state. Only opening a scene looks at all of it. The window touches only rows and cards it shows.
+
+## Python: processes of its own
+
+The plan says "inside the app on its own thread, can be stopped at any time". The second half is not possible inside: a script stuck in a C library, or one
+that catches every error, can't be stopped without taking the app along, and a crash in NumPy or an AI library would be ours. So Python
+runs as a child process, plain CPython shipped beside the app, that sees the scene only through commands and questions over a pipe.
+
+- *Stop* asks first and ends the process after a second.
+- **A script works on one version.** What it reads doesn't shift under it, its commands build on that version, and the
+  whole script is put in as one swap and one undo step.
+- **Questions take many things at once**, so a script that looks at every node asks once, not 5,832 times. The cost of a call is measured when Python goes in, not guessed.
+- **Big data** (points, fields, pictures) goes through shared memory, not the pipe. Comes with the first node that has some.
+- One process for each add-on and for AI-written scripts later, so none can take down another.
+
+## Drawing
+
+- Every program on the card has the same layout: 128 bytes told, buffers by address, images by number. Dropping something the
+  card still uses is safe: it goes when the work begun before that is done.
+- **Work for the card comes in slices.** The card does what it is given in order and can't be interrupted, so half a second of work for a cut or a node would freeze the
+  picture though no thread waits. No single `send` may take longer than 4 ms on the reference card, whoever sends it; `Work::part` measures it, and long work gives way when the painter waits. Until the build has a real card, the
+  measuring run on the owner's PC checks this.
+- **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
+- **The card holds nothing that can't be made again** from the scene and from results on disk. That is what makes a lost card survivable.
+- Everything is drawn into an image. The window only shows it, tests read it, and Qt can be given it.
+- Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's cards stay on the card in their own
+  coordinates; moving or zooming changes one matrix, whatever the number of nodes.
+
+## Measuring both windows the same way
+
+Three clocks, because a window whose thread always answers can still stand still:
+
+1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
+2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: `frameSwapped`.
+3. **From an input to the first picture that shows it.** Every input has a number, and a picture knows the newest it holds.
+
+Both windows are driven with the same recorded input (pointer, keys and commands with their times), on the same scene, at the same size, and judged by the plan's
+pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
+
+## Not in this stage
+
+Autosave and the journal, recovery, a lost card, loading in chunks, sandboxing, AI connection: stage 2. The design leaves room: states are complete
+and cheap to hand to a saving job, commands can be written down, and results are found by key, so they can live on disk.

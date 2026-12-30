@@ -1,0 +1,13 @@
+[package]
+name = "orrastra-slang"
+description = "For build scripts: turns Slang files into programs for the graphics card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true
