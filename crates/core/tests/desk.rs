@@ -120,6 +120,59 @@ fn commands_can_be_written_down_and_done_again() {
     }
 }
 
+/// What a person counts on around joined shapes, and a script around names.
+#[test]
+fn commands_do_just_what_they_were_given() {
+    let mut edit = Edit::new(State::default());
+    let mut go = |id: &str, a: Args| {
+        change(&mut edit, id, &a).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        edit.state.clone()
+    };
+    for _ in 0..4 {
+        go("add_cube", args([]));
+    }
+    let all = go("select", args([("nodes", "field_box1,field_box2".into())]));
+    assert_eq!(all.picked.len(), 2);
+    // No names is no nodes, not what is picked.
+    let same = go("delete_nodes", args([("nodes", Value::List([].into()))]));
+    assert_eq!(same.scene.nodes().len(), 4);
+    go("join", args([]));
+    go("select", args([("nodes", "field_box3,field_box4".into())]));
+    go("join", args([]));
+    go("select", args([("nodes", "field_boolean1,field_boolean2".into())]));
+    let moved = go("move", args([("by", [1.0, 0.0, 0.0].into())]));
+    assert_eq!(*moved.picked, ["field_transform1".into(), "field_transform2".into()]);
+    let again = go("move", args([("by", [1.0, 0.0, 0.0].into())]));
+    assert_eq!(again.scene.nodes().len(), moved.scene.nodes().len());
+    // Picked together with a part of itself.
+    let gone = go("delete_nodes", args([("nodes", "field_transform1,field_box1".into())]));
+    assert_eq!(gone.scene.nodes().len(), 4);
+
+    // Turns add up as they are seen, about the axes of the world.
+    let mut edit = Edit::new(State::default());
+    for (id, a) in [
+        ("add_cube", args([])),
+        ("rotate", args([("by", [90.0, 0.0, 0.0].into())])),
+        ("rotate", args([("by", [0.0, 0.0, 90.0].into())])),
+        (
+            "rotate",
+            args([("by", [90.0, 0.0, 0.0].into()), ("about", [0.0, 1.0, 0.5].into())]),
+        ),
+    ] {
+        change(&mut edit, id, &a).unwrap();
+    }
+    let node = edit.state.scene.nodes().get("field_box1").unwrap();
+    let turned: [f64; 3] = node.setting("rotation").and_then(Value::numbers).unwrap();
+    // Worked out by hand: its X goes to Y and then up, its Y goes up and then to -Y.
+    let turned = [turned[0].abs(), turned[1], turned[2]]; // half a turn is the same both ways
+    assert!(
+        (0..3).all(|i| (turned[i] - [180.0, -90.0, 0.0][i]).abs() < 1e-6),
+        "{turned:?}"
+    );
+    let to = center(&edit.state, "field_box1");
+    assert!((0..3).all(|i| (to[i] - [0.0, 1.0, -0.5][i]).abs() < 1e-9), "{to:?}");
+}
+
 /// While a command runs, the next ones wait. So each is quick in a scene far bigger than any we have.
 #[test]
 fn no_command_takes_long_in_a_huge_scene() {
@@ -134,7 +187,23 @@ fn no_command_takes_long_in_a_huge_scene() {
         let object: Map = [("node".into(), name.as_str().into())].into_iter().collect();
         edit.scene().set_object(&name, object);
     }
-    let limit = Duration::from_millis(if cfg!(debug_assertions) { 10 } else { 1 });
+    let slow = if cfg!(debug_assertions) { 10 } else { 1 };
+    let limit = Duration::from_millis(slow);
+    // Many picked at once: that grows with how many, and no faster.
+    let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
+    let mut picked = Edit::new(edit.state.clone());
+    for (id, args) in [
+        ("select", args([("nodes", Value::List(many.into()))])),
+        ("move", args([("by", [1.0, 0.0, 0.0].into())])),
+        ("hide", args([])),
+        ("join", args([])),
+        ("delete_nodes", args([])),
+    ] {
+        let began = Instant::now();
+        change(&mut picked, id, &args).unwrap();
+        let took = began.elapsed();
+        assert!(took < limit * 100, "{id} with 5,000 picked took {took:?}");
+    }
     for (id, args) in some_of_each() {
         let mut best = Duration::MAX;
         let mut next = Edit::new(edit.state.clone());
@@ -144,7 +213,8 @@ fn no_command_takes_long_in_a_huge_scene() {
             change(&mut next, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
             best = best.min(began.elapsed());
         }
-        assert!(command(id).unwrap().long || best < limit, "{id} took {best:?}");
+        let limit = if command(id).unwrap().long { limit * 50 } else { limit };
+        assert!(best < limit, "{id} took {best:?}");
         if id != "select_all" {
             edit = next;
         }
@@ -184,8 +254,24 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     });
     desk.run("redo", []);
     until(&desk, far);
-    desk.run("undo", []);
-    desk.run("undo", []);
+    // Something else in the middle of a drag ends it: going on would add up twice.
+    let at = |x: f64| Pointer {
+        at: [x, 0.0],
+        ..Pointer::default()
+    };
+    let second = Drag::new(Tool::Move, end, at(0.0), 2);
+    desk.ask(second.ask(&camera, at(0.1)));
+    desk.run("rename", [("label", "Pipe".into())]);
+    let there = until(&desk, |s| {
+        s.scene.objects().iter().any(|(_, o)| o.text("label").is_some())
+    });
+    desk.ask(second.ask(&camera, at(0.2)));
+    desk.run("select_none", []);
+    let still = until(&desk, |s| s.picked.is_empty());
+    assert_eq!(center(&still, "field_box1"), center(&there, "field_box1"));
+    for _ in 0..4 {
+        desk.run("undo", []);
+    }
     let back = until(&desk, |s| s.undo.is_none());
     assert_eq!(back.scene.write(), empty);
     assert!(!back.changed(), "back at what was there: nothing to save");
@@ -219,11 +305,29 @@ fn saving_and_opening_can_be_undone_but_not_lost() {
     desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
     let open = until(&desk, |s| s.scene.nodes().len() == 1);
     assert!(!open.changed());
-    // Closing waits for what is being saved.
-    desk.run("add_torus", []);
-    until(&desk, |s| s.scene.nodes().len() == 2);
+    // Undo takes back the edit, not where the scene was saved.
+    let other = folder.join("b.orrun");
+    desk.run("add_cone", []);
+    desk.run("save_scene", [("path", other.to_str().unwrap().into())]);
+    until(&desk, |s| s.file.as_ref() == Some(&other));
+    desk.run("undo", []);
+    let back = until(&desk, |s| s.scene.nodes().len() == 1);
+    assert!(back.changed() && back.file.as_ref() == Some(&other));
+    // A save that ends after New belongs to the scene it was made of.
     desk.run("save", []);
-    while desk.jobs().now().iter().all(|j| !j.must) && desk.now().changed() {}
+    desk.run("new_scene", []);
+    until(&desk, |s| s.scene.nodes().is_empty());
+    while desk.jobs().now().iter().any(|j| j.must) {}
+    desk.run("add_cube", []);
+    until(&desk, |s| s.scene.nodes().len() == 1 && s.file.is_none());
+    desk.run("undo", []);
+    desk.run("undo", []);
+    until(&desk, |s| s.file.as_ref() == Some(&other) && !s.changed());
+    // Closing right after a save waits for it.
+    desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
+    until(&desk, |s| s.file.as_ref() == Some(&path));
+    desk.run("add_torus", []);
+    desk.run("save", []);
     desk.close();
     assert_eq!(
         Scene::read(&std::fs::read_to_string(&path).unwrap())

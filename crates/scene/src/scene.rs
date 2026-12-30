@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
@@ -11,7 +11,9 @@ use crate::{Map, Name, Table, Value};
 pub const FORMAT: i64 = 69;
 /// The first format whose scenes keep opening.
 pub const OLDEST: i64 = 67;
-const WRITER: &str = concat!("orrastra ", env!("CARGO_PKG_VERSION"));
+/// Who wrote a file: this program and the newest format it knows, so a later one never takes our name for its own.
+pub(crate) static WRITER: LazyLock<String> =
+    LazyLock::new(|| format!("orrastra {} (format {FORMAT})", env!("CARGO_PKG_VERSION")));
 
 /// Everything a scene file holds. It never changes in place: copy it, change the copy, and both share the rest.
 ///
@@ -24,6 +26,7 @@ pub struct Scene {
     objects: Table<Map>,
     owners: Shared<(Name, Name), (), 64>, // each object's node, and the object: finds it from its node
     wires: Wires,
+    loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
 }
 
 /// One step of a shape's recipe, or of anything else that is worked out.
@@ -136,6 +139,15 @@ impl Wire {
             all,
         }
     }
+
+    /// The same wire, with all the file said about it, between other nodes.
+    pub fn between(&self, from: &str, to: &str) -> Wire {
+        let mut wire = self.clone();
+        (wire.from, wire.to) = (from.into(), to.into());
+        wire.all.set("from", from.into());
+        wire.all.set("to", to.into());
+        wire
+    }
 }
 
 impl Scene {
@@ -183,7 +195,8 @@ impl Scene {
                 graph.set("objects", Value::Null);
             }
             if let Some(Value::List(links)) = graph.get("links") {
-                for (i, link) in links.iter().enumerate() {
+                let mut loose = vec![];
+                for link in links.iter() {
                     let end = |name| match link {
                         Value::Map(m) => m.text(name).cloned(),
                         _ => None,
@@ -191,7 +204,8 @@ impl Scene {
                     let (Some(from), Some(out), Some(to), Some(into), Value::Map(all)) =
                         (end("from"), end("out"), end("to"), end("in"), link)
                     else {
-                        bail!("wire {} has a loose end", i + 1);
+                        loose.push(link.clone());
+                        continue;
                     };
                     scene.wires.add(Wire {
                         from,
@@ -201,9 +215,12 @@ impl Scene {
                         all: all.clone(),
                     });
                 }
+                scene.loose = loose.into();
                 graph.set("links", Value::Null);
             }
-            top.set("graph", Value::Null);
+            if !graph.is_empty() {
+                top.set("graph", Value::Null);
+            }
             scene.graph = graph;
         }
         scene.top = top;
@@ -221,7 +238,7 @@ impl Scene {
         let mut header = self.top.map("format").cloned().unwrap_or_default();
         header.set("name", "orrun-scene".into());
         header.set("version", self.newer().unwrap_or(FORMAT).into());
-        header.set("app", WRITER.into());
+        header.set("app", WRITER.as_str().into());
         self.write_with(Value::Map(header))
     }
 
@@ -239,7 +256,7 @@ impl Scene {
                 quoted(out, name);
                 out.push_str(": ");
                 match name {
-                    "graph" if !self.graph.is_empty() => self.write_graph(out, level),
+                    "graph" if *value == Value::Null && !self.graph.is_empty() => self.write_graph(out, level),
                     _ => value.write_to(out, level),
                 }
             },
@@ -277,8 +294,10 @@ impl Scene {
                     ("links", Value::Null) => {
                         let mut all: Vec<_> = self.wires.into.into_iter().collect();
                         all.sort_unstable_by_key(|((_, place), _)| *place);
-                        group(out, level, ['[', ']'], all.into_iter(), |out, (_, wire), level| {
-                            Value::Map(wire.all.clone()).write_to(out, level);
+                        let known = all.into_iter().map(|(_, wire)| Value::Map(wire.all.clone()));
+                        let all: Vec<_> = known.chain(self.loose.iter().cloned()).collect();
+                        group(out, level, ['[', ']'], all.into_iter(), |out, wire, level| {
+                            wire.write_to(out, level);
                         });
                     }
                     _ => value.write_to(out, level),
@@ -396,7 +415,7 @@ impl Scene {
         if self.graph.get(part).is_none() {
             self.graph.set(part, Value::Null);
         }
-        if self.top.get("graph").is_none() {
+        if self.top.get("graph") != Some(&Value::Null) {
             self.top.set("graph", Value::Null);
         }
     }

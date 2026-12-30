@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -66,24 +67,60 @@ impl FromIterator<(Name, Value)> for Args {
     }
 }
 
+/// The inputs that name nodes.
+const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+
 impl Args {
     fn text(&self, name: &str) -> &str {
         self.0.get(name).and_then(Value::text).unwrap_or_default()
     }
 
-    /// Names separated by commas or in a list; what is picked when none are given.
-    fn names(&self, name: &str, state: &State) -> Vec<Name> {
-        let given: Vec<Name> = match self.0.get(name) {
-            Some(Value::List(l)) => l.iter().filter_map(|v| Some(v.text()?.into())).collect(),
+    /// Names separated by commas or in a list. None when the input was left out; an empty list is no names.
+    fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
+        let names = match self.0.get(name) {
+            None | Some(Value::Null) => return Ok(None),
             Some(Value::Text(t)) => t
                 .split(',')
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(Name::from)
                 .collect(),
-            _ => vec![],
+            Some(Value::List(l)) => {
+                let one = |v: &Value| v.text().map(Name::from);
+                l.iter()
+                    .map(one)
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| anyhow!("A name is a text"))?
+            }
+            Some(_) => bail!("Names are a text or a list of texts"),
         };
-        if given.is_empty() { state.picked.to_vec() } else { given }
+        Ok(Some(names))
+    }
+
+    /// The nodes to work on: what is picked when none are named.
+    fn nodes(&self, state: &State) -> Result<Vec<Name>> {
+        Ok(self.given("nodes")?.unwrap_or_else(|| state.picked.to_vec()))
+    }
+
+    /// The same with other names for nodes.
+    pub(crate) fn renamed(&self, names: &HashMap<Name, Name>) -> Args {
+        let new = |n: &str| names.get(n).map_or(n, |n| n).to_owned();
+        let one = |(id, v): (&Name, &Value)| {
+            let v = match v {
+                Value::Text(t) if NODES.contains(&&**id) => {
+                    let all: Vec<String> = t.split(',').map(|n| new(n.trim())).collect();
+                    all.join(",").as_str().into()
+                }
+                Value::List(l) if NODES.contains(&&**id) => Value::List(
+                    l.iter()
+                        .map(|v| v.text().map_or(v.clone(), |n| new(n).as_str().into()))
+                        .collect(),
+                ),
+                v => v.clone(),
+            };
+            (id.clone(), v)
+        };
+        self.0.iter().map(one).collect()
     }
 
     fn three(&self, name: &str) -> [f64; 3] {
@@ -226,7 +263,17 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
 static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
     let (change, answer, outside) = (Run::Change, Run::Answer, Run::Outside);
     let window = Run::Window;
-    let nodes = || text("nodes", "Nodes", "Names with commas between; what is picked when empty");
+    let names = |id, name, help| Setting {
+        default: Value::Null,
+        ..text(id, name, help)
+    };
+    let nodes = || {
+        names(
+            "nodes",
+            "Nodes",
+            "Names with commas between; what is picked when left out",
+        )
+    };
     let mut all = vec![
         Command {
             keys: &["Ctrl+N"],
@@ -609,7 +656,15 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
             )
         },
         Command {
-            inputs: vec![nodes(), three("by", "By", "°", 180.0)],
+            inputs: vec![
+                nodes(),
+                three("by", "By", "°", 180.0),
+                Setting {
+                    default: Value::Null,
+                    help: "The point to turn about; the middle of each when left out".into(),
+                    ..three("about", "About", "m", 10.0)
+                },
+            ],
             keys: &["R"],
             at: Where::View,
             words: "turn",
@@ -834,21 +889,20 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         },
         Command {
             menu: None,
-            inputs: vec![text("names", "Names", "The nodes to ask about; all when empty")],
+            inputs: vec![names("names", "Names", "The nodes to ask about; all when left out")],
             ..plain(
                 "get_nodes",
                 "Nodes in full",
                 ("", 0),
                 "Everything about many nodes at once",
                 answer(|s, a| {
-                    let names = a.names("names", &State::default());
                     let one = |(name, node): (&Name, &std::sync::Arc<orrastra_scene::Node>)| {
                         (name.clone(), Value::Map(node.all().clone()))
                     };
                     let nodes = s.scene.nodes();
-                    if names.is_empty() {
+                    let Some(names) = a.given("names")? else {
                         return Ok(Value::Map(nodes.iter().map(one).collect()));
-                    }
+                    };
                     let get = |n: &Name| {
                         nodes
                             .get(n)
@@ -927,7 +981,7 @@ fn path(args: &Args) -> Result<PathBuf> {
 
 fn select(edit: &mut Edit, args: &Args) -> Result<()> {
     let state = &edit.state;
-    let given = args.names("nodes", &State::default());
+    let given = args.given("nodes")?.unwrap_or_default();
     // an object is picked through the node it ends in
     let end = |name: Name| match state.scene.objects().get(&name).and_then(|o| o.text("node")) {
         Some(node) => node.clone(),
@@ -937,27 +991,25 @@ fn select(edit: &mut Edit, args: &Args) -> Result<()> {
     if let Some(unknown) = given.iter().find(|n| state.scene.nodes().get(n).is_none()) {
         bail!("There is no {unknown}");
     }
-    let mut picked = if args.text("how") == "new" {
-        vec![]
-    } else {
-        state.picked.to_vec()
-    };
-    for name in given {
-        let was = picked.iter().position(|p| *p == name);
-        if let Some(at) = was {
-            picked.remove(at);
-        }
-        if was.is_none() || args.text("how") != "toggle" {
-            picked.push(name);
-        }
-    }
+    let how = args.text("how");
+    let before = if how == "new" { &[][..] } else { &state.picked };
+    let old: HashSet<&Name> = before.iter().collect();
+    let mut new = HashSet::new();
+    let given: Vec<&Name> = given.iter().filter(|n| new.insert(*n)).collect(); // each once
+    let stay = before.iter().filter(|n| !new.contains(n));
+    let come = given.into_iter().filter(|n| how != "toggle" || !old.contains(n));
+    let picked = stay.chain(come).cloned().collect();
     edit.pick(picked);
     Ok(())
 }
 
 fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
-    for name in args.names("nodes", &edit.state) {
-        edit.node(&name)?;
+    let names = args.nodes(&edit.state)?;
+    names.iter().try_for_each(|n| edit.node(n).map(drop))?;
+    for name in names {
+        if edit.node(&name).is_err() {
+            continue; // it went along with one before
+        }
         // an object goes with the steps only it was made of
         let object = edit.state.scene.object_of(&name).cloned();
         let mut next = vec![name];
@@ -988,7 +1040,7 @@ fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
 
 fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut picked = vec![];
-    for name in args.names("nodes", &edit.state) {
+    for name in args.nodes(&edit.state)? {
         // the node with everything it is made of
         let mut copies: Vec<(Name, Name)> = vec![];
         let mut next = vec![name.clone()];
@@ -999,7 +1051,7 @@ fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
             let mut node = edit.node(&old)?;
             let [x, y] = node.at();
             node.put_at([x + 40.0, y + 40.0]);
-            let new: Name = edit.state.scene.free_name(&format!("{old}_")).into();
+            let new = edit.name(&format!("{old}_"));
             edit.scene().set_node(&new, node);
             next.extend(edit.state.scene.wires_in(&old).map(|w| w.from.clone()));
             copies.push((old, new));
@@ -1009,8 +1061,7 @@ fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
             let wires: Vec<_> = edit.state.scene.wires_in(old).cloned().collect();
             for w in wires {
                 let from = new(&w.from).expect("everything it is made of was copied");
-                edit.scene()
-                    .add_wire(orrastra_scene::Wire::new(&from, &w.out, copy, &w.into));
+                edit.scene().add_wire(w.between(&from, copy));
             }
         }
         let copy = new(&name).expect("copied first");
@@ -1049,7 +1100,7 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
         _ => size("height") / 2.0,
     };
     edit.set(&name, "center", [0.0, 0.0, up].into())?;
-    let record = [("node".into(), name.as_str().into())].into_iter().collect();
+    let record = [("node".into(), Value::Text(name.clone()))].into_iter().collect();
     edit.scene().set_object(&name, record);
     Ok(())
 }
@@ -1057,44 +1108,86 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
 /// Moves or turns: through the shape's own place where it has one, otherwise with a Transform at its end.
 fn moved(edit: &mut Edit, args: &Args, turn: bool) -> Result<()> {
     let by = args.three("by");
-    for name in args.names("nodes", &edit.state) {
+    let (picked, mut ends) = (edit.state.picked.clone(), HashMap::new());
+    for name in args.nodes(&edit.state)? {
         let node = edit.node(&name)?;
         let kind = kind(&node.kind).ok_or_else(|| anyhow!("{name} is of a type Orrastra doesn't have"))?;
-        let own = if turn {
-            ["rotation", "rotate"]
-        } else {
-            ["center", "translate"]
-        };
-        let (target, setting) = match own.iter().find(|s| kind.setting(s).is_some()) {
-            Some(setting) => (name, *setting),
+        let own = [["center", "rotation"], ["translate", "rotate"]];
+        let (target, [place, turned]) = match own.iter().find(|s| kind.setting(s[usize::from(turn)]).is_some()) {
+            Some(settings) => (name, *settings),
             None => {
-                if !kind.outputs.iter().any(|o| &*o.carries == "field") {
+                let Some(out) = kind.outputs.iter().find(|o| &*o.carries == "field") else {
                     bail!("{} can't be moved", kind.name);
-                }
+                };
                 let [x, y] = node.at();
                 let after = edit.add("field_transform", [x + 220.0, y])?;
-                edit.connect(&name, &kind.outputs[0].id, &after, "field")?;
+                edit.connect(&name, &out.id, &after, "field")?;
                 if let Some(object) = edit.state.scene.object_of(&name).cloned() {
                     let mut record = edit.object(&object);
-                    record.set("node", after.as_str().into());
+                    record.set("node", Value::Text(after.clone()));
                     edit.scene().set_object(&object, record);
                 }
-                let after: Name = after.into();
+                ends.insert(name, after.clone());
                 (after, own[1])
             }
         };
-        let was = edit
-            .node(&target)?
-            .setting(setting)
-            .and_then(Value::numbers::<3>)
-            .unwrap_or_default();
-        let now: [f64; 3] = std::array::from_fn(|i| {
-            let x = was[i] + by[i];
-            (x * 1e9).round() / 1e9 // 0.1 + 0.2 is 0.3
-        });
-        edit.set(&target, setting, now.into())?;
+        let node = edit.node(&target)?;
+        let was = |s: &str| node.setting(s).and_then(Value::numbers::<3>);
+        let neat = |x: f64| (x * 1e9).round() / 1e9; // 0.1 + 0.2 is 0.3
+        let at = was(place).unwrap_or_default();
+        if !turn {
+            edit.set(&target, place, add(at, by).map(neat).into())?;
+            continue;
+        }
+        edit.set(
+            &target,
+            turned,
+            then(was(turned).unwrap_or_default(), by).map(neat).into(),
+        )?;
+        if let Some(about) = args.0.get("about").and_then(Value::numbers::<3>)
+            && was(place).is_some()
+        {
+            let from = add(at, about.map(|x| -x));
+            let to = matrix(by).map(|row| row[0] * from[0] + row[1] * from[1] + row[2] * from[2]);
+            edit.set(&target, place, add(about, to).map(neat).into())?;
+        }
     }
+    // what was picked stays picked, through its new end
+    edit.pick(picked.iter().map(|n| ends.get(n).unwrap_or(n).clone()).collect());
     Ok(())
+}
+
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+/// A rotation as it is in files: degrees about X, then Y, then Z of the world.
+fn matrix(turned: [f64; 3]) -> [[f64; 3]; 3] {
+    let [(sx, cx), (sy, cy), (sz, cz)] = turned.map(|d| d.to_radians().sin_cos());
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
+/// Two rotations, one after the other, as one.
+fn then(first: [f64; 3], next: [f64; 3]) -> [f64; 3] {
+    // Turning on about an axis that came last only adds up, and the numbers stay as they were typed.
+    if (0..3).all(|i| next[i] == 0.0 || first[i + 1..].iter().all(|x| *x == 0.0))
+        && next.iter().filter(|x| **x != 0.0).count() < 2
+    {
+        return add(first, next);
+    }
+    let (a, b) = (matrix(next), matrix(first));
+    let m = |r: usize, c: usize| (0..3).map(|i| a[r][i] * b[i][c]).sum::<f64>();
+    let y = (-m(2, 0)).clamp(-1.0, 1.0).asin();
+    let (x, z) = if y.cos().abs() > 1e-6 {
+        (m(2, 1).atan2(m(2, 2)), m(1, 0).atan2(m(0, 0)))
+    } else {
+        ((-m(1, 2)).atan2(m(1, 1)), 0.0) // X and Z turn about the same axis here
+    };
+    [x, y, z].map(f64::to_degrees)
 }
 
 fn combine(edit: &mut Edit, mode: &str) -> Result<()> {
@@ -1111,16 +1204,16 @@ fn combine(edit: &mut Edit, mode: &str) -> Result<()> {
             edit.scene().remove_object(&object);
         }
     }
-    let name = object.unwrap_or_else(|| both.as_str().into());
+    let name = object.unwrap_or_else(|| both.clone());
     let mut record = edit.object(&name);
-    record.set("node", both.as_str().into());
+    record.set("node", Value::Text(both));
     edit.scene().set_object(&name, record);
     Ok(())
 }
 
 /// Turns the eye of objects for the view or for renders on, off or around.
 fn seen(edit: &mut Edit, args: &Args, eye: &str, to: Option<bool>) -> Result<()> {
-    for name in args.names("nodes", &edit.state) {
+    for name in args.nodes(&edit.state)? {
         let object = match edit.state.scene.objects().get(&name) {
             Some(_) => name,
             None => edit
@@ -1177,7 +1270,7 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
 
 fn move_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     let by = args.three("by");
-    for name in args.names("nodes", &edit.state) {
+    for name in args.nodes(&edit.state)? {
         let mut node = edit.node(&name)?;
         let [x, y] = node.at();
         node.put_at([x + by[0], y + by[1]]);

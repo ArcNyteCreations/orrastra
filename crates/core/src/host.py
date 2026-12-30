@@ -3,18 +3,29 @@
 
 import _thread
 import json
+import os
 import queue
+import signal
 import sys
 import threading
 import traceback
 
-_pipe, _answers, _scripts = sys.stdout, queue.SimpleQueue(), queue.SimpleQueue()
-_lock = threading.Lock()
+_answers, _scripts = queue.SimpleQueue(), queue.SimpleQueue()
+_lock, _asking = threading.Lock(), threading.Lock()
+
+# The two pipes get numbers of their own, because every program and C library writes to the usual ones.
+_from = os.fdopen(os.dup(0), encoding="utf-8")
+_pipe = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace", newline="\n")
+_others, _in = os.pipe()
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+os.dup2(_in, 1)
+os.dup2(_in, 2)
 
 
 def _send(**what):
+    line = json.dumps(what, ensure_ascii=False, allow_nan=False) + "\n"
     with _lock:
-        _pipe.write(json.dumps(what) + "\n")
+        _pipe.write(line)
         _pipe.flush()
 
 
@@ -50,15 +61,21 @@ class App:
 
     def run(self, command, **inputs):
         """Runs a tool by its name. Gives the answer of a question, or the name of what the tool picked."""
-        _send(call=command, args=inputs)
-        said = _answers.get()
+        with _asking:  # a script can have threads
+            _send(call=command, args=inputs)
+            said = _answers.get()
         if "error" in said:
             raise RuntimeError(said["error"])
         return said["ok"]
 
 
+def _print_others():
+    for line in os.fdopen(_others, encoding="utf-8", errors="replace"):
+        _send(print=line.rstrip("\n"))
+
+
 def _listen():
-    for line in sys.stdin:
+    for line in _from:
         said = json.loads(line)
         if "run" in said:
             _scripts.put(said["run"])
@@ -66,16 +83,19 @@ def _listen():
             _thread.interrupt_main()
         else:
             _answers.put(said)
-    _thread.interrupt_main()  # Orrastra is gone
-    _scripts.put(None)
+    # Orrastra is gone, and so is everything a script started. On Windows that happens by itself (family.rs).
+    if hasattr(os, "killpg"):
+        os.killpg(0, signal.SIGKILL)
+    os._exit(1)
 
 
 def _main():
     sys.stdout = sys.stderr = _Print()
     threading.Thread(target=_listen, daemon=True).start()
+    threading.Thread(target=_print_others, daemon=True).start()
     app = App()
-    while (code := _scripts.get()) is not None:
-        failed = None
+    while True:
+        code, failed = _scripts.get(), None
         try:
             exec(compile(code, "script", "exec"), {"__name__": "__main__", "app": app})
         except KeyboardInterrupt:

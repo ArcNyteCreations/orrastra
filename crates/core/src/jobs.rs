@@ -131,12 +131,22 @@ impl Jobs {
             }
         });
         let mut todo = lock(&self.0.todo);
+        if todo.over {
+            drop(todo);
+            if must {
+                all(&job); // nobody else is left to do it
+            }
+            return job;
+        }
         todo.all
             .iter()
-            .filter(|j| !must && *j.key == *key)
+            .filter(|j| !j.must && *j.key == *key)
             .for_each(|j| j.stop());
         todo.all.push(job.clone());
-        todo.waiting.push_back((job.clone(), all));
+        match must {
+            true => todo.waiting.push_front((job.clone(), all)), // a save comes before everything else
+            false => todo.waiting.push_back((job.clone(), all)),
+        }
         drop(todo);
         self.0.more.notify_one();
         job

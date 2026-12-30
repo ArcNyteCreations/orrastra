@@ -963,7 +963,9 @@ name = "orrastra-core"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "libc",
  "orrastra-scene",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -9,11 +9,17 @@ use crate::State;
 pub struct Edit {
     pub state: State,
     pub(crate) changed: bool,
+    /// The names of new nodes, in the order they came.
+    pub(crate) made: Vec<Name>,
 }
 
 impl Edit {
     pub fn new(state: State) -> Edit {
-        Edit { state, changed: false }
+        Edit {
+            state,
+            changed: false,
+            made: vec![],
+        }
     }
 
     /// The scene, to change it. Makes this an undo step.
@@ -30,6 +36,13 @@ impl Edit {
         let node = self.state.scene.nodes().get(name);
         let node = node.ok_or_else(|| anyhow!("There is no node {name}"))?;
         Ok(Node::clone(node))
+    }
+
+    /// A free name for a new node.
+    pub(crate) fn name(&mut self, like: &str) -> Name {
+        let name = Name::from(self.state.scene.free_name(like));
+        self.made.push(name.clone());
+        name
     }
 
     /// What the scene says about an object, to change and [`Scene::set_object`] again.
@@ -60,12 +73,12 @@ impl Edit {
     }
 
     /// Adds a node with its default settings and picks it.
-    pub fn add(&mut self, id: &str, at: [f64; 2]) -> Result<String> {
+    pub fn add(&mut self, id: &str, at: [f64; 2]) -> Result<Name> {
         let kind = kind(id).ok_or_else(|| anyhow!("There is no node type {id}"))?;
         let settings = kind.settings.iter().map(|s| (s.id.clone(), s.default.clone()));
-        let name = self.state.scene.free_name(id);
+        let name = self.name(id);
         self.scene().set_node(&name, Node::new(id, settings.collect(), at));
-        self.pick(vec![name.as_str().into()]);
+        self.pick(vec![name.clone()]);
         Ok(name)
     }
 

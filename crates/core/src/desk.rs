@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The scene's own thread: the one place where the scene changes.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Name, Scene, Value};
 
 use crate::commands::{Args, Run, command};
@@ -23,6 +24,8 @@ pub struct State {
     /// The nodes that are picked; the last is the one whose settings show.
     pub picked: Arc<[Name]>,
     pub file: Option<PathBuf>,
+    /// Which opened scene it is. All its versions share the file, also after undo.
+    pub(crate) opened: u64,
     /// Counts scenes, so two states with the same number hold the same scene.
     pub version: u64,
     /// The version that is in `file`.
@@ -66,16 +69,35 @@ enum Message {
     /// Another scene, and its file.
     Put(Scene, Option<PathBuf>),
     /// A version is on disk.
-    Saved(u64, PathBuf),
+    Saved(Saved),
     /// What a script made of this state. The answer: nothing when it was put in, or the state it has to be made from anew.
     Script {
         from: Arc<State>,
         made: Box<Edit>,
-        asked: Vec<(Name, Args)>,
+        asked: Asked,
         last: bool,
         answer: Sender<Result<Option<Arc<State>>, String>>,
     },
-    Over,
+    /// Everything before this is done.
+    Over(Sender<()>),
+}
+
+struct Saved {
+    opened: u64,
+    version: u64,
+    path: PathBuf,
+    turn: u64,
+}
+
+/// What a script asked for, in order, to do it again on a newer scene.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    /// What was picked when it began. A script means that, whatever the person picks meanwhile.
+    pub picked: Arc<[Name]>,
+    /// Each command, and the names it gave to new nodes.
+    pub commands: Vec<(Name, Args, Vec<Name>)>,
+    /// The place among the commands, and what the question's answer was, as a number made from it.
+    pub questions: Vec<(usize, Name, Args, u64)>,
 }
 
 /// The way to the scene from any thread. Nothing here waits for long.
@@ -83,6 +105,13 @@ enum Message {
 pub struct Desk {
     to: Sender<Message>,
     shared: Arc<Shared>,
+}
+
+/// Saves are done one at a time, each in its turn.
+#[derive(Default)]
+struct Saves {
+    turns: u64,
+    done: HashMap<PathBuf, u64>,
 }
 
 struct Shared {
@@ -93,6 +122,7 @@ struct Shared {
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
     python: Python,
+    saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -119,6 +149,7 @@ impl Desk {
                 slowest: Mutex::default(),
                 jobs: Jobs::new(cores - 1), // one stays free for the window and the scene
                 python: Python::default(),
+                saves: Mutex::default(),
                 used: Mutex::new(used),
                 wake: Box::new(wake),
             }),
@@ -196,7 +227,10 @@ impl Desk {
 
     /// Ends jobs and scripts. Waits until what is being saved is on disk, so not for the window's thread.
     pub fn close(&self) {
-        let _ = self.to.send(Message::Over);
+        let (over, done) = channel();
+        if self.to.send(Message::Over(over)).is_ok() {
+            let _ = done.recv(); // a save that was just asked for is a job by now
+        }
         self.python().end();
         self.jobs().end();
     }
@@ -236,17 +270,33 @@ impl Desk {
     /// Saves the scene of this state in a job.
     pub(crate) fn save_file(&self, state: &State, path: PathBuf) {
         let (desk, to, from) = (self.clone(), path.clone(), state.file.clone());
-        let (scene, version, name) = (state.scene.clone(), state.version, file_name(&path));
+        let (scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
+        let turn = {
+            let mut saves = lock(&self.shared.saves);
+            saves.turns += 1;
+            saves.turns
+        };
+        let all = self.clone();
         self.jobs().must(
             &format!("Saving {name}"),
             move |_| {
-                static ONE: Mutex<()> = Mutex::new(()); // two at once could end in the wrong order
+                static ONE: Mutex<()> = Mutex::new(());
                 let _one = lock(&ONE);
-                orrastra_scene::save(&scene, &to, from.as_deref())
+                let newest = lock(&all.shared.saves).done.get(&to).copied();
+                if newest.is_none_or(|n| n < turn) {
+                    orrastra_scene::save(&scene, &to, from.as_deref())?;
+                    lock(&all.shared.saves).done.insert(to, turn);
+                }
+                Ok(())
             },
             move |did| match did {
                 Ok(()) => {
-                    let _ = desk.to.send(Message::Saved(version, path));
+                    let _ = desk.to.send(Message::Saved(Saved {
+                        opened,
+                        version,
+                        path,
+                        turn,
+                    }));
                     desk.tell(&format!("Saved {name}"), false);
                 }
                 Err(e) => desk.tell(&format!("{e:#}"), true),
@@ -255,7 +305,7 @@ impl Desk {
     }
 
     /// Puts in what a script made. When the scene has changed since, everything it asked for is done again on the newer one.
-    pub(crate) fn put_script(&self, mut from: Arc<State>, mut made: Edit, asked: Vec<(Name, Args)>) -> Result<()> {
+    pub(crate) fn put_script(&self, mut from: Arc<State>, mut made: Edit, asked: Asked) -> Result<()> {
         for round in 1.. {
             let (answer, put) = channel();
             let _ = self.to.send(Message::Script {
@@ -298,7 +348,7 @@ pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
     let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
     let args = command.fill(args)?;
     if let Some(why) = (command.refuses)(&edit.state)
-        && !args.0.iter().any(|(n, v)| &**n == "nodes" && v.text() != Some(""))
+        && args.0.get("nodes").is_none_or(|v| *v == Value::Null)
     {
         bail!(why);
     }
@@ -308,12 +358,52 @@ pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
     }
 }
 
-fn again(state: &State, asked: &[(Name, Args)]) -> Result<Edit> {
+/// Does what a script asked for on another scene. A new node can get another name there, when the person added one
+/// meanwhile, so the names of the first time are read as the new ones. What it read has to be the same, because nobody
+/// knows what it made of the answers.
+fn again(state: &State, asked: &Asked) -> Result<Edit> {
     let mut edit = Edit::new(state.clone());
-    for (id, args) in asked {
-        change(&mut edit, id, args)?;
+    let there = |n: &&Name| state.scene.nodes().get(n).is_some();
+    let start: Arc<[Name]> = asked.picked.iter().filter(there).cloned().collect();
+    edit.state.picked = start.clone();
+    let mut names = HashMap::new();
+    let mut questions = asked.questions.iter().peekable();
+    for (i, (id, args, first)) in asked.commands.iter().enumerate() {
+        while let Some((_, id, args, before)) = questions.next_if(|q| q.0 <= i) {
+            let answer = answer(&edit.state, id, &args.renamed(&names))?;
+            ensure!(
+                number(&answer) == *before,
+                "The scene changed while the script ran, and it had read what changed. Run it again"
+            );
+        }
+        change(&mut edit, id, &args.renamed(&names))?;
+        let made = std::mem::take(&mut edit.made);
+        ensure!(
+            made.len() == first.len(),
+            "{id} does something else on the scene as it is now"
+        );
+        names.extend(first.iter().cloned().zip(made));
+    }
+    if Arc::ptr_eq(&start, &edit.state.picked) {
+        edit.state.picked = state.picked.clone(); // it picked nothing, so the person's choice stays
     }
     Ok(edit)
+}
+
+/// The answer to a script's question.
+pub(crate) fn answer(state: &State, id: &str, args: &Args) -> Result<Value> {
+    let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
+    match command.run {
+        Run::Answer(answer) => answer(state, &command.fill(args)?),
+        _ => bail!("{} is no question", command.name),
+    }
+}
+
+/// Stands for an answer, which can be big, to see whether another one is the same.
+pub(crate) fn number(answer: &Value) -> u64 {
+    let mut hash = DefaultHasher::new();
+    answer.write_short().hash(&mut hash);
+    hash.finish()
 }
 
 struct Step {
@@ -322,21 +412,36 @@ struct Step {
     before: Arc<State>,
 }
 
+/// Where an opened scene is on disk, and which version of it.
+struct File {
+    path: Option<PathBuf>,
+    version: u64,
+    turn: u64,
+}
+
 /// What only the scene's thread has.
 struct Now {
     state: Arc<State>,
     versions: u64,
+    files: Vec<File>, // of every scene opened so far
     undo: VecDeque<Step>,
     redo: VecDeque<Step>,
+    drag: Option<u64>, // the last one that began
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
     let state = desk.now();
     let mut now = Now {
         versions: state.version,
+        files: vec![File {
+            path: None,
+            version: state.saved,
+            turn: 0,
+        }],
         state,
         undo: VecDeque::new(),
         redo: VecDeque::new(),
+        drag: None,
     };
     let mut line = VecDeque::new();
     desk.read_again();
@@ -358,7 +463,10 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let began = Instant::now();
         let last = now.state.clone();
         let (id, did) = match message {
-            Message::Over => return,
+            Message::Over(done) => {
+                let _ = done.send(());
+                return;
+            }
             Message::Ask(ask) => {
                 // It works on a copy: when it fails or breaks, nothing has happened.
                 let did = catch_unwind(AssertUnwindSafe(|| now.ask(desk, &ask)));
@@ -369,15 +477,24 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let mut edit = Edit::new(State::clone(&now.state));
                 *edit.scene() = scene;
                 edit.pick(vec![]);
-                edit.state.file = file;
+                edit.state.opened = now.files.len() as u64;
                 now.take(desk, edit, "Open", None); // what was open comes back with undo
-                let state = Arc::make_mut(&mut now.state);
-                state.saved = state.version;
+                now.files.push(File {
+                    path: file,
+                    version: now.state.version,
+                    turn: 0,
+                });
                 ("open".into(), Ok(()))
             }
-            Message::Saved(version, path) => {
-                let state = Arc::make_mut(&mut now.state);
-                (state.saved, state.file) = (version, Some(path));
+            Message::Saved(s) => {
+                let file = &mut now.files[s.opened as usize];
+                if s.turn > file.turn {
+                    *file = File {
+                        path: Some(s.path),
+                        version: s.version,
+                        turn: s.turn,
+                    };
+                }
                 ("saved".into(), Ok(()))
             }
             Message::Script {
@@ -414,6 +531,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 *slowest = (took, id);
             }
         }
+        let file = &now.files[now.state.opened as usize];
+        if now.state.file != file.path || now.state.saved != file.version {
+            let state = Arc::make_mut(&mut now.state);
+            (state.file, state.saved) = (file.path.clone(), file.version);
+        }
         if !Arc::ptr_eq(&last, &now.state) {
             let (undo, redo) = (now.undo.back(), now.redo.back());
             let names = (undo.map(|s| s.name.clone()), redo.map(|s| s.name.clone()));
@@ -438,13 +560,19 @@ impl Now {
                 bail!(why);
             }
             match command.id {
-                "undo" => self.back(desk, true),
-                "redo" => self.back(desk, false),
+                "undo" => self.back(true),
+                "redo" => self.back(false),
                 _ => run(desk, &self.state, &command.fill(&ask.args)?)?,
             }
             return Ok(());
         }
         let goes_on = ask.drag.is_some() && self.undo.back().is_some_and(|s| s.drag == ask.drag);
+        if ask.drag.is_some() && !goes_on {
+            if self.drag == ask.drag {
+                return Ok(()); // something else changed the scene meanwhile: the drag ended there
+            }
+            self.drag = ask.drag;
+        }
         let from = match self.undo.back() {
             Some(step) if goes_on => &step.before,
             _ => &self.state,
@@ -476,7 +604,7 @@ impl Now {
         self.state = Arc::new(edit.state);
     }
 
-    fn back(&mut self, desk: &Desk, undo: bool) {
+    fn back(&mut self, undo: bool) {
         let (from, to) = if undo {
             (&mut self.undo, &mut self.redo)
         } else {
@@ -488,11 +616,6 @@ impl Now {
             drag: None,
             before: self.state.clone(),
         });
-        let mut state = State::clone(&step.before);
-        if state.file == self.state.file {
-            state.saved = self.state.saved; // saving is not undone
-        }
-        self.state = Arc::new(state);
-        desk.used(step.before);
+        self.state = step.before;
     }
 }

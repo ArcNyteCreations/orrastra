@@ -140,16 +140,25 @@ fn saving_keeps_the_old_file_and_brings_what_lies_beside() {
 #[test]
 fn a_file_of_a_newer_orrastra_is_never_saved_over() {
     let path = std::env::temp_dir().join(format!("orrastra-newer-{}.orrun", std::process::id()));
-    let text = Scene::new().write().replace(
-        &format!("\"version\": {FORMAT}"),
-        &format!("\"version\": {}", FORMAT + 1),
-    );
+    let text = Scene::new()
+        .write()
+        .replace(
+            &format!("\"version\": {FORMAT}"),
+            &format!("\"version\": {}", FORMAT + 1),
+        )
+        .replace(&format!("format {FORMAT}"), &format!("format {}", FORMAT + 1));
     std::fs::write(&path, &text).unwrap();
     let scene = open(&path).unwrap();
     assert_eq!(scene.newer(), Some(FORMAT + 1));
     assert!(save(&scene, &path, Some(&path)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    std::fs::remove_file(&path).unwrap();
+    let other = path.with_extension("2.orrun");
+    for _ in 0..2 {
+        save(&scene, &other, Some(&path)).expect("under another name it can be saved, and again");
+    }
+    for file in [&path, &other, &other.with_extension("orrun1")] {
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 #[test]

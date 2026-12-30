@@ -5,6 +5,7 @@
 mod commands;
 mod desk;
 mod edit;
+mod family;
 mod jobs;
 mod look;
 mod pulse;

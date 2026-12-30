@@ -97,13 +97,17 @@ impl Drag {
     /// The command for where the pointer is now. Each takes the place of the one before.
     pub fn ask(&self, camera: &Camera, to: Pointer) -> Ask {
         let by = self.by(camera, to).map(|x| (x * 1e4).round() / 1e4);
+        let mut args: Args = [("by".into(), Value::from(by))].into_iter().collect();
         let id = match self.tool {
             Tool::Move => "move",
-            Tool::Rotate => "rotate",
+            Tool::Rotate => {
+                args.0.set("about", self.middle.into());
+                "rotate"
+            }
         };
         Ask {
             id: id.into(),
-            args: [("by".into(), Value::from(by))].into_iter().collect::<Args>(),
+            args,
             drag: Some(self.number),
         }
     }

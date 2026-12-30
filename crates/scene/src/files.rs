@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
+use crate::scene::WRITER;
 use crate::{FORMAT, Scene, Value};
 
 const BIGGEST: u64 = 2 << 30; // what the old app allowed
@@ -28,8 +29,9 @@ pub fn open(path: &Path) -> Result<Scene> {
 /// The file it replaces is kept as `shot.orrun1`, and one that the old app wrote also as `shot.orrun69`, for good.
 pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
     let name = shown(path);
+    let there = header(path).with_context(|| format!("the old {name} can't be read, so nothing was saved"))?;
     ensure!(
-        scene.newer().is_none() || from != Some(path),
+        there.as_ref().is_none_or(|t| t.ours || t.version <= FORMAT),
         "{name} was saved by a newer Orrastra. This one keeps what it doesn't know, but can't be sure it still fits: save \
          under another name"
     );
@@ -40,8 +42,8 @@ pub fn save(scene: &Scene, path: &Path, from: Option<&Path>) -> Result<()> {
     {
         bring(&beside(from), &beside(path)).with_context(|| format!("the shapes beside {name} can't be copied"))?;
     }
-    keep_original(path).with_context(|| format!("the old {name} can't be kept, so nothing was saved"))?;
-    if path.exists() {
+    if let Some(there) = there {
+        keep_original(path, &there).with_context(|| format!("the old {name} can't be kept, so nothing was saved"))?;
         let last = path.with_file_name(format!("{name}1"));
         let _ = fs::remove_file(&last);
         fs::hard_link(path, &last)
@@ -79,12 +81,18 @@ fn bring(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copies the file that is about to be replaced, unless this Orrastra wrote it.
-fn keep_original(path: &Path) -> Result<()> {
+/// What a file says about itself.
+struct Header {
+    version: i64,
+    /// Written by an Orrastra that knows no more than this one.
+    ours: bool,
+}
+
+fn header(path: &Path) -> Result<Option<Header>> {
     let mut start = vec![];
     match File::open(path) {
         Ok(file) => file.take(4096).read_to_end(&mut start)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     let start = String::from_utf8_lossy(&start);
@@ -92,16 +100,25 @@ fn keep_original(path: &Path) -> Result<()> {
         let rest = &rest[rest.find('{')?..];
         Value::read(&rest[..=rest.find('}')?]).ok()
     });
-    let mut version = FORMAT;
-    if let Some(Value::Map(header)) = header {
-        version = header
-            .get("version")
-            .and_then(Value::number)
-            .map_or(FORMAT, |v| v as i64);
-        if version == FORMAT && header.text("app").is_some_and(|a| a.starts_with("orrastra ")) {
-            return Ok(());
-        }
+    let Some(Value::Map(header)) = header else {
+        return Ok(Some(Header {
+            version: FORMAT,
+            ours: false,
+        }));
+    };
+    let version = header.get("version").and_then(Value::number);
+    let version = version.map_or(FORMAT, |v| v as i64);
+    let app = header.text("app").map_or("", |a| &**a);
+    let ours = app == *WRITER || version == FORMAT && app.starts_with("orrastra ");
+    Ok(Some(Header { version, ours }))
+}
+
+/// Copies the file that is about to be replaced, unless Orrastra wrote it.
+fn keep_original(path: &Path, there: &Header) -> Result<()> {
+    if there.ours {
+        return Ok(());
     }
+    let version = there.version;
     let kept = (1..)
         .map(|i| match i {
             1 => path.with_file_name(format!("{}{version}", shown(path))),
