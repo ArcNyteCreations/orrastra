@@ -195,7 +195,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list | new `window/list.rs`, `commands/collections.rs` | 1 |
 | 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1, 2 |
-| 18 | Looking around | `core/look.rs`, new `window/navigate.rs`, `window/overlays.rs` | 1 |
+| 18 | Looking around | `core/look.rs`, `window/navigate.rs`, `window/overlays.rs`, `window/view_pen.rs` | 1 |
 | 19 | Panels and windows | `window/lib.rs`, new `window/layout.rs`, `app` | 1, 3 |
 | 20 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
 | 21 | Huge scenes | `view`, `gpu`, linked scenes | 3, 5, 6, 10, 11 |

@@ -81,5 +81,5 @@ wrong way costs a reader more than no name at all.
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
-| `window::Pen` | Draws a whole picture: the 3D view with `Viewer`, then the rest with `Brush` |
+| `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |
