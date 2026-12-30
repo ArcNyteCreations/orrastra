@@ -9,7 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use anyhow::Result;
-use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
+use orrastra_geometry::{
+    Bench, Column, ColumnKind, Compare, Cuts, Domain, Faces, Formula, Geometry, ValueKind, rows_of,
+};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, NodeCode, Sort, Time, codes};
 use orrastra_scene::{Map, Node, Scene, Value, kind};
@@ -40,35 +42,69 @@ const MORE: &[NodeCode] = &[
             Ok(kinds.map(of).into())
         },
     },
+    // values that sources are made of, as far as they use them, until the nodes are here
+    NodeCode {
+        of: "value_compare",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |call| {
+            let how = match call.word("operation") {
+                "less_than" => Compare::Less,
+                _ => Compare::Greater,
+            };
+            Ok(vec![Data::Value(call.value("a").is(how, call.number("than")))])
+        },
+    },
     NodeCode {
         of: "value_rotation",
         version: 1,
         reads: &[],
         sort: Sort::Quick,
         work: |call| {
-            let name = if call.word("from") == "euler" {
-                "turn.value"
-            } else {
-                "turn2.value"
-            };
-            Ok(vec![Data::Value(Formula::attribute(
-                name,
-                ValueKind::Rotation,
-                [0.0; 3],
-            ))])
+            assert_eq!(call.word("from"), "euler");
+            let angles = call.vector("euler");
+            Ok(vec![Data::Value(angles.to(ValueKind::Rotation))])
         },
     },
-    // the one matrix that is wired in: its 16 numbers are attributes of the sheet
+    NodeCode {
+        of: "value_round",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |call| {
+            let whole = (call.value("value") + 0.5).floor().to(ValueKind::Whole);
+            Ok(vec![Data::Value(whole)])
+        },
+    },
     NodeCode {
         of: "value_transform",
         version: 1,
         reads: &[],
         sort: Sort::Quick,
-        work: |_| {
-            let one = |i: usize| Formula::attribute(&format!("mat.matrix{i}"), ValueKind::Number, [0.0; 3]);
-            let rows = std::array::from_fn(|row| std::array::from_fn(|k| one(4 * row + k)));
+        work: |call| {
+            let (turn, scale, place) = (
+                rows_of(&call.turn("turn")),
+                call.numbers::<3>("scale"),
+                call.vector("move"),
+            );
+            let place: [Formula; 3] = place.picks();
+            let rows = std::array::from_fn(|row| {
+                std::array::from_fn(|k| match (row, k) {
+                    (3, _) => Formula::number(if k == 3 { 1.0 } else { 0.0 }),
+                    (_, 3) => place[row].clone(),
+                    _ => &turn[row][k] * scale[k],
+                })
+            });
             Ok(vec![Data::Matrix(Box::new(rows))])
         },
+    },
+    NodeCode {
+        of: "value_vector_math",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |call| Ok(vec![Data::Value(call.vector("a") + call.vector("b"))]),
     },
 ];
 
@@ -81,10 +117,13 @@ static GRAPH: LazyLock<Map> = LazyLock::new(|| match Value::read(&read_file("sou
 /// What comes out of each source, by "name.output", all rows of it.
 static SOURCE: LazyLock<HashMap<String, Map>> = LazyLock::new(|| {
     let mut all = HashMap::new();
-    for line in lines("sources.jsonl") {
+    for line in ["sources.jsonl", "sources-moving.jsonl"].into_iter().flat_map(lines) {
         for (out, result) in line.map("result").unwrap().iter() {
             if let Value::Map(result) = result {
-                let name = format!("{}.{out}", text(&line, "source").unwrap());
+                let mut name = format!("{}.{out}", text(&line, "source").unwrap());
+                if let Some(frame) = line.get("frame").and_then(Value::number) {
+                    name += &format!(" at {frame}");
+                }
                 all.insert(name, result.clone());
             }
         }
@@ -220,7 +259,8 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
             continue;
         };
         match made {
-            Data::Geometry(made) => same(bench, made, want)?,
+            Data::Nothing if text(want, "is") == Some("Bundle") && want.get("rigid_boxes").is_none() => {}
+            Data::Geometry(made) => same(bench, made, want, frame)?,
             Data::Value(made) => {
                 if Some(made.kind()) != value_kind(want) {
                     return Err(format!("{} is of kind {:?}", output.id, made.kind()));
@@ -230,6 +270,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
                 let on = on.set(bench, Domain::Point, &asked, None).map_err(|e| e.to_string())?;
                 same_numbers(&output.id, on.points.get("answer").unwrap(), want)?;
             }
+            Data::Objects(made) => same_boxes(made, want)?,
             Data::Field(_) => return Ok(Some("shapes, which crates/view/tests/picture.rs looks at")),
             _ => return Err(format!("nothing for {}", output.id)),
         }
@@ -253,15 +294,18 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         return Err("volumes");
     }
     if text(made, "is") == Some("geometry") {
-        node(scene, name, "point_code", [("code", from.into())]);
-        return match name == "moving" && frame != 0.0 {
-            true => Err("wired to something that moves"),
-            false => Ok(from.into()),
-        };
+        let at = format!("{from} at {frame}");
+        let which = if SOURCE.contains_key(&at) { &at } else { from };
+        node(scene, name, "point_code", [("code", which.into())]);
+        return Ok(from.into());
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
-    if of == "value_attribute" || codes().any(|code| code.of == of) {
+    let same = [
+        "swing", "yes", "yes2", "whole", "turn", "three", "mat", "vna", "vnb", "vi", "vv",
+    ]
+    .contains(&name);
+    if same || of == "value_attribute" || codes().any(|code| code.of == of) {
         let settings = one.map("params").cloned().unwrap_or_default();
         scene.set_node(name, Node::new(of, settings, [0.0; 2]));
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
@@ -273,7 +317,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         }
         return Ok(from.into());
     }
-    if value_kind(made).is_none() && from != "mat.matrix" {
+    if value_kind(made).is_none() {
         return Err("rotations and texts");
     }
     // its numbers are known on the points of the sheet and nowhere else
@@ -293,15 +337,6 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
     if elsewhere && case.map("result").is_some() || on_faces || goes_on {
         return Err("wired to values that are not here");
     }
-    if from == "mat.matrix" {
-        node(scene, name, "value_transform", []);
-        return Ok(from.into());
-    }
-    if value_kind(made) == Some(ValueKind::Rotation) {
-        let around = if name == "turn" { "euler" } else { "axis_angle" };
-        node(scene, name, "value_rotation", [("from", around.into())]);
-        return Ok(from.into());
-    }
     let name = from.replace('.', " ");
     node(scene, &name, "value_attribute", [("name", from.into())]);
     Ok(format!("{name}.{out}"))
@@ -312,7 +347,7 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
     let from = &SOURCE[name];
     let many = |of: &str| from.map("counts").unwrap().get(of).and_then(Value::number).unwrap() as u64;
     let [points, corners, faces] = ["point", "vertex", "prim"].map(many);
-    let (mut attributes, mut matrix) = (vec![], vec![]);
+    let mut attributes = vec![];
     for (domain, called) in Domain::ALL.into_iter().zip(DOMAINS) {
         let all = from.map("attributes").unwrap().map(called);
         for (attribute, column) in all.iter().flat_map(|all| all.iter()) {
@@ -326,16 +361,6 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
         let values = SOURCE.iter().filter(|(_, value)| value_kind(value).is_some());
         let values = values.map(|(name, value)| (Domain::Point, name.clone(), value));
         attributes.extend(values.filter(|(.., value)| !numbers(value, points as usize).is_empty()));
-    }
-    if name == "sheet.geometry" {
-        let all = numbers(&SOURCE["mat.matrix"], points as usize);
-        for i in 0..16 {
-            let one = all.iter().skip(i).step_by(16).map(|x| *x as f32).collect();
-            matrix.push((
-                format!("mat.matrix{i}"),
-                Column::from_vec(bench, &Cuts::even(points), 1, one)?,
-            ));
-        }
     }
     let real = |rows: u64, column: &Map| {
         let numbers: Vec<f32> = numbers(column, rows as usize).iter().map(|x| *x as f32).collect();
@@ -384,9 +409,6 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
             real(rows, column)?
         };
         made.rows_mut(domain).set(&attribute, column);
-    }
-    for (name, column) in matrix {
-        made.points.set(&name, column);
     }
     for (domain, group, members) in groups(from) {
         let rows = made.rows_mut(domain);
@@ -446,7 +468,14 @@ fn numbers(column: &Map, rows: usize) -> Vec<f64> {
     }
 }
 
-fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
+/// A source as it is at this frame.
+fn source_at(name: &str, frame: f64) -> &'static Map {
+    SOURCE
+        .get(&format!("{name} at {frame}"))
+        .unwrap_or_else(|| &SOURCE[name])
+}
+
+fn same(bench: &Bench, made: &Geometry, want: &Map, frame: f64) -> Result<(), String> {
     let none = Map::default();
     let counts = want.map("counts").unwrap();
     for (domain, name) in Domain::ALL.into_iter().zip(DOMAINS) {
@@ -459,7 +488,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
         let mut known: BTreeMap<String, &Map> = BTreeMap::new();
         let own = want.map("attributes").and_then(|all| all.map(name)).unwrap_or(&none);
         for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
-            let from = SOURCE[&format!("{source}.geometry")]
+            let from = source_at(&format!("{source}.geometry"), frame)
                 .map("attributes")
                 .unwrap()
                 .map(name);
@@ -473,7 +502,14 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
             let Value::Map(column) = column else {
                 panic!("no column")
             };
-            known.insert(attribute.to_string(), column);
+            // the old app leaves columns without rows on curves it just made: that says nothing
+            let many = column
+                .get("shape")
+                .and_then(Value::list)
+                .and_then(|all| all[0].number());
+            if many != Some(0.0) || rows.many() == 0 {
+                known.insert(attribute.to_string(), column);
+            }
         }
         let ours: BTreeSet<&str> = rows.attributes.iter().map(|(name, _)| &**name).collect();
         let ours: BTreeSet<&str> = ours.into_iter().filter(|name| !name.contains('.')).collect();
@@ -497,7 +533,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
         for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
             let Value::Map(parts) = parts else { panic!("no parts") };
             let named = parts.get(&format!("{name} groups")).and_then(Value::list);
-            for (of, group, members) in groups(&SOURCE[&format!("{source}.geometry")]) {
+            for (of, group, members) in groups(source_at(&format!("{source}.geometry"), frame)) {
                 if of == domain && named.is_some_and(|all| all.iter().any(|n| n.text() == Some(group))) {
                     known.insert(group, members);
                 }
@@ -567,7 +603,7 @@ fn same(bench: &Bench, made: &Geometry, want: &Map) -> Result<(), String> {
             let Value::Map(parts) = parts else { panic!("no parts") };
             let shape = parts.get("shape").and_then(Value::list).unwrap_or_default();
             if shape.iter().any(|part| part.text().is_some_and(|part| *part == *name)) {
-                from = SOURCE[&format!("{source}.geometry")].map(name);
+                from = source_at(&format!("{source}.geometry"), frame).map(name);
             }
         }
         near(name, 1, &ours, from.unwrap(), |_| 0.0)?;
@@ -599,6 +635,45 @@ fn same_texts(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {
     } else {
         Err(format!("{name} is {picked:?}, not {theirs:?}"))
     }
+}
+
+/// Rigid boxes, a row for each, and what the old app has as a list.
+fn same_boxes(ours: &Geometry, theirs: &Map) -> Result<(), String> {
+    let theirs = theirs.get("rigid_boxes").and_then(Value::list).unwrap_or_default();
+    if ours.points.many() != theirs.len() as u64 {
+        return Err(format!("{} boxes, not {}", ours.points.many(), theirs.len()));
+    }
+    let text_of = |name: &str| ours.points.get(name).unwrap().all_texts().unwrap();
+    let (names, sounds) = (text_of("name"), text_of("sound_material"));
+    for (i, theirs) in theirs.iter().enumerate() {
+        let Value::Map(theirs) = theirs else { panic!("no box") };
+        let name = text(theirs, "name").unwrap();
+        let sound = text(theirs, "sound_material").unwrap();
+        if name.trim_start_matches("it") != &*names[i] || sound != &*sounds[i] {
+            return Err(format!("{} {}, not {name} {sound}", names[i], sounds[i]));
+        }
+        let said = [
+            ("P", "position"),
+            ("half_extents", "half_extents"),
+            ("density", "density"),
+            ("velocity", "velocity"),
+            ("rotation", "rotation"),
+        ];
+        for (name, said) in said {
+            let ours = all(ours.points.get(name).unwrap());
+            let theirs = flat(theirs.get(said).unwrap());
+            let size = theirs.len();
+            let ours = &ours[i * size..(i + 1) * size];
+            if ours
+                .iter()
+                .zip(&theirs)
+                .any(|(a, b)| (a - b).abs() > 1e-6 * b.abs().max(1.0))
+            {
+                return Err(format!("{name} {i} is {ours:?}, not {theirs:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn same_numbers(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {

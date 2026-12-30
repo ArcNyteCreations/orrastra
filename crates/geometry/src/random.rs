@@ -32,6 +32,19 @@ impl Random {
         self.state = self.state.wrapping_mul(TIMES).wrapping_add(self.step);
     }
 
+    /// As if so many numbers with decimals had been drawn, at once.
+    pub fn skip(&mut self, mut many: u64) {
+        let (mut times, mut step) = (TIMES, self.step);
+        while many > 0 {
+            if many & 1 == 1 {
+                self.state = self.state.wrapping_mul(times).wrapping_add(step);
+            }
+            step = step.wrapping_mul(times.wrapping_add(1));
+            times = times.wrapping_mul(times);
+            many >>= 1;
+        }
+    }
+
     fn bits(&mut self) -> u64 {
         self.turn();
         let mixed = (self.state >> 64) as u64 ^ self.state as u64;
@@ -142,5 +155,9 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 20, "{checked}");
+        let (mut one, mut other) = (Random::new(&[7]), Random::new(&[7]));
+        (0..1000).for_each(|_| _ = one.number());
+        other.skip(1000);
+        assert_eq!(one.number(), other.number());
     }
 }

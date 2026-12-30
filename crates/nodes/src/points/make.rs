@@ -62,7 +62,7 @@ fn even(i: u64, many: u64, end: f64) -> f64 {
     }
 }
 
-fn with_quads(
+pub(super) fn with_quads(
     bench: &Bench,
     points: Geometry,
     many: u64,

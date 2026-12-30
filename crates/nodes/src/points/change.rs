@@ -74,7 +74,12 @@ fn filter(call: &Call) -> Result<Vec<Data>> {
 
 /// The rows of a matrix that turns about x, then y, then z, by angles in degrees.
 pub(super) fn turn_by(degrees: Vector) -> Turn {
-    let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|d| d.to_radians().sin_cos());
+    turn_round(degrees.map(f64::to_radians))
+}
+
+/// The same for angles in radians.
+pub(super) fn turn_round(angles: Vector) -> Turn {
+    let [(sx, cx), (sy, cy), (sz, cz)] = angles.map(f64::sin_cos);
     [
         [cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz],
         [cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz],

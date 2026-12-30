@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{NodeKind, Scene, Value};
@@ -149,6 +149,25 @@ impl Call<'_> {
     pub fn vector(&self, id: &str) -> Formula {
         let wired = self.wired(id, ValueKind::Vector);
         wired.unwrap_or_else(|| Formula::vector(self.numbers(id)))
+    }
+
+    /// The rotation that is wired in, else the angles of the setting, which are in degrees.
+    pub fn turn(&self, id: &str) -> Formula {
+        self.wired(id, ValueKind::Rotation).unwrap_or_else(|| {
+            let angles = self.numbers::<3>(id).map(f64::to_radians);
+            Formula::vector(angles).to(ValueKind::Rotation)
+        })
+    }
+
+    /// The matrix that is wired in, else one that changes nothing.
+    pub fn matrix(&self, input: &str) -> Result<Box<[[Formula; 4]; 4]>> {
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) => Ok(matrix.clone()),
+            Some(_) => bail!("The input {input} takes a matrix"),
+            None => Ok(Box::new(std::array::from_fn(|row| {
+                std::array::from_fn(|k| Formula::number(f64::from(u8::from(row == k))))
+            }))),
+        }
     }
 
     /// All geometries that come into an input, their copies as they are.
