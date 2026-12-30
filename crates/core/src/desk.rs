@@ -567,11 +567,8 @@ impl Now {
             return Ok(());
         }
         let goes_on = ask.drag.is_some() && self.undo.back().is_some_and(|s| s.drag == ask.drag);
-        if ask.drag.is_some() && !goes_on {
-            if self.drag == ask.drag {
-                return Ok(()); // something else changed the scene meanwhile: the drag ended there
-            }
-            self.drag = ask.drag;
+        if ask.drag.is_some() && !goes_on && self.drag == ask.drag {
+            return Ok(()); // something else changed the scene meanwhile: the drag ended there
         }
         let from = match self.undo.back() {
             Some(step) if goes_on => &step.before,
@@ -579,6 +576,9 @@ impl Now {
         };
         let mut edit = Edit::new(State::clone(from));
         change(&mut edit, &ask.id, &ask.args)?;
+        if edit.changed {
+            self.drag = ask.drag.or(self.drag);
+        }
         if goes_on && let Some(step) = self.undo.pop_back() {
             desk.used(std::mem::replace(&mut self.state, step.before));
         }

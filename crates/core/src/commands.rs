@@ -661,7 +661,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 three("by", "By", "°", 180.0),
                 Setting {
                     default: Value::Null,
-                    help: "The point to turn about; the middle of each when left out".into(),
+                    help: "The point to turn about; each one's own center or pivot when left out".into(),
                     ..three("about", "About", "m", 10.0)
                 },
             ],
@@ -1147,9 +1147,10 @@ fn moved(edit: &mut Edit, args: &Args, turn: bool) -> Result<()> {
         if let Some(about) = args.0.get("about").and_then(Value::numbers::<3>)
             && was(place).is_some()
         {
-            let from = add(at, about.map(|x| -x));
+            let pivot = was("pivot").unwrap_or_default(); // a Transform turns about this, then moves
+            let from = add(add(at, pivot), about.map(|x| -x));
             let to = matrix(by).map(|row| row[0] * from[0] + row[1] * from[1] + row[2] * from[2]);
-            edit.set(&target, place, add(about, to).map(neat).into())?;
+            edit.set(&target, place, add(add(about, to), pivot.map(|x| -x)).map(neat).into())?;
         }
     }
     // what was picked stays picked, through its new end

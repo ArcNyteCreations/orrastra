@@ -171,6 +171,15 @@ fn commands_do_just_what_they_were_given() {
     );
     let to = center(&edit.state, "field_box1");
     assert!((0..3).all(|i| (to[i] - [0.0, 1.0, -0.5][i]).abs() < 1e-9), "{to:?}");
+    // A Transform of an old scene turns about its pivot before it moves.
+    change(&mut edit, "add_node", &args([("type", "field_transform".into())])).unwrap();
+    for (setting, value) in [("pivot", [2.0, 0.0, 0.0]), ("translate", [5.0, 0.0, 0.0])] {
+        edit.set("field_transform1", setting, value.into()).unwrap();
+    }
+    let turn = args([("by", [0.0, 0.0, 90.0].into()), ("about", [5.0, 0.0, 0.0].into())]);
+    change(&mut edit, "rotate", &turn).unwrap();
+    let node = edit.state.scene.nodes().get("field_transform1").unwrap();
+    assert_eq!(node.setting("translate"), Some(&[3.0, 2.0, 0.0].into()));
 }
 
 /// While a command runs, the next ones wait. So each is quick in a scene far bigger than any we have.
