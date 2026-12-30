@@ -8,6 +8,7 @@ cost something, and out when it no longer applies.
 - The approved plan is `orrastra/ROADMAP.md` in the project's shared files (`/mnt/project-files/` in a project
   thread). It says which stage we are in and what "done" means. Its rules (section 1) hold everywhere. Don't start a
   later stage.
+- [docs/STAGE2.md](docs/STAGE2.md): the design and the pieces of the stage we are in, each with how it is checked.
 - [docs/DECISIONS.md](docs/DECISIONS.md): what is settled in the code, and what is still open. Don't settle an open one
   by accident.
 - The old app, [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx), is for reading only: no fixes, branches or issues
@@ -73,7 +74,8 @@ To try the window without a screen: `ci/see-window.sh`.
 
 ## Pull requests
 
-- One per finished feature, small fixes included. At most two open at once, never two in the same part of the code.
+- One per finished feature, small fixes included. As many side by side as there are truly separate parts: one
+  writer for each part of the code. In stage 2, [docs/STAGE2.md](docs/STAGE2.md) says who has which.
 - Run the three commands above, then push once. Don't merge `main` into a branch just to catch up.
 - **Nothing merges itself.** The author never merges. Fresh sessions review against [docs/REVIEW.md](docs/REVIEW.md), which
   says who merges and when. Answer every finding on the pull request.
