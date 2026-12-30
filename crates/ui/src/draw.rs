@@ -202,8 +202,16 @@ pub enum Draw {
     },
 }
 
-/// New letters on their way to the atlas.
-pub type Letters = Arc<Mutex<Vec<Letter>>>;
+/// What the atlas holds, for the thread that draws.
+pub type Letters = Arc<Mutex<Atlas>>;
+
+/// Every letter in the atlas, the newest last. They stay here, because a new graphics card needs them all again.
+#[derive(Default)]
+pub struct Atlas {
+    pub(crate) letters: Vec<Arc<Letter>>,
+    /// How often it was full and begun anew.
+    pub(crate) round: u64,
+}
 
 pub struct Letter {
     pub at: [u32; 2],
@@ -226,6 +234,8 @@ pub struct Brush {
     program: Paint,
     atlas: Image,
     letters: Letters,
+    /// How many letters of which round are in `atlas`.
+    has: (usize, u64),
     sheets: Vec<(Arc<Sheet>, Buffer)>,
 }
 
@@ -252,16 +262,26 @@ impl Brush {
             program: Paint::new(card, orrastra_gpu::code!("quads"), "corner", "color", how)?,
             atlas: Image::new(card, [ATLAS, ATLAS], Format::Gray)?,
             letters,
+            has: (0, 0),
             sheets: vec![],
         })
     }
 
     /// Draws a frame over the whole canvas. `pictures` are the images its picture quads name by place.
     pub fn draw(&mut self, work: &mut Work, canvas: &Image, frame: &Frame, pictures: &[&Image]) -> Result<()> {
-        let letters = std::mem::take(&mut *self.letters.lock().unwrap_or_else(PoisonError::into_inner));
-        for letter in letters {
-            let bytes = Buffer::of(&self.card, &letter.bytes)?;
-            work.fill(&self.atlas, letter.at, letter.size, &bytes, 0);
+        let new = {
+            let all = self.letters.lock().unwrap_or_else(PoisonError::into_inner);
+            let from = if self.has.1 == all.round { self.has.0 } else { 0 };
+            self.has = (all.letters.len(), all.round);
+            all.letters[from..].to_vec()
+        };
+        if !new.is_empty() {
+            let bytes: Vec<u8> = new.iter().flat_map(|l| &l.bytes).copied().collect();
+            let (bytes, mut at) = (Buffer::of(&self.card, &bytes)?, 0);
+            for letter in new {
+                work.fill(&self.atlas, letter.at, letter.size, &bytes, at);
+                at += letter.bytes.len() as u64;
+            }
         }
         let mut quads = frame.quads.clone();
         for q in quads.iter_mut().filter(|q| q.kind == 3) {

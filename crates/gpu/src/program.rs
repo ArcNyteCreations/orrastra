@@ -71,12 +71,12 @@ impl Compute {
                 .layout(card.table.layout)];
             // SAFETY: the module and the layout live through the call.
             let made = unsafe {
-                card.device
-                    .create_compute_pipelines(vk::PipelineCache::null(), &info, None)
+                card.ask(|d| {
+                    d.create_compute_pipelines(vk::PipelineCache::null(), &info, None)
+                        .map_err(|(_, e)| e)
+                })
             };
-            let pipeline = made
-                .map_err(|(_, e)| e)
-                .with_context(|| format!("the graphics card did not take the program {entry}"))?[0];
+            let pipeline = made.with_context(|| format!("the graphics card did not take the program {entry}"))?[0];
             Ok(Compute {
                 card: card.clone(),
                 pipeline,
@@ -147,12 +147,13 @@ impl Paint {
                 .push_next(&mut into)];
             // SAFETY: everything named lives through the call.
             let made = unsafe {
-                card.device
-                    .create_graphics_pipelines(vk::PipelineCache::null(), &info, None)
+                card.ask(|d| {
+                    d.create_graphics_pipelines(vk::PipelineCache::null(), &info, None)
+                        .map_err(|(_, e)| e)
+                })
             };
-            let pipeline = made
-                .map_err(|(_, e)| e)
-                .with_context(|| format!("the graphics card did not take the program {corner}, {color}"))?[0];
+            let pipeline =
+                made.with_context(|| format!("the graphics card did not take the program {corner}, {color}"))?[0];
             Ok(Paint {
                 card: card.clone(),
                 pipeline,

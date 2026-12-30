@@ -153,7 +153,7 @@ A new tool that needs something of this kind changes this list first.
 - A full disk or a lost drive: said at once, tried again, and work goes on.
 - **A simulation runs in a process of its own** and writes each frame into the packs when it is done, and at least every 10 seconds how to go on. After a crash of either side it goes on from the last whole frame. A changed setting gives other keys, so
   no wrong frame can be shown.
-- **A lost card** (driver reset): everything on it is made again on a new `Card`. The window goes on, scene and jobs notice nothing. After three losses in a minute it stops trying, saves the session, and says so.
+- **A lost card** is in DESIGN.md. When it can't go on, the scene is put in a file beside the person's own (`app/lost.rs`); piece 7 puts its session in place of that.
 
 ### Scripts and AI
 
@@ -265,9 +265,7 @@ sort is built in full, as the pattern for the families: a value, a row by row an
 
 ### 3. Lost card
 
-*A person can* go on working when the graphics driver resets.
-
-*Passes if* a card made to fail in the middle of drawing, sorting shapes, resizing and opening is replaced each time without closing the window, with the same picture after it, and Vulkan's checker is silent. On a real card once, with Windows' own driver reset (Win+Ctrl+Shift+B).
+Done, see DESIGN.md. Still to do: once on a real card, with Windows' own driver reset (Win+Ctrl+Shift+B), when the owner says so.
 
 ### 4. More old answers
 

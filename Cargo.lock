@@ -1869,6 +1869,7 @@ dependencies = [
  "arboard",
  "orrastra-core",
  "orrastra-gpu",
+ "orrastra-scene",
  "orrastra-ui",
  "orrastra-window",
  "rfd",

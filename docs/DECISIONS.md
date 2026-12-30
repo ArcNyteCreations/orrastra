@@ -32,6 +32,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
+- **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
+  draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
+  losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 
 ## Open
 
@@ -52,6 +56,4 @@ What is settled in the code and why, newest last, and what is still open. Change
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
-- **A lost graphics card** (stage 2, with the scene). Today any graphics error closes the program. `vk::Result` is kept inside each error,
-  and everything can be made again from a new `Card`; what is missing is the code that does it, and keeps the scene.
 - **How "the same" is judged against the old app's answers** (stage 2 for data and nodes, stage 3 for pictures).

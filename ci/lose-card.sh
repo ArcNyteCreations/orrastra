@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the debug program under Vulkan's checker and loses its graphics card on purpose (ORRASTRA_LOSE_CARD, crates/app/src/lost.rs).
+# Lost twice, it has to go on and show the same window. Lost three times, it has to close, with the scene in a file. Needs what
+# see-window.sh needs, and xwd:
+#     xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
+set -euo pipefail
+export ORRASTRA_NEED_CHECKER=1
+work=$(mktemp -d)
+export HOME=$work
+ready=$work/ready
+openbox --startup "touch $ready" & manager=$!
+trap 'kill ${app:-} $manager 2>/dev/null || true; rm -rf "$work"' EXIT
+timeout 30 sh -c "until [ -e $ready ]; do sleep 0.05; done"
+
+# Opens the program and puts a cube in the scene, which nobody saves.
+start() {
+    ORRASTRA_LOSE_CARD="$1" "$program" "${@:2}" 2> "$work/said" & app=$!
+    window=$(timeout 30 xdotool search --sync --onlyvisible --name 'Orrastra' | head -1)
+    xdotool windowactivate --sync "$window" windowsize --sync "$window" 900 600
+    sleep 0.5
+    xdotool key F3; sleep 0.3; xdotool type cube; sleep 0.3; xdotool key Return; sleep 0.3
+    xdotool mousemove 5 5
+}
+
+# The window's pixels, as a sum.
+seen() {
+    xwd -silent -id "$window" -out "$work/seen"
+    tail -c $((900 * 600 * 4)) "$work/seen" | md5sum
+}
+
+# Waits until it looks like that.
+same() {
+    for _ in $(seq 60); do
+        if [ "$(seen)" = "$1" ]; then return; fi
+        sleep 0.25
+    done
+    echo "$2"
+    exit 1
+}
+
+program=$1
+mkdir "$work/scenes"
+shot=$work/scenes/shot.orrun
+cp "$(dirname "$0")/../crates/scene/src/empty.orrun" "$shot"
+cp "$shot" "$work/before"
+start "12 2" "$shot"
+timeout 5 sh -c "until xdotool getwindowname $window | grep -q '^\*'; do sleep 0.1; done" # the star: the cube is there
+before=
+until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done # and on the screen: a busy machine shows it late
+[ ! -s "$work/said" ] || { echo "too slow: the card was lost before the window came to rest"; exit 1; }
+timeout 30 sh -c "until [ \$(wc -l < $work/said) = 2 ]; do sleep 0.1; done"
+sleep 1.5 # it says what happened, for 3 seconds
+if [ "$(seen)" = "$before" ]; then echo "the person was not told"; exit 1; fi
+same "$before" "the window is not the same after the card was lost"
+xdotool windowsize --sync "$window" 1000 700 # a window that only keeps its last picture would not follow
+sleep 1
+xdotool windowsize --sync "$window" 900 600
+same "$before" "the window no longer follows its size"
+kill $app
+wait $app || true
+cat "$work/said"
+[ "$(cat "$work/said")" = "$(printf 'the graphics card is lost on purpose\n%.0s' 1 2)" ] # and nothing from the checker
+
+start "5 3 3" "$shot"
+for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
+if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
+cat "$work/said"
+grep -q "three times within a minute" "$work/said"
+grep -q field_box "$work/scenes/shot-rescued.orrun"
+cmp "$shot" "$work/before" # the person's own file is as they saved it
+echo "went on after two losses, and saved the scene after the third"

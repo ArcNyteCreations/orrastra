@@ -9,7 +9,7 @@ use orrastra_core::{Desk, State};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
 use orrastra_ui::{Button, Event, Input, Rect, Stroke, rect};
-use orrastra_window::{Pen, Window};
+use orrastra_window::{Pen, Picture, Window};
 
 pub struct Stage {
     pub window: Window,
@@ -185,6 +185,34 @@ impl Camera {
         work.send().unwrap();
         assert_eq!(self.card.mistakes(), 0);
         canvas.read(&mut self.turns).unwrap()
+    }
+
+    /// The picture as it is once everything in it is drawn: shapes come over several pictures, and pixels in strips.
+    pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
+        let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
+        for _ in 0..500 {
+            let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
+            let again = self.pen.draw(&mut work, &canvas, picture).unwrap();
+            work.send().unwrap();
+            let Some(wait) = again else {
+                return canvas.read(&mut self.turns).unwrap();
+            };
+            std::thread::sleep(wait);
+        }
+        panic!("it is never whole");
+    }
+
+    /// Draws once more and loses the card while it is at that, then goes on with a new one as the program does.
+    pub fn lose(&mut self, stage: &Stage, picture: &Picture, size: [f32; 2]) {
+        let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
+        let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
+        self.pen.draw(&mut work, &canvas, picture).unwrap();
+        work.send().unwrap();
+        self.card.lose();
+        assert!(self.turns.finish().is_err());
+        let checker = self.card.checker();
+        *self = Camera::new(stage);
+        assert_eq!(checker.mistakes(), 0);
     }
 
     pub fn save(&mut self, stage: &mut Stage, name: &str) {

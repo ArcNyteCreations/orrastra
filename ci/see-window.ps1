@@ -42,25 +42,33 @@ function Wait-For($what, $seconds, [scriptblock] $test) {
     }
 }
 
-$app = Start-Process $Program -PassThru
-$null = $app.Handle  # without this its exit code is lost
-try {
-    # winit has a window of its own that nobody sees and that has no name; ours comes a little later
-    Wait-For "no window" 60 {
-        $app.Refresh()
-        if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }
-        $app.MainWindowTitle -like "*Orrastra*"
+# Once as it is, and once losing its graphics card twice: the window has to go on and follow its size.
+foreach ($lose in "", "5 1") {
+    $name = if ($lose) { "-lost" } else { "" }
+    $losses = @($lose -split " " | Where-Object { $_ }).Count
+    $env:ORRASTRA_LOSE_CARD = $lose  # crates/app/src/lost.rs
+    $said = Join-Path (Resolve-Path $Pictures) "said$name.txt"
+    $app = Start-Process $Program -PassThru -RedirectStandardError $said
+    $null = $app.Handle  # without this its exit code is lost
+    try {
+        # winit has a window of its own that nobody sees and that has no name; ours comes a little later
+        Wait-For "no window" 60 {
+            $app.Refresh()
+            if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }
+            $app.MainWindowTitle -like "*Orrastra*"
+        }
+        $window = $app.MainWindowHandle
+        Write-Host "window: $($app.MainWindowTitle)"
+        [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
+        Wait-For "the drawing is not on screen" 30 { Test-Drawing $window "window$name" }
+        Wait-For "the card was not lost" 30 { @(Get-Content $said).Count -ge $losses }
+        [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 720, 640, 0) | Out-Null
+        Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window$name-resized" }
+        $app.CloseMainWindow() | Out-Null
+        if (-not $app.WaitForExit(15000)) { throw "it did not close" }
+        if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
+        Write-Host "opened, drew, lost its card $losses times, followed its size and closed"
+    } finally {
+        if (-not $app.HasExited) { $app.Kill() }
     }
-    $window = $app.MainWindowHandle
-    Write-Host "window: $($app.MainWindowTitle)"
-    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
-    Wait-For "the drawing is not on screen" 30 { Test-Drawing $window "window" }
-    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 720, 640, 0) | Out-Null
-    Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window-resized" }
-    $app.CloseMainWindow() | Out-Null
-    if (-not $app.WaitForExit(15000)) { throw "it did not close" }
-    if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
-    Write-Host "opened, drew, followed its size and closed"
-} finally {
-    if (-not $app.HasExited) { $app.Kill() }
 }

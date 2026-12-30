@@ -280,3 +280,20 @@ fn a_view_that_rests_is_sharp() {
     assert!(rests == middle(Camera::new(&s).take(&mut s)), "it stays rough");
     println!("rough on its way: {}", rough != rests);
 }
+
+/// Letters, node cards and shapes are only sent to the card when they are new. A new card needs them all again.
+#[test]
+fn the_picture_is_the_same_on_a_new_card() {
+    let mut s = Stage::new();
+    s.hall();
+    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.until(|_| true);
+    let (picture, size) = (s.step(vec![]), s.size);
+    let mut camera = Camera::new(&s);
+    let before = camera.whole(&picture, size);
+    camera.lose(&s, &picture, size);
+    camera.lose(&s, &picture, size); // while it still sorts the shapes
+    let after = camera.whole(&picture, size);
+    let other = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(other, 0, "so many pixels are not the same");
+}
