@@ -154,6 +154,37 @@ fn what_the_hand_does_not_touch_stays_still() {
 }
 
 #[test]
+fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let letters = Letters::new(14.0).unwrap();
+    let mut look = Look::new(&card, &letters).unwrap();
+    look.rest = Duration::ZERO;
+    let mut turns = Turns::new(&card).unwrap();
+    let mut picture = |tool: &Tool, size: [u32; 2]| {
+        let canvas = Image::new(&card, size, Format::Color).unwrap();
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        look.draw(&mut work, &canvas, &shown(tool, &letters)).unwrap();
+        work.send().unwrap();
+        turns.finish().unwrap();
+        (look.rays(), look.finished())
+    };
+    // a few pixels of the bare block, until the picture is finished
+    let mut tool = Tool::new(SIZE, 1.0);
+    while !picture(&tool, [16, 9]).1 {}
+    tool.camera.yaw += 0.01;
+    let rays = picture(&tool, [16, 9]).0;
+    assert!(rays > 1, "{rays} rays in a light view");
+    // then 50 cuts in a big window, which keep moving: far over the budget on the software driver
+    tool.cuts = example(50);
+    let rays = [0; 4].map(|_| {
+        tool.camera.yaw += 0.01;
+        picture(&tool, [1920, 1080]).0
+    });
+    // on a real card this may be a light view too
+    assert!(rays[3] == 1 || !card.name().contains("llvmpipe"), "{rays:?}");
+}
+
+#[test]
 fn an_old_cut_can_be_changed_and_put_back() {
     let mut tool = Tool::new(SIZE, 1.0);
     tool.cuts = example(50);

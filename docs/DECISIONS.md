@@ -32,7 +32,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut
   costs about the same as drawing a new one. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): 50 of 54 cases keep up with the
-  hand, all of them at 2560 x 1440. The other four are 50 cuts seen close up at 3840 x 2160: 60 pictures a second still, but the cut trails 26 to 36 ms behind the
+  hand, among them every one at 2560 x 1440. The other four are 50 cuts seen close up at 3840 x 2160: 60 pictures a second still, but the cut trails 26 to 36 ms behind the
   hand, where 25 is the limit. The first thing to try there is cheaper shadows while the hand moves. Not settled: one picture is one piece of work for the card and
   doesn't always fit 4 ms slices (up to 17 ms); many such parts in one picture; more than 128 steps; cuts into shapes that are not recipes. The cutting test's ring,
   strip and letters don't count in the contest below.

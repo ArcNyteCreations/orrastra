@@ -20,6 +20,8 @@ pub struct Shown {
     /// Steps to light up: the chosen cut and the one under the pointer.
     pub lit: [Option<usize>; 2],
     pub marks: Vec<Mark>,
+    /// A mouse button holds something: a pause is not a rest then.
+    pub held: bool,
 }
 
 /// Cells along the part's longest side. More make rays quicker and sorting slower.
@@ -88,8 +90,8 @@ pub struct Look {
     /// What `sum` holds rays of, and how many a pixel.
     of: Option<Shown>,
     rays: u32,
-    /// Rays for each pixel while things move. It stays the same until they rest: with another number fine edges look a
-    /// little different.
+    /// Rays for each pixel while things move. With another number fine edges look a little different, so it grows only
+    /// after a rest, and falls at once only when pictures take clearly too long.
     steady: u32,
     /// When something last moved.
     moved: Instant,
@@ -157,6 +159,11 @@ impl Look {
         })
     }
 
+    /// Rays each pixel has so far.
+    pub fn rays(&self) -> u32 {
+        self.rays
+    }
+
     /// True once more rays would not change the picture.
     pub fn finished(&self) -> bool {
         self.rays >= FINISHED
@@ -184,6 +191,8 @@ impl Look {
         if !same {
             if self.finished() {
                 self.steady = samples;
+            } else if self.ray * self.steady as f32 > 1.5 * BUDGET {
+                self.steady = self.steady.min(samples);
             }
             self.rays = 0;
             self.moved = Instant::now();
@@ -226,7 +235,7 @@ impl Look {
             work.part("sort");
             work.compute(&self.sort, &told, grid.count.map(|c| c.div_ceil(4)));
         }
-        if !same || !self.finished() && (self.fixed.is_some() || self.moved.elapsed() >= self.rest) {
+        if !same || !self.finished() && (self.fixed.is_some() || !shown.held && self.moved.elapsed() >= self.rest) {
             work.part(RAYS[samples as usize - 1]);
             work.compute(&self.trace, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
             self.rays += samples;
