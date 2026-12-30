@@ -91,7 +91,7 @@ float grown(Step* s, float v)
 }
 
 // What the program that counts reads; the others never do, so there the compiler drops them.
-public static uint looks = 0, solids = 0, rays = 0;
+public static uint looks = 0, solids = 0;
 
 // The value at p from the steps kept in a cell, and the step that made the nearest spot.
 float2 value(Field f, Cell* cell, float3 p, out uint owner)
@@ -177,7 +177,6 @@ public struct Hit
 public bool march(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
-    rays++;
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
     float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);

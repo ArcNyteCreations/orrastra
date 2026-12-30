@@ -60,8 +60,8 @@ First: the worst wait of the first 4 pictures of a drag. The very first case sta
 Let go: from letting go until the picture with the finished cut is done.
 Picture: from one picture to the next, so how smoothly it moves.
 Card: what the graphics card worked on one picture, and how much of that is over the 4 ms one piece of work may take.
-A ray: how often it asks for the part's shape, and how many solids that takes. The same on every card, it says why a case
-is slow.
+A pixel: how often one picture asks for the part's shape for each pixel, and how many solids that takes. The same on every
+card, it says why a case is slow. A pixel that the cut doesn't touch stays as it was and asks nothing.
 Hand: what the program itself needs to follow the pointer (middle / worst).
 A case keeps up when the wait is under 25 in the middle and 33.3 in 99 of 100, and a picture under 16.7 in 99 of 100.
 ";
@@ -77,7 +77,7 @@ struct Run {
     /// From letting go until the picture with the finished cut is done.
     let_go: f32,
     card: Vec<f32>,
-    /// Values worked out for each ray, and solids for them.
+    /// Values worked out for each pixel of one picture, and solids for them.
     asked: [f32; 2],
     moved: bool,
 }
@@ -93,7 +93,7 @@ fn run(
     let mut turns = Turns::new(card)?;
     let canvas = Image::new(card, tool.camera.size.map(|s| s as u32), Format::Color)?;
     let ms = |since: Instant| since.elapsed().as_secs_f32() * 1e3;
-    let old = tool.cuts.clone();
+    let old = (tool.cuts.clone(), tool.camera);
     let (mut hand, mut turn, mut wait, mut took) = (vec![], vec![], vec![], vec![]);
     look.fixed = Some(1);
     let started = Instant::now();
@@ -122,20 +122,23 @@ fn run(
             break;
         }
     }
-    let moved = tool.cuts != old;
+    let moved = (tool.cuts.clone(), tool.camera) != old;
     let mut once = |look: &mut Look, tool: &Tool| {
         let mut work = turns.begin(Duration::MAX)?.context("the card did not answer")?;
         look.draw(&mut work, &canvas, &shown(tool, letters))?;
         work.send()?;
         turns.finish()
     };
+    // one more step of the hand, only to be counted
+    step(tool, PICTURES);
+    look.counter = Some(Counter::new(card)?);
+    once(look, tool)?;
+    let pixels = tool.camera.size[0] * tool.camera.size[1];
+    let counted = look.counter.take().expect("just set").read().map(|c| c as f32 / pixels);
     let asked = Instant::now();
     tool.released(Button::Left);
     once(look, tool)?;
     let let_go = ms(asked);
-    look.counter = Some(Counter::new(card)?);
-    once(look, tool)?;
-    let counted = look.counter.take().expect("just set").read();
     look.fixed = None;
     let first = wait.drain(..FIRST).fold(0.0, f32::max);
     Ok(Run {
@@ -189,16 +192,30 @@ fn ready(size: [f32; 2], cuts: Vec<Cut>, view: &str) -> Tool {
     tool
 }
 
-/// Moves of a hand that draws a cut: down, along, and round in small steps.
-fn draw_a_cut(from: [f32; 2]) -> impl FnMut(&mut Tool, usize) {
+/// Moves of a hand that draws a cut: down, along, and round in small steps. `by` is how far it goes in pixels.
+fn draw_a_cut(from: [f32; 2], by: [f32; 2]) -> impl FnMut(&mut Tool, usize) {
     move |tool, i| {
         if i == 0 {
             tool.moved(from);
             tool.pressed(Button::Left);
         }
         let t = i as f32 * 0.05;
-        tool.moved([from[0] + 60.0 + 50.0 * t.sin(), from[1] + 45.0 + 30.0 * t.cos()]);
+        tool.moved([
+            from[0] + by[0] * (1.0 + 0.8 * t.sin()),
+            from[1] + by[1] * (1.0 + 0.7 * t.cos()),
+        ]);
     }
+}
+
+/// Turns the view, so every pixel is new in every picture.
+fn turn(tool: &mut Tool, i: usize) {
+    let [x, y] = tool.camera.size.map(|s| 0.5 * s);
+    if i == 0 {
+        tool.moved([x, y]);
+        tool.pressed(Button::Middle);
+    }
+    let t = i as f32 * 0.05;
+    tool.moved([x + 60.0 * t.sin(), y + 20.0 * (1.0 - t.cos())]);
 }
 
 /// Moves an old cut by its middle handle.
@@ -251,7 +268,7 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
             writeln!(
                 said,
                 "{what:<34} {:<9} wait {}   first {:6.1}   let go {:6.1}   picture {}   card {} ({:2.0}% over a slice)   \
-                 a ray {:4.1} values, {:4.1} solids   hand {:.2} /{:.2}",
+                 a pixel {:4.1} values, {:4.1} solids   hand {:.2} /{:.2}",
                 match (run.moved, good) {
                     (false, _) => "NO CUT",
                     (_, true) => "keeps up",
@@ -277,7 +294,23 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
                 let from = if view == "close" { size.map(|s| 0.4 * s) } else { from };
                 line(
                     &format!("{name}, {view}, draw a new cut"),
-                    run(&card, &mut look, &letters, &mut tool, draw_a_cut(from))?,
+                    run(&card, &mut look, &letters, &mut tool, draw_a_cut(from, [60.0, 45.0]))?,
+                )?;
+                let mut tool = ready(size, cuts.clone(), view);
+                line(
+                    &format!("{name}, {view}, draw a big one"),
+                    run(
+                        &card,
+                        &mut look,
+                        &letters,
+                        &mut tool,
+                        draw_a_cut(from, size.map(|s| 0.15 * s)),
+                    )?,
+                )?;
+                let mut tool = ready(size, cuts.clone(), view);
+                line(
+                    &format!("{name}, {view}, turn the view"),
+                    run(&card, &mut look, &letters, &mut tool, turn)?,
                 )?;
                 let which = cuts.len() / 2;
                 let mut tool = ready(size, cuts, view);

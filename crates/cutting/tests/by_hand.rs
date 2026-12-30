@@ -185,6 +185,54 @@ fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
 }
 
 #[test]
+fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let letters = Letters::new(14.0).unwrap();
+    let mut look = Look::new(&card, &letters).unwrap();
+    let mut tool = Tool::new(SIZE, 1.0);
+    tool.cuts = example(50);
+    seen(&card, &mut look, &tool, &letters);
+    type Change = Box<dyn Fn(&mut Tool)>;
+    let changes: [(&str, Change); 6] = [
+        // its shadow falls over the tower's foot and the face
+        (
+            "a block is raised",
+            Box::new(|t| {
+                let mut new = t.cuts[0];
+                (new.kind, new.place.at, new.half, new.depth) = (Kind::Raise, [20.0, -60.0, 40.0], [15.0, 10.0], 50.0);
+                t.cuts.push(new);
+            }),
+        ),
+        ("it moves", Box::new(|t| t.cuts.last_mut().unwrap().place.at[0] -= 25.0)),
+        ("a hole grows", Box::new(|t| t.cuts[2].half[0] += 9.0)),
+        ("a big bevel", Box::new(|t| t.cuts[0].bevel.size = 4.0)),
+        (
+            "a cut in the middle of the list goes",
+            Box::new(|t| {
+                t.cuts.remove(20);
+            }),
+        ),
+        (
+            "the block goes",
+            Box::new(|t| {
+                t.cuts.pop();
+            }),
+        ),
+    ];
+    for (what, change) in &changes {
+        change(&mut tool);
+        let now = seen(&card, &mut look, &tool, &letters);
+        let fresh = seen(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters);
+        let off = now
+            .chunks(4)
+            .zip(fresh.chunks(4))
+            .filter(|(a, b)| a[0].abs_diff(b[0]) > 12)
+            .count();
+        assert!(off < 60, "{what}: {off} pixels differ from a new picture");
+    }
+}
+
+#[test]
 fn an_old_cut_can_be_changed_and_put_back() {
     let mut tool = Tool::new(SIZE, 1.0);
     tool.cuts = example(50);
