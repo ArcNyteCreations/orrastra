@@ -2,6 +2,8 @@
 //! A thread that draws, so the window's thread never waits for the card or the screen.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,8 @@ use crate::{Card, Image, Screen, Turns, Work};
 
 /// The longest a window that closes waits for its painter. One that hangs in a driver is left behind.
 const LAST: Duration = Duration::from_secs(2);
+/// A picture that keeps the card busy for longer is a slow one: a second one would only wait behind it, and be old by then.
+const SLOW: Duration = Duration::from_millis(16);
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -22,6 +26,7 @@ pub struct Painter<T> {
 
 struct Waiting<T> {
     next: Option<(T, [u32; 2])>,
+    free: bool, // the card would begin with it at once
     over: bool, // it should stop
     gone: bool, // it has
 }
@@ -29,9 +34,10 @@ struct Waiting<T> {
 /// What the painter tells the window, from its own thread.
 #[derive(Debug)]
 pub enum News {
-    /// It took what was waiting: a good moment to make the next one, if something moves.
+    /// The card has room again: now is the moment to make the next picture, if something moves. One made earlier only waits,
+    /// and shows the hand later.
     Ready,
-    /// What it took last is on the screen since then.
+    /// The card finished the oldest picture not told of yet, then. The screen shows it with its next refresh.
     Shown(Instant),
     /// It has stopped and draws nothing any more.
     Broke(anyhow::Error),
@@ -44,7 +50,7 @@ impl<T: Send + 'static> Painter<T> {
         card: Arc<Card>,
         mut screen: Screen,
         prepare: impl FnOnce(&Arc<Card>) -> Result<D> + Send + 'static,
-        tell: impl Fn(News) + Send + 'static,
+        tell: impl Fn(News) + Send + Sync + 'static,
     ) -> Result<Painter<T>>
     where
         D: FnMut(&mut Work, &Image, &T) -> Result<()>,
@@ -52,6 +58,7 @@ impl<T: Send + 'static> Painter<T> {
         let shared = Arc::new((
             Mutex::new(Waiting {
                 next: None,
+                free: false,
                 over: false,
                 gone: false,
             }),
@@ -61,7 +68,13 @@ impl<T: Send + 'static> Painter<T> {
         std::thread::Builder::new().name("draws".into()).spawn(move || {
             // A panic would end this thread without a word, and leave a window that never changes again.
             let did = catch_unwind(AssertUnwindSafe(|| {
-                prepare(&card).and_then(|draw| paint(&card, &mut screen, draw, &mine, &tell))
+                let draw = prepare(&card)?;
+                let slow = AtomicBool::new(false);
+                std::thread::scope(|s| {
+                    let (done, pictures) = channel();
+                    s.spawn(|| watch(&card, pictures, &slow, &tell));
+                    paint(&card, &mut screen, draw, &mine, &tell, &slow, &done)
+                })
             }));
             let did = did.unwrap_or_else(|_| Err(anyhow!("Drawing the window broke")));
             drop((screen, card));
@@ -80,9 +93,10 @@ impl<T: Send + 'static> Painter<T> {
         self.shared.1.notify_one();
     }
 
-    /// False while something still waits to be drawn: making another now would be for nothing.
+    /// Whether a picture would be drawn at once. Until then a later one is better: see [`News::Ready`].
     pub fn ready(&self) -> bool {
-        lock(&self.shared.0).next.is_none()
+        let waiting = lock(&self.shared.0);
+        waiting.free && waiting.next.is_none()
     }
 }
 
@@ -92,31 +106,43 @@ fn paint<T>(
     mut draw: impl FnMut(&mut Work, &Image, &T) -> Result<()>,
     shared: &(Mutex<Waiting<T>>, Condvar),
     tell: &impl Fn(News),
+    slow: &AtomicBool,
+    done: &Sender<Sent>,
 ) -> Result<()> {
     let mut turns = Turns::new(card)?;
     let mut canvas: Option<Image> = None;
     let mut now: Option<(T, [u32; 2])> = None;
     let mut again = false; // what is on screen is not what it should be
+    let mut told = false;
+    let mut owed = 0; // pictures the window still has to hear of
     loop {
-        {
+        let free = turns.free(slow.load(Ordering::Relaxed), Duration::from_secs(1))?;
+        if free && !told {
+            lock(&shared.0).free = true;
+            tell(News::Ready);
+            told = true;
+        }
+        let next = {
             let waiting = lock(&shared.0);
-            let waiting = shared
+            let mut waiting = shared
                 .1
-                .wait_while(waiting, |w| w.next.is_none() && !w.over && !again)
+                .wait_while(waiting, |w| free && w.next.is_none() && !w.over && !again)
                 .unwrap_or_else(PoisonError::into_inner);
             if waiting.over {
                 return turns.finish();
             }
-        }
-        // First a free turn, then the newest picture: the other way round it would be one old by the time it is drawn.
-        let Some(mut work) = turns.begin(Duration::from_secs(1))? else {
-            continue;
+            if !free {
+                continue;
+            }
+            let next = waiting.next.take();
+            waiting.free &= next.is_none();
+            next
         };
-        let next = lock(&shared.0).next.take();
-        let new = next.is_some();
-        if new {
+        let mut work = turns.begin(Duration::ZERO)?.expect("it is free");
+        if next.is_some() {
             now = next;
-            tell(News::Ready);
+            told = false;
+            owed += 1;
         }
         let Some((what, size)) = &now else { continue };
         let seen = size.map(|s| s.max(1));
@@ -125,9 +151,41 @@ fn paint<T>(
         }
         let canvas = canvas.as_ref().expect("just made");
         draw(&mut work, canvas, what)?;
+        let number = work.number();
         again = !screen.show(work, canvas, *size)?;
-        if new {
-            tell(News::Shown(Instant::now()));
+        if !again {
+            let handed = Instant::now();
+            let pictures = std::mem::take(&mut owed);
+            let _ = done.send(Sent {
+                number,
+                handed,
+                pictures,
+            }); // the other end goes only when the card is lost
+        }
+    }
+}
+
+/// What went to the card.
+struct Sent {
+    number: u64,
+    handed: Instant,
+    pictures: u32,
+}
+
+/// Says when the card is done with each picture, and whether it is slow. On a thread of its own, since the one that draws
+/// is busy with the next by then.
+fn watch(card: &Card, pictures: Receiver<Sent>, slow: &AtomicBool, tell: &impl Fn(News)) {
+    let mut last: Option<Instant> = None;
+    for sent in pictures {
+        if card.wait(sent.number, Duration::MAX).is_err() {
+            return; // the thread that draws finds out too, and tells
+        }
+        let now = Instant::now();
+        let began = last.map_or(sent.handed, |l| l.max(sent.handed));
+        slow.store(now - began > SLOW, Ordering::Relaxed);
+        last = Some(now);
+        for _ in 0..sent.pictures {
+            tell(News::Shown(now));
         }
     }
 }

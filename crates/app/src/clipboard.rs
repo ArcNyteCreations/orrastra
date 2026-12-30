@@ -90,7 +90,7 @@ mod windows {
                 let all = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
                 let text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or_default());
                 GlobalUnlock(memory);
-                Some(text)
+                Some(text.replace("\r\n", "\n"))
             }
         }
 
@@ -124,7 +124,7 @@ mod windows {
         let mut held = super::Held;
         let before = held.read();
         held.write("箱\nbox");
-        assert_eq!(held.read().as_deref(), Some("箱\r\nbox"));
+        assert_eq!(held.read().as_deref(), Some("箱\nbox"));
         held.write(&before.unwrap_or_default());
     }
 }

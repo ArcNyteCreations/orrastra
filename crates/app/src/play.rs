@@ -49,6 +49,7 @@ impl Player {
         match part {
             Part::Open | Part::Turn | Part::Script => self.hold(hands, Button::Middle, round(view)),
             Part::PanNodes => self.hold(hands, Button::Middle, round(nodes)),
+            Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
                 let [x, y] = number.middle();
                 self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);

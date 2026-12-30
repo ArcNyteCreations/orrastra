@@ -41,6 +41,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The window toolkit** (stage 1): our own or Qt Quick, by contest. Ours is `crates/ui`, `window` and `app`; if Qt wins, those three go.
   Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and
   `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
+- **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.
+  The 4 ms slices need a few shapes sorted a picture, the others drawn as boxes until then. The memory for shapes only grows, and is filled anew when it is full.
+- **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory

@@ -58,6 +58,15 @@ impl Turns {
         }))
     }
 
+    /// Whether [`Turns::begin`] would give a turn at once, after waiting for `patience` at most. With `alone` also the last
+    /// one has to be over, so that the card has nothing else of ours.
+    pub fn free(&mut self, alone: bool, patience: Duration) -> Result<bool> {
+        let turn = if alone { 1 - self.next } else { self.next };
+        // the last is never over before the one before it
+        let turn = self.turns[turn].as_mut().expect("given back when its work ends");
+        turn.wait(patience)
+    }
+
     /// Waits until the card has done everything handed over so far.
     pub fn finish(&mut self) -> Result<()> {
         for turn in self.turns.iter_mut().flatten() {
@@ -363,7 +372,7 @@ impl Work<'_> {
         &self.turn.card
     }
 
-    pub(crate) fn number(&self) -> u64 {
+    pub fn number(&self) -> u64 {
         self.turn.number.expect("set while it is being filled")
     }
 

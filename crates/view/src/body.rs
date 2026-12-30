@@ -66,7 +66,8 @@ impl Body {
         let sides = sub(high, low);
         let (long, short) = sides.iter().fold((0f32, f32::MAX), |(l, s), x| (l.max(*x), s.min(*x)));
         let most = if recipe.steps.len() > FEW {
-            32
+            // more would only take memory, 24 bytes each
+            (2 * recipe.steps.len() as u32).clamp(12, 32)
         } else {
             (long / short.max(0.01)).clamp(1.0, 8.0) as u32
         };

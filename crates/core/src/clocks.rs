@@ -64,7 +64,8 @@ impl Clocks {
             .push_back(self.next.take().unwrap_or(Asked { why: now, hand: None }));
     }
 
-    /// The oldest picture that was sent is on the screen since `at`.
+    /// The card finished the oldest picture that was sent, at `at`. The screen adds up to one refresh to that, which no window
+    /// can see.
     pub fn shown(&mut self, at: Instant) {
         let Some(asked) = self.drawing.pop_front() else { return };
         // The person has waited since the last picture, or since there was a reason for a new one.

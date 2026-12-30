@@ -234,7 +234,7 @@ impl Window {
         self.inside.speeds = speeds;
     }
 
-    /// The view, the node editor and a number among the settings, for the hand of the speed trial.
+    /// The view, the node editor and a number among the settings, for the hand of the speed trial. Empty when not shown.
     pub fn places(&self) -> [Rect; 3] {
         [self.inside.view_area, self.inside.nodes.area, self.inside.number_area]
     }
@@ -255,6 +255,7 @@ impl Window {
     /// Takes what happened, and gives the picture that shows it.
     pub fn picture(&mut self, input: Input) -> (Picture, Option<TreeUpdate>) {
         self.ui.begin(input);
+        self.inside.number_area = Rect::default();
         let view = self.inside.show(&mut self.ui);
         let title = self.title();
         let (frame, access) = self.ui.end(&title);
