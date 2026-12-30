@@ -8,19 +8,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use orrastra_field::{Edge, Outline, Place};
 use orrastra_gpu::{Card, Format, Image, Turns};
 
-use crate::look::{Look, Shown};
+use crate::look::{Counter, Look, Shown};
 use crate::marks::Letters;
-use crate::part::example;
+use crate::part::{Cut, Kind, example};
 use crate::tool::{Button, Tool};
 
 /// One picture at 60 a second, in milliseconds.
 const TURN: f32 = 1000.0 / 60.0;
-/// Pictures for each line of the report, unless the time runs out first.
+/// The longest a cut may trail behind the hand and still feel held by it: usually, and in 99 of 100 pictures. The screen
+/// adds its own delay.
+const HELD: [f32; 2] = [1.5 * TURN, 2.0 * TURN];
+/// What one piece of work may take of the card, so that a window beside it stays smooth (docs/DESIGN.md).
+const SLICE: f32 = 4.0;
+/// Pictures for each case of the report, unless the time runs out first.
 const PICTURES: usize = 240;
 pub const REPORT: &str = "cutting-report.txt";
-const PATIENCE: Duration = Duration::from_secs(3);
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Pictures the first drag of a case is judged by.
+const FIRST: usize = 4;
 
 pub fn shown(tool: &Tool, letters: &Letters) -> Shown {
     Shown {
@@ -43,16 +51,37 @@ fn spread(times: &mut [f32]) -> [f32; 3] {
     [at(0.5), at(0.99), at(1.0)]
 }
 
+/// How to read the report.
+const HOW: &str = "\
+Times are in milliseconds: middle / 99 of 100 / worst.
+Wait: from the hand's move until its picture is done, so how far the cut trails behind the hand. The screen adds its own.
+First: the worst wait of the first 4 pictures of a drag. The very first case starts cold.
+Let go: from letting go until the picture with the finished cut is done.
+Picture: from one picture to the next, so how smoothly it moves.
+Card: what the graphics card worked on one picture, and how much of that is over the 4 ms one piece of work may take.
+A ray: how often it asks for the part's shape, and how many solids that takes. The same on every card, it says why a case
+is slow.
+Hand: what the program itself needs to follow the pointer (middle / worst).
+A case keeps up when the wait is under 25 in the middle and 33.3 in 99 of 100, and a picture under 16.7 in 99 of 100.
+";
+
 struct Run {
     hand: Vec<f32>,
     /// From one picture to the next.
     turn: Vec<f32>,
     /// From the hand's move until its picture is done.
     wait: Vec<f32>,
+    /// The worst wait of the first pictures.
+    first: f32,
+    /// From letting go until the picture with the finished cut is done.
+    let_go: f32,
     card: Vec<f32>,
+    /// Values worked out for each ray, and solids for them.
+    asked: [f32; 2],
+    moved: bool,
 }
 
-/// Draws while `step` moves the hand, as fast as the card goes, one ray in every pixel.
+/// Draws while `step` moves the hand, as fast as the card goes, one ray in every pixel. Then lets go.
 fn run(
     card: &Arc<Card>,
     look: &mut Look,
@@ -62,12 +91,9 @@ fn run(
 ) -> Result<Run> {
     let mut turns = Turns::new(card)?;
     let canvas = Image::new(card, tool.camera.size.map(|s| s as u32), Format::Color)?;
-    let mut run = Run {
-        hand: vec![],
-        turn: vec![],
-        wait: vec![],
-        card: vec![],
-    };
+    let ms = |since: Instant| since.elapsed().as_secs_f32() * 1e3;
+    let old = tool.cuts.clone();
+    let (mut hand, mut turn, mut wait, mut took) = (vec![], vec![], vec![], vec![]);
     look.fixed = Some(1);
     let started = Instant::now();
     let mut last = Instant::now();
@@ -76,30 +102,90 @@ fn run(
         let asked = Instant::now();
         step(tool, i);
         let shown = shown(tool, letters);
-        run.hand.push(asked.elapsed().as_secs_f32() * 1e3);
+        hand.push(ms(asked));
         let mut work = turns.begin(Duration::MAX)?.context("the card did not answer")?;
         // a turn begins when the picture before the last is done
         if open.len() == 2 {
-            let asked: Instant = open.pop_front().expect("two");
-            run.wait.push(asked.elapsed().as_secs_f32() * 1e3);
+            wait.push(ms(open.pop_front().expect("two")));
         }
         open.push_back(asked);
-        let took: f32 = work.times().iter().map(|t| t.1).sum();
+        let card: f32 = work.times().iter().map(|t| t.1).sum();
         look.draw(&mut work, &canvas, &shown)?;
         work.send()?;
-        // the first pictures also make the memory they need
-        if i > 3 {
-            run.turn.push(last.elapsed().as_secs_f32() * 1e3);
-            run.card.push(took);
+        if i >= FIRST {
+            turn.push(ms(last));
+            took.push(card);
         }
         last = Instant::now();
-        if started.elapsed() > PATIENCE && i > 5 {
+        if started.elapsed() > PATIENCE && i > 2 * FIRST {
             break;
         }
     }
-    turns.finish()?;
+    let moved = tool.cuts != old;
+    let mut once = |look: &mut Look, tool: &Tool| {
+        let mut work = turns.begin(Duration::MAX)?.context("the card did not answer")?;
+        look.draw(&mut work, &canvas, &shown(tool, letters))?;
+        work.send()?;
+        turns.finish()
+    };
+    let asked = Instant::now();
+    tool.released(Button::Left);
+    once(look, tool)?;
+    let let_go = ms(asked);
+    look.counter = Some(Counter::new(card)?);
+    once(look, tool)?;
+    let counted = look.counter.take().expect("just set").read();
     look.fixed = None;
-    Ok(run)
+    let first = wait.drain(..FIRST).fold(0.0, f32::max);
+    Ok(Run {
+        hand,
+        turn,
+        wait,
+        first,
+        let_go,
+        card: took,
+        asked: counted,
+        moved,
+    })
+}
+
+/// 50 cuts, half of them cut into each other on a spot as big as a palm, as real work does it. The cells help least there.
+fn stacked() -> Vec<Cut> {
+    let mut cuts = example(50);
+    let kinds = [Outline::Box, Outline::Circle, Outline::Sides(6)];
+    for (i, cut) in cuts.iter_mut().skip(25).enumerate() {
+        let k = i as f32;
+        let at = [k * 0.755 % 1.0, k * 0.57 % 1.0].map(|x| 80.0 * x - 40.0);
+        let size = 8.0 + 3.0 * (i % 5) as f32;
+        let outline = kinds[i % 3];
+        *cut = Cut {
+            place: Place::on([at[0] - 95.0, at[1], 40.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            kind: Kind::Cut,
+            outline,
+            half: [size, if outline == Outline::Box { 0.7 * size } else { size }],
+            depth: 8.0 + 2.0 * (i % 7) as f32,
+            bevel: Edge {
+                size: 0.8 + 0.4 * (i % 4) as f32,
+                flat: i % 2 == 0,
+            },
+            turn: 25.0 * k % 90.0,
+            ..*cut
+        };
+    }
+    cuts
+}
+
+/// A new cutter in front of a part, seen from one of three places.
+fn ready(size: [f32; 2], cuts: Vec<Cut>, view: &str) -> Tool {
+    let mut tool = Tool::new(size, 1.0);
+    tool.cuts = cuts;
+    match view {
+        "close" => (tool.camera.target, tool.camera.far) = ([-90.0, -10.0, 34.0], 260.0),
+        // rays that run along a face have the longest way to go
+        "flat" => (tool.camera.target, tool.camera.far, tool.camera.pitch) = ([-60.0, -30.0, 40.0], 420.0, 0.1),
+        _ => {}
+    }
+    tool
 }
 
 /// Moves of a hand that draws a cut: down, along, and round in small steps.
@@ -145,73 +231,69 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
     let started = Instant::now();
     let mut look = Look::new(&card, &letters)?;
     let mut said = format!(
-        "Cutting test on {}\nProgram {}, programs for the card ready in {:.0} ms\n\n",
+        "Cutting test on {}\nProgram {}, programs for the card ready in {:.0} ms\n\n{HOW}\n",
         card.name(),
         env!("CARGO_PKG_VERSION"),
         started.elapsed().as_secs_f32() * 1e3,
     );
     let mut failed = 0;
     for &[width, height] in sizes {
+        writeln!(said, "{width} x {height}, one ray a pixel")?;
         let size = [width as f32, height as f32];
-        writeln!(
-            said,
-            "{width} x {height}, one ray a pixel, times in ms (middle / 99 of 100 / worst)"
-        )?;
-        for close in [false, true] {
-            for many in [0, 10, 25, 50] {
-                let mut line = |what: &str, mut run: Run| {
-                    let [picture, wait, card, hand] =
-                        [&mut run.turn, &mut run.wait, &mut run.card, &mut run.hand].map(|t| spread(t));
-                    let good = picture[1] < TURN;
-                    failed += usize::from(!good);
-                    let three = |[a, b, c]: [f32; 3]| format!("{a:6.1} /{b:6.1} /{c:6.1}");
-                    writeln!(
-                        said,
-                        "{many:>2} cuts, {}, {what:<16} picture {}   wait {}   card {}   hand {:5.2} /{:5.2}   {}",
-                        if close { "close" } else { "whole" },
-                        three(picture),
-                        three(wait),
-                        three(card),
-                        hand[0],
-                        hand[2],
-                        if good { "60 a second" } else { "TOO SLOW" },
-                    )
-                };
-                let fresh = || {
-                    let mut tool = Tool::new(size, 1.0);
-                    tool.cuts = example(many);
-                    if close {
-                        tool.camera.target = [-90.0, -10.0, 34.0];
-                        tool.camera.far = 260.0;
-                    }
-                    tool
-                };
-                let mut tool = fresh();
+        let mut line = |what: &str, mut run: Run| {
+            let [picture, wait, card, hand] =
+                [&mut run.turn, &mut run.wait, &mut run.card, &mut run.hand].map(|t| spread(t));
+            let held = wait[0] < HELD[0] && wait[1] < HELD[1];
+            let good = run.moved && held && picture[1] < TURN;
+            failed += usize::from(!good);
+            let three = |[a, b, c]: [f32; 3]| format!("{a:6.1} /{b:6.1} /{c:6.1}");
+            writeln!(
+                said,
+                "{what:<34} {:<9} wait {}   first {:6.1}   let go {:6.1}   picture {}   card {} ({:2.0}% over a slice)   \
+                 a ray {:4.1} values, {:4.1} solids   hand {:.2} /{:.2}",
+                match (run.moved, good) {
+                    (false, _) => "NO CUT",
+                    (_, true) => "keeps up",
+                    _ => "TOO SLOW",
+                },
+                three(wait),
+                run.first,
+                run.let_go,
+                three(picture),
+                three(card),
+                100.0 * (1.0 - SLICE / card[0]).max(0.0),
+                run.asked[0],
+                run.asked[1],
+                hand[0],
+                hand[2],
+            )
+        };
+        for view in ["whole", "close", "flat"] {
+            let parts = [0, 10, 25, 50].map(|many| (format!("{many:>2} cuts"), example(many)));
+            for (name, cuts) in parts.into_iter().chain([("50 stacked".into(), stacked())]) {
+                let mut tool = ready(size, cuts.clone(), view);
                 let from = tool.camera.seen([20.0, -60.0, 40.0]).context("the block is in view")?;
-                let from = if close { size.map(|s| 0.4 * s) } else { from };
+                let from = if view == "close" { size.map(|s| 0.4 * s) } else { from };
                 line(
-                    "draw a new cut",
+                    &format!("{name}, {view}, draw a new cut"),
                     run(&card, &mut look, &letters, &mut tool, draw_a_cut(from))?,
                 )?;
-                let mut tool = fresh();
-                if let Some(step) = move_a_cut(&mut tool, many / 2) {
-                    line("move an old one", run(&card, &mut look, &letters, &mut tool, step)?)?;
+                let which = cuts.len() / 2;
+                let mut tool = ready(size, cuts, view);
+                if let Some(step) = move_a_cut(&mut tool, which) {
+                    line(
+                        &format!("{name}, {view}, move an old one"),
+                        run(&card, &mut look, &letters, &mut tool, step)?,
+                    )?;
                 }
             }
         }
         writeln!(said)?;
     }
-    writeln!(
-        said,
-        "{}\nPicture: from one picture to the next, so how smoothly it moves.\n\
-         Wait: from the hand's move until its picture is done, so how far the cut trails behind the hand. It is longer than\n\
-         a picture, because the next one is prepared while the card draws. The screen adds its own delay.\n\
-         Card: what the graphics card worked on one picture. Hand: what the program needs to follow the pointer (middle / worst).",
-        match failed {
-            0 => "Every case gives 60 pictures a second.".into(),
-            n => format!("{n} cases are slower than 60 pictures a second."),
-        }
-    )?;
+    match failed {
+        0 => writeln!(said, "Every case keeps up with the hand.")?,
+        n => writeln!(said, "{n} cases don't keep up with the hand.")?,
+    }
     println!("{said}");
     report(folder, &said)?;
     let size = *sizes.first().context("no size to measure")?;

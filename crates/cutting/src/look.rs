@@ -58,6 +58,7 @@ struct View {
 struct Told {
     view: u64,
     sum: u64,
+    counted: u64,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -84,6 +85,32 @@ pub struct Look {
     ray: f32,
     /// Set to always send this many rays, whatever they take.
     pub fixed: Option<u32>,
+    /// Set to have each picture's work counted.
+    pub counter: Option<Counter>,
+}
+
+/// Counts what the rays of a picture ask for, which is the same on every card.
+pub struct Counter {
+    count: Compute,
+    zero: Buffer,
+    counted: Buffer,
+}
+
+impl Counter {
+    pub fn new(card: &Arc<Card>) -> Result<Counter> {
+        Ok(Counter {
+            count: Compute::new(card, orrastra_gpu::code!("view"), "count")?,
+            zero: Buffer::of(card, &[0u32; 3])?,
+            counted: Buffer::new(card, 12, Memory::Read)?,
+        })
+    }
+
+    /// For each ray of the last picture: how often the part's value was worked out, and how many solids that took. Good
+    /// once the card is done with it.
+    pub fn read(&self) -> [f32; 2] {
+        let counted: Vec<u32> = self.counted.read();
+        [1, 2].map(|i| counted[i] as f32 / counted[0].max(1) as f32)
+    }
 }
 
 impl Look {
@@ -108,6 +135,7 @@ impl Look {
             rays: 0,
             ray: f32::MAX,
             fixed: None,
+            counter: None,
         })
     }
 
@@ -168,6 +196,7 @@ impl Look {
         let told = Told {
             view: work.put(&[view])?,
             sum: self.sum.address(),
+            counted: self.counter.as_ref().map_or(0, |c| c.counted.address()),
         };
         if !sorted {
             work.part("sort");
@@ -177,6 +206,10 @@ impl Look {
             work.part(RAYS[samples as usize - 1]);
             work.compute(&self.trace, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
             self.rays += samples;
+        }
+        if let Some(c) = &self.counter {
+            work.copy(&c.zero, 0, &c.counted, 0, 12);
+            work.compute(&c.count, &told, [width.div_ceil(8), height.div_ceil(8), 1]);
         }
         work.part("paint");
         let marks = MarksTold {

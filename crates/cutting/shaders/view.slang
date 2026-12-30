@@ -19,6 +19,7 @@ struct Told
 {
     View* view;
     float4* sum;                     // the light of each pixel, added up over all its rays
+    uint* counted;                   // for `count`: rays, values worked out, and solids for them
 }
 [[vk::push_constant]] Told told;
 
@@ -74,6 +75,19 @@ void trace(uint3 id: SV_DispatchThreadID)
     float4* sum = told.sum + id.y * view.width + id.x;
     float4 old = view.before == 0 ? float4(0.0) : *sum;
     *sum = old + float4(all_, float(view.samples));
+}
+
+// For the measuring run: how often one picture works out the part's value.
+[shader("compute")] [numthreads(8, 8, 1)]
+void count(uint3 id: SV_DispatchThreadID)
+{
+    View* view = told.view;
+    if (id.x >= view.width || id.y >= view.height) return;
+    float3 seen = light(view, float2(id.xy) + spread(0), 0);
+    if (seen.x < 0.0) return;        // never, but it keeps the light worked out
+    InterlockedAdd(told.counted[0], rays);
+    InterlockedAdd(told.counted[1], looks);
+    InterlockedAdd(told.counted[2], solids);
 }
 
 struct Spot { float4 at: SV_Position; }

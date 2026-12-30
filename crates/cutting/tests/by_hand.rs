@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use orrastra_cutting::look::Look;
 use orrastra_cutting::marks::Letters;
-use orrastra_cutting::measure::shown;
+use orrastra_cutting::measure::{draw, shown};
 use orrastra_cutting::part::{Kind, example};
 use orrastra_cutting::tool::{Button, Key, Tool};
 use orrastra_gpu::{Card, Format, Image, Turns};
@@ -25,6 +25,14 @@ fn seen(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters) -> Ve
     look.draw(&mut work, &canvas, &shown).unwrap();
     work.send().unwrap();
     canvas.read(&mut turns).unwrap()
+}
+
+/// The same once the hand has rested: with all rays.
+fn rested(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters) -> Vec<u8> {
+    look.fixed = None;
+    let mut shown = shown(tool, letters);
+    (shown.marks, shown.lit) = (vec![], [None; 2]);
+    draw(card, look, &shown).unwrap()
 }
 
 /// Of the spots along the newest cut's outline, the share where the picture differs from the one before the cut.
@@ -82,6 +90,26 @@ fn a_thin_cut_shows_from_the_first_drag_on() {
     tool.released(Button::Left);
     let share = visible(&tool, &seen(&card, &mut look, &tool, &letters), &before);
     assert!(share > 0.95, "after letting go, {share} of the line shows");
+    // from so far away that the line is two thirds of a pixel wide, and nearly along the face
+    for (far, pitch) in [(2200.0, 0.75), (900.0, 0.25)] {
+        (tool.camera.far, tool.camera.pitch) = (far, pitch);
+        let now = seen(&card, &mut look, &tool, &letters);
+        let cut = tool.cuts.pop().unwrap();
+        let bare = seen(&card, &mut look, &tool, &letters);
+        tool.cuts.push(cut);
+        let share = visible(&tool, &now, &bare);
+        println!("{far} away at {pitch}: {share}");
+        assert!(share > 0.6, "{far} away at {pitch}, {share} of the line shows");
+    }
+    // once the hand rests all of it shows
+    tool.camera.far = 2200.0;
+    tool.camera.pitch = 0.75;
+    let now = rested(&card, &mut look, &tool, &letters);
+    let cut = tool.cuts.pop().unwrap();
+    let bare = rested(&card, &mut look, &tool, &letters);
+    tool.cuts.push(cut);
+    let share = visible(&tool, &now, &bare);
+    assert!(share > 0.98, "at rest, {share} of the line shows");
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
 
