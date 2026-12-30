@@ -31,11 +31,11 @@ What is settled in the code and why, newest last, and what is still open. Change
 
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut
-  costs about the same as drawing a new one. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): 50 of 54 cases keep up with the
-  hand, among them every one at 2560 x 1440. The other four are 50 cuts seen close up at 3840 x 2160: 60 pictures a second still, but the cut trails 26 to 36 ms behind the
-  hand, where 25 is the limit. The first thing to try there is cheaper shadows while the hand moves. Not settled: one picture is one piece of work for the card and
-  doesn't always fit 4 ms slices (up to 17 ms); many such parts in one picture; more than 128 steps; cuts into shapes that are not recipes. The cutting test's ring,
-  strip and letters don't count in the contest below.
+  costs about the same as drawing a new one. While the view stands still, only the pixels a change can touch are drawn again. While things move, one pixel in four
+  looks for shadows. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): all 114 cases keep up with the hand, at 2560 x 1440 and at
+  3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
+  little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
+  picture; more than 128 steps; cuts into shapes that are not recipes. The cutting test's ring, strip and letters don't count in the contest below.
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.

@@ -163,6 +163,26 @@ impl Recipe {
         })
     }
 
+    /// A box round every spot where the surface can differ from `old`'s. None when nothing does.
+    pub fn changed(&self, old: &Recipe) -> Option<(V3, V3)> {
+        let both = [self, old];
+        // farther than this from a solid it does nothing to the surface, now or through a later seam: `deep` in field.slang
+        let seams = both.iter().flat_map(|r| &r.steps).map(|s| s.seam);
+        let deep = seams.fold(0.0f32, |d, e| d.max(e.size * if e.flat { 1.7072 } else { 1.0 }));
+        let steps = (0..self.steps.len().max(old.steps.len())).filter(|&i| self.steps.get(i) != old.steps.get(i));
+        steps
+            .flat_map(|i| both.map(|r| r.steps.get(i)))
+            .flatten()
+            .map(|s| s.solid.bounds())
+            .reduce(|(a, b), (c, d)| {
+                (
+                    std::array::from_fn(|i| a[i].min(c[i])),
+                    std::array::from_fn(|i| b[i].max(d[i])),
+                )
+            })
+            .map(|(low, high)| (low.map(|v| v - deep), high.map(|v| v + deep)))
+    }
+
     /// Cells round everything, `most` along the longest side. None for an empty recipe.
     pub fn cells(&self, most: u32) -> Option<Cells> {
         let (low, high) = self.bounds()?;
