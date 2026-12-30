@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Starts Orrastra as a person would and looks at the screen: the window must open, show its drawing, follow a change
+# of size, and close cleanly. Saves what it saw.
+#     pwsh ci/see-window.ps1 orrastra.exe PICTURES
+param([Parameter(Mandatory)] $Program, [Parameter(Mandatory)] $Pictures)
+$ErrorActionPreference = "Stop"
+New-Item -ItemType Directory -Force $Pictures | Out-Null
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Win {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+}
+"@
+
+function Test-Drawing($window, $name) {
+    $inside = New-Object Win+Rect; $corner = New-Object Win+Point
+    [Win]::GetClientRect($window, [ref]$inside) | Out-Null
+    [Win]::ClientToScreen($window, [ref]$corner) | Out-Null
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $seen = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+    [System.Drawing.Graphics]::FromImage($seen).CopyFromScreen(0, 0, 0, 0, $seen.Size)
+    $seen.Save("$(Resolve-Path $Pictures)\$name.png")
+    $at = { param($x, $y) $c = $seen.GetPixel($corner.X + $x, $corner.Y + $y); "{0:x2}{1:x2}{2:x2}" -f $c.R, $c.G, $c.B }
+    $middle = & $at ([int]($inside.Right / 2)) ([int]($inside.Bottom / 2))
+    $edge = & $at 20 20
+    Write-Host "$name`: $($inside.Right) x $($inside.Bottom), middle $middle, corner $edge"
+    $middle -eq "f5a82e" -and $edge -eq "2b2b2b"
+}
+
+function Wait-For($what, $seconds, [scriptblock] $test) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while (-not (& $test)) {
+        if ((Get-Date) -gt $until) { throw "after $seconds s: $what" }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+$app = Start-Process $Program -PassThru
+$null = $app.Handle  # without this its exit code is lost
+try {
+    Wait-For "no window" 60 { $app.Refresh(); if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }; $app.MainWindowHandle -ne 0 }
+    $window = $app.MainWindowHandle
+    Write-Host "window: $($app.MainWindowTitle)"
+    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
+    Wait-For "the drawing is not on screen" 30 { Test-Drawing $window "window" }
+    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 560, 640, 0) | Out-Null
+    Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window-resized" }
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(15000)) { throw "it did not close" }
+    if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
+    Write-Host "opened, drew, followed its size and closed"
+} finally {
+    if (-not $app.HasExited) { $app.Kill() }
+}

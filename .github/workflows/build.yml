@@ -1,0 +1,78 @@
+# Builds and tests every pull request, and main after each merge. The Windows build can be downloaded from the run.
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about.exe
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: windows-
+      - name: Software graphics driver
+        run: ci/software-vulkan.ps1
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Open the window and look at it
+        run: ci/see-window.ps1 target/release/orrastra.exe pictures
+      - name: Pack, with the licences of everything inside
+        shell: bash
+        run: |
+          cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
+          mkdir -p dist
+          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/app/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
+          cp target/release/orrastra.exe LICENSE dist/
+          echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: orrastra-windows
+          path: dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: pictures-of-the-window
+          path: pictures
+          if-no-files-found: ignore
+
+  # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: linux-
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
