@@ -37,6 +37,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **`leg` and `Leg` are two names** (stage 2). A name that is taken gets `.001`, also when a script gives it.
 - **An object without a material shows the scene's default one** (stage 2). Its record says nothing then. Materials come with the stage that builds them.
 - **An old object with a motion or a used shape keeps its place in the shape** (stage 2): its own place then starts at zero, and its origin where the old app turned it about.
+- **Clicking a switch of something picked sets all that is picked** (stage 2), Shift adds all that is in it, Ctrl isolates a collection. Blender wants a key for the first.
+- **Hiding a parent hides only the parent** (stage 2), as in Blender. Shift on its eye takes the children along.
+- **Deleting a collection keeps what is in it** (stage 2): it goes to the collection around. *Delete Hierarchy* takes all, but for what is in another collection too.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and

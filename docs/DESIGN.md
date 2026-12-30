@@ -83,6 +83,19 @@ can show one node, each with its own place and origin.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
+## Collections and the scene list
+
+- **A collection is a record of its own** (`scene::Collection`): name, the collection it is in, switches, color. Objects say which collections they are in, and can be in several. What is in none is in the scene itself. Collections move nothing.
+- **Switches add up.** An object is seen when its own switches let it and at least one of its collections does, with all that this one is in. So hiding a collection changes nothing in the objects, and showing it brings back the mix that was there. *In View* is for a while: H and Alt+H change it. *In Viewports* is for good, and
+  Alt+H leaves it alone. *Include* off takes a collection out of everything. `core::hidden_by` says every reason why an object isn't seen, for the list, scripts and AI alike.
+- **Isolating a collection** notes on it which others were off, so the same again brings back exactly that.
+- **What is hidden is no longer picked,** so no tool in the view changes it unseen. Delete leaves what is locked (not selectable), and says so.
+- **The active collection** is where new objects go. It is part of the state like what is picked: undo puts it back, and choosing one is no step.
+- **The order by hand is the order of the tables** in the scene, which is also the order in the file. Nothing else has to be kept.
+- **The rows are worked out by a job** (`core::Outliner`): once as a tree with everything open, then the rows for what is open and what the filter lets through. A drag changes objects at every moment but not the tree, so that is kept. The window draws only the rows in sight, and reads names and switches from the scene as it is now, so a click is seen before the job is done.
+- **Which rows are open** is kept in the file, under `window`, and is no undo step.
+- A thing that a broken file puts inside itself, or into something that isn't there, still has a row.
+
 ## Nodes
 
 - One description a type: name, group, inputs, outputs, and settings with unit, limits, usual range, step, choices, help and default. The
