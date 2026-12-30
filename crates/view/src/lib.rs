@@ -6,5 +6,5 @@ mod body;
 mod parts;
 mod viewer;
 
-pub use parts::{Bodies, Empty, Part, Parts, Placed};
+pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
 pub use viewer::{Eye, Shown, Viewer};

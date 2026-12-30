@@ -54,26 +54,14 @@ A new tool that needs something of this kind changes this list first.
 
 ### Results
 
-- **A result is data in blocks.** Kinds: numbers and text, a formula (below), a shape (recipe), geometry (points, faces, curves as columns), copies (a thing and a
-  column of places), a list. Everything counts in 64 bits.
-- **A column is a list of blocks** of at most 65,536 rows. A node that changes one column shares the others.
-- **A formula is data:** a short list of steps over columns. `value` wires carry one, not numbers, as in the old app and in Blender. One evaluator runs it over
-  a block of rows, so a formula on a billion points needs memory for a few blocks. Materials use the same formulas later, on the card.
-- **Two sorts of node functions.** *Row by row* ones get one block at a time and work at any size. *Whole* ones need all of their input (nearest
-  neighbor, sorting) and say so beforehand; when that doesn't fit in the budget, the node says in words how much it needed. It never tries and crashes.
-- **Descriptions stay data** (the table in `scene`). `nodes` adds for each type a function, the version of its code, and what else it reads: the frame, a file, the camera, its own name.
-  The function gets those and nothing else.
-- **Keys** as in DESIGN.md: BLAKE3 of type, code version, settings at this frame, keys of the inputs, and what the type declared. The node's name is not in it, unless declared, so
-  two equal nodes share a result.
-- **Who wants something says what and how urgent:** under the hand, in view, for a panel, ahead. Only what is wanted is worked out. A new scene version compares nodes by
-  pointer (50,000 nodes: 3 ms, a million: 62 ms, measured, on a worker), and drops wants whose key changed.
-- **A forgotten code version** would give old results from the cache without a word. So a test keeps the sum of each type's answers beside its version, and fails when one changes without the other.
-- **A graph can be worked out in part, with something given from outside:** the turn of a loop, the piece, a group's inputs, the frame before. What is given is in the key. Loops, groups, assets and simulations all are this.
-- **A setting's value at a frame** comes through one place, where keys and expressions are asked. An expression that reads another node's setting makes that node count for the key, though no wire joins them.
-- **Rows and copies have a lasting id,** made from the seed and the number they were born with and carried along. A join mixes in which input a row came from, so no id is there twice. Picking one house, changing one copy and following a point through a simulation go by it. A change to one copy is kept by its id.
-- **Things made beside a result** (its box, its count, its levels) have keys of their own and are read without loading it.
-- **A failed node** turns red with its reason; what comes after it says which node it waits for; the last good picture stays, marked as old.
-- **One set of threads.** A big node hands out its blocks through the same workers, and does pieces of that same node, and of no other, while it waits. So nothing waits in a circle, and stopping stays quick.
+How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
+
+- Kinds: copies (a thing and a column of places), lists, text, named groups of points or faces, columns of text (8, 10).
+- What a type can read besides the frame: a file by its content (6), the camera, its own name.
+- Loops, groups, assets and simulations on `Sort::Upstream` (12, 20). What a node asks for at another frame has to be in its key.
+- A change to one copy, kept by its id (10). Ids of scattered rows come from the seed and the number (10).
+- Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
+- Geometry in the 3D view (10): until then a node that makes points or faces shows its counts and nothing in the view.
 
 ### Memory and disk
 
@@ -152,11 +140,8 @@ A new tool that needs something of this kind changes this list first.
 
 ### When a result is "the same"
 
-Settles the open point in DECISIONS.md for data and nodes.
+The limits are in DESIGN.md. To come:
 
-- Counts, order, kinds, names, text, whole numbers, on and off: equal.
-- Numbers: within 0.00001 of the biggest value in their column, and places also within 0.01 mm, or 0.000001 of their own size where that is more, so one huge value hides nothing. The old answers hold 7 digits and the old app mostly worked in 32 bits.
-- Shapes: the surface within 0.01 mm, or 0.00001 of the size where that is more; inside is inside. Far from the surface a distance is a guide, and only its sign counts.
 - Randomness: old nodes draw from NumPy's generators, whose method is published and fixed. We write the few we need ourselves (seed sequence, PCG64, and its uniform, whole, normal and shuffled numbers) and check them
   against NumPy's (one old node, Randomize Objects, uses Python's own generator; it comes with simulations), because a scatter with other points is another picture. Finished towns and landscapes are still pinned, as the plan says.
 - A difference on purpose, or a bug of the old app we don't copy, goes in one list with its reason. A test reads it, the reviewer checks it, the owner judges it when it can be seen.
@@ -227,14 +212,7 @@ scene bigger than a real PC's memory, a hundred kills) are a program run by hand
 
 ### 2. Results
 
-*A person can* open a scene and see shapes appear together from all cores, change one and see only that one worked out again, and read on a node why it failed.
-
-The four crates in their small form: jobs moved out of `core` with sharing of work; blocks and packs written and read, no limits yet; geometry columns and formulas; the engine with keys, wants, errors, stopping, several outputs, muted nodes, wires that change
-kind, parts of a graph with things given, and settings asked at a frame; reading and writing block by block from the first day; lasting ids; boxes and counts beside results. The view draws results, and its own walk through nodes goes. One node of each
-sort is built in full, as the pattern for the families: a value, a row by row and a whole geometry node, the shapes the view draws today.
-
-*Passes if* the picture is the same as before; results are the same bytes with 1 thread and with 16; one change in the hall works out only what hangs on it; stopping takes under 50 ms; what is under the hand begins within
-5 ms while a thousand jobs for later wait; a failed node, and what hangs on it, say why; the row by row node makes a column four times as big as the memory it may hold; the speed trial is no worse.
+Done, see DESIGN.md. Speed on the owner's PC is not measured yet.
 
 ### 3. Lost card
 

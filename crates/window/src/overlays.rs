@@ -58,7 +58,13 @@ impl Inside {
             lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
-        for (i, (line, color)) in lines.chain(self.view_signs(i)).enumerate() {
+        let [old, none] = self.told.get().objects;
+        let failed = [
+            (old > 0).then(|| format!("{old} shown as before: a node failed")),
+            (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+        ];
+        let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
+        for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
             let y = area.y + top + i as f32 * 17.0;
             ui.write(area.x + 19.0, y + 1.0, &line, Face::Plain, t::SMALL, t::APP.thin(0.8));
             ui.write(area.x + 18.0, y, &line, Face::Plain, t::SMALL, color);

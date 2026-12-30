@@ -148,6 +148,7 @@ impl Inside {
         self.desk.jobs().start(
             "reach",
             "Finding what is under the mouse",
+            orrastra_core::Urgency::Hand,
             move |_| Ok(Reach::of(&parts, ray, |p| !hidden.contains(&p.object))),
             move |reach| {
                 let _ = reach.map(|r| to.send(r)); // the hand may have let go

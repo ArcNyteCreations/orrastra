@@ -1,13 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the view shows, and what a click picks, are the same thing at the same place.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orrastra_core::{Camera, hall as practice};
+use orrastra_core::{Camera, Desk, Urgency, hall as practice};
 use orrastra_gpu::{Card, Turns};
-use orrastra_scene::{Map, Node, Object, Scene, Value, Wire};
+use orrastra_nodes::{Time, Wrong};
+use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Viewer};
+
+/// What a scene looks like once all of it is worked out, and how many nodes that took.
+fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
+    static VERSION: AtomicU64 = AtomicU64::new(1);
+    let version = VERSION.fetch_add(1, Ordering::Relaxed);
+    let engine = desk.engine();
+    engine.want("view", version, scene, Time::first(scene), Urgency::View, Parts::wants);
+    loop {
+        let results = engine.results("view");
+        if results.done && results.version == version {
+            return (Parts::of(scene, &results, old, || Ok(())).unwrap(), results.worked);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// A scene as a camera sees it.
 fn seen(parts: &Parts, camera: &Camera) -> Shown {
@@ -46,7 +64,8 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
 fn a_picture_that_would_take_too_long_stays_rough() {
     let card = Arc::new(Card::open(None).unwrap());
     let mut turns = Turns::new(&card).unwrap();
-    let parts = Parts::of(&scene(shape("field_box", "{}"), &PLACES), &Parts::default(), || Ok(())).unwrap();
+    let desk = Desk::open(|| {});
+    let (parts, _) = made(&desk, &scene(shape("field_box", "{}"), &PLACES), &Parts::default());
     let mut camera = Camera::FIRST;
     camera.distance = 12.0;
     let size = [480, 270];
@@ -102,6 +121,7 @@ const PLACES: [&str; 6] = [
 
 #[test]
 fn a_click_picks_what_is_seen() {
+    let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
     let size = [480, 270];
@@ -117,7 +137,7 @@ fn a_click_picks_what_is_seen() {
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
     for (scene, many, (target, views)) in [(practice(), 2406, hall), (cut, 5, few), (cones, 5, few)] {
-        let parts = Parts::of(&scene, &Parts::default(), || Ok(())).unwrap();
+        let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
         assert!(parts.all.iter().all(|p| !p.shape.partly));
         for (distance, flat) in views {
@@ -167,6 +187,7 @@ fn a_click_picks_what_is_seen() {
 /// A stretched box looks like a box of that size, the light on it too, and a mirrored cone like one that stands on its tip.
 #[test]
 fn scale_looks_like_size() {
+    let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
     let size = [320, 240];
@@ -196,7 +217,7 @@ fn scale_looks_like_size() {
             };
             let mut picture = |settings: &str, place: String| {
                 let scene = scene(shape(kind, settings), &[&place]);
-                let parts = Parts::of(&scene, &Parts::default(), || Ok(())).unwrap();
+                let parts = made(&desk, &scene, &Parts::default()).0;
                 drawn(&mut turns, &mut viewer, &parts, &camera, size)
             };
             let scaled = picture(&plain, format!("{{{turn}, \"scale\": {scale}}}"));
@@ -209,12 +230,7 @@ fn scale_looks_like_size() {
     // and 14 km from the middle of the world it is as steady as in it
     let mut at = |x: f64| {
         let place = format!(r#"{{"location": [{x}, {x}, 0], "rotation": [20, 30, 40], "scale": [2, 1, -1]}}"#);
-        let parts = Parts::of(
-            &scene(shape("field_box", "{}"), &[&place]),
-            &Parts::default(),
-            || Ok(()),
-        )
-        .unwrap();
+        let parts = made(&desk, &scene(shape("field_box", "{}"), &[&place]), &Parts::default()).0;
         let camera = Camera {
             target: [x, x, 0.0],
             distance: 1.0,
@@ -228,9 +244,52 @@ fn scale_looks_like_size() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// The hall is made of 3,238 nodes. Changing the box a crate starts with is work for that crate and for nothing else.
+#[test]
+fn a_change_is_work_for_what_hangs_on_it() {
+    let desk = Desk::open(|| {});
+    let mut scene = practice();
+    let (first, all) = made(&desk, &scene, &Parts::default());
+    let after: HashMap<Name, Name> = scene.wires().map(|w| (w.from.clone(), w.to.clone())).collect();
+    let chain = |name: &Name| std::iter::successors(Some(name), |n| after.get(*n)).count();
+    let (name, node) = scene
+        .nodes()
+        .iter()
+        .find(|(name, node)| *node.kind == *"field_box" && chain(name) > 1)
+        .unwrap();
+    let (name, mut node, chain) = (name.clone(), (**node).clone(), chain(name));
+    node.set("size", [0.5, 0.6, 0.7].into());
+    scene.set_node(&name, node);
+    let (then, worked) = made(&desk, &scene, &first);
+    assert!(
+        all == 3238 && worked == chain,
+        "{worked} of {all} for a chain of {chain}"
+    );
+    let same = first.all.iter().zip(then.all.iter()).filter(|(a, b)| Arc::ptr_eq(a, b));
+    assert_eq!((then.all.len(), same.count()), (2406, 2405));
+}
+
+/// A step that is not here yet is left out, and the rest still shows.
+#[test]
+fn a_shape_goes_through_what_is_not_here_yet() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    scene.set_node("later", shape("field_displace", "{}"));
+    scene.add_wire(Wire::new("box", "field", "later", "field"));
+    scene.set_object("thing", Object::new("thing", Some("later")));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert!(parts.all[0].shape.partly);
+    assert_eq!(
+        parts.hit([0.0, 0.0, 9.0], [0.0, 0.0, -1.0]).map(|(far, _)| far.round()),
+        Some(9.0)
+    );
+}
+
 /// Shapes of every kind, moved, turned, cut and joined, and where the old app says rays meet them (tests/old-app/shapes.py).
 #[test]
 fn shapes_are_where_the_old_app_has_them() {
+    let desk = Desk::open(|| {});
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/answers/shapes.json");
     let Value::Map(all) = Value::read(&std::fs::read_to_string(file).unwrap()).unwrap() else {
         panic!("not a scene");
@@ -254,7 +313,7 @@ fn shapes_are_where_the_old_app_has_them() {
         let name = rays[0].list().unwrap()[0].text().unwrap();
         let mut one = scene.clone();
         one.set_object("thing", Object::new("thing", Some(name)));
-        let parts = Parts::of(&one, &Parts::default(), || Ok(())).unwrap();
+        let parts = made(&desk, &one, &Parts::default()).0;
         assert!(
             parts.all.len() == 1 && !parts.all[0].shape.partly,
             "{name} is not all there"
@@ -272,9 +331,73 @@ fn shapes_are_where_the_old_app_has_them() {
     assert!(met > 200 && wrong.is_empty(), "{met} met, wrong: {wrong:#?}");
 }
 
+/// The same for each type of shape by itself, with all its settings (tests/old-app/answers/nodes).
+#[test]
+fn each_type_of_shape_is_as_in_the_old_app() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/answers/nodes/");
+    let read = |name: &str| std::fs::read_to_string(format!("{folder}{name}")).unwrap();
+    let map = |text: &str| match Value::read(text).unwrap() {
+        Value::Map(map) => map,
+        _ => panic!("not a case"),
+    };
+    let put = |scene: &mut Scene, case: &Map| {
+        for (name, node) in case.map("nodes").unwrap().iter() {
+            let Value::Map(node) = node else { panic!("no node") };
+            let settings = node.map("params").cloned().unwrap_or_default();
+            scene.set_node(name, Node::new(node.text("type").unwrap(), settings, [0.0; 2]));
+        }
+        for wire in case.get("wires").and_then(Value::list).unwrap_or_default() {
+            let [from, to] = [0, 1].map(|i| wire.list().unwrap()[i].text().unwrap().split_once('.').unwrap());
+            scene.add_wire(Wire::new(from.0, from.1, to.0, to.1));
+        }
+    };
+    let mut sources = Scene::new();
+    put(&mut sources, &map(&read("sources.json")));
+    sources.set_object("thing", Object::new("thing", Some("it")));
+
+    let desk = Desk::open(|| {});
+    let (mut cases, mut met, mut partly, mut wrong) = (0, 0, HashMap::new(), vec![]);
+    for file in ["shapes.jsonl", "moves.jsonl", "curves-and-surfaces.jsonl"] {
+        for line in read(file).lines() {
+            let case = map(line);
+            let of = case.text("type").unwrap();
+            let it = case.map("nodes").unwrap().map("it").unwrap();
+            let here = orrastra_nodes::codes().any(|code| *code.of == **of);
+            let later = it.get("keys").is_some() || case.get("frame").is_some() || it.get("muted").is_some();
+            let field = case.map("result").and_then(|all| all.map("field"));
+            let Some(rays) = field.and_then(|field| field.get("rays")).and_then(Value::list) else {
+                continue;
+            };
+            if !here || later {
+                continue; // keys are not here yet, and crates/nodes tests what is muted
+            }
+            let mut scene = sources.clone();
+            put(&mut scene, &case);
+            let (parts, _) = made(&desk, &scene, &Parts::default());
+            let name = format!("{of}, {}", case.text("name").unwrap());
+            if parts.all.iter().any(|part| part.shape.partly) {
+                *partly.entry(of.to_string()).or_insert(0) += 1;
+                continue;
+            }
+            cases += 1;
+            for ray in rays {
+                let ray = ray.list().unwrap();
+                let [from, way] = [0, 1].map(|i| ray[i].numbers::<3>().unwrap());
+                let (want, ours) = (ray[2].number(), parts.hit(from, way).map(|h| h.0));
+                met += usize::from(want.is_some());
+                if want.is_some() != ours.is_some() || want.zip(ours).is_some_and(|(a, b)| (a - b).abs() > 2e-5) {
+                    wrong.push(format!("{name}: {want:?} there, {ours:?} here"));
+                }
+            }
+        }
+    }
+    println!("{met} rays met in {cases} cases; drawn in part and marked so: {partly:?}");
+    assert!(cases > 100 && wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Files can hold these; one of them once took all the memory, the other never ended.
 #[test]
-fn shapes_made_of_themselves_are_drawn_in_part() {
+fn shapes_made_of_themselves_do_no_harm() {
     let object = |scene: &mut Scene, node: &str| scene.set_object("thing", Object::new("thing", Some(node)));
     let boolean = || Node::new("field_boolean", Map::default(), [0.0; 2]);
     // Each is the one before it, twice.
@@ -295,10 +418,12 @@ fn shapes_made_of_themselves_are_drawn_in_part() {
         ring.add_wire(Wire::new(from, "field", to, into));
     }
     object(&mut ring, "a");
-    for scene in [twice, ring] {
-        let parts = Parts::of(&scene, &Parts::default(), || Ok(())).unwrap();
-        assert!(parts.all.len() == 1 && parts.all[0].shape.partly);
-        let again = Parts::of(&scene, &parts, || Ok(())).unwrap();
-        assert!(Arc::ptr_eq(&parts.all[0], &again.all[0]), "nothing changed");
-    }
+    let desk = Desk::open(|| {});
+    let (first, _) = made(&desk, &twice, &Parts::default());
+    assert!(first.all.len() == 1 && first.all[0].shape.partly);
+    let (again, _) = made(&desk, &twice, &first);
+    assert!(Arc::ptr_eq(&first.all[0], &again.all[0]), "nothing changed");
+    assert!(made(&desk, &ring, &Parts::default()).0.all.is_empty());
+    let why = desk.engine().results("view").wrong["a"].clone();
+    assert_eq!(why, Wrong::Failed("Its wires go in a circle".into()));
 }
