@@ -15,7 +15,7 @@ mod value;
 
 pub use files::{open, save};
 pub use ids::{Ids, new_id};
-pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
+pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};
 pub use objects::{Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use places::{Places, keep};

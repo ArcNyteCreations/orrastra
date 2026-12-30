@@ -3,6 +3,8 @@ use anyhow::{Result, anyhow, ensure};
 use orrastra_scene::{Ids, Kind, Name, Node, Object, Scene, Setting, Value, Wire, kind};
 
 use crate::State;
+use crate::desk::OnDisk;
+use crate::near::meant;
 
 /// A change being made by a command: a copy of the state, which takes its place when the command succeeds. It gives a
 /// command nothing but the state, so the same command on the same state always does the same.
@@ -15,6 +17,10 @@ pub struct Edit {
     ids: Option<Ids>,
     /// Something the person would not see by themselves.
     pub(crate) said: Option<String>,
+    /// The ids that were given to new things.
+    pub(crate) made: Vec<Name>,
+    /// Where a script saved it.
+    pub(crate) saved: Option<OnDisk>,
 }
 
 impl Edit {
@@ -25,6 +31,8 @@ impl Edit {
             bytes: 0,
             ids: None,
             said: None,
+            made: vec![],
+            saved: None,
         }
     }
 
@@ -41,6 +49,7 @@ impl Edit {
         let id = id.ok_or_else(|| anyhow!("A command that makes something needs a new id"))?;
         let taken = self.state.scene.objects().get(&id).is_some() || self.state.scene.nodes().get(&id).is_some();
         ensure!(!taken, "{id} is there already");
+        self.made.push(id.clone());
         Ok(id)
     }
 
@@ -145,9 +154,10 @@ impl Edit {
     pub fn set(&mut self, name: &str, setting: &str, value: Value) -> Result<()> {
         let mut node = self.node(name)?;
         let kind = kind(&node.kind).ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
-        let known = kind
-            .setting(setting)
-            .ok_or_else(|| anyhow!("{} has no setting {setting}", kind.name))?;
+        let known = kind.setting(setting).ok_or_else(|| {
+            let have = kind.settings.iter().map(|s| &*s.id);
+            anyhow!("{} has no setting {setting}{}", kind.name, meant(setting, have))
+        })?;
         node.set(setting, checked(known, value)?);
         self.put_node(name, node);
         Ok(())
@@ -155,7 +165,10 @@ impl Edit {
 
     /// Adds a node with its default settings.
     pub fn add_node(&mut self, id: &str, at: [f64; 2]) -> Result<Name> {
-        let kind = kind(id).ok_or_else(|| anyhow!("There is no node type {id}"))?;
+        let kind = kind(id).ok_or_else(|| {
+            let all = orrastra_scene::kinds().iter().map(|k| &*k.id);
+            anyhow!("There is no node type {id}{}", meant(id, all))
+        })?;
         let settings = kind.settings.iter().map(|s| (s.id.clone(), s.default.clone()));
         let name = self.id()?;
         self.put_node(&name, Node::new(id, settings.collect(), at));

@@ -2,29 +2,42 @@
 //! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so a test drives
 //! it just as the window does.
 
+mod addons;
 mod clocks;
 mod commands;
 mod desk;
 mod edit;
+mod events;
 mod family;
+mod folders;
+mod lines;
 mod look;
+mod near;
+mod paper;
 mod practice;
 mod pulse;
 mod python;
 mod reading;
+mod rights;
+mod scripts;
 mod tools;
 mod trial;
 
+pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
-pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
+pub use commands::{Args, Command, Found, Run, Where, command, commands, help, search};
+pub use desk::{Ask, Desk, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
+pub use events::{Allow, Kept};
+pub use folders::Folders;
+pub use lines::{line, lines, python as python_value};
 pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use practice::hall;
 pub use pulse::Pulse;
-pub use python::Python;
+pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
+pub use scripts::{Page, Scripts};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

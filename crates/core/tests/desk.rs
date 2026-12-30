@@ -65,6 +65,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     };
     vec![
         ("add_cube", args([])),
+        (
+            "set_custom",
+            args([
+                ("object", "Cube".into()),
+                ("name", "Weight".into()),
+                ("value", 2.5.into()),
+            ]),
+        ),
+        ("set_custom", args([("name", "Shot".into()), ("value", "A".into())])),
+        ("remove_custom", args([("name", "Shot".into())])),
+        ("delete", args([("objects", "Cube".into())])),
+        ("keep_script", args([("name", "a".into()), ("code", "print(1)".into())])),
+        ("remove_script", args([("name", "a".into())])),
+        ("add_cube", args([])),
         ("add_cylinder", args([])),
         ("move", by([1.0, 0.0, 0.5].into())),
         ("rotate", by([0.0, 0.0, 45.0].into())),
@@ -933,7 +947,7 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            matches!(c.run, Run::Answer(_)),
+            matches!(c.run, Run::Answer(_) | Run::Data(_)),
             "{} has no place on screen",
             c.id
         );

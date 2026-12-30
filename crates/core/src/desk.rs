@@ -4,19 +4,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Store;
 
-use crate::commands::{Args, Command, Run, command};
-use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
+use crate::commands::{Args, Command, Run, command, unknown};
+use crate::events::{self, Allow, Events, Kept};
+use crate::rights::Rights;
+use crate::{Addons, Edit, Folders, Jobs, Python, Reading, Scripts, Urgency, lock, python, reading};
 
 const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const STEPS: usize = 1000; // to undo; each costs only what it changed
@@ -54,6 +56,21 @@ pub struct State {
 pub struct Last {
     pub command: &'static Command,
     pub args: Args,
+    /// What was picked before it.
+    pub picked: Arc<[Name]>,
+    /// The ids of what it made.
+    pub made: Vec<Name>,
+}
+
+impl Last {
+    fn new(command: &'static Command, args: Args, before: &State, edit: &Edit) -> Last {
+        Last {
+            command,
+            args,
+            picked: before.picked.clone(),
+            made: edit.made.clone(),
+        }
+    }
 }
 
 /// Who did something.
@@ -61,6 +78,7 @@ pub struct Last {
 pub enum Who {
     Person,
     Script,
+    Addon,
 }
 
 /// The steps done, oldest first, and those undone, the next one first.
@@ -68,6 +86,8 @@ pub enum Who {
 pub struct History {
     pub done: Vec<(Name, Who)>,
     pub undone: Vec<(Name, Who)>,
+    /// What each of `done` was, where that was one command.
+    pub did: Vec<Option<Arc<Last>>>,
     /// Steps before these were dropped.
     pub dropped: bool,
 }
@@ -105,8 +125,8 @@ enum Message {
     Ask(Ask),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
-    /// Another scene, its file, and the version it was asked for in place of.
-    Put(Scene, Option<PathBuf>, u64),
+    /// Another scene, its file, the version it was asked for in place of, and whether it is in its file as it is.
+    Put(Scene, Option<PathBuf>, u64, bool),
     /// A version is on disk.
     Saved(Saved),
     /// What a script made of this state. The answer: nothing when it was put in, or the state it has to be made from anew.
@@ -114,9 +134,13 @@ enum Message {
         from: Arc<State>,
         made: Box<Edit>,
         asked: Asked,
+        name: Name,
+        who: Who,
         last: bool,
         answer: Sender<Result<Option<Arc<State>>, String>>,
     },
+    /// Something went wrong elsewhere, in words.
+    Tell(String),
     /// Everything before this is done.
     Over(Sender<()>),
 }
@@ -126,6 +150,15 @@ struct Saved {
     version: u64,
     path: PathBuf,
     turn: u64,
+}
+
+/// Where a script saved the scene it works on, or opened it from.
+#[derive(Clone)]
+pub(crate) struct OnDisk {
+    pub path: Option<PathBuf>,
+    pub turn: u64,
+    /// It is there as it is now.
+    pub newest: bool,
 }
 
 /// What is picked: the objects, the active one, the nodes.
@@ -163,6 +196,19 @@ pub struct Desk {
     shared: Arc<Shared>,
 }
 
+/// How Orrastra was started.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Start {
+    /// No add-ons, and no script runs by itself.
+    pub safe: bool,
+    /// Add-ons can't go online, whatever the person allowed.
+    pub offline: bool,
+}
+
+fn bytes(gb: f64) -> u64 {
+    (gb * f64::from(1 << 30)) as u64
+}
+
 /// Saves are done one at a time, each in its turn.
 #[derive(Default)]
 struct Saves {
@@ -189,6 +235,13 @@ struct Shared {
     jobs: Jobs,
     engine: Engine,
     python: Python,
+    scripts: Scripts,
+    addons: Addons,
+    rights: Rights,
+    events: Events,
+    folders: Option<Folders>,
+    safe: bool,
+    window: Mutex<Option<Vec<(&'static Command, Args)>>>,
     saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -197,6 +250,11 @@ struct Shared {
 impl Desk {
     /// `wake` is called from other threads whenever there is something new to see.
     pub fn open(wake: impl Fn() + Send + Sync + 'static) -> Desk {
+        Desk::open_in(None, Start::default(), wake)
+    }
+
+    /// The same with the person's folders, where what they set and write is kept. Without them nothing is.
+    pub fn open_in(folders: Option<Folders>, start: Start, wake: impl Fn() + Send + Sync + 'static) -> Desk {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (to, from) = channel();
         let (used, drops) = channel::<Box<dyn Send>>();
@@ -212,6 +270,13 @@ impl Desk {
             let wake = wake.clone();
             move || wake()
         });
+        let failed = {
+            let to = to.clone();
+            move |why: String| drop(to.send(Message::Tell(why)))
+        };
+        let rights = folders.as_ref().map(|f| f.local.join("scripts.json"));
+        let rights = Rights::open(rights, start.offline, failed.clone());
+        let addons = folders.as_ref().map(|f| f.local.join("addons"));
         let desk = Desk {
             to,
             shared: Arc::new(Shared {
@@ -225,7 +290,14 @@ impl Desk {
                 slowest: Mutex::default(),
                 jobs,
                 engine,
-                python: Python::default(),
+                python: Python::new(bytes(rights.memory())),
+                scripts: Scripts::open(folders.as_ref().map(|f| f.person.join("scripts")), failed),
+                addons: Addons::new(addons, rights.clone()),
+                rights,
+                events: Events::default(),
+                folders,
+                safe: start.safe,
+                window: Mutex::default(),
                 saves: Mutex::default(),
                 used: Mutex::new(used),
                 wake,
@@ -261,6 +333,54 @@ impl Desk {
 
     pub fn python(&self) -> &Python {
         &self.shared.python
+    }
+
+    pub fn scripts(&self) -> &Scripts {
+        &self.shared.scripts
+    }
+
+    pub fn addons(&self) -> &Addons {
+        &self.shared.addons
+    }
+
+    pub fn folders(&self) -> Option<&Folders> {
+        self.shared.folders.as_ref()
+    }
+
+    /// Loads add-ons and runs the person's start scripts, beside the window. Nothing of them can hold it up.
+    pub fn begin(&self) {
+        let desk = self.clone();
+        std::thread::spawn(move || desk.begin_here());
+    }
+
+    /// The same here and now.
+    pub fn begin_here(&self) {
+        if let Some(folders) = self.folders().filter(|_| !self.shared.safe) {
+            events::start(self, &folders.person.join("startup"), &folders.local);
+            self.wake();
+        }
+    }
+
+    /// The scripts of the scene that would run by themselves, and wait for the person's word.
+    pub fn waiting(&self) -> Arc<[Kept]> {
+        self.shared.events.waiting()
+    }
+
+    pub fn allow(&self, how: Allow) {
+        self.shared.events.allow(self, &self.shared.rights, how);
+    }
+
+    fn happened(&self, event: &'static str) {
+        if !self.shared.safe {
+            self.shared.events.happened(self, &self.shared.rights, event);
+        }
+    }
+
+    /// What a script and each add-on may have, in GB. 0 sets no limit.
+    pub(crate) fn set_memory(&self, gb: f64) {
+        self.shared.rights.set_memory(gb);
+        self.python().host().change(bytes(gb), Value::Null);
+        self.addons().set_memory(self);
     }
 
     /// Drops this on another thread. The last to hold an old scene frees all of it, which can take long.
@@ -333,8 +453,11 @@ impl Desk {
         if self.to.send(Message::Over(over)).is_ok() {
             let _ = done.recv(); // a save that was just asked for is a job by now
         }
-        self.python().end();
+        self.python().host().end();
         self.jobs().end();
+        self.addons().end();
+        self.scripts().flush();
+        self.shared.rights.flush();
     }
 
     /// Asks the window for another picture, from any thread.
@@ -343,8 +466,8 @@ impl Desk {
     }
 
     /// `over` is the version that was open when this was asked for. What was changed since is not taken away.
-    pub(crate) fn put(&self, scene: Scene, file: Option<PathBuf>, over: u64) {
-        let _ = self.to.send(Message::Put(scene, file, over));
+    pub(crate) fn put(&self, scene: Scene, file: Option<PathBuf>, over: u64, saved: bool) {
+        let _ = self.to.send(Message::Put(scene, file, over, saved));
     }
 
     /// Opens a scene in a job. What is open now stays until the new one is there.
@@ -365,7 +488,7 @@ impl Desk {
                         );
                         desk.tell(&text, true);
                     }
-                    desk.put(scene, Some(path), over);
+                    desk.put(scene, Some(path), over, true);
                 }
                 Err(e) => desk.tell(&format!("{e:#}"), true),
             },
@@ -376,24 +499,10 @@ impl Desk {
     pub(crate) fn save_file(&self, state: &State, path: PathBuf) {
         let (desk, to, from) = (self.clone(), path.clone(), state.file.clone());
         let (scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
-        let turn = {
-            let mut saves = lock(&self.shared.saves);
-            saves.turns += 1;
-            saves.turns
-        };
-        let all = self.clone();
+        let (turn, all) = (self.turn(), self.clone());
         self.jobs().must(
             &format!("Saving {name}"),
-            move |_| {
-                static ONE: Mutex<()> = Mutex::new(());
-                let _one = lock(&ONE);
-                let newest = lock(&all.shared.saves).done.get(&to).copied();
-                if newest.is_none_or(|n| n < turn) {
-                    orrastra_scene::save(&scene, &to, from.as_deref())?;
-                    lock(&all.shared.saves).done.insert(to, turn);
-                }
-                Ok(())
-            },
+            move |_| all.write(&scene, &to, from.as_deref(), turn),
             move |did| match did {
                 Ok(()) => {
                     let _ = desk.to.send(Message::Saved(Saved {
@@ -409,14 +518,64 @@ impl Desk {
         );
     }
 
+    /// The place of a save among all of them.
+    fn turn(&self) -> u64 {
+        let mut saves = lock(&self.shared.saves);
+        saves.turns += 1;
+        saves.turns
+    }
+
+    fn write(&self, scene: &Scene, to: &Path, from: Option<&Path>, turn: u64) -> Result<()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = lock(&ONE);
+        let newest = lock(&self.shared.saves).done.get(to).copied();
+        if newest.is_none_or(|n| n < turn) {
+            orrastra_scene::save(scene, to, from)?;
+            lock(&self.shared.saves).done.insert(to.into(), turn);
+        }
+        Ok(())
+    }
+
+    /// Saves a scene here and now, for a script. Gives its place among all saves.
+    pub(crate) fn write_file(&self, scene: &Scene, to: &Path, from: Option<&Path>) -> Result<u64> {
+        let turn = self.turn();
+        self.write(scene, to, from, turn)?;
+        Ok(turn)
+    }
+
+    /// Has the window do something of its own for a script, with its next picture.
+    pub(crate) fn ask_window(&self, command: &'static Command, args: Args) -> Result<()> {
+        let mut asked = lock(&self.shared.window);
+        let line = asked.as_mut();
+        line.ok_or_else(|| anyhow!("{} needs a window, and there is none", command.name))?
+            .push((command, args));
+        self.wake();
+        Ok(())
+    }
+
+    /// What scripts asked the window for since it last looked. Whoever calls this is the window.
+    pub fn for_window(&self) -> Vec<(&'static Command, Args)> {
+        lock(&self.shared.window).replace(vec![]).unwrap_or_default()
+    }
+
     /// Puts in what a script made. When the scene has changed since, everything it asked for is done again on the newer one.
-    pub(crate) fn put_script(&self, mut from: Arc<State>, mut made: Edit, asked: Asked) -> Result<()> {
+    pub(crate) fn put_script(
+        &self,
+        mut from: Arc<State>,
+        mut made: Edit,
+        asked: Asked,
+        name: &str,
+        who: Who,
+    ) -> Result<()> {
+        let saved = made.saved.clone();
         for round in 1.. {
             let (answer, put) = channel();
             let _ = self.to.send(Message::Script {
                 from,
                 made: Box::new(made),
                 asked: asked.clone(),
+                name: name.into(),
+                who,
                 last: round == 5, // someone keeps dragging: the scene's thread does it, and they wait a moment
                 answer,
             });
@@ -424,6 +583,7 @@ impl Desk {
                 break;
             };
             made = again(&newer, &asked)?;
+            made.saved = saved.clone().map(|s| OnDisk { newest: false, ..s });
             from = newer;
         }
         Ok(())
@@ -478,7 +638,7 @@ fn file_name(path: &std::path::Path) -> String {
 /// Does what a command says to a state: the same command on the same state always gives the same. Only for those that
 /// change the scene or what is picked. One that makes something needs an id for it ([`Command::ready`]).
 pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
-    let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
+    let command = command(id).ok_or_else(|| unknown(id))?;
     let args = command.inputs(&edit.state, args)?;
     run_change(edit, command, &args)
 }
@@ -504,11 +664,13 @@ fn again(state: &State, asked: &Asked) -> Result<Edit> {
     for (i, (id, args)) in asked.commands.iter().enumerate() {
         while let Some((_, id, args, before)) = questions.next_if(|q| q.0 <= i) {
             ensure!(
-                number(&answer(&edit.state, id, args)?) == *before,
+                seen(&edit.state, id, args)? == *before,
                 "The scene changed while the script ran, and it had read what changed. Run it again"
             );
         }
-        change(&mut edit, id, args)?;
+        change(&mut edit, id, args).with_context(|| {
+            format!("You changed the scene while the script ran, and app.{id} no longer fits it. Run it again")
+        })?;
     }
     if start == edit.state.all_picked() {
         edit.state.pick_again(&state.all_picked()); // it picked nothing, so the person's choice stays
@@ -518,10 +680,18 @@ fn again(state: &State, asked: &Asked) -> Result<Edit> {
 
 /// The answer to a script's question.
 pub(crate) fn answer(state: &State, id: &str, args: &Args) -> Result<Value> {
-    let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
+    let command = command(id).ok_or_else(|| unknown(id))?;
     match command.run {
-        Run::Answer(answer) => answer(state, &command.fill(args)?),
+        Run::Answer(answer) => answer(state, &command.inputs(state, args)?),
         _ => bail!("{} is no question", command.name),
+    }
+}
+
+/// Stands for what a script would find out now.
+fn seen(state: &State, id: &str, args: &Args) -> Result<u64> {
+    match command(id).map(|c| c.run) {
+        Some(Run::Data(_)) => python::sum(&state.scene, args),
+        _ => Ok(number(&answer(state, id, args)?)),
     }
 }
 
@@ -614,8 +784,10 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let began = Instant::now();
         let last = now.state.clone();
         let mut tell = None;
+        let mut happened = None;
         let asked = matches!(message, Message::Ask(_) | Message::TakeBack(_));
         let (id, did) = match message {
+            Message::Tell(why) => ("".into(), Err(anyhow!(why))),
             Message::Over(done) => {
                 let _ = done.send(());
                 return;
@@ -630,25 +802,27 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 now.take_back(desk, drag);
                 ("undo".into(), Ok(()))
             }
-            Message::Put(_, file, over) if now.state.changed() && now.state.version != over => {
+            Message::Put(_, file, over, _) if now.state.changed() && now.state.version != over => {
                 let name = file.map_or("The other scene".into(), |f| file_name(&f));
                 let why = anyhow!("{name} was not opened, because you changed this scene meanwhile. Open it again");
                 ("open".into(), Err(why))
             }
-            Message::Put(scene, file, _) => {
+            Message::Put(scene, file, _, saved) => {
                 let mut edit = Edit::new(State::clone(&now.state));
                 *edit.scene() = scene;
                 edit.pick(vec![]);
                 edit.state.opened = now.files.len() as u64;
                 now.open(desk, edit);
+                happened = Some("opened");
                 now.files.push(File {
                     path: file,
-                    version: now.state.version,
+                    version: if saved { now.state.version } else { 0 },
                     turn: 0,
                 });
                 ("open".into(), Ok(()))
             }
             Message::Saved(s) => {
+                happened = Some("saved");
                 let file = &mut now.files[s.opened as usize];
                 if s.turn > file.turn {
                     *file = File {
@@ -663,17 +837,29 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 from,
                 made,
                 asked,
+                name,
+                who,
                 last,
                 answer,
             } => {
-                let made = match (Arc::ptr_eq(&from, &now.state), last) {
+                let saved = made.saved.clone();
+                let fits = Arc::ptr_eq(&from, &now.state);
+                let made = match (fits, last) {
                     (true, _) => Ok(Some(*made)),
                     (_, true) => again(&now.state, &asked).map(Some),
                     _ => Ok(None),
                 };
                 let said = match made {
                     Ok(Some(edit)) => {
-                        now.take(desk, edit, "Script".into(), Who::Script, None);
+                        now.take(desk, edit, name, who, None);
+                        let file = &mut now.files[now.state.opened as usize];
+                        if let Some(s) = saved.filter(|s| s.turn > file.turn) {
+                            *file = File {
+                                path: s.path,
+                                version: if s.newest && fits { now.state.version } else { 0 },
+                                turn: s.turn,
+                            };
+                        }
                         Ok(None)
                     }
                     Ok(None) => Ok(Some(now.state.clone())),
@@ -711,6 +897,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
         }
         // Only now, so that whoever hears it also sees it.
+        if let Some(event) = happened {
+            desk.happened(event);
+        }
         if let Some((answer, said)) = tell {
             let _ = answer.send(said); // the script may be gone
         }
@@ -720,7 +909,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
 
 impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
-        let command = command(&ask.id).ok_or_else(|| anyhow!("There is no command {}", ask.id))?;
+        let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
         if let Run::Outside(run) = command.run {
             if let Some(why) = (command.refuses)(&self.state) {
                 bail!(why);
@@ -741,6 +930,10 @@ impl Now {
                 _ => run(desk, &self.state, &args)?,
             }
             return Ok(());
+        }
+        if let Run::Addon(addon) = command.run {
+            let args = command.inputs(&self.state, &ask.args)?;
+            return desk.addons().start(desk, addon, command, args);
         }
         let Some(number) = ask.drag else {
             let args = command.inputs(&self.state, &command.ready(&ask.args))?;
@@ -785,7 +978,8 @@ impl Now {
             if !stepped {
                 going.redo = std::mem::take(&mut self.redo);
             }
-            self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+            let did = Last::new(command, args, &self.state, &edit);
+            self.take(desk, edit, name, Who::Person, Some(did));
         } else if stepped {
             self.redo = std::mem::take(&mut going.redo); // back where it began: as if nothing had been
         }
@@ -802,7 +996,8 @@ impl Now {
             desk.tell(said, false);
         }
         let name = named(command, &args, &self.state);
-        self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+        let did = Last::new(command, args, &self.state, &edit);
+        self.take(desk, edit, name, Who::Person, Some(did));
         Ok(())
     }
 
@@ -891,8 +1086,8 @@ impl Now {
         self.undo.pop_back();
         desk.used(std::mem::replace(&mut self.state, before));
         let name = named(last.command, &args, &self.state);
-        let command = last.command;
-        self.take(desk, edit, name, Who::Person, Some(Last { command, args }));
+        let did = Last::new(last.command, args, &self.state, &edit);
+        self.take(desk, edit, name, Who::Person, Some(did));
         Ok(())
     }
 
@@ -990,6 +1185,7 @@ impl Now {
         undone.reverse();
         *lock(&desk.shared.history) = Arc::new(History {
             done: all(&self.undo),
+            did: self.undo.iter().map(|s| s.did.clone()).collect(),
             undone,
             dropped: self.dropped,
         });

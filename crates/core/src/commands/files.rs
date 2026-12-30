@@ -20,7 +20,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 0),
                 "Start an empty scene",
                 outside(|d, s, _| {
-                    d.put(orrastra_scene::Scene::new(), None, s.version);
+                    d.put(orrastra_scene::Scene::new(), None, s.version, true);
                     Ok(())
                 }),
             )
@@ -50,7 +50,7 @@ pub(super) fn list() -> Vec<Command> {
                 outside(|d, s, _| {
                     let (desk, over) = (d.clone(), s.version);
                     let put = move |scene| match scene {
-                        Ok(scene) => desk.put(scene, None, over),
+                        Ok(scene) => desk.put(scene, None, over, true),
                         Err(e) => desk.tell(&format!("{e:#}"), true),
                     };
                     d.jobs()

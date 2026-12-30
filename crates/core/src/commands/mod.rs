@@ -3,6 +3,7 @@
 //! here and nowhere else.
 
 mod collections;
+mod custom;
 mod files;
 mod history;
 mod nodes;
@@ -13,13 +14,17 @@ mod scripts;
 mod select;
 mod view;
 
+pub use scripts::help;
+
 use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kinds, new_id};
+use orrastra_scene::{Kind, Map, Name, Range, Scene, Setting, Value, kinds, new_id};
 
 use crate::look::Look;
+use crate::near::meant;
+use crate::python::Host;
 use crate::{Desk, Edit, State};
 
 /// One thing a person, a script or an AI can do.
@@ -61,8 +66,12 @@ pub enum Run {
     Change(fn(&mut Edit, &Args) -> Result<()>),
     /// Answers a question of a script.
     Answer(fn(&State, &Args) -> Result<Value>),
+    /// The same, for what has to be worked out first. A script waits for it.
+    Data(fn(&Desk, &Scene, &Args, &Host) -> Result<Value>),
     /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
     Outside(fn(&Desk, &State, &Args) -> Result<()>),
+    /// Has the add-on of this id do it.
+    Addon(&'static str),
     /// Changes only what this window shows, on the window's own thread.
     Window(fn(&mut Look, &Args)),
 }
@@ -78,15 +87,15 @@ impl FromIterator<(Name, Value)> for Args {
 }
 
 /// The inputs that name objects, and those that name nodes. A person writes names, everything inside goes by ids.
-const OBJECTS: [&str; 3] = ["objects", "object", "to"];
-const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const OBJECTS: [&str; 3] = ["objects", "object", "to"];
+pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
 
 impl Args {
     pub(crate) fn text(&self, name: &str) -> &str {
         self.0.get(name).and_then(Value::text).unwrap_or_default()
     }
 
-    fn is(&self, name: &str) -> bool {
+    pub(crate) fn is(&self, name: &str) -> bool {
         self.0.get(name) == Some(&Value::Bool(true))
     }
 
@@ -164,7 +173,8 @@ impl Command {
     pub fn fill(&self, args: &Args) -> Result<Args> {
         for (name, _) in args.0.iter() {
             if !self.inputs.iter().any(|i| i.id == *name) {
-                bail!("{} has no input {name}", self.name);
+                let have = self.inputs.iter().map(|i| &*i.id);
+                bail!("{} has no input {name}{}", self.name, meant(name, have));
             }
         }
         let fill = |i: &Setting| {
@@ -217,7 +227,17 @@ fn object(state: &State, name: &Name) -> Result<Name> {
     match (all.next(), all.next()) {
         (Some(id), None) => Ok(id.clone()),
         (Some(_), _) => bail!("Several objects are called {name}. Use the id of the one you mean"),
-        _ => bail!("There is no object {name}"),
+        _ => bail!(
+            "There is no object {name}{}",
+            meant(
+                name,
+                scene
+                    .objects()
+                    .iter()
+                    .take(20_000)
+                    .filter_map(|(_, o)| Some(&**o.label()?))
+            )
+        ),
     }
 }
 
@@ -235,11 +255,27 @@ fn node(state: &State, name: &Name) -> Result<Name> {
 }
 
 pub fn command(id: &str) -> Option<&'static Command> {
-    commands().iter().find(|c| c.id == id)
+    commands().iter().copied().find(|c| c.id == id)
 }
 
-pub fn commands() -> &'static [Command] {
-    &ALL
+/// What to say about a name that no command has.
+pub(crate) fn unknown(id: &str) -> anyhow::Error {
+    anyhow!("There is no command {id}{}", meant(id, commands().iter().map(|c| c.id)))
+}
+
+/// Every tool there is now, those of add-ons last.
+pub fn commands() -> &'static [&'static Command] {
+    *ALL.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes these in place of the tools add-ons had before. The lists live as long as the app; a new one is only made when the
+/// person changes something about add-ons.
+pub(crate) fn set_more(more: Vec<&'static Command>) {
+    let mut all = ALL.write().unwrap_or_else(PoisonError::into_inner);
+    let same = |a: &[&Command]| a.len() == more.len() && a.iter().zip(&more).all(|(a, b)| std::ptr::eq(*a, *b));
+    if !same(&all[OWN.len()..]) {
+        *all = Box::leak(OWN.iter().chain(more).collect());
+    }
 }
 
 /// Something search found: a command, with what to give it.
@@ -268,7 +304,7 @@ pub fn search(query: &str) -> Vec<Found> {
         });
         Some(each.sum::<Option<usize>>()? * 100 + name.len())
     };
-    let shown = commands().iter().filter(|c| c.menu.is_some());
+    let shown = commands().iter().copied().filter(|c| c.menu.is_some());
     let mut all: Vec<(usize, Found)> = shown
         .filter_map(|c| {
             let found = Found {
@@ -393,7 +429,10 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
     }
 }
 
-static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
+static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
+    LazyLock::new(|| RwLock::new(Box::leak(OWN.iter().collect())));
+
+static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         history::list(),
@@ -404,6 +443,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parents::list(),
         collections::list(),
         nodes::list(),
+        custom::list(),
         scripts::list(),
     ]
     .into_iter()

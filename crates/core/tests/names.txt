@@ -1,0 +1,239 @@
+add_capsule
+add_capsule.type - "field_capsule"
+add_cone
+add_cone.type - "field_cone"
+add_cube
+add_cube.type - "field_box"
+add_cylinder
+add_cylinder.type - "field_cylinder"
+add_empty
+add_empty.type - "PLAIN_AXES"
+add_node
+add_node.at - ""
+add_node.type - ""
+add_sphere
+add_sphere.type - "field_sphere"
+add_torus
+add_torus.type - "field_torus"
+adjust_last
+adjust_last.inputs - ""
+apply_all
+apply_all.objects - None
+apply_all.single_user - False
+apply_location
+apply_location.objects - None
+apply_location.single_user - False
+apply_rotation
+apply_rotation.objects - None
+apply_rotation.single_user - False
+apply_rotation_scale
+apply_rotation_scale.objects - None
+apply_rotation_scale.single_user - False
+apply_scale
+apply_scale.objects - None
+apply_scale.single_user - False
+clear_location
+clear_location.deltas - False
+clear_location.objects - None
+clear_origin
+clear_origin.objects - None
+clear_output
+clear_parent
+clear_parent.objects - None
+clear_parent_jump
+clear_parent_jump.objects - None
+clear_rotation
+clear_rotation.deltas - False
+clear_rotation.objects - None
+clear_scale
+clear_scale.deltas - False
+clear_scale.objects - None
+connect
+connect.input - ""
+connect.output - ""
+connect.source - ""
+connect.target - ""
+cut
+cut.objects - None
+delete
+delete.objects - None
+delete_nodes
+delete_nodes.nodes - None
+disconnect
+disconnect.input - ""
+disconnect.target - ""
+duplicate
+duplicate.objects - None
+duplicate_linked
+duplicate_linked.objects - None
+frame_all
+frame_picked
+geometry_to_origin
+geometry_to_origin.objects - None
+get_active
+get_custom
+get_custom.node - None
+get_custom.object - None
+get_custom.owner - None
+get_data
+get_data.attribute - "P"
+get_data.domain - "point"
+get_data.node - None
+get_data.object - None
+get_nodes
+get_nodes.names - None
+get_objects
+get_objects.names - None
+get_picked
+go_layout
+go_modeling
+go_shading
+go_to_step
+go_to_step.step - 0
+group
+group.label - ""
+group.objects - None
+help
+help.command - ""
+hide
+hide.objects - None
+install_addon
+install_addon.path - ""
+join
+join.objects - None
+keep_script
+keep_script.code - ""
+keep_script.name - ""
+keep_script.on - "never"
+list_data
+list_data.node - None
+list_data.object - None
+list_nodes
+list_objects
+list_scripts
+load_scene
+load_scene.path - ""
+make_single_user
+make_single_user.objects - None
+move
+move.by m [0.0, 0.0, 0.0]
+move.objects - None
+move_nodes
+move_nodes.by - [0.0, 0.0, 0.0]
+move_nodes.nodes - None
+new_scene
+new_script
+open_closed_script
+open_practice
+open_script
+open_script.path - ""
+origin_to_cursor
+origin_to_cursor.align - False
+origin_to_cursor.objects - None
+origin_to_geometry
+origin_to_geometry.objects - None
+parent
+parent.objects - None
+parent.to - None
+parent_to_empty
+parent_to_empty.objects - None
+parent_without_inverse
+parent_without_inverse.objects - None
+parent_without_inverse.to - None
+quit
+read_addons
+redo
+remove_custom
+remove_custom.name - ""
+remove_custom.node - None
+remove_custom.object - None
+remove_custom.owner - None
+remove_script
+remove_script.name - ""
+rename
+rename.label - ""
+rename.objects - None
+repeat_last
+reset_console
+rotate
+rotate.about m None
+rotate.by ° [0.0, 0.0, 0.0]
+rotate.objects - None
+run_script
+run_script.code - ""
+run_script.keep - False
+run_script.name - ""
+run_trial
+save
+save_scene
+save_scene.path - ""
+save_script
+save_script_as
+save_script_as.path - ""
+scale
+scale.about m None
+scale.by - [1.0, 1.0, 1.0]
+scale.objects - None
+script_memory
+script_memory.limit GB 8.0
+search
+select
+select.active - None
+select.how - "new"
+select.objects - None
+select_all
+select_next
+select_nodes
+select_nodes.how - "new"
+select_nodes.nodes - None
+select_none
+select_previous
+set_cursor
+set_cursor.location m [0.0, 0.0, 0.0]
+set_cursor.rotation ° [0.0, 0.0, 0.0]
+set_custom
+set_custom.about - None
+set_custom.name - ""
+set_custom.node - None
+set_custom.object - None
+set_custom.owner - None
+set_custom.value - None
+set_node_param
+set_node_param.node - ""
+set_node_param.param - ""
+set_node_param.value - ""
+set_object_param
+set_object_param.object - ""
+set_object_param.param - ""
+set_object_param.value - ""
+set_origin
+set_origin.at m [0.0, 0.0, 0.0]
+set_origin.objects - None
+set_origin.rotation ° None
+shade_color
+shade_solid
+show_all
+stop_jobs
+stop_script
+to_deltas
+to_deltas.objects - None
+to_deltas.what - "ALL"
+toggle_grid
+toggle_meter
+toggle_nodes
+toggle_python
+toggle_render
+toggle_render.objects - None
+toggle_sidebar
+toggle_tools
+toggle_view
+toggle_view.objects - None
+undo
+undo_history
+ungroup
+ungroup.objects - None
+version
+view_flat
+view_front
+view_right
+view_top
