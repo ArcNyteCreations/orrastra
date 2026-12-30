@@ -2,7 +2,7 @@
 //! What floats over the window: search, the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, State, search};
+use orrastra_core::{Args, Ask, Command, State, Who, search};
 use orrastra_scene::{Kind, Map, Setting, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -13,6 +13,8 @@ pub struct Form {
     command: &'static Command,
     values: Map,
     fresh: bool,
+    /// It was done already: every change does it over.
+    done: bool,
 }
 
 pub enum Answer {
@@ -29,30 +31,43 @@ impl Form {
             .map(|i| (i.id.clone(), i.default.clone()))
             .collect();
         if command.id == "rename"
-            && let Some(object) = now.picked.last().and_then(|n| now.scene.object_of(n))
+            && let Some(object) = &now.active
         {
-            let label = now
-                .scene
-                .objects()
-                .get(object)
-                .and_then(|o| o.text("label"))
-                .unwrap_or(object);
-            values.set("label", Value::Text(label.clone()));
+            values.set("label", Value::Text(now.scene.label(object).clone()));
             // a script can pick something else while the name is being typed
-            values.set("nodes", now.picked.last().cloned().map_or(Value::Null, Value::Text));
+            values.set("objects", Value::Text(object.clone()));
         }
         Form {
             command,
             values,
             fresh: true,
+            done: false,
         }
     }
-}
 
-/// What a form asks for. What gets a new name is what was picked when the form opened.
-fn asked(command: &'static Command) -> impl Iterator<Item = &'static Setting> {
-    let known = command.id == "rename";
-    command.inputs.iter().filter(move |i| !known || &*i.id != "nodes")
+    /// The inputs of the last thing done, to change them.
+    pub fn of_last(now: &State) -> Option<Form> {
+        let last = now.last.as_ref()?;
+        Some(Form {
+            command: last.command,
+            values: last.args.0.clone(),
+            fresh: true,
+            done: true,
+        })
+    }
+
+    /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened, and what was
+    /// done stays done to the same things.
+    fn asked(&self) -> Vec<&'static Setting> {
+        let asks = |i: &&'static Setting| match &*i.id {
+            "new" => false,
+            "objects" | "nodes" => !self.done && self.command.id != "rename",
+            "object" | "to" | "node" | "source" | "target" => !self.done,
+            // numbers that were left out: there is nothing to go on from
+            id => !(self.done && matches!(self.values.get(id), None | Some(Value::Null))),
+        };
+        self.command.inputs.iter().filter(asks).collect()
+    }
 }
 
 /// A box in the upper middle of the window.
@@ -70,6 +85,7 @@ impl Inside {
     pub fn over_everything(&mut self, ui: &mut Ui, whole: Rect) {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
+        self.history_box(ui, whole);
         self.report_box(ui, whole);
     }
 
@@ -181,10 +197,12 @@ impl Inside {
     fn form_box(&mut self, ui: &mut Ui, whole: Rect) {
         let id = Id::of("form");
         let Some(form) = &mut self.form else { return };
+        let asked = form.asked();
+        let before = form.values.clone();
         if form.fresh {
             form.fresh = false;
             ui.open(id, whole);
-            let text = asked(form.command).find(|i| matches!(i.kind, Kind::Text));
+            let text = asked.iter().find(|i| matches!(i.kind, Kind::Text) && !form.done);
             if let Some(first) = text {
                 let value = form
                     .values
@@ -199,7 +217,11 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        let area = middle(whole, 460.0, 112.0 + asked(form.command).count() as f32 * 36.0);
+        let mut area = middle(whole, 460.0, 112.0 + asked.len() as f32 * 36.0);
+        if form.done {
+            // beside what it changes, not over it
+            (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
+        }
         let mut over = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -207,7 +229,7 @@ impl Inside {
             ui.label(inner.top(22.0), name, Face::Strong, t::TITLE, t::TEXT);
             ui.label(inner.top(24.0), form.command.help, Face::Plain, t::SMALL, t::TEXT_FAINT);
             inner.top(4.0);
-            for input in asked(form.command) {
+            for input in asked {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
                 let me = id.and(&*input.id);
@@ -226,6 +248,20 @@ impl Inside {
                                 form.values.set(&input.id, Value::Text(c.clone()));
                             }
                             row.left(4.0);
+                        }
+                    }
+                    Kind::Switch => {
+                        let on = form.values.get(&input.id) == Some(&Value::Bool(true));
+                        if ui.check(me, row, &input.name, on) {
+                            form.values.set(&input.id, (!on).into());
+                        }
+                        ui.tip(me, row, ui.over(row), &format!("{}\n{}", input.name, input.help));
+                    }
+                    Kind::Number(r) => {
+                        let x = form.values.get(&input.id).and_then(Value::number).unwrap_or_default();
+                        if let Some((x, _)) = ui.number(me, row, &input.name, x, &numeric(r, &input.unit)) {
+                            let x = if r.whole { Value::Int(x as i64) } else { x.into() };
+                            form.values.set(&input.id, x);
                         }
                     }
                     Kind::Numbers(r) => {
@@ -272,6 +308,12 @@ impl Inside {
                 }
             }
             let mut row = inner.cut_bottom(30.0);
+            if form.done {
+                over = ui
+                    .button(id.and("done"), row.cut_right(110.0), "Done", true)
+                    .then_some(false);
+                return;
+            }
             if ui.button(id.and("do"), row.cut_right(110.0), name, true) {
                 over = Some(true);
             }
@@ -280,6 +322,11 @@ impl Inside {
                 over = Some(false);
             }
         });
+        if form.done && form.values != before {
+            let new = form.values.iter().filter(|(n, v)| before.get(n) != Some(v));
+            let inputs: Map = new.map(|(n, v)| (n.clone(), v.clone())).collect();
+            self.desk.run("adjust_last", [("inputs", Value::Map(inputs))]);
+        }
         if let Some(yes) = over
             && let Some(form) = self.form.take()
         {
@@ -302,6 +349,72 @@ impl Inside {
                     drag: None,
                 });
             }
+        }
+    }
+
+    /// Every step there is to undo, the oldest first, and what was undone. A click goes there.
+    fn history_box(&mut self, ui: &mut Ui, whole: Rect) {
+        let id = Id::of("history");
+        if !self.look.history {
+            self.listing = false;
+            return;
+        }
+        let history = self.desk.history();
+        let (done, all) = (history.done.len(), history.done.len() + history.undone.len());
+        let area = middle(whole, 420.0, 66.0 + (all + 1).min(16) as f32 * t::ROW);
+        if !ui.is_open(id) {
+            if std::mem::take(&mut self.listing) {
+                self.look.history = false; // Escape, or a click beside it
+                return;
+            }
+            self.listing = true;
+            ui.open(id, whole);
+            let at = done as f32 * t::ROW;
+            ui.scroll_to(id, rect(0.0, 0.0, 0.0, area.h - 66.0), at, at + t::ROW);
+        }
+        let mut chosen = None;
+        ui.above(area, |ui| {
+            ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
+            let mut inner = area.inside(14.0);
+            ui.label(inner.top(28.0), "Undo History", Face::Strong, t::TITLE, t::TEXT);
+            let first = if history.dropped {
+                "Older steps are gone"
+            } else {
+                "Start"
+            };
+            ui.scroll(id, inner, (all + 1) as f32 * t::ROW, |ui, top| {
+                let seen = ui.clipped();
+                let from = ((seen.y - top) / t::ROW).max(0.0) as usize;
+                let to = (((seen.bottom() - top) / t::ROW).ceil().max(0.0) as usize).min(all + 1);
+                for step in from..to {
+                    let r = rect(inner.x, top + step as f32 * t::ROW, inner.w - 8.0, t::ROW);
+                    let (name, who) = match step.checked_sub(1) {
+                        None => (first, Who::Person),
+                        Some(i) if i < done => (&*history.done[i].0, history.done[i].1),
+                        Some(i) => (&*history.undone[i - done].0, history.undone[i - done].1),
+                    };
+                    let me = id.and(step);
+                    let touch = ui.press(me, r);
+                    let now = step == done;
+                    if now || touch.hover {
+                        ui.fill(r, if now { t::ROW_PICKED } else { t::ROW_HOVER }, t::RADIUS);
+                    }
+                    let mut line = r.shrink(8.0, 0.0);
+                    if who == Who::Script {
+                        let w = ui.width("Script", Face::Plain, t::SMALL);
+                        ui.label(line.cut_right(w), "Script", Face::Plain, t::SMALL, t::CYAN);
+                    }
+                    let color = if step > done { t::TEXT_OFF } else { t::TEXT };
+                    ui.label(line, name, Face::Plain, t::BODY, color);
+                    ui.say(me, Role::MenuItem, name, r, |n| n.set_selected(now));
+                    if touch.clicked && !now {
+                        chosen = Some(step);
+                    }
+                }
+            });
+        });
+        if let Some(step) = chosen {
+            self.desk.run("go_to_step", [("step", Value::Int(step as i64))]);
         }
     }
 

@@ -45,6 +45,8 @@ pub enum Kind {
     Numbers(Range),
     Choice(Vec<Name>),
     Switch,
+    /// Several switches, X, Y, Z when there are three.
+    Switches,
     Text,
 }
 
@@ -89,6 +91,13 @@ impl Setting {
                 (!known).then(|| format!("{} is one of: {}", self.name, all.join(", ")))
             }
             Kind::Switch => (!matches!(value, Value::Bool(_))).then(|| format!("{} is on or off", self.name)),
+            Kind::Switches => {
+                let all = value
+                    .list()
+                    .filter(|l| Some(l.len()) == self.default.list().map(<[_]>::len));
+                let fits = all.is_some_and(|l| l.iter().all(|v| matches!(v, Value::Bool(_))));
+                (!fits).then(|| format!("{} takes a list of on and off", self.name))
+            }
             Kind::Text => value.text().is_none().then(|| format!("{} takes text", self.name)),
         }
     }

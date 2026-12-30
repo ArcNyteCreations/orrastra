@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_field::{Edge, Join, Outline, Place, Point, Recipe, Solid, Step, V3};
-use orrastra_scene::{Name, Node, Scene, Value, Wire, kind};
+use orrastra_field::{Edge, Join, Outline, Place, Point, Recipe, Solid, Step};
+use orrastra_scene::{Matrix, Name, Node, Places, Scene, V3, Value, Wire, kind};
 
 use crate::body::{Body, Round, RoundKind};
 
@@ -17,11 +17,19 @@ const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 pub struct Part {
     pub object: Name,
     pub node: Name,
-    /// Where it stands, in meters.
-    pub at: [f64; 3],
-    /// What it is made of. A join without a seam needs no recipe that holds both sides.
-    pub bodies: Vec<Placed>,
+    /// From the shape's space to the world, in meters, and the way back.
+    pub place: Matrix,
+    pub back: Matrix,
+    pub shape: Arc<Bodies>,
     pub color: [f32; 3],
+    /// A click can pick it.
+    pub selectable: bool,
+}
+
+/// What a node makes, as it is drawn. All objects that show the node share it.
+pub struct Bodies {
+    /// A join without a seam needs no recipe that holds both sides.
+    pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
     from: Vec<From>,
@@ -29,9 +37,22 @@ pub struct Part {
 
 #[derive(Clone)]
 pub struct Placed {
-    /// Where its middle stands, in meters.
+    /// Where its middle stands in the shape's space, in meters.
     pub at: [f64; 3],
     pub body: Arc<Body>,
+}
+
+/// An object without a shape. A few lines stand for it.
+#[derive(Clone)]
+pub struct Empty {
+    pub object: Name,
+    /// Where it stands and how it is turned and sized, in meters.
+    pub frame: Matrix,
+    pub display: Name,
+    /// Half as wide as its lines go, before its scale.
+    pub size: f64,
+    /// A click can pick it.
+    pub selectable: bool,
 }
 
 /// What a part was made of, to see whether it is still the same.
@@ -55,94 +76,148 @@ impl From {
 #[derive(Clone, Default)]
 pub struct Parts {
     pub all: Arc<[Arc<Part>]>,
-    /// By node: where in `all` it is.
+    /// By object: where in `all` it is.
     pub places: Arc<HashMap<Name, u32>>,
+    pub empties: Arc<[Empty]>,
+    /// By node.
+    shapes: Arc<HashMap<Name, Arc<Bodies>>>,
 }
 
 impl Parts {
     /// What a scene looks like. What did not change is taken from `old`. `stop` is asked now and then.
     pub fn of(scene: &Scene, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
-        let mut bodies: HashSet<Arc<Body>> = old.all.iter().flat_map(|p| &p.bodies).map(|b| b.body.clone()).collect();
+        let known = old.shapes.values().flat_map(|s| &s.bodies);
+        let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
-        for (i, (name, object)) in scene.objects().iter().enumerate() {
+        let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
+        let mut stand = Places::new(scene);
+        for (i, (id, object)) in scene.objects().iter().enumerate() {
             if i % 256 == 0 {
                 stop()?;
             }
-            let Some(node) = object.text("node") else { continue };
-            if object.get("view") == Some(&Value::Bool(false)) {
+            if !scene.shows(object, "view") {
                 continue;
             }
-            let before = old.places.get(node).map(|p| &old.all[*p as usize]);
-            if let Some(before) = before
-                && before.object == *name
-                && before.still(scene)
+            let Some(node) = object.node() else {
+                let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
+                let display = object.setting("display_type").and_then(Value::text);
+                empties.push(Empty {
+                    object: id.clone(),
+                    frame: stand.frame(id, object),
+                    display: display.unwrap_or_default().into(),
+                    size: number(object.setting("display_size")),
+                    selectable: scene.shows(object, "selectable"),
+                });
+                continue;
+            };
+            let shape = match shapes.get(node) {
+                Some(shape) => shape.clone(),
+                None => {
+                    let before = old.shapes.get(node).filter(|s| s.still(scene, node));
+                    let shape = match before {
+                        Some(shape) => shape.clone(),
+                        None => Arc::new(Bodies::of(scene, node, &mut bodies)?),
+                    };
+                    shapes.insert(node.clone(), shape.clone());
+                    shape
+                }
+            };
+            if shape.bodies.is_empty() {
+                continue;
+            }
+            let place = stand.world(id, object);
+            let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
+            let selectable = scene.shows(object, "selectable");
+            if let Some(before) = old.places.get(id).map(|p| &old.all[*p as usize])
+                && before.place == place
+                && before.node == *node
+                && before.selectable == selectable
+                && Arc::ptr_eq(&before.shape, &shape)
             {
                 all.push(before.clone());
                 continue;
             }
-            if let Some(part) = Part::of(scene, name, node, &mut bodies)? {
-                all.push(Arc::new(part));
-            }
+            all.push(Arc::new(Part {
+                object: id.clone(),
+                node: node.clone(),
+                place,
+                back,
+                shape,
+                color: color(id),
+                selectable,
+            }));
         }
-        let places = all.iter().enumerate().map(|(i, p)| (p.node.clone(), i as u32));
+        let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
         Ok(Parts {
             places: Arc::new(places.collect()),
             all: all.into(),
+            empties: empties.into(),
+            shapes: Arc::new(shapes),
         })
     }
 
-    /// The first part a ray meets, from a point in meters, and how many meters away.
-    pub fn hit(&self, from: [f64; 3], way: [f64; 3]) -> Option<(f64, &Arc<Part>)> {
-        let way32 = way.map(|x| x as f32);
-        let bodies = self
-            .all
-            .iter()
-            .flat_map(|part| part.bodies.iter().map(move |p| (part, p)));
-        let mut near: Vec<(f32, &Arc<Part>, &Body, V3)> = bodies
-            .filter_map(|(part, p)| {
-                let from: V3 = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
+    /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away.
+    pub fn hit(&self, from: V3, way: V3) -> Option<(f64, &Arc<Part>)> {
+        // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
+        type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
+        let mut near: Vec<Near> = vec![];
+        for part in self.all.iter().filter(|p| p.selectable) {
+            // followed in the shape's own space, where an uneven scale changes nothing
+            let (from, way) = (part.back.point(from), part.back.way(way));
+            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let way32 = way.map(|x| (x / long) as f32);
+            for p in &part.shape.bodies {
+                let from: [f32; 3] = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
                 let (mut enter, mut leave) = (0f32, f32::MAX);
                 for i in 0..3 {
                     let step = if way32[i].abs() < 1e-9 { 1e-9 } else { way32[i] };
                     let (a, b) = ((p.body.low[i] - from[i]) / step, (p.body.high[i] - from[i]) / step);
                     (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
                 }
-                let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
-                (enter <= leave).then_some((enter * p.body.unit, part, &*p.body, from))
-            })
-            .collect();
+                if enter <= leave {
+                    let meters = f64::from(p.body.unit) / MM / long;
+                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
+                    near.push((f64::from(enter) * meters, part, p, from, way32, meters));
+                }
+            }
+        }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, &Arc<Part>)> = None;
-        for (enter, part, body, from) in near {
+        let mut best: Option<(f64, &Arc<Part>)> = None;
+        for (enter, part, placed, from, way, meters) in near {
             if best.is_some_and(|b| b.0 < enter) {
                 break;
             }
-            if let Some(far) = body.hit(from, way32).map(|f| enter + f * body.unit)
+            if let Some(far) = placed.body.hit(from, way).map(|f| enter + f64::from(f) * meters)
                 && best.is_none_or(|b| far < b.0)
             {
                 best = Some((far, part));
             }
         }
-        best.map(|(far, part)| (f64::from(far) / MM, part))
+        best
     }
 
     /// The box around some of them, in meters.
-    pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<([f64; 3], [f64; 3])> {
-        let all = parts.flat_map(|p| &p.bodies).map(|p| {
-            let end = |v: V3| std::array::from_fn(|i| p.at[i] + f64::from(v[i] * p.body.unit) / MM);
-            (end(p.body.low), end(p.body.high))
+    pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
+        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b)));
+        let corners = all.flat_map(|(part, p)| {
+            let end = |v: [f32; 3], i: usize| p.at[i] + f64::from(v[i] * p.body.unit) / MM;
+            (0..8).map(move |k| {
+                let side = |i: usize| if k >> i & 1 == 0 { p.body.low } else { p.body.high };
+                part.place.point(std::array::from_fn(|i| end(side(i), i)))
+            })
         });
-        all.reduce(|(low, high): ([f64; 3], [f64; 3]), (a, b)| {
-            (
-                std::array::from_fn(|i| a[i].min(low[i])),
-                std::array::from_fn(|i| b[i].max(high[i])),
-            )
+        corners.fold(None, |all: Option<(V3, V3)>, c| {
+            let (low, high) = all.unwrap_or((c, c));
+            Some((
+                std::array::from_fn(|i| low[i].min(c[i])),
+                std::array::from_fn(|i| high[i].max(c[i])),
+            ))
         })
     }
 }
 
-impl Part {
-    fn of(scene: &Scene, object: &Name, node: &Name, bodies: &mut HashSet<Arc<Body>>) -> Result<Option<Part>> {
+impl Bodies {
+    fn of(scene: &Scene, node: &Name, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
         let mut making = Making {
             scene,
             path: vec![],
@@ -184,22 +259,17 @@ impl Part {
                 placed.push(Placed { at, body });
             }
         }
-        let Some(first) = placed.first() else { return Ok(None) };
-        Ok(Some(Part {
-            object: object.clone(),
-            node: node.clone(),
-            at: first.at,
+        Ok(Bodies {
             bodies: placed,
-            color: color(object),
             partly: making.partly,
             from,
-        }))
+        })
     }
 
     /// Whether everything it was made of is still there, and nothing else.
-    fn still(&self, scene: &Scene) -> bool {
+    fn still(&self, scene: &Scene, node: &Name) -> bool {
         let mut from = self.from.iter();
-        made_of(scene, &self.node, |one| from.next().is_some_and(|f| f.is(&one))) && from.next().is_none()
+        made_of(scene, node, |one| from.next().is_some_and(|f| f.is(&one))) && from.next().is_none()
     }
 }
 

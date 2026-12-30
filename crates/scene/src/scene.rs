@@ -5,12 +5,15 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::value::{group, quoted};
-use crate::{Map, Name, Table, Value};
+use crate::{Map, Name, Object, Table, V3, Value, steps};
 
-/// The newest format of the old app, which files are written in (its docs/SCENE_FORMAT.md).
-pub const FORMAT: i64 = 69;
-/// The first format whose scenes keep opening.
-pub const OLDEST: i64 = 67;
+/// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
+pub const FORMAT: i64 = 1;
+/// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
+/// as it was.
+pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
+const NAME: &str = "orrastra-scene";
+pub(crate) const OLD_NAME: &str = "orrun-scene";
 /// Who wrote a file: this program and the newest format it knows, so a later one never takes our name for its own.
 pub(crate) static WRITER: LazyLock<String> =
     LazyLock::new(|| format!("orrastra {} (format {FORMAT})", env!("CARGO_PKG_VERSION")));
@@ -23,10 +26,23 @@ pub struct Scene {
     top: Map,   // the file's own entries in their order; "graph" only marks its place
     graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
     nodes: Table<Node>,
-    objects: Table<Map>,
-    owners: Shared<(Name, Name), (), 64>, // each object's node, and the object: finds it from its node
+    objects: Table<Object>,
+    // each finds objects: from their node, their parent, their label
+    of_node: Pairs,
+    of_parent: Pairs,
+    of_label: Pairs,
     wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+}
+
+type Pairs = Shared<(Name, Name), (), 64>;
+
+fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
+    let first = Name::from(first);
+    let from = (first.clone(), Name::from(""));
+    all.range(from..)
+        .take_while(move |((a, _), ())| *a == first)
+        .map(|((_, b), ())| b)
 }
 
 /// One step of a shape's recipe, or of anything else that is worked out.
@@ -153,11 +169,11 @@ impl Wire {
 impl Scene {
     /// An empty scene.
     pub fn new() -> Scene {
-        let text = include_str!("empty.orrun");
+        let text = include_str!("empty.orrastra");
         Scene::read(text).expect("our own file")
     }
 
-    /// Reads a scene file of any format since [`OLDEST`].
+    /// Reads a scene file: our own, or one of the old app since format 67.
     pub fn read(text: &str) -> Result<Scene> {
         let value = Value::read(text.trim_start_matches('\u{feff}'))?;
         let Value::Map(mut top) = value else {
@@ -165,16 +181,24 @@ impl Scene {
         };
         // Scenes written by hand have no header, and are read as the newest format.
         if let Some(header) = top.map("format") {
-            ensure!(
-                header.text("name").is_some_and(|n| &**n == "orrun-scene"),
-                "it is not a scene"
-            );
             let version = header.get("version").and_then(Value::number).unwrap_or(0.0) as i64;
-            ensure!(
-                version >= OLDEST,
-                "it was saved before December 29, 2026 (format {version}). Orrastra opens scenes since format {OLDEST}"
-            );
-            // 67 to 68 to 69 only added settings, whose defaults keep an older scene as it was.
+            match header.text("name").map(|n| &**n) {
+                Some(NAME) => {}
+                Some(OLD_NAME) => {
+                    ensure!(
+                        version >= *OLD_APP.start(),
+                        "it was saved before December 29, 2026 (format {version}). Orrastra opens scenes since format {}",
+                        OLD_APP.start()
+                    );
+                    ensure!(
+                        version <= *OLD_APP.end(),
+                        "it was saved by a later version of the old app (format {version}) than Orrastra knows"
+                    );
+                    top = steps::from_old_app(top);
+                    top.set("format", Value::Null); // what the old app said about itself is over; its place in the file stays
+                }
+                _ => bail!("it is not a scene"),
+            }
         }
         let mut scene = Scene::default();
         if let Some(Value::Map(mut graph)) = top.get("graph").cloned() {
@@ -190,7 +214,7 @@ impl Scene {
                     let Value::Map(object) = object else {
                         bail!("object {name} is not a group of settings");
                     };
-                    scene.put_object(name, object.clone());
+                    scene.put_object(name, Object::read(object.clone()));
                 }
                 graph.set("objects", Value::Null);
             }
@@ -233,10 +257,10 @@ impl Scene {
         (version > FORMAT).then_some(version)
     }
 
-    /// The file's text. Old files come out in the newest format.
+    /// The file's text, always in the newest format.
     pub fn write(&self) -> String {
         let mut header = self.top.map("format").cloned().unwrap_or_default();
-        header.set("name", "orrun-scene".into());
+        header.set("name", NAME.into());
         header.set("version", self.newer().unwrap_or(FORMAT).into());
         header.set("app", WRITER.as_str().into());
         self.write_with(Value::Map(header))
@@ -288,7 +312,7 @@ impl Scene {
                         group(out, level, ['{', '}'], all.into_iter(), |out, (name, object), level| {
                             quoted(out, name);
                             out.push_str(": ");
-                            Value::Map((**object).clone()).write_to(out, level);
+                            Value::Map(object.all().clone()).write_to(out, level);
                         });
                     }
                     ("links", Value::Null) => {
@@ -311,20 +335,97 @@ impl Scene {
         self.top.get(name).filter(|_| name != "graph")
     }
 
+    /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.
+    pub fn cursor(&self) -> Option<(V3, V3)> {
+        let Value::Map(all) = self.top("cursor")? else {
+            return None;
+        };
+        let get = |name| all.get(name).and_then(Value::numbers).unwrap_or_default();
+        Some((get("location"), get("rotation")))
+    }
+
     pub fn nodes(&self) -> &Table<Node> {
         &self.nodes
     }
 
-    /// The things in the scene by name: which node each is the end of, and whether it is seen.
-    pub fn objects(&self) -> &Table<Map> {
+    /// The things in the scene, by id.
+    pub fn objects(&self) -> &Table<Object> {
         &self.objects
     }
 
-    /// The object that ends in this node.
-    pub fn object_of(&self, node: &str) -> Option<&Name> {
-        let first = (Name::from(node), Name::from(""));
-        let ((of, object), ()) = self.owners.range(first..).next()?;
-        (**of == *node).then_some(object)
+    /// The objects that show what this node makes.
+    pub fn objects_of(&self, node: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_node, node)
+    }
+
+    /// The objects that go along with this one, without theirs.
+    pub fn children(&self, object: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_parent, object)
+    }
+
+    /// The objects people call this.
+    pub fn called(&self, label: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_label, label)
+    }
+
+    /// What people call an object, or a node by its id.
+    pub fn label<'a>(&'a self, id: &'a Name) -> &'a Name {
+        self.objects.get(id).and_then(|o| o.label()).unwrap_or(id)
+    }
+
+    /// The groups objects are in. They move nothing.
+    pub fn collections(&self) -> &Map {
+        static NONE: LazyLock<Map> = LazyLock::new(Map::default);
+        self.graph.map("collections").unwrap_or(&NONE)
+    }
+
+    /// Whether an object is seen in the "view" or a "render", or "selectable": its own switch, and one of its collections at
+    /// least has to let it.
+    pub fn shows(&self, object: &Object, what: &str) -> bool {
+        let all = self.collections();
+        let old = if what == "selectable" { "pick" } else { what };
+        let lets = |first: &str| {
+            let mut next = Some(first);
+            for _ in 0..=all.len() {
+                let Some(one) = next.and_then(|n| all.map(n)) else {
+                    break;
+                };
+                if one.get(old) == Some(&Value::Bool(false)) {
+                    return false;
+                }
+                next = one.text("parent").map(|p| &**p);
+            }
+            true
+        };
+        object.is(what) && (all.is_empty() || object.collections().next().is_none() || object.collections().any(lets))
+    }
+
+    /// A label no object has yet: `Leg`, then `Leg.001`. Copying `Leg.001` goes on from `Leg`. Looks at few, however many there are.
+    pub fn free_label(&self, like: &str) -> String {
+        let taken = |label: &str| self.called(label).next().is_some();
+        if !taken(like) {
+            return like.to_owned();
+        }
+        let stem = match like.rsplit_once('.') {
+            Some((head, tail)) if !head.is_empty() && tail.len() >= 3 && tail.bytes().all(|b| b.is_ascii_digit()) => {
+                head
+            }
+            _ => like,
+        };
+        let name = |i: u64| format!("{stem}.{i:03}");
+        let (mut last_taken, mut free) = (0, 1);
+        while taken(&name(free)) {
+            (last_taken, free) = (free, free * 2);
+        }
+        while free - last_taken > 1 {
+            let half = last_taken + (free - last_taken) / 2;
+            if taken(&name(half)) {
+                last_taken = half
+            } else {
+                free = half
+            }
+        }
+        name(free)
     }
 
     /// The node the old editing tools worked on. A scene without objects shows this one alone.
@@ -354,29 +455,69 @@ impl Scene {
         self.nodes.set(name, node);
     }
 
-    pub fn set_object(&mut self, name: &str, object: Map) {
+    pub fn set_object(&mut self, id: &str, object: Object) {
         self.has("objects");
-        self.put_object(name, object);
+        self.put_object(id, object);
     }
 
-    fn put_object(&mut self, name: &str, object: Map) {
-        self.disown(name);
-        let node = object.text("node").cloned();
-        self.objects.set(name, object);
-        if let (Some(node), Some(name)) = (node, self.objects.name(name)) {
-            self.owners.insert_cow((node, name.clone()), ());
+    fn put_object(&mut self, id: &str, object: Object) {
+        self.forget(id, Some(&object));
+        self.objects.set(id, object);
+        let (id, object) = self.objects.full(id).expect("just put in");
+        let id = id.clone();
+        let new = [
+            object.node().cloned(),
+            object.parent().cloned(),
+            object.label().cloned(),
+        ];
+        for (all, first) in [&mut self.of_node, &mut self.of_parent, &mut self.of_label]
+            .into_iter()
+            .zip(new)
+        {
+            if let Some(key) = first.map(|f| (f, id.clone()))
+                && all.get(&key).is_none()
+            {
+                all.insert_cow(key, ());
+            }
         }
     }
 
-    pub fn remove_object(&mut self, name: &str) {
-        self.disown(name);
-        self.objects.remove(name);
+    pub fn remove_object(&mut self, id: &str) {
+        self.forget(id, None);
+        self.objects.remove(id);
     }
 
-    fn disown(&mut self, name: &str) {
-        if let Some(node) = self.objects.get(name).and_then(|o| o.text("node")) {
-            self.owners.remove_cow(&(node.clone(), Name::from(name)));
+    /// Takes out what finds the object as it was, but for what still holds for the new one.
+    fn forget(&mut self, id: &str, new: Option<&Object>) {
+        let Some((id, old)) = self.objects.full(id) else { return };
+        let id = id.clone();
+        let ends = |o: &Object| [o.node().cloned(), o.parent().cloned(), o.label().cloned()];
+        let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
+        let all = [&mut self.of_node, &mut self.of_parent, &mut self.of_label];
+        for ((all, old), new) in all.into_iter().zip(old).zip(new) {
+            if old != new
+                && let Some(old) = old
+            {
+                all.remove_cow(&(old, id.clone()));
+            }
         }
+    }
+
+    /// Writes down what a collection is, or takes it away.
+    pub fn set_collection(&mut self, id: &str, what: Option<Map>) {
+        let mut all = self.collections().clone();
+        match what {
+            Some(what) => all.set(id, Value::Map(what)),
+            None => drop(all.take(id)),
+        }
+        self.has("nodes");
+        self.graph.set("collections", Value::Map(all));
+    }
+
+    /// Changes one of the scene's own settings: its units, the 3D cursor.
+    pub fn set_top(&mut self, name: &str, value: Value) {
+        debug_assert!(name != "graph" && name != "format");
+        self.top.set(name, value);
     }
 
     /// Removes a node with its wires.
@@ -418,20 +559,5 @@ impl Scene {
         if self.top.get("graph") != Some(&Value::Null) {
             self.top.set("graph", Value::Null);
         }
-    }
-
-    /// A name that starts with `like` and is not taken by a node or an object. Looks at few, however many there are.
-    pub fn free_name(&self, like: &str) -> String {
-        let name = |i: u64| format!("{like}{i}");
-        let taken = |i| self.nodes.get(&name(i)).is_some() || self.objects.get(&name(i)).is_some();
-        let (mut last_taken, mut free) = (0, 1);
-        while taken(free) {
-            (last_taken, free) = (free, free * 2);
-        }
-        while free - last_taken > 1 {
-            let half = last_taken + (free - last_taken) / 2;
-            if taken(half) { last_taken = half } else { free = half }
-        }
-        name(free)
     }
 }

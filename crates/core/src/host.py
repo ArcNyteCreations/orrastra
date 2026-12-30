@@ -52,7 +52,7 @@ class _Print:
 
 
 class App:
-    """The open scene. Every tool of Orrastra is a method: app.add_cube(), app.move(nodes="a", by=[0, 0, 1])."""
+    """The open scene. Every tool of Orrastra is a method: app.add_cube(), app.move(objects="Cube", by=[0, 0, 1])."""
 
     def __getattr__(self, command):
         if command.startswith("_"):
@@ -60,7 +60,7 @@ class App:
         return lambda **inputs: self.run(command, **inputs)
 
     def run(self, command, **inputs):
-        """Runs a tool by its name. Gives the answer of a question, or the name of what the tool picked."""
+        """Runs a tool by its name. Gives the answer of a question, or the id of what the tool made or picked."""
         with _asking:  # a script can have threads
             _send(call=command, args=inputs)
             said = _answers.get()

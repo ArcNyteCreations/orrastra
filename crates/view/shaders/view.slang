@@ -10,8 +10,12 @@ struct Thing
     float3 at; uint color;
     float3 low; uint flags;
     float3 high; float unit;    // the recipe's own, in millimeters
+    float4 turn[3], back[3];    // from the shape's space to the world and back, by rows; turn[0].w: the least that is left of
+                                // a length on the way back
 };
-static const uint PICKED = 1, ROUND = 2;
+static const uint PICKED = 1, ROUND = 2, ACTIVE = 4;
+
+float3 by(float4 m[3], float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
 
 struct Round { float4 x, y, z, numbers; };
 
@@ -63,11 +67,18 @@ Corner place(uint i, uint n, bool near)
     uint side = i / 6, axis = side % 3;
     float out_ = side < 3 ? -1 : 1;
     float2 c = float2[](float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1))[i % 6];
-    float3 low = t.at + t.low - 0.5, high = t.at + t.high + 0.5, p;
+    // half a millimeter around it, whatever its scale is
+    float4 m[3] = t.turn;
+    float3 slack = 0.5 / float3(length(float3(m[0].x, m[1].x, m[2].x)), length(float3(m[0].y, m[1].y, m[2].y)),
+                                length(float3(m[0].z, m[1].z, m[2].z)));
+    float3 low = t.low - slack, high = t.high + slack, p;
     p[axis] = side < 3 ? low[axis] : high[axis];
     p[(axis + 1) % 3] = lerp(low[(axis + 1) % 3], high[(axis + 1) % 3], c.x);
     p[(axis + 2) % 3] = lerp(low[(axis + 2) % 3], high[(axis + 2) % 3], c.y);
-    bool faces = v.flat_ != 0 ? v.back[axis] * out_ > 0 : p[axis] * out_ < 0;
+    // seen from the shape's own space, so a mirrored one needs nothing special
+    float3 eye = by(t.back, v.flat_ != 0 ? v.back : -t.at);
+    bool faces = (v.flat_ != 0 ? eye[axis] : eye[axis] - p[axis]) * out_ > 0;
+    p = t.at + by(t.turn, p);
     Corner o;
     o.thing = n;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
@@ -123,7 +134,11 @@ Seen see(Corner c)
     Ray r = ray(c.at.xy);
     Hit hit;
     // From where the ray comes into the box, in the recipe's own unit: far from 0 a card's numbers are too rough.
-    float3 way = select(abs(r.way) < 1.0e-9, float3(1.0e-9), r.way), from = r.from - t.at;
+    float3 way = by(t.back, r.way), from = by(t.back, r.from - t.at);
+    float scale = length(way); // of lengths along this ray
+    way /= scale;
+    r.cone *= min(1.0, t.turn[0].w / scale);
+    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 a = (t.low - from) / way, b = (t.high - from) / way, n0 = min(a, b);
     float enter = max(0.0, max(n0.x, max(n0.y, n0.z)));
     float start = max(0.0, enter / t.unit - 2000.0), cone = r.cone * enter / max(enter - start * t.unit, 1.0e-3);
@@ -132,7 +147,9 @@ Seen see(Corner c)
         ? round_hit((Round*)t.field.steps, from, way, cone, length(t.high) / t.unit, hit)
         : march(t.field, from, way, 1.0e9, cone, 400, hit);
     if (!met) discard;
-    hit.far = (hit.far + start) * t.unit;
+    hit.far = (hit.far + start) * t.unit / scale;
+    float3 up = hit.normal;
+    hit.normal = normalize(t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z);
     View* v = told.view;
     // As a studio in front of the camera: one light from the upper left, a soft one from the right, and sky from above.
     float3 n = float3(dot(hit.normal, v.right), dot(hit.normal, v.up), dot(hit.normal, v.back));
@@ -140,7 +157,7 @@ Seen see(Corner c)
                 + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(hit.normal.z);
     float3 color = float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255 * light;
     Seen s;
-    s.color = float4(sqrt(saturate(color)), (t.flags & PICKED) != 0 ? 0.5 : 1.0);
+    s.color = float4(sqrt(saturate(color)), (t.flags & PICKED) == 0 ? 1.0 : (t.flags & ACTIVE) != 0 ? 0.25 : 0.5);
     s.depth = depth(-dot(r.from + r.way * hit.far, v.back));
     return s;
 }
@@ -184,7 +201,7 @@ float4 behind(float4 at: SV_Position): SV_Target
     return float4(color, 1);
 }
 
-// Puts a white line around what is picked, and softens the steps along edges.
+// Puts a line around what is picked, a white one around the active object, and softens the steps along edges.
 [shader("compute")] [numthreads(8, 8, 1)]
 void finish(uint3 id: SV_DispatchThreadID)
 {
@@ -195,15 +212,16 @@ void finish(uint3 id: SV_DispatchThreadID)
     float4 here = from[at];
     int2 way[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
     float4 near[4];
-    float least = 1e9, most = 0, picked = 0;
+    float least = 1e9, most = 0, picked = 0, active = 1;
     for (int i = 0; i < 4; i++)
     {
         near[i] = from[clamp(at + way[i], int2(0), size - 1)];
         float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
         least = min(least, l);
         most = max(most, l);
-        picked += near[i].a < 0.75 ? 1 : 0;
-        picked += from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), size - 1)].a < 0.75 ? 0.5 : 0;
+        float corner = from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), size - 1)].a;
+        picked += (near[i].a < 0.75 ? 1 : 0) + (corner < 0.75 ? 0.5 : 0);
+        active = min(active, min(near[i].a, corner));
     }
     float3 color = here.rgb;
     if (most - least > 0.06)
@@ -213,6 +231,7 @@ void finish(uint3 id: SV_DispatchThreadID)
         float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
         color = lerp(color, 0.5 * side, 0.4);
     }
-    if (here.a > 0.75 && picked > 0) color = lerp(color, float3(1), saturate(picked));
+    float3 around = active < 0.4 ? float3(1) : float3(0xff, 0xb2, 0x3e) / 255;
+    if (here.a > 0.75 && picked > 0) color = lerp(color, around, saturate(picked));
     pictures[v.to][at] = float4(color, 1);
 }

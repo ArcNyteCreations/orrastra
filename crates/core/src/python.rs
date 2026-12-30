@@ -142,7 +142,7 @@ impl Python {
         let from = desk.now();
         let mut edit = Edit::new(State::clone(&from));
         let mut asked = Asked {
-            picked: from.picked.clone(),
+            picked: from.all_picked(),
             commands: vec![],
             questions: vec![],
         };
@@ -269,18 +269,21 @@ fn call(edit: &mut Edit, id: &Name, args: &Args, asked: &mut Asked) -> Result<Va
             Ok(said)
         }
         Run::Change(_) => {
-            let before = edit.state.clone();
-            if let Err(e) = crate::change(edit, id, args) {
-                edit.state = before;
-                edit.made.clear();
-                return Err(e);
-            }
-            let made = std::mem::take(&mut edit.made);
-            let picked = !Arc::ptr_eq(&before.picked, &edit.state.picked);
-            let name = if picked { edit.state.picked.last() } else { made.last() };
-            let name = name.map_or(Value::Null, |n| Value::Text(n.clone()));
-            asked.commands.push((id.clone(), args.clone(), made));
-            Ok(name)
+            let args = command.ready(args);
+            let mut next = Edit::new(edit.state.clone());
+            crate::change(&mut next, id, &args)?;
+            let picked = !Arc::ptr_eq(&edit.state.picked, &next.state.picked);
+            let made = args.0.get("new").cloned();
+            next.changed |= edit.changed;
+            next.bytes += edit.bytes;
+            *edit = next;
+            asked.commands.push((id.clone(), args));
+            let last = |all: &[Name]| all.last().map_or(Value::Null, |n| Value::Text(n.clone()));
+            Ok(match made {
+                Some(made) if edit.state.scene.nodes().get(made.text().unwrap_or_default()).is_some() => made,
+                _ if picked => last(&edit.state.picked),
+                _ => Value::Null,
+            })
         }
         Run::Outside(_) | Run::Window(_) => bail!("{} is for the window, not for scripts", command.name),
     }

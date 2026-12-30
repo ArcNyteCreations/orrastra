@@ -49,6 +49,11 @@ impl<T> Table<T> {
         self.all.get(name).map(|e| &e.what)
     }
 
+    /// The same with the table's own copy of its name.
+    pub fn full(&self, name: &str) -> Option<(&Name, &T)> {
+        self.all.get_full(name).map(|(n, e)| (n, &*e.what))
+    }
+
     /// The table's own copy of a name, to keep without a new one.
     pub fn name(&self, name: &str) -> Option<&Name> {
         self.all.get_key(name)

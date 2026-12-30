@@ -479,46 +479,82 @@ impl Ui {
     }
 }
 
-/// Works out what a person typed for a number: `2`, `1/3`, `2*(1+0.5)`, also with a comma or a unit behind it.
-pub fn reckon(text: &str) -> Option<f64> {
+/// Works out what a person typed for a number in this unit: `2`, `1/3`, `2*(1+0.5)`, `5 mm + 2 cm`, also with a comma for a
+/// point. Nothing when a unit doesn't fit.
+pub fn reckon(text: &str, unit: &str) -> Option<f64> {
     let text: Vec<char> = text.replace(',', ".").chars().filter(|c| !c.is_whitespace()).collect();
     let mut at = 0;
-    let x = sum(&text, &mut at)?;
-    // what is left may only be a unit
-    let unit = text[at..].iter().all(|c| c.is_alphabetic() || matches!(c, '°' | '%'));
-    (unit && x.is_finite()).then_some(x)
+    let x = sum(&text, &mut at, unit)?;
+    (at == text.len() && x.is_finite()).then_some(x)
 }
 
-fn sum(t: &[char], at: &mut usize) -> Option<f64> {
-    let mut x = product(t, at)?;
+/// How many meters, or degrees, one of these is.
+const UNITS: [&[(&str, f64)]; 2] = [
+    &[
+        ("um", 1e-6),
+        ("µm", 1e-6),
+        ("mm", 1e-3),
+        ("cm", 1e-2),
+        ("m", 1.0),
+        ("km", 1e3),
+        ("in", 0.0254),
+        ("\"", 0.0254),
+        ("ft", 0.3048),
+        ("'", 0.3048),
+        ("yd", 0.9144),
+        ("mi", 1609.344),
+    ],
+    &[("°", 1.0), ("deg", 1.0), ("rad", 180.0 / std::f64::consts::PI)],
+];
+
+/// What a number in the unit written here has to be multiplied by. 1 when there is none.
+fn factor(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
+    let sign = |c: &&char| c.is_alphabetic() || matches!(c, '°' | '%' | '"' | '\'');
+    let written: String = t[*at..].iter().take_while(sign).collect();
+    *at += written.chars().count();
+    if written.is_empty() || written == unit {
+        return Some(1.0);
+    }
+    if written == "%" && unit.is_empty() {
+        return Some(0.01);
+    }
+    UNITS.iter().find_map(|all| {
+        let size = |u: &str| all.iter().find(|x| x.0 == u).map(|x| x.1);
+        Some(size(&written)? / size(unit)?)
+    })
+}
+
+fn sum(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
+    let mut x = product(t, at, unit)?;
     while let Some(c @ ('+' | '-')) = t.get(*at) {
         *at += 1;
-        let y = product(t, at)?;
+        let y = product(t, at, unit)?;
         x = if *c == '+' { x + y } else { x - y };
     }
     Some(x)
 }
 
-fn product(t: &[char], at: &mut usize) -> Option<f64> {
-    let mut x = part(t, at)?;
+fn product(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
+    let mut x = part(t, at, unit)?;
     while let Some(c @ ('*' | '/')) = t.get(*at) {
         *at += 1;
-        let y = part(t, at)?;
+        let y = part(t, at, unit)?;
         x = if *c == '*' { x * y } else { x / y };
     }
     Some(x)
 }
 
-fn part(t: &[char], at: &mut usize) -> Option<f64> {
+fn part(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
     let mut sign = 1.0;
     while let Some(c @ ('+' | '-')) = t.get(*at) {
         *at += 1;
         sign = if *c == '-' { -sign } else { sign };
     }
-    plain(t, at).map(|x| sign * x)
+    let x = plain(t, at, unit)?;
+    Some(sign * x * factor(t, at, unit)?)
 }
 
-fn plain(t: &[char], at: &mut usize) -> Option<f64> {
+fn plain(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
     let c = *t.get(*at)?;
     *at += 1;
     match c {
@@ -526,7 +562,7 @@ fn plain(t: &[char], at: &mut usize) -> Option<f64> {
             if *at > 60 {
                 return None;
             }
-            let x = sum(t, at)?;
+            let x = sum(t, at, unit)?;
             (t.get(*at) == Some(&')')).then(|| *at += 1)?;
             return Some(x);
         }

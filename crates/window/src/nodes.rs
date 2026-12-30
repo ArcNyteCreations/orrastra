@@ -282,12 +282,12 @@ impl Inside {
         let follow = std::mem::take(&mut self.nodes.follow);
         // Picked in the list or the view: the editor goes there, unless the card is seen already.
         let hidden = || {
-            let last = self.now.picked.last().and_then(card)?;
+            let last = self.now.nodes.last().and_then(card)?;
             let r = self.nodes.on_screen(place(last));
             (area.both(&r) != r || self.nodes.zoom < WORDS).then_some(())
         };
         if framed || (follow || fresh) && self.nodes.grab.is_none() && hidden().is_some() {
-            self.nodes.frame(self.now.picked.iter().filter_map(card));
+            self.nodes.frame(self.now.nodes.iter().filter_map(card));
         }
 
         let id = Id::of("nodes");
@@ -313,12 +313,12 @@ impl Inside {
     fn cards(&self, ui: &mut Ui, id: Id, reading: &Reading) {
         let (nodes, area, z) = (&self.nodes, self.nodes.area, self.nodes.zoom);
         let card = |n: &Name| reading.places.get(n).map(|i| &reading.cards[*i as usize]);
-        for name in self.now.picked.iter() {
+        for name in self.now.nodes.iter() {
             let Some(r) = card(name).map(|c| nodes.on_screen(place(c))) else {
                 continue;
             };
             if area.both(&r).w > 0.0 {
-                let last = self.now.picked.last() == Some(name);
+                let last = self.now.nodes.last() == Some(name);
                 let edge = if last { t::VALUE } else { t::AMBER };
                 let around = Quad::plain(ui.px(r.inside(-1.5)), Color::NONE).round(ui.at(t::PANEL_RADIUS * z + 1.5));
                 ui.quad(around.border(edge, ui.at(2.0)));
@@ -336,7 +336,8 @@ impl Inside {
                 let w = ui.label(title, &c.title, Face::Strong, size(t::SMALL), t::VALUE);
                 let mut rest = title;
                 rest.left(w + 8.0 * z);
-                if rest.w > 30.0 * z {
+                // an id says nothing to a person
+                if rest.w > 30.0 * z && !c.name.starts_with('~') {
                     ui.label(rest, &c.name, Face::Plain, size(11.0), t::TEXT_FAINT);
                 }
                 for (i, input) in c.inputs.iter().enumerate() {
@@ -359,7 +360,7 @@ impl Inside {
                 }
                 let label = format!("{} {}", c.title, c.name);
                 ui.say(id.and(&*c.name), Role::ListItem, &label, r, |n| {
-                    n.set_selected(self.is_picked.contains(&c.name));
+                    n.set_selected(self.nodes_picked.contains(&c.name));
                 });
             }
         }
@@ -446,10 +447,10 @@ impl Inside {
                 }
                 (None, Some(c)) => {
                     let more = ui.input.shift || ui.input.ctrl;
-                    if more || !self.is_picked.contains(&c.name) {
-                        self.select(std::slice::from_ref(&c.name), if more { "toggle" } else { "new" });
+                    if more || !self.nodes_picked.contains(&c.name) {
+                        self.select_nodes(std::slice::from_ref(&c.name), if more { "toggle" } else { "new" });
                     }
-                    let many = !more && self.is_picked.contains(&c.name) && self.is_picked.len() > 1;
+                    let many = !more && self.nodes_picked.contains(&c.name) && self.nodes_picked.len() > 1;
                     Grab::Cards {
                         alone: many.then(|| c.name.clone()),
                         number: (1 << 62) + ui.drag,
@@ -506,7 +507,7 @@ impl Inside {
                 went: false,
                 alone: Some(name),
                 ..
-            }) => self.select(&[name], "new"),
+            }) => self.select_nodes(&[name], "new"),
             Some(Grab::Box) => {
                 let start = self.nodes.on_canvas(ui.start);
                 let r = rect(
@@ -526,8 +527,8 @@ impl Inside {
                     vec![]
                 };
                 let how = if ui.input.shift { "more" } else { "new" };
-                if !(found.is_empty() && (how == "more" || self.now.picked.is_empty())) {
-                    self.select(&found, how);
+                if !(found.is_empty() && (how == "more" || self.now.nodes.is_empty())) {
+                    self.select_nodes(&found, how);
                 }
             }
             _ => {}
