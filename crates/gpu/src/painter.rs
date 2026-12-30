@@ -49,7 +49,7 @@ pub enum News {
 
 impl<T: Send + 'static> Painter<T> {
     /// `prepare` runs on the new thread, so it may take its time to make programs. What it returns draws one `T` into an
-    /// image as big as the window.
+    /// image as big as the window. If it gives a time, it is asked to draw the same again when nothing newer came until then.
     pub fn start<D>(
         card: Arc<Card>,
         mut screen: Screen,
@@ -57,7 +57,7 @@ impl<T: Send + 'static> Painter<T> {
         tell: impl Fn(News) + Send + Sync + 'static,
     ) -> Result<Painter<T>>
     where
-        D: FnMut(&mut Work, &Image, &T) -> Result<()>,
+        D: FnMut(&mut Work, &Image, &T) -> Result<Option<Duration>>,
     {
         let shared = Arc::new((
             Mutex::new(Waiting {
@@ -106,7 +106,7 @@ impl<T: Send + 'static> Painter<T> {
 fn paint<T>(
     card: &Arc<Card>,
     screen: &mut Screen,
-    mut draw: impl FnMut(&mut Work, &Image, &T) -> Result<()>,
+    mut draw: impl FnMut(&mut Work, &Image, &T) -> Result<Option<Duration>>,
     shared: &(Mutex<Waiting<T>>, Condvar),
     tell: &impl Fn(News),
     done: &Sender<Sent>,
@@ -115,6 +115,7 @@ fn paint<T>(
     let mut canvas: Option<Image> = None;
     let mut now: Option<(T, [u32; 2])> = None;
     let mut again = false; // what is on screen is not what it should be
+    let mut later: Option<Instant> = None; // then it draws the same once more, unless something new comes
     let mut told = false;
     let mut slow = false;
     let mut owed = 0; // pictures the window still has to hear of
@@ -131,10 +132,15 @@ fn paint<T>(
         }
         let next = {
             let waiting = lock(&shared.0);
-            let mut waiting = shared
-                .1
-                .wait_while(waiting, |w| free && w.next.is_none() && !w.over && !again)
-                .unwrap_or_else(PoisonError::into_inner);
+            let idle = |w: &mut Waiting<T>| free && w.next.is_none() && !w.over && !again;
+            let mut waiting = if let Some(later) = later {
+                let long = later.saturating_duration_since(Instant::now());
+                let woke = shared.1.wait_timeout_while(waiting, long, idle);
+                woke.unwrap_or_else(PoisonError::into_inner).0
+            } else {
+                let woke = shared.1.wait_while(waiting, idle);
+                woke.unwrap_or_else(PoisonError::into_inner)
+            };
             if waiting.over {
                 return turns.finish();
             }
@@ -142,16 +148,22 @@ fn paint<T>(
                 continue;
             }
             let next = waiting.next.take();
-            waiting.free &= next.is_none();
+            if next.is_none() && later.is_some_and(|l| l <= Instant::now()) {
+                again = true;
+            }
+            if next.is_some() || again {
+                (waiting.free, told, later) = (false, false, None);
+            }
             next
         };
         if next.is_some() {
             now = next;
             again = true;
-            told = false;
             owed += 1;
         }
-        let Some((what, size)) = &now else { continue };
+        let Some((what, size)) = now.as_ref().filter(|_| again) else {
+            continue;
+        };
         let Some(mut work) = turns.begin(Duration::ZERO)? else {
             continue;
         };
@@ -163,7 +175,7 @@ fn paint<T>(
             canvas = Some(Image::new(card, seen, Format::Color)?);
         }
         let canvas = canvas.as_ref().expect("just made");
-        draw(&mut work, canvas, what)?;
+        later = draw(&mut work, canvas, what)?.map(|long| Instant::now() + long);
         let number = work.number();
         again = !screen.show(work, canvas, *size)?;
         if !again {

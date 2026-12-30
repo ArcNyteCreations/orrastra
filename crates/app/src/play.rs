@@ -50,7 +50,7 @@ impl Player {
             [x + cos * r.w * 0.3, y + sin * r.h * 0.3]
         };
         match part {
-            Part::Open | Part::Turn | Part::Script => self.hold(hands, Button::Middle, round(view)),
+            Part::Open | Part::Turn | Part::Close | Part::Script => self.hold(hands, Button::Middle, round(view)),
             Part::PanNodes => self.hold(hands, Button::Middle, round(nodes)),
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
@@ -91,12 +91,16 @@ impl Player {
             },
             Part::PanNodes => look.nodes_seen = Some(Seen::All),
             Part::Turn => look.frame = Some(Seen::All),
+            Part::Close => look.camera.distance *= 0.3,
             Part::Drag => {
                 if let Some(row) = desk.reading().rows.first() {
                     desk.run("select", [("nodes", row.node.as_ref().into())]);
                 }
             }
-            Part::Script => desk.run("run_script", [("code", "while True: pass".into())]),
+            Part::Script => {
+                look.frame = Some(Seen::All);
+                desk.run("run_script", [("code", "while True: pass".into())]);
+            }
             Part::Stop => {}
         }
     }

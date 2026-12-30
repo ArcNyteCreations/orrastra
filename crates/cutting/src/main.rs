@@ -158,7 +158,7 @@ impl App {
                     }
                     look.draw(work, canvas, shown)?;
                     told.unfinished.store(u32::from(!look.finished()), Ordering::Relaxed);
-                    Ok(())
+                    Ok(None)
                 })
             },
             move |what| {

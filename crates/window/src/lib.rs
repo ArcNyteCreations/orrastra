@@ -10,7 +10,7 @@ mod side;
 mod view;
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
@@ -285,7 +285,25 @@ pub struct Pen {
     brush: Brush,
     viewer: Viewer,
     gray: Image,
+    last: Option<Last>,
+    /// While the view moves only one of so many pixels is drawn, each way, when all of them would take the card too long.
+    fewer: u32,
 }
+
+/// The 3D view of the last picture, since when it is that one, and how it was drawn.
+struct Last {
+    shown: Shown,
+    size: [u32; 2],
+    since: Instant,
+    fewer: u32,
+}
+
+/// By `fewer`, what the card's times are kept under.
+const VIEWS: [&str; 4] = ["", "view", "half view", "third view"];
+/// The longest a moving view may keep the card busy, in milliseconds.
+const MOVING: f32 = 12.0;
+/// A view that rests this long is drawn whole.
+const RESTS: Duration = Duration::from_millis(150);
 
 impl Pen {
     pub fn new(card: &Arc<Card>, letters: orrastra_ui::Letters) -> Result<Pen> {
@@ -293,15 +311,50 @@ impl Pen {
             brush: Brush::new(card, letters)?,
             viewer: Viewer::new(card)?,
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
+            last: None,
+            fewer: 1,
         })
     }
 
-    pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<()> {
-        let view = match &picture.view {
-            Some((shown, size)) => self.viewer.draw(work, shown, *size)?,
-            None => &self.gray,
+    /// Gives a time when the view is only drawn roughly: if nothing changes until then, drawing the same again draws all of it.
+    pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<Option<Duration>> {
+        let Some((shown, size)) = &picture.view else {
+            self.brush.draw(work, canvas, &picture.frame, &[&self.gray])?;
+            return Ok(None);
         };
-        self.brush.draw(work, canvas, &picture.frame, &[view])
+        for (name, took) in work.times() {
+            if let Some(n) = VIEWS.iter().position(|v| v == name) {
+                // Pixels are what costs. It takes more pixels again only once that is surely quick enough.
+                let whole = took * (n * n) as f32;
+                let enough = |n: u32, most: f32| n == 3 || whole <= most * (n * n) as f32;
+                let need = |most| (1..=3).find(|n| enough(*n, most)).unwrap_or(3);
+                self.fewer = self.fewer.clamp(need(MOVING), need(0.7 * MOVING));
+            }
+        }
+        let same = self.last.take().filter(|l| l.shown.same(shown) && l.size == *size);
+        let was = same.as_ref().map(|l| l.fewer);
+        let mut last = same.unwrap_or_else(|| Last {
+            shown: shown.clone(),
+            size: *size,
+            since: Instant::now(),
+            fewer: self.fewer,
+        });
+        let left = RESTS.saturating_sub(last.since.elapsed());
+        if left.is_zero() {
+            last.fewer = 1;
+        }
+        let fewer = last.fewer;
+        // one that is there already takes no time, which says nothing
+        work.part(if was == Some(fewer) {
+            "window"
+        } else {
+            VIEWS[fewer as usize]
+        });
+        let view = self.viewer.draw(work, shown, size.map(|s| s.div_ceil(fewer)))?;
+        self.last = Some(last);
+        work.part("window");
+        self.brush.draw(work, canvas, &picture.frame, &[view])?;
+        Ok((fewer > 1).then_some(left))
     }
 }
 

@@ -16,6 +16,8 @@ pub enum Part {
     PanNodes,
     /// The view shows all of the hall and is turned.
     Turn,
+    /// The same from nearby.
+    Close,
     /// An object is picked, and a number of it dragged back and forth.
     Drag,
     /// A number is typed, over and over, while the hall opens again in the background.
@@ -26,10 +28,11 @@ pub enum Part {
     Stop,
 }
 
-const PARTS: [(Part, &str, f32); 7] = [
+const PARTS: [(Part, &str, f32); 8] = [
     (Part::Open, "turn the view while the scene opens", 4.0),
     (Part::PanNodes, "pan over all nodes", 6.0),
     (Part::Turn, "turn the view of everything", 6.0),
+    (Part::Close, "turn the view close up", 5.0),
     (Part::Drag, "drag a number", 5.0),
     (Part::Type, "type while a scene opens", 4.0),
     (Part::Script, "turn the view beside an endless script", 5.0),

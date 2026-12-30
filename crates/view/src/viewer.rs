@@ -37,7 +37,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn same(&self, o: &Shown) -> bool {
+    pub fn same(&self, o: &Shown) -> bool {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.picked, &o.picked)
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
@@ -106,8 +106,9 @@ pub struct Viewer {
     used: u64,
     /// What is in the store.
     bodies: HashMap<Arc<Body>, Field>,
-    images: Option<[Image; 3]>,
-    /// What the picture shows now.
+    /// Of the last two sizes, the newest last: a window that is slow goes back and forth between them.
+    images: Vec<[Image; 3]>,
+    /// What the newest picture shows.
     last: Option<Shown>,
 }
 
@@ -129,26 +130,30 @@ impl Viewer {
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
-            images: None,
+            images: vec![],
             last: None,
         })
     }
 
-    /// Draws, and gives the picture. It is the same image until the size changes, and costs nothing while it would show the
-    /// same.
+    /// Draws, and gives the picture. It costs nothing while the picture would be the same as the last one.
     pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
         let size = size.map(|s| s.max(1));
-        let there = self.images.as_ref().is_some_and(|i| i[0].size() == size);
+        let there = self.images.last().is_some_and(|i| i[0].size() == size);
         if there && self.last.as_ref().is_some_and(|l| l.same(shown)) {
-            return Ok(&self.images.as_ref().expect("just looked")[2]);
+            return Ok(&self.images.last().expect("just looked")[2]);
         }
         self.last = Some(shown.clone());
         self.keep(work, &shown.parts)?;
-        if self.images.as_ref().is_none_or(|i| i[0].size() != size) {
+        let known = self.images.iter().position(|i| i[0].size() == size);
+        let images = if let Some(known) = known {
+            self.images.remove(known)
+        } else {
             let image = |format| Image::new(&self.card, size, format);
-            self.images = Some([image(Format::Color)?, image(Format::Depth)?, image(Format::Color)?]);
-        }
-        let [color, depth, done] = self.images.as_ref().expect("just made");
+            [image(Format::Color)?, image(Format::Depth)?, image(Format::Color)?]
+        };
+        self.images.drain(..self.images.len().saturating_sub(1));
+        self.images.push(images);
+        let [color, depth, done] = self.images.last().expect("just put there");
         let eye = &shown.eye;
         let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
         let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
