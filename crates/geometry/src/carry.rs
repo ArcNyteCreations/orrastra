@@ -2,18 +2,21 @@
 //! Attributes as another part of the geometry sees them, as Blender does it: a face gets the average of its corners, a point
 //! the average of the corners that use it.
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use crate::Bench;
-use crate::column::{Column, Cuts};
+use crate::column::{Column, ColumnKind, Cuts};
 use crate::geometry::{Domain, Geometry};
 
 impl Geometry {
     /// An attribute for each row of this domain, from there or from where it is. `N`, which way things face, is worked out from
     /// the faces when it is no attribute.
-    pub(crate) fn seen_from(&self, bench: &Bench, domain: Domain, name: &str) -> Result<Option<Column>> {
+    pub fn seen_from(&self, bench: &Bench, domain: Domain, name: &str) -> Result<Option<Column>> {
         let order = [domain, Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
-        let known = order.into_iter().find_map(|d| Some((d, self.rows(d).get(name)?)));
+        let known = order.into_iter().find_map(|d| {
+            let rows = self.rows(d);
+            Some((d, rows.get(name).or_else(|| rows.group(name).filter(|_| name != "N"))?))
+        });
         if name == "N" {
             return match known.filter(|(d, _)| *d != Domain::Whole || domain == Domain::Whole) {
                 Some((from, column)) => {
@@ -25,6 +28,11 @@ impl Geometry {
             };
         }
         let Some((from, column)) = known else { return Ok(None) };
+        ensure!(
+            column.kind != ColumnKind::Text,
+            "{name} holds text on each {}, not numbers",
+            from.said()
+        );
         self.carried(bench, column, from, domain).map(Some)
     }
 
@@ -166,7 +174,7 @@ fn facing(bench: &Bench, column: &Column, cuts: &Cuts) -> Result<Column> {
         })?;
         store.put(bytemuck::cast_slice(&new))
     })?;
-    Ok(Column::from_blocks(crate::ColumnKind::Real(3), blocks))
+    Ok(Column::from_blocks(ColumnKind::Real(3), blocks))
 }
 
 /// The average of the rows that go to each place, 0 where none do.

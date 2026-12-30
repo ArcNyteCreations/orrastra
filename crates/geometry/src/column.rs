@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
 use bytemuck::Pod;
 use orrastra_store::Block;
 
@@ -20,6 +21,8 @@ pub enum ColumnKind {
     Whole,
     /// Yes or no.
     Yes,
+    /// A text, which most rows share with others. Goes in and out through [`Column::texts`].
+    Text,
 }
 
 /// A number as blocks hold it.
@@ -69,6 +72,10 @@ impl Cuts {
         from..self.0[block]
     }
 
+    pub(crate) fn block_of(&self, row: u64) -> usize {
+        self.0.partition_point(|end| *end <= row)
+    }
+
     pub(crate) fn joined<'a>(all: impl Iterator<Item = &'a Cuts>) -> Cuts {
         let mut before = 0;
         let mut ends = vec![];
@@ -109,6 +116,43 @@ impl Column {
         })
     }
 
+    /// A column of texts, made block by block.
+    pub fn texts(
+        bench: &Bench,
+        cuts: &Cuts,
+        make: impl Fn(Range<u64>) -> Result<Vec<Arc<str>>> + Send + Sync + 'static,
+    ) -> Result<Column> {
+        let (store, cut) = (bench.store.clone(), cuts.clone());
+        let blocks = bench.job.share(cuts.blocks(), move |i| {
+            let made = make(cut.of(i))?;
+            assert_eq!(
+                made.len() as u64,
+                cut.of(i).end - cut.of(i).start,
+                "a block has all of its rows"
+            );
+            store.put(&packed(&made)?)
+        })?;
+        Ok(Column {
+            kind: ColumnKind::Text,
+            blocks: blocks.into(),
+        })
+    }
+
+    /// The texts of one block.
+    pub fn text_block(&self, i: usize) -> Result<Vec<Arc<str>>> {
+        debug_assert_eq!(self.kind, ColumnKind::Text);
+        Ok(unpacked(&self.blocks[i].read()?))
+    }
+
+    /// All texts in memory at once, 16 bytes for each row. Ask [`Bench::needs`] first.
+    pub fn all_texts(&self) -> Result<Vec<Arc<str>>> {
+        let mut all = vec![];
+        for i in 0..self.blocks.len() {
+            all.extend(self.text_block(i)?);
+        }
+        Ok(all)
+    }
+
     /// From blocks that were put for these rows, one after the other.
     pub(crate) fn from_blocks(kind: ColumnKind, blocks: Vec<Block>) -> Column {
         Column {
@@ -142,7 +186,7 @@ impl Column {
     }
 
     /// Does something with the rows of one block as numbers with decimals, whatever they are.
-    pub(crate) fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
+    pub fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
         let bytes = self.blocks[i].read()?;
         let all: Cow<[f32]> = match self.kind {
             ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(&bytes)),
@@ -151,6 +195,7 @@ impl Column {
                 .map(|x| *x as f32)
                 .collect(),
             ColumnKind::Yes => bytes.iter().map(|x| f32::from(*x)).collect(),
+            ColumnKind::Text => bail!("it holds text, not numbers"),
         };
         Ok(with(&all))
     }
@@ -172,11 +217,50 @@ impl Column {
         Ok(all)
     }
 
-    pub(crate) fn all_reals(&self) -> Result<Vec<f32>> {
+    /// All of it as numbers with decimals.
+    pub fn all_reals(&self) -> Result<Vec<f32>> {
         let mut all = vec![];
         for i in 0..self.blocks.len() {
             self.reals(i, |rows| all.extend_from_slice(rows))?;
         }
         Ok(all)
     }
+}
+
+/// Each text once, and which of them each row has: how many texts, how many rows, where each text ends, the number of the text of
+/// each row, the texts.
+fn packed(rows: &[Arc<str>]) -> Result<Vec<u8>> {
+    let (mut known, mut ends, mut which, mut texts) = (HashMap::new(), vec![], vec![], vec![]);
+    for row in rows {
+        let number = *known.entry(&**row).or_insert_with(|| {
+            texts.extend_from_slice(row.as_bytes());
+            ends.push(texts.len() as u32);
+            ends.len() as u32 - 1
+        });
+        which.push(number);
+    }
+    ensure!(texts.len() < u32::MAX as usize, "the texts are too long to keep");
+    let mut all: Vec<u8> = vec![];
+    for part in [&[ends.len() as u32, rows.len() as u32][..], &ends, &which] {
+        all.extend_from_slice(bytemuck::cast_slice(part));
+    }
+    all.extend(texts);
+    Ok(all)
+}
+
+fn unpacked(block: &[u8]) -> Vec<Arc<str>> {
+    let numbers = |from: usize, many: usize| -> &[u32] { bytemuck::cast_slice(&block[4 * from..4 * (from + many)]) };
+    let [texts, rows] = [0, 1].map(|i| numbers(i, 1)[0] as usize);
+    let bytes = &block[4 * (2 + texts + rows)..];
+    let mut from = 0;
+    let each = numbers(2, texts).iter().map(|end| {
+        let text = String::from_utf8_lossy(&bytes[from..*end as usize]).into();
+        from = *end as usize;
+        text
+    });
+    let known: Vec<Arc<str>> = each.collect();
+    numbers(2 + texts, rows)
+        .iter()
+        .map(|i| known[*i as usize].clone())
+        .collect()
 }
