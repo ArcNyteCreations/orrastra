@@ -9,7 +9,7 @@ The stage passes when (the plan, section 7):
 2. a generated scene bigger than the PC's memory opens, moves and saves without passing the memory budget
 3. killing the app in the middle of an edit, a save or a simulation loses at most the last minute of work
 
-**How point 1 is read** (the owner decides; asked on December 30, 2026). 198 of the 524 old node types are worked out in this stage: values and text (98), points, curves and copies (45), curves
+**How point 1 is read** (the owner's choice, December 30, 2026). 198 of the 524 old node types are worked out in this stage: values and text (98), points, curves and copies (45), curves
 and smooth surfaces (9), shapes with their mesh (36), zones and output (7), things that move by themselves (3). Of the 644 nodes in the 20 old test scenes that is 379. Three scenes are then worked out in full, two have no nodes (only clothes), and 15 show "not here yet" somewhere. The other 326 types are hair, land, water, people, paint and the like, which the plan builds in stages 3 to 5. Until
 then they keep all their data and show "not here yet". A list in the repo says for every old node type and command which stage brings it or that it is
 dropped, and a test fails when one is missing from it, so none is forgotten.
@@ -23,7 +23,7 @@ Origin, parents and copies needed a special case for each kind of shape. So:
 
 - **An object** is a record of its own: the node that gives its shape, its **place** (location, rotation with its mode, scale, and the small extra
   "delta" of each), its **origin** (a point of the shape and three directions: it stands at the location, and the object turns and scales about it), parent with the inverse kept at parenting, locks, groups, what is seen where, and its look.
-  A point `p` of the shape stands at `base * (location + rotation * scale * axes⁻¹ * (p - origin))`, with the delta added to each, then goes through the constraints and the parent. This order is written once, in `scene/places.rs`. `base` is a full 3 x 4 matrix: the inverse kept at parenting, and whatever a
+  A point `p` of the shape stands at `base * (location + rotation * scale * axes⁻¹ * (p - origin))`, with the delta added to each, then goes through the parent, then through the constraints from first to last, as in Blender and the old app. This order is written once, in `scene/places.rs`. `base` is a full 3 x 4 matrix: the inverse kept at parenting, and whatever a
   location, a rotation and a scale can't hold.
 - **Several objects can use one shape,** each with its own place, origin and look. A tool that changes a shared shape says how many objects it touches, or makes a copy of its own first when asked to.
 - **An origin is set once and stays.** A later cut never moves it. The old app took the middle of the box as it was at the moment, so opening an old scene works that middle out and writes it down.
@@ -58,7 +58,10 @@ Every later format has a step that converts, so a missing setting is no harm: it
 - **What a person made, what was generated and what was worked out are kept apart.** A hand edit says so. A result knows what it was made from.
 - **A path to a file is a kind of value of its own,** with the way from the scene, the full path, size, date and sum. So a scene can list its files without working anything out.
 - **Whatever came from outside** keeps where from: file, the id in it, the options used.
-- **What belongs to the scene and what to the person:** units, frame rate, cursor, own orientations, saved picks, rulers and color are in the scene. The layout, views and open rows are in the file too, in a part of their own outside undo. Keys, theme, folders and limits belong to the PC.
+- **What belongs to the scene and what to the person:** units, frame rate, cursor, own orientations, saved picks, rulers and color are in the scene. Where the views look, the frame and open rows are in the file too, in a part of their own outside undo. The layout of panels, keys, theme, folders and limits belong to the person on this PC.
+- **Order is data:** several wires into one input, children, collections, steps, layers.
+- **A setting may hold a color ramp or a curve** as its value, like any other.
+- **A setting is shown only when something reads it.** The old app showed and saved some that did nothing.
 - **A shape's limits are the file's own,** never those of the drawing: any number of steps.
 
 A new tool that needs something of this kind changes this list first.
@@ -105,7 +108,7 @@ A new tool that needs something of this kind changes this list first.
   - A job that needs more than it said may try, never wait. On "no" it gives everything back and starts again with more, or fails in words. An ask over the whole budget fails at once.
   - Once a big ask waits, later ones that are not more urgent don't pass it.
   - The Python and simulation processes get a share handed to them.
-- What was not used for longest goes first. Outside the budget, and measured: the recipe (about 0.9 MB for 1,000 nodes), what undo keeps of it, the lists of the panels. Until piece 19 brings levels, the view shows the nearest things that fit and says how many it left out. **One for the card** from
+- What was not used for longest goes first. Outside the budget, and measured: the recipe (about 0.9 MB for 1,000 nodes), what undo keeps of it, the lists of the panels. Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out. **One for the card** from
   what the driver says is free. Going over either means less detail, never a crash.
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
   undo without one, and several whole copies of the scene. Here all of these are in the one budget, and piece 5 measures the bay again.
@@ -185,13 +188,13 @@ shows with one made-up example each that its data can hold it.
 | 01 Objects and placing | 1; O-039, O-045, O-110, O-111 to 14; O-048 to 15; O-106 to 16; O-060, O-121 to 9; O-014, O-085 to 6 | 1 |
 | 02 Selecting, undo, numbers | A to D and J to 14; E to 1, but S-058 to 7; G to I to 15, but S-070 to S-072, S-086 to 14; K, L to 17 | 1, 14, 15 |
 | 03 Files and scene list | A, E, F, F-108 to 6; B, C, D to 7; F-099 to 6; G to 1; H, I, J, F-158 to 16, but F-085 to 14; O to 17, but F-148 to 13; P to 13, but F-155 to 17 | 1, 6 |
-| 04 View and window | not written yet | |
+| 04 View and window | V-001 to V-023, V-025 to V-052, V-057 to V-059, V-063, V-067 to 18; V-053 to V-056 to 14; V-079 to 3; V-080 to V-089, V-122 to V-129 to 19; V-090 to V-101, V-116, V-117, V-130 to V-138 to 17; V-102 to V-115, V-118, V-119 to 15; V-139 to V-178 to 12 | 12, 15, 18 |
 | 05 Cutting | C-137, C-138, C-194 to 11 | 11 |
 | 06 Points, faces, curves | none | 11 |
 | 07 Sculpting, painting, materials | P-069, P-070 to 1; P-072 to 7; P-124, P-141 to 1; P-125 to 6 | 6, 11 |
 | 08 Light, camera, rendering | R-054 to 6 | 9 |
 | 09 Animation | none | 9 |
-| 10 Cloth, hair, simulation | none | 18, with 11 for places on a surface |
+| 10 Cloth, hair, simulation | none | 20, with 11 for places on a surface |
 
 A list that arrives or changes later gets its line here before the piece it falls to starts.
 
@@ -214,19 +217,21 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
 | 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
-| 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `core/look.rs`, `commands/select.rs` | 1, 3 |
+| 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list | new `window/list.rs`, `commands/collections.rs` | 1 |
 | 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1 |
-| 18 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
-| 19 | Huge scenes | `view`, `gpu`, linked scenes | 3, 5, 6, 10, 11 |
+| 18 | Looking around | `core/look.rs`, new `window/navigate.rs`, `window/overlays.rs` | 1 |
+| 19 | Panels and windows | `window/lib.rs`, new `window/layout.rs`, `app` | 1, 3 |
+| 20 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
+| 21 | Huge scenes | `view`, `gpu`, linked scenes | 3, 5, 6, 10, 11 |
 
 Lists that many pieces add to (node types, the list of 524, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted. An expression in a setting is asked for by piece 9 and worked out by piece 8; piece 2 fixes that call.
 
-**Order.** First 1 to 4, side by side. When 1 is in, 14 to 17. When 2 is in too, 5 to 13, side by side with them. Then 18 and 19. Then the clean-up pass, and the owner tries the build. 1 and 2 are the shared interfaces: they get the core design review by Fable before anything is
+**Order.** First 1 to 4, side by side. When 1 is in, 14 to 19 (14 and 19 also wait for 3). When 2 is in too, 5 to 13, side by side with them. Then 20 and 21. Then the clean-up pass, and the owner tries the build. 1 and 2 are the shared interfaces: they get the core design review by Fable before anything is
 built on them, and 1 merges before 2.
 
-**Reviews.** Second review by Fable for 1, 2, 3, 5, 6, 7, 18, 19, and for the sandbox, the pipe and the paths of 13.
+**Reviews.** Second review by Fable for 1, 2, 3, 5, 6, 7, 20, 21, and for the sandbox, the pipe and the paths of 13.
 
 **Tests.** All checks on GitHub stay under 10 minutes together. Node answers are data run by one test for each family, so a hundred node types are one quick test. A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long runs (a
 scene bigger than a real PC's memory, a hundred kills) are a program run by hand at milestones; the short form of each runs on every pull request.
@@ -322,7 +327,7 @@ Key curves with every kind of in-between and their modifiers, on nodes and objec
 
 *A person can* add, wire, cut, insert, swap, mute, group, frame, note, copy and paste nodes, make a group into an asset of their own and open it, run part of a graph for each piece or many times, and look at what any wire carries.
 
-*Passes if* zones, assets and groups give the old answers; pasted nodes keep their expressions and wires between them; 50,000 nodes still pan at the screen's pace at 4K; each is one undo step.
+*Passes if* zones, assets and groups give the old answers; pasted nodes keep their expressions and wires between them; 50,000 nodes still pan at the screen's pace at 4K, and how cards look from far away is shown to the owner, who wanted one look at every zoom in the old app; each is one undo step.
 
 ### 13. Scripts and AI
 
@@ -337,13 +342,13 @@ undoes the person's step.
 
 One rule for how every tool starts, shows, confirms and cancels, so each tool of stage 4 has it for free. What is under the pointer is found on a worker, never waited for.
 
-*Passes if* its lists do; every tool there is goes through one test: cancel at each moment gives back scene, pick and undo as they were, a confirmed drag is one step, and a change of nothing is none; a box over 50,000 objects takes under 50 ms; the window never waits.
+*Passes if* its lists do; every tool there is goes through one test: cancel at each moment gives back scene, pick and undo as they were (only *Duplicate* leaves its copy, as in Blender, and says so), a confirmed drag is one step, and a change of nothing is none; a box over 50,000 objects takes under 50 ms; the window never waits.
 
 ### 15. Numbers
 
 *A person can* click any number and type units and sums, drag it finely, change it for all picked objects at once, copy it, and put it back.
 
-*Passes if* its lists do; a table of typed texts gives the right numbers ("5mm" is 5 millimeters, comma and point both work); whatever a setting declares (unit, limits, default) shows without code of its own; differing values are shown as such.
+*Passes if* its lists do; a table of typed texts gives the right numbers ("5mm" is 5 millimeters: today the unit is read and ignored, and it gives 5 meters; comma and point both work); opening a field and leaving it never changes the exact number behind the rounded one; whatever a setting declares (unit, limits, default) shows without code of its own; differing values are shown as such.
 
 ### 16. Scene list
 
@@ -357,7 +362,20 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 
 *Passes if* its lists do; broken or newer preferences never stop the start; two commands on one key in one place are refused with both names; every command that can't run says why.
 
-### 18. Simulations
+### 18. Looking around
+
+*A person can* turn about what is under the pointer, zoom and slide without getting stuck, frame, look from the sides, walk, look through a camera, split the view in several, and use a pen, a touchpad, a 3D mouse or no middle button. Navigation starts as in Blender; the ways of Maya, 3ds Max
+and Houdini are presets.
+
+*Passes if* its lists do; a drag that turns the view never edits; looking close at 0.1 mm and at a whole town never loses the thing in sight; four views while dragging keep the pace of one at 4K.
+
+### 19. Panels and windows
+
+*A person can* arrange the panels, put them on other screens, find them again as they were, and use all of it at any text size, by keyboard, and in any language's letters.
+
+*Passes if* its lists do; two screens of different scale show the same sizes; a window never opens out of sight; a broken layout file gives the usual one with a message.
+
+### 20. Simulations
 
 *A person can* play a simulation while working on, stop it, go on after a crash, and bake it.
 
@@ -365,7 +383,7 @@ Simulation zones in the worker process, with frames in the packs; the same way i
 
 *Passes if* killing the worker or the app at 10 random moments loses at most 10 seconds, and the frames after it are the same bytes as without the kill; a changed setting never shows an old frame; the window keeps its pace while it runs.
 
-### 19. Huge scenes
+### 21. Huge scenes
 
 *A person can* fly through, change and save a scene bigger than the PC's memory.
 
