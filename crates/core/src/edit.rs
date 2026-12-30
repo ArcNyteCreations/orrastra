@@ -135,9 +135,21 @@ impl Edit {
 
     /// Turns a switch of many objects on or off.
     pub(crate) fn switch_objects(&mut self, ids: &[Name], switch: &str, on: bool) {
-        let bytes = self.state.scene.switch_objects(ids, switch, on);
+        self.change_objects(ids, |old| {
+            (old.is(switch) != on).then(|| {
+                let mut new = old.clone();
+                new.set(switch, on.into());
+                new
+            })
+        });
+    }
+
+    /// Changes many objects at once, see [`Scene::change_objects`]. False when nothing changed.
+    pub(crate) fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> bool {
+        let bytes = self.state.scene.change_objects(ids, how);
         self.changed |= bytes > 0;
         self.bytes += bytes;
+        bytes > 0
     }
 
     pub(crate) fn collection(&self, id: &str) -> Result<Collection> {

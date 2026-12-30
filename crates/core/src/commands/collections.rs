@@ -443,9 +443,14 @@ fn write_sets(object: &mut Object, sets: Vec<Name>) {
     );
 }
 
+fn with_sets(object: &Object, sets: Vec<Name>) -> Object {
+    let mut new = object.clone();
+    write_sets(&mut new, sets);
+    new
+}
+
 fn put_in(edit: &mut Edit, all: &[Name], to: &str, leave: &Leave) -> Result<()> {
-    for id in all {
-        let mut object = edit.object(id)?;
+    edit.change_objects(all, |object| {
         let one = |from: &Name| object.collections().any(|c| *c == **from);
         let stays = |c: &&str| match leave {
             Leave::None => true,
@@ -457,9 +462,8 @@ fn put_in(edit: &mut Edit, all: &[Name], to: &str, leave: &Leave) -> Result<()> 
         if !to.is_empty() && !sets.iter().any(|s| **s == *to) {
             sets.push(to.into());
         }
-        write_sets(&mut object, sets);
-        edit.put_object(id, object);
-    }
+        Some(with_sets(object, sets))
+    });
     let hidden = edit.state.scene.collection_line(to).find(|(_, c)| !c.lets("view"));
     if let Some((id, _)) = hidden.map(|(id, c)| (id.clone(), c)) {
         edit.say(format!("{} is hidden, and what is in it too", label_of(edit, &id)));
@@ -468,16 +472,10 @@ fn put_in(edit: &mut Edit, all: &[Name], to: &str, leave: &Leave) -> Result<()> 
 }
 
 fn leave(edit: &mut Edit, all: &[Name], gone: impl Fn(&str) -> bool) -> Result<()> {
-    let mut left = false;
-    for id in all {
-        let mut object = edit.object(id)?;
+    let left = edit.change_objects(all, |object| {
         let sets: Vec<Name> = object.collections().filter(|c| !gone(c)).map(Name::from).collect();
-        if sets.len() < object.collections().count() {
-            left = true;
-            write_sets(&mut object, sets);
-            edit.put_object(id, object);
-        }
-    }
+        (sets.len() < object.collections().count()).then(|| with_sets(object, sets))
+    });
     ensure!(left, "Nothing of this is in the collection");
     Ok(())
 }
@@ -544,8 +542,8 @@ fn order(edit: &mut Edit, all: &[Name], before: &str) -> Result<()> {
     if stand_before(&all, |id| these.contains(id), before) {
         return Ok(());
     }
-    edit.bytes += now.len() * 64;
-    edit.scene().order_objects(&now, Some(before).filter(|b| !b.is_empty()));
+    let placed = edit.scene().order_objects(&now, Some(before).filter(|b| !b.is_empty()));
+    edit.bytes += placed * 64;
     Ok(())
 }
 
@@ -613,16 +611,15 @@ fn delete(edit: &mut Edit, all: &[Name]) -> Result<()> {
         line.find(|(up, _)| !gone.contains(up)).map(|(up, _)| up.clone())
     };
     let to: HashMap<Name, Option<Name>> = all.iter().map(|id| (id.clone(), around(id))).collect();
-    for id in members(&edit.state.scene, all) {
-        let mut object = edit.object(&id)?;
+    let inside = members(&edit.state.scene, all);
+    edit.change_objects(&inside, |object| {
         let mut sets: Vec<Name> = vec![];
         for set in object.collections() {
             let set = to.get(set).cloned().unwrap_or_else(|| Some(set.into()));
             sets.extend(set.filter(|s| !sets.contains(s)));
         }
-        write_sets(&mut object, sets);
-        edit.put_object(&id, object);
-    }
+        Some(with_sets(object, sets))
+    });
     let inner: Vec<(Name, Name)> = {
         let known = edit.state.scene.collections().iter();
         let inner = known.filter(|(id, _)| !gone.contains(id));

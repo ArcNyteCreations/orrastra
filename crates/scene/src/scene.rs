@@ -3,6 +3,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
+use std::collections::HashMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
@@ -234,7 +236,10 @@ impl Scene {
                 }
                 graph.set("objects", Value::Null);
             }
-            if let Some(Value::Map(collections)) = graph.get("collections") {
+            if let Some(collections) = graph.get("collections") {
+                let Value::Map(collections) = collections else {
+                    bail!("its collections are not a group of settings");
+                };
                 for (name, collection) in collections.iter() {
                     let Value::Map(collection) = collection else {
                         bail!("collection {name} is not a group of settings");
@@ -433,6 +438,20 @@ impl Scene {
         known.next().is_none_or(|first| lets(first) || known.any(lets))
     }
 
+    /// The same for many objects: every collection is looked at once, however many are in it.
+    pub fn all_shown(&self, what: &str) -> impl Fn(&Object) -> bool {
+        let all = self.collections.iter();
+        let lets = |id: &str| self.collection_line(id).all(|(_, c)| c.lets(what));
+        let lets: HashMap<&str, bool> = all.map(|(id, _)| (&**id, lets(id))).collect();
+        move |object| {
+            if !object.is(what) || what == "view" && !object.is("viewport") {
+                return false;
+            }
+            let mut known = object.collections().filter_map(|c| lets.get(c));
+            known.next().is_none_or(|first| *first || known.any(|c| *c))
+        }
+    }
+
     /// Whether an object can't be picked in the view because somebody said so: not because it is hidden or excluded.
     pub fn is_locked(&self, object: &Object) -> bool {
         let mut known = object.collections().filter(|c| self.collections.get(c).is_some());
@@ -509,16 +528,16 @@ impl Scene {
         self.put_object(id, object);
     }
 
-    /// Turns a switch of many objects on or off. Gives about how many bytes keeping both scenes costs; 0 when nothing changed.
-    pub fn switch_objects(&mut self, ids: &[Name], switch: &str, on: bool) -> usize {
+    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent or label, by which
+    /// they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
+    /// when nothing changed.
+    pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
         let mut bytes = 0;
         self.objects.change(ids, |old| {
-            (old.is(switch) != on).then(|| {
-                let mut new = old.clone();
-                new.set(switch, on.into());
-                bytes += 64 + 2 * size_of::<Value>() * new.all().len(); // names and values are shared
-                new
-            })
+            let new = how(old).filter(|new| new != old)?;
+            debug_assert!((old.node(), old.parent(), old.label()) == (new.node(), new.parent(), new.label()));
+            bytes += 128 + 2 * size_of::<Value>() * new.all().len(); // nearly all names and values are shared
+            Some(new)
         });
         bytes
     }
@@ -576,13 +595,13 @@ impl Scene {
     }
 
     /// Changes the order of objects by hand: these come just before that one, or last.
-    pub fn order_objects(&mut self, objects: &[Name], before: Option<&str>) {
-        self.objects.put_before(objects, before);
+    pub fn order_objects(&mut self, objects: &[Name], before: Option<&str>) -> usize {
+        self.objects.put_before(objects, before)
     }
 
     /// The same for collections.
-    pub fn order_collections(&mut self, collections: &[Name], before: Option<&str>) {
-        self.collections.put_before(collections, before);
+    pub fn order_collections(&mut self, collections: &[Name], before: Option<&str>) -> usize {
+        self.collections.put_before(collections, before)
     }
 
     /// Changes one of the scene's own settings: its units, the 3D cursor.

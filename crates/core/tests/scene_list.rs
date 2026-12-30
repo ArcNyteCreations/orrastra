@@ -324,6 +324,34 @@ fn the_rows_of_a_huge_scene_come_quickly() {
     // while something is dragged the list has to come along with every picture
     let mut object = Object::clone(state.scene.objects().get("part5").unwrap());
     object.set("location", [1.0, 2.0, 3.0].into());
+    let by_hand = Filter {
+        sort: Sort::ByHand,
+        ..Filter::default()
+    };
+    let in_order = quick(&all, &state, &by_hand, 400, "another order");
     state.scene.set_object("part5", object);
     quick(&all, &state, &filter, 60, "a move");
+    quick(&in_order, &state, &by_hand, 60, "a move in a list sorted by hand");
+    let last: Name = "part99999".into();
+    state.scene.order_objects(&[last], Some("part0"));
+    let new = quick(&in_order, &state, &by_hand, 400, "a new order");
+    let first = |list: &Outliner| {
+        list.rows
+            .iter()
+            .find(|r| r.kind.is_object() && *r.inside == *"set999")
+            .unwrap()
+            .id
+            .clone()
+    };
+    assert_eq!(
+        [first(&in_order), first(&new)],
+        ["part999".into(), Name::from("part99999")]
+    );
+    // the 3D view asks this for every object, whenever anything changed
+    let began = Instant::now();
+    let shown = state.scene.all_shown("view");
+    let many = state.scene.objects().iter().filter(|(_, o)| shown(o)).count();
+    assert_eq!(many, 100_000);
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(60 * slow), "what is shown took {took:?}");
 }

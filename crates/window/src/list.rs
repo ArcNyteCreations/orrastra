@@ -123,6 +123,8 @@ pub struct List {
     /// The version, which way of looking and which picks the rows were asked for, and the number that stands for these.
     asked: (u64, u64, Option<Arc<[Name]>>),
     looks: u64,
+    /// Rows were opened or closed, and the file doesn't know yet.
+    unkept: bool,
     number: u64,
     /// The scene the open rows belong to.
     opened: Option<u64>,
@@ -163,6 +165,7 @@ impl Default for List {
             filter: Filter::default(),
             asked: (0, 0, None),
             looks: 0,
+            unkept: false,
             number: 0,
             opened: None,
             area: Rect::default(),
@@ -242,6 +245,7 @@ impl Inside {
                 all.remove(id);
             }
             list.looks += 1;
+            list.unkept = true;
         }
     }
 
@@ -421,7 +425,7 @@ impl Inside {
             (a, b) => a.is_none() && b.is_none(),
         };
         if *version != self.now.version || *looks != self.list.looks || !same {
-            if *looks != self.list.looks {
+            if std::mem::take(&mut self.list.unkept) {
                 self.keep_open();
             }
             self.list.asked = (self.now.version, self.list.looks, picked);
@@ -514,10 +518,10 @@ impl Inside {
                 (["F2", "F2"], "rename_collection"),
             ] {
                 if keys.into_iter().any(|k| ui.key(k)) {
-                    self.desk.run(
-                        "pick_collections",
-                        [("collections", names(std::slice::from_ref(&at.id)))],
-                    );
+                    if !self.now.collections.contains(&at.id) {
+                        let one = names(std::slice::from_ref(&at.id));
+                        self.desk.run("pick_collections", [("collections", one)]);
+                    }
                     if command == "rename_collection" {
                         self.begin_renaming(ui, at.clone());
                     } else {

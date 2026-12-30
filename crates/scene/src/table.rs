@@ -95,8 +95,9 @@ impl<T> Table<T> {
     }
 
     /// Moves these, as they are ordered here, to just before another one, or to the end. Looks at all: for commands that say they
-    /// take long.
-    pub fn put_before(&mut self, names: &[Name], before: Option<&str>) {
+    /// take long. Gives how many got a new place.
+    pub fn put_before(&mut self, names: &[Name], before: Option<&str>) -> usize {
+        let mut placed = names.len();
         let many = names.len() as u64;
         let moved: std::collections::HashSet<&Name> = names.iter().collect();
         let ends = |table: &Self| -> Option<(u64, u64)> {
@@ -110,6 +111,7 @@ impl<T> Table<T> {
         };
         let (from, to) = ends(self).unwrap_or_else(|| {
             // no room is left there: everything gets a new place
+            placed = self.len();
             let all: Vec<Name> = self.in_order().into_iter().map(|(n, _)| n.clone()).collect();
             for (name, i) in all.into_iter().zip(1..) {
                 self.put_at(&name, i * (many + 2).max(GAP));
@@ -122,6 +124,7 @@ impl<T> Table<T> {
             self.put_at(name, from + step * i);
         }
         self.next = self.next.max(from + step * many);
+        placed
     }
 
     fn put_at(&mut self, name: &str, place: u64) {
@@ -134,6 +137,12 @@ impl<T> Table<T> {
     /// By name, which is quick.
     pub fn iter(&self) -> impl Iterator<Item = (&Name, &Arc<T>)> {
         self.all.into_iter().map(|(n, e)| (n, &e.what))
+    }
+
+    /// Whether both hold the same names in the same order.
+    pub fn same_order(&self, other: &Table<T>) -> bool {
+        let mut both = self.all.into_iter().zip(&other.all);
+        self.len() == other.len() && both.all(|((a, x), (b, y))| x.place == y.place && a == b)
     }
 
     /// In the order they were added. Sorts them all: for jobs.

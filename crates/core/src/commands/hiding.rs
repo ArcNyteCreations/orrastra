@@ -221,7 +221,8 @@ pub(crate) fn switched(args: &Args) -> &'static str {
 /// The objects that can be seen in the view and are so.
 fn shown(state: &State, so: impl Fn(&Name, &Object) -> bool) -> Vec<Name> {
     let all = state.scene.objects().iter();
-    let all = all.filter(|(id, o)| state.scene.shows(o, "view") && so(id, o));
+    let shows = state.scene.all_shown("view");
+    let all = all.filter(|(id, o)| shows(o) && so(id, o));
     all.map(|(id, _)| id.clone()).collect()
 }
 
@@ -246,16 +247,18 @@ fn show_all(edit: &mut Edit, _: &Args) -> Result<()> {
     let hidden: Vec<Name> = all.filter(|(_, o)| !o.is("view")).map(|(id, _)| id.clone()).collect();
     edit.switch_objects(&hidden, "view", true);
     let scene = &edit.state.scene;
+    let (shows, selectable) = (scene.all_shown("view"), scene.all_shown("selectable"));
     let (mut new, mut still) = (vec![], 0);
     let mut was = hidden.iter().peekable(); // both are ordered by name
     for (id, object) in scene.objects().iter() {
         let turned = was.next_if(|w| *w == id).is_some();
-        if !scene.shows(object, "view") {
+        if !shows(object) {
             still += 1;
-        } else if turned && scene.shows(object, "selectable") {
+        } else if turned && selectable(object) {
             new.push(id.clone());
         }
     }
+    drop((shows, selectable));
     if !new.is_empty() {
         edit.pick(new);
     }

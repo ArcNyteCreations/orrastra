@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_scene::{Collection, Name, Object, Scene, Value};
+use orrastra_scene::{Collection, Name, Object, Scene, Table, Value};
 
 use crate::{Job, State};
 
@@ -167,7 +167,7 @@ struct Tree {
     sort: Sort,
     lines: Vec<Line>,
     /// What it was made from, to see whether it is still right.
-    objects: Vec<(Name, Arc<Object>)>,
+    objects: Table<Object>,
     collections: Vec<(Name, Arc<Collection>)>,
     lights: Vec<Name>,
 }
@@ -196,7 +196,7 @@ impl Outliner {
             Some(false) => Arc::new(Tree {
                 sort: filter.sort,
                 lines: old.tree.lines.iter().map(Line::again).collect(),
-                objects: of_objects(&state.scene),
+                objects: state.scene.objects().clone(),
                 collections: of_collections(&state.scene),
                 lights: old.tree.lights.clone(),
             }),
@@ -315,10 +315,10 @@ impl Tree {
     /// moment, and never where it is in the list.
     fn still(&self, scene: &Scene, sort: Sort) -> Option<bool> {
         let same = sort == self.sort
-            && sort != Sort::ByHand // its order can be new though no object is
             && !self.lines.is_empty()
             && self.objects.len() == scene.objects().len()
-            && self.collections.len() == scene.collections().len();
+            && self.collections.len() == scene.collections().len()
+            && (sort != Sort::ByHand || self.objects.same_order(scene.objects()));
         if !same || of_lights(scene) != self.lights {
             return None;
         }
@@ -485,7 +485,7 @@ impl Tree {
         Ok(Tree {
             sort,
             lines,
-            objects,
+            objects: scene.objects().clone(),
             collections,
             lights,
         })
