@@ -96,7 +96,7 @@ thread_local! {
     pub static SEEN: RefCell<Seen> = RefCell::default();
 }
 
-const OBJECTS: [&str; 6] = ["label", "light", "picked", "last", "inView", "inRender"];
+const OBJECTS: [&str; 7] = ["label", "light", "picked", "last", "inView", "inRender", "node"];
 const SETTINGS: [&str; 18] = [
     "label", "what", "node", "setting", "part", "value", "number", "fill", "step", "help", "choices", "on", "changed",
     "open", "low", "high", "last", "said",
@@ -168,7 +168,8 @@ fn object(seen: &Seen, row: usize, role: usize) -> Option<QVariant> {
         "picked" => QVariant::from(&seen.picked.contains(&row.node)),
         "last" => QVariant::from(&(seen.last.as_ref() == Some(&row.node))),
         "inView" => QVariant::from(&row.view),
-        _ => QVariant::from(&row.render),
+        "inRender" => QVariant::from(&row.render),
+        _ => text(&row.node),
     })
 }
 

@@ -34,9 +34,22 @@ ListView {
         return null
     }
 
+    // Where something is being typed, and whose value it is. A script can pick another object meanwhile: then the typing
+    // ends, and what was typed goes where it was meant for.
+    property Item typing
+    function put(target, text, drag) {
+        if (target.opened === App.opened) // not to another scene
+            App.set(target.node, target.setting, target.part, text, drag)
+    }
+
     model: LongList { id: rows; settings: true }
     Component.onCompleted: rows.renew()
-    Connections { target: App; function onSettingsChangedAll() { rows.renew() } }
+    Connections { target: App; function onSettingsChangedAll() {
+        const at = page.typing?.kept
+        if (at && (at.opened !== App.opened || App.settingRow(at.node, at.setting, at.part) !== at.row))
+            page.typing.stop()
+        rows.renew()
+    } }
 
     delegate: Item {
         id: line
@@ -60,6 +73,7 @@ ListView {
         required property real high
         required property bool last
         readonly property bool title: what === "title"
+        readonly property var target: ({ node: node, setting: setting, part: part, row: index, opened: App.opened })
         readonly property Item numberField: control.item
         function edit() { control.item.edit() }
         width: page.width
@@ -127,6 +141,9 @@ ListView {
         Component {
             id: aNumber
             NumberField {
+                id: numeral
+                target: line.target
+                onEditingChanged: if (editing) page.typing = numeral; else if (page.typing === numeral) page.typing = null
                 name: line.said
                 shown: line.value
                 value: line.number
@@ -134,7 +151,7 @@ ListView {
                 fill: line.fill
                 minimumValue: line.low
                 maximumValue: line.high
-                onWanted: (text, drag) => App.set(line.node, line.setting, line.part, text, drag)
+                onWanted: (target, text, drag) => page.put(target, text, drag)
                 onNext: by => page.editNext(line.index, by)
             }
         }
@@ -155,12 +172,31 @@ ListView {
             id: aText
             Entry {
                 Accessible.name: line.said
-                text: line.value
-                onEditingFinished: {
-                    if (text !== line.value)
-                        App.set(line.node, line.setting, -1, text, 0)
+                id: words
+                property var kept
+                property string was
+                function put() {
+                    if (kept && text !== was)
+                        page.put(kept, text, 0)
+                    was = text
+                }
+                function stop() {
+                    put()
+                    kept = null
+                    if (page.typing === words)
+                        page.typing = null
                     text = Qt.binding(() => line.value)
                 }
+                text: line.value
+                onActiveFocusChanged: {
+                    if (!activeFocus)
+                        return stop()
+                    kept = line.target
+                    text = was = text // from here on it is the person's
+                    page.typing = words
+                }
+                onAccepted: put()
+                Keys.onEscapePressed: { text = was; root.rest() }
             }
         }
     }

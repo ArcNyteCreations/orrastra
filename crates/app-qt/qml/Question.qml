@@ -47,6 +47,8 @@ Popup {
                     lit: index === 0
                     enabled: index > 0 || question.ready
                     onClicked: question.give(index)
+                    Keys.onReturnPressed: clicked() // the one Tab went to, not the first
+                    Keys.onEnterPressed: clicked()
                 }
             }
         }

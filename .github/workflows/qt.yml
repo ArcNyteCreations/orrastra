@@ -3,8 +3,23 @@ name: qt
 
 on:
   pull_request:
+    paths: &what  # all it is built from
+      - .github/workflows/qt.yml
+      - assets/**
+      - ci/**
+      - crates/app-qt/**
+      - crates/core/**
+      - crates/field/**
+      - crates/gpu/**
+      - crates/scene/**
+      - crates/slang/**
+      - crates/view/**
+      - Cargo.toml
+      - about.toml
+      - rust-toolchain.toml
   push:
     branches: [main]
+    paths: *what
   workflow_dispatch:
 
 permissions:

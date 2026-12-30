@@ -360,6 +360,9 @@ impl Work<'_> {
     pub(crate) unsafe fn submit(mut self, wait: &[vk::Semaphore], signal: &[vk::Semaphore]) -> Result<()> {
         self.part("");
         let turn = &mut *self.turn;
+        if !turn.card.may_send() {
+            bail!("work for a shared card came from another thread than the one that shares it");
+        }
         let number = turn.number.expect("set while it is being filled");
         // SAFETY: recording was begun by `start`; everything recorded lives until this number is over, see `drop_later`.
         unsafe {

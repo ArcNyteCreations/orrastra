@@ -26,7 +26,7 @@ pub struct State {
     pub picked: Arc<[Name]>,
     pub file: Option<PathBuf>,
     /// Which opened scene it is. All its versions share the file, also after undo.
-    pub(crate) opened: u64,
+    pub opened: u64,
     /// Counts scenes, so two states with the same number hold the same scene.
     pub version: u64,
     /// The version that is in `file`.

@@ -131,17 +131,14 @@ ApplicationWindow {
                 file.selectedFile = file.currentFolder + "/" + App.name + ".orrun"
             file.open()
         }
-        function onQuitChanged() {
-            if (App.quit) {
-                window.leaving = App.trial
-                Qt.callLater(window.close) // not in the middle of a picture
-            }
+        function onLeaves() {
+            window.leaving = App.trial
+            Qt.callLater(window.close) // not in the middle of a picture
         }
-        function onChangedChanged() {
-            const then = window.afterSave
-            if (then && !App.changed) {
+        function onSavedChanged() { // it is on disk; what was changed meanwhile is asked about again
+            if (window.afterSave) {
+                window.waiting = window.afterSave
                 window.afterSave = null
-                then()
             }
         }
         function onNoticeNumberChanged() { if (App.noticeBad) window.afterSave = null }

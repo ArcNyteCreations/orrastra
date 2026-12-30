@@ -200,8 +200,8 @@ fn the_card_can_be_shared() {
     card.only_here();
     turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
     let work = turns.begin(Duration::MAX).unwrap().unwrap();
-    let elsewhere = std::thread::scope(|s| s.spawn(move || work.send().unwrap()).join());
-    assert!(elsewhere.is_err(), "two threads at the queue are noticed");
+    let elsewhere = std::thread::scope(|s| s.spawn(move || work.send()).join().unwrap());
+    assert!(elsewhere.is_err(), "two threads at the queue are refused");
     turns.finish().unwrap();
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }

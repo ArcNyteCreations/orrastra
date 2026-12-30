@@ -16,6 +16,7 @@ ListView {
     Accessible.role: Accessible.List
     Accessible.name: "Objects"
     property int editing: -1
+    property Item typing // the name that is being typed
     Keys.onUpPressed: e => App.stepRow(-1, e.modifiers)
     Keys.onDownPressed: e => App.stepRow(1, e.modifiers)
 
@@ -23,13 +24,19 @@ ListView {
     Component.onCompleted: rows.renew()
     Connections {
         target: App
-        function onObjectsChangedAll() { rows.renew() }
+        function onObjectsChangedAll() {
+            const at = list.typing
+            if (at && (at.opened !== App.opened || App.objectRow(at.node) !== list.editing))
+                at.finish(true)
+            rows.renew()
+        }
         function onShowRow(row) { list.positionViewAtIndex(row, ListView.Contain) }
     }
     delegate: Rectangle {
         id: line
         required property int index
         required property string label
+        required property string node
         required property bool light
         required property bool picked
         required property bool last
@@ -43,7 +50,7 @@ ListView {
         Accessible.selected: picked
         Accessible.selectable: true
         Accessible.onPressAction: App.pickRow(index, 0)
-        ListView.onPooled: if (list.editing === index) list.editing = -1
+        ListView.onPooled: if (list.editing === index) list.typing?.finish(true)
 
         Rectangle { visible: line.last; width: 3; height: parent.height; color: Theme.amber }
         MouseArea {
@@ -97,17 +104,33 @@ ListView {
             active: list.editing === line.index
             anchors { left: parent.left; leftMargin: 30; right: marks.left; verticalCenter: parent.verticalCenter }
             sourceComponent: Entry {
-                text: line.label
-                height: 24
-                Component.onCompleted: { forceActiveFocus(); selectAll() }
-                onAccepted: {
-                    if (text !== line.label)
-                        App.runWith("rename", JSON.stringify({ label: text }))
+                id: typed
+                property string node
+                property int opened
+                property string was
+                property bool done
+                function finish(keep) {
+                    if (done)
+                        return
+                    done = true
+                    if (keep && text !== was && opened === App.opened)
+                        App.rename(node, text)
+                    list.typing = null
                     list.editing = -1
-                    list.forceActiveFocus()
                 }
-                Keys.onEscapePressed: { list.editing = -1; list.forceActiveFocus() }
-                onActiveFocusChanged: if (!activeFocus) list.editing = -1
+                height: 24
+                Accessible.name: "Name"
+                Component.onCompleted: {
+                    node = line.node
+                    opened = App.opened
+                    text = was = line.label
+                    list.typing = typed
+                    forceActiveFocus()
+                    selectAll()
+                }
+                onAccepted: { finish(true); list.forceActiveFocus() }
+                Keys.onEscapePressed: { finish(false); list.forceActiveFocus() }
+                onActiveFocusChanged: if (!activeFocus) finish(true)
             }
         }
     }

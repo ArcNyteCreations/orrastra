@@ -42,7 +42,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   Qt's is `crates/app-qt`, with `ci/qt` and `qt.yml`; if ours wins, those go. Qt and our 3D view share one `Card`, and Vulkan's checker finds nothing wrong: Qt's
   drawing thread gives the queue all its work, ours too. **The price of Qt:** work for the card from any other thread (simulations, renders, reading pictures back) needs a
   queue of its own. Qt also uses the queue outside its pictures, as when the window changes size, and nobody can keep it off. Most cards have several
-  queues; where there is one, such work has to pass through Qt's drawing thread. Debug builds check that no other thread sends (`Card::only_here`).
+  queues; where there is one, such work has to pass through Qt's drawing thread. Until then work from another thread is refused (`Card::only_here`).
   Qt's thread would also make the window wait for a slow card; `app-qt/src/window.cpp` holds the next picture back instead. While a window changes size Qt waits all the same,
   for one picture at a time; ours doesn't. The Windows build with Qt adds about 95 MB of DLLs, and needs Microsoft's C++ runtime on the PC.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.

@@ -54,7 +54,8 @@ pub mod ffi {
         #[qproperty(bool, colors)]
         #[qproperty(bool, grid)]
         #[qproperty(bool, flat)]
-        #[qproperty(bool, quit)]
+        #[qproperty(i32, opened)]
+        #[qproperty(i32, saved)]
         #[qproperty(bool, trial)]
         #[qproperty(i32, tool)]
         // what goes on
@@ -90,6 +91,9 @@ pub mod ffi {
         /// What is being typed counts now: the scene is about to be saved.
         #[qsignal]
         fn finish_typing(self: Pin<&mut App>);
+        /// The window is to close, after what isn't saved was asked about.
+        #[qsignal]
+        fn leaves(self: Pin<&mut App>);
         /// This command replaces the scene. The person is asked first what becomes of changes that are not saved.
         #[qsignal]
         fn losing(self: Pin<&mut App>, id: QString);
@@ -184,6 +188,13 @@ pub mod ffi {
         /// Changes a setting, or tells why not and gives false. No drag is 0.
         #[qinvokable]
         fn set(self: &App, node: &QString, setting: &QString, part: i32, value: &QString, drag: i32) -> bool;
+        #[qinvokable]
+        fn rename(self: &App, node: &QString, label: &QString);
+        /// Where an object is in the list now, and a setting on its page. -1 when it isn't there.
+        #[qinvokable]
+        fn object_row(self: &App, node: &QString) -> i32;
+        #[qinvokable]
+        fn setting_row(self: &App, node: &QString, setting: &QString, part: i32) -> i32;
         /// Puts a setting back to what it is without anyone's doing.
         #[qinvokable]
         fn reset(self: &App, node: &QString, setting: &QString);
@@ -229,7 +240,9 @@ pub struct AppRust {
     colors: bool,
     grid: bool,
     flat: bool,
-    quit: bool,
+    opened: i32,
+    saved: i32,
+    told_broken: bool,
     trial: bool,
     tool: i32,
     notice: QString,
@@ -383,7 +396,9 @@ impl Default for AppRust {
             colors: false,
             grid: true,
             flat: false,
-            quit: false,
+            opened: 0,
+            saved: 0,
+            told_broken: false,
             trial: false,
             tool: 0,
             notice: text(""),
@@ -469,15 +484,17 @@ impl ffi::App {
         self.as_mut().make_parts();
         self.as_mut().frame();
         self.as_mut().show_work();
-        if pictures::has_broken() {
-            self.as_mut().set_quit(true);
+        if pictures::has_broken() && !std::mem::replace(&mut self.as_mut().rust_mut().told_broken, true) {
+            self.as_mut().leaves();
         }
         self.view_changed();
     }
 
     fn new_state(mut self: Pin<&mut Self>, state: &Arc<State>, other: bool) {
+        self.as_mut().set_opened(state.opened as i32);
         self.as_mut().set_name(text(&state.name()));
         self.as_mut().set_changed(state.changed());
+        self.as_mut().set_saved(state.saved as i32);
         self.as_mut().set_undo(text(state.undo.as_deref().unwrap_or("")));
         self.as_mut().set_redo(text(state.redo.as_deref().unwrap_or("")));
         self.as_mut().set_nodes(state.scene.nodes().len() as i32);
@@ -551,7 +568,7 @@ impl ffi::App {
             return;
         }
         let (state, old) = (self.state.clone(), self.parts.clone());
-        let busy = Busy(&MAKING);
+        let (busy, stays) = (Busy(&MAKING), (self.state.version, self.parts.clone()));
         DESK.jobs().start(
             "3D view",
             "3D View",
@@ -561,10 +578,10 @@ impl ffi::App {
             },
             move |did| {
                 let _busy = busy;
-                match did {
-                    Ok(made) => *lock(&PARTS) = Some(made),
-                    Err(e) => DESK.tell(&format!("{e:#}"), true),
-                }
+                *lock(&PARTS) = Some(did.unwrap_or_else(|e| {
+                    DESK.tell(&format!("{e:#}"), true);
+                    stays // tried again when the scene changes, not before
+                }));
             },
         );
     }
@@ -608,8 +625,9 @@ impl ffi::App {
         self.as_mut().set_searching(look.search);
         self.as_mut().set_colors(look.shading == Shading::Color);
         self.as_mut().set_grid(look.grid);
-        self.as_mut().set_quit(look.quit);
-        self.as_mut().rust_mut().look.quit = false;
+        if std::mem::take(&mut self.as_mut().rust_mut().look.quit) {
+            self.as_mut().leaves();
+        }
         if std::mem::take(&mut self.as_mut().rust_mut().look.trial) && !self.trial {
             self.as_mut().start_trial();
         }
@@ -1399,18 +1417,37 @@ impl ffi::App {
         DESK.run(if render { "toggle_render" } else { "toggle_view" }, [("nodes", nodes)]);
     }
 
+    fn rename(&self, node: &QString, label: &QString) {
+        let node = Name::from(node.to_string());
+        let picked = DESK.now().picked.clone();
+        let other = picked.last() != Some(&node);
+        let pick = |all: Value| DESK.run("select", [("nodes", all), ("how", "new".into())]);
+        if other {
+            pick(names([&node].into_iter())); // the command is for what is picked last
+        }
+        DESK.run("rename", [("label", label.to_string().as_str().into())]);
+        if other {
+            pick(names(picked.iter()));
+        }
+    }
+
+    fn object_row(&self, node: &QString) -> i32 {
+        let node = node.to_string();
+        let mut rows = self.reading.rows.iter();
+        rows.position(|r| *r.node == *node).map_or(-1, |i| i as i32)
+    }
+
+    fn setting_row(&self, node: &QString, setting: &QString, part: i32) -> i32 {
+        let (node, setting) = (node.to_string(), setting.to_string());
+        SEEN.with_borrow(|s| {
+            let mut all = s.entries.iter();
+            all.position(|e| *e.node == *node && *e.setting == *setting && e.part == part)
+        })
+        .map_or(-1, |i| i as i32)
+    }
+
     fn set(&self, node: &QString, setting: &QString, part: i32, value: &QString, drag: i32) -> bool {
         let (node, setting) = (node.to_string(), setting.to_string());
-        // what was still being typed when another scene came is for nobody
-        let there = |s: &std::cell::RefCell<crate::lists::Seen>| {
-            s.borrow()
-                .entries
-                .iter()
-                .any(|e| *e.node == *node && *e.setting == *setting)
-        };
-        if !SEEN.with(there) {
-            return false;
-        }
         match settings::typed(&DESK.now(), &node, &setting, part, &value.to_string()) {
             Ok(value) => {
                 DESK.ask(Ask {
@@ -1504,7 +1541,7 @@ impl ffi::App {
         println!("{report}");
         self.as_mut().set_log(text(&report));
         if std::env::args().any(|a| a == "--trial") {
-            self.as_mut().set_quit(true); // while the trial is on, closing asks nothing
+            self.as_mut().leaves(); // while the trial is on, closing asks nothing
         }
         self.as_mut().set_trial(false);
         self.as_mut().rust_mut().look.panel = Some(Panel::Python);

@@ -238,10 +238,6 @@ impl Card {
         signal: &[vk::Semaphore],
     ) -> VkResult<()> {
         let mut queue = lock(&self.queue);
-        debug_assert!(
-            queue.only.is_none_or(|t| t == std::thread::current().id()),
-            "work for a card that is shared came from another thread than the one that shares it"
-        );
         let mut fresh = lock(&self.fresh);
         let ready: Vec<_> = fresh
             .iter()
@@ -467,9 +463,14 @@ impl Card {
     }
 
     /// Someone else gives the queue work too, on this thread and at any moment, as Qt does. From now on ours has to come
-    /// from this thread as well: Vulkan allows one at a time, and nobody can keep the other off. Debug builds check it.
+    /// from this thread as well: Vulkan allows one at a time, and nobody can keep the other off. Work from elsewhere is refused.
     pub fn only_here(&self) {
         lock(&self.queue).only = Some(std::thread::current().id());
+    }
+
+    pub(crate) fn may_send(&self) -> bool {
+        let only = lock(&self.queue).only;
+        only.is_none_or(|t| t == std::thread::current().id())
     }
 }
 

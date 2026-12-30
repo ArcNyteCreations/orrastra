@@ -13,7 +13,9 @@ Rectangle {
     property real fill: -1
     property bool editing
     property string name
-    signal wanted(string text, int drag)
+    property var target // whose number it is now; while a hand is at it, it stays the one of the beginning
+    property var kept
+    signal wanted(var target, string text, int drag)
     signal next(int by)
     property int number
     property bool pulling
@@ -21,8 +23,9 @@ Rectangle {
     property real from
     property bool pulled
 
-    function edit() { editing = true }
-    function step(by) { wanted(String(value + by * stepSize), 0) }
+    function edit() { kept = target; editing = true }
+    function step(by) { wanted(target, String(value + by * stepSize), 0) }
+    function stop() { typing.item?.finish(true) }
 
     implicitHeight: 26
     color: hand.containsMouse && !editing ? "#292929" : Theme.field
@@ -66,6 +69,7 @@ Rectangle {
         cursorShape: Qt.SizeHorCursor
         onPressed: mouse => {
             field.forceActiveFocus()
+            field.kept = field.target
             field.start = field.value
             field.from = mouse.x
             field.pulled = false
@@ -84,28 +88,29 @@ Rectangle {
             if (mouse.modifiers & Qt.ControlModifier)
                 to = Math.round(to / (field.stepSize * 10)) * field.stepSize * 10
             to = Math.max(field.minimumValue, Math.min(field.maximumValue, to))
-            field.wanted(to.toFixed(6), field.number)
+            field.wanted(field.kept, to.toFixed(6), field.number)
         }
         onReleased: { field.pulling = false; if (!field.pulled) field.edit() }
         onCanceled: field.pulling = false
     }
     Loader {
+        id: typing
         anchors.fill: parent
         active: field.editing
         sourceComponent: Entry {
             property bool done
+            property string was
             function finish(keep) {
                 if (done)
                     return
                 done = true
-                if (keep && text !== field.shown)
-                    field.wanted(text, 0)
+                if (keep && text !== was)
+                    field.wanted(field.kept, text, 0)
                 field.editing = false
             }
-            text: field.shown
             horizontalAlignment: Text.AlignRight
             Accessible.name: field.name
-            Component.onCompleted: { forceActiveFocus(); selectAll() }
+            Component.onCompleted: { text = was = field.shown; forceActiveFocus(); selectAll() }
             onAccepted: { finish(true); field.forceActiveFocus() }
             Keys.onEscapePressed: { finish(false); field.forceActiveFocus() }
             Keys.onTabPressed: { finish(true); field.next(1) }
