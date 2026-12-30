@@ -16,11 +16,15 @@ const SIZE: [f32; 2] = [960.0, 540.0];
 
 /// The picture a moving hand gets: the first one, with a single ray for each pixel. Without the flat marks.
 fn seen(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters) -> Vec<u8> {
+    first(card, look, tool, letters, 1)
+}
+
+fn first(card: &Arc<Card>, look: &mut Look, tool: &Tool, letters: &Letters, rays: u32) -> Vec<u8> {
     let mut turns = Turns::new(card).unwrap();
     let canvas = Image::new(card, SIZE.map(|s| s as u32), Format::Color).unwrap();
     let mut shown = shown(tool, letters);
     (shown.marks, shown.lit) = (vec![], [None; 2]);
-    look.fixed = Some(1);
+    look.fixed = Some(rays);
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
     look.draw(&mut work, &canvas, &shown).unwrap();
     work.send().unwrap();
@@ -188,10 +192,6 @@ fn a_heavy_view_after_a_light_one_does_not_stay_slow() {
 fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
     let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
     let letters = Letters::new(14.0).unwrap();
-    let mut look = Look::new(&card, &letters).unwrap();
-    let mut tool = Tool::new(SIZE, 1.0);
-    tool.cuts = example(50);
-    seen(&card, &mut look, &tool, &letters);
     type Change = Box<dyn Fn(&mut Tool)>;
     let changes: [(&str, Change); 6] = [
         // its shadow falls over the tower's foot and the face
@@ -219,16 +219,23 @@ fn only_what_a_change_touches_is_drawn_again_and_nothing_is_missed() {
             }),
         ),
     ];
-    for (what, change) in &changes {
-        change(&mut tool);
-        let now = seen(&card, &mut look, &tool, &letters);
-        let fresh = seen(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters);
-        let off = now
-            .chunks(4)
-            .zip(fresh.chunks(4))
-            .filter(|(a, b)| a[0].abs_diff(b[0]) > 12)
-            .count();
-        assert!(off < 60, "{what}: {off} pixels differ from a new picture");
+    // with one ray a pixel a moving picture is drawn another way than with more
+    for rays in [1, 2] {
+        let mut look = Look::new(&card, &letters).unwrap();
+        let mut tool = Tool::new(SIZE, 1.0);
+        tool.cuts = example(50);
+        first(&card, &mut look, &tool, &letters, rays);
+        for (what, change) in &changes {
+            change(&mut tool);
+            let now = first(&card, &mut look, &tool, &letters, rays);
+            let fresh = first(&card, &mut Look::new(&card, &letters).unwrap(), &tool, &letters, rays);
+            let off = now
+                .chunks(4)
+                .zip(fresh.chunks(4))
+                .filter(|(a, b)| a[0].abs_diff(b[0]) > 12)
+                .count();
+            assert!(off < 60, "{what}: {off} pixels differ from a new picture");
+        }
     }
 }
 
