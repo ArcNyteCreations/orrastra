@@ -6,6 +6,7 @@ mod bars;
 mod form;
 mod nodes;
 mod pen;
+mod same;
 mod script;
 mod side;
 mod view;
@@ -15,7 +16,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Drag, Look, Panel, Reading, Run, Speeds, State, Tool, Where, command, commands,
+    Args, Command, Desk, Drag, Look, Panel, Reading, Run, Speeds, State, Tool, Where, command, commands,
 };
 use orrastra_scene::Value;
 use orrastra_ui::accesskit::TreeUpdate;
@@ -25,6 +26,8 @@ use orrastra_view::{Parts, Shown};
 use form::Form;
 use nodes::Nodes;
 pub use pen::Pen;
+use same::{Named, Same};
+use side::Dropper;
 
 /// All of Orrastra's window but the window.
 pub struct Window {
@@ -73,6 +76,27 @@ struct Inside {
     found: usize,
     filter: String,
     settings_filter: String,
+    changed_only: bool,
+    /// What lengths and angles are shown in.
+    units: orrastra_scene::Units,
+    /// Which settings differ among what is picked. The number counts what it was worked out for.
+    same: Worked<Same>,
+    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    /// The objects a field that takes one offers, for a version and a query.
+    named: Worked<Named>,
+    named_for: (u64, (u64, String)),
+    /// What the numbers on screen are called in scripts, and whose they are.
+    fields: std::collections::HashMap<Id, orrastra_scene::Name>,
+    fields_of: orrastra_scene::Name,
+    /// Whose setting is being typed: its id and its name.
+    typed_for: Option<(orrastra_scene::Name, orrastra_scene::Name)>,
+    /// The switches the mouse was swept over, in which drag and of whom.
+    swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
+    dropper: Option<Dropper>,
+    /// Which of several numbers the open menu is about.
+    menu_part: Option<usize>,
+    /// What is being pasted goes to the other side.
+    mirrors: bool,
     renaming: Option<orrastra_scene::Name>,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
@@ -198,6 +222,19 @@ impl Window {
                 found: 0,
                 filter: String::new(),
                 settings_filter: String::new(),
+                changed_only: false,
+                units: now.scene.units(),
+                same: Worked::default(),
+                same_for: (0, None),
+                named: Worked::default(),
+                named_for: (0, (0, String::new())),
+                fields: Default::default(),
+                fields_of: "".into(),
+                typed_for: None,
+                swept: ((0, "".into()), vec![]),
+                dropper: None,
+                menu_part: None,
+                mirrors: false,
                 renaming: None,
                 folded: Default::default(),
                 anchor: None,
@@ -296,6 +333,7 @@ impl Inside {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
                 self.nodes_picked = now.nodes.iter().cloned().collect();
             }
+            self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
         let reading = self.desk.reading();
@@ -429,25 +467,10 @@ impl Inside {
         }
     }
 
-    /// Changes a setting, from any field that shows it.
-    fn set(&self, of: side::Of, setting: &str, value: Value, drag: Option<u64>) {
-        let (id, owner, name) = match of {
-            side::Of::Node(name, _) => ("set_node_param", "node", name),
-            side::Of::Object(name, _) => ("set_object_param", "object", name),
-        };
-        let args = [
-            (owner, Value::Text(name.clone())),
-            ("param", setting.into()),
-            ("value", value),
-        ];
-        self.desk.ask(Ask {
-            id: id.into(),
-            args: args.into_iter().map(|(n, v)| (n.into(), v)).collect(),
-            drag,
-        });
-    }
-
-    fn select(&self, objects: &[orrastra_scene::Name], how: &str) {
+    fn select(&mut self, objects: &[orrastra_scene::Name], how: &str) {
+        if self.drop_on(objects.last()) {
+            return;
+        }
         self.desk
             .run("select", [("objects", names(objects)), ("how", how.into())]);
     }

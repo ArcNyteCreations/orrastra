@@ -11,6 +11,7 @@ mod parents;
 mod places;
 mod scripts;
 mod select;
+mod settings;
 mod view;
 
 use std::collections::HashSet;
@@ -18,6 +19,9 @@ use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kinds, new_id};
+
+pub(crate) use settings::set_name;
+pub use settings::{STEPS, WhichStep};
 
 use crate::look::Look;
 use crate::{Desk, Edit, State};
@@ -129,10 +133,12 @@ impl Args {
     fn by_id(mut self, state: &State) -> Result<Args> {
         for input in OBJECTS.iter().chain(&NODES) {
             let one = !["objects", "nodes"].contains(input);
-            if one && self.text(input).is_empty() {
+            let listed = matches!(self.0.get(input), Some(Value::List(_)));
+            if one && !listed && self.text(input).is_empty() {
                 continue;
             }
             // one name can have a comma in it, and so can the names in a list
+            let one = one && !listed;
             let names = if one {
                 Some(vec![Name::from(self.text(input))])
             } else {
@@ -404,6 +410,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parents::list(),
         collections::list(),
         nodes::list(),
+        settings::list(),
         scripts::list(),
     ]
     .into_iter()

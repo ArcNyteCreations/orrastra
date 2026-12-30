@@ -759,6 +759,8 @@ impl Now {
         run_change(&mut edit, command, &args)?;
         if stepped {
             self.undo.pop_back();
+        } else if let Some(said) = &edit.said {
+            desk.tell(said, false); // once is enough for a drag
         }
         desk.used(std::mem::replace(&mut self.state, before));
         let changed = edit.changed;
@@ -885,9 +887,14 @@ impl Now {
         for input in ["objects", "nodes", "new"] {
             args.0.take(input);
         }
-        if args.0.get("object").is_some() {
+        if let Some(before) = args.0.get("object") {
             let active = self.state.active.clone().ok_or_else(|| anyhow!("Nothing is picked"))?;
-            args.0.set("object", Value::Text(active));
+            let picked = self.state.picked.iter().cloned().map(Value::Text);
+            let again = match before {
+                Value::List(l) if l.len() > 1 && picked.len() > 0 => Value::List(picked.collect()),
+                _ => Value::Text(active),
+            };
+            args.0.set("object", again);
         }
         let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
@@ -983,6 +990,9 @@ fn named(command: &Command, args: &Args, before: &State) -> Name {
     let name = command.name.trim_end_matches("...");
     if command.menu.is_some_and(|m| m.0 == "Add") {
         return format!("Add {name}").into();
+    }
+    if let Some(name) = crate::commands::set_name(command, args, before) {
+        return name.into();
     }
     let on = match args.objects(before) {
         Ok(all) if args.0.get("objects").is_some() => all,

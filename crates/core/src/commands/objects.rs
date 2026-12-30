@@ -174,24 +174,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "object value property",
-            inputs: vec![
-                text("object", "Object", ""),
-                text("param", "Setting", ""),
-                text("value", "Value", ""),
-            ],
-            ..plain(
-                "set_object_param",
-                "Set a Setting...",
-                ("Object", 7),
-                "Change one setting of an object",
-                change(|e, a| {
-                    let value = a.0.get("value").cloned().unwrap_or(Value::Null);
-                    set(e, &a.text("object").into(), a.text("param"), value)
-                }),
-            )
-        },
-        Command {
             words: "axes null locator helper parent",
             inputs: vec![
                 one_of(
@@ -350,7 +332,8 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
 
 /// What an object says that we know how to copy. The rest comes along as it is, and may still point at the original.
 fn is_known(what: &str) -> bool {
-    ["label", "node", "collections", "slant", "parent_inverse"].contains(&what) || object_setting(what).is_some()
+    ["label", "node", "collections", "slant", "parent_inverse", "locked"].contains(&what)
+        || object_setting(what).is_some()
 }
 
 fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
@@ -557,7 +540,8 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
+/// Gives a setting of an object another value, with all that hangs on it.
+pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Result<()> {
     if param == "label" {
         let args = [
             ("objects", Value::List([Value::Text(id.clone())].into())),
