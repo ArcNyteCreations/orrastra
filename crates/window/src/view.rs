@@ -48,7 +48,6 @@ impl Inside {
             number,
         );
         self.drag = Some((drag, from.is_some()));
-        self.dragged = false;
         ui.again(0.0);
     }
 
@@ -76,13 +75,10 @@ impl Inside {
             if ui.moved() != [0.0; 2] || turned || held != self.held {
                 self.held = held;
                 self.desk.ask(drag.ask(&self.look.camera, to));
-                self.dragged = true;
             }
         }
         if ui.key("Escape") || ui.pressed(Button::Right) {
-            if self.dragged {
-                self.desk.run("undo", []);
-            }
+            self.desk.take_back(drag.number);
             self.drag = None;
         } else if ui.pressed(Button::Left) || ui.key("Return") {
             self.drag = None;

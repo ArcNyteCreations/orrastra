@@ -3,7 +3,7 @@
 //! the other.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use ash::vk;
@@ -61,10 +61,15 @@ impl Turns {
     /// Whether [`Turns::begin`] would give a turn at once, after waiting for `patience` at most. With `alone` also the last
     /// one has to be over, so that the card has nothing else of ours.
     pub fn free(&mut self, alone: bool, patience: Duration) -> Result<bool> {
-        let turn = if alone { 1 - self.next } else { self.next };
-        // the last is never over before the one before it
-        let turn = self.turns[turn].as_mut().expect("given back when its work ends");
-        turn.wait(patience)
+        let end = Instant::now().checked_add(patience);
+        for i in [self.next, 1 - self.next].into_iter().take(if alone { 2 } else { 1 }) {
+            let turn = self.turns[i].as_mut().expect("given back when its work ends");
+            let left = end.map_or(patience, |e| e.saturating_duration_since(Instant::now()));
+            if !turn.wait(left)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Waits until the card has done everything handed over so far.

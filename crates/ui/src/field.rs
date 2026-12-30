@@ -10,6 +10,9 @@ use crate::theme as t;
 use crate::ui::{Button, Cursor, Event, Id, Ui};
 use crate::{Face, Text};
 
+/// Every letter typed lays out the whole text again, so longer ones would hold up the window.
+const LONGEST: usize = 50_000;
+
 /// A text somebody is typing.
 pub(crate) struct Editing {
     editor: PlainEditor<()>,
@@ -75,6 +78,13 @@ impl Ui {
 
     /// A field with this text in it. Escape brings the old text back.
     pub fn field(&mut self, id: Id, r: Rect, value: &str, how: Field) -> Option<Typed> {
+        if value.len() > LONGEST && !self.typing(id) {
+            self.framed(r, t::INPUT, t::EDGE, t::RADIUS);
+            let text = "Too long to edit here";
+            self.label(r.shrink(8.0, 0.0), text, Face::Plain, t::BODY, t::TEXT_OFF);
+            self.say_field(id, r, text, how, None);
+            return None;
+        }
         let touch = self.touch(id, r);
         self.stop(id);
         if touch.hover {
@@ -134,6 +144,7 @@ impl Ui {
                 }
             }
             // What a field understands is not for the rest of the window.
+            let under = self.layer == 0;
             self.keys.retain(|k| {
                 let ours = !k.ctrl && !k.alt && !(k.key.len() > 1 && k.key.starts_with('F')) && k.key != "Tab";
                 let edits = [
@@ -151,6 +162,11 @@ impl Ui {
                 ];
                 !ours && !(k.ctrl && !k.alt && edits.contains(&&*k.key))
             });
+            // A key for the window, such as Ctrl+S, means the scene with what was typed. (Ctrl and Alt together write letters.)
+            let away = |k: &crate::Stroke| k.ctrl != k.alt || k.key.len() > 1 && k.key.starts_with('F');
+            if over.is_none() && under && !how.lines && !e.editor.is_composing() && self.keys.iter().any(away) {
+                over = Some(Typed::Done);
+            }
         }
         let text = e.editor.raw_text().to_owned();
         if text != before {
@@ -494,11 +510,18 @@ fn product(t: &[char], at: &mut usize) -> Option<f64> {
 }
 
 fn part(t: &[char], at: &mut usize) -> Option<f64> {
+    let mut sign = 1.0;
+    while let Some(c @ ('+' | '-')) = t.get(*at) {
+        *at += 1;
+        sign = if *c == '-' { -sign } else { sign };
+    }
+    plain(t, at).map(|x| sign * x)
+}
+
+fn plain(t: &[char], at: &mut usize) -> Option<f64> {
     let c = *t.get(*at)?;
     *at += 1;
     match c {
-        '-' => return Some(-part(t, at)?),
-        '+' => return part(t, at),
         '(' => {
             if *at > 60 {
                 return None;

@@ -593,6 +593,10 @@ impl Ui {
         self.popup.as_ref().is_some_and(|p| p.id == id)
     }
 
+    pub fn something_open(&self) -> bool {
+        self.popup.is_some()
+    }
+
     pub fn shut(&mut self) {
         self.popup = None;
         self.asks.again = Some(0.0);

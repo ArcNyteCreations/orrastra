@@ -32,7 +32,7 @@ pub struct Drag {
     pub axis: Option<usize>,
     /// The middle of what is picked when it began.
     pub middle: [f64; 3],
-    number: u64,
+    pub number: u64,
     start: [f64; 2],
 }
 

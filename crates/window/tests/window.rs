@@ -28,6 +28,12 @@ fn a_tool_is_found_by_name_and_its_settings_are_typed() {
     s.key("Return");
     s.until(|n| n.undo.as_deref() == Some("Set a Setting"));
     assert_eq!(setting(&s, "radius"), 0.75.into());
+    s.click_on("Radius");
+    s.key("Ctrl+A");
+    s.write(&("-".repeat(20_000) + "0.75")); // once too deep for the thread
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!(setting(&s, "radius"), 0.75.into());
     // dragging a number is one step to undo, however many moves it takes
     let (_, r) = s.find("Height").unwrap();
     let was = setting(&s, "height");
@@ -143,6 +149,50 @@ fn closing_asks_about_what_is_not_saved() {
     assert!(s.window.closed());
     assert_eq!(orrastra_scene::open(&path).unwrap().objects().len(), 1);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn another_scene_takes_no_unsaved_work_away() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cylinder", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.key("Ctrl+N");
+    s.step(vec![]);
+    s.key("Delete"); // not for what lies behind the question
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(s.now().scene.objects().len(), 1);
+
+    // What is still being typed is part of the work, for saving and for closing.
+    s.click_on("Radius");
+    s.key("Ctrl+A");
+    s.write("0.3");
+    s.key("Ctrl+S");
+    let path = std::env::temp_dir().join(format!("orrastra-typed-{}.orrun", std::process::id()));
+    let file = s.window.wants_file().expect("it has no file yet");
+    s.window.chosen(file, Some(&path));
+    s.until(|n| !n.changed());
+    let saved = orrastra_scene::open(&path).unwrap();
+    let (_, node) = saved.nodes().iter().next().unwrap();
+    assert_eq!(*node.setting("radius").unwrap(), 0.3.into());
+    s.click_on("Radius");
+    s.key("Ctrl+A");
+    s.write("0.4");
+    s.window.close();
+    s.until(|n| n.changed());
+    assert!(!s.window.closed(), "the last number is not saved");
+    s.key("Escape");
+
+    // A file that is dropped on the window asks too.
+    s.window.chosen(orrastra_window::File::Open, Some(&path));
+    s.step(vec![]);
+    s.step(vec![]);
+    s.click_on("Don't Save");
+    s.until(|n| n.undo.as_deref() == Some("Open"));
+    assert_eq!(s.now().scene.nodes().len(), 1);
+    std::fs::remove_file(path).unwrap();
+    s.key("Ctrl+N");
+    s.until(|n| n.scene.objects().is_empty());
 }
 
 /// A wire is drawn from plug to plug with the mouse, and taken out again.

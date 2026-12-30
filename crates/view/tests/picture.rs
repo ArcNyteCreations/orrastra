@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use orrastra_core::{Camera, hall};
 use orrastra_gpu::{Card, Turns};
+use orrastra_scene::{Map, Node, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Viewer};
 
 #[test]
@@ -69,4 +70,39 @@ fn a_click_picks_what_is_seen() {
         assert!(all > 300 && same * 100 >= all * 99, "{same} of {all} places");
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// Files can hold these; one of them once took all the memory, the other never ended.
+#[test]
+fn shapes_made_of_themselves_are_drawn_in_part() {
+    let object = |scene: &mut Scene, node: &str| {
+        let mut o = Map::default();
+        o.set("node", Value::Text(node.into()));
+        scene.set_object("thing", o);
+    };
+    let boolean = || Node::new("field_boolean", Map::default(), [0.0; 2]);
+    // Each is the one before it, twice.
+    let mut twice = Scene::new();
+    twice.set_node("n0", Node::new("field_box", Map::default(), [0.0; 2]));
+    for i in 1..60 {
+        let (from, to) = (format!("n{}", i - 1), format!("n{i}"));
+        twice.set_node(&to, boolean());
+        twice.add_wire(Wire::new(&from, "field", &to, "a"));
+        twice.add_wire(Wire::new(&from, "field", &to, "b"));
+    }
+    object(&mut twice, "n59");
+    let mut ring = Scene::new();
+    ring.set_node("box", Node::new("field_box", Map::default(), [0.0; 2]));
+    ring.set_node("a", boolean());
+    ring.set_node("b", boolean());
+    for (from, to, into) in [("box", "a", "a"), ("b", "a", "b"), ("a", "b", "a")] {
+        ring.add_wire(Wire::new(from, "field", to, into));
+    }
+    object(&mut ring, "a");
+    for scene in [twice, ring] {
+        let parts = Parts::of(&scene, &Parts::default(), || Ok(())).unwrap();
+        assert!(parts.all.len() == 1 && parts.all[0].partly);
+        let again = Parts::of(&scene, &parts, || Ok(())).unwrap();
+        assert!(Arc::ptr_eq(&parts.all[0], &again.all[0]), "nothing changed");
+    }
 }

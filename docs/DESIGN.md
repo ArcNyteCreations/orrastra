@@ -149,6 +149,9 @@ Three clocks, because a window whose thread always answers can still stand still
 2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: `frameSwapped`.
 3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in.
 
+What they do not say: the third ends with the first picture made after the input. The panels and the 3D view follow a changed scene a moment later, so
+there the hand can be ahead of what it changes. The painter also counts waiting for the screen as work of the card. Both are to be looked at on the first run with a real card.
+
 `core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; each window plays it through its own toolkit's way
 in (*Window > Speed Trial*, or `orrastra --trial`). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
 

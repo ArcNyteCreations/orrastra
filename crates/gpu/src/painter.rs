@@ -17,6 +17,8 @@ use crate::{Card, Image, Screen, Turns, Work};
 const LAST: Duration = Duration::from_secs(2);
 /// A picture that keeps the card busy for longer is a slow one: a second one would only wait behind it, and be old by then.
 const SLOW: Duration = Duration::from_millis(16);
+/// Below this it is fast again. Between the two it stays what it was, so the window doesn't change its ways all the time.
+const FAST: Duration = Duration::from_millis(12);
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -138,13 +140,16 @@ fn paint<T>(
             waiting.free &= next.is_none();
             next
         };
-        let mut work = turns.begin(Duration::ZERO)?.expect("it is free");
         if next.is_some() {
             now = next;
+            again = true;
             told = false;
             owed += 1;
         }
         let Some((what, size)) = &now else { continue };
+        let Some(mut work) = turns.begin(Duration::ZERO)? else {
+            continue;
+        };
         let seen = size.map(|s| s.max(1));
         if canvas.as_ref().is_none_or(|c| c.size() != seen) {
             canvas = Some(Image::new(card, seen, Format::Color)?);
@@ -182,7 +187,8 @@ fn watch(card: &Card, pictures: Receiver<Sent>, slow: &AtomicBool, tell: &impl F
         }
         let now = Instant::now();
         let began = last.map_or(sent.handed, |l| l.max(sent.handed));
-        slow.store(now - began > SLOW, Ordering::Relaxed);
+        let limit = if slow.load(Ordering::Relaxed) { FAST } else { SLOW };
+        slow.store(now - began > limit, Ordering::Relaxed);
         last = Some(now);
         for _ in 0..sent.pictures {
             tell(News::Shown(now));

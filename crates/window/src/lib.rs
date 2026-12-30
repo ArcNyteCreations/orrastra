@@ -54,7 +54,6 @@ struct Inside {
     nodes: Nodes,
     /// What is dragged in the view, and whether the mouse was in the view yet.
     drag: Option<(Drag, bool)>,
-    dragged: bool,
     /// Ctrl and Shift, as the drag last saw them.
     held: (bool, bool),
     view_area: Rect,
@@ -84,23 +83,38 @@ struct Inside {
     side: f32,
     list: f32,
     panel: f32,
-    /// Closing waits for an answer, or for a save.
-    closing: Closing,
+    /// What waits because it would take away a scene that may not be saved.
+    leaving: Option<Leaving>,
+    closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Closing {
-    No,
+struct Leaving {
+    then: Then,
+    at: At,
+}
+
+/// What comes once nothing can be lost.
+enum Then {
+    Close,
+    Do(&'static str),
+    Open(std::path::PathBuf),
+}
+
+enum At {
+    /// Waits until the scene has all the person did, then sees whether it is saved.
+    Looks,
     Asks,
-    Saves(Instant),
-    Yes,
+    /// Since when, and the version that was saved before.
+    Saves(Instant, u64),
 }
 
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
     version: u64,
     done: Arc<Mutex<Arc<T>>>,
+    /// A job holds this too until it is over.
+    works: Arc<()>,
 }
 
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
@@ -108,6 +122,7 @@ impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
         Worked {
             version: 0,
             done: Arc::default(),
+            works: Arc::default(),
         }
     }
 }
@@ -117,7 +132,8 @@ impl<T: Send + Sync + 'static> Worked<T> {
         self.done.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Has it worked out anew when `version` is new.
+    /// Has it worked out anew when `version` is new. What is being worked out gets done first: in a drag there is always a
+    /// newer version, and stopping for each would show none of them.
     fn keep_up(
         &mut self,
         desk: &Desk,
@@ -125,23 +141,27 @@ impl<T: Send + Sync + 'static> Worked<T> {
         version: u64,
         work: impl FnOnce(&T, &orrastra_core::Job) -> Result<T> + Send + 'static,
     ) {
-        if self.version == version {
+        if self.version == version || Arc::strong_count(&self.works) > 1 {
             return;
         }
         self.version = version;
-        let (old, done, waker) = (self.get(), self.done.clone(), desk.clone());
+        let (old, done, works, waker) = (self.get(), self.done.clone(), self.works.clone(), desk.clone());
         desk.jobs().start(
             name,
             name,
             move |job| work(&old, job),
-            move |new| match new {
-                Ok(new) => {
-                    let old =
-                        std::mem::replace(&mut *done.lock().unwrap_or_else(PoisonError::into_inner), Arc::new(new));
-                    waker.used(old);
-                    waker.wake();
+            move |new| {
+                let new = new.map(|new| {
+                    std::mem::replace(&mut *done.lock().unwrap_or_else(PoisonError::into_inner), Arc::new(new))
+                });
+                drop(works); // before the window looks again
+                match new {
+                    Ok(old) => {
+                        waker.used(old);
+                        waker.wake();
+                    }
+                    Err(e) => waker.tell(&format!("{e:#}"), true),
                 }
-                Err(e) => waker.tell(&format!("{e:#}"), true),
             },
         );
     }
@@ -158,7 +178,6 @@ impl Window {
                 parts: Worked::default(),
                 nodes: Nodes::default(),
                 drag: None,
-                dragged: false,
                 held: (false, false),
                 view_area: Rect::default(),
                 list_area: Rect::default(),
@@ -182,7 +201,8 @@ impl Window {
                 side: 320.0,
                 list: 0.42,
                 panel: 0.5,
-                closing: Closing::No,
+                leaving: None,
+                closed: false,
                 speeds: Speeds::default(),
                 now,
                 desk,
@@ -202,11 +222,12 @@ impl Window {
     /// The person wants to close. Goes on in pictures until [`Window::closed`].
     pub fn close(&mut self) {
         self.inside.look.quit = true;
+        self.ui.focus = None; // what is still being typed goes into the scene first
     }
 
     /// Nothing is left to ask: the window can go.
     pub fn closed(&self) -> bool {
-        self.inside.closing == Closing::Yes
+        self.inside.closed
     }
 
     /// A file has to be chosen. Answer with [`Window::chosen`].
@@ -216,17 +237,12 @@ impl Window {
 
     /// The person chose a file, or none.
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
-        let Some(path) = path else {
-            self.inside.closing = Closing::No;
-            return;
-        };
-        let id = match file {
-            File::Open => "load_scene",
-            File::Save => "save_scene",
-        };
-        self.inside
-            .desk
-            .run(id, [("path", path.to_string_lossy().as_ref().into())]);
+        match (file, path) {
+            (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
+            (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
+            (File::Save, None) => self.inside.leaving = None,
+            (File::Open, None) => {}
+        }
     }
 
     /// How fast the window was of late.
@@ -353,6 +369,14 @@ impl Inside {
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
             ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
+            ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
+            _ => self.go_now(ui, command),
+        }
+    }
+
+    /// The same when nothing can be lost any more.
+    fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
+        match (command.id, command.run) {
             ("load_scene", _) => self.file = Some(File::Open),
             ("save_scene", _) => self.file = Some(File::Save),
             ("save", _) if self.now.file.is_none() => self.file = Some(File::Save),
@@ -371,7 +395,8 @@ impl Inside {
     }
 
     fn shortcuts(&mut self, ui: &mut Ui, view: Rect) {
-        if self.drag.is_some() || self.form.is_some() || self.look.search {
+        // What lies over the window has the keys to itself.
+        if self.drag.is_some() || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
         let at = match () {
@@ -408,37 +433,70 @@ impl Inside {
         self.desk.run("select", [("nodes", nodes), ("how", how.into())]);
     }
 
-    /// Closing, with a question when something is not saved.
+    fn with_file(&self, id: &str, path: &std::path::Path) {
+        self.desk.run(id, [("path", path.to_string_lossy().as_ref().into())]);
+    }
+
+    /// For all that takes the scene away: first asks about what is not saved.
+    fn leave_for(&mut self, ui: &mut Ui, then: Then) {
+        if self.leaving.as_ref().is_some_and(|l| matches!(l.at, At::Saves(..))) {
+            return; // the answer is given and being done
+        }
+        ui.focus = None;
+        ui.again(0.0);
+        self.leaving = Some(Leaving { then, at: At::Looks });
+    }
+
+    /// Takes the next step of what waits in `leaving`.
     fn leave(&mut self, ui: &mut Ui, whole: Rect) {
-        if std::mem::take(&mut self.look.quit) && self.closing == Closing::No {
-            self.closing = if self.now.changed() {
-                Closing::Asks
-            } else {
-                Closing::Yes
-            };
-            if self.closing == Closing::Asks {
+        if std::mem::take(&mut self.look.quit) {
+            self.leave_for(ui, Then::Close);
+        }
+        let Some(leaving) = &mut self.leaving else { return };
+        match leaving.at {
+            At::Looks if self.desk.behind() => ui.again(0.0),
+            At::Looks if self.desk.now().changed() => {
+                leaving.at = At::Asks;
                 ui.open(Id::of("leave"), whole);
             }
-        }
-        match self.closing {
-            Closing::Asks => match self.ask_to_save(ui, whole) {
-                Some(form::Answer::Save) => {
-                    self.closing = Closing::Saves(Instant::now());
-                    self.go(ui, "save");
+            At::Looks => self.left(ui),
+            At::Asks => {
+                let first = match leaving.then {
+                    Then::Close => "before closing",
+                    _ => "first",
+                };
+                let answer = self.ask_to_save(ui, whole, first);
+                let Some(leaving) = &mut self.leaving else { return };
+                match answer {
+                    Some(form::Answer::Save) => {
+                        leaving.at = At::Saves(Instant::now(), self.now.saved);
+                        self.go(ui, "save");
+                    }
+                    Some(form::Answer::DontSave) => self.left(ui),
+                    Some(form::Answer::Cancel) => self.leaving = None,
+                    None => {}
                 }
-                Some(form::Answer::DontSave) => self.closing = Closing::Yes,
-                Some(form::Answer::Cancel) => self.closing = Closing::No,
-                None => {}
-            },
-            Closing::Saves(_) if !self.now.changed() => self.closing = Closing::Yes,
-            // it could not be saved: the window stays, and says why
-            Closing::Saves(since) if self.desk.notice().is_some_and(|n| n.bad && n.at > since) => {
-                self.closing = Closing::No;
             }
-            _ => {}
+            // It is on disk. What was changed meanwhile is asked about again.
+            At::Saves(_, before) if self.now.saved != before => {
+                leaving.at = At::Looks;
+                ui.again(0.0);
+            }
+            // it could not be saved: the scene stays, and the window says why
+            At::Saves(since, _) if self.desk.notice().is_some_and(|n| n.bad && n.at > since) => self.leaving = None,
+            At::Saves(..) => {}
         }
-        if self.closing == Closing::Yes {
-            ui.again(0.0);
+    }
+
+    fn left(&mut self, ui: &mut Ui) {
+        match self.leaving.take().map(|l| l.then) {
+            Some(Then::Close) => {
+                self.closed = true;
+                ui.again(0.0);
+            }
+            Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
+            Some(Then::Open(path)) => self.with_file("load_scene", &path),
+            None => {}
         }
     }
 

@@ -283,8 +283,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 "New",
                 ("File", 0),
                 "Start an empty scene",
-                outside(|d, _, _| {
-                    d.put(orrastra_scene::Scene::new(), None);
+                outside(|d, s, _| {
+                    d.put(orrastra_scene::Scene::new(), None, s.version);
                     Ok(())
                 }),
             )
@@ -298,8 +298,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 "Open...",
                 ("File", 0),
                 "Open a scene file",
-                outside(|d, _, a| {
-                    d.open_file(path(a)?);
+                outside(|d, s, a| {
+                    d.open_file(path(a)?, s.version);
                     Ok(())
                 }),
             )
@@ -311,10 +311,10 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 "Storage Hall",
                 ("File", 0),
                 "Open a made-up scene of 2,406 objects and 5,832 nodes, to try things in",
-                outside(|d, _, _| {
-                    let desk = d.clone();
+                outside(|d, s, _| {
+                    let (desk, over) = (d.clone(), s.version);
                     let put = move |scene| match scene {
-                        Ok(scene) => desk.put(scene, None),
+                        Ok(scene) => desk.put(scene, None, over),
                         Err(e) => desk.tell(&format!("{e:#}"), true),
                     };
                     d.jobs().start("open", "Building the hall", |_| Ok(crate::hall()), put);

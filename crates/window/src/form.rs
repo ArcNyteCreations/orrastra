@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What floats over the window: search, the inputs of a tool, and the question before closing. The inputs come from the list
+//! What floats over the window: search, the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, State, search};
@@ -324,7 +324,7 @@ impl Inside {
         }
     }
 
-    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect) -> Option<Answer> {
+    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str) -> Option<Answer> {
         let id = Id::of("leave");
         if !ui.is_open(id) {
             return Some(Answer::Cancel);
@@ -334,7 +334,7 @@ impl Inside {
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
-            let ask = format!("Save {} before closing?", self.now.name());
+            let ask = format!("Save {} {first}?", self.now.name());
             ui.label(inner.top(24.0), &ask, Face::Strong, t::TITLE, t::TEXT);
             let more = "What changed since the last save is lost otherwise.";
             ui.label(inner.top(24.0), more, Face::Plain, t::BODY, t::TEXT_FAINT);

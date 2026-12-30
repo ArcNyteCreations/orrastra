@@ -171,6 +171,17 @@ fn what_is_dropped_goes_when_the_card_is_done() {
         work.part("b");
     }
     assert!(begin(&mut turns) && begin(&mut turns));
+
+    // Nor does it hide that the card is busy with the one before it.
+    let big = Image::new(&card, [4096, 4096], Format::Color).unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    for _ in 0..20 {
+        work.paint(&big, None, Some([0.0; 4]), |_| {});
+    }
+    work.send().unwrap();
+    drop(turns.begin(Duration::MAX).unwrap().unwrap());
+    assert!(turns.free(true, Duration::MAX).unwrap());
+    assert!(turns.begin(Duration::ZERO).unwrap().is_some());
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
 

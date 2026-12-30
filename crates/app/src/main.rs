@@ -324,6 +324,9 @@ impl ApplicationHandler<What> for App {
         open.access.process_event(&open.window, &event);
         match event {
             WindowEvent::CloseRequested => {
+                if open.window.is_minimized() == Some(true) {
+                    open.window.set_minimized(false); // to see the question, if there is one
+                }
                 open.inside.close();
                 open.changed(true);
             }

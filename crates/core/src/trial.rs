@@ -28,7 +28,7 @@ pub enum Part {
 
 const PARTS: [(Part, &str, f32); 7] = [
     (Part::Open, "turn the view while the hall opens", 4.0),
-    (Part::PanNodes, "drag 5,832 nodes", 6.0),
+    (Part::PanNodes, "pan over 5,832 nodes", 6.0),
     (Part::Turn, "turn the view of 2,406 objects", 6.0),
     (Part::Drag, "drag a number", 5.0),
     (Part::Type, "type while a scene opens", 4.0),

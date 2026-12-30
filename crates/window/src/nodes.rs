@@ -52,6 +52,8 @@ enum Grab {
         number: u64,
         by: [f32; 2],
         went: bool,
+        /// Clicked, though more are picked: when it isn't dragged, only this one is meant.
+        alone: Option<Name>,
     },
     /// A wire from this output of a card. It was in that input before.
     Wire {
@@ -381,7 +383,9 @@ impl Inside {
                     if more || !self.is_picked.contains(&c.name) {
                         self.select(std::slice::from_ref(&c.name), if more { "toggle" } else { "new" });
                     }
+                    let many = !more && self.is_picked.contains(&c.name) && self.is_picked.len() > 1;
                     Grab::Cards {
+                        alone: many.then(|| c.name.clone()),
                         number: (1 << 62) + ui.drag,
                         by: [0.0; 2],
                         went: false,
@@ -392,7 +396,7 @@ impl Inside {
             ui.drag += 1;
         }
         let zoom = self.nodes.zoom;
-        if let Some(Grab::Cards { number, by, went }) = &mut self.nodes.grab
+        if let Some(Grab::Cards { number, by, went, .. }) = &mut self.nodes.grab
             && !touch.pressed
             && moved != [0.0; 2]
         {
@@ -432,6 +436,11 @@ impl Inside {
                     self.desk.run("connect", args);
                 }
             }
+            Some(Grab::Cards {
+                went: false,
+                alone: Some(name),
+                ..
+            }) => self.select(&[name], "new"),
             Some(Grab::Box) => {
                 let start = self.nodes.on_canvas(ui.start);
                 let r = rect(

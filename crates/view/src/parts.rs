@@ -33,6 +33,16 @@ enum From {
     Wire(Arc<Wire>),
 }
 
+impl From {
+    fn is(&self, other: &From) -> bool {
+        match (self, other) {
+            (From::Node(a), From::Node(b)) => Arc::ptr_eq(a, b),
+            (From::Wire(a), From::Wire(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 /// Everything there is to see in a scene.
 #[derive(Clone, Default)]
 pub struct Parts {
@@ -128,11 +138,17 @@ impl Part {
     fn of(scene: &Scene, object: &Name, node: &Name, bodies: &mut HashSet<Arc<Body>>) -> Result<Option<Part>> {
         let mut making = Making {
             scene,
-            from: vec![],
+            path: vec![],
+            left: VISITS,
             partly: false,
         };
+        let mut from = vec![];
+        made_of(scene, node, |one| {
+            from.push(one);
+            true
+        });
         let mut pieces = vec![];
-        making.pieces(node, &Frame::NONE, &mut pieces, 0);
+        making.pieces(node, &Frame::NONE, &mut pieces);
         let Some(first) = pieces.first() else { return Ok(None) };
         let at = first.at;
         let body = match first.what {
@@ -169,28 +185,36 @@ impl Part {
             body,
             color: color(object),
             partly: making.partly,
-            from: making.from,
+            from,
         }))
     }
 
     /// Whether everything it was made of is still there, and nothing else.
     fn still(&self, scene: &Scene) -> bool {
         let mut from = self.from.iter();
-        let mut next = vec![self.node.clone()];
-        while let Some(name) = next.pop() {
-            let same = |node| matches!(from.next(), Some(From::Node(n)) if Arc::ptr_eq(n, node));
-            if !scene.nodes().get(&name).is_some_and(same) {
+        made_of(scene, &self.node, |one| from.next().is_some_and(|f| f.is(&one))) && from.next().is_none()
+    }
+}
+
+/// Goes through what a node is made of, each node once, always in the same order, for as long as `each` says so.
+fn made_of(scene: &Scene, node: &Name, mut each: impl FnMut(From) -> bool) -> bool {
+    let mut seen = HashSet::from([node.clone()]);
+    let mut next = vec![node.clone()];
+    while let Some(name) = next.pop() {
+        let Some(node) = scene.nodes().get(&name) else { continue };
+        if !each(From::Node(node.clone())) {
+            return false;
+        }
+        for wire in scene.wires_in(&name) {
+            if !each(From::Wire(wire.clone())) {
                 return false;
             }
-            for wire in scene.wires_in(&name) {
-                if !matches!(from.next(), Some(From::Wire(w)) if Arc::ptr_eq(w, wire)) {
-                    return false;
-                }
+            if seen.insert(wire.from.clone()) {
                 next.push(wire.from.clone());
             }
         }
-        from.next().is_none()
     }
+    true
 }
 
 /// A color of its own for each object, always the same one.
@@ -266,36 +290,37 @@ fn turned(degrees: [f64; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
+/// How many nodes one object is looked through for. A shape can be used twice by a shape that is used twice, and so on: far
+/// more of it than [`Recipe::MOST`] would ever be drawn.
+const VISITS: usize = 16 * Recipe::MOST;
+const DEEPEST: usize = 200;
+
 struct Making<'a> {
     scene: &'a Scene,
-    from: Vec<From>,
+    /// The nodes from the object's to this one.
+    path: Vec<Name>,
+    left: usize,
     partly: bool,
 }
 
 impl Making<'_> {
     /// What the shape at the end of this node is made of.
-    fn pieces(&mut self, name: &str, frame: &Frame, out: &mut Vec<Piece>, deep: usize) {
-        // Everything it depends on is noted first, in the order [`Part::still`] goes through it.
-        if deep == 0 {
-            let mut next = vec![Name::from(name)];
-            while let Some(name) = next.pop() {
-                let Some(node) = self.scene.nodes().get(&name) else {
-                    continue;
-                };
-                self.from.push(From::Node(node.clone()));
-                for wire in self.scene.wires_in(&name) {
-                    self.from.push(From::Wire(wire.clone()));
-                    next.push(wire.from.clone());
-                }
-            }
-        }
+    fn pieces(&mut self, name: &Name, frame: &Frame, out: &mut Vec<Piece>) {
         let Some(node) = self.scene.nodes().get(name) else {
             return;
         };
-        if deep > 200 {
+        // a file can hold wires that go in a circle, though the editor makes none
+        if self.left == 0 || self.path.len() == DEEPEST || self.path.contains(name) {
             self.partly = true;
             return;
         }
+        self.left -= 1;
+        self.path.push(name.clone());
+        self.pieces_of(name, node, frame, out);
+        self.path.pop();
+    }
+
+    fn pieces_of(&mut self, name: &str, node: &Node, frame: &Frame, out: &mut Vec<Piece>) {
         let setting = |s: &str| node.setting(s).or_else(|| Some(&kind(&node.kind)?.setting(s)?.default));
         let number = |s: &str| setting(s).and_then(Value::number).unwrap_or_default();
         let three = |s: &str| setting(s).and_then(Value::numbers::<3>).unwrap_or_default();
@@ -367,14 +392,14 @@ impl Making<'_> {
                 let (p, t) = (turn.out(pivot), three("translate"));
                 let inner = frame.then(std::array::from_fn(|i| t[i] + pivot[i] - p[i]), rotate, size);
                 if let Some(w) = inputs("field").next() {
-                    self.pieces(&w.from, &inner, out, deep + 1);
+                    self.pieces(&w.from, &inner, out);
                 }
                 return;
             }
             "field_boolean" => {
                 let Some(a) = inputs("a").next() else { return };
                 let mut made = vec![];
-                self.pieces(&a.from, frame, &mut made, deep + 1);
+                self.pieces(&a.from, frame, &mut made);
                 let size = mm(number("radius"));
                 let seam = match word("seam") {
                     "round" => Edge { size, flat: false },
@@ -387,7 +412,7 @@ impl Making<'_> {
                 };
                 for b in inputs("b") {
                     let mut other = vec![];
-                    self.pieces(&b.from, frame, &mut other, deep + 1);
+                    self.pieces(&b.from, frame, &mut other);
                     let plain = |all: &[Piece]| {
                         all.iter().all(|p| p.join == Join::Add) && all.iter().skip(1).all(|p| p.seam.size == 0.0)
                     };
