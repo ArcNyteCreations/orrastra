@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 
@@ -31,6 +31,8 @@ struct Waiting<T> {
 pub enum News {
     /// It took what was waiting: a good moment to make the next one, if something moves.
     Ready,
+    /// What it took last is on the screen since then.
+    Shown(Instant),
     /// It has stopped and draws nothing any more.
     Broke(anyhow::Error),
 }
@@ -96,18 +98,23 @@ fn paint<T>(
     let mut now: Option<(T, [u32; 2])> = None;
     let mut again = false; // what is on screen is not what it should be
     loop {
-        let next = {
+        {
             let waiting = lock(&shared.0);
-            let mut waiting = shared
+            let waiting = shared
                 .1
                 .wait_while(waiting, |w| w.next.is_none() && !w.over && !again)
                 .unwrap_or_else(PoisonError::into_inner);
             if waiting.over {
                 return turns.finish();
             }
-            waiting.next.take()
+        }
+        // First a free turn, then the newest picture: the other way round it would be one old by the time it is drawn.
+        let Some(mut work) = turns.begin(Duration::from_secs(1))? else {
+            continue;
         };
-        if next.is_some() {
+        let next = lock(&shared.0).next.take();
+        let new = next.is_some();
+        if new {
             now = next;
             tell(News::Ready);
         }
@@ -117,12 +124,11 @@ fn paint<T>(
             canvas = Some(Image::new(card, seen, Format::Color)?);
         }
         let canvas = canvas.as_ref().expect("just made");
-        let Some(mut work) = turns.begin(Duration::from_secs(1))? else {
-            again = true;
-            continue;
-        };
         draw(&mut work, canvas, what)?;
         again = !screen.show(work, canvas, *size)?;
+        if new {
+            tell(News::Shown(Instant::now()));
+        }
     }
 }
 

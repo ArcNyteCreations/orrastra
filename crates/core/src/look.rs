@@ -111,7 +111,11 @@ impl Camera {
         let side = |s: f64| std::array::from_fn(|i| (right[i] * x + up[i] * y) * s);
         if self.flat {
             let off: [f64; 3] = side(self.half());
-            return [std::array::from_fn(|i| eye[i] + off[i]), back.map(|b| -b)];
+            // without perspective, what is behind the eye is seen as well
+            return [
+                std::array::from_fn(|i| eye[i] + off[i] + back[i] * 100.0),
+                back.map(|b| -b),
+            ];
         }
         let off: [f64; 3] = side(SPREAD);
         let to: [f64; 3] = std::array::from_fn(|i| off[i] - back[i]);

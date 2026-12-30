@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The card finds the same surface through its cells as working out every step does. This is what keeps a cut from
+//! vanishing, or an edge from getting soft, when only a few steps are looked at.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytemuck::{Pod, Zeroable};
+use orrastra_field::{Cells, Edge, Join, Outline, Place, Recipe, Solid, Step, V3, add, dot, scale, sub, unit};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Memory, Turns};
+
+const CODE: Code = orrastra_gpu::code!("card");
+const RAYS: usize = 4000;
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Told {
+    steps: u64,
+    cells: u64,
+    low: V3,
+    size: f32,
+    count: [u32; 3],
+    many: u32,
+    rays: u64,
+    met: u64,
+    all: u32,
+    _gap: u32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+struct Met {
+    far: f32,
+    normal: V3,
+    step: u32,
+}
+
+/// Numbers that are the same in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, least: f32, most: f32) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        least + (most - least) * ((self.0 >> 40) as f32 / (1u64 << 24) as f32)
+    }
+
+    fn one_in(&mut self, n: u32) -> bool {
+        self.roll(0.0, n as f32) < 1.0
+    }
+
+    fn way(&mut self) -> V3 {
+        unit([self.roll(-1.0, 1.0), self.roll(-1.0, 1.0), self.roll(-1.0, 1.0) + 0.001])
+    }
+
+    fn edge(&mut self, most: f32) -> Edge {
+        Edge {
+            size: if self.one_in(2) { self.roll(0.0, most) } else { 0.0 },
+            flat: self.one_in(2),
+        }
+    }
+
+    /// A block with up to 50 cuts, grooves and raised pieces of every shape, all over it.
+    fn recipe(&mut self) -> Recipe {
+        let mut recipe = Recipe::default();
+        let many = self.roll(1.0, 50.0) as usize;
+        for i in 0..=many {
+            let first = i == 0;
+            let out = if first { [0.0, 0.0, 1.0] } else { self.way() };
+            let half = if first {
+                [100.0, 70.0]
+            } else {
+                [self.roll(1.0, 25.0), self.roll(1.0, 25.0)]
+            };
+            let deep = if first { 40.0 } else { self.roll(0.5, 40.0) };
+            let at = if first {
+                [0.0; 3]
+            } else {
+                [self.roll(-100.0, 100.0), self.roll(-70.0, 70.0), self.roll(-40.0, 40.0)]
+            };
+            let outline = match self.roll(0.0, 3.0) as u32 {
+                1 if !first => Outline::Circle,
+                2 if !first => Outline::Sides(self.roll(3.0, 9.0) as u32),
+                _ => Outline::Box,
+            };
+            let short = 0.45 * half[0].min(half[1]).min(deep);
+            let wall = if !first && self.one_in(4) {
+                self.roll(0.3, 3.0)
+            } else {
+                0.0
+            };
+            let edge = if wall > 0.0 { 0.45 * wall } else { short };
+            let copies = if !first && self.one_in(5) {
+                self.roll(2.0, 6.0) as u32
+            } else {
+                1
+            };
+            recipe.steps.push(Step {
+                solid: Solid {
+                    place: Place::on(at, out, [1.0, 0.0, 0.0]),
+                    outline,
+                    half,
+                    corner: self.edge(short),
+                    low: -deep,
+                    high: if first { 40.0 } else { 4.0 },
+                    low_edge: self.edge(edge),
+                    high_edge: self.edge(edge.min(2.0)),
+                    wall,
+                    copies,
+                    spacing: 2.3 * half[0],
+                },
+                join: if first || self.one_in(4) { Join::Add } else { Join::Cut },
+                seam: self.edge(40.0), // as far as the slider goes
+            });
+        }
+        recipe
+    }
+}
+
+fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
+    let [sort, meet] = ["sort", "meet"].map(|name| Compute::new(card, CODE, name).unwrap());
+    let grid = recipe.cells(48).unwrap();
+    let cells = Buffer::new(card, grid.many() * Cells::BYTES, Memory::Card).unwrap();
+    let bytes = (rays.len() * size_of::<Met>()) as u64;
+    let (met, seen) = (
+        Buffer::new(card, bytes, Memory::Card).unwrap(),
+        Buffer::new(card, bytes, Memory::Read).unwrap(),
+    );
+    let mut turns = Turns::new(card).unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    let told = Told {
+        steps: work.put(&recipe.packed().unwrap()).unwrap(),
+        cells: cells.address(),
+        low: grid.low,
+        size: grid.size,
+        count: grid.count,
+        many: recipe.steps.len() as u32,
+        rays: work.put(rays).unwrap(),
+        met: met.address(),
+        all: rays.len() as u32,
+        _gap: 0,
+    };
+    work.compute(&sort, &told, grid.count.map(|c| c.div_ceil(4)));
+    work.compute(&meet, &told, [told.all.div_ceil(64), 1, 1]);
+    work.copy(&met, 0, &seen, 0, bytes);
+    work.send().unwrap();
+    turns.finish().unwrap();
+    seen.read()
+}
+
+#[test]
+fn the_cells_lose_nothing() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let mut dice = Dice(1);
+    let (mut all, mut near, mut off) = (0, 0, 0);
+    for n in 0..30 {
+        let recipe = dice.recipe();
+        let rays: Vec<[V3; 2]> = (0..RAYS)
+            .map(|_| {
+                let to = [dice.roll(-100.0, 100.0), dice.roll(-70.0, 70.0), dice.roll(-40.0, 40.0)];
+                let from = scale(dice.way(), 400.0);
+                [from, unit(sub(to, from))]
+            })
+            .collect();
+        // nothing of the part lies outside the cells: a big seam can stand out over a low piece
+        let (low, high) = recipe.bounds().unwrap();
+        for i in 0..RAYS {
+            let mut p: V3 = std::array::from_fn(|a| dice.roll(low[a], high[a]));
+            p[i % 3] = if i % 2 == 0 { low[i % 3] } else { high[i % 3] };
+            let v = recipe.value(p).0;
+            assert!(v > -0.001, "recipe {n}: {p:?} at the border is {v} inside");
+        }
+        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
+            let want = recipe.hit(ray[0], ray[1]);
+            all += 1;
+            match want {
+                Some(want) if met.far >= 0.0 && (want.far - met.far).abs() < 0.01 => {
+                    near += 1;
+                    // which way it faces: only an edge under the ray may differ
+                    off += usize::from(dot(want.normal, met.normal) < 0.99);
+                }
+                None if met.far < 0.0 => near += 1,
+                _ => {
+                    // the card's answer still has to be a place on the surface, or a ray that only grazes it
+                    let at = add(
+                        ray[0],
+                        scale(ray[1], met.far.max(want.map_or(0.0, |w| w.far.min(met.far)))),
+                    );
+                    let v = recipe.value(at).0;
+                    assert!(
+                        met.far < 0.0 || v.abs() < 0.01,
+                        "recipe {n}: {met:?}, not {want:?}, value {v}"
+                    );
+                }
+            }
+        }
+    }
+    println!("{near} of {all} the same, {off} facing another way");
+    assert!(all - near < all / 1000, "{} of {all} rays differ", all - near);
+    assert!(off < all / 200, "{off} of {all} spots face another way");
+    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+}

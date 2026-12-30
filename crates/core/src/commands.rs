@@ -305,6 +305,24 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
             )
         },
         Command {
+            words: "practice demo test big hall",
+            ..plain(
+                "open_practice",
+                "Storage Hall",
+                ("File", 0),
+                "Open a made-up scene of 2,406 objects and 5,832 nodes, to try things in",
+                outside(|d, _, _| {
+                    let desk = d.clone();
+                    let put = move |scene| match scene {
+                        Ok(scene) => desk.put(scene, None),
+                        Err(e) => desk.tell(&format!("{e:#}"), true),
+                    };
+                    d.jobs().start("open", "Building the hall", |_| Ok(crate::hall()), put);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
             keys: &["Ctrl+S"],
             words: "write store",
             ..plain(

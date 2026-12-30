@@ -235,7 +235,8 @@ impl Desk {
         self.jobs().end();
     }
 
-    pub(crate) fn wake(&self) {
+    /// Asks the window for another picture, from any thread.
+    pub fn wake(&self) {
         (self.shared.wake)();
     }
 

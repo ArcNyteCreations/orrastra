@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Shapes as recipes: solids joined and cut one after another, with rounded or flat seams.
+//!
+//! The recipe is the truth. Nothing here samples it into a mesh or a grid: a question about the surface is answered by
+//! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
+//! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
+
+mod solid;
+mod vec3;
+
+use anyhow::{Result, ensure};
+
+pub use solid::{Edge, Outline, Place, Solid};
+pub use vec3::{V3, add, cross, dot, scale, sub, unit};
+
+/// How a step meets what the steps before it made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Join {
+    Add,
+    Cut,
+}
+
+/// One solid, and what it does to the shape so far. `seam` is the rounding or bevel where the two meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub solid: Solid,
+    pub join: Join,
+    pub seam: Edge,
+}
+
+/// Steps in the order they happen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recipe {
+    pub steps: Vec<Step>,
+}
+
+/// Where a ray meets the surface. `step` is the one that made that spot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub far: f32,
+    pub at: V3,
+    pub normal: V3,
+    pub step: usize,
+}
+
+/// A step as the graphics card reads it (`Step` in field.slang).
+pub type Packed = [[f32; 4]; 6];
+
+/// The cells a recipe is sorted into on the graphics card (`Field` in field.slang): the corner of the first, the side of
+/// each, and how many there are each way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cells {
+    pub low: V3,
+    pub size: f32,
+    pub count: [u32; 3],
+}
+
+impl Cells {
+    /// Bytes for each cell.
+    pub const BYTES: u64 = 20;
+
+    pub fn many(&self) -> u64 {
+        self.count.iter().map(|&c| u64::from(c)).product()
+    }
+}
+
+/// Stands for "nothing here yet": farther than any part is big.
+const FAR: f32 = 1.0e6;
+
+impl Recipe {
+    /// The most steps one recipe may have on the graphics card: a cell keeps one bit for each.
+    pub const MOST: usize = 128;
+
+    /// How far `p` is from the surface, negative inside the material, and which step made the nearest spot. Exact where
+    /// it is 0; farther away it is only a guide.
+    pub fn value(&self, p: V3) -> (f32, usize) {
+        let (v, _, owner) = self.look(p);
+        (v, owner)
+    }
+
+    /// The value, how far around `p` there is surely nothing, and the owner. A seam can make the value grow faster than
+    /// the distance, more so where many seams meet, so rays go by the second.
+    fn look(&self, p: V3) -> (f32, f32, usize) {
+        let (mut v, mut clear, mut owner) = (FAR, FAR, 0);
+        for (i, step) in self.steps.iter().enumerate() {
+            let (c, r) = (step.solid.value(p), step.seam.size);
+            let new = match step.join {
+                Join::Add if r > 0.0 => -step.seam.both(-v, -c),
+                Join::Add => v.min(c),
+                Join::Cut if r > 0.0 => step.seam.both(v, -c),
+                Join::Cut => v.max(-c),
+            };
+            clear = match step.join {
+                // the foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one
+                Join::Add => {
+                    let (near, other) = (clear.min(c), clear.max(c));
+                    near.min((near - 0.5 * r).max(other - r))
+                }
+                Join::Cut => clear.max(-c),
+            };
+            if new != v {
+                owner = i;
+            }
+            v = new;
+        }
+        (v, clear, owner)
+    }
+
+    /// Which way the surface faces at `p`.
+    pub fn normal(&self, p: V3) -> V3 {
+        const H: f32 = 0.02;
+        let corners = [[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]];
+        unit(
+            corners
+                .iter()
+                .fold([0.0; 3], |n, &c| add(n, scale(c, self.value(add(p, scale(c, H))).0))),
+        )
+    }
+
+    /// The first spot where a ray meets the surface from outside. `way` has length 1.
+    pub fn hit(&self, from: V3, way: V3) -> Option<Hit> {
+        let (low, high) = self.bounds()?;
+        let (mut enter, mut leave) = (0.0f32, f32::MAX);
+        for i in 0..3 {
+            let step = if way[i].abs() < 1.0e-9 { 1.0e-9 } else { way[i] };
+            let (a, b) = ((low[i] - from[i]) / step, (high[i] - from[i]) / step);
+            (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+        }
+        let mut far = enter;
+        for _ in 0..1000 {
+            if far > leave {
+                return None;
+            }
+            let at = add(from, scale(way, far));
+            let (v, clear, step) = self.look(at);
+            if v < 5.0e-4 {
+                let normal = self.normal(at);
+                return Some(Hit { far, at, normal, step });
+            }
+            far += clear.max(0.5 * v);
+        }
+        None
+    }
+
+    /// A box round everything the steps add.
+    pub fn bounds(&self) -> Option<(V3, V3)> {
+        let adds = self.steps.iter().filter(|s| s.join == Join::Add);
+        adds.fold(None, |all, step| {
+            let (c, d) = step.solid.bounds();
+            let Some((a, b)) = all else { return Some((c, d)) };
+            // the seam's foot lies within its size of both, and can stand out over a low piece
+            let r = step.seam.size;
+            Some((
+                std::array::from_fn(|i| a[i].min(c[i]).min(a[i].max(c[i]) - r)),
+                std::array::from_fn(|i| b[i].max(d[i]).max(b[i].min(d[i]) + r)),
+            ))
+        })
+    }
+
+    /// Cells round everything, `most` along the longest side. None for an empty recipe.
+    pub fn cells(&self, most: u32) -> Option<Cells> {
+        let (low, high) = self.bounds()?;
+        let sides = sub(high, low);
+        // a little more than needed, so the border lies in the open
+        let size = sides.iter().fold(0.0f32, |a, &b| a.max(b)) * 1.002 / most as f32;
+        let count = sides.map(|s| ((s * 1.002 / size).ceil() as u32).clamp(1, most));
+        let more: V3 = std::array::from_fn(|i| 0.5 * (count[i] as f32 * size - sides[i]));
+        Some(Cells {
+            low: sub(low, more),
+            size,
+            count,
+        })
+    }
+
+    /// The steps as the graphics card reads them.
+    pub fn packed(&self) -> Result<Vec<Packed>> {
+        ensure!(
+            self.steps.len() <= Self::MOST,
+            "a part can have at most {} steps for now, and this one has {}",
+            Self::MOST,
+            self.steps.len()
+        );
+        Ok(self.steps.iter().map(Step::packed).collect())
+    }
+}
+
+impl Step {
+    fn packed(&self) -> Packed {
+        let Solid {
+            place,
+            outline,
+            half,
+            corner,
+            low,
+            high,
+            low_edge,
+            high_edge,
+            wall,
+            copies,
+            spacing,
+        } = self.solid;
+        let sides = match outline {
+            Outline::Box => 0,
+            Outline::Circle => 1,
+            Outline::Sides(n) => n.clamp(3, 64),
+        };
+        let second = match outline {
+            Outline::Sides(_) => (std::f32::consts::PI / sides as f32).cos(),
+            _ => half[1],
+        };
+        let bits = [
+            self.join == Join::Cut,
+            self.seam.flat,
+            corner.flat,
+            low_edge.flat,
+            high_edge.flat,
+        ];
+        let word = bits
+            .iter()
+            .enumerate()
+            .fold(sides, |w, (i, &on)| w | u32::from(on) << (8 + i));
+        let row = |v: V3, w: f32| [v[0], v[1], v[2], w];
+        [
+            row(place.at, f32::from_bits(word)),
+            row(place.x, half[0]),
+            row(place.y, second),
+            row(place.out, corner.size),
+            [low, high, low_edge.size, high_edge.size],
+            [wall, self.seam.size, spacing, copies.max(1) as f32],
+        ]
+    }
+}

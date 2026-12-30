@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use bytemuck::{Pod, Zeroable};
+use orrastra_field::{Cells, Packed};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Work};
+use orrastra_scene::Name;
+
+use crate::body::Body;
+use crate::parts::Parts;
+
+const CODE: Code = orrastra_gpu::code!("view");
+const BEFORE: f32 = 1.0e5; // without perspective: how far before the eye a ray starts, in millimeters, as `Camera::ray`
+
+/// Where the picture is taken from, in meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eye {
+    pub at: [f64; 3],
+    /// To the right, up and back toward the person, each of length 1.
+    pub axes: [[f64; 3]; 3],
+    /// Half the picture's height: at distance 1, or everywhere without perspective.
+    pub half: f64,
+    pub flat: bool,
+}
+
+/// What a picture shows.
+#[derive(Clone)]
+pub struct Shown {
+    pub parts: Parts,
+    pub picked: Arc<[Name]>,
+    pub eye: Eye,
+    /// Each object in its own color.
+    pub colors: bool,
+    pub grid: bool,
+}
+
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+struct Field {
+    steps: u64,
+    cells: u64,
+    low: [f32; 3],
+    size: f32,
+    count: [u32; 3],
+    many: u32,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Thing {
+    field: Field,
+    at: [f32; 3],
+    color: u32,
+    low: [f32; 3],
+    flags: u32,
+    high: [f32; 3],
+    unit: f32,
+}
+
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+struct View {
+    right: [f32; 3],
+    aspect: f32,
+    up: [f32; 3],
+    spread: f32,
+    back: [f32; 3],
+    flat: u32,
+    size: [f32; 2],
+    before: f32,
+    grid: u32,
+    ground: [f32; 3],
+    major: f32,
+    from: u32,
+    to: u32,
+    _gap: [u32; 2],
+}
+
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+struct Told {
+    view: u64,
+    things: u64,
+    field: Field,
+}
+
+/// Draws the 3D view into a picture of its own. Lives on the thread that draws.
+pub struct Viewer {
+    card: Arc<Card>,
+    sort: Compute,
+    finish: Compute,
+    outside: Paint,
+    inside: Paint,
+    behind: Paint,
+    store: Buffer,
+    used: u64,
+    /// What is in the store.
+    bodies: HashMap<Arc<Body>, Field>,
+    images: Option<[Image; 3]>,
+}
+
+impl Viewer {
+    pub fn new(card: &Arc<Card>) -> Result<Viewer> {
+        let how = How {
+            into: Format::Color,
+            over: false,
+            sorts: true,
+        };
+        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
+        Ok(Viewer {
+            card: card.clone(),
+            sort: Compute::new(card, CODE, "sort")?,
+            finish: Compute::new(card, CODE, "finish")?,
+            outside: paint("corner", "color")?,
+            inside: paint("corner_inside", "color_inside")?,
+            behind: paint("whole", "behind")?,
+            store: Buffer::new(card, 16 << 20, Memory::Card)?,
+            used: 0,
+            bodies: HashMap::new(),
+            images: None,
+        })
+    }
+
+    /// Draws, and gives the picture. It is the same image until the size changes.
+    pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
+        let size = size.map(|s| s.max(1));
+        self.keep(work, &shown.parts)?;
+        if self.images.as_ref().is_none_or(|i| i[0].size() != size) {
+            let image = |format| Image::new(&self.card, size, format);
+            self.images = Some([image(Format::Color)?, image(Format::Depth)?, image(Format::Color)?]);
+        }
+        let [color, depth, done] = self.images.as_ref().expect("just made");
+        let eye = &shown.eye;
+        let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
+        let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
+        // The ground's lines are a meter, ten or a hundred apart, whatever leaves a few in the picture.
+        let tall = if eye.flat {
+            eye.half
+        } else {
+            eye.at[2].abs().max(0.05) * eye.half
+        };
+        let major = 1000.0 * 10f64.powf((tall * 2.0).log10().ceil().clamp(-3.0, 5.0));
+        let view = View {
+            right,
+            aspect: size[0] as f32 / size[1] as f32,
+            up,
+            spread: (eye.half * if eye.flat { 1000.0 } else { 1.0 }) as f32,
+            back,
+            flat: eye.flat.into(),
+            size: size.map(|s| s as f32),
+            before: BEFORE,
+            grid: shown.grid.into(),
+            ground: from_eye([0.0; 3]),
+            major: major as f32,
+            from: color.number(),
+            to: done.number(),
+            ..View::default()
+        };
+        let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
+        let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
+        for part in shown.parts.all.iter() {
+            let at = from_eye(part.at);
+            let unit = part.body.unit;
+            let (low, high) = (part.body.low.map(|x| x * unit), part.body.high.map(|x| x * unit));
+            let reach = (0..3)
+                .map(|i| low[i].abs().max(high[i].abs()).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            let dot = |a: [f32; 3]| (0..3).map(|i| a[i] * at[i]).sum::<f32>();
+            let ahead = -dot(back);
+            // out of the picture
+            let half = |wide: f32| {
+                if eye.flat {
+                    view.spread * wide
+                } else {
+                    ahead.max(0.0) * view.spread * wide
+                }
+            };
+            let slack = reach
+                * (1.0
+                    + if eye.flat {
+                        0.0
+                    } else {
+                        view.spread * view.aspect.max(1.0)
+                    });
+            if ahead < -reach || dot(right).abs() > half(view.aspect) + slack || dot(up).abs() > half(1.0) + slack {
+                continue;
+            }
+            let rgb = if shown.colors { part.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);
+            let thing = Thing {
+                field: self.bodies[&part.body],
+                at,
+                color: rgb[0] | rgb[1] << 8 | rgb[2] << 16,
+                low,
+                flags: u32::from(picked.contains(&part.node)) | u32::from(part.body.is_round()) << 1,
+                high,
+                unit,
+            };
+            let inside = !eye.flat && (0..3).all(|i| at[i] + low[i] < 2.0 && at[i] + high[i] > -2.0);
+            if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
+        }
+        // the nearest first, so the card can skip most of what is hidden
+        things.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (many, all) = (things.len() as u32, things.len() + around.len());
+        let list: Vec<Thing> = things.into_iter().chain(around).map(|t| t.1).collect();
+        let told = Told {
+            view: work.put(&[view])?,
+            things: work.put(&list)?,
+            field: Field::default(),
+        };
+        work.paint(color, Some(depth), Some([0.0; 4]), |p| {
+            p.draw(&self.behind, &told, 3, 1);
+            if many > 0 {
+                p.draw(&self.outside, &told, 36, many);
+            }
+            if all as u32 > many {
+                let rest = Told {
+                    things: told.things + u64::from(many) * size_of::<Thing>() as u64,
+                    ..told
+                };
+                p.draw(&self.inside, &rest, 36, all as u32 - many);
+            }
+        });
+        work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        Ok(done)
+    }
+
+    /// Sees to it that the card has every body.
+    fn keep(&mut self, work: &mut Work, parts: &Parts) -> Result<()> {
+        let bytes = |b: &Body| {
+            let steps = size_of_val(&*b.packed) as u64;
+            (steps, (b.cells.many() * Cells::BYTES).next_multiple_of(16))
+        };
+        let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
+            let mut seen = std::collections::HashSet::new();
+            let all = parts.all.iter().map(|p| &p.body);
+            let new: Vec<_> = all
+                .filter(|b| !bodies.contains_key(*b) && seen.insert(*b))
+                .cloned()
+                .collect();
+            let size = new.iter().map(|b| bytes(b).0 + bytes(b).1).sum();
+            (new, size)
+        };
+        let (mut add, mut size) = new(&self.bodies);
+        if add.is_empty() {
+            return Ok(());
+        }
+        if self.used + size > self.store.bytes() {
+            // Full, mostly of what is long gone: start anew, with room for as much again.
+            self.bodies.clear();
+            self.used = 0;
+            (add, size) = new(&self.bodies);
+            if size * 2 > self.store.bytes() {
+                self.store = Buffer::new(&self.card, size * 3, Memory::Card)?;
+            }
+        }
+        let (start, base) = (self.used, self.store.address());
+        let mut data = vec![0u8; size as usize];
+        let mut sorts = vec![];
+        for body in add {
+            let (steps, cells) = bytes(&body);
+            let at = (self.used - start) as usize;
+            let packed: &[Packed] = &body.packed;
+            data[at..at + steps as usize].copy_from_slice(bytemuck::cast_slice(packed));
+            let field = Field {
+                steps: base + self.used,
+                cells: base + self.used + steps,
+                low: body.cells.low,
+                size: body.cells.size,
+                count: body.cells.count,
+                many: packed.len() as u32,
+            };
+            if body.sorts() {
+                sorts.push(field);
+            } else {
+                // every step matters everywhere, after "nothing here yet"
+                let cell = [(1u32 << packed.len()) - 1, 0, 0, 0, 1.0e6f32.to_bits()];
+                let all = &mut data[at + steps as usize..][..(body.cells.many() * Cells::BYTES) as usize];
+                all.copy_from_slice(&bytemuck::cast_slice(&cell).repeat(body.cells.many() as usize));
+            }
+            self.used += steps + cells;
+            self.bodies.insert(body, field);
+        }
+        let from = Buffer::of(&self.card, &data)?;
+        work.copy(&from, 0, &self.store, start, size);
+        for field in sorts {
+            let told = Told {
+                field,
+                ..Told::default()
+            };
+            work.compute(&self.sort, &told, field.count.map(|c| c.div_ceil(4)));
+        }
+        Ok(())
+    }
+}

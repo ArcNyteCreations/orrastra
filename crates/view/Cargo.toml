@@ -1,0 +1,23 @@
+[package]
+name = "orrastra-view"
+description = "The 3D view: thousands of recipes in one picture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+orrastra-field = { path = "../field" }
+orrastra-gpu = { path = "../gpu" }
+orrastra-scene = { path = "../scene" }
+
+[dev-dependencies]
+orrastra-core = { path = "../core" }
+
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
+
+[lints]
+workspace = true

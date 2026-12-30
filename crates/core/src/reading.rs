@@ -13,6 +13,8 @@ use crate::{Job, State};
 pub const CARD_WIDTH: f32 = 190.0;
 /// The height of a line on a card.
 pub const LINE: f32 = 20.0;
+/// Scene files keep places for the small boxes of the old app's first editor; cards stand this much further apart.
+pub const SPREAD: [f32; 2] = [2.0, 3.7];
 const SHOWN: usize = 3; // settings on a card
 
 #[derive(Clone, Default)]
@@ -84,7 +86,7 @@ impl Card {
             name: name.clone(),
             title: kind.map_or(node.kind.clone(), |k| k.name.clone()),
             group: kind.map_or("".into(), |k| k.group.clone()),
-            at: [at[0] as f32, at[1] as f32],
+            at: std::array::from_fn(|i| at[i] as f32 * SPREAD[i]),
             inputs: names(kind.map(|k| &k.inputs)),
             outputs: names(kind.map(|k| &k.outputs)),
             settings: settings
@@ -140,23 +142,7 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
             rows.push(row);
         }
     };
-    let lights = scene.top("lighting").and_then(|l| match l {
-        Value::Map(l) => l.get("lights")?.list(),
-        _ => None,
-    });
     let on = |m: &Map, name| m.get(name) != Some(&Value::Bool(false));
-    for light in lights.unwrap_or_default() {
-        let Value::Map(light) = light else { continue };
-        let name = light.text("name").cloned().unwrap_or_default();
-        add(Row {
-            kind: RowKind::Light,
-            label: name.clone(),
-            name,
-            node: "".into(),
-            view: on(light, "enabled"),
-            render: on(light, "enabled"),
-        });
-    }
     for (i, (name, object)) in scene.objects().in_order().into_iter().enumerate() {
         if i % 4096 == 0 {
             job.check()?;
@@ -168,6 +154,22 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
             node: object.text("node").cloned().unwrap_or_default(),
             view: on(object, "view"),
             render: on(object, "render"),
+        });
+    }
+    let lights = scene.top("lighting").and_then(|l| match l {
+        Value::Map(l) => l.get("lights")?.list(),
+        _ => None,
+    });
+    for light in lights.unwrap_or_default() {
+        let Value::Map(light) = light else { continue };
+        let name = light.text("name").cloned().unwrap_or_default();
+        add(Row {
+            kind: RowKind::Light,
+            label: name.clone(),
+            name,
+            node: "".into(),
+            view: on(light, "enabled"),
+            render: on(light, "enabled"),
         });
     }
     new.rows = rows.into();

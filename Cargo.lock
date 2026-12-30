@@ -969,6 +969,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-field"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "orrastra-gpu",
+ "orrastra-slang",
+]
+
+[[package]]
 name = "orrastra-gpu"
 version = "0.0.1"
 dependencies = [
@@ -994,6 +1004,19 @@ name = "orrastra-slang"
 version = "0.0.1"
 dependencies = [
  "sha2",
+]
+
+[[package]]
+name = "orrastra-view"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "orrastra-core",
+ "orrastra-field",
+ "orrastra-gpu",
+ "orrastra-scene",
+ "orrastra-slang",
 ]
 
 [[package]]
