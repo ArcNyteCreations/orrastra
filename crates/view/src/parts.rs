@@ -147,7 +147,7 @@ impl Parts {
                     let before = old.shapes.get(node).filter(|s| s.from.same(&from));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(&from, &mut bodies)?),
+                        None => Arc::new(Bodies::of(&from, &mut bodies, &stop)?),
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
@@ -214,7 +214,9 @@ impl Parts {
                 }
                 if enter <= leave {
                     let meters = f64::from(p.body.unit) / MM / long;
-                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
+                    // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+                    let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
+                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter);
                     near.push((f64::from(enter) * meters, part, p, from, way32, meters));
                 }
             }
@@ -278,12 +280,12 @@ fn shape_of(outcome: &Outcome) -> Option<Source> {
 }
 
 impl Bodies {
-    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
+    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => {
-                let (mesh, at) = Mesh::of(geometry)?;
-                let body = Body::mesh(mesh).map(|body| known(body, bodies));
+                let (mesh, at) = Mesh::of(geometry, stop)?;
+                let body = Body::mesh(mesh).map(|body| known(body, bodies, stop)).transpose()?;
                 return Ok(Bodies {
                     bodies: body.into_iter().map(|body| Placed { at, body }).collect(),
                     partly: false,
@@ -313,7 +315,7 @@ impl Bodies {
                 }
             }
             for body in made.into_iter().flatten() {
-                let body = known(body, bodies);
+                let body = known(body, bodies, stop)?;
                 placed.push(Placed { at, body });
             }
         }
@@ -326,14 +328,14 @@ impl Bodies {
 }
 
 /// The one of `bodies` that is the same. A new one is made ready to draw.
-fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>) -> Arc<Body> {
+fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Arc<Body>> {
     if let Some(known) = bodies.get(&body) {
-        return known.clone();
+        return Ok(known.clone());
     }
-    body.prepare();
+    body.prepare(stop)?;
     let body = Arc::new(body);
     bodies.insert(body.clone());
-    body
+    Ok(body)
 }
 
 /// A long tube as many short ones, so the card can sort them into its cells and look at the near ones only.

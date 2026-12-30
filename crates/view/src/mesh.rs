@@ -51,8 +51,9 @@ impl Mesh {
         }
     }
 
-    /// The faces of a geometry, in millimeters around its middle, and where that is in meters.
-    pub fn of(geometry: &Geometry) -> Result<(Mesh, [f64; 3])> {
+    /// The faces of a geometry, in millimeters around its middle, and where that is in meters. `stop` is asked now and
+    /// then.
+    pub fn of(geometry: &Geometry, stop: &dyn Fn() -> Result<()>) -> Result<(Mesh, [f64; 3])> {
         let build = &geometry.build;
         let places = geometry.points.get("P").expect("points have a place").all::<f32>()?;
         let places = places.as_chunks::<3>().0;
@@ -73,7 +74,13 @@ impl Mesh {
         let closed = build.closed.all::<u8>()?;
         let ends = starts.iter().skip(1).copied().chain([corners.len() as i64]);
         let mut triangles = vec![];
-        for ((start, end), _) in starts.iter().zip(ends).zip(closed).filter(|(_, closed)| *closed != 0) {
+        for (i, ((start, end), closed)) in starts.iter().zip(ends).zip(closed).enumerate() {
+            if i % 65536 == 0 {
+                stop()?;
+            }
+            if closed == 0 {
+                continue;
+            }
             let face = &corners[*start as usize..end as usize];
             let fan = face
                 .windows(2)
@@ -103,13 +110,14 @@ impl Mesh {
         })
     }
 
-    pub(crate) fn speed_up(&mut self) {
+    pub(crate) fn speed_up(&mut self, stop: &dyn Fn() -> Result<()>) -> Result<()> {
         let boxes = self.triangles.iter().map(|t| {
             let [a, b, c] = t.map(|i| self.points[i as usize].at);
             let end = |pick: fn(f32, f32) -> f32| std::array::from_fn(|i| pick(pick(a[i], b[i]), c[i]));
             [end(f32::min), end(f32::max)]
         });
-        self.tree = Tree::new(&boxes.collect::<Vec<_>>());
+        self.tree = Tree::new(&boxes.collect::<Vec<_>>(), stop)?;
+        Ok(())
     }
 
     /// Where a ray meets it, from either side.

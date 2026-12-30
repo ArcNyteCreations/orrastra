@@ -152,13 +152,14 @@ impl Body {
         }
     }
 
-    /// To be done once for each new body, before it is drawn.
-    pub fn prepare(&mut self) {
+    /// To be done once for each new body, before it is drawn. `stop` is asked now and then.
+    pub fn prepare(&mut self, stop: &dyn Fn() -> Result<()>) -> Result<()> {
         match &mut self.shape {
             Shape::Recipe(recipe) => recipe.speed_up(&mut self.packed),
-            Shape::Mesh(mesh) => mesh.speed_up(),
+            Shape::Mesh(mesh) => mesh.speed_up(stop)?,
             Shape::Round(_) => {}
         }
+        Ok(())
     }
 
     /// What the card gets: the steps, or the points and corners of triangles.

@@ -151,6 +151,32 @@ fn a_click_picks_what_is_seen() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// A flat mesh lies exactly in the sides of its box, where a ray comes in.
+#[test]
+fn no_click_goes_through_a_flat_mesh() {
+    let desk = Desk::open(|| {});
+    for (kind, top) in [("grid", 0.0), ("box_mesh", 0.5)] {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES[..3]), &Parts::default()).0;
+        for part in parts.all.iter() {
+            let mut alone = parts.clone();
+            alone.all = vec![part.clone()].into();
+            let up = part.place.way([0.0, 0.0, 1.0]);
+            for i in 0..1000 {
+                let [x, y] = [0.618, 0.755].map(|by| (f64::from(i) * by).fract() * 0.9 - 0.45);
+                let to = part.place.point([x, y, top]);
+                let from: [f64; 3] = std::array::from_fn(|k| to[k] + up[k] * 5.0 + [x, y, x * y][k] * 4.0);
+                let way: [f64; 3] = std::array::from_fn(|k| to[k] - from[k]);
+                let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let met = alone.hit(from, way.map(|x| x / far)).map(|(far, _)| far);
+                assert!(
+                    met.is_some_and(|met| (met - far).abs() < 1e-4),
+                    "{kind}: {met:?}, not {far}"
+                );
+            }
+        }
+    }
+}
+
 /// A stretched box looks like a box of that size, the light on it too, and a mirrored cone like one that stands on its tip.
 #[test]
 fn scale_looks_like_size() {
