@@ -32,7 +32,7 @@ pub(crate) enum How {
         muted: bool,
         time: Option<Time>,
         /// For a type that has what comes before it worked out itself.
-        within: Option<Within>,
+        within: Option<Box<Within>>,
     },
     /// There already.
     There(Vec<Data>),
@@ -285,7 +285,7 @@ impl Plan {
             settings,
             muted,
             time,
-            within: within.then(|| self.within.clone()),
+            within: within.then(|| Box::new(self.within.clone())),
         };
         if time.is_some() {
             self.timed.insert(name.clone());

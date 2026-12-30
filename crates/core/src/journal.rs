@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::{FORMAT, Map, Name, Stamp, Touched, Value};
 
-use crate::desk::Picked;
+use crate::desk::WholePick;
 use crate::sessions::{self, Found, copy_text, line, way, without_long, write_picked};
 use crate::{State, Who, lock};
 
@@ -135,6 +135,8 @@ struct Line {
     view: Option<Value>,
     /// A whole copy is done, or could not be: in which session, its number, version and size.
     copied: Option<(PathBuf, Copied)>,
+    /// The disk has what it was given, or refused: in which session, up to which journal.
+    synced: Option<(PathBuf, u64, io::Result<()>)>,
     /// Everything has to be on the disk itself; whoever waits is told.
     flush: Vec<std::sync::mpsc::Sender<bool>>,
     /// Orrastra ends. Whether the person is done with the scene.
@@ -240,13 +242,18 @@ impl Journal {
 struct Open {
     session: Session,
     number: u64,
-    file: File,
+    file: Arc<File>,
+    /// Journals before it that may not be on the disk itself yet.
+    before: Vec<Arc<File>>,
     /// How much of the journal is whole, and whether something half written may follow.
     good: u64,
     torn: bool,
     /// Since when something is with the system and not on the disk itself.
     waits: bool,
     synced: Option<Instant>,
+    syncing: bool,
+    /// What nobody needs any more can go once this journal is on the disk.
+    drops: Option<u64>,
     /// What the journal says now.
     state: Arc<State>,
     tip: u64,
@@ -299,6 +306,13 @@ impl Writer {
             if let Some(copied) = line.copied.take() {
                 drop(line);
                 let did = self.copied(copied);
+                line = self.tell(&shared, did);
+                continue;
+            }
+            if let Some((folder, number, did)) = line.synced.take() {
+                drop(line);
+                let open = self.open.as_mut().filter(|o| o.session.folder == folder);
+                let did = open.map_or(Ok(()), |open| open.synced(number, did));
                 line = self.tell(&shared, did);
                 continue;
             }
@@ -355,15 +369,10 @@ impl Writer {
                     wait_for(due);
                 }
             }
-            if let Some(open) = self.open.as_mut().filter(|o| o.waits) {
+            if let Some(open) = self.open.as_mut().filter(|o| o.waits && !o.syncing) {
                 let due = open.synced.map_or(now, |t| t + SYNC);
                 if hurry || due <= now {
-                    drop(line);
-                    let did = open.sync();
-                    line = self.tell(&shared, did);
-                    if self.again.is_none() || line.over.is_none() {
-                        continue;
-                    }
+                    open.sync(&shared);
                 } else {
                     wait_for(due);
                 }
@@ -390,6 +399,10 @@ impl Writer {
                 if !open.copying && open.dirty {
                     wait_for(open.since + COPY);
                 }
+            }
+            if hurry && self.open.as_ref().is_some_and(|o| o.syncing) {
+                line = wait(&shared, line, None); // the disk is at it
+                continue;
             }
             line.flush
                 .drain(..)
@@ -490,14 +503,19 @@ impl Writer {
         let folder = session.folder.clone();
         let mut open = Open {
             number,
-            file: File::options()
-                .append(true)
-                .create(true)
-                .open(folder.join(format!("journal-{number}")))?,
+            file: Arc::new(
+                File::options()
+                    .append(true)
+                    .create(true)
+                    .open(folder.join(format!("journal-{number}")))?,
+            ),
+            before: vec![],
             good: 0,
             torn: false,
             waits: false,
             synced: None,
+            syncing: false,
+            drops: None,
             state,
             tip: moment.tip,
             marks: moment.marks.clone(),
@@ -546,7 +564,7 @@ impl Writer {
         let (folder, version) = (open.session.folder.clone(), open.own(state.version));
         std::thread::spawn(move || {
             let write = || {
-                let text = copy_text(&state.scene, version, &state.all_picked());
+                let text = copy_text(&state.scene, version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
                 Ok((number, version, text.len() as u64))
             };
@@ -567,15 +585,24 @@ impl Writer {
         let (number, version, bytes) = did.inspect_err(|_| open.fresh = true)?;
         open.copy = bytes;
         open.session.copies.push((number, version));
-        open.sync()?;
+        if open.torn {
+            open.file.set_len(open.good)?;
+            open.torn = false;
+        }
         let next = open.session.last + 1;
         let path = open.session.folder.join(format!("journal-{next}"));
         let text = line(open.header(view.as_ref()));
-        write_whole(&path, text.as_bytes())?;
-        open.file = OpenOptions::new().append(true).open(&path)?;
+        // Not forced to the disk here: that can take long, and what is done meanwhile has to be written. Until it is, the old
+        // journals stay.
+        let fresh = path.with_extension("part");
+        fs::write(&fresh, &text)?;
+        fs::rename(&fresh, &path)?;
+        let file = Arc::new(OpenOptions::new().append(true).open(&path)?);
+        let old = std::mem::replace(&mut open.file, file);
+        open.before.push(old);
         (open.number, open.session.last) = (next, next);
         (open.good, open.torn) = (text.len() as u64, false);
-        open.drop_old();
+        (open.waits, open.drops) = (true, Some(next));
         Ok(())
     }
 }
@@ -626,7 +653,7 @@ impl Open {
             ("first", Value::Int(self.session.first as i64)),
             ("changed", self.changed.into()),
             ("marks", self.marked()),
-            ("picked", write_picked(&self.state.all_picked())),
+            ("picked", write_picked(&self.state.whole_pick())),
         ];
         all.extend(self.status());
         all.extend(self.on_disk());
@@ -652,7 +679,7 @@ impl Open {
     fn write(&mut self, old: &State, tip: u64, moment: &Moment, stamp: &Option<Stamp>) -> io::Result<()> {
         let state = &moment.state;
         let mut all = vec![];
-        let picked: Option<Picked>;
+        let picked: Option<WholePick>;
         if let Some(step) = &moment.step {
             let change = step.before.scene.change_to(&state.scene, step.touched.clone());
             let Value::Map(change) = self.without_long(&Value::Map(change))? else {
@@ -669,12 +696,12 @@ impl Open {
             self.changed = true;
             self.session.steps.insert(version, (after, self.number));
             all.extend(self.status().into_iter().filter(|(n, _)| *n != "at" && *n != "tip"));
-            picked = Some(state.all_picked());
+            picked = Some(state.whole_pick());
         } else {
             if old.version != state.version || tip != moment.tip {
                 all.extend(self.status());
             }
-            picked = (old.all_picked() != state.all_picked() || !all.is_empty()).then(|| state.all_picked());
+            picked = (old.whole_pick() != state.whole_pick() || !all.is_empty()).then(|| state.whole_pick());
         }
         all.extend(picked.map(|p| ("picked", write_picked(&p))));
         if (&old.file, old.saved) != (&state.file, state.saved) || self.stamp != *stamp {
@@ -725,12 +752,29 @@ impl Open {
         Ok(())
     }
 
-    fn sync(&mut self) -> io::Result<()> {
+    /// Has everything so far forced to the disk, by a thread of its own: a busy disk takes seconds for that.
+    fn sync(&mut self, shared: &Shared) {
         self.synced = Some(Instant::now());
-        self.waits = false;
-        let did = self.file.sync_data();
+        (self.waits, self.syncing) = (false, true);
+        let mut files = std::mem::take(&mut self.before);
+        files.push(self.file.clone());
+        let (folder, number, shared) = (self.session.folder.clone(), self.number, shared.clone());
+        std::thread::spawn(move || {
+            let did = files
+                .iter()
+                .try_for_each(|f| f.sync_data())
+                .and_then(|()| settle(&folder));
+            lock(&shared.0).synced = Some((folder, number, did));
+            shared.1.notify_one();
+        });
+    }
+
+    fn synced(&mut self, number: u64, did: io::Result<()>) -> io::Result<()> {
+        self.syncing = false;
         if did.is_err() {
             self.fresh = true; // nobody knows what the disk has now, so it gets all of it again
+        } else if self.drops.take_if(|d| *d <= number).is_some() {
+            self.drop_old();
         }
         did
     }
@@ -810,8 +854,12 @@ fn write_whole(path: &Path, what: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(&fresh, path)?;
-    #[cfg(unix)] // so the new name itself is on the disk too
-    if let Some(folder) = path.parent() {
+    path.parent().map_or(Ok(()), settle)
+}
+
+/// Forces the names of the files in a folder to the disk, where that is needed.
+fn settle(folder: &Path) -> io::Result<()> {
+    if cfg!(unix) {
         File::open(folder)?.sync_all()?;
     }
     Ok(())

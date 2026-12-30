@@ -123,10 +123,23 @@ impl Desk {
 
     /// Where the window looks, to look there again after a crash.
     pub fn looks_from(&self, camera: &Camera) {
-        let Some(journal) = self.journal() else { return };
         let [x, y, z] = camera.target;
         let flat = if camera.flat { 1.0 } else { 0.0 };
-        journal.view([x, y, z, camera.distance, camera.turn, camera.tilt, flat].into());
+        *lock(&self.shared.looks) = [x, y, z, camera.distance, camera.turn, camera.tilt, flat].into();
+        self.tell_view();
+    }
+
+    /// What windows show, and what they keep in the file outside undo.
+    pub(crate) fn tell_view(&self) {
+        let Some(journal) = self.journal() else { return };
+        let (camera, kept) = (lock(&self.shared.looks).clone(), lock(&self.shared.kept).clone());
+        let window = if kept.0 == self.now().opened {
+            kept.1
+        } else {
+            Default::default()
+        };
+        let all = [("camera", camera), ("window", Value::Map(window))];
+        journal.view(Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()));
     }
 
     /// Where a scene that was just brought back was looked at from. Says it once.

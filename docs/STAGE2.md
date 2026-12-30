@@ -186,7 +186,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
-| 16 | Scene list | new `window/list.rs`, `commands/collections.rs` | 1 |
+| 16 | Scene list: done, see DESIGN.md | | |
 | 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1, 2 |
 | 18 | Looking around | `core/look.rs`, `window/navigate.rs`, `window/overlays.rs`, `window/view_pen.rs` | 1 |
 | 19 | Panels and windows | `window/lib.rs`, new `window/layout.rs`, `app` | 1, 3 |
@@ -293,12 +293,6 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 *A person can* click any number and type units and sums, drag it finely, change it for all picked objects at once, copy it, and put it back.
 
 *Passes if* its lists do; a table of typed texts gives the right numbers ("5mm" is 5 millimeters: today the unit is read and ignored, and it gives 5 meters; comma and point both work); opening a field and leaving it never changes the exact number behind the rounded one; whatever a setting declares (unit, limits, default) shows without code of its own; differing values are shown as such.
-
-### 16. Scene list
-
-*A person can* keep thousands of objects in order: collections in collections, drag, rename, search, hide, lock, leave out of renders, and see why something doesn't show.
-
-*Passes if* its lists do; 50,000 rows scroll at the screen's pace at 4K; every change there is one undo step.
 
 ### 17. Preferences, keys, messages
 

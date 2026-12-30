@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
 use crate::Who;
-use crate::desk::{MOST_BYTES, Picked, STEPS};
+use crate::desk::{MOST_BYTES, STEPS, WholePick};
 
 /// How long a closed session stays.
 const STAYS: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -285,7 +285,7 @@ pub(crate) struct Found {
     pub saved: u64,
     pub view: Option<Value>,
     pub marks: Vec<(Name, u64)>,
-    picks: HashMap<u64, Picked>,
+    picks: HashMap<u64, WholePick>,
     pub when: u64,
     objects: usize,
     undo: usize,
@@ -444,26 +444,26 @@ pub(crate) fn way(from: u64, to: u64, after: impl Fn(u64) -> Option<u64>) -> Opt
     Some((down_to(from), up))
 }
 
-pub(crate) fn write_picked((objects, active, nodes): &Picked) -> Value {
+pub(crate) fn write_picked(((objects, active, nodes), collections): &WholePick) -> Value {
     let names = |all: &[Name]| Value::List(all.iter().map(|n| Value::Text(n.clone())).collect());
     let active = active.clone().map_or(Value::Null, Value::Text);
-    Value::List([names(objects), active, names(nodes)].into())
+    Value::List([names(objects), active, names(nodes), names(collections)].into())
 }
 
-fn read_picked(value: &Value) -> Option<Picked> {
+fn read_picked(value: &Value) -> Option<WholePick> {
     let name = |v: &Value| match v {
         Value::Text(name) => Some(name.clone()),
         _ => None,
     };
-    let [objects, active, nodes] = value.list()? else {
+    let [objects, active, nodes, collections] = value.list()? else {
         return None;
     };
     let names = |v: &Value| v.list()?.iter().map(name).collect::<Option<Arc<[Name]>>>();
-    Some((names(objects)?, name(active), names(nodes)?))
+    Some(((names(objects)?, name(active), names(nodes)?), names(collections)?))
 }
 
 /// A whole copy as it lies on disk: a sum over all that follows it, a line with what a scene file doesn't say, the file.
-pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &Picked) -> String {
+pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &WholePick) -> String {
     let all = [
         ("version", Value::Int(version as i64)),
         ("numbers", scene.numbers()),
@@ -474,7 +474,7 @@ pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &Picked) -> String 
     format!("{} {text}", blake3::hash(text.as_bytes()).to_hex())
 }
 
-fn read_copy(path: &Path) -> Result<(Scene, u64, Picked)> {
+fn read_copy(path: &Path) -> Result<(Scene, u64, WholePick)> {
     let text = String::from_utf8(fs::read(path)?)?;
     let (sum, text) = text.split_once(' ').ok_or_else(|| anyhow!("it is cut off"))?;
     ensure!(*blake3::hash(text.as_bytes()).to_hex() == *sum, "it is damaged");
@@ -507,7 +507,7 @@ pub(crate) fn copy_version(folder: &Path, copy: u64) -> Option<u64> {
 pub(crate) struct Then {
     pub version: u64,
     pub scene: Scene,
-    pub picked: Picked,
+    pub picked: WholePick,
 }
 
 pub(crate) struct Undoable {
@@ -564,7 +564,7 @@ pub(crate) fn bring_back(folder: &Path) -> Result<Back> {
         && found.way(found.first, found.at).is_some()
     {
         // it ended before its first copy was whole; the file it was opened from is the same thing
-        start = Some((orrastra_scene::open(file)?, found.saved, Picked::default()));
+        start = Some((orrastra_scene::open(file)?, found.saved, WholePick::default()));
     }
     let start = match (start, newest) {
         (Some(start), _) => start,

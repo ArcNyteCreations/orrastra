@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 
-use orrastra_core::RowKind;
 use orrastra_nodes::Facts;
 use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
+use crate::Inside;
 use crate::form::numeric;
 use crate::nodes::shade;
-use crate::{Inside, names};
 
 /// Steps of an object shown under each other.
 const STEPS: usize = 24;
@@ -97,204 +96,12 @@ fn grouped(x: u64) -> String {
 }
 
 impl Inside {
-    /// Something was picked elsewhere: its line in the list is scrolled to.
-    pub fn show_picked(&mut self, ui: &mut Ui) {
-        self.nodes.follow = !self.frames_nodes(ui);
-        self.show_active(ui);
-    }
-
-    /// Scrolls to the active object in the list. False when it is not in it.
-    fn show_active(&mut self, ui: &mut Ui) -> bool {
-        let Some(active) = &self.now.active else { return false };
-        let mut rows = self.reading.rows.iter();
-        let Some(i) = rows.position(|r| r.name == *active && r.kind != RowKind::Light) else {
-            return false;
-        };
-        let y = i as f32 * t::ROW;
-        ui.scroll_to(Id::of("objects"), self.list_area, y, y + t::ROW);
-        true
-    }
-
-    /// Has the active object's name typed where it stands in the list. False when the list doesn't show it.
-    pub fn rename_in_list(&mut self, ui: &mut Ui) -> bool {
-        let Some(active) = self.now.active.clone().filter(|_| self.look.sidebar) else {
-            return false;
-        };
-        if !self.show_active(ui) {
-            return false;
-        }
-        self.begin_renaming(ui, &active);
-        true
-    }
-
-    fn begin_renaming(&mut self, ui: &mut Ui, object: &Name) {
-        self.renaming = Some(object.clone());
-        let label = self.now.scene.label(object).clone();
-        ui.begin_typing(row_id(object, false).and("name"), &label, true);
-        ui.again(0.0);
-    }
-
     pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
-        let mut list = side.top((side.h * self.list).clamp(100.0, (side.h - 120.0).max(100.0)));
+        let list = side.top((side.h * self.list_part).clamp(100.0, (side.h - 120.0).max(100.0)));
         let gap = side.top(5.0);
-        self.list += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
-        ui.fill(list, t::PANEL, t::PANEL_RADIUS);
-        let mut top = list.top(40.0).shrink(6.0, 6.0);
-        top.left(2.0);
-        let how = TextField {
-            label: "Search Objects",
-            face: Face::Plain,
-            lines: false,
-            framed: true,
-        };
-        match ui.text_field(Id::of("filter"), top, &self.filter, how) {
-            Some(Typed::Now(text)) => {
-                self.desk.filter(&text);
-                self.filter = text;
-            }
-            Some(Typed::Back(_)) => {
-                self.filter.clear();
-                self.desk.filter("");
-            }
-            _ => {}
-        }
-        list.cut_bottom(4.0);
-        self.list_area = list;
-        let label = format!("Objects, {}", self.reading.objects);
-        ui.group(Id::of("list group"), Role::ListBox, &label, list, |ui| {
-            self.objects(ui, list)
-        });
+        self.list_part += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
+        self.scene_list(ui, list);
         self.settings(ui, side);
-    }
-
-    fn objects(&mut self, ui: &mut Ui, area: Rect) {
-        let rows = self.reading.rows.clone();
-        if rows.is_empty() {
-            let text = if self.reading.objects == 0 {
-                "Nothing here yet. Add makes something"
-            } else {
-                "Nothing has this in its name"
-            };
-            ui.centered(area, text, Face::Plain, t::BODY, t::TEXT_OFF);
-            return;
-        }
-        ui.scroll(Id::of("objects"), area, rows.len() as f32 * t::ROW, |ui, top| {
-            let seen = ui.clipped();
-            let first = ((seen.y - top) / t::ROW).max(0.0) as usize;
-            let last = (((seen.bottom() - top) / t::ROW).ceil() as usize).min(rows.len());
-            for (i, row) in rows.iter().enumerate().take(last).skip(first) {
-                let r = rect(area.x + 4.0, top + i as f32 * t::ROW, area.w - 14.0, t::ROW);
-                let light = row.kind == RowKind::Light;
-                let id = row_id(&row.name, light);
-                let on = !light && self.is_picked.contains(&row.name);
-                let active = !light && self.now.active.as_ref() == Some(&row.name);
-                let mut inner = r;
-                let mut eyes = inner.cut_right(60.0);
-                let touch = ui.touch(id, inner);
-                if on {
-                    ui.fill(r, t::ROW_PICKED, t::RADIUS);
-                    let color = if active { t::VALUE } else { t::AMBER };
-                    ui.fill(rect(r.x, r.y, 3.0, r.h), color, 1.0);
-                } else if touch.hover {
-                    ui.fill(inner, t::ROW_HOVER, t::RADIUS);
-                }
-                if !light {
-                    for (what, on, icons, tip) in [
-                        (
-                            "toggle_view",
-                            row.view,
-                            ["hide_off", "hide_on"],
-                            "Show in View\nShow or hide in the view",
-                        ),
-                        (
-                            "toggle_render",
-                            row.render,
-                            ["restrict_render_off", "restrict_render_on"],
-                            "Show in Renders\nShow or hide in final renders",
-                        ),
-                    ] {
-                        let at = eyes.left(28.0).center(24.0, 24.0);
-                        let me = id.and(what);
-                        let touch = ui.touch(me, at);
-                        let color = if touch.hover {
-                            t::VALUE
-                        } else if on {
-                            t::TEXT_FAINT
-                        } else {
-                            t::TEXT_OFF
-                        };
-                        ui.icon(at, icons[usize::from(!on)], 16.0, color);
-                        ui.tip(me, at, touch.hover, tip);
-                        if touch.clicked {
-                            self.desk
-                                .run(what, [("objects", names(std::slice::from_ref(&row.name)))]);
-                        }
-                    }
-                }
-                inner.left(8.0);
-                let icon = match row.kind {
-                    RowKind::Light => "outliner_ob_light",
-                    RowKind::Empty => "outliner_ob_empty",
-                    RowKind::Object => "outliner_ob_mesh",
-                };
-                let color = match () {
-                    () if !row.view => t::TEXT_OFF,
-                    () if active => t::VALUE,
-                    () => t::TEXT,
-                };
-                ui.icon(inner.left(20.0), icon, 16.0, if on { t::AMBER } else { color });
-                inner.left(4.0);
-                if self.renaming.as_ref() == Some(&row.name) {
-                    let how = TextField {
-                        label: "Name",
-                        face: Face::Plain,
-                        lines: false,
-                        framed: true,
-                    };
-                    match ui.text_field(id.and("name"), inner.shrink(0.0, 1.0), &row.label, how) {
-                        Some(Typed::Done(text) | Typed::Enter(text)) => {
-                            self.renaming = None;
-                            if *text != *row.label {
-                                let object = names(std::slice::from_ref(&row.name));
-                                self.desk
-                                    .run("rename", [("objects", object), ("label", text.as_str().into())]);
-                            }
-                        }
-                        Some(Typed::Back(_)) => self.renaming = None,
-                        _ => {}
-                    }
-                    continue;
-                }
-                ui.label(inner, &row.label, Face::Plain, t::BODY, color);
-                ui.say(id, Role::ListBoxOption, &row.label, r, |n| {
-                    n.set_selected(on);
-                    n.add_action(Action::Click);
-                });
-                if light {
-                    continue;
-                }
-                if touch.double && self.now.picked.len() == 1 && on {
-                    self.begin_renaming(ui, &row.name);
-                } else if touch.clicked && self.renaming.is_none() {
-                    let anchor = self.anchor.filter(|a| *a < rows.len()).unwrap_or(i);
-                    if ui.input.shift {
-                        let (a, b) = (anchor.min(i), anchor.max(i));
-                        let objects = rows[a..=b].iter().filter(|r| r.kind != RowKind::Light);
-                        let mut objects: Vec<Name> = objects.map(|r| r.name.clone()).collect();
-                        if i < anchor {
-                            objects.reverse(); // the last is the active one
-                        }
-                        self.select(&objects, "new");
-                    } else {
-                        self.anchor = Some(i);
-                        self.select(
-                            std::slice::from_ref(&row.name),
-                            if ui.input.ctrl { "toggle" } else { "new" },
-                        );
-                    }
-                }
-            }
-        });
     }
 
     /// The node and what it is made from, nearest first.
@@ -638,10 +445,6 @@ impl Inside {
             }
         }
     }
-}
-
-fn row_id(name: &str, light: bool) -> Id {
-    Id::of(("row", name, light))
 }
 
 /// Whether it was drawn by chance, and so says nothing to a person.

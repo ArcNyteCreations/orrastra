@@ -440,7 +440,7 @@ impl Engine {
                 within,
             } => {
                 let upstream = within.as_ref().map(|within| Upstream {
-                    plan: Plan::new(self.codes(), within.clone()).into(),
+                    plan: Plan::new(self.codes(), Within::clone(within)).into(),
                     engine: self,
                     bench,
                     within,

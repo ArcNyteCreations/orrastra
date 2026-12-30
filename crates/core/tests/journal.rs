@@ -74,7 +74,8 @@ fn sums(desk: &Desk) -> [String; 2] {
     let (state, history) = (desk.now(), desk.history());
     let scene = hash(&state.scene.write());
     let steps = [&history.done, &history.undone];
-    let all = format!("{scene}{:?}{:?}{steps:?}", state.picked, state.active);
+    let picked = (&state.picked, &state.active, &state.collections);
+    let all = format!("{scene}{picked:?}{steps:?}");
     [scene, hash(&all)]
 }
 
@@ -111,7 +112,7 @@ fn worker() {
         for _ in 0..40 + dice.roll(80) {
             let x = dice.roll(100) as f64 / 8.0;
             let by = || ("by", Value::from([x, -0.0, 0.1 + x]));
-            match dice.roll(16) {
+            match dice.roll(18) {
                 0..=2 => drop(go(&desk, "add_cube", [])),
                 3 => drop(go(&desk, "add_sphere", [])),
                 4 => drop(go(&desk, "select_all", [])),
@@ -147,6 +148,8 @@ fn worker() {
                     desk.run("save_scene", [("path", path.to_str().unwrap().into())]);
                     until(&desk, |s| s.file.as_ref() == Some(&path));
                 }
+                15 => drop(go(&desk, "group", [])),
+                16 => drop(go(&desk, "order_objects", [])),
                 _ => drop(go(&desk, "move", [by()])),
             }
             say(&desk, "did");
@@ -348,7 +351,11 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     until(&mine, |s| !s.changed());
     let theirs = open(home.path());
     open_it(&theirs);
-    assert!(theirs.notice().unwrap().text.contains("open in another Orrastra"));
+    until(&theirs, |_| {
+        theirs
+            .notice()
+            .is_some_and(|n| n.text.contains("open in another Orrastra"))
+    });
     go(&theirs, "add_sphere", []);
     theirs.run("save", []);
     until(&theirs, |s| !s.changed());

@@ -2,6 +2,7 @@
 //! A scene and its files. Knows no window, no graphics card and no threads.
 
 mod changes;
+mod collections;
 mod files;
 mod ids;
 mod kinds;
@@ -16,13 +17,14 @@ mod table;
 mod value;
 
 pub use changes::Touched;
+pub use collections::{COLORS, Collection};
 pub use files::{open, save};
 pub use ids::{Ids, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};
 pub use objects::{Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use places::{Places, keep};
-pub use scene::{FORMAT, Node, OLD_APP, Scene, Wire};
+pub use scene::{FORMAT, Node, OLD_APP, Scene, Wire, stem};
 pub use stamp::Stamp;
 pub use table::Table;
 pub use value::{Map, Name, Value};
