@@ -15,12 +15,7 @@ use works::{Works, bytes, geometry, node, wire};
 fn zones(scene: &mut Scene, from: &str, up: f64) {
     node(scene, "a", "foreach_begin", []);
     node(scene, "c", "repeat_begin", [("iterations", 2.into())]);
-    node(
-        scene,
-        "lift",
-        "value_position_set",
-        [("offset", [0.0, 0.0, up].into())],
-    );
+    node(scene, "lift", "value_position_set", [("offset", [0.0, 0.0, up].into())]);
     node(scene, "d", "repeat_end", []);
     node(scene, "b", "foreach_end", []);
     if !from.is_empty() {
@@ -108,7 +103,9 @@ fn asset(id: &str, inside: &Scene, input: &str, output: &str, setting: &str) -> 
 }
 
 fn with_assets(mut scene: Scene, all: &[(&str, Value)]) -> Scene {
-    let all = all.iter().map(|(id, v)| (format!("asset.{id}").as_str().into(), v.clone()));
+    let all = all
+        .iter()
+        .map(|(id, v)| (format!("asset.{id}").as_str().into(), v.clone()));
     scene.set_graph("assets", Value::Map(all.collect()));
     scene
 }

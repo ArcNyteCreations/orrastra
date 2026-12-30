@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Ids, Kind, Name, Node, Object, Scene, Setting, Value, Wire, kind};
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_scene::{Ids, Kind, Name, Node, Object, Scene, Setting, Value, Wire, kinds};
 
 use crate::State;
 
@@ -83,8 +83,10 @@ impl Edit {
         if state.active.as_ref().is_some_and(|a| objects.get(a).is_none()) {
             state.active = state.picked.last().cloned();
         }
-        if state.nodes.iter().any(|n| nodes.get(n).is_none()) {
-            state.nodes = state.nodes.iter().filter(|n| nodes.get(n).is_some()).cloned().collect();
+        // groups, frames and notes are picked in the node editor too
+        let there = |n: &&Name| nodes.get(n).is_some() || crate::graph::item(&state.scene, n).is_some();
+        if !state.nodes.iter().all(|n| there(&n)) {
+            state.nodes = state.nodes.iter().filter(there).cloned().collect();
         }
     }
 
@@ -144,7 +146,8 @@ impl Edit {
     /// Changes one setting of a node, after checking it against the node's description.
     pub fn set(&mut self, name: &str, setting: &str, value: Value) -> Result<()> {
         let mut node = self.node(name)?;
-        let kind = kind(&node.kind).ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
+        let kind = self.state.scene.kind(&node);
+        let kind = kind.ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
         let known = kind
             .setting(setting)
             .ok_or_else(|| anyhow!("{} has no setting {setting}", kind.name))?;
@@ -155,26 +158,39 @@ impl Edit {
 
     /// Adds a node with its default settings.
     pub fn add_node(&mut self, id: &str, at: [f64; 2]) -> Result<Name> {
-        let kind = kind(id).ok_or_else(|| anyhow!("There is no node type {id}"))?;
+        let kind = self
+            .state
+            .scene
+            .kind_of(id)
+            .ok_or_else(|| anyhow!("There is no node type {id}"))?;
         let settings = kind.settings.iter().map(|s| (s.id.clone(), s.default.clone()));
         let name = self.id()?;
-        self.put_node(&name, Node::new(id, settings.collect(), at));
+        let mut node = Node::new(id, settings.collect(), at);
+        if let Some(asset) = self.state.scene.assets().iter().find(|a| *a.kind.id == *id) {
+            node.put("version", asset.version.into());
+        }
+        self.put_node(&name, node);
         Ok(name)
     }
 
     /// Wires two nodes. An input that takes one wire loses its old one.
     pub fn connect(&mut self, from: &str, out: &str, to: &str, into: &str) -> Result<()> {
-        let (a, b) = (self.node(from)?, self.node(to)?);
-        let start = kind(&a.kind).and_then(|k| k.outputs.iter().find(|s| *s.id == *out));
-        let end = kind(&b.kind).and_then(|k| k.inputs.iter().find(|s| *s.id == *into));
-        let start = start.ok_or_else(|| anyhow!("{} has no output {out}", title(&a)))?;
-        let end = end.ok_or_else(|| anyhow!("{} has no input {into}", title(&b)))?;
-        ensure!(
-            start.carries == end.carries,
-            "{out} gives {}, and {into} takes {}",
-            start.carries,
-            end.carries
-        );
+        let scene = &self.state.scene;
+        let carries = self.carries(from, out)?;
+        let end = scene
+            .kind(&self.node(to)?)
+            .and_then(|k| k.inputs.iter().find(|s| *s.id == *into));
+        let end = end.ok_or_else(|| anyhow!("{} has no input {into}", scene.title(to)))?;
+        if carries != end.carries {
+            // one node that makes the one from the other
+            let turns = |k: &&orrastra_scene::NodeKind| {
+                let (first, gives) = (k.inputs.first(), k.outputs.first());
+                first.is_some_and(|s| s.carries == carries) && gives.is_some_and(|s| s.carries == end.carries)
+            };
+            let between = kinds().iter().filter(|k| k.inputs.len() == 1).find(turns);
+            let between = between.map_or(String::new(), |k| format!(". Put a {} between them", k.name));
+            bail!("{out} gives {carries}, and {into} takes {}{between}", end.carries);
+        }
         ensure!(!self.leads_to(to, from), "This wire would make a loop");
         let same = |w: &Wire| *w.into == *into && *w.to == *to && *w.out == *out;
         if self.state.scene.wires_out(from).any(|w| same(w)) {
@@ -187,8 +203,18 @@ impl Edit {
         Ok(())
     }
 
+    /// What an output gives.
+    pub(crate) fn carries(&self, node: &str, out: &str) -> Result<Name> {
+        let scene = &self.state.scene;
+        let start = scene
+            .kind(&self.node(node)?)
+            .and_then(|k| k.outputs.iter().find(|s| *s.id == *out));
+        let start = start.ok_or_else(|| anyhow!("{} has no output {out}", scene.title(node)))?;
+        Ok(start.carries.clone())
+    }
+
     /// Whether something runs from one node to another. Looks only at what comes after the first.
-    fn leads_to(&self, from: &str, to: &str) -> bool {
+    pub(crate) fn leads_to(&self, from: &str, to: &str) -> bool {
         let mut seen = std::collections::HashSet::new();
         let mut next = vec![Name::from(from)];
         while let Some(at) = next.pop() {
@@ -201,11 +227,6 @@ impl Edit {
         }
         false
     }
-}
-
-/// What people know a node by.
-fn title(node: &Node) -> &str {
-    kind(&node.kind).map_or(&node.kind, |k| &k.name)
 }
 
 /// The value as this setting is written, or why it can't be taken.

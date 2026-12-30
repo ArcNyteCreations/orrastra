@@ -2,6 +2,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use orrastra_geometry::{Bench, Domain, Geometry};
@@ -126,9 +127,10 @@ impl Upstream<'_> {
                 true => here.inputs.iter().map(|(_, s, _)| made[&s.key].clone()).collect(),
                 false => vec![],
             };
+            let began = Instant::now();
             let did = self.engine.work(&here, &inputs, self.bench);
             let did = did.map_err(|why| anyhow!("{}: {why}", here.node))?;
-            self.engine.keep(here.key, &did);
+            self.engine.keep(here.key, &did, began.elapsed());
             made.insert(here.key, did);
         }
         Ok(made[&spec.key].get(out).cloned().unwrap_or(Data::Nothing))

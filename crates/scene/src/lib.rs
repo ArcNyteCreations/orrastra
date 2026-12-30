@@ -3,6 +3,7 @@
 
 mod assets;
 mod files;
+mod groups;
 mod ids;
 mod kinds;
 mod matrix;
@@ -16,6 +17,7 @@ mod value;
 
 pub use assets::{ASSET, Asset, Opened};
 pub use files::{open, save};
+pub use groups::GROUP;
 pub use ids::{Ids, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};

@@ -115,7 +115,12 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
             _ => None,
         })
     };
-    let pair = |v: &Value| Some((Name::from(v.list()?.first()?.text()?), Name::from(v.list()?.get(1)?.text()?)));
+    let pair = |v: &Value| {
+        Some((
+            Name::from(v.list()?.first()?.text()?),
+            Name::from(v.list()?.get(1)?.text()?),
+        ))
+    };
     let mut asset = Asset {
         kind: NodeKind {
             id: all.text("type")?.clone(),
@@ -318,7 +323,7 @@ fn open(
 
 impl Node {
     /// Gives a setting the value another node has for `theirs`, and what drives it there.
-    fn take_setting(&mut self, name: &str, from: &Node, theirs: &str, without: &Value) {
+    pub fn take_setting(&mut self, name: &str, from: &Node, theirs: &str, without: &Value) {
         self.set(name, from.setting(theirs).unwrap_or(without).clone());
         for drivers in DRIVERS {
             let (own, given) = (self.all.map(drivers), from.all.map(drivers));

@@ -14,7 +14,8 @@ mod values;
 mod zones;
 
 use orrastra_field::Shape;
-use orrastra_geometry::{Formula, Geometry};
+use orrastra_geometry::{ColumnKind, Domain, Formula, Geometry};
+use orrastra_store::Sum;
 use std::sync::Arc;
 
 pub use call::{Call, NodeCode, Reads, Sort, Time};
@@ -32,7 +33,7 @@ pub enum Data {
     Value(Formula),
     Field(Arc<Shape>),
     Geometry(Arc<Geometry>),
-    Facts(Facts),
+    Facts(Arc<Facts>),
     /// From the start of a zone to its end.
     Zone(Zone),
 }
@@ -44,15 +45,28 @@ impl From<Geometry> for Data {
 }
 
 /// What is told about a geometry without loading it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
     pub points: u64,
     pub corners: u64,
     pub faces: u64,
     pub bounds: Option<[[f32; 3]; 2]>,
+    pub bytes: u64,
+    pub attributes: Vec<Attribute>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attribute {
+    pub name: Arc<str>,
+    pub domain: Domain,
+    pub kind: ColumnKind,
+    /// Another one means that it holds something else.
+    pub sum: Sum,
 }
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [points::CODES, shapes::CODES, values::CODES, zones::CODES].into_iter().flatten()
+    [points::CODES, shapes::CODES, values::CODES, zones::CODES]
+        .into_iter()
+        .flatten()
 }

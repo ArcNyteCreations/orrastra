@@ -4,6 +4,8 @@
 
 mod collections;
 mod files;
+mod frames;
+mod groups;
 mod history;
 mod nodes;
 mod objects;
@@ -226,6 +228,9 @@ fn node(state: &State, name: &Name) -> Result<Name> {
     if let Some(id) = state.scene.nodes().name(name) {
         return Ok(id.clone());
     }
+    if crate::graph::item(&state.scene, name).is_some() {
+        return Ok(name.clone()); // a group, a frame or a note
+    }
     let id = object(state, name).map_err(|_| anyhow!("There is no node {name}"))?;
     let object = state.scene.objects().get(&id);
     let node = object
@@ -323,6 +328,21 @@ fn three(id: &str, name: &str, unit: &str, usual: f64) -> Setting {
     }
 }
 
+fn number(id: &str, name: &str, help: &str, usual: f64) -> Setting {
+    Setting {
+        kind: Kind::Number(Range {
+            min: -1e9,
+            max: 1e9,
+            usual: None,
+            step: 1.0,
+            decimals: 2,
+            whole: false,
+        }),
+        default: usual.into(),
+        ..text(id, name, help)
+    }
+}
+
 fn switch(id: &str, name: &str, help: &str) -> Setting {
     Setting {
         kind: Kind::Switch,
@@ -404,6 +424,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parents::list(),
         collections::list(),
         nodes::list(),
+        frames::list(),
+        groups::list(),
         scripts::list(),
     ]
     .into_iter()

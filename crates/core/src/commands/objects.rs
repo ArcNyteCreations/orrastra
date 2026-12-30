@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Matrix, Name, Object, Rotation, Value, kind, object_setting};
+use orrastra_scene::{Matrix, Name, Object, Rotation, Value, object_setting};
 
 use super::{Args, Command, PICKED, Run, TWO, Where, maybe, new, objects, one_of, parents, places, plain, text};
 use crate::Edit;
@@ -304,7 +304,10 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
         .bounds(&node)
         .ok_or_else(|| anyhow!("{id} is no plain shape"))?;
     let [x, y, z] = edit.state.scene.cursor().unwrap_or_default().0;
-    let label = edit.state.scene.free_label(kind(id).map_or(id, |k| &k.name));
+    let label = edit
+        .state
+        .scene
+        .free_label(edit.state.scene.kind_of(id).map_or(id, |k| &k.name));
     let mut record = Object::new(&label, Some(&node));
     record.set("location", [x, y, z - low[2]].into());
     edit.put_object(&object, record);
@@ -445,7 +448,7 @@ fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
         .node()
         .cloned()
         .ok_or_else(|| anyhow!("{label} has no shape"))?;
-    let kind = kind(&edit.node(&node)?.kind);
+    let kind = edit.state.scene.kind(&edit.node(&node)?);
     let out = kind.and_then(|k| k.outputs.iter().find(|o| *o.carries == *"field"));
     let out = out.ok_or_else(|| anyhow!("{label} is no solid, so it can't be joined or cut"))?;
     Ok((node, out.id.clone()))

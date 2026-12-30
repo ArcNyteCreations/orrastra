@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The commands of the node editor: a graph changes as a person expects, and gives what it gave.
+
+use orrastra_core::{Args, Canvas, CardKind, Edit, Jobs, State, Urgency, change, command};
+use orrastra_scene::{Name, Scene, Value};
+
+fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
+    all.into_iter().map(|(n, v)| (n.into(), v)).collect()
+}
+
+/// Two boxes, joined, turned into triangles and moved; two objects show it.
+fn scene() -> Edit {
+    let node = |id: &str, kind: &str, x: i32, params: &str| {
+        format!(r#""{id}": {{"type": "{kind}", "version": 1, "params": {{{params}}}, "pos": [{x}, 0]}}"#)
+    };
+    let link = |from, out, to, into| format!(r#"{{"from": "{from}", "out": "{out}", "to": "{to}", "in": "{into}"}}"#);
+    let nodes = [
+        node("one", "field_box", 0, ""),
+        node("two", "field_sphere", 0, r#""radius": 0.7"#),
+        node("join", "field_boolean", 200, r#""mode": "subtract""#),
+        node("mesh", "field_to_mesh", 400, ""),
+        node("last", "transform_geometry", 600, ""),
+    ];
+    let links = [
+        link("one", "field", "join", "a"),
+        link("two", "field", "join", "b"),
+        link("join", "field", "mesh", "field"),
+        link("mesh", "geometry", "last", "geometry"),
+    ];
+    let text = format!(
+        r#"{{"format": "orrun", "version": 69, "graph": {{"nodes": {{{}}}, "links": [{}],
+        "objects": {{"Thing": {{"node": "last"}}}}}}}}"#,
+        nodes.join(","),
+        links.join(",")
+    );
+    let mut state = State::default();
+    state.scene = Scene::read(&text).unwrap();
+    Edit::new(state)
+}
+
+fn go(edit: &mut Edit, id: &str, given: Args) {
+    let given = command(id).unwrap().ready(&given);
+    if let Err(e) = change(edit, id, &given) {
+        panic!("{id}: {e:#}");
+    }
+}
+
+/// On a copy, as the desk does it: what fails changes nothing.
+fn refused(edit: &Edit, id: &str, given: Args) -> String {
+    let given = command(id).unwrap().ready(&given);
+    format!(
+        "{:#}",
+        change(&mut Edit::new(edit.state.clone()), id, &given)
+            .err()
+            .expect("this can't be done")
+    )
+}
+
+fn wires(edit: &Edit) -> Vec<String> {
+    let one = |w: &std::sync::Arc<orrastra_scene::Wire>| {
+        let title = |id: &str| edit.state.scene.title(id);
+        format!("{}.{} {}.{}", title(&w.from), w.out, title(&w.to), w.into)
+    };
+    let mut all: Vec<String> = edit.state.scene.wires().map(one).collect();
+    all.sort();
+    all
+}
+
+fn canvas(edit: &Edit, group: Option<&Name>) -> Canvas {
+    let (jobs, (done, made)) = (Jobs::new(1), std::sync::mpsc::channel());
+    let (scene, group) = (edit.state.scene.clone(), group.cloned());
+    jobs.start(
+        "canvas",
+        "canvas",
+        Urgency::Window,
+        move |job| Canvas::of(&scene, 1, group.as_ref(), &Canvas::default(), job),
+        move |canvas| done.send(canvas).unwrap(),
+    );
+    made.recv().unwrap().unwrap()
+}
+
+#[test]
+fn a_group_changes_nothing_but_the_look() {
+    let mut edit = scene();
+    let before = edit.state.scene.clone();
+    let wired = wires(&edit);
+    go(
+        &mut edit,
+        "group_nodes",
+        args([("nodes", "two,join".into()), ("label", "Both".into())]),
+    );
+    assert_eq!(wires(&edit), wired);
+    let group = edit.state.nodes[0].clone();
+
+    let top = canvas(&edit, None);
+    let card = top.card(&group).unwrap();
+    assert_eq!((card.kind, &*card.title), (CardKind::Group, "Both"));
+    assert_eq!((card.inputs.len(), card.outputs.len(), top.cards.len()), (1, 1, 4));
+    // the settings that were changed show on it
+    let shown: Vec<_> = card.rows.iter().map(|r| (&*r.node, &*r.setting.id)).collect();
+    assert_eq!(shown, [("two", "radius"), ("join", "mode")]);
+    let inside = canvas(&edit, Some(&group));
+    let kinds: Vec<_> = inside.cards.iter().map(|c| c.kind).collect();
+    assert_eq!(
+        kinds,
+        [CardKind::Node, CardKind::Node, CardKind::Inputs, CardKind::Outputs]
+    );
+    assert_eq!((inside.wires.len(), &*inside.path[0].1), (3, "Both"));
+
+    // in and out of it, and a group in itself is refused
+    go(
+        &mut edit,
+        "put_in_group",
+        args([("nodes", "one".into()), ("group", Value::Text(group.clone()))]),
+    );
+    assert!(canvas(&edit, None).card(&group).unwrap().inputs.is_empty());
+    go(&mut edit, "group_nodes", args([("nodes", "one,two".into())]));
+    let inner = Value::Text(edit.state.nodes[0].clone());
+    let why = refused(
+        &edit,
+        "put_in_group",
+        args([("nodes", Value::Text(group.clone())), ("group", inner.clone())]),
+    );
+    assert!(why.contains("into itself"), "{why}");
+    go(&mut edit, "separate_nodes", args([("nodes", "one".into())]));
+    go(&mut edit, "separate_nodes", args([("nodes", "one".into())]));
+    go(&mut edit, "ungroup_nodes", args([("nodes", inner)]));
+    go(&mut edit, "ungroup_nodes", args([("nodes", Value::Text(group))]));
+    assert_eq!(before.write(), edit.state.scene.write(), "all is as it was");
+}
+
+#[test]
+fn an_asset_opens_and_closes_and_all_its_nodes_follow() {
+    let mut edit = scene();
+    go(&mut edit, "group_nodes", args([("nodes", "two,join,mesh".into())]));
+    go(&mut edit, "create_asset", args([("name", "Soft Join".into())]));
+    let asset = edit.state.nodes[0].clone();
+    assert_eq!(
+        wires(&edit),
+        [
+            "Cube.field Soft Join.a",
+            "Soft Join.geometry Transform Geometry.geometry"
+        ]
+    );
+    let set = |edit: &mut Edit, id: &Name, x: f64| {
+        go(
+            edit,
+            "set_node_param",
+            args([
+                ("node", Value::Text(id.clone())),
+                ("param", "radius".into()),
+                ("value", x.into()),
+            ]),
+        );
+    };
+    set(&mut edit, &asset, 0.4);
+    go(&mut edit, "add_node", args([("type", "asset.soft_join".into())]));
+    let other = edit.state.nodes[0].clone();
+    set(&mut edit, &other, 0.3);
+    let wired = wires(&edit);
+
+    // opened: the nodes with what was set here, and it goes back as it was
+    go(&mut edit, "edit_asset", args([("node", Value::Text(asset.clone()))]));
+    let group = edit.state.nodes[0].clone();
+    let sphere = |edit: &Edit| {
+        let all = edit.state.scene.nodes_within(&group);
+        all.into_iter()
+            .find(|n| &*edit.state.scene.nodes().get(n).unwrap().kind == "field_sphere")
+            .unwrap()
+    };
+    let radius = |edit: &Edit, id: &Name| edit.state.scene.nodes().get(id).unwrap().setting("radius").cloned();
+    assert_eq!(radius(&edit, &sphere(&edit)), Some(0.4.into()));
+    let opened = Edit::new(edit.state.clone());
+    go(&mut edit, "finish_asset_edit", args([("back", true.into())]));
+    assert_eq!(wires(&edit), wired);
+
+    // changed and saved: a new version, for the other one too, and each keeps its settings
+    let mut edit = opened;
+    let inner = Value::Text(sphere(&edit));
+    go(&mut edit, "delete_nodes", args([("nodes", inner)]));
+    go(
+        &mut edit,
+        "finish_asset_edit",
+        args([("group", Value::Text(group.clone()))]),
+    );
+    for id in [&asset, &other] {
+        assert_eq!(edit.state.scene.nodes().get(id).unwrap().version(), 2);
+    }
+    assert_eq!(wires(&edit), wired);
+    assert_eq!(radius(&edit, &other), Some(0.3.into()));
+    let kind = edit.state.scene.kind_of("asset.soft_join").unwrap();
+    assert!(kind.setting("radius").is_none() && kind.setting("mode").is_some());
+
+    // not inside itself
+    go(&mut edit, "edit_asset", args([("node", Value::Text(asset))]));
+    let group = edit.state.nodes[0].clone();
+    go(
+        &mut edit,
+        "put_in_group",
+        args([("nodes", Value::Text(other)), ("group", Value::Text(group.clone()))]),
+    );
+    let why = refused(&edit, "finish_asset_edit", args([("group", Value::Text(group))]));
+    assert!(why.contains("itself inside"), "{why}");
+    // an asset from here is read by a new session just so
+    let text = edit.state.scene.write();
+    assert_eq!(Scene::read(&text).unwrap().write(), text);
+}
+
+#[test]
+fn nodes_go_on_a_wire_and_off_again() {
+    let mut edit = scene();
+    let wired = wires(&edit);
+    let on = |kind: &str| {
+        args([
+            ("type", kind.into()),
+            ("source", "mesh".into()),
+            ("output", "geometry".into()),
+            ("target", "last".into()),
+            ("input", "geometry".into()),
+        ])
+    };
+    go(&mut edit, "add_node", on("transform_geometry"));
+    let new = edit.state.nodes[0].clone();
+    assert_eq!(wires(&edit).len(), wired.len() + 1);
+    let x = |edit: &Edit, id: &str| edit.state.scene.nodes().get(id).unwrap().at()[0];
+    assert!(
+        x(&edit, "last") > x(&edit, &new) && x(&edit, &new) > x(&edit, "mesh"),
+        "it makes room"
+    );
+    go(&mut edit, "dissolve_nodes", args([]));
+    assert_eq!(wires(&edit), wired);
+    let why = refused(&edit, "add_node", on("field_box"));
+    assert!(why.contains("can't go on this wire"), "{why}");
+
+    // another type keeps what fits
+    let swap = |to: &str, node: &str| args([("nodes", node.into()), ("type", to.into())]);
+    go(&mut edit, "swap_node", swap("field_box", "two"));
+    assert_eq!(wires(&edit).len(), wired.len());
+
+    // an object goes on with the step before; with none left it goes
+    go(&mut edit, "delete_nodes", args([("nodes", "last".into())]));
+    assert_eq!(
+        edit.state.scene.objects().get("Thing").unwrap().node().map(|n| &**n),
+        Some("mesh")
+    );
+    go(&mut edit, "delete_nodes", args([("nodes", "one,two,join,mesh".into())]));
+    assert!(edit.state.scene.objects().is_empty() && edit.state.scene.nodes().is_empty());
+}
+
+#[test]
+fn arranged_cards_lie_beside_each_other() {
+    let mut edit = scene();
+    go(&mut edit, "frame_nodes", args([("nodes", "one,two".into())]));
+    let frame = edit.state.nodes[0].clone();
+    for id in ["one", "two", "join", "mesh", "last"] {
+        let mut node = edit.node(id).unwrap();
+        node.put_at([0.0, 0.0]);
+        edit.put_node(id, node);
+    }
+    edit.state.nodes = [].into();
+    go(&mut edit, "arrange_nodes", args([]));
+    let all = canvas(&edit, None);
+    for (i, a) in all.cards.iter().enumerate() {
+        for b in &all.cards[i + 1..] {
+            let apart =
+                |axis: usize, size: [f32; 2]| a.at[axis] + size[0] <= b.at[axis] || b.at[axis] + size[1] <= a.at[axis];
+            assert!(
+                apart(0, [a.width, b.width]) || apart(1, [a.height, b.height]),
+                "{} on {}",
+                a.id,
+                b.id
+            );
+        }
+    }
+    for wire in all.wires.iter() {
+        let way = all.way(wire);
+        assert!(way[0][0] < way[1][0], "wires go to the right");
+    }
+    // the frame lies around its two, and takes them along
+    let [x, y, w, h] = all.frames[0].area;
+    let one = all.card("one").unwrap();
+    assert!(x < one.at[0] && y < one.at[1] && x + w > one.at[0] + one.width && y + h > one.at[1] + one.height);
+    let before = one.at;
+    go(
+        &mut edit,
+        "move_nodes",
+        args([("nodes", Value::Text(frame)), ("by", [10.0, 0.0, 0.0].into())]),
+    );
+    assert!(canvas(&edit, None).card("one").unwrap().at[0] > before[0]);
+}

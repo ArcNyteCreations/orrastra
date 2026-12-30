@@ -12,7 +12,7 @@ use orrastra_store::{Block, Store, Sum};
 
 use crate::call::muted;
 use crate::plan::{Codes, How, Plan, Spec, Within};
-use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream, Zone};
+use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream, Zone};
 
 /// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
 /// the hand from one place to the next would never show anything.
@@ -49,6 +49,8 @@ pub struct Outcome {
     /// The scene is further by now, and this shows how it was.
     pub old: bool,
     pub wrong: Option<Wrong>,
+    /// How long the node took when it was last worked out, with the nodes inside an asset.
+    pub took: Option<Duration>,
 }
 
 /// How it stands with everything that somebody wants. It never changes: the next one replaces it.
@@ -115,6 +117,8 @@ struct State {
 /// A result that is kept.
 struct Made {
     data: Did,
+    /// How long it took.
+    took: Duration,
     used: u64,
 }
 
@@ -334,9 +338,7 @@ impl Engine {
         }
         let batch: Vec<_> = batch
             .into_iter()
-            .map(|(key, number, spec, inputs)| {
-                (key, number, Some(inputs.and_then(|i| self.work_out(&spec, &i, &bench))))
-            })
+            .map(|(key, number, spec, inputs)| (key, number, Some(self.timed(&spec, inputs, &bench))))
             .collect();
         self.done(batch);
     }
@@ -361,8 +363,8 @@ impl Engine {
                 job: job.clone(),
                 store: ends.engine.0.store.clone(),
             };
-            let did = inputs.and_then(|inputs| ends.engine.work_out(&spec, &inputs, &bench));
-            if did.is_ok() || !job.stopped() {
+            let did = ends.engine.timed(&spec, inputs, &bench);
+            if did.0.is_ok() || !job.stopped() {
                 ends.did = Some(did);
             }
             Ok(())
@@ -376,7 +378,7 @@ impl Engine {
 
     /// Takes in what came of these, starts what waited for them, and tells whoever wants to know. Nothing came of one that was
     /// stopped.
-    fn done(&self, all: Vec<(Key, u64, Option<Did>)>) {
+    fn done(&self, all: Vec<(Key, u64, Option<(Did, Duration)>)>) {
         let mut state = self.state();
         let mut whos = HashSet::new();
         for (key, number, did) in all {
@@ -402,8 +404,8 @@ impl Engine {
         made.data.as_ref().ok().cloned()
     }
 
-    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>) {
-        self.state().keep(key, Ok(data.clone()));
+    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>, took: Duration) {
+        self.state().keep(key, Ok(data.clone()), took);
     }
 
     /// Works something out in this thread. The error says why not.
@@ -412,6 +414,12 @@ impl Engine {
             Broke::Here(why) | Broke::Outside(why) => why.to_string(),
             Broke::Before => String::new(),
         })
+    }
+
+    fn timed(&self, spec: &Spec, inputs: Result<Vec<Arc<[Data]>>, Broke>, bench: &Bench) -> (Did, Duration) {
+        let began = Instant::now();
+        let did = inputs.and_then(|inputs| self.work_out(spec, &inputs, bench));
+        (did, began.elapsed())
     }
 
     fn work_out(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
@@ -469,17 +477,32 @@ impl Engine {
     }
 }
 
+/// What there is to tell about a geometry. Anything else is small enough to be told itself.
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
     let Data::Geometry(geometry) = data else {
-        return Ok(Data::Nothing);
+        return Ok(data.clone());
     };
     let many = |domain| geometry.rows(domain).many();
-    Ok(Data::Facts(Facts {
+    let mut attributes = vec![];
+    for domain in Domain::ALL {
+        for (name, column) in &geometry.rows(domain).attributes {
+            let sums: Vec<u8> = column.blocks().iter().flat_map(|b| b.sum().0).collect();
+            attributes.push(Attribute {
+                name: name.clone(),
+                domain,
+                kind: column.kind,
+                sum: Sum::of(&sums),
+            });
+        }
+    }
+    Ok(Data::Facts(Arc::new(Facts {
         points: many(Domain::Point),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
-    }))
+        bytes: geometry.blocks().map(|b| b.len() as u64).sum(),
+        attributes,
+    })))
 }
 
 impl std::fmt::Display for Wrong {
@@ -531,7 +554,7 @@ struct Ends {
     engine: Engine,
     key: Key,
     number: u64,
-    did: Option<Did>,
+    did: Option<(Did, Duration)>,
 }
 
 impl Drop for Ends {
@@ -723,16 +746,16 @@ impl State {
     }
 
     /// Something is done, or was stopped. Gives who hears of it.
-    fn done(&mut self, key: Key, number: u64, did: Option<Did>) -> Vec<Name> {
+    fn done(&mut self, key: Key, number: u64, did: Option<(Did, Duration)>) -> Vec<Name> {
         let Some(task) = self.tasks.get_mut(&key) else {
-            if let Some(Ok(data)) = did {
-                self.keep(key, Ok(data)); // nobody waits for it, but it is there
+            if let Some((Ok(data), took)) = did {
+                self.keep(key, Ok(data), took); // nobody waits for it, but it is there
             }
             return vec![];
         };
         let mine = task.number == number;
-        let did = match did {
-            Some(did) if mine || did.is_ok() => did,
+        let (did, took) = match did {
+            Some(did) if mine || did.0.is_ok() => did,
             None if mine => {
                 let limited = task.job.take().is_some_and(|job| job.limited());
                 if !self.needed(&key, true) {
@@ -742,7 +765,10 @@ impl State {
                     self.can_go(key); // the newest version needs it after all
                     return vec![];
                 }
-                Err(Broke::Outside(Wrong::Failed("It was stopped".into())))
+                (
+                    Err(Broke::Outside(Wrong::Failed("It was stopped".into()))),
+                    Duration::ZERO,
+                )
             }
             _ => return vec![],
         };
@@ -762,7 +788,7 @@ impl State {
         if again {
             self.outside.insert(key);
         }
-        self.keep(key, did);
+        self.keep(key, did, took);
         for next in task.after {
             if let Some(next_task) = self.tasks.get_mut(&next) {
                 next_task.missing -= 1;
@@ -806,7 +832,7 @@ impl State {
         vec![]
     }
 
-    fn keep(&mut self, key: Key, data: Did) {
+    fn keep(&mut self, key: Key, data: Did, took: Duration) {
         for block in blocks(&data) {
             let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
             if known.0 == 0 {
@@ -815,7 +841,7 @@ impl State {
             known.0 += 1;
         }
         let used = self.next();
-        if let Some(old) = self.made.insert(key, Made { data, used }) {
+        if let Some(old) = self.made.insert(key, Made { data, took, used }) {
             self.uncount(&old.data);
         }
     }
@@ -897,6 +923,7 @@ impl State {
                 data: shown.map(|(.., data)| data.clone()),
                 old: shown.is_some_and(|(_, key, _)| *key != spec.key),
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
+                took: took(&self.made, spec),
             };
             (want.clone(), outcome)
         });
@@ -939,6 +966,29 @@ impl Who {
             }
         }
     }
+}
+
+/// How long a node took, whether its results or their facts are asked for.
+fn took(made: &HashMap<Key, Made>, spec: &Arc<Spec>) -> Option<Duration> {
+    let spec = match &spec.how {
+        How::Facts => &spec.inputs.first()?.1,
+        _ => spec,
+    };
+    if !matches!(spec.how, How::Through) {
+        return made.get(&spec.key).map(|m| m.took);
+    }
+    let (mut left, mut seen, mut all) = (vec![spec], HashSet::new(), Duration::ZERO);
+    while let Some(here) = left.pop() {
+        let inside = here.inputs.iter().map(|(_, s, _)| s);
+        let inside = inside.filter(|s| s.node.strip_prefix(&*spec.node).is_some_and(|n| n.starts_with('/')));
+        for one in inside {
+            if seen.insert(one.key) {
+                all += made.get(&one.key)?.took;
+                left.push(one);
+            }
+        }
+    }
+    Some(all)
 }
 
 /// Why something has no result. Notes that for every node on the way there.

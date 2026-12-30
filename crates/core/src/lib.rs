@@ -2,11 +2,13 @@
 //! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so a test drives
 //! it just as the window does.
 
+mod canvas;
 mod clocks;
 mod commands;
 mod desk;
 mod edit;
 mod family;
+mod graph;
 mod look;
 mod practice;
 mod pulse;
@@ -15,6 +17,10 @@ mod reading;
 mod tools;
 mod trial;
 
+pub use canvas::{
+    CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, SPREAD,
+    TITLE, in_file, on_canvas,
+};
 pub use clocks::{Clocks, Speeds};
 pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
@@ -24,7 +30,7 @@ pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use practice::hall;
 pub use pulse::Pulse;
 pub use python::Python;
-pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
+pub use reading::{Reading, Row, RowKind};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

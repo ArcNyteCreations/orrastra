@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::assets::{self, Assets};
+use crate::groups::GROUP;
 use crate::value::{group, quoted};
 use crate::{Map, Name, Object, Table, V3, Value, steps};
 
@@ -26,11 +27,12 @@ pub(crate) static WRITER: LazyLock<String> =
 /// What is not known here stays as it was read, at every level, and is written back.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    top: Map,   // the file's own entries in their order; "graph" only marks its place
-    graph: Map, // the same for the graph; "nodes", "links" and "objects" mark theirs
+    top: Map,                       // the file's own entries in their order; "graph" only marks its place
+    graph: Map,                     // the same for the graph; "nodes", "links" and "objects" mark theirs
     pub(crate) assets: Arc<Assets>, // what the graph says of them, read
     pub(crate) nodes: Table<Node>,
     objects: Table<Object>,
+    of_group: Pairs, // finds the nodes of a group
     // each finds objects: from their node, their parent, their label
     of_node: Pairs,
     of_parent: Pairs,
@@ -256,7 +258,7 @@ impl Scene {
             if let Some(Value::Map(nodes)) = graph.get("nodes") {
                 for (name, node) in nodes.iter() {
                     let node = Node::read(node.clone()).with_context(|| format!("node {name}"))?;
-                    scene.nodes.set(name, node);
+                    scene.put_node(name, node.into());
                 }
                 graph.set("nodes", Value::Null);
             }
@@ -511,7 +513,28 @@ impl Scene {
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");
-        self.nodes.set(name, node);
+        self.put_node(name, node.into());
+    }
+
+    fn put_node(&mut self, id: &str, node: Arc<Node>) {
+        let group = |n: &Node| n.all.text(GROUP).cloned();
+        let (old, new) = (self.nodes.get(id).and_then(|n| group(n)), group(&node));
+        self.nodes.set(id, node);
+        if old != new
+            && let Some(id) = self.nodes.name(id).cloned()
+        {
+            if let Some(old) = old {
+                self.of_group.remove_cow(&(old, id.clone()));
+            }
+            if let Some(new) = new {
+                self.of_group.insert_cow((new, id), ());
+            }
+        }
+    }
+
+    /// The nodes that are in a group themselves, not in one inside it.
+    pub fn nodes_of(&self, group: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_group, group)
     }
 
     pub fn set_object(&mut self, id: &str, object: Object) {
@@ -581,7 +604,9 @@ impl Scene {
 
     /// Removes a node with its wires.
     pub fn remove_node(&mut self, name: &str) {
-        self.nodes.remove(name);
+        if let Some(group) = self.nodes.remove(name).and_then(|n| n.all.text(GROUP).cloned()) {
+            self.of_group.remove_cow(&(group, name.into()));
+        }
         let gone: Vec<_> = Wires::of(&self.wires.into, name)
             .chain(Wires::of(&self.wires.from, name))
             .map(|(place, w)| (place, w.clone()))
@@ -630,7 +655,7 @@ impl Scene {
     /// Makes a node, and the wires that end in it, as another version of the scene has them.
     pub(crate) fn take_node(&mut self, from: &Scene, id: &str) {
         match from.nodes.get(id) {
-            Some(node) => self.nodes.set(id, node.clone()),
+            Some(node) => self.nodes.set(id, node.clone()), // opened up, nothing asks for its groups
             None => drop(self.nodes.remove(id)),
         }
         self.replace_wires_in(id, from.wires_in(id).cloned().collect());

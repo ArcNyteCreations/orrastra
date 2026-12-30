@@ -125,7 +125,9 @@ fn pieces(call: &Call) -> Result<Vec<Arc<Geometry>>> {
             } else if let Some(labels) = geometry.values(Domain::Point, attribute)? {
                 (Domain::Point, labels)
             } else {
-                bail!("No face or point has an attribute {attribute:?} to split by. Leave it empty to split by connected parts");
+                bail!(
+                    "No face or point has an attribute {attribute:?} to split by. Leave it empty to split by connected parts"
+                );
             }
         }
     };
