@@ -129,6 +129,14 @@ impl Inside {
                 line(ui, ends, 1.5, color);
             }
         }
+        if let Some([x, y]) = self
+            .turns_about()
+            .filter(|_| i == self.look.at)
+            .and_then(|p| on_screen(camera, area, p))
+        {
+            let ring = Quad::plain(ui.px(rect(x - 5.0, y - 5.0, 10.0, 10.0)), t::APP.thin(0.4)).round(ui.at(5.0));
+            ui.quad(ring.border(t::VALUE, ui.at(1.5)));
+        }
         if !look.overlays {
             return;
         }

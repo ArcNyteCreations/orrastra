@@ -53,8 +53,8 @@ pub struct Shown {
     pub grid: bool,
     /// The lines of X and Y, on the grid.
     pub axes: bool,
-    /// Everything lets through what is behind it.
-    pub xray: bool,
+    /// Everything lets through so much of what is behind it, from 0 to 1.
+    pub xray: Option<f32>,
     /// Objects this view leaves out.
     pub hidden: Arc<HashSet<Name>>,
 }
@@ -117,6 +117,8 @@ struct View {
     most: u32,
     rough: u32,
     clock: u64,
+    clear: f32,
+    _gap: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -355,6 +357,7 @@ impl Viewer {
             grid: u32::from(shown.grid) | u32::from(shown.axes) << 1 | u32::from(eye.flat && eye.side) << 2,
             ground: eye.at.map(|x| (-x * 1000.0) as f32),
             major: (eye.grid() * 10.0 * 1000.0) as f32,
+            clear: shown.xray.unwrap_or(0.0),
             ..View::default()
         }
     }
@@ -430,7 +433,7 @@ impl Viewer {
         }
         // the nearest first, so the card can skip most of what is hidden
         things.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if shown.xray {
+        if shown.xray.is_some() {
             things.reverse(); // what is in front goes over the rest
         }
         let (outside, inside) = (things.len() as u32, around.len() as u32);
@@ -502,12 +505,12 @@ impl Viewer {
         };
         let clear = (part == 0).then_some([0.0; 4]);
         let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
-        let [outside, inside, behind] = if shown.xray {
+        let [outside, inside, behind] = if shown.xray.is_some() {
             [&self.thin[0], &self.thin[1], &self.thin[2]]
         } else {
             [&self.outside, &self.inside, &self.behind]
         };
-        work.paint(color, (!shown.xray).then_some(depth), clear, |p| {
+        work.paint(color, (!shown.xray.is_some()).then_some(depth), clear, |p| {
             p.only(row(part)..row(part + 1));
             p.draw(behind, &told, 3, 1);
             if list.outside > 0 {

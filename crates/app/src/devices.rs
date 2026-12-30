@@ -4,11 +4,20 @@
 //! A pen or a finger is a mouse: Windows itself makes one of it, with the pen's buttons as the right one, when nobody takes
 //! the pen's own messages before. A 3D mouse is read as it is, without its maker's driver.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, OnceLock};
 
 #[cfg(windows)]
 use winit::event_loop::{EventLoopBuilder, EventLoopProxy};
+
+/// The mouse is one that Windows made of a pen or a finger.
+static TOUCHES: AtomicBool = AtomicBool::new(false);
+
+/// Whether the last move came from a pen or a finger. Those are where they are, and can't be put elsewhere.
+pub fn touches() -> bool {
+    TOUCHES.load(Ordering::Relaxed)
+}
 
 /// What a 3D mouse says.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,7 +83,8 @@ impl Reports {
 #[cfg(windows)]
 pub fn listen(events: &mut EventLoopBuilder<crate::What>) -> Arc<OnceLock<EventLoopProxy<crate::What>>> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, MSG, WM_INPUT, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+        DefWindowProcW, GetMessageExtraInfo, MSG, WM_INPUT, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_POINTERDOWN, WM_POINTERUP,
+        WM_POINTERUPDATE,
     };
     use winit::platform::windows::EventLoopBuilderExtWindows;
     let to = Arc::new(OnceLock::<EventLoopProxy<crate::What>>::new());
@@ -87,6 +97,12 @@ pub fn listen(events: &mut EventLoopBuilder<crate::What>) -> Arc<OnceLock<EventL
                 // SAFETY: the message as Windows gave it to this thread, handed back to Windows, which sends the mouse for it.
                 unsafe { DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam) };
                 true
+            }
+            WM_MOUSEMOVE | WM_LBUTTONDOWN => {
+                // SAFETY: it only asks about the message this thread took last.
+                let from = unsafe { GetMessageExtraInfo() } as u32;
+                TOUCHES.store(from & 0xffff_ff00 == 0xff51_5700, Ordering::Relaxed); // as Windows marks them
+                false
             }
             WM_INPUT => {
                 for said in raw(message.lParam).iter().flat_map(|r| reports.read(r)) {

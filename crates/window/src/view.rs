@@ -165,7 +165,7 @@ impl Inside {
                 colors: look.shading == Shading::Color,
                 grid: look.grid && look.overlays,
                 axes: look.axes && look.overlays,
-                xray: look.xray,
+                xray: look.xray.then_some(look.clear as f32),
             };
             self.drawn
                 .push((shown, [area.w, area.h].map(|s| (ui.at(s).round() as u32).max(1))));

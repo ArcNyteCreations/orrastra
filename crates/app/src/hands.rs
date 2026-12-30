@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::devices::Puck;
+use crate::devices::{self, Puck};
 use orrastra_ui::{Button, Event, Input, Stroke};
 use winit::dpi::LogicalPosition;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -87,6 +87,9 @@ impl Hands {
 
     /// Puts the mouse at the other side of the window when it has to go on. Where that can't be done it just stops.
     pub fn go_round(&mut self, window: &winit::window::Window) {
+        if devices::touches() {
+            return;
+        }
         let size = window.inner_size().to_logical::<f32>(window.scale_factor());
         if let Some([x, y]) = self.endless.put([size.width, size.height])
             && window.set_cursor_position(LogicalPosition::new(x, y)).is_err()

@@ -30,6 +30,7 @@ struct View
     uint from, to;              // pictures of `finish`
     uint most, rough;           // when the rough picture took more steps of the clock than this, it is all there is
     uint* clock;                // when it began and when it was done, 64 bits each; 0: there is no rough picture
+    float clear;                // how much comes through a shape that is seen through
 };
 // The rough picture has this much fewer pixels each way.
 static const int ROUGH = 3;
@@ -186,7 +187,8 @@ float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c
 float4 color_thin(Corner c): SV_Target
 {
     Seen s = see(c);
-    float much = lerp(0.65, 0.22, s.facing);
+    float much = 1 - told.view.clear * lerp(0.7, 1.5, s.facing);
+    much = clamp(much, 0.05, 0.95);
     if (s.color.a < 0.9) s.color.rgb = lerp(s.color.rgb, s.color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
     return float4(s.color.rgb * much, much);
 }

@@ -82,6 +82,8 @@ pub struct View {
     pub counts: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
+    /// How much of that comes through a shape, from 0 to 1.
+    pub clear: f64,
     /// Which kinds are shown, and which can be picked.
     pub shows: Kinds,
     pub picks: Kinds,
@@ -191,6 +193,7 @@ impl Default for View {
             names: false,
             counts: false,
             xray: false,
+            clear: 0.5,
             shows: all,
             picks: all,
             alone: None,
@@ -204,6 +207,12 @@ impl Default for View {
 }
 
 impl View {
+    /// Lets through so many times as much, with X-ray on.
+    pub fn see_through(&mut self, times: f64) {
+        self.xray = true;
+        self.clear = (self.clear * times).clamp(0.1, 0.95);
+    }
+
     /// Looks from somewhere else, and remembers from where it did.
     pub fn jump(&mut self, to: Camera) {
         const MOST: usize = 50;
@@ -269,6 +278,7 @@ impl View {
         // looking through an object ends with the sitting; from where it looked stays
         let mut all = self.through.as_ref().map_or(self.camera, |t| t.before).write();
         all.set("panel", (self.panel as i64).into());
+        all.set("clear", self.clear.into());
         all.set("colors", (self.shading == Shading::Color).into());
         let on = [
             ("overlays", self.overlays),
@@ -304,6 +314,7 @@ impl View {
             names: is("names", false),
             counts: is("counts", false),
             xray: is("xray", false),
+            clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),
             follows: all.text("follows").map(|o| (o.clone(), None)),
             ..View::default()

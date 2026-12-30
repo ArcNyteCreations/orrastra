@@ -44,7 +44,7 @@ fn seen(parts: &Parts, camera: &Camera) -> Shown {
         colors: true,
         grid: false,
         axes: false,
-        xray: false,
+        xray: None,
         hidden: Arc::default(),
     }
 }
@@ -83,6 +83,43 @@ fn a_picture_that_would_take_too_long_stays_rough() {
         // the rough one still shows the same, as well as it can
         let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
         assert!(off / (got.len() as u64) < 4, "it shows something else");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// In numbers of the card, 100 km from the origin is no place for a part of 2 mm.
+#[test]
+fn a_tiny_part_far_away_is_drawn_as_well() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let pictures = [0.0, 1e5].map(|x| {
+        let place = format!(r#"{{"location": [{x}, 0, 0], "rotation": [10, 20, 30], "scale": [0.002, 0.002, 0.002]}}"#);
+        let (parts, _) = made(
+            &desk,
+            &scene(shape("field_cylinder", "{}"), &[&place]),
+            &Parts::default(),
+        );
+        [0.01, 0.0015].map(|distance| {
+            let camera = Camera {
+                target: [x, 0.0, 0.0],
+                distance,
+                ..Camera::FIRST
+            };
+            let [from, way] = camera.ray([0.0; 2]);
+            let far = parts.hit(from, way).expect("it is right ahead").0;
+            let mut viewer = Viewer::new(&card).unwrap();
+            (drawn(&mut turns, &mut viewer, &parts, &camera, [480, 270]), far)
+        })
+    });
+    for (near, away) in pictures[0].iter().zip(&pictures[1]) {
+        assert!(
+            (near.1 - away.1).abs() < 1e-9,
+            "a click finds it at {} and at {}",
+            near.1,
+            away.1
+        );
+        let off = near.0.iter().zip(&away.0).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+        assert!(off < near.0.len() / 200, "{off} of {} values differ", near.0.len());
     }
     assert_eq!(card.mistakes(), 0);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Looking around in the 3D views, with the mouse and the keys.
 
+#[allow(dead_code)] // the other tests use the rest
 mod stage;
 
 use orrastra_core::Args;
@@ -227,26 +228,23 @@ fn views_side_by_side_are_drawn() {
     camera.save(&mut s, "four views");
 }
 
+/// One thing left far away by mistake used to make all the others too small to see.
 #[test]
-fn a_view_that_takes_long_is_rough_at_first_and_whole_at_rest() {
+fn framing_all_leaves_out_what_is_far_away() {
     let mut s = Stage::new();
-    s.hall();
-    s.size = [640.0, 400.0]; // so small that nothing at all is drawn quickly here too
-    (s.window.look().sidebar, s.window.look().view_mut().grid) = (false, false);
-    s.window.look().view_mut().camera.go([0.0, 0.0, 500.0]); // nothing is in sight, but the card gets every shape
-    let mut camera = Camera::new(&s);
-    let (away, size) = (s.step(vec![]), s.size);
-    camera.whole(&away, size);
-    s.window.look().view_mut().camera.go([0.0, 0.0, -500.0]);
-    let close = s.step(vec![]);
-    let first = camera.take(&mut s);
-    let whole = camera.whole(&close, size);
-    let new = Camera::new(&s).whole(&close, size);
-    // only the view: words and buttons are none of this
-    let view = |all: &[u8]| -> Vec<u8> {
-        let row = |y: usize| (y * size[0] as usize + 100) * 4..(y * size[0] as usize + 400) * 4;
-        (150..300).flat_map(|y| all[row(y)].to_vec()).collect()
-    };
-    assert!(view(&first) != view(&whole), "it was drawn whole at once");
-    assert!(view(&new) == view(&whole), "at rest it is not the whole picture");
+    for (i, x) in [1.0, 3.0, 5.0, 5000.0].into_iter().enumerate() {
+        s.window.desk().run("add_cube", []);
+        s.until(|n| n.scene.objects().len() == i + 1);
+        s.window.desk().run("move", [("by", [x, 0.0, 0.0].into())]);
+        s.until(|n| n.undo.as_deref().is_some_and(|u| !u.starts_with("Add")));
+    }
+    s.go(middle(&s));
+    s.key("Home");
+    rest(&mut s);
+    assert!(s.window.look().view().camera.distance < 50.0);
+    let said = s.window.desk().notice().unwrap().text;
+    assert!(said.contains("so far away"), "{said}");
+    s.key("Num .");
+    let (camera, far) = (s.window.look().view().camera, at(&s, 3));
+    assert!((camera.target[0] - far[0]).abs() < 5.0, "the picked one is not in view");
 }
