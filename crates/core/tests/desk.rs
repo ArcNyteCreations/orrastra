@@ -126,6 +126,18 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
                 ("value", 0.7.into()),
             ]),
         ),
+        (
+            "lock_node_param",
+            args([("node", "Sphere".into()), ("param", "radius".into())]),
+        ),
+        (
+            "lock_object_param",
+            args([("object", "Sphere".into()), ("param", "location".into())]),
+        ),
+        (
+            "set_units",
+            args([("length_unit", "cm".into()), ("separate_units", true.into())]),
+        ),
         ("move_nodes", args([("by", [10.0, 0.0, 0.0].into())])),
         (
             "add_node",
@@ -993,4 +1005,98 @@ fn what_is_dragged_stays_under_the_pointer() {
     let [eye, way] = camera.ray(to);
     let far = (0..3).map(|i| (middle[i] + by[i] - eye[i]) * way[i]).sum::<f64>();
     assert!((0..3).all(|i| (eye[i] + way[i] * far - middle[i] - by[i]).abs() < 1e-9));
+}
+
+/// One ask changes many objects, each from its own value, and says what it left out.
+#[test]
+fn many_objects_take_a_setting_at_once() {
+    let mut edit = Edit::new(State::default());
+    for id in ["add_cube", "add_cube", "add_cylinder"] {
+        go(&mut edit, id, args([]));
+    }
+    let list = |all: &[&str]| Value::List(all.iter().map(|n| Value::from(*n)).collect());
+    let set = |object: Value, param: Value, value: Value, how: &str| {
+        args([
+            ("object", object),
+            ("param", param),
+            ("value", value),
+            ("how", how.into()),
+        ])
+    };
+    let read = |edit: &Edit, label: &str, param: &str| -> V3 {
+        let object = edit.object(&id(&edit.state, label)).unwrap();
+        object.setting(param).unwrap().numbers().unwrap()
+    };
+    let all = list(&["Cube", "Cube.001", "Cylinder"]);
+    // one number of three, and the other two stay
+    go(
+        &mut edit,
+        "set_object_param",
+        set("Cube".into(), "location.x".into(), 2.0.into(), "set"),
+    );
+    let z = read(&edit, "Cube", "location")[2];
+    go(
+        &mut edit,
+        "set_object_param",
+        set(all.clone(), "location.x".into(), 0.5.into(), "add"),
+    );
+    assert_eq!(read(&edit, "Cube", "location"), [2.5, 0.0, z]);
+    assert_eq!(read(&edit, "Cylinder", "location")[0], 0.5);
+    let both = list(&["location.x", "scale.y"]);
+    let values = Value::List([4.0.into(), 3.0.into()].into());
+    go(&mut edit, "set_object_param", set(all.clone(), both, values, "set"));
+    assert_eq!(read(&edit, "Cube.001", "location")[0], 4.0);
+    assert_eq!(read(&edit, "Cube.001", "scale"), [1.0, 3.0, 1.0]);
+
+    // a lock holds against everything but who asks to pass it, also against tools
+    go(
+        &mut edit,
+        "lock_object_param",
+        args([("object", "Cube".into()), ("param", "location".into())]),
+    );
+    let ask = set(all.clone(), "location.x".into(), Value::Null, "default");
+    go(&mut edit, "set_object_param", ask);
+    assert_eq!(read(&edit, "Cube", "location")[0], 4.0);
+    assert_eq!(read(&edit, "Cylinder", "location")[0], 0.0);
+    let why = refused(
+        &mut edit,
+        "set_object_param",
+        set("Cube".into(), "location.x".into(), 1.0.into(), "set"),
+    );
+    assert!(why.contains("locked"), "{why}");
+    go(&mut edit, "select", args([("objects", all.clone())]));
+    go(&mut edit, "move", args([("by", [1.0, 0.0, 0.0].into())]));
+    assert_eq!(read(&edit, "Cube", "location")[0], 4.0);
+    assert_eq!(read(&edit, "Cylinder", "location")[0], 1.0);
+    let mut over = set("Cube".into(), "location.x".into(), 1.0.into(), "set");
+    over.0.set("override", true.into());
+    go(&mut edit, "set_object_param", over);
+    assert_eq!(read(&edit, "Cube", "location")[0], 1.0);
+
+    // a size that is typed changes the scale, whichever way the object's axes point in the shape
+    let size = |edit: &Edit, label: &str| {
+        let object = edit.object(&id(&edit.state, label)).unwrap();
+        edit.state.scene.dimensions(&object).unwrap()
+    };
+    let was = size(&edit, "Cylinder");
+    go(
+        &mut edit,
+        "set_object_param",
+        set(all.clone(), "dimensions.z".into(), 5.0.into(), "set"),
+    );
+    assert_eq!(size(&edit, "Cylinder"), [was[0], was[1], 5.0]);
+    assert_eq!(size(&edit, "Cube")[2], 5.0);
+
+    // the same step in the shapes of others
+    let cube = edit.object(&id(&edit.state, "Cube")).unwrap().node().unwrap().clone();
+    let mut ask = set("".into(), "size.x".into(), 7.0.into(), "set");
+    ask.0.take("object");
+    ask.0.set("node", Value::Text(cube.clone()));
+    ask.0.set("objects", all);
+    go(&mut edit, "set_node_param", ask);
+    for label in ["Cube", "Cube.001"] {
+        let node = edit.object(&id(&edit.state, label)).unwrap().node().unwrap().clone();
+        let size: V3 = edit.node(&node).unwrap().setting("size").unwrap().numbers().unwrap();
+        assert_eq!(size[0], 7.0, "{label}");
+    }
 }

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the settings panel has to look at many objects for, worked out by jobs: which settings differ among all that are
+//! picked, and which objects a field that takes one offers.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::Result;
+use orrastra_core::{Job, State, WhichStep};
+use orrastra_scene::{DIMENSIONS, Name, Object, Scene, Setting, Value, kind, object_settings};
+
+/// How the settings of the active object compare with those of all others that are picked.
+#[derive(Default)]
+pub struct Same {
+    active: Option<Name>,
+    picked: Arc<[Name]>,
+    /// The step of the shape, or None for the object itself, and the channel.
+    differs: HashSet<(Option<Name>, Name)>,
+    /// How many of the picked have this step.
+    have: HashMap<Name, usize>,
+}
+
+impl Same {
+    /// Whether this is about what is picked in `state`.
+    pub fn fits(&self, state: &State) -> bool {
+        self.active == state.active && Arc::ptr_eq(&self.picked, &state.picked)
+    }
+
+    pub fn differs(&self, step: Option<&Name>, channel: &Name) -> bool {
+        self.differs.contains(&(step.cloned(), channel.clone()))
+    }
+
+    pub fn have(&self, step: &Name) -> usize {
+        self.have.get(step).copied().unwrap_or(1)
+    }
+
+    pub fn of(state: &State, job: &Job) -> Result<Same> {
+        let scene = &state.scene;
+        let mut new = Same {
+            active: state.active.clone(),
+            picked: state.picked.clone(),
+            ..Same::default()
+        };
+        let first = state.active.as_ref().and_then(|a| scene.objects().get(a));
+        let Some(first) = first else { return Ok(new) };
+        let steps = first.node().map_or(vec![], |n| WhichStep::all(scene, n));
+        new.have = steps.iter().map(|(_, id)| (id.clone(), 1)).collect();
+        let settings: Vec<&Setting> = object_settings()
+            .flat_map(|(_, all)| all)
+            .chain([&*DIMENSIONS])
+            .collect();
+        let own: Vec<Option<Value>> = settings.iter().map(|s| value(scene, first, s)).collect();
+        for (i, id) in state.picked.iter().enumerate() {
+            if i % 256 == 0 {
+                job.check()?;
+            }
+            let Some(other) = scene.objects().get(id).filter(|_| Some(id) != state.active.as_ref()) else {
+                continue;
+            };
+            for (s, own) in settings.iter().zip(&own) {
+                new.compare(None, s, own.as_ref(), value(scene, other, s).as_ref());
+            }
+            // a linked copy has the very same shape
+            let others: HashMap<WhichStep, Name> = match other.node() {
+                Some(n) if other.node() != first.node() => WhichStep::all(scene, n).into_iter().collect(),
+                _ => HashMap::new(),
+            };
+            for (which, mine) in &steps {
+                let theirs = if other.node() == first.node() {
+                    Some(mine)
+                } else {
+                    others.get(which)
+                };
+                let Some(theirs) = theirs else { continue };
+                *new.have.entry(mine.clone()).or_default() += 1;
+                let (Some(a), Some(b)) = (scene.nodes().get(mine), scene.nodes().get(theirs)) else {
+                    continue;
+                };
+                if Arc::ptr_eq(a, b) {
+                    continue;
+                }
+                for s in kind(&a.kind).iter().flat_map(|k| &k.settings) {
+                    let of = |v: Option<&Value>| Some(v.unwrap_or(&s.default).clone());
+                    new.compare(
+                        Some(mine),
+                        s,
+                        of(a.setting(&s.id)).as_ref(),
+                        of(b.setting(&s.id)).as_ref(),
+                    );
+                }
+            }
+        }
+        Ok(new)
+    }
+
+    fn compare(&mut self, step: Option<&Name>, s: &Setting, a: Option<&Value>, b: Option<&Value>) {
+        if a == b {
+            return;
+        }
+        let part = |v: Option<&Value>, i: usize| match v {
+            Some(Value::List(l)) => l.get(i).cloned(),
+            other => other.cloned(),
+        };
+        for i in 0..s.wide() {
+            let (a, b) = (part(a, i), part(b, i));
+            // 1 and 1.0 are the same to a person
+            let number = |v: &Option<Value>| v.as_ref().and_then(Value::number);
+            if a != b && (number(&a).is_none() || number(&a) != number(&b)) {
+                self.differs.insert((step.cloned(), s.channel(i)));
+            }
+        }
+    }
+}
+
+fn value(scene: &Scene, object: &Object, s: &Setting) -> Option<Value> {
+    if s.id == DIMENSIONS.id {
+        return scene.dimensions(object).map(Value::from);
+    }
+    object.setting(&s.id).cloned()
+}
+
+/// Objects whose name has something in it, the best first.
+#[derive(Default)]
+pub struct Named {
+    pub query: String,
+    pub all: Vec<(Name, Name)>,
+}
+
+impl Named {
+    pub const MOST: usize = 200;
+
+    pub fn find(scene: &Scene, query: String, job: &Job) -> Result<Named> {
+        let wanted = query.trim().to_lowercase();
+        let mut all = vec![];
+        for (i, (id, _)) in scene.objects().iter().enumerate() {
+            if i % 4096 == 0 {
+                job.check()?;
+            }
+            let label = scene.label(id);
+            let lower = label.to_lowercase();
+            if lower.contains(&wanted) {
+                let rate = (lower != wanted, !lower.starts_with(&wanted), lower.len(), lower);
+                all.push((rate, id.clone(), label.clone()));
+            }
+        }
+        if all.len() > Named::MOST {
+            all.select_nth_unstable_by(Named::MOST, |a, b| a.0.cmp(&b.0));
+            all.truncate(Named::MOST);
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        let all = all.into_iter().map(|(_, id, label)| (id, label)).collect();
+        Ok(Named { query, all })
+    }
+}

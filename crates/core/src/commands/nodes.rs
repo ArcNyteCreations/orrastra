@@ -41,24 +41,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "node value",
-            inputs: vec![
-                text("node", "Node", ""),
-                text("param", "Setting", ""),
-                text("value", "Value", ""),
-            ],
-            ..plain(
-                "set_node_param",
-                "Set a Setting...",
-                ("Node", 0),
-                "Change one setting of a node",
-                change(|e, a| {
-                    let value = a.0.get("value").cloned().unwrap_or(Value::Null);
-                    e.set(a.text("node"), a.text("param"), value)
-                }),
-            )
-        },
-        Command {
             words: "wire link",
             inputs: ends(),
             ..plain(
