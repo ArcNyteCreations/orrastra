@@ -629,6 +629,14 @@ impl Ui {
         did
     }
 
+    /// Nothing `inside` sees the mouse, because something else lies over it.
+    pub fn without_mouse<R>(&mut self, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let mouse = self.input.mouse.take();
+        let did = inside(self);
+        self.input.mouse = mouse;
+        did
+    }
+
     /// Everything `inside` uses the points of the window again.
     pub(crate) fn unzoomed<R>(&mut self, inside: impl FnOnce(&mut Ui) -> R) -> R {
         let mut points = self.outer.take();

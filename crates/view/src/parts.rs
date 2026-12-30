@@ -43,7 +43,7 @@ pub struct Bodies {
 
 /// What came out of the node.
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     Shape(Arc<Shape>),
     Geometry(Arc<Geometry>),
 }
@@ -273,15 +273,19 @@ fn want(node: &Name) -> Want {
 /// The first shape or geometry that came out.
 fn shape_of(outcome: &Outcome) -> Option<Source> {
     let mut all = outcome.data.iter().flat_map(|all| all.iter());
-    all.find_map(|data| match data {
+    all.find_map(source_of)
+}
+
+pub(crate) fn source_of(data: &Data) -> Option<Source> {
+    match data {
         Data::Field(shape) => Some(Source::Shape(shape.clone())),
         Data::Geometry(geometry) => Some(Source::Geometry(geometry.clone())),
         _ => None,
-    })
+    }
 }
 
 impl Bodies {
-    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Bodies> {
+    pub(crate) fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => {

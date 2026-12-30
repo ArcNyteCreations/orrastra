@@ -81,6 +81,22 @@ pub struct Bend {
 }
 
 impl Shape {
+    /// How many solids it is made of, those that cut too. Counts no further than a million.
+    pub fn many(&self) -> u64 {
+        let (mut left, mut many) = (vec![self], 0u64);
+        while let Some(shape) = left.pop().filter(|_| many < 1_000_000) {
+            match &shape.kind {
+                ShapeKind::Placed { of, .. } => left.push(of),
+                ShapeKind::Joined { a, b, .. } => {
+                    left.push(a);
+                    left.extend(b.iter().map(|b| &**b));
+                }
+                _ => many = many.saturating_add(1),
+            }
+        }
+        many
+    }
+
     pub fn new(kind: ShapeKind, partly: bool) -> Arc<Shape> {
         Arc::new(Shape { kind, partly })
     }

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command, commands,
+    Args, Command, Desk, Drag, Job, Look, Panel, Run, Speeds, State, Tool, Urgency, Where, command, commands,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -29,7 +29,7 @@ use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown};
 
-use crate::side::{is_id, title};
+use crate::nodes::in_words;
 
 use form::Form;
 use list::List;
@@ -69,10 +69,9 @@ struct Inside {
     desk: Desk,
     look: Look,
     now: Arc<State>,
-    reading: Arc<Reading>,
     parts: Worked<Parts>,
-    /// The version that was asked for last, and the node.
-    wanted: (u64, Option<Name>),
+    /// What was asked for last.
+    wanted: Wanted,
     told: Worked<Told>,
     nodes: Nodes,
     /// What the tool that was asked for last works on, when that is not all that is picked.
@@ -137,6 +136,15 @@ struct Inside {
     speeds: Speeds, // measured by whoever opened the window
 }
 
+/// What the engine works out for the view and the panels: of this version, with this node in the view for now, and with what is
+/// told about that one.
+#[derive(Default, PartialEq)]
+struct Wanted {
+    version: Option<u64>,
+    preview: Option<Name>,
+    node: Option<Name>,
+}
+
 struct Leaving {
     then: Then,
     at: At,
@@ -172,7 +180,7 @@ struct Told {
     /// Those without a result, and why, in words.
     wrong: HashMap<Name, (Wrong, String)>,
     /// What the last picked node made.
-    facts: Option<(Name, Facts)>,
+    facts: Option<(Name, Arc<Facts>)>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
 }
@@ -186,22 +194,14 @@ impl Told {
                 .iter()
                 .flat_map(|all| all.iter())
                 .find_map(|data| match data {
-                    Data::Facts(facts) => Some(*facts),
+                    Data::Facts(facts) => Some(facts.clone()),
                     _ => None,
                 });
             Some((want.node.clone(), facts?))
         });
-        let words = |wrong: &Wrong| match wrong {
-            Wrong::Waits(id) => match scene.nodes().get(id) {
-                Some(node) if is_id(id) => format!("Waits for {}", title(node)),
-                Some(node) => format!("Waits for {} {id}", title(node)),
-                None => wrong.to_string(),
-            },
-            _ => wrong.to_string(),
-        };
         let wrong = view.wrong.iter().chain(&picked.wrong);
         let wrong = wrong
-            .map(|(node, wrong)| (node.clone(), (wrong.clone(), words(wrong))))
+            .map(|(node, wrong)| (node.clone(), (wrong.clone(), in_words(scene, wrong))))
             .collect();
         let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
         let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
@@ -279,9 +279,8 @@ impl Window {
             ui: Ui::default(),
             inside: Inside {
                 look: Look::default(),
-                reading: desk.reading(),
                 parts: Worked::default(),
-                wanted: (0, None),
+                wanted: Wanted::default(),
                 told: Worked::default(),
                 nodes: Nodes::default(),
                 on: None,
@@ -371,6 +370,11 @@ impl Window {
         self.inside.speeds = speeds;
     }
 
+    /// What the node editor shows, for tests.
+    pub fn canvas(&self) -> Arc<orrastra_core::Canvas> {
+        self.inside.nodes.canvas.get()
+    }
+
     /// The view, the node editor and a number among the settings, for the hand of the speed trial. Empty when not shown.
     pub fn places(&self) -> [Rect; 3] {
         [self.inside.view_area, self.inside.nodes.area, self.inside.number_area]
@@ -411,25 +415,31 @@ impl Inside {
             self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
-        let reading = self.desk.reading();
-        if !Arc::ptr_eq(&reading, &self.reading) {
-            self.desk.used(std::mem::replace(&mut self.reading, reading));
+        if let Some(copied) = self.desk.take_copied() {
+            ui.asks.copy = Some(copied.piece);
         }
-        let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
+        let (scene, engine) = (self.nodes.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, Time::first(&scene));
-        if self.wanted.0 != number {
-            let held = ui.held(Button::Left);
-            let urgency = if held { Urgency::Hand } else { Urgency::View };
-            engine.want("view", number, &scene, time, urgency, Parts::wants);
-        }
-        let last = self.now.nodes.last();
-        if self.wanted.0 != number || self.wanted.1.as_ref() != last {
-            let node = last.cloned();
+        let last = self.now.nodes.last().filter(|n| scene.nodes().get(n).is_some());
+        let wanted = Wanted {
+            version: Some(number),
+            preview: self.nodes.previewed().cloned(),
+            node: last.cloned(),
+        };
+        let once = std::mem::take(&mut self.nodes.once_more);
+        self.nodes.once = once;
+        if once || wanted != self.wanted && !self.nodes.still {
+            if once || (wanted.version, &wanted.preview) != (self.wanted.version, &self.wanted.preview) {
+                let held = ui.held(Button::Left);
+                let urgency = if held { Urgency::Hand } else { Urgency::View };
+                engine.want("view", number, &scene, time, urgency, Parts::wants);
+            }
+            let node = wanted.node.clone();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
                 node.map(|node| Want { node, facts: true }).into_iter().collect()
             });
+            self.wanted = wanted;
         }
-        self.wanted = (number, last.cloned());
         let version = (number, engine.number());
         let of = (scene.clone(), engine.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
@@ -438,7 +448,8 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
+        let held = held == Some(Duration::ZERO);
+        let version = (number, Id::of((version.1, held, &self.wanted.preview)).0);
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
             Parts::of(&scene, &engine.results("view"), old, || job.check())
         });
@@ -557,6 +568,11 @@ impl Inside {
                 self.form = Form::of_last(&self.now);
                 ui.again(0.0);
             }
+            ("bookmark_nodes", _) => self.keep_place(ui),
+            ("add_node" | "create_zone" | "add_note", _) => {
+                self.form = Some(Form::with(command, &self.now, [("group", self.group_shown())]));
+                ui.again(0.0);
+            }
             _ if command.name.ends_with("...") => {
                 self.form = Some(Form::new(command, &self.now));
                 ui.again(0.0);
@@ -567,6 +583,11 @@ impl Inside {
 
     /// Runs a command on what [`Inside::go_for`] was told.
     fn run_on(&self, id: &str) {
+        // these are about the canvas that is shown
+        if ["select_all_nodes", "invert_nodes", "arrange_nodes"].contains(&id) {
+            self.desk.run(id, [("group", self.group_shown())]);
+            return;
+        }
         match self.on.clone() {
             Some(objects) => self.desk.run(id, [("objects", objects)]),
             None => self.desk.run(id, []),
@@ -585,7 +606,9 @@ impl Inside {
             () if ui.mouse().is_some_and(|m| view.has(m)) => Where::View,
             () => Where::Anywhere,
         };
-        for command in commands() {
+        // a key may mean one thing over the nodes and another everywhere
+        let (own, rest): (Vec<_>, Vec<_>) = commands().iter().partition(|c| c.at == at);
+        for command in own.into_iter().chain(rest) {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
             let Some(key) = command.keys.iter().position(|k| here && ui.key(k)) else {

@@ -142,7 +142,7 @@ impl Column {
     }
 
     /// Does something with the rows of one block as numbers with decimals, whatever they are.
-    pub(crate) fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
+    pub fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
         let bytes = self.blocks[i].read()?;
         let all: Cow<[f32]> = match self.kind {
             ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(&bytes)),

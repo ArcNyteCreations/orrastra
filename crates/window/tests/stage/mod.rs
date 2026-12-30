@@ -96,10 +96,6 @@ impl Stage {
     pub fn hall(&mut self) {
         self.window.desk().run("open_practice", []);
         self.until(|s| s.scene.objects().len() == 2406);
-        while self.window.desk().reading().version != self.now().version {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        self.until(|_| true);
     }
 
     pub fn go(&mut self, to: [f32; 2]) {
@@ -185,6 +181,17 @@ impl Stage {
             node,
             rect(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32),
         ))
+    }
+
+    /// Where an input or an output of a card is, by the order the nodes were made in.
+    pub fn plug(&self, card: usize, output: bool, place: u32) -> [f32; 2] {
+        let canvas = self.window.canvas();
+        let card = &canvas.cards[card];
+        let r = self
+            .find(&format!("{} {}", card.title, card.id))
+            .expect("cards are read aloud");
+        let ([x, y], zoom) = (card.plug(output, place), r.1.w / card.width);
+        [r.1.x + (x - card.at[0]) * zoom, r.1.y + (y - card.at[1]) * zoom]
     }
 
     /// Clicks what has this name.

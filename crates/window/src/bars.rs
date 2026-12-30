@@ -8,6 +8,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
+use crate::side::grouped;
 
 /// The icon file for a name in the list of tools.
 fn icon(name: &str) -> &'static str {
@@ -267,14 +268,14 @@ impl Inside {
         }
 
         let mut right = bar.shrink(12.0, 0.0);
-        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n), if n == 1 { "" } else { "s" });
+        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" });
         let mut said = format!(
             "{}   {}",
-            count(self.reading.objects, "object"),
+            count(self.now.scene.objects().len(), "object"),
             count(self.now.scene.nodes().len(), "node")
         );
         if !self.now.picked.is_empty() {
-            said = format!("{} picked   {said}", grouped(self.now.picked.len()));
+            said = format!("{} picked   {said}", grouped(self.now.picked.len() as u64));
         }
         let w = ui.width(&said, Face::Mono, t::SMALL);
         ui.label(right.cut_right(w), &said, Face::Mono, t::SMALL, t::TEXT_FAINT);
@@ -321,17 +322,4 @@ impl Inside {
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
-}
-
-/// 5,832
-fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }

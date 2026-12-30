@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Name, Node, Setting, Value, Wire, kind};
 
-use super::{Args, Command, NODES_PICKED, Run, Where, maybe, new, nodes, number, plain, switch, text};
+use super::{Args, Command, NODES_PICKED, Run, Where, maybe, new, nodes, number, plain, switch, text, three};
 use crate::Edit;
 use crate::canvas::{CARD_WIDTH, SPREAD};
 use crate::graph::{self, Item, item};
@@ -49,15 +49,17 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "wire link",
-            inputs: ends(),
+            inputs: [ends(), vec![among()]].concat(),
             ..plain(
                 "connect",
                 "Connect...",
                 ("Node", 1),
                 "Wire an output into an input",
                 change(|e, a| {
-                    let end = |n| a.text(n);
-                    e.connect(end("source"), end("output"), end("target"), end("input"))
+                    let [from, out, to, into] = ["source", "output", "target", "input"].map(|n| a.text(n));
+                    e.connect(from, out, to, into)?;
+                    order(e, &Wire::new(from, out, to, into), a);
+                    Ok(())
                 }),
             )
         },
@@ -80,25 +82,37 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             words: "wire on splice",
             long: true,
-            inputs: [vec![text("node", "Node", "")], ends()].concat(),
+            inputs: [vec![text("node", "Node", "")], ends(), vec![place()]].concat(),
             ..plain(
                 "insert_node",
                 "Put on a Wire...",
                 ("Node", 1),
                 "Put a node on a wire: what went through the wire goes through the node",
-                change(|e, a| insert(e, a.text("node"), &wire(e, a)?)),
+                change(|e, a| {
+                    if let Some([x, y]) = a.0.get("at").and_then(Value::numbers) {
+                        let [was_x, was_y] = e.place(a.text("node"));
+                        e.shift(a.text("node"), [x - was_x, y - was_y])?;
+                    }
+                    insert(e, a.text("node"), &wire(e, a)?)
+                }),
             )
         },
         Command {
             words: "pull out extract",
-            inputs: vec![nodes()],
+            inputs: vec![nodes(), three("by", "By", "", 100.0)],
             refuses: NODES_PICKED,
             ..plain(
                 "detach_nodes",
                 "Take off Its Wires",
                 ("Node", 1),
                 "Take nodes off their wires, and join what was before them with what came after",
-                change(|e, a| a.nodes(&e.state)?.iter().try_for_each(|n| e.bridge(n))),
+                change(|e, a| {
+                    let [x, y, _] = a.three("by");
+                    a.nodes(&e.state)?.iter().try_for_each(|n| {
+                        e.bridge(n)?;
+                        e.shift(n, [x, y])
+                    })
+                }),
             )
         },
         Command {
@@ -130,6 +144,24 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "rewire reconnect other end",
+            inputs: vec![
+                wires(),
+                maybe(text("source", "From", "The node they start at from now on")),
+                maybe(text("output", "Output", "The output there")),
+                maybe(text("target", "To", "The node they end in from now on")),
+                maybe(text("input", "Input", "The input there")),
+                among(),
+            ],
+            ..plain(
+                "move_wires",
+                "Move Wires...",
+                ("Node", 1),
+                "Let wires start at another output, or end in another input",
+                change(move_wires),
+            )
+        },
+        Command {
             words: "bypass off",
             inputs: vec![wires()],
             ..plain(
@@ -147,27 +179,37 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "reroute points",
-            inputs: [ends(), vec![text("dots", "Dots", "Places it goes over: [[x, y], ...]")]].concat(),
+            inputs: vec![
+                wires(),
+                text(
+                    "dots",
+                    "Dots",
+                    "For each wire, the places it goes over: [[[x, y], ...], ...]",
+                ),
+            ],
             ..plain(
                 "set_wire_dots",
-                "Lead a Wire...",
+                "Lead Wires...",
                 ("Node", 1),
-                "Lead a wire over places of your choice. No places: straight again",
+                "Lead wires over places of your choice. No places: straight again",
                 change(|e, a| {
-                    let (wire, dots) = (wire(e, a)?, a.0.get("dots").and_then(Value::list).unwrap_or_default());
-                    ensure!(dots.len() <= 64, "A wire goes over 64 dots at most");
-                    let whole = dots.iter().all(|d| d.numbers::<2>().is_some());
-                    ensure!(whole, "A dot is [x, y]");
-                    let dots = if dots.is_empty() {
-                        Value::Null
-                    } else {
-                        Value::List(dots.into())
-                    };
-                    e.wires_into(&wire.to, |all| {
-                        all.iter_mut()
-                            .filter(|w| **w == wire)
-                            .for_each(|w| w.put("via", dots.clone()));
-                    });
+                    let all = a.0.get("dots").and_then(Value::list).unwrap_or_default();
+                    for (i, wire) in named_wires(e, a)?.into_iter().enumerate() {
+                        let dots = all.get(i).and_then(Value::list).unwrap_or_default();
+                        ensure!(dots.len() <= 64, "A wire goes over 64 dots at most");
+                        let whole = dots.iter().all(|d| d.numbers::<2>().is_some());
+                        ensure!(whole, "A dot is [x, y]");
+                        let dots = if dots.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::List(dots.into())
+                        };
+                        e.wires_into(&wire.to, |all| {
+                            all.iter_mut()
+                                .filter(|w| **w == wire)
+                                .for_each(|w| w.put("via", dots.clone()));
+                        });
+                    }
                     Ok(())
                 }),
             )
@@ -182,16 +224,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Give a wire another place among those into the same input",
                 change(|e, a| {
                     let wire = wire(e, a)?;
-                    let place = a.0.get("place").and_then(Value::number).unwrap_or(1.0).max(1.0) as usize - 1;
-                    e.wires_into(&wire.to, |all| {
-                        let Some(at) = all.iter().position(|w| *w == wire) else {
-                            return;
-                        };
-                        let wire = all.remove(at);
-                        let same = all.iter().enumerate().filter(|(_, w)| w.into == wire.into);
-                        let at = same.map(|(i, _)| i).nth(place).unwrap_or(all.len());
-                        all.insert(at, wire);
-                    });
+                    order(e, &wire, a);
                     Ok(())
                 }),
             )
@@ -383,6 +416,15 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+fn among() -> Setting {
+    let help = "Among the wires into the same input, where 1 is the first; the last when left out";
+    maybe(number("place", "Place", help, 1.0))
+}
+
+fn place() -> Setting {
+    maybe(text("at", "Place", "Where its card goes; where it is when left out"))
+}
+
 fn ends() -> Vec<Setting> {
     vec![
         text("source", "From", "The node it starts at"),
@@ -409,17 +451,59 @@ fn find(edit: &Edit, [from, out, to, into]: [&str; 4]) -> Result<Wire> {
     Ok(Wire::clone(wire))
 }
 
-fn each_wire(edit: &mut Edit, args: &Args, change: impl Fn(&mut Vec<Wire>, usize)) -> Result<()> {
+/// The wires that `wires` names.
+fn named_wires(edit: &Edit, args: &Args) -> Result<Vec<Wire>> {
     let all = args.0.get("wires").and_then(Value::list).unwrap_or_default();
-    for ends in all {
+    let one = |ends: &Value| {
         let ends: Vec<&str> = ends.list().unwrap_or_default().iter().filter_map(Value::text).collect();
         let ends = <[&str; 4]>::try_from(ends).map_err(|_| anyhow!("A wire is [from, output, to, input]"))?;
-        let wire = find(edit, ends)?;
+        find(edit, ends)
+    };
+    all.iter().map(one).collect()
+}
+
+fn each_wire(edit: &mut Edit, args: &Args, change: impl Fn(&mut Vec<Wire>, usize)) -> Result<()> {
+    for wire in named_wires(edit, args)? {
         edit.wires_into(&wire.to, |all| {
             if let Some(at) = all.iter().position(|w| *w == wire) {
                 change(all, at);
             }
         });
+    }
+    Ok(())
+}
+
+/// Puts a wire at the place that is asked for, among those into the same input.
+fn order(edit: &mut Edit, wire: &Wire, args: &Args) {
+    let Some(place) = args.0.get("place").and_then(Value::number) else {
+        return;
+    };
+    let place = place.max(1.0) as usize - 1;
+    edit.wires_into(&wire.to, |all| {
+        let Some(at) = all.iter().position(|w| w == wire) else {
+            return;
+        };
+        let wire = all.remove(at);
+        let same = all.iter().enumerate().filter(|(_, w)| w.into == wire.into);
+        let at = same.map(|(i, _)| i).nth(place).unwrap_or(all.len());
+        all.insert(at, wire);
+    });
+}
+
+fn move_wires(edit: &mut Edit, args: &Args) -> Result<()> {
+    let old = named_wires(edit, args)?;
+    for wire in &old {
+        edit.wires_into(&wire.to, |all| all.retain(|w| w != wire));
+    }
+    let or = |name, old: &Name| match args.text(name) {
+        "" => old.clone(),
+        new => new.into(),
+    };
+    for wire in &old {
+        let (from, out) = (or("source", &wire.from), or("output", &wire.out));
+        let (to, into) = (or("target", &wire.to), or("input", &wire.into));
+        edit.connect(&from, &out, &to, &into)?;
+        order(edit, &Wire::new(&from, &out, &to, &into), args);
     }
     Ok(())
 }

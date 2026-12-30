@@ -8,7 +8,9 @@ use anyhow::{Result, bail, ensure};
 use orrastra_scene::{GROUP, Name, Setting, Value};
 
 use super::nodes::STEP;
-use super::{Args, Command, NODES_PICKED, Run, Where, how, maybe, new, nodes, number, one_of, plain, text, three};
+use super::{
+    Args, Command, NODES_PICKED, Run, Where, how, maybe, new, nodes, number, one_of, plain, switch, text, three,
+};
 use crate::Edit;
 use crate::canvas::{CARD_WIDTH, CARD_WIDTHS, NodeCard, SPREAD, names};
 use crate::graph::{self, FRAMES, Item, NOTES, entry, item, map};
@@ -288,7 +290,11 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "wide size resize",
-            inputs: vec![nodes(), number("width", "Width", "", f64::from(CARD_WIDTH))],
+            inputs: vec![
+                nodes(),
+                number("width", "Width", "", f64::from(CARD_WIDTH)),
+                switch("left", "On the Left", "Their right edges stay where they are"),
+            ],
             refuses: NODES_PICKED,
             ..plain(
                 "widen_nodes",
@@ -298,9 +304,14 @@ pub(super) fn list() -> Vec<Command> {
                 change(|e, a| {
                     let width = a.0.get("width").and_then(Value::number).unwrap_or_default();
                     let width = width.clamp(CARD_WIDTHS[0].into(), CARD_WIDTHS[1].into()).round();
-                    a.nodes(&e.state)?
-                        .iter()
-                        .try_for_each(|id| e.note_down(id, "width", width.into()))
+                    for id in a.nodes(&e.state)? {
+                        if a.is("left") {
+                            let old = size(e, &id)[0];
+                            e.shift(&id, [old - width / f64::from(SPREAD[0]), 0.0])?;
+                        }
+                        e.note_down(&id, "width", width.into())?;
+                    }
+                    Ok(())
                 }),
             )
         },
@@ -371,6 +382,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![
                 nodes(),
                 maybe(text("frame", "Frame", "Its id; none takes them out of theirs")),
+                three("by", "By", "How far they go", 100.0),
             ],
             refuses: NODES_PICKED,
             ..plain(
@@ -384,6 +396,8 @@ pub(super) fn list() -> Vec<Command> {
                     let picked: Vec<Name> = picked.into_iter().filter(|p| **p != *frame).collect();
                     let nodes = graph::nodes_of(&e.state.scene, &picked);
                     out_of_frames(e, &nodes);
+                    let [x, y, _] = a.three("by");
+                    picked.iter().try_for_each(|id| e.shift(id, [x, y]))?;
                     if frame.is_empty() {
                         return Ok(());
                     }
@@ -391,6 +405,24 @@ pub(super) fn list() -> Vec<Command> {
                         let all = names(f, "nodes").into_iter().chain(nodes);
                         f.set("nodes", graph::list_of(all));
                     })
+                }),
+            )
+        },
+        Command {
+            keys: &["Alt+P"],
+            at: Where::Nodes,
+            words: "box remove leave",
+            inputs: vec![nodes()],
+            refuses: NODES_PICKED,
+            ..plain(
+                "leave_frame",
+                "Take out of the Frame",
+                ("Node", 7),
+                "Take the picked nodes out of the frame they are in. They stay where they are",
+                change(|e, a| {
+                    let nodes = graph::nodes_of(&e.state.scene, &a.nodes(&e.state)?);
+                    out_of_frames(e, &nodes);
+                    Ok(())
                 }),
             )
         },

@@ -969,28 +969,6 @@ fn saving_keeps_undo_and_opening_ends_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-/// Each change once stopped the reading of the one before, so in a big scene nothing new was read until the drag was over.
-#[test]
-fn panels_keep_up_with_a_drag() {
-    let desk = Desk::open(|| {});
-    desk.run("open_practice", []);
-    until(&desk, |s| s.scene.objects().len() == 2406);
-    let first = desk.now().version;
-    let began = Instant::now();
-    let mut x = 0.0;
-    while desk.reading().version <= first + 1 {
-        assert!(began.elapsed() < Duration::from_secs(20), "nothing new was read");
-        x += 0.001;
-        let args = [("node", "box2".into()), ("param", "corner_radius".into())];
-        desk.run(
-            "set_node_param",
-            [args[0].clone(), args[1].clone(), ("value", Value::from(x))],
-        );
-        std::thread::sleep(Duration::from_micros(200));
-    }
-    desk.close();
-}
-
 /// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
 #[test]
 fn every_tool_can_be_found_on_screen() {

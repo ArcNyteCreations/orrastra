@@ -368,7 +368,7 @@ impl Inside {
         self.list.area = rest;
         self.list_keys(ui, list);
         self.keep_list_up(ui);
-        let label = format!("Objects, {}", self.reading.objects);
+        let label = format!("Objects, {}", self.now.scene.objects().len());
         ui.group(Id::of("list group"), Role::Tree, &label, rest, |ui| self.rows(ui, rest));
         self.list_menus(ui);
     }

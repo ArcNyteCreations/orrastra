@@ -688,7 +688,6 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
-            if last.version != now.state.version {}
             desk.wake();
         }
         if asked {

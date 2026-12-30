@@ -320,25 +320,25 @@ pub struct Found {
     pub args: Args,
 }
 
+/// How well a name and other words about a thing fit what was typed; less is better. Every word has to be somewhere. Better: at
+/// the start of the name, then at the start of a word, then anywhere.
+pub fn rate(typed: &str, name: &str, more: &str) -> Option<usize> {
+    let (name, more) = (name.to_lowercase(), more.to_lowercase());
+    let starts = |t: &str, w: &str| t.split_whitespace().any(|x| x.starts_with(w));
+    let typed = typed.to_lowercase();
+    let each = typed.split_whitespace().map(|w| match () {
+        () if name.starts_with(w) => Some(0),
+        () if starts(&name, w) => Some(1),
+        () if starts(&more, w) => Some(2),
+        () if name.contains(w) => Some(3),
+        () if more.contains(w) => Some(4),
+        () => None,
+    });
+    Some(each.sum::<Option<usize>>()? * 100 + name.len())
+}
+
 /// Commands and node types whose name or other words fit, the best first.
 pub fn search(query: &str) -> Vec<Found> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    // Every word has to be somewhere. Better: at the start of the name, then at the start of a word, then anywhere.
-    let rate = |name: &str, more: &str| -> Option<usize> {
-        let (name, more) = (name.to_lowercase(), more.to_lowercase());
-        let each = words.iter().map(|w| {
-            let starts = |t: &str| t.split_whitespace().any(|x| x.starts_with(w.as_str()));
-            match () {
-                () if name.starts_with(w.as_str()) => Some(0),
-                () if starts(&name) => Some(1),
-                () if starts(&more) => Some(2),
-                () if name.contains(w.as_str()) => Some(3),
-                () if more.contains(w.as_str()) => Some(4),
-                () => None,
-            }
-        });
-        Some(each.sum::<Option<usize>>()? * 100 + name.len())
-    };
     let shown = commands().iter().filter(|c| c.menu.is_some());
     let mut all: Vec<(usize, Found)> = shown
         .filter_map(|c| {
@@ -347,10 +347,10 @@ pub fn search(query: &str) -> Vec<Found> {
                 name: c.name.into(),
                 args: Args::default(),
             };
-            Some((rate(c.name, &format!("{} {}", c.words, c.help))?, found))
+            Some((rate(query, c.name, &format!("{} {}", c.words, c.help))?, found))
         })
         .collect();
-    if !words.is_empty() {
+    if !query.trim().is_empty() {
         let add = command("add_node").expect("it is in the list");
         all.extend(kinds().iter().filter_map(|k| {
             let found = Found {
@@ -358,7 +358,10 @@ pub fn search(query: &str) -> Vec<Found> {
                 name: format!("Add {}", k.name).into(),
                 args: [("type".into(), Value::Text(k.id.clone()))].into_iter().collect(),
             };
-            Some((rate(&k.name, &format!("add node {} {}", k.group, k.id))? + 50, found))
+            Some((
+                rate(query, &k.name, &format!("add node {} {}", k.group, k.id))? + 50,
+                found,
+            ))
         }));
     }
     all.sort_by_key(|(rate, _)| *rate);

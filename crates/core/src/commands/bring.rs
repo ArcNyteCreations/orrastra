@@ -9,7 +9,7 @@ use orrastra_scene::{Map, Name, ON_CANVAS, Scene, Value};
 
 use super::collections::{free_label, into_active};
 use super::{
-    Args, Command, NODES_PICKED, PICKED, Run, Where, maybe, new, nodes, objects, parents, plain, switch, text,
+    Args, Command, NODES_PICKED, PICKED, Run, Where, maybe, new, nodes, objects, parents, plain, switch, text, three,
 };
 use crate::canvas::names;
 use crate::graph::nodes_of;
@@ -60,6 +60,12 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![
                 nodes(),
                 switch("keep", "Keep Wires", "What comes into them comes into the copies too"),
+                maybe(three(
+                    "by",
+                    "By",
+                    "How far from the old ones; a little when left out",
+                    100.0,
+                )),
                 new(),
             ],
             refuses: NODES_PICKED,
@@ -200,7 +206,12 @@ fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut every = nodes_of(&old, &picked);
     every.extend(picked.iter().cloned());
     let [x, y] = low(&every);
-    let new = put(edit, &piece, Some([x + 15.0, y + 10.0]))?;
+    let [by_x, by_y] = args
+        .0
+        .get("by")
+        .and_then(|by| by.numbers::<3>())
+        .map_or([15.0, 10.0], |[x, y, _]| [x, y]);
+    let new = put(edit, &piece, Some([x + by_x, y + by_y]))?;
     into_group(edit, around.as_ref())?;
     if args.is("keep") {
         for (id, _) in piece.nodes().iter() {

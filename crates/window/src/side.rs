@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Ask, STEPS};
+use orrastra_core::{Ask, STEPS, shown_settings};
 use orrastra_nodes::Facts;
 use orrastra_scene::{
-    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, kind, lengths,
-    object_settings, unit_settings,
+    DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, lengths, object_settings,
+    unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -22,7 +22,7 @@ use crate::{Inside, names};
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
-enum Of<'a> {
+pub(crate) enum Of<'a> {
     /// A step, and the object whose shape it is shown for.
     Node(&'a Name, &'a Arc<Node>, Option<&'a Name>),
     Object(&'a Name, &'a Arc<Object>),
@@ -87,7 +87,7 @@ impl Line<'_> {
 }
 
 /// A text in lines no wider than this.
-fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+pub(crate) fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let last = lines.last_mut().expect("there is one");
@@ -105,7 +105,8 @@ fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
     lines
 }
 
-fn size(facts: &Facts, unit: &Unit) -> String {
+/// How many points and faces.
+pub(crate) fn made_of(facts: &Facts) -> String {
     let many = |x: u64, one, more| match x {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
@@ -114,17 +115,19 @@ fn size(facts: &Facts, unit: &Unit) -> String {
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
-    if let Some([low, high]) = facts.bounds {
-        // six digits: the corners of shapes know no more
-        let one = |i: usize| format!("{:.5e}", high[i] - low[i]).parse().unwrap_or_default();
-        let [x, y, z] = std::array::from_fn(|i| exact(&Value::Real(one(i)), *unit));
-        text += &format!(", {x} × {y} × {z}");
-    }
     text
 }
 
+/// How long a box is each way.
+pub(crate) fn lengths_of([low, high]: [[f64; 3]; 2], unit: &Unit) -> String {
+    // six digits: the corners of shapes know no more
+    let one = |i: usize| format!("{:.5e}", high[i] - low[i]).parse().unwrap_or_default();
+    let [x, y, z] = std::array::from_fn(|i| exact(&Value::Real(one(i)), *unit));
+    format!("{x} × {y} × {z}")
+}
+
 /// 1,234,567
-fn grouped(x: u64) -> String {
+pub(crate) fn grouped(x: u64) -> String {
     let digits = x.to_string();
     let start = digits.len() % 3;
     let mut text = digits[..start].to_string();
@@ -172,10 +175,7 @@ impl Inside {
         let (whose, name, icon) = match (object, &node) {
             (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
-            (None, Some(node)) => {
-                let title = scene.nodes().get(node).map(|n| title(n));
-                (node.clone(), title.unwrap_or_default().into(), "nodetree")
-            }
+            (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
         };
         if self.fields_of != whose {
@@ -252,7 +252,19 @@ impl Inside {
                 self.object_part(&mut lines, id, o, part, all);
             }
         }
+        let group = node.as_ref().and_then(|n| scene.group(n)).filter(|_| object.is_none());
+        let promoted = group.map_or(vec![], |g| promoted(&scene, g));
+        for (node, setting) in &promoted {
+            if let Some((id, node)) = scene.nodes().name(node).zip(scene.nodes().get(node)) {
+                lines.all.push(Line::Set(Of::Node(id, node, None), setting, None));
+            }
+        }
+        if group.is_some() && promoted.is_empty() {
+            let text = "Right-click a setting inside this group to show it here and on its card";
+            lines.all.push(Line::Note(text.into()));
+        }
         let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
+        let titles: Vec<String> = steps.iter().map(|step| scene.title(step)).collect();
         for (i, step) in steps.iter().enumerate() {
             let Some((id, node)) = scene.nodes().name(step).zip(scene.nodes().get(step)) else {
                 continue;
@@ -261,14 +273,19 @@ impl Inside {
             let all = known.iter().flat_map(|k| &k.settings).collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
-            let open = self.part(&mut lines, of, &scene.title(id), all, i < 2);
+            let open = self.part(&mut lines, of, &titles[i], all, i < 2);
             if lines.all.len() > before {
                 let mut about = vec![];
                 if let Some((wrong, why)) = told.wrong.get(id) {
                     let why = fitted(ui, why, side.w - 36.0);
                     about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
                 } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == id) {
-                    about.push(Line::Note(size(facts, &self.unit("m"))));
+                    let mut text = made_of(facts);
+                    if let Some(around) = facts.bounds {
+                        let around = around.map(|p| p.map(f64::from));
+                        text += &format!(", {}", lengths_of(around, &self.unit("m")));
+                    }
+                    about.push(Line::Note(text));
                 }
                 lines.all.splice(before + 1..before + 1, about); // under its head
             }
@@ -621,6 +638,12 @@ impl Inside {
         Some(now.unwrap_or(&s.default).clone())
     }
 
+    /// Whether a wire brings what this setting would give.
+    fn wired(&self, of: Of, s: &Setting) -> bool {
+        let Of::Node(id, ..) = of else { return false };
+        self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted())
+    }
+
     /// How a setting with this unit is shown and typed.
     pub fn unit<'a>(&'a self, unit: &'a str) -> Unit<'a> {
         shown_unit(&self.units, unit)
@@ -720,7 +743,7 @@ impl Inside {
 
     /// One row: a setting with its name, its field and its menu, in any rectangle. `at` is what the rectangle is part of,
     /// so that the same setting can show in two places.
-    fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
+    pub(crate) fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
         let known = self.value(of, s);
         let now = known.clone().unwrap_or(s.default.clone());
         let id = at.and(("set", matches!(of, Of::Node(..)), of.id(), &*s.id, n));
@@ -746,6 +769,7 @@ impl Inside {
             () if locked => Some("It is locked. Right-click it to unlock it"),
             () if of.driven(&s.id) => Some("It has keys or an expression, which would change it back"),
             () if known.is_none() => Some("How big this is isn't known yet"),
+            () if self.wired(of, s) => Some("What is wired into it counts instead"),
             () => None,
         };
         let same = self.same.get();
@@ -1318,14 +1342,20 @@ impl Lines<'_> {
     }
 }
 
+/// The settings of nodes inside that a group shows, called as it calls them.
+pub(crate) fn promoted(scene: &Scene, group: &Map) -> Vec<(Name, Setting)> {
+    let one = |(node, setting, label): (Name, Name, Option<Name>)| {
+        let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n))?;
+        let mut setting = kind.setting(&setting)?.clone();
+        setting.name = label.filter(|l| !l.is_empty()).unwrap_or(setting.name);
+        Some((node, setting))
+    };
+    shown_settings(group).into_iter().filter_map(one).collect()
+}
+
 /// Whether it was drawn by chance, and so says nothing to a person.
 pub fn is_id(name: &str) -> bool {
     name.starts_with('~')
-}
-
-/// What people call a type of node.
-pub fn title(node: &Node) -> &str {
-    kind(&node.kind).map_or(&node.kind, |k| &k.name)
 }
 
 /// What a person calls one number of several.

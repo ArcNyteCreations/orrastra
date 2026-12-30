@@ -11,13 +11,14 @@ use orrastra_scene::{GROUP, Kind, Map, Name, Node, Scene, Setting, Socket, Value
 use crate::Job;
 
 /// How wide a card is that nobody made wider.
-pub const CARD_WIDTH: f32 = 220.0;
+pub const CARD_WIDTH: f32 = 260.0;
 pub const CARD_WIDTHS: [f32; 2] = [140.0, 700.0];
-/// The height of a line on a card, and of its title.
+/// The height of a line with words on a card, of one with a setting, and of its title.
 pub const LINE: f32 = 20.0;
+pub const ROW: f32 = 28.0;
 pub const TITLE: f32 = 24.0;
 /// Scene files keep places for the small boxes of the old app's first editor; cards stand this much further apart.
-pub const SPREAD: [f32; 2] = [2.0, 5.5];
+pub const SPREAD: [f32; 2] = [2.4, 6.5];
 /// So many lines of settings are on a card; the others are folded away under them.
 const SHOWN: usize = 8;
 const FRAME_ROOM: f32 = 24.0; // around the cards in a frame
@@ -98,6 +99,8 @@ pub struct Plug {
     pub socket: Name,
     /// For an input that takes many wires, which of them ends here; one past the last is free.
     pub place: Option<u32>,
+    /// How far down the card its middle is. An input that a setting stands for has no line of its own: it is on that one's.
+    pub down: f32,
 }
 
 /// One line with a setting on a card.
@@ -144,23 +147,27 @@ pub struct CanvasNote {
 impl NodeCard {
     /// The middle of a plug, on the canvas.
     pub fn plug(&self, output: bool, place: u32) -> [f32; 2] {
-        let line = if self.folded { -0.5 } else { place as f32 };
-        let x = if output { self.width } else { 0.0 };
-        [
-            self.at[0] + x,
-            self.at[1]
-                + TITLE
-                + if self.folded {
-                    -TITLE / 2.0
-                } else {
-                    LINE * (line + 0.5) + 4.0
-                },
-        ]
+        let all = if output { &self.outputs } else { &self.inputs };
+        let down = all.get(place as usize).map_or(TITLE / 2.0, |p| p.down);
+        [self.at[0] + if output { self.width } else { 0.0 }, self.at[1] + down]
     }
 
     /// Where the first line with a setting is, from the top of the card.
     pub fn rows_at(&self) -> f32 {
-        TITLE + 4.0 + LINE * self.inputs.len().max(self.outputs.len()) as f32
+        let lines = |all: &[Plug]| all.iter().filter(|p| self.row_of(p).is_none()).count();
+        TITLE + 4.0 + LINE * lines(&self.inputs).max(self.outputs.len()) as f32
+    }
+
+    /// The setting that counts while nothing is wired into an input.
+    fn row_of(&self, plug: &Plug) -> Option<usize> {
+        let mut rows = self.rows.iter();
+        rows.position(|r| self.kind == CardKind::Node && r.setting.id == plug.socket)
+    }
+
+    /// The input on the line of a setting.
+    pub fn plug_on(&self, row: &CardRow) -> Option<&Plug> {
+        let on = |p: &&Plug| p.socket == row.setting.id && row.part.is_none_or(|p| p == 0);
+        self.inputs.iter().find(on).filter(|_| self.kind == CardKind::Node)
     }
 
     pub fn picture_height(&self) -> f32 {
@@ -168,13 +175,32 @@ impl NodeCard {
     }
 
     fn measured(mut self) -> NodeCard {
-        self.height = if self.folded {
-            TITLE
-        } else {
-            let lines = self.rows.len() + usize::from(self.more > 0) + self.facts;
-            let picture = if self.picture { self.picture_height() + 8.0 } else { 0.0 };
-            self.rows_at() + LINE * lines as f32 + picture + 6.0
-        };
+        if self.folded {
+            self.height = TITLE;
+            self.inputs
+                .iter_mut()
+                .chain(&mut self.outputs)
+                .for_each(|p| p.down = TITLE / 2.0);
+            return self;
+        }
+        let (top, rows_at) = (TITLE + 4.0 + LINE / 2.0, self.rows_at());
+        for (i, plug) in self.outputs.iter_mut().enumerate() {
+            plug.down = top + LINE * i as f32;
+        }
+        let on: Vec<Option<usize>> = self.inputs.iter().map(|p| self.row_of(p)).collect();
+        let mut line = 0;
+        for (plug, row) in self.inputs.iter_mut().zip(on) {
+            plug.down = match row {
+                Some(row) => rows_at + ROW * (row as f32 + 0.5),
+                None => {
+                    line += 1;
+                    top + LINE * (line - 1) as f32
+                }
+            };
+        }
+        let lines = usize::from(self.more > 0) + self.facts;
+        let picture = if self.picture { self.picture_height() + 8.0 } else { 0.0 };
+        self.height = rows_at + ROW * self.rows.len() as f32 + LINE * lines as f32 + picture + 6.0;
         self
     }
 
@@ -217,6 +243,7 @@ impl NodeCard {
             node: id.clone(),
             socket: s.id.clone(),
             place,
+            down: 0.0,
         };
         let hides = is("hides");
         let (mut inputs, mut outputs) = (vec![], vec![]);
@@ -261,7 +288,7 @@ impl NodeCard {
             open,
             number: number(scene, id),
             comment: text("comment"),
-            picture: is("picture"),
+            picture: is("picture") && makes(&["geometry", "field"]),
             facts: match (makes(&["geometry", "field"]), makes(&["value"])) {
                 (true, _) => 2,
                 (false, true) => 1,
@@ -292,20 +319,16 @@ fn wired(scene: &Scene, id: &Name) -> u64 {
     })
 }
 
-/// The lines for some settings: one for each, but for more than three numbers one each.
+/// The lines for some settings: one for each, and three numbers beside each other. Other numbers of numbers have a line each.
 fn rows<'a>(
     node: &'a Name,
     settings: impl IntoIterator<Item = &'static Setting> + 'a,
     label: Option<&'a Name>,
 ) -> impl Iterator<Item = CardRow> + 'a {
     settings.into_iter().flat_map(move |setting| {
-        let many = match &setting.kind {
-            Kind::Numbers(_) => setting.default.list().map_or(0, <[_]>::len),
-            _ => 0,
-        };
-        let parts = match many {
-            0..=3 => vec![None],
-            _ => (0..many).map(Some).collect(),
+        let parts = match setting.kind {
+            Kind::Numbers(_) if setting.wide() != 3 => (0..setting.wide()).map(Some).collect(),
+            _ => vec![None],
         };
         parts.into_iter().map(move |part| CardRow {
             node: node.clone(),
@@ -480,10 +503,13 @@ impl Canvas {
                 card.of = "Group".into();
                 card.at = on_canvas(all.get("pos").and_then(Value::numbers).unwrap_or_default());
                 card.color = all.text("color").cloned();
+                card.comment = all.text("comment").map(|t| t.to_string()).unwrap_or_default();
+                let width = all.get("width").and_then(Value::number);
+                card.width = width.map_or(CARD_WIDTH, |w| (w as f32).clamp(CARD_WIDTHS[0], CARD_WIDTHS[1]));
                 card.folded = all.get("folded") == Some(&Value::Bool(true));
                 let within = inside.get(id).map_or(&[][..], |all| all);
                 let is_muted = |id: &&Name| scene.nodes().get(id).is_some_and(|n| n.muted());
-                card.muted = !within.is_empty() && within.iter().all(|n| is_muted(n));
+                card.muted = !within.is_empty() && within.iter().all(is_muted);
                 for (node, setting, label) in shown_settings(all) {
                     let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n));
                     let setting = kind.and_then(|k| k.setting(&setting));
@@ -674,6 +700,7 @@ impl Plugs {
             node: node.clone(),
             socket: socket.clone(),
             place: None,
+            down: 0.0,
         });
         let place = all.len() as u32 - 1;
         self.0.insert(key, place);

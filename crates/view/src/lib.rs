@@ -6,7 +6,9 @@
 mod body;
 mod mesh;
 mod parts;
+mod small;
 mod viewer;
 
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
+pub use small::{Small, reach, small};
 pub use viewer::{Eye, Shown, Viewer};
