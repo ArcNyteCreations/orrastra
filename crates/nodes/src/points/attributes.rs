@@ -354,7 +354,8 @@ fn group_create(call: &Call) -> Result<Vec<Data>> {
 
 fn value_group(call: &Call) -> Result<Vec<Data>> {
     let mut new = call.with_copies("geometry")?.clone();
-    let (on, name) = (domain(call, "on"), named("Group Name", call.word("name"))?);
+    let typed = call.text("name");
+    let (on, name) = (domain(call, "on"), named("Group Name", &typed)?);
     let made = match only(call, &new, on)? {
         Some(only) => only,
         None => filled(call, new.rows(on), (None, None), vec![1u8], 0)?,
@@ -365,7 +366,8 @@ fn value_group(call: &Call) -> Result<Vec<Data>> {
 
 fn store(call: &Call) -> Result<Vec<Data>> {
     let geometry = call.with_copies("geometry")?;
-    let (on, name) = (domain(call, "on"), named("Name", call.word("name"))?);
+    let typed = call.text("name");
+    let (on, name) = (domain(call, "on"), named("Name", &typed)?);
     let matrix = call.all("value").find_map(|data| match data {
         Data::Matrix(rows) => Some(rows),
         _ => None,

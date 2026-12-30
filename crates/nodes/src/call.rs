@@ -204,12 +204,17 @@ impl Call<'_> {
         }
     }
 
+    /// All texts that come into an input.
+    pub fn texts(&self, input: &str) -> impl Iterator<Item = &Arc<str>> {
+        self.all(input).filter_map(|data| match data {
+            Data::Text(text) => Some(text),
+            _ => None,
+        })
+    }
+
     /// The text that is wired in, else the setting of the same name.
     pub fn text(&self, id: &str) -> Arc<str> {
-        let wired = self.all(id).find_map(|data| match data {
-            Data::Text(text) => Some(text.clone()),
-            _ => None,
-        });
+        let wired = self.texts(id).next().cloned();
         wired.unwrap_or_else(|| self.word(id).into())
     }
 

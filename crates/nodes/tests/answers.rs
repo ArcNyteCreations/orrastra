@@ -135,7 +135,7 @@ fn nodes_answer_as_the_old_app() {
         panic!("no geometry")
     };
     EXACT.get_or_init(|| Geometry::clone(made));
-    let mut seen = BTreeSet::new();
+    let (mut seen, mut different) = (BTreeSet::new(), BTreeSet::new());
     let (mut checked, mut later, mut wrong) = (BTreeMap::new(), BTreeMap::new(), vec![]);
     for file in FAMILIES {
         for case in lines(&format!("{file}.jsonl")) {
@@ -147,8 +147,9 @@ fn nodes_answer_as_the_old_app() {
             let name = text(&case, "name").unwrap();
             let is_different = DIFFERENT.contains(&[of.into(), name.into()]);
             match check(&works, &bench, &case) {
-                Ok(None) if is_different => wrong.push(format!("{of}, {name}: is the same, but listed as different")),
-                Err(_) if is_different => *later.entry("different on purpose").or_insert(0) += 1,
+                Err(_) if is_different => {
+                    different.insert([of.to_string(), name.to_string()]);
+                }
                 Ok(None) => *checked.entry(of.to_string()).or_insert(0) += 1,
                 Ok(Some(what)) => *later.entry(what).or_insert(0) += 1,
                 Err(why) => wrong.push(format!("{of}, {name}: {why}")),
@@ -156,6 +157,11 @@ fn nodes_answer_as_the_old_app() {
         }
     }
     println!("checked: {checked:?}\nnot yet: {later:?}");
+    let same: Vec<_> = DIFFERENT
+        .difference(&different)
+        .filter(|[of, _]| here.contains(&**of))
+        .collect();
+    assert!(same.is_empty(), "listed as different, but they are the same: {same:?}");
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     assert_eq!(seen.len(), here.len(), "no case for some");
 }
@@ -200,7 +206,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if !wires.insert((from, to)) {
             continue; // the old app makes no second wire between the same two
         }
-        match source(&mut scene, from, frame, case) {
+        match source(&mut scene, from, frame) {
             Ok(from) => wire(&mut scene, &from, to),
             Err(later) => return Ok(Some(later)),
         }
@@ -299,11 +305,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
                 return Err(format!("{name} has {ours:?}, not {theirs:?}"));
             }
             let mut pairs = made.iter().zip(want.iter());
-            pairs.try_for_each(|((name, made), (_, want))| {
-                // each says of which kind it is
-                let Value::Map(want) = want else { panic!("{want:?}") };
-                same_data(bench, name, made, want.iter().next().unwrap().1, case)
-            })
+            pairs.try_for_each(|((name, made), (_, want))| same_data(bench, name, made, want, case))
         }
         _ => Err(format!("{name} is not {want:?}")),
     }
@@ -311,7 +313,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
 
 /// Puts in the node that a wire comes from, and what that needs. Gives where the wire starts then, or what is not
 /// here yet.
-fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
+fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     let made = SOURCE.get(from);
     if name == "fog" {
@@ -321,7 +323,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         let at = format!("{from} at {frame}");
         let which = if SOURCE.contains_key(&at) { &at } else { from };
         node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], which.into())]);
-        return Ok(from.into());
+        return Ok(format!("{name}.geometry"));
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
@@ -331,7 +333,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
             if to.split_once('.').unwrap().0 == name {
-                let from = source(scene, from, frame, case)?;
+                let from = source(scene, from, frame)?;
                 wire(scene, &from, to);
             }
         }
@@ -409,7 +411,7 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
         }
         // white noise needs the very last digit: how far the old app's z is from the true one, in the smallest steps
         const STEPS: [i32; 12] = [-3, 0, 1, 0, -1, -1, 1, 0, -1, 0, 1, 0];
-        let mut places: Vec<f32> = all(&made.points.get("P").unwrap()).iter().map(|x| *x as f32).collect();
+        let mut places: Vec<f32> = all(made.points.get("P").unwrap()).iter().map(|x| *x as f32).collect();
         for (place, steps) in places.chunks_mut(3).zip(STEPS) {
             let [x, y] = [place[0], place[1]].map(|x| (f64::from(x) * 1e6).round() / 1e6);
             let z = (0.2 + 0.15 * (x * 5.0).sin() + 0.1 * y) as f32;

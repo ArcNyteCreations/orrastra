@@ -5,3 +5,12 @@ value_curve	wired with whole numbers	A half yes is no yes and 0.1 is no whole nu
 value_curve	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 value_mix	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 value_mix	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+text_names	wired	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	of = attributes	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	on = anything	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	on = point	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = anything	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = number	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = vector	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	frames	Attributes are kept by name, so a list of their names goes by the alphabet
+text_format	frames	The sine of 1 is 0.84147098: ours is the nearest number of 32 bits, the old one the next

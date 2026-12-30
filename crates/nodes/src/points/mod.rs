@@ -49,7 +49,7 @@ fn domain(call: &Call, id: &str) -> Domain {
 }
 
 /// What someone typed as the name of an attribute or group.
-fn named<'a>(what: &str, typed: &'a str) -> Result<&'a str> {
+pub(crate) fn named<'a>(what: &str, typed: &'a str) -> Result<&'a str> {
     let name = typed.trim();
     let name = name.strip_prefix('@').unwrap_or(name);
     let good = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -64,7 +64,7 @@ fn named<'a>(what: &str, typed: &'a str) -> Result<&'a str> {
 }
 
 /// Whether a name fits a pattern: `*` is any text, `?` any letter, `[ab]` one of these and `[!ab]` none of them.
-fn fits(name: &[u8], pattern: &[u8]) -> bool {
+pub(crate) fn fits(name: &[u8], pattern: &[u8]) -> bool {
     let Some((first, rest)) = pattern.split_first() else {
         return name.is_empty();
     };
