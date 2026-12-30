@@ -13,6 +13,10 @@ pub struct Edit {
     /// About how much memory it takes to keep the scene from before beside the new one.
     pub(crate) bytes: usize,
     ids: Option<Ids>,
+    /// The frame the person is at: what the command reads is as it is then. The first of the scene when nobody says.
+    pub(crate) frame: Option<f64>,
+    /// Why something could not be written. The command fails with it.
+    pub(crate) failed: Option<String>,
     /// Something the person would not see by themselves.
     pub(crate) said: Option<String>,
 }
@@ -24,6 +28,8 @@ impl Edit {
             changed: false,
             bytes: 0,
             ids: None,
+            frame: None,
+            failed: None,
             said: None,
         }
     }
@@ -88,16 +94,14 @@ impl Edit {
         }
     }
 
+    /// A node as it is now, with what its keys and expressions make of it.
     pub fn node(&self, id: &str) -> Result<Node> {
-        let node = self.state.scene.nodes().get(id);
-        let node = node.ok_or_else(|| anyhow!("There is no node {id}"))?;
-        Ok(Node::clone(node))
+        Ok(self.node_now(id, &self.bare_node(id)?))
     }
 
+    /// An object as it is now, with what its keys and expressions make of it.
     pub fn object(&self, id: &str) -> Result<Object> {
-        let object = self.state.scene.objects().get(id);
-        let object = object.ok_or_else(|| anyhow!("There is no object {id}"))?;
-        Ok(Object::clone(object))
+        Ok(self.object_now(id, &self.bare_object(id)?))
     }
 
     /// What people call this object.
@@ -105,7 +109,16 @@ impl Edit {
         self.state.scene.label(id).clone()
     }
 
+    /// Puts in a node as it is to be now. Where a number of it has keys, one of them holds that.
     pub fn put_node(&mut self, id: &str, node: Node) {
+        let node = match self.bare_node(id) {
+            Ok(bare) => self.set_keys_for(&bare, &self.node_now(id, &bare), node),
+            Err(_) => node,
+        };
+        self.put_bare_node(id, node);
+    }
+
+    pub(crate) fn put_bare_node(&mut self, id: &str, node: Node) {
         let old = self.state.scene.nodes().get(id);
         if old.is_some_and(|old| **old == node) {
             return;
@@ -115,7 +128,16 @@ impl Edit {
         self.scene().set_node(id, node);
     }
 
+    /// The same for an object.
     pub fn put_object(&mut self, id: &str, object: Object) {
+        let object = match self.bare_object(id) {
+            Ok(bare) => self.set_keys_for(&bare, &self.object_now(id, &bare), object),
+            Err(_) => object,
+        };
+        self.put_bare_object(id, object);
+    }
+
+    pub(crate) fn put_bare_object(&mut self, id: &str, object: Object) {
         let old = self.state.scene.objects().get(id);
         if old.is_some_and(|old| **old == object) {
             return;
@@ -130,7 +152,9 @@ impl Edit {
             return;
         };
         self.bytes += Value::Map(old.all().clone()).added(None); // undo keeps it from now on
+        let action = old.action().cloned();
         self.scene().remove_node(id);
+        action.inspect(|a| self.drop_action(a));
     }
 
     pub(crate) fn remove_object(&mut self, id: &str) {
@@ -138,7 +162,9 @@ impl Edit {
             return;
         };
         self.bytes += Value::Map(old.all().clone()).added(None);
+        let action = old.action().cloned();
         self.scene().remove_object(id);
+        action.inspect(|a| self.drop_action(a));
     }
 
     /// Changes one setting of a node, after checking it against the node's description.

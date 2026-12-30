@@ -2,7 +2,8 @@
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
 use orrastra_core::{Camera, Tool};
-use orrastra_scene::{Name, Places, V3};
+use orrastra_nodes::places;
+use orrastra_scene::{Name, V3};
 use orrastra_ui::{Color, Face, Quad, Rect, Ui, rect, theme as t};
 use orrastra_view::{Empty, Parts};
 
@@ -17,9 +18,9 @@ impl Inside {
     /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
     pub(crate) fn origins(&self, most: usize) -> Vec<(V3, bool)> {
         let (scene, active) = (&self.now.scene, self.now.active.as_ref());
-        let mut places = Places::new(scene);
+        let mut places = places(scene, self.time());
         let picked = self.now.picked.iter().take(most);
-        let one = |id: &Name| Some((places.frame(id, scene.objects().get(id)?).at, active == Some(id)));
+        let one = |id: &Name| Some((places.frame(id)?.at, active == Some(id)));
         picked.filter_map(one).collect()
     }
 

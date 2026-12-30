@@ -4,13 +4,16 @@
 use std::sync::Arc;
 
 use orrastra_core::RowKind;
-use orrastra_nodes::Facts;
-use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
+use orrastra_nodes::{Facts, Time, places};
+use orrastra_scene::{
+    Constraint, Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings,
+};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::form::numeric;
 use crate::nodes::shade;
+use crate::rules::rule_id;
 use crate::{Inside, names};
 
 /// Steps of an object shown under each other.
@@ -21,6 +24,8 @@ const STEPS: usize = 24;
 pub enum Of<'a> {
     Node(&'a Name, &'a Arc<Node>),
     Object(&'a Name, &'a Arc<Object>),
+    /// A constraint of this object.
+    Rule(&'a Name, &'a Arc<Object>, &'a Constraint),
 }
 
 /// One line of the settings.
@@ -29,6 +34,10 @@ enum Line<'a> {
     Head(Id, &'a str, &'a str, bool),
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
+    /// The head of a constraint, and whether it is open.
+    Rule(&'a Name, &'a Constraint, bool),
+    /// Buttons under a Child Of, or the one for another constraint.
+    More(&'a Name, Option<&'a Constraint>),
     Note(String),
     /// One line of why a node has no result.
     Wrong(String, Color),
@@ -39,7 +48,8 @@ impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
             Line::Head(..) => 34.0,
-            Line::Set(..) => 28.0,
+            Line::Rule(..) => 34.0,
+            Line::Set(..) | Line::More(..) => 28.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
@@ -298,7 +308,7 @@ impl Inside {
     }
 
     /// The node and what it is made from, nearest first.
-    fn steps(&self, node: &Name) -> Vec<Name> {
+    pub(crate) fn steps(&self, node: &Name) -> Vec<Name> {
         let mut all = vec![node.clone()];
         let mut at = 0;
         while at < all.len() && all.len() < STEPS {
@@ -364,6 +374,10 @@ impl Inside {
 
         let wanted = self.settings_filter.to_lowercase();
         let told = self.told.get();
+        // all of it as it is at this frame
+        let whole = object.map(|(id, o)| (id, self.object_now(id, o)));
+        let object = whole.as_ref().map(|(id, o)| (*id, o));
+        let rules: Vec<Constraint> = object.map_or(vec![], |(_, o)| o.constraints().collect());
         let mut lines = vec![];
         // Where it is comes first, then its shape, then what is changed less often.
         let (first, rest): (Vec<_>, Vec<_>) = object_settings()
@@ -373,10 +387,11 @@ impl Inside {
             self.part(&mut lines, object, part, all, &wanted);
         }
         let steps = node.map_or(vec![], |n| self.steps(&n));
-        for (i, name) in steps.iter().enumerate() {
-            let Some((name, node)) = scene.nodes().name(name).zip(scene.nodes().get(name)) else {
-                continue;
-            };
+        let whole = steps
+            .iter()
+            .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
+        let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(name, node)| (name, self.node_now(name, node))).collect();
+        for (i, (name, node)) in steps.iter().enumerate() {
             let (known, title) = (kind(&node.kind), title(node));
             let all: Vec<&Setting> = known
                 .iter()
@@ -389,10 +404,10 @@ impl Inside {
             let head = Id::of(("open", &**name));
             let open = self.is_open(head, i < 2, &wanted);
             lines.push(Line::Head(head, title, if is_id(name) { "" } else { name }, open));
-            if let Some((wrong, why)) = told.wrong.get(name) {
+            if let Some((wrong, why)) = told.wrong.get(*name) {
                 let why = fitted(ui, why, side.w - 36.0);
                 lines.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
-            } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == name) {
+            } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == *name) {
                 lines.push(Line::Note(size(facts)));
             }
             if open {
@@ -406,13 +421,16 @@ impl Inside {
                 }
             }
             if i == 0 && wanted.is_empty() {
-                let shapes = object.map(|(id, _)| shared(&scene, id, name));
+                let shapes = object.map(|(id, _)| shared(&scene, self.time(), id, name));
                 lines.extend(shapes.into_iter().flatten().map(Line::Note));
             }
             lines.push(Line::Gap);
         }
         if steps.len() == STEPS {
             lines.push(Line::Note("The steps before these are in the Node Editor".into()));
+        }
+        if let Some((id, record)) = object {
+            self.rules(&mut lines, id, record, &rules, &wanted);
         }
         for (part, all) in rest {
             self.part(&mut lines, object, part, all, &wanted);
@@ -421,7 +439,21 @@ impl Inside {
             lines.push(Line::Note("No setting has this in its name".into()));
         }
         let height = lines.iter().map(Line::height).sum();
-        ui.scroll(Id::of(("settings", &*whose)), side, height, |ui, mut y| {
+        let me = Id::of(("settings", &*whose));
+        if self.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
+            self.adding = None;
+            let last = lines.iter().rposition(|l| matches!(l, Line::Rule(..))).unwrap_or(0);
+            let from = lines[..last].iter().map(Line::height).sum::<f32>();
+            ui.scroll_to(me, side, from, from + side.h);
+            ui.again(0.0);
+        } else if self
+            .adding
+            .as_ref()
+            .is_some_and(|(id, _)| object.is_none_or(|o| o.0 != id))
+        {
+            self.adding = None;
+        }
+        ui.scroll(me, side, height, |ui, mut y| {
             let seen = ui.clipped();
             for line in &lines {
                 let r = rect(side.x + 8.0, y, side.w - 20.0, line.height());
@@ -459,6 +491,13 @@ impl Inside {
                             ui.again(0.0);
                         }
                     }
+                    Line::Rule(object, c, open) => {
+                        if self.rule_head(ui, r, object, c, *open) {
+                            self.folded.insert(rule_id(object, c), !open);
+                            ui.again(0.0);
+                        }
+                    }
+                    Line::More(object, c) => self.rule_add(ui, r, *c, object),
                     Line::Set(of, s, n) => self.setting(ui, r, *of, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
@@ -474,6 +513,43 @@ impl Inside {
 
     fn is_open(&self, head: Id, usual: bool, wanted: &str) -> bool {
         !wanted.is_empty() || *self.folded.get(&head).unwrap_or(&usual)
+    }
+
+    /// The lines of an object's constraints.
+    fn rules<'a>(
+        &self,
+        lines: &mut Vec<Line<'a>>,
+        id: &'a Name,
+        object: &'a Arc<Object>,
+        all: &'a [Constraint],
+        wanted: &str,
+    ) {
+        for c in all {
+            let title = c.kind().map_or("", |k| k.name);
+            let settings = c
+                .kind()
+                .into_iter()
+                .flat_map(|k| k.settings.iter().filter(|s| k.reads(&s.id, c)));
+            let shown: Vec<&Setting> = settings.filter(|s| fits(wanted, &s.name, title)).collect();
+            if !wanted.is_empty() && shown.is_empty() {
+                continue;
+            }
+            let open = self.is_open(rule_id(id, c), true, wanted);
+            lines.push(Line::Rule(id, c, open));
+            if open {
+                shown
+                    .into_iter()
+                    .for_each(|s| fields(lines, Of::Rule(id, object, c), s));
+                if c.kind().is_some_and(|k| k.id == "child_of") && wanted.is_empty() {
+                    lines.push(Line::More(id, Some(c)));
+                }
+            }
+            lines.push(Line::Gap);
+        }
+        if fits(wanted, "Add Constraint", "Constraints") {
+            lines.push(Line::More(id, None));
+            lines.push(Line::Gap);
+        }
     }
 
     /// The lines of one part of an object's settings.
@@ -513,10 +589,14 @@ impl Inside {
         let (name, now) = match of {
             Of::Node(name, node) => (name, node.setting(&s.id)),
             Of::Object(name, object) => (name, object.setting(&s.id)),
+            Of::Rule(name, _, c) => (name, c.setting(&s.id)),
         };
-        let id = Id::of(("set", matches!(of, Of::Node(..)), &**name, &*s.id, n));
+        let rule = if let Of::Rule(.., c) = of { c.id() } else { "" };
+        let id = Id::of(("set", matches!(of, Of::Node(..)), &**name, rule, &*s.id, n));
         let now = now.unwrap_or(&s.default);
         let mut row = r.shrink(6.0, 1.0);
+        let mark = row.cut_right(16.0).center(14.0, 14.0);
+        self.key_mark(ui, r, mark, of, s, n);
         let three = matches!(s.kind, Kind::Numbers(_)) && n.is_none();
         let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
         row.left(6.0);
@@ -617,7 +697,9 @@ impl Inside {
             _ => {
                 // Text, and what has no field of its own yet: as it is written in the file.
                 let written = match now {
-                    Value::Text(parent) if *s.id == *"parent" => self.now.scene.label(parent).to_string(),
+                    Value::Text(parent) if matches!(&*s.id, "parent" | "target") => {
+                        self.now.scene.label(parent).to_string()
+                    }
                     Value::Text(text) => text.to_string(),
                     Value::Null => String::new(),
                     v => v.write_short(),
@@ -695,6 +777,9 @@ fn about(scene: &Scene, id: &Name, object: &Object, part: &str) -> Vec<String> {
             all.push("Slanted too, by a parent it had. Clear Scale takes that away".into());
         }
     }
+    if part == "Transform" && object.constraints().any(|c| !c.muted()) {
+        all.push("Its constraints move it on from here".into());
+    }
     if part == "Relations" && object.parent().is_none() {
         all.push(format!("Type a name to have {} go along with it", scene.label(id)));
     }
@@ -702,13 +787,13 @@ fn about(scene: &Scene, id: &Name, object: &Object, part: &str) -> Vec<String> {
 }
 
 /// What someone who changes the shape of an object has to know.
-fn shared(scene: &Scene, id: &Name, node: &Name) -> Vec<String> {
+fn shared(scene: &Scene, time: Time, id: &Name, node: &Name) -> Vec<String> {
     let mut all = vec![];
     let many = scene.objects_of(node).count();
     if many > 1 {
         all.push(format!("{many} objects share this shape and change together"));
     }
-    if let Some(place) = scene.world(id) {
+    if let Some(place) = places(scene, time).world(id) {
         let size = lengths(&place.turn).map(|x| (x * 1e4).round() / 1e4);
         if size != [1.0; 3] {
             let [x, y, z] = size;

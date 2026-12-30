@@ -6,6 +6,7 @@ mod stage;
 use std::time::{Duration, Instant};
 
 use orrastra_core::command;
+use orrastra_nodes::Time;
 use orrastra_scene::{Kind, Name, Value, kind};
 use orrastra_ui::Event;
 use orrastra_view::Parts;
@@ -21,6 +22,7 @@ fn setting(s: &Stage, name: &str) -> Value {
 #[test]
 fn a_tool_is_found_by_name_and_its_settings_are_typed() {
     let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
     s.key("F3");
     s.write("cylin");
     s.key("Return");
@@ -516,4 +518,73 @@ fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<
         std::thread::sleep(Duration::from_millis(1));
     }
     seen
+}
+
+#[test]
+fn objects_move_by_keys_and_by_each_other() {
+    let mut s = Stage::new();
+    s.size = [1600.0, 1100.0];
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let first = s.now().active.clone().unwrap();
+    let place = |s: &mut Stage, id: &Name| {
+        let frame = s.window.look().time.unwrap_or(0.0);
+        let scene = s.now().scene.clone();
+        let time = Time {
+            frame,
+            ..Time::first(&scene)
+        };
+        orrastra_nodes::places(&scene, time).world(id).unwrap().at
+    };
+
+    // a key by hand: the mouse over the setting, I, another frame, another number
+    let (_, r) = s.find("Location X").unwrap();
+    s.go(r.middle());
+    s.key("I");
+    s.until(|n| n.scene.actions().len() == 1);
+    typed_at(&mut s, "Frame", "10");
+    typed(&mut s, "Location X", "2");
+    assert_eq!(place(&mut s, &first)[0], 2.0, "a keyed number that is typed is a key");
+    typed_at(&mut s, "Frame", "5");
+    assert!((place(&mut s, &first)[0] - 1.0).abs() < 1e-9);
+    assert!(s.find("Key Location").is_some());
+    s.key("Up");
+    assert_eq!(s.window.look().time, Some(10.0), "the next key");
+    assert!(s.find("Delete the key of Location").is_some());
+    Camera::new(&s).save(&mut s, "keys");
+
+    // a second one looks at it and keeps its distance
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let second = s.now().active.clone().unwrap();
+    s.click_on("Add Constraint");
+    s.click_on("Copy Location");
+    s.until(|n| n.undo.as_deref() == Some("Add Constraint"));
+    typed(&mut s, "Target", "Cube");
+    assert_eq!(place(&mut s, &second), place(&mut s, &first));
+    Camera::new(&s).save(&mut s, "constraint");
+
+    // playing goes on by itself, over the end to the start, and stops where it is
+    s.key("Space");
+    let began = Instant::now();
+    let mut seen = vec![];
+    while began.elapsed() < Duration::from_millis(600) {
+        s.step(vec![]);
+        seen.extend(s.window.look().time);
+    }
+    s.key("Space");
+    seen.dedup();
+    let stopped = s.window.look().time;
+    s.until(|_| true);
+    assert!(seen.len() > 3 && s.window.look().time == stopped, "{seen:?}");
+    Camera::new(&s).save(&mut s, "time");
+}
+
+fn typed_at(s: &mut Stage, field: &str, text: &str) {
+    s.click_on(field);
+    s.key("Ctrl+A");
+    s.write(text);
+    s.key("Return");
+    s.until(|_| true);
 }

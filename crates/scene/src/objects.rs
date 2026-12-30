@@ -106,6 +106,11 @@ impl Object {
         self.all.text("node")
     }
 
+    /// The keys it uses.
+    pub fn action(&self) -> Option<&Name> {
+        self.all.text("action")
+    }
+
     pub fn parent(&self) -> Option<&Name> {
         self.all.text("parent").filter(|p| !p.is_empty())
     }
@@ -226,22 +231,6 @@ impl Object {
         }
         to
     }
-
-    /// Which settings of its place change by themselves: with keys, or by an expression.
-    pub fn driven(&self) -> Vec<&str> {
-        let mut all: Vec<_> = driven(&self.all).filter(|s| PLACE.contains(s)).collect();
-        all.sort_unstable();
-        all.dedup();
-        all
-    }
-}
-
-/// The settings with keys or an expression, once for each channel.
-pub(crate) fn driven(all: &Map) -> impl Iterator<Item = &str> {
-    let parts = ["anim", "expr", "curves"].into_iter().filter_map(|p| all.map(p));
-    parts
-        .flat_map(|m| m.iter())
-        .map(|(channel, _)| channel.split('.').next().unwrap_or_default())
 }
 
 fn order(mode: &str) -> Order {

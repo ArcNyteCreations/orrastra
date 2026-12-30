@@ -1,24 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A scene and its files. Knows no window, no graphics card and no threads.
 
+mod actions;
+mod constraints;
+mod curve_path;
+mod curves;
 mod files;
 mod ids;
 mod kinds;
 mod matrix;
+mod motion;
 mod objects;
 mod places;
 mod recipes;
 mod scene;
 mod steps;
 mod table;
+mod time;
 mod value;
 
+pub use actions::{Action, PARTS, Says, channel_at, constraint_of, node_at, object_at, setting_of, value_at};
+pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
+pub use curve_path::CurvePath;
+pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};
 pub use files::{open, save};
 pub use ids::{Ids, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};
+pub use motion::{curve_shape, held_frame, motion};
 pub use objects::{Delta, Object, PLACE, Transform, object_setting, object_settings};
-pub use places::{Places, keep};
+pub use places::{Moment, Places, keep};
 pub use scene::{FORMAT, Node, OLD_APP, Scene, Wire};
 pub use table::Table;
+pub use time::Time;
 pub use value::{Map, Name, Value};

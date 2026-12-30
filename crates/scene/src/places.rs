@@ -6,15 +6,24 @@
 //! `parent * kept * (location + slant * rotation * scale * axes⁻¹ * (p - origin))`
 //!
 //! `kept` is `parent_inverse`: the parent's inverse from the moment of parenting, so nothing jumps then. The delta is added to
-//! the location and comes over the rotation and the scale. Constraints will come after the parent, from first to last. `parent` is
-//! where the parent's origin stands and how it is turned and sized: its shape and origin don't count, only its place.
+//! the location and comes over the rotation and the scale. `parent` is where the parent's origin stands and how it is turned and
+//! sized: its shape and origin don't count, only its place. Constraints come before all of it, the last one first: each moves the
+//! object from where its parent and the constraints before it have put it.
+//!
+//! All of it is asked for a moment, for keys and expressions change every part of it.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use crate::constraints::{There, ruled, split};
+use crate::curves::{Spring, Swing};
 use crate::matrix::{
-    Matrix, Turn, after, apart, flipped, lengths, plus, rotation_in, sized, times, turned, volume, way,
+    Matrix, STILL, Turn, after, apart, flipped, lengths, plus, quaternion, rotation_in, sized, times, turned, volume,
+    way,
 };
-use crate::{Name, Object, Scene, Transform, Value};
+use crate::motion::{carried_off, curve_in};
+use crate::{Constraint, CurvePath, Map, Name, Node, Object, Rotation, Scene, Time, Transform, Value};
 
 impl Transform {
     /// Where the origin stands, how the axes are turned and sized: without the parent.
@@ -96,46 +105,78 @@ impl Scene {
         all
     }
 
-    /// Where an object's origin stands in the world, and how its axes are turned and sized.
-    pub fn frame(&self, object: &str) -> Option<Matrix> {
-        let line = self.line(object);
-        let first = line.last()?;
-        let mut now = self.held_by_none(first.1).of(&first.1.transform().frame());
-        for (_, object) in line.iter().rev().skip(1) {
-            now = held(&now, object).of(&object.transform().frame());
-        }
-        Some(now)
-    }
-
-    /// From the space of an object's shape to the world, in meters.
-    pub fn world(&self, object: &str) -> Option<Matrix> {
-        let own = self.objects().get(object)?.transform();
-        Some(self.frame(object)?.of(&own.from_shape()))
-    }
-
-    /// What stands before an object's own place: its parent, and what was kept when it got it.
-    pub fn held(&self, object: &str) -> Matrix {
-        let Some(one) = self.objects().get(object) else {
-            return Matrix::NONE;
+    /// The objects that say where this one is, at any frame: its parents, and what its constraints go by.
+    pub fn goes_by(&self, object: &Object) -> Vec<&Name> {
+        let mut all: Vec<&Name> = vec![];
+        let mut add = |name: &str| {
+            if let Some((name, _)) = self.objects().full(name)
+                && !all.contains(&name)
+            {
+                all.push(name);
+            }
         };
-        let parent = one.parent().filter(|p| ***p != *object);
-        match parent.and_then(|p| self.frame(p)) {
-            Some(parent) => held(&parent, one),
-            None => self.held_by_none(one),
+        if let Some(parent) = object.parent().filter(|_| !on_a_part(object)) {
+            add(parent);
         }
+        for stage in later(object) {
+            let stage = Object::read(stage.clone());
+            stage.parent().filter(|_| !on_a_part(&stage)).inspect(|p| add(p));
+        }
+        for c in object.constraints().filter(|c| !c.muted()) {
+            c.target().inspect(|t| add(t));
+        }
+        all
     }
 
-    /// The same for one whose parent is no object, or nothing at all: that one stays where it was last.
-    fn held_by_none(&self, object: &Object) -> Matrix {
-        match object.parent() {
-            Some(parent) if self.objects().get(parent).is_none() => object
-                .all()
-                .get("parent_was")
-                .and_then(Matrix::read)
-                .map_or(Matrix::NONE, |was| held(&was, object)),
-            _ => kept(object),
+    /// The way from one object to another by what each goes by, when there is one: so the first can't hold the second too.
+    pub fn leads(&self, from: &str, to: &str) -> Option<Vec<&Name>> {
+        let (from, _) = self.objects().full(from)?;
+        let mut by: HashMap<&Name, Option<&Name>> = HashMap::from([(from, None)]);
+        let mut next = vec![from];
+        while let Some(one) = next.pop() {
+            if **one == *to {
+                let mut way = vec![one];
+                while let Some(before) = by[way[way.len() - 1]] {
+                    way.push(before);
+                }
+                way.reverse();
+                return Some(way);
+            }
+            for other in self.objects().get(one).map(|o| self.goes_by(o)).unwrap_or_default() {
+                by.entry(other).or_insert_with(|| {
+                    next.push(other);
+                    Some(one)
+                });
+            }
         }
+        None
     }
+}
+
+/// What it hangs on later: each from a frame on, with all a parent needs.
+fn later(object: &Object) -> impl Iterator<Item = &Map> {
+    let all = object
+        .all()
+        .get("parent_later")
+        .and_then(Value::list)
+        .unwrap_or_default();
+    all.iter()
+        .filter_map(|v| if let Value::Map(m) = v { Some(m) } else { None })
+}
+
+/// What says how it hangs on its parent at a frame: the object itself, or a later parent.
+fn stage(object: &Object, frame: f64) -> Cow<'_, Object> {
+    let from = |m: &Map| m.get("frame").and_then(Value::number).unwrap_or_default();
+    let now = later(object)
+        .filter(|m| from(m) <= frame + 1e-6)
+        .max_by(|a, b| from(a).total_cmp(&from(b)));
+    now.map_or(Cow::Borrowed(object), |m| Cow::Owned(Object::read(m.clone())))
+}
+
+/// For one whose parent is no object: it stays where it was last.
+fn held_by_none(object: &Object) -> Matrix {
+    let was = object.all().get("parent_was").and_then(Matrix::read);
+    was.map_or(Matrix::NONE, |was| held(&was, object))
 }
 
 fn kept(object: &Object) -> Matrix {
@@ -160,50 +201,391 @@ pub fn keep(object: &Object, parent: &Matrix, before: &Matrix) -> Option<Matrix>
     Some(taken(parent, object).back()?.of(before))
 }
 
-/// Where many objects are, for whoever asks about all of them: each parent is worked out once.
-pub struct Places<'a> {
-    scene: &'a Scene,
-    frames: HashMap<&'a str, Matrix>,
+/// A moment, and what works out keys, expressions and curves for it. `nodes::at` makes it.
+#[derive(Clone, Copy)]
+pub struct Moment {
+    pub time: Time,
+    /// An object with every setting as it is then.
+    pub object: for<'a> fn(&'a Scene, &str, &'a Object, Time) -> Cow<'a, Object>,
+    /// The same for a node.
+    pub node: for<'a> fn(&'a Scene, &str, &'a Node, Time) -> Cow<'a, Node>,
 }
 
+impl Moment {
+    /// How far a node, and those before it, have taken their shape from where it is at rest, in the shape's own space.
+    pub fn carries(&self, scene: &Scene, node: &Name) -> Matrix {
+        carried_off(scene, node, self, self.time).unwrap_or(Matrix::NONE)
+    }
+}
+
+/// Where the objects of a scene are at a moment. Each is worked out once.
+///
+/// Objects that go by each other in a circle can be in a file, though no tool makes them: what would close the circle is left out,
+/// whichever of them is asked for first.
+pub struct Places<'a> {
+    scene: &'a Scene,
+    moment: Moment,
+    stands: HashMap<(u64, &'a str), Stand>,
+    objects: HashMap<(u64, &'a str), Object>,
+    /// Those that no circle can be reached from.
+    free: HashSet<&'a str>,
+    /// By object, constraint and the frame it was begun at: how something trails, frame by frame.
+    trails: HashMap<(&'a str, usize, i64), Vec<Trail>>,
+    paths: HashMap<(u64, &'a str), Option<Arc<CurvePath>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Stand {
+    /// What stands before its own place: its parent.
+    held: Matrix,
+    /// The same with its constraints.
+    carried: Matrix,
+    frame: Matrix,
+    /// What goes along with it: its frame, taken on by the nodes that move its shape.
+    leads: Matrix,
+}
+
+/// Where a thing that trails is, and what it goes after.
+#[derive(Clone, Copy)]
+struct Trail {
+    at: [Swing; 3],
+    turn: [Swing; 4],
+    goal: ([f64; 3], [f64; 4]),
+}
+
+/// A trail begins at a whole number of these, so the frames after it share it.
+const BLOCK: i64 = 32;
+
 impl<'a> Places<'a> {
-    pub fn new(scene: &'a Scene) -> Places<'a> {
+    pub fn new(scene: &'a Scene, moment: Moment) -> Places<'a> {
         Places {
             scene,
-            frames: HashMap::new(),
+            moment,
+            stands: HashMap::new(),
+            objects: HashMap::new(),
+            free: HashSet::new(),
+            trails: HashMap::new(),
+            paths: HashMap::new(),
         }
     }
 
-    /// [`Scene::frame`]
-    pub fn frame(&mut self, name: &str, object: &'a Object) -> Matrix {
-        let Some(parent) = object.parent() else {
-            return kept(object).of(&object.transform().frame());
-        };
-        let parent = match self.frames.get(&**parent) {
-            Some(known) => Some(*known),
-            None => {
-                let line = self.scene.line(parent);
-                let round = line.iter().any(|(n, _)| ***n == *name);
-                if round || line.is_empty() {
-                    return self.scene.frame(name).unwrap_or(Matrix::NONE);
-                }
-                let known = line.iter().position(|(n, _)| self.frames.contains_key(&***n));
-                let mut now = known.map(|i| self.frames[&**line[i].0]);
-                for (name, object) in line[..known.unwrap_or(line.len())].iter().rev() {
-                    let before = now.map_or_else(|| self.scene.held_by_none(object), |now| held(&now, object));
-                    let frame = before.of(&object.transform().frame());
-                    self.frames.insert(name, frame);
-                    now = Some(frame);
-                }
-                now
-            }
-        };
-        let before = parent.map_or(Matrix::NONE, |p| held(&p, object));
-        before.of(&object.transform().frame())
+    /// Goes on with another frame. What is known of the others stays, for what trails behind needs them.
+    pub fn go_to(&mut self, frame: f64) {
+        self.moment.time.frame = frame;
     }
 
-    /// [`Scene::world`]
-    pub fn world(&mut self, name: &str, object: &'a Object) -> Matrix {
-        self.frame(name, object).of(&object.transform().from_shape())
+    /// An object with every setting as it is now.
+    pub fn object(&mut self, id: &str) -> Option<Cow<'a, Object>> {
+        let (id, _) = self.scene.objects().full(id)?;
+        Some(self.object_at(self.moment.time.frame, id))
+    }
+
+    /// Where an object's origin stands in the world, and how its axes are turned and sized.
+    pub fn frame(&mut self, id: &str) -> Option<Matrix> {
+        Some(self.stand(id)?.frame)
+    }
+
+    /// The same for what goes along with it: taken on by the nodes that move its shape.
+    pub fn leads(&mut self, id: &str) -> Option<Matrix> {
+        Some(self.stand(id)?.leads)
+    }
+
+    /// What to keep of the target of a Child Of, so that it changes nothing now.
+    pub fn inverse(&mut self, c: &Constraint) -> Option<Matrix> {
+        let there = self.leads(c.target()?)?;
+        crate::constraints::child_of(c, &there).back()
+    }
+
+    /// From the space of an object's shape to the world, in meters.
+    pub fn world(&mut self, id: &str) -> Option<Matrix> {
+        let frame = self.stand(id)?.frame;
+        Some(frame.of(&self.object(id)?.transform().from_shape()))
+    }
+
+    /// What stands before an object's own place: its parent, and what was kept when it got it.
+    pub fn held(&mut self, id: &str) -> Matrix {
+        self.stand(id).map_or(Matrix::NONE, |s| s.held)
+    }
+
+    /// The same with its constraints: what moves it from its own place to where it is seen.
+    pub fn carried(&mut self, id: &str) -> Matrix {
+        self.stand(id).map_or(Matrix::NONE, |s| s.carried)
+    }
+
+    fn stand(&mut self, id: &str) -> Option<Stand> {
+        let (id, object) = self.scene.objects().full(id)?;
+        let now = self.moment.time.frame;
+        // what others go by needs more, and is worked out when they are
+        let alone = ["parent", "parent_later", "constraints"]
+            .iter()
+            .all(|k| object.all().get(k).is_none());
+        if alone {
+            // most of a scene: quicker without writing it down
+            let held = kept(object);
+            let frame = held.of(&self.object_at(now, id).transform().frame());
+            return Some(Stand {
+                held,
+                carried: held,
+                frame,
+                leads: frame,
+            });
+        }
+        let key = (now.to_bits(), &**id);
+        // with a list of its own, for lines of objects can be longer than calls can be deep
+        let mut todo = vec![(now, &**id)];
+        while let Some((at, one)) = todo.last().copied() {
+            if self.stands.contains_key(&(at.to_bits(), one)) {
+                todo.pop();
+                continue;
+            }
+            let before = todo.len();
+            self.missing(at, one, &mut todo);
+            if todo.len() == before {
+                let stand = self.work(at, one);
+                self.stands.insert((at.to_bits(), one), stand);
+                todo.pop();
+            }
+        }
+        self.stands.get(&key).copied()
+    }
+
+    fn object_at(&mut self, at: f64, id: &'a str) -> Cow<'a, Object> {
+        if let Some(known) = self.objects.get(&(at.to_bits(), id)) {
+            return Cow::Owned(known.clone());
+        }
+        static NONE: std::sync::LazyLock<Object> = std::sync::LazyLock::new(Object::default);
+        let object = self.scene.objects().get(id).map_or(&*NONE, |o| &**o);
+        let now = (self.moment.object)(self.scene, id, object, self.moment.time.at(at));
+        if let Cow::Owned(now) = &now {
+            self.objects.insert((at.to_bits(), id), now.clone());
+        }
+        now
+    }
+
+    /// The object another one goes by, when that is one and closes no circle.
+    fn by(&mut self, one: &'a str, other: &str) -> Option<&'a str> {
+        let (other, _) = self.scene.objects().full(other)?;
+        (self.is_free(one) || self.scene.leads(other, one).is_none()).then_some(&**other)
+    }
+
+    fn is_free(&mut self, one: &'a str) -> bool {
+        let scene = self.scene;
+        let by = |name: &str| -> Vec<&'a str> {
+            let object = scene.objects().get(name);
+            object.map_or(vec![], |o| scene.goes_by(o).into_iter().map(|n| &**n).collect())
+        };
+        if self.free.contains(one) {
+            return true;
+        }
+        let mut path = vec![(one, by(one))];
+        let mut on_path = HashSet::from([one]);
+        while let Some((here, left)) = path.last_mut() {
+            match left.pop() {
+                Some(next) if on_path.contains(next) => return false,
+                Some(next) if self.free.contains(next) => {}
+                Some(next) => {
+                    on_path.insert(next);
+                    path.push((next, by(next)));
+                }
+                None => {
+                    on_path.remove(here);
+                    self.free.insert(here);
+                    path.pop();
+                }
+            }
+        }
+        true
+    }
+
+    /// What has to be known before an object can be placed at a frame.
+    fn missing(&mut self, at: f64, one: &'a str, todo: &mut Vec<(f64, &'a str)>) {
+        let object = self.object_at(at, one);
+        let rules: Vec<Constraint> = object.constraints().filter(|c| !c.muted()).collect();
+        let targets: Vec<&'a str> = rules.iter().filter_map(|c| self.by(one, c.target()?)).collect();
+        let mut frames = vec![at];
+        for c in rules.iter().filter(|c| c.trails()) {
+            let (first, last) = self.trail_from(c, at);
+            frames.extend((first..=last).map(|f| f as f64).filter(|f| *f != at));
+        }
+        for at in frames {
+            let stage = stage(&object, at);
+            let parent = stage.parent().filter(|_| !on_a_part(&stage));
+            let parent = parent.and_then(|p| self.by(one, p));
+            for other in parent.into_iter().chain(targets.iter().copied()) {
+                if !self.stands.contains_key(&(at.to_bits(), other)) {
+                    todo.push((at, other));
+                }
+            }
+        }
+    }
+
+    fn work(&mut self, at: f64, one: &'a str) -> Stand {
+        let object = self.object_at(at, one);
+        let held = self.held_at(at, one, &object);
+        let own = object.transform().frame();
+        let carried = self.constrained(at, one, &object, held, &own, usize::MAX);
+        let frame = carried.of(&own);
+        let off = object
+            .node()
+            .and_then(|n| carried_off(self.scene, n, &self.moment, self.moment.time.at(at)));
+        let leads = off.and_then(|off| {
+            let shape = object.transform().from_shape();
+            Some(frame.of(&shape).of(&off).of(&shape.back()?))
+        });
+        Stand {
+            held,
+            carried,
+            frame,
+            leads: leads.unwrap_or(frame),
+        }
+    }
+
+    /// By its parent at a frame.
+    fn held_at(&mut self, at: f64, one: &'a str, object: &Object) -> Matrix {
+        let stage = stage(object, at);
+        let Some(parent) = stage.parent() else {
+            return kept(&stage);
+        };
+        if on_a_part(&stage) {
+            return Matrix::NONE;
+        }
+        match self.by(one, parent) {
+            Some(parent) => held(&self.stands[&(at.to_bits(), parent)].leads, &stage),
+            None if self.scene.objects().get(parent).is_some() => kept(&stage),
+            None => held_by_none(&stage),
+        }
+    }
+
+    /// What `held` becomes by the first so many constraints.
+    fn constrained(
+        &mut self,
+        at: f64,
+        one: &'a str,
+        object: &Object,
+        held: Matrix,
+        own: &Matrix,
+        many: usize,
+    ) -> Matrix {
+        let mut now = held;
+        for (i, c) in object.constraints().enumerate().take(many.min(crate::MOST_CONSTRAINTS)) {
+            if c.muted() {
+                continue;
+            }
+            let there = c.target().and_then(|t| self.by(one, t));
+            let stands = now.of(own);
+            let change = if c.trails() {
+                self.trailed(at, one, i, &c, &stands)
+            } else {
+                let path = there.filter(|_| c.curve()).and_then(|t| self.path(at, t));
+                let there = there.map(|t| {
+                    let there = self.stands[&(at.to_bits(), t)];
+                    There {
+                        frame: there.leads,
+                        held: there.held,
+                        path: path.as_deref(),
+                    }
+                });
+                ruled(&c, &stands, &now, &held, there, at)
+            };
+            if let Some(change) = change {
+                now = change.of(&now);
+            }
+        }
+        now
+    }
+
+    /// The curve an object shows, in the world.
+    fn path(&mut self, at: f64, one: &'a str) -> Option<Arc<CurvePath>> {
+        let key = (at.to_bits(), one);
+        if !self.paths.contains_key(&key) {
+            let object = self.object_at(at, one);
+            let path = object
+                .node()
+                .and_then(|node| curve_in(self.scene, node, &self.moment, self.moment.time.at(at)));
+            let world = self.stands[&key].frame.of(&object.transform().from_shape());
+            self.paths
+                .insert(key, path.and_then(|p| p.placed(&world)).map(Arc::new));
+        }
+        self.paths[&key].clone()
+    }
+
+    // Lag and Spring go from whole frame to whole frame, from the start of the scene or from so long ago that it is forgotten. So a
+    // frame is the same whether one played to it or jumped there.
+
+    /// The first and the last whole frame that count for where something is at a frame.
+    fn trail_from(&self, c: &Constraint, at: f64) -> (i64, i64) {
+        let start = self.scene.frames()[0].min(0.0).floor() as i64;
+        let last = (at + 1e-9).floor() as i64;
+        let long_ago = (last as f64 - Spring::read(&c.0).memory()).floor() as i64;
+        (long_ago.div_euclid(BLOCK).saturating_mul(BLOCK).max(start), last)
+    }
+
+    fn trailed(&mut self, at: f64, one: &'a str, i: usize, c: &Constraint, now: &Matrix) -> Option<Matrix> {
+        let spring = Spring::read(&c.0);
+        let (first, last) = self.trail_from(c, at);
+        if at <= first as f64 {
+            return None; // it begins where it is
+        }
+        let key = (one, i, first);
+        let mut run = self.trails.remove(&key).unwrap_or_default();
+        let step = spring.step(1.0);
+        for frame in first + run.len() as i64..=last {
+            let frame = frame as f64;
+            let goal = if frame == at { *now } else { self.goal(frame, one, i) };
+            let next = match run.last() {
+                Some(before) => before.on(spring, &goal, 1.0, step),
+                None => Trail::begin(&goal),
+            };
+            run.push(next);
+        }
+        let mut trail = run[(last - first) as usize];
+        self.trails.insert(key, run);
+        let left = at - last as f64;
+        if left > 1e-9 {
+            trail = trail.on(spring, now, left, spring.step(left));
+        }
+        let (place, turn, _) = split(now);
+        let [x, y, z, w] = trail.turn.map(|s| s[0]);
+        let turned = c.on("turn") && [x, y, z, w].iter().any(|x| x.abs() > 1e-9);
+        let turn = match turned {
+            true => after(&Rotation::Quaternion([w, x, y, z]).turn(), &flipped(&turn)),
+            false => STILL,
+        };
+        let to = if c.on("place") { trail.at.map(|s| s[0]) } else { place };
+        let influence = c.number("influence").clamp(0.0, 1.0);
+        Some(crate::constraints::Change { to, turn, size: 1.0 }.matrix(place, influence))
+    }
+
+    /// Where an object is before one of its constraints.
+    fn goal(&mut self, at: f64, one: &'a str, i: usize) -> Matrix {
+        let object = self.object_at(at, one);
+        let held = self.held_at(at, one, &object);
+        let own = object.transform().frame();
+        self.constrained(at, one, &object, held, &own, i).of(&own)
+    }
+}
+
+impl Trail {
+    fn begin(goal: &Matrix) -> Trail {
+        let (at, turn, _) = split(goal);
+        let [w, x, y, z] = quaternion(&turn);
+        let turn = [x, y, z, w];
+        Trail {
+            at: at.map(|x| [x, 0.0]),
+            turn: turn.map(|x| [x, 0.0]),
+            goal: (at, turn),
+        }
+    }
+
+    fn on(&self, spring: Spring, goal: &Matrix, h: f64, step: [f64; 4]) -> Trail {
+        let mut next = Trail::begin(goal);
+        let same: f64 = next.goal.1.iter().zip(self.goal.1).map(|(a, b)| a * b).sum();
+        if same < 0.0 {
+            next.goal.1 = next.goal.1.map(|x| -x); // the same turn, by the shorter way
+        }
+        let ((at, turn), (at0, turn0)) = (next.goal, self.goal);
+        next.at = std::array::from_fn(|i| spring.on(self.at[i], [at0[i], at[i]], h, step));
+        next.turn = std::array::from_fn(|i| spring.on(self.turn[i], [turn0[i], turn[i]], h, step));
+        next
     }
 }

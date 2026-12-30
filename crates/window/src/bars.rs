@@ -37,6 +37,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_meter" => look.meter,
         "toggle_grid" => look.grid,
         "view_flat" => !look.camera.flat,
+        "play" => look.plays,
         "shade_solid" => look.shading == Shading::Solid,
         "shade_color" => look.shading == Shading::Color,
         _ => return None,

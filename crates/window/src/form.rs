@@ -5,7 +5,7 @@
 use orrastra_core::{Args, Ask, Command, State, Who, search};
 use orrastra_scene::{Kind, Map, Setting, Value};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::Inside;
 
@@ -242,6 +242,20 @@ impl Inside {
                             .and_then(Value::text)
                             .unwrap_or_default()
                             .to_owned();
+                        if all.len() > 5 {
+                            let items: Vec<Item> = all
+                                .iter()
+                                .map(|c| Item {
+                                    text: c,
+                                    ..Item::default()
+                                })
+                                .collect();
+                            let at = all.iter().position(|c| **c == *now).unwrap_or(all.len());
+                            if let Some(i) = ui.choice(me, row, &input.name, &items, at) {
+                                form.values.set(&input.id, Value::Text(all[i].clone()));
+                            }
+                            continue;
+                        }
                         let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
                         for c in all.iter() {
                             if ui.button(me.and(&**c), row.left(w), c, now == **c) {

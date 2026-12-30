@@ -9,10 +9,10 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, minus, neat, sized, turned, volume,
+    Matrix, Order, Rotation, STILL, Turn, V3, across, after, flipped, lengths, minus, neat, sized, turned, volume,
 };
 use crate::places::{keep, on_a_part, taken};
-use crate::recipes::{DEEPEST, LOOKS, PLACES, Recipes};
+use crate::recipes::{LOOKS, PLACES, Recipes};
 use crate::{Map, Name, Object, Transform, Value, kind};
 
 /// What becomes part of an object, and what it is called there.
@@ -139,18 +139,6 @@ impl<'a> Old<'a> {
             if !all.insert(node.clone()) {
                 next.retain(|n| !all.contains(n));
             }
-        }
-        all
-    }
-
-    /// The node, the ones it comes from first, and the shape they start with.
-    fn chain(&self, node: &Name) -> Vec<Name> {
-        let mut all = vec![node.clone()];
-        while let Some(next) = self.first(&all[all.len() - 1]) {
-            if all.len() == DEEPEST || all.contains(next) || self.kind(&all[all.len() - 1]) == "hang_along" {
-                break;
-            }
-            all.push(next.clone());
         }
         all
     }
@@ -740,13 +728,6 @@ fn on(keys: &Value, by: f64) -> Value {
 
 /// How the old app turned a lamp: -Z along the way it shines, Y as far up as it can be.
 fn facing(way: V3) -> Turn {
-    let cross = |a: V3, b: V3| -> V3 {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
     let long = |a: V3| a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let n = long(way);
     let z = if n > 1e-12 {
@@ -754,9 +735,9 @@ fn facing(way: V3) -> Turn {
     } else {
         [0.0, 0.0, 1.0]
     };
-    let mut x = cross([0.0, 0.0, 1.0], z);
+    let mut x = across([0.0, 0.0, 1.0], z);
     if long(x) < 1e-6 {
-        x = cross(
+        x = across(
             if z[1].abs() < 0.99 {
                 [0.0, 1.0, 0.0]
             } else {
@@ -767,20 +748,20 @@ fn facing(way: V3) -> Turn {
     }
     let n = long(x);
     let x = x.map(|a| a / n);
-    flipped(&[x, cross(z, x), z])
+    flipped(&[x, across(z, x), z])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Places, Scene};
+    use crate::{Moment, Places, Scene, Time, node_at, object_at};
 
     /// Takes only the rotation of a parent mirrored along X at full size. Which axis the old app then took for the mirrored one
     /// hung on the last digits of its numbers, so there is nothing to go by.
     const LEFT_TO_CHANCE: [&str; 1] = ["c14"];
 
-    /// Every object of every old scene stands where the old app had it: its axes and middle there, of what is left of its shape
-    /// here. And its numbers are the ones the old app showed.
+    /// Every object of every old scene stands where the old app had it, at frames 0, 1 and 24: its axes and middle there, of what is
+    /// left of its shape here. And its numbers are the ones the old app showed.
     #[test]
     fn nothing_moves() {
         let old = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app");
@@ -799,7 +780,7 @@ mod tests {
                 .status();
             assert!(tool.unwrap().success());
         }
-        let mut seen = 0;
+        let (mut seen, mut ruled, mut wrong) = (0, 0, vec![]);
         for file in std::fs::read_dir(format!("{old}/answers/objects")).unwrap() {
             let file = file.unwrap().path();
             let name = file.file_stem().unwrap().to_string_lossy().into_owned();
@@ -808,84 +789,82 @@ mod tests {
                 panic!()
             };
             let scene = Scene::read(&text).unwrap();
-            let written = Value::read(&scene.write()).unwrap();
-            let Value::Map(written) = written else { panic!() };
-            let after = Old::read(&written, written.map("graph").unwrap());
             let before = Old::read(&top, top.map("graph").unwrap());
-            let mut places = Places::new(&scene);
-            for line in std::fs::read_to_string(&file).unwrap().lines().skip(1) {
-                let Value::Map(line) = Value::read(line).unwrap() else {
-                    panic!()
+            for frame in [0, 1, 24] {
+                let time = Time {
+                    frame: frame as f64,
+                    fps: 24.0,
                 };
-                let id = line.text("object").unwrap();
-                let at = |m: &str| Matrix::read(line.get(m)?);
-                if line.get("frame") != Some(&Value::Int(0)) {
-                    continue;
-                }
-                let Some((_, object)) = scene.objects().full(id) else {
-                    continue;
+                let moment = Moment {
+                    time,
+                    object: |scene, _, object, time| object_at(scene, object, time.frame, &mut |_, _, _| None),
+                    node: |scene, _, node, time| node_at(scene, node, time.frame, &mut |_, _, _| None),
                 };
-                if LEFT_TO_CHANCE.contains(&&**id) {
-                    continue;
-                }
-                // constraints come with a later piece: where they left it doesn't count, only where it would be
-                let ruled = scene.line(id).iter().any(|(_, o)| o.all().get("constraints").is_some());
-                // expressions too, on the object or on what it hangs from
-                let formula = |id: &Name| {
-                    let node = before
-                        .objects
-                        .iter()
-                        .find(|(n, _)| n == id)
-                        .and_then(|(_, o)| o.text("node"));
-                    let chain = before.chain(node.unwrap_or(id));
-                    chain
-                        .iter()
-                        .any(|n| before.nodes.get(n).is_some_and(|n| n.get("expr").is_some()))
-                };
-                if scene.line(id).iter().any(|(n, _)| formula(n)) {
-                    continue;
-                }
-                let (Some(own), Some(hung)) = (at("own"), at("hung")) else {
-                    continue;
-                };
-                let there = if ruled { own } else { hung.of(&own) };
-                let world = if ruled {
-                    object.transform().frame().of(&object.transform().from_shape())
-                } else {
-                    places.world(id, object)
-                };
-                assert!(ruled || world.same(&scene.world(id).unwrap(), 1.0), "{name}: {id}");
-                let here = match object.node() {
-                    Some(node) => world.of(&after.own(node)),
-                    None => world,
-                };
-                let far = |p: V3| {
-                    let (a, b) = (there.point(p), here.point(p));
-                    (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
-                };
-                for p in [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
-                    assert!(
-                        far(p) < 1e-5,
-                        "{name}: {id} is {} m off\n{there:?}\n{here:?}\n{object:?}",
-                        far(p)
-                    );
-                }
-                let now = object.transform();
-                if let Some(says) = line.map("says").filter(|_| !ruled) {
-                    let near = |what: &str, is: V3| {
-                        let was: V3 = says.get(what).unwrap().numbers().unwrap();
-                        let same = (0..3).all(|i| (was[i] - is[i]).abs() < 1e-3);
-                        assert!(same, "{name}: {id} {what}: {was:?} is now {is:?}\n{object:?}");
+                let written = Value::read(&scene.write()).unwrap();
+                let Value::Map(written) = written else { panic!() };
+                let after = Old::read(&written, written.map("graph").unwrap());
+                let mut places = Places::new(&scene, moment);
+                for line in std::fs::read_to_string(&file).unwrap().lines().skip(1) {
+                    let Value::Map(line) = Value::read(line).unwrap() else {
+                        panic!()
                     };
-                    if before.setting(line.text("node").unwrap(), "applied").is_some() && object.driven().is_empty() {
-                        near("rotation", now.rotation.degrees().1);
-                        near("scale", now.scale);
+                    let id = line.text("object").unwrap();
+                    let at = |m: &str| Matrix::read(line.get(m)?);
+                    if line.get("frame") != Some(&Value::Int(frame)) || LEFT_TO_CHANCE.contains(&&**id) {
+                        continue;
                     }
+                    let Some(object) = places.object(id) else { continue };
+                    // expressions come with a later piece, on the object or on what it hangs from
+                    let formula = |id: &Name| {
+                        let mut all = before.objects.iter();
+                        let node = all.find(|(n, _)| n == id).and_then(|(_, o)| o.text("node"));
+                        let chain = before.chain(node.unwrap_or(id));
+                        chain
+                            .iter()
+                            .any(|n| before.nodes.get(n).is_some_and(|n| n.get("expr").is_some()))
+                    };
+                    if scene.line(id).iter().any(|(n, _)| formula(n)) {
+                        continue;
+                    }
+                    let (Some(own), Some(there)) = (at("own"), at("place").or_else(|| at("carried"))) else {
+                        continue;
+                    };
+                    let world = places.world(id).unwrap();
+                    let here = match object.node() {
+                        Some(node) => world.of(&moment.carries(&scene, node)).of(&after.own(node)),
+                        None => world,
+                    };
+                    let far = |p: V3| {
+                        let (a, b) = (there.point(p), here.point(p));
+                        (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
+                    };
+                    let ends = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                    let far = ends.map(far).into_iter().fold(0.0, f64::max);
+                    if far > 1e-5 {
+                        wrong.push(format!(
+                            "{name}: {id} is {far} m off at {frame}\n{there:?}\n{here:?}\nown {own:?}"
+                        ));
+                    }
+                    let now = object.transform();
+                    if let Some(says) = line.map("says") {
+                        let near = |what: &str, is: V3| {
+                            let was: V3 = says.get(what).unwrap().numbers().unwrap();
+                            let same = (0..3).all(|i| (was[i] - is[i]).abs() < 1e-3);
+                            assert!(same, "{name}: {id} {what}: {was:?} is now {is:?}\n{object:?}");
+                        };
+                        let applied = before.setting(line.text("node").unwrap(), "applied").is_some();
+                        if applied && frame == 0 && object.constraints().next().is_none() {
+                            near("rotation", now.rotation.degrees().1);
+                            near("scale", now.scale);
+                        }
+                    }
+                    seen += 1;
+                    ruled += usize::from(object.constraints().next().is_some());
                 }
-                seen += 1;
             }
         }
-        assert!(seen > 90, "{seen}");
+        assert!(wrong.is_empty(), "{} of {seen}\n{}", wrong.len(), wrong.join("\n"));
+        assert!(seen > 270 && ruled > 120, "{seen}, {ruled}");
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
