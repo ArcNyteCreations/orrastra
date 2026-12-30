@@ -66,7 +66,15 @@ impl Inside {
     }
 
     /// The names of objects, where there is room for them.
-    fn names(&self, ui: &mut Ui, i: usize, area: Rect, camera: &Camera, parts: &Parts) {
+    fn names(
+        &self,
+        ui: &mut Ui,
+        i: usize,
+        area: Rect,
+        free: impl Fn([f32; 2]) -> bool,
+        camera: &Camera,
+        parts: &Parts,
+    ) {
         const LOOKS: usize = 20_000;
         const MOST: usize = 300;
         let (look, shows) = (&self.look.views[i], self.shows(i));
@@ -76,7 +84,7 @@ impl Inside {
         let all = shapes.chain(empties.map(|e| (&e.object, e.frame.at)));
         let mut taken = std::collections::HashSet::new();
         for (object, at) in all.take(LOOKS).filter(|(o, _)| shows(o)) {
-            let Some([x, y]) = on_screen(camera, area, at).filter(|p| area.has(*p)) else {
+            let Some([x, y]) = on_screen(camera, area, at).filter(|p| free(*p)) else {
                 continue;
             };
             let (row, from) = ((y / 16.0) as i32, (x / 40.0) as i32);
@@ -94,18 +102,14 @@ impl Inside {
         }
     }
 
-    /// What has no shape: the empties, the origins of what is picked, the line of Z, names and the 3D cursor.
-    pub(crate) fn marks(&self, ui: &mut Ui, i: usize, area: Rect, camera: &Camera, parts: &Parts) {
+    /// What has no shape: the empties, the origins of what is picked, names and the 3D cursor.
+    pub(crate) fn marks(&self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, parts: &Parts) {
         let (look, shows) = (&self.look.views[i], self.shows(i));
         let line = |ui: &mut Ui, ends: [V3; 2], wide: f32, color: Color| {
             if let Some([a, b]) = line_on_screen(camera, area, ends) {
                 ui.line(a, b, wide, color);
             }
         };
-        if look.overlays && look.axes && !(camera.flat && camera.is_from().is_some()) {
-            let long = camera.half_at([0.0; 3]) * 0.25;
-            line(ui, [[0.0; 3], [0.0, 0.0, long]], 1.5, Z.thin(0.7));
-        }
         let empties = parts.empties.iter().filter(|_| look.shows.empties);
         for empty in empties.filter(|e| shows(&e.object)) {
             let color = match () {
@@ -124,6 +128,14 @@ impl Inside {
         }
         const MOST: usize = 2000; // so many dots say nothing more
         let scene = &self.now.scene;
+        // where words and buttons are, dots and names would only be in the way
+        let free = |[x, y]: [f32; 2]| {
+            let (x, y, side) = (x - area.x, y - area.y - top, area.right() - x);
+            area.has([x + area.x, y + area.y + top])
+                && y > 0.0
+                && (y > 100.0 || x > 240.0)
+                && (y > 340.0 || side > 170.0)
+        };
         if look.origins {
             let mut places = Places::new(scene);
             for (id, object) in scene.objects().iter().filter(|(id, _)| shows(id)).take(MOST) {
@@ -134,13 +146,13 @@ impl Inside {
                 if let Some(parent) = parent {
                     line(ui, [at, parent], 1.0, t::TEXT_FAINT.thin(0.6));
                 }
-                if let Some([x, y]) = on_screen(camera, area, at) {
+                if let Some([x, y]) = on_screen(camera, area, at).filter(|p| free(*p)) {
                     ui.fill(rect(x - 2.5, y - 2.5, 5.0, 5.0), t::TEXT_SOFT, 2.5);
                 }
             }
         }
         if look.names {
-            self.names(ui, i, area, camera, parts);
+            self.names(ui, i, area, free, camera, parts);
         }
         for (at, active) in self.origins(MOST) {
             let Some([x, y]) = on_screen(camera, area, at) else {

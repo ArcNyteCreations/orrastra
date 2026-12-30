@@ -88,8 +88,11 @@ impl Inside {
         let areas = split(whole, views.len());
         // the view the mouse is in, but for a hand that is busy in another
         let busy = self.drag.is_some() || self.start.is_some() || self.holds_view() || ui.something_open();
-        let over = areas.iter().position(|a| ui.mouse().is_some_and(|m| a.has(m)));
-        if let Some(over) = over.filter(|_| !busy) {
+        // on its way to the menus it leaves the view it is for
+        let menus = rect(whole.x, whole.y, whole.w, if views.len() > 1 { HEADER } else { 0.0 });
+        let mouse = ui.mouse().filter(|m| !busy && !menus.has(*m));
+        let over = mouse.and_then(|m| areas.iter().position(|a| a.has(m)));
+        if let Some(over) = over {
             self.look.at = views[over];
         }
         if let Some(n) = views.iter().position(|v| *v == self.look.at) {
@@ -141,7 +144,7 @@ impl Inside {
                 side: c.flat && c.is_from().is_some(),
             };
             ui.within(*area, |ui| {
-                self.marks(ui, i, *area, c, &parts);
+                self.marks(ui, i, *area, top_of(whole, *area), c, &parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
@@ -245,6 +248,9 @@ impl Inside {
     }
 }
 
+/// How tall the menus over the views are.
+const HEADER: f32 = 46.0;
+
 /// The areas of so many views: beside each other, or two and two.
 fn split(whole: Rect, many: usize) -> Vec<Rect> {
     let half = |a: f32| ((a - 3.0) / 2.0).max(0.0);
@@ -264,7 +270,7 @@ fn split(whole: Rect, many: usize) -> Vec<Rect> {
 
 /// Where the words of a view begin: under the menus, if they are over it.
 fn top_of(whole: Rect, area: Rect) -> f32 {
-    if area.y > whole.y { 8.0 } else { 46.0 }
+    if area.y > whole.y { 8.0 } else { HEADER }
 }
 
 /// How far a point is from a line between two others.

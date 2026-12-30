@@ -162,13 +162,11 @@ impl Inside {
     }
 
     /// The point the hand has hold of at a place in the view. Over nothing: as far off as the last one.
-    fn held(&self, view: usize, at: [f64; 2], reach: Option<Reach>, near: bool) -> V3 {
+    fn held(&self, view: usize, at: [f64; 2], reach: Option<Reach>) -> V3 {
         let camera = &self.look.views[view].camera;
         let [from, way] = camera.ray(at);
         match reach {
             Some(Reach { far: Some(far), .. }) => along(from, way, far),
-            // toward nothing at all it still goes on, by the size of things
-            Some(Reach { size, .. }) if near && !camera.flat => camera.point(at, camera.distance.max(size * 0.01)),
             _ => camera.point(at, camera.distance),
         }
     }
@@ -430,7 +428,7 @@ impl Inside {
     pub(crate) fn zoom_to(&mut self, ui: &Ui, view: Rect, area: Rect, parts: &Parts) {
         let (i, at) = (self.look.at, spot(ui, view, area.middle()));
         let reach = self.reach(i, parts, at).ok();
-        let point = self.held(i, at, reach, false);
+        let point = self.held(i, at, reach);
         let look = self.look.view_mut();
         look.through = None;
         let mut to = look.camera;
@@ -598,10 +596,11 @@ impl Inside {
             ("Zoom\nDrag this up and down", "viewzoom", true),
         ] {
             let Some(r) = next(ui) else { return };
-            let touch = ui.press(Id::of((name, view)), r);
+            let id = Id::of((name, view));
+            let touch = ui.press(id, r);
             ui.icon(r, icon, 18.0, if touch.hover { t::VALUE } else { t::TEXT });
-            ui.tip(Id::of((name, view)), r, touch.hover, name);
-            ui.say(Id::of((name, view)), Role::Button, name, r, |_| {});
+            ui.tip(id, r, touch.hover, name);
+            ui.say(id, Role::Button, name, r, |_| {});
             if touch.down && ui.moved() != [0.0; 2] {
                 let by = ui.moved().map(|m| f64::from(m / area.h));
                 let about = self.look.views[view].camera.target;
@@ -793,7 +792,7 @@ impl Inside {
             if self.look.navigation.touchpad && !ui.input.ctrl {
                 let (at, reach) = (spot(ui, view, mouse), None);
                 if ui.input.shift {
-                    let held = self.held(i, at, reach, false);
+                    let held = self.held(i, at, reach);
                     self.slide(i, held, by);
                 } else {
                     let about = self.pivot(i, at, reach, parts);
@@ -822,7 +821,7 @@ impl Inside {
         grip.held = match grip.way {
             Way::Turn => self.pivot(i, at, reach, parts),
             Way::Zoom if !self.look.navigation.zoom_to_mouse => self.look.views[i].camera.target,
-            _ => self.held(i, at, reach, grip.way != Way::Slide),
+            _ => self.held(i, at, reach),
         };
         self.hand.pivot = Some(grip.held);
         let camera = &mut self.look.views[i].camera;
@@ -843,8 +842,22 @@ impl Inside {
         let mut reach = None;
         let held = known.unwrap_or_else(|| {
             reach = self.reach(i, parts, at).ok();
-            self.held(i, at, reach, steps > 0.0)
+            self.held(i, at, reach)
         });
+        if let Some(Reach { far: None, size, .. }) = reach
+            && steps > 0.0
+            && !camera.flat
+        {
+            // toward nothing at all it goes on, a little faster each time
+            let far = camera.distance.max(size * 0.01);
+            let on = far * (1.0 - 0.87f64.powf(steps));
+            let [_, way] = camera.ray(at);
+            self.moved(i, |c| {
+                c.go(way.map(|w| w * on));
+                c.aim((far * 1.1f64.powf(steps)).min(size.max(far)));
+            });
+            return;
+        }
         let far = camera.place(held)[2];
         if camera.flat || steps < 0.0 || far * 0.87f64.powf(steps) > Camera::NEAR {
             self.hand.wheel = (reach.is_none_or(|r| r.far.is_some())).then_some((mouse, held));

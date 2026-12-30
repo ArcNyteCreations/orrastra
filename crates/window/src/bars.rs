@@ -149,7 +149,7 @@ impl Inside {
         let Some(c) = command(id) else { return };
         let on = is_on(&self.look, id).unwrap_or(false);
         if ui.tool(
-            Id::of(("tool", id, r.x as i32)),
+            Id::of(("tool", id, [r.x as i32, r.y as i32])),
             r,
             icon,
             &tip(c),

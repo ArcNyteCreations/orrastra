@@ -204,9 +204,18 @@ float4 behind(float4 at: SV_Position): SV_Target
     float3 color = lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255;
     if ((v.grid & 3) == 0) return float4(color, 1);
     Ray r = ray(at.xy);
+    float3 across = float3(0.62, 0.27, 0.31), along = float3(0.36, 0.52, 0.18), z = float3(0.2, 0.42, 0.7);
+    float upright = 0;
+    if ((v.grid & 6) == 2 && dot(r.way.xy, r.way.xy) > 1e-9)
+    {
+        float2 to = v.ground.xy - r.from.xy;
+        float far = dot(to, r.way.xy) / dot(r.way.xy, r.way.xy);
+        float beside = abs(to.x * r.way.y - to.y * r.way.x) / length(r.way.xy);
+        if (v.flat_ != 0) upright = saturate(1.2 - beside / r.cone);
+        else if (far > 0) upright = saturate(1.2 - beside / (r.cone * far));
+    }
     float2 p, spread;
     float fade;
-    float3 across = float3(0.62, 0.27, 0.31), along = float3(0.36, 0.52, 0.18), z = float3(0.2, 0.42, 0.7);
     if ((v.grid & 4) != 0)
     {
         p = float2(dot(r.from - v.ground, v.right), dot(r.from - v.ground, v.up));
@@ -220,7 +229,7 @@ float4 behind(float4 at: SV_Position): SV_Target
     else
     {
         float far = (v.ground.z - r.from.z) / r.way.z;
-        if (r.way.z == 0 || far <= (v.flat_ != 0 ? -v.before : 0)) return float4(color, 1);
+        if (r.way.z == 0 || far <= (v.flat_ != 0 ? -v.before : 0)) return float4(lerp(color, z, upright), 1);
         p = (r.from + r.way * far - v.ground).xy;
         // how far the next pixels are on the ground
         float wide = max(r.cone * (v.flat_ != 0 ? 1.0 : far), 1e-6);
@@ -238,7 +247,7 @@ float4 behind(float4 at: SV_Position): SV_Target
         color = lerp(color, across, axis.y);
         color = lerp(color, along, axis.x);
     }
-    return float4(color, 1);
+    return float4(lerp(color, z, upright), 1);
 }
 
 // Puts a line around what is picked, a white one around the active object, and softens the steps along edges.
