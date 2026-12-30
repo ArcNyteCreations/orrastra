@@ -1,0 +1,72 @@
+# Working on Orrastra
+
+For everyone who changes this repo, person or AI session. Keep this file short: a rule goes in when breaking it has
+cost something, and out when it no longer applies.
+
+## Before you start
+
+- The approved plan is `orrastra/ROADMAP.md` in the project's shared files (`/mnt/project-files/` in a project
+  thread). It says which stage we are in and what "done" means. Its rules (section 1) hold everywhere. Don't start a
+  later stage.
+- [docs/DECISIONS.md](docs/DECISIONS.md): what is settled in the code, and what is still open. Don't settle an open one
+  by accident.
+- The old app, [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx), is for reading only: no fixes, branches or issues
+  there. Notes on how it works are in the shared files, `orrastra/old-app-detail/00-START-HERE.md`. Bring over what it
+  does, not how it is built.
+
+## Never in this repo
+
+It is public, and so are its build logs and downloads. Film scenes, characters bought or scanned, face scans, story and
+character names, and pictures of any of them never go in: not in code, tests, commit messages, pull requests or
+build files. Test scenes are made for testing. When unsure, leave it out and ask.
+
+## The code
+
+| Where | What |
+| --- | --- |
+| `crates/app` | The program, `orrastra.exe` |
+| `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
+| `tests/old-app` | What the old app answers, to check ours against. Its README says how to use it |
+| `ci` | Scripts of the automatic build |
+
+- Add a crate when a part has a real edge, not in advance.
+- Only code that is used. What gets replaced goes in the same change, with its tests.
+- `unsafe` only at the edge to Vulkan, Windows or a C library, each with a `// SAFETY:` line saying why it holds.
+- Errors reach the person in plain words, with what to do. `unwrap` is for tests.
+- The window thread draws and takes input, nothing else: no files, no long work, and no wait
+  without a short limit.
+- Outside code must be free and fit for GPL-3.0-or-later (`about.toml`; the build refuses the rest). Pin what is
+  downloaded by its checksum.
+- Words on screen, in docs and in comments are plain and short. Use Blender's names for things Blender has.
+
+## Tests
+
+A test must protect something that matters: correct results, saved scenes, crashes, speed, or a bug that really
+happened. Test what a person sees or gets, not how the code does it. One good test beats ten small ones; if it could
+only fail when someone rewrites the code, leave it out.
+
+```
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt
+```
+
+Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
+`apt-get install mesa-vulkan-drivers vulkan-validationlayers` (the second is Vulkan's own checker; debug builds and tests use
+it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
+To try the window without a screen: `ci/see-window.sh`.
+
+## Pull requests
+
+- One per finished feature, small fixes included. At most two open at once, never two in the same part of the code.
+- Run the three commands above, then push once. Don't merge `main` into a branch just to catch up.
+- **Nothing merges itself.** The author never merges. Fresh sessions review against [docs/REVIEW.md](docs/REVIEW.md), which
+  says who merges and when. Answer every finding on the pull request.
+- Say in the pull request what a person can now do, how it was checked, and what is not done. Say which parts need the second
+  review.
+- A stage is finished when the owner has tried the build and says so. After each stage new features stop for one clean-up pass.
+
+## Handing over
+
+At the end of a piece of work, write what the next session needs into the project's memory: what is done, what is open, what
+surprised you. Not what the code already says.
