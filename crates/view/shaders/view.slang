@@ -28,7 +28,13 @@ struct View
     uint grid;                  // 1: the grid, 2: the axes, 4: it stands behind everything
     float3 ground; float major; // the grid's origin from the eye, and from one strong line to the next
     uint from, to;              // pictures of `finish`
+    uint most, rough;           // when the rough picture took more steps of the clock than this, it is all there is
+    uint* clock;                // when it began and when it was done, 64 bits each; 0: there is no rough picture
 };
+// The rough picture has this much fewer pixels each way.
+static const int ROUGH = 3;
+
+bool too_long(View* v) { return (uint64_t)v.clock != 0 && v.clock[2] - v.clock[0] > v.most; }
 
 struct Told { View* view; Thing* things; Field field; };
 [[vk::push_constant]] Told told;
@@ -83,7 +89,7 @@ Corner place(uint i, uint n, bool near)
     Corner o;
     o.thing = n;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
-    if (faces != near) o.at = float4(0, 0, 0, 1);
+    if (faces != near || too_long(v)) o.at = float4(0, 0, 0, 1);
     else if (v.flat_ != 0) o.at = float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
     else o.at = float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
     return o;
@@ -187,7 +193,11 @@ float4 color_thin(Corner c): SV_Target
 
 // Behind everything: the gray of the old view, and the ground's lines.
 [shader("vertex")]
-float4 whole(uint i: SV_VertexID): SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 1.0e-30, 1); }
+float4 whole(uint i: SV_VertexID): SV_Position
+{
+    if (too_long(told.view)) return float4(0, 0, 0, 1);
+    return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 1.0e-30, 1);
+}
 
 // How much of a pixel lines at each whole number cover, for lines one pixel wide. They fade once they get dense.
 float lines(float2 p, float2 wide)
@@ -257,18 +267,20 @@ void finish(uint3 id: SV_DispatchThreadID)
     View* v = told.view;
     int2 size = int2(v.size), at = int2(id.xy);
     if (any(at >= size)) return;
-    Texture2D<float4> from = images[v.from];
-    float4 here = from[at];
+    int by = too_long(v) ? ROUGH : 1;
+    Texture2D<float4> from = images[by > 1 ? v.rough : v.from];
+    int2 last = size - 1;
+    float4 here = from[at / by];
     int2 way[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
     float4 near[4];
     float least = 1e9, most = 0, picked = 0, active = 1;
     for (int i = 0; i < 4; i++)
     {
-        near[i] = from[clamp(at + way[i], int2(0), size - 1)];
+        near[i] = from[clamp(at + way[i], int2(0), last) / by];
         float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
         least = min(least, l);
         most = max(most, l);
-        float corner = from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), size - 1)].a;
+        float corner = from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), last) / by].a;
         picked += (near[i].a < 0.75 ? 1 : 0) + (corner < 0.75 ? 0.5 : 0);
         active = min(active, min(near[i].a, corner));
     }

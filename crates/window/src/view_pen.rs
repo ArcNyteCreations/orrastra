@@ -22,6 +22,8 @@ struct Kept {
     fewer: u32,
     /// What all pixels would take, in milliseconds.
     whole: f32,
+    /// The picture may be only a rough one, which is known after so many more.
+    unsure: u32,
 }
 
 /// The view as it was last drawn, since when it is that one, and how it was drawn.
@@ -34,18 +36,21 @@ struct Last {
     parts: Option<(u32, u32)>,
 }
 
-/// By view and `fewer`, what the card's times are kept under.
+/// By view and `fewer`, what the card's times are kept under. The first is for the rough picture that comes before.
 const VIEWS: [[&str; 4]; 16] = views!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
 
 macro_rules! views {
     ($($n:literal)*) => {
-        [$(["", concat!("view ", $n), concat!("half view ", $n), concat!("third view ", $n)]),*]
+        [$([concat!("rough view ", $n), concat!("view ", $n), concat!("half view ", $n), concat!("third view ", $n)]),*]
     };
 }
 use views;
 
 /// The longest the moving views may keep the card busy together, in milliseconds.
 const MOVING: f32 = 12.0;
+/// Moving, they may never take longer than this together, whatever comes into sight. Before it draws a view the card tries how
+/// long that takes, and leaves it at a rough picture.
+const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
 const RESTS: Duration = Duration::from_millis(150);
 
@@ -63,16 +68,24 @@ impl ViewPen {
             last: None,
             fewer: 1,
             whole: 0.0,
+            unsure: 0,
         };
         self.views.resize_with(views.len(), new);
         self.viewer.keep_views(views.len());
+        let never = NEVER / views.len() as f32;
+        // the times are those of the picture before the last
+        let mut rough = vec![0.0; views.len()];
         for (name, took) in work.times() {
             let known = |names: &[&str; 4]| names.iter().position(|v| v == name);
             let of = VIEWS.iter().enumerate().find_map(|(i, names)| Some((i, known(names)?)));
-            if let Some((i, n)) = of
-                && let Some(kept) = self.views.get_mut(i)
-            {
-                kept.whole = took * (n * n) as f32; // pixels are what costs
+            let Some((i, n)) = of.filter(|(i, _)| *i < views.len()) else {
+                continue;
+            };
+            let all = took * (Viewer::ROUGH * Viewer::ROUGH) as f32; // pixels are what costs
+            match n {
+                0 if all > never => rough[i] = all,
+                0 => {}
+                n => self.views[i].whole = if rough[i] > 0.0 { rough[i] } else { *took } * (n * n) as f32,
             }
         }
         let is_new = |(kept, (shown, size)): (&Kept, &(Shown, [u32; 2]))| {
@@ -105,6 +118,13 @@ impl ViewPen {
                 fewer: kept.fewer,
                 parts: None,
             });
+            if !moves && kept.unsure > 0 {
+                kept.unsure -= 1;
+                if kept.unsure == 0 && rough[i] > 0.0 {
+                    self.viewer.forget(i);
+                    last.fewer = 3;
+                }
+            }
             // a strip of one view at a time
             if last.fewer > 1 && last.since.elapsed() >= RESTS && !self.viewer.waits() && !part_drawn {
                 let (part, parts) = last
@@ -118,13 +138,18 @@ impl ViewPen {
                     last.fewer = 1;
                 }
             }
-            // one that is there already takes no time, which says nothing
-            work.part(if moves {
-                VIEWS[i.min(VIEWS.len() - 1)][last.fewer as usize]
+            let size = size.map(|s| s.div_ceil(last.fewer));
+            let names = &VIEWS[i.min(VIEWS.len() - 1)];
+            if moves && last.fewer < 3 {
+                let names = [names[0], names[last.fewer as usize]];
+                self.viewer.draw_quickly(work, i, shown, size, names, never)?;
+                kept.unsure = 2;
             } else {
-                "window"
-            });
-            self.viewer.draw(work, i, shown, size.map(|s| s.div_ceil(last.fewer)))?;
+                // one that is there already takes no time, which says nothing
+                work.part(if moves { names[last.fewer as usize] } else { "window" });
+                self.viewer.draw(work, i, shown, size)?;
+                kept.unsure = if moves { 0 } else { kept.unsure };
+            }
             kept.last = Some(last);
         }
         Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
@@ -132,7 +157,7 @@ impl ViewPen {
 
     /// When a view is only drawn roughly: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        if self.viewer.waits() {
+        if self.viewer.waits() || self.views.iter().any(|k| k.unsure > 0) {
             return Some(Duration::ZERO);
         }
         let last = self.views.iter().filter_map(|k| k.last.as_ref());

@@ -203,3 +203,26 @@ fn views_side_by_side_are_drawn() {
     }
     camera.save(&mut s, "four views");
 }
+
+/// Coming close to things the card needs long for used to hold the window up, twice for a tenth of a second.
+#[test]
+fn a_view_that_takes_long_is_rough_at_first_and_whole_at_rest() {
+    let mut s = Stage::new();
+    s.hall();
+    s.window.look().view_mut().camera.go([0.0, 0.0, 500.0]); // nothing is in sight, but the card gets every shape
+    let mut camera = Camera::new(&s);
+    let (away, size) = (s.step(vec![]), s.size);
+    camera.whole(&away, size);
+    s.window.look().view_mut().camera.go([0.0, 0.0, -500.0]);
+    let close = s.step(vec![]);
+    let time = |did: &mut dyn FnMut()| {
+        let began = std::time::Instant::now();
+        did();
+        began.elapsed()
+    };
+    let first = time(&mut || drop(camera.take(&mut s)));
+    let whole = camera.whole(&close, size);
+    let mut other = Camera::new(&s);
+    let all = time(&mut || assert!(other.whole(&close, size) == whole, "at rest it is not the whole picture"));
+    assert!(first < all / 2, "the first picture took {first:?}, all of it {all:?}");
+}
