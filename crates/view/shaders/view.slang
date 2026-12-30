@@ -71,7 +71,8 @@ float4 on_picture(float3 p)
 {
     View* v = told.view;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
-    if (v.flat_ != 0) return float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
+    // without perspective a corner can lie behind where the picture begins, and must not take its whole side with it
+    if (v.flat_ != 0) return float4(x / (v.spread * v.aspect), -y / v.spread, NEAR / max(ahead + v.before, NEAR), 1);
     return float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
 }
 
@@ -225,6 +226,7 @@ MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
 Seen mesh_seen(MeshCorner c)
 {
     View* v = told.view;
+    if (v.flat_ != 0 && -dot(c.from, v.back) < -v.before) discard; // before where the picture begins
     float3 side = cross(ddx(c.from), ddy(c.from)), eye = v.flat_ != 0 ? v.back : -c.from;
     float3 normal = all(c.normal == 0) ? side : c.normal; // flat, or smooth
     // both sides are seen, each lit as if it were the front

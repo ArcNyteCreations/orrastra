@@ -783,7 +783,7 @@ impl Inside {
         }
         let time = before.map_or(0.0, |b| (ui.input.time - b).clamp(0.0, 0.1));
         let [side, up, near, tilt, turn, _] = push.map(|p| p * time);
-        self.for_the_tool(ui, i, area);
+        self.for_the_tool(ui, i, area, ui.moved());
         let about = self.look.views[i].camera.target;
         self.slide(i, about, [side, -up]);
         self.zoom(i, about, near * 10.0);
@@ -801,12 +801,11 @@ impl Inside {
             && let Some(way) = self.way(ui, button)
             // a click ends the drag of a tool
             && (self.drag.is_none() || button == Button::Middle)
-            && let Some(mouse) = ui.mouse()
         {
             ui.drag += 1;
             self.hand.step.0 = (1 << 62) + ui.drag;
             self.hand.wheel = None;
-            let at = spot(ui, view, mouse);
+            let at = spot(ui, view, ui.start);
             let mut grip = Grip {
                 way,
                 button,
@@ -822,24 +821,17 @@ impl Inside {
             self.hand.grip = Some(grip);
         }
         if let Some(mut grip) = self.hand.grip.take() {
-            if !ui.held(grip.button) {
-                if !grip.began
-                    && grip.centers
-                    && let Some(mouse) = ui.mouse()
-                {
-                    self.center(i, spot(ui, view, mouse), parts);
-                }
-                return true;
-            }
             let went = ui
                 .mouse()
-                .map_or(0.0, |m| (m[0] - ui.start[0]).hypot(m[1] - ui.start[1]));
-            let by = if grip.began {
-                ui.moved().map(|m| f64::from(m) / tall)
-            } else {
-                [0.0; 2]
+                .map_or([0.0; 2], |m| [m[0] - ui.start[0], m[1] - ui.start[1]]);
+            let far = went[0].hypot(went[1]) > DRAGS;
+            // all since the button went down, and also what came before it went up
+            let by = match grip.began {
+                true if !ui.pressed(grip.button) => ui.moved(),
+                began if began || far => went,
+                _ => [0.0; 2],
             };
-            grip.began |= went > DRAGS;
+            grip.began |= far;
             if let Some(late) = grip.late.as_ref().and_then(|l| l.try_recv().ok())
                 && let Some(mouse) = ui.mouse()
             {
@@ -847,9 +839,18 @@ impl Inside {
                 grip.late = None;
             }
             let (way, held) = (grip.way, grip.held);
-            self.hand.grip = Some(grip);
+            let holds = ui.held(grip.button);
+            if !holds
+                && !grip.began
+                && grip.centers
+                && let Some(mouse) = ui.mouse()
+            {
+                self.center(i, spot(ui, view, mouse), parts);
+            }
+            self.hand.grip = holds.then_some(grip);
             if by != [0.0; 2] {
-                self.for_the_tool(ui, i, view);
+                self.for_the_tool(ui, i, view, by);
+                let by = by.map(|m| f64::from(m) / tall);
                 match way {
                     Way::Turn => self.turn(i, held, by),
                     Way::Slide => self.slide(i, held, by),
@@ -860,8 +861,10 @@ impl Inside {
                     }),
                 }
             }
-            ui.asks.endless = true;
-            ui.asks.cursor = orrastra_ui::Cursor::Grab;
+            if holds {
+                ui.asks.endless = true;
+                ui.asks.cursor = orrastra_ui::Cursor::Grab;
+            }
             return true;
         }
         let wheel = ui.wheel_over(view);
@@ -873,7 +876,7 @@ impl Inside {
                 self.hand.step.0 = (1 << 62) + ui.drag;
             }
             self.hand.step.1 = ui.input.time;
-            self.for_the_tool(ui, i, view);
+            self.for_the_tool(ui, i, view, ui.moved());
             // two fingers bring steps of any size, 40 points each
             let by = wheel.map(|w| f64::from(w) * 40.0 / tall);
             if self.look.navigation.touchpad && !ui.input.ctrl {
@@ -893,11 +896,10 @@ impl Inside {
     }
 
     /// A tool that is being dragged goes on from where it is when the view moves under it.
-    fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect) {
+    fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect, by: [f32; 2]) {
         if let Some((drag, true)) = &mut self.drag
             && let Some(mouse) = ui.mouse()
         {
-            let by = ui.moved();
             let from = pointer(ui, view, [mouse[0] - by[0], mouse[1] - by[1]]);
             drag.view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
         }

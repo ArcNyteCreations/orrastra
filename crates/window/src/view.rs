@@ -92,6 +92,9 @@ impl Inside {
     /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         let parts = self.parts.get();
+        if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
+            (self.hand.zooms, self.start) = (false, None);
+        }
         let mut views = self.look.views_of(panel);
         let areas = split(whole, views.len());
         // the view the mouse is in, but for a hand that is busy in another

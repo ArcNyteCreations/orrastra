@@ -15,7 +15,7 @@ use orrastra_window::{Pen, Picture, Window};
 pub struct Stage {
     pub window: Window,
     pub size: [f32; 2],
-    mouse: [f32; 2],
+    pub mouse: [f32; 2],
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
     pub push: [f32; 6],

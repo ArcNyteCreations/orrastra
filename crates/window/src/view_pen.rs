@@ -83,7 +83,8 @@ impl ViewPen {
             };
             let all = took * (Viewer::ROUGH * Viewer::ROUGH) as f32; // pixels are what costs
             match n {
-                0 if all > never => rough[i] = all,
+                // the card goes by steps of its own clock: right at the limit it may have drawn either
+                0 if all > never * 0.99 => rough[i] = all,
                 0 => {}
                 n => self.views[i].whole = if rough[i] > 0.0 { rough[i] } else { *took } * (n * n) as f32,
             }
