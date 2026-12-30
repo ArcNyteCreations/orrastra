@@ -204,7 +204,7 @@ impl Open {
         if std::mem::take(&mut self.inside.look().trial) {
             self.player = Some(Player::new());
         }
-        if let Some(player) = &mut self.player {
+        if let Some(player) = self.player.as_mut().filter(|_| self.clocks.started()) {
             if let Some(report) = player.play(&mut self.inside, &mut self.hands, &mut self.clocks) {
                 self.player = None;
                 println!("{report}");
@@ -297,7 +297,15 @@ impl ApplicationHandler<What> for App {
                 open.changed(false);
             }
             What::Painter(News::Ready) => {} // about_to_wait makes the next one
-            What::Painter(News::Shown(at)) => open.clocks.shown(at),
+            What::Painter(News::Shown(at)) => {
+                if self.trial && !open.clocks.started() {
+                    println!(
+                        "first picture {:.0} ms after the window opened",
+                        (at - open.began).as_secs_f64() * 1000.0
+                    );
+                }
+                open.clocks.shown(at);
+            }
             What::Painter(News::Broke(e)) => self.stop(events, e),
             What::Pasted(text) => {
                 open.hands.add(Event::Paste(text));
