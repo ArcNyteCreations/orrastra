@@ -98,7 +98,7 @@ jobs:
       - run: cargo build --locked
       - name: Resize, hide and close the window under Vulkan's checker
         run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
-          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
+          xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" ci/see-window.sh target/debug/orrastra
+          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" ci/see-window.sh target/debug/orrastra
       - name: The same for the cutting test
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
+        run: xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" ci/see-window.sh target/debug/orrastra-cutting

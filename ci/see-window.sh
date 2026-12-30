@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the debug program under Vulkan's checker while its window is resized, hidden and closed. The program fails by itself
 # when the checker found a mistake. Needs xvfb, openbox, xdotool, wmctrl and a Vulkan driver:
-#     xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
+#     xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" ci/see-window.sh target/debug/orrastra
+# Without -noreset the screen starts anew when its last program leaves, and can take openbox along while that starts.
 # With ORRASTRA_PLAIN_WINDOW set, the same without VK_EXT_swapchain_maintenance1, which not every driver has.
 set -euo pipefail
 export ORRASTRA_NEED_CHECKER=1
