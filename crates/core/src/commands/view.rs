@@ -36,7 +36,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["Num ."],
+            keys: &["Num .", "3D Fit"],
             words: "zoom to focus",
             at: Where::Anywhere,
             ..plain(
@@ -157,11 +157,11 @@ fn sides() -> Vec<Command> {
         "view_bottom",
     ];
     let keys: [&[&str]; 6] = [
-        &["Num 3"],
+        &["Num 3", "3D Right"],
         &["Ctrl+Num 1"],
-        &["Num 7"],
+        &["Num 7", "3D Top"],
         &["Ctrl+Num 3"],
-        &["Num 1"],
+        &["Num 1", "3D Front"],
         &["Ctrl+Num 7"],
     ];
     let runs: [fn(&mut Look, &Args); 6] = [

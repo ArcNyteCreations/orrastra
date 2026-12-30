@@ -112,6 +112,29 @@ fn a_tool_goes_on_while_the_view_turns() {
 }
 
 #[test]
+fn a_3d_mouse_moves_the_thing_in_view() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    let [x, y, far] = s.window.look().view().camera.place([0.0; 3]);
+    for (axis, moved) in [(0, 0), (1, 1), (2, 2)] {
+        s.push[axis] = 1.0;
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            s.step(vec![]);
+        }
+        s.push = [0.0; 6];
+        s.step(vec![]);
+        let now = s.window.look().view().camera.place([0.0; 3]);
+        // to the right, up, and toward the person
+        let by = [now[0] - x, now[1] - y, far - now[2]][moved];
+        assert!(by > 0.001, "pushed along {axis} it went {by}");
+    }
+    assert_eq!(s.now().undo.as_deref(), Some("Add Cube"));
+}
+
+#[test]
 fn views_come_back_with_the_scene() {
     let file = std::env::temp_dir().join(format!("views-{}.orrastra", std::process::id()));
     let path: Value = file.to_string_lossy().as_ref().into();

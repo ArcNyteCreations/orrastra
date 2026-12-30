@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::devices::Puck;
 use orrastra_ui::{Button, Event, Input, Stroke};
 use winit::dpi::LogicalPosition;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -21,6 +22,8 @@ pub struct Hands {
     held: Vec<Button>,
     /// The keys that are down, by where they are.
     down: Vec<String>,
+    /// How a 3D mouse is pushed and turned.
+    push: [f32; 6],
     endless: Endless,
     /// The last press: which, where, when, and how many in a row.
     last: Option<(Button, [f32; 2], Instant, u8)>,
@@ -92,6 +95,19 @@ impl Hands {
         }
     }
 
+    /// Takes what a 3D mouse says.
+    pub fn puck(&mut self, said: Puck) {
+        match said {
+            Puck::Push(push) => self.push = push,
+            Puck::Key(key) => self.add(Event::Key(Stroke {
+                key: key.into(),
+                ctrl: self.keys.control_key(),
+                shift: self.keys.shift_key(),
+                alt: self.keys.alt_key(),
+            })),
+        }
+    }
+
     pub fn add(&mut self, event: Event) {
         self.events.push_back((event, self.mouse, self.keys));
     }
@@ -123,6 +139,7 @@ impl Hands {
             shift: keys.shift_key(),
             alt: keys.alt_key(),
             down: self.down.clone(),
+            push: self.push,
             events,
         }
     }
@@ -191,6 +208,7 @@ impl Hands {
             WindowEvent::Focused(false) => {
                 self.keys = ModifiersState::empty();
                 self.down.clear();
+                self.push = [0.0; 6];
                 self.add(Event::Away);
                 for button in std::mem::take(&mut self.held) {
                     self.add(Event::Release(button));

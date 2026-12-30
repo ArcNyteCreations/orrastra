@@ -34,6 +34,8 @@ pub(crate) struct Hand {
     pub zooms: bool,
     /// What the wheel zooms to, while the mouse stays there: a point of the scene.
     wheel: Option<([f32; 2], V3)>,
+    /// When a 3D mouse moved the view last.
+    puck: Option<f64>,
     /// The point the view turned about last.
     pivot: Option<V3>,
     /// The number of the undo step that moves an object with the view, and when it went on last.
@@ -703,6 +705,34 @@ impl Inside {
         }
     }
 
+    /// A 3D mouse moves what is in the middle of the view, as if it had it under its cap. It works beside the other mouse.
+    pub(crate) fn puck(&mut self, ui: &mut Ui, i: usize, area: Rect, parts: &Parts) {
+        /// So little is a cap that rests.
+        const RESTS: f32 = 0.04;
+        let push = ui.input.push.map(|p| if p.abs() < RESTS { 0.0 } else { f64::from(p) });
+        if push == [0.0; 6] {
+            self.hand.puck = None;
+            return;
+        }
+        ui.again(0.0);
+        let before = self.hand.puck.replace(ui.input.time);
+        if before.is_none()
+            && let Ok(reach) = self.reach(i, parts, [0.0; 2])
+        {
+            let held = self.held(i, [0.0; 2], Some(reach));
+            let c = &mut self.look.views[i].camera;
+            c.aim(c.place(held)[2].max(Camera::NEAR));
+            c.target = held;
+        }
+        let time = before.map_or(0.0, |b| (ui.input.time - b).clamp(0.0, 0.1));
+        let [side, up, near, tilt, turn, _] = push.map(|p| p * time);
+        self.for_the_tool(ui, i, area);
+        let about = self.look.views[i].camera.target;
+        self.slide(i, about, [side, -up]);
+        self.zoom(i, about, near * 10.0);
+        self.turn(i, about, [turn * 0.7, tilt * 0.7]);
+    }
+
     /// The mouse and the wheel move the view. True when they are taken, and nothing else should have them.
     pub(crate) fn navigate(&mut self, ui: &mut Ui, i: usize, view: Rect, touch: &Touch, parts: &Parts) -> bool {
         let tall = f64::from(view.h.max(1.0));
@@ -889,9 +919,12 @@ impl Inside {
         walk.speed = (walk.speed * 1.2f64.powf(f64::from(wheel))).clamp(1e-3, 1e4);
         let turned = ui.moved().map(|m| f64::from(m / view.h.max(1.0)) * 1.5);
         let key = |all: [&str; 2]| f64::from(u8::from(all.iter().any(|k| ui.down(k))));
-        let ahead = key(["W", "Up"]) - key(["S", "Down"]);
-        let side = key(["D", "Right"]) - key(["A", "Left"]);
-        let high = key(["E", "E"]) - key(["Q", "Q"]);
+        // a 3D mouse goes and looks where its cap is pushed and turned
+        let push = ui.input.push.map(f64::from);
+        let ahead = key(["W", "Up"]) - key(["S", "Down"]) - push[2];
+        let side = key(["D", "Right"]) - key(["A", "Left"]) + push[0];
+        let high = key(["E", "E"]) - key(["Q", "Q"]) + push[1];
+        let turned = [turned[0] - push[4] * time, turned[1] - push[3] * time];
         let pace = match (ui.input.shift, ui.input.alt) {
             (true, _) => 5.0,
             (_, true) => 0.2,

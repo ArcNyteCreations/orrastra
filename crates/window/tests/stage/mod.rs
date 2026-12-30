@@ -17,6 +17,7 @@ pub struct Stage {
     mouse: [f32; 2],
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
+    pub push: [f32; 6],
     began: Instant,
     pub tree: Option<TreeUpdate>,
     reader: Option<Tree>,
@@ -42,6 +43,7 @@ impl Stage {
             mouse: [-1.0; 2],
             held: [false; 3],
             down: vec![],
+            push: [0.0; 6],
             began: Instant::now(),
             tree: None,
             reader: None,
@@ -58,6 +60,7 @@ impl Stage {
             shift: self.held[1],
             alt: self.held[2],
             down: self.down.clone(),
+            push: self.push,
             events,
         };
         let (picture, tree) = self.window.picture(input);

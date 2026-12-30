@@ -120,6 +120,7 @@ impl Inside {
                 if self.hand.walk.is_some() {
                     return self.walk(ui, *area, &parts);
                 }
+                self.puck(ui, *i, *area, &parts);
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
                 let touch = ui.touch(id, *area);
