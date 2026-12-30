@@ -9,9 +9,9 @@ use orrastra_gpu::{Card, Turns};
 use orrastra_scene::{Map, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Viewer};
 
-/// Draws a scene and gives the pixels.
-fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
-    let shown = Shown {
+/// A scene as a camera sees it.
+fn seen(parts: &Parts, camera: &Camera) -> Shown {
+    Shown {
         parts: parts.clone(),
         picked: [].into(),
         active: None,
@@ -28,11 +28,44 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         axes: false,
         xray: false,
         hidden: Arc::default(),
-    };
+    }
+}
+
+/// Draws a scene and gives the pixels.
+fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
+    let shown = seen(parts, camera);
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
     viewer.draw(&mut work, 0, &shown, size).unwrap();
     work.send().unwrap();
     viewer.picture(0).unwrap().read(turns).unwrap()
+}
+
+/// Coming close to things the card needs long for used to hold the window up, for a tenth of a second and more: the card has
+/// to notice by itself, before it draws all of them.
+#[test]
+fn a_picture_that_would_take_too_long_stays_rough() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let parts = Parts::of(&scene(shape("field_box", "{}"), &PLACES), &Parts::default(), || Ok(())).unwrap();
+    let mut camera = Camera::FIRST;
+    camera.distance = 12.0;
+    let size = [480, 270];
+    let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
+    for (most, all) in [(1e-3, false), (60_000.0, true)] {
+        let mut viewer = Viewer::new(&card).unwrap();
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        let shown = seen(&parts, &camera);
+        viewer
+            .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
+            .unwrap();
+        work.send().unwrap();
+        let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+        assert_eq!(got == whole, all, "with {most} ms");
+        // the rough one still shows the same, as well as it can
+        let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+        assert!(off / (got.len() as u64) < 4, "it shows something else");
+    }
+    assert_eq!(card.mistakes(), 0);
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.
