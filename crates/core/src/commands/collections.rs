@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{COLORS, Collection, Name, Object, Scene, Value};
 
 use super::objects::{delete_free, delete_unused, tidy, with_children};
-use super::{Args, COLLECTION, Command, PICKED, Run, collections, maybe, new, objects, one_of, plain, text};
+use super::{Args, COLLECTION, Command, PICKED, Run, Unseen, collections, maybe, new, objects, one_of, plain, text};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -329,6 +329,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![objects()],
             refuses: PICKED,
             long: true,
+            unseen: Unseen::Changed,
             ..plain(
                 "select_children",
                 "Children",
@@ -358,6 +359,7 @@ pub(super) fn list() -> Vec<Command> {
             ],
             refuses: super::TWO,
             long: true,
+            unseen: Unseen::NotActive,
             ..plain(
                 "make_links",
                 "Make Links...",
@@ -578,7 +580,11 @@ fn move_collections(edit: &mut Edit, args: &Args) -> Result<()> {
         one.set("parent", if inside.is_empty() { Value::Null } else { inside.into() });
         edit.put_collection(id, one);
     }
-    let there = stand_before(&edit.state.scene.collections().in_order(), |id| now.contains(id), above);
+    let there = stand_before(
+        &edit.state.scene.collections().in_order(),
+        |id| these.contains(id),
+        above,
+    );
     if !there && !now.iter().any(|id| **id == *above) {
         edit.scene()
             .order_collections(&now, Some(above).filter(|a| !a.is_empty()));

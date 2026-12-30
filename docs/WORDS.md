@@ -48,6 +48,7 @@ wrong way costs a reader more than no name at all.
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
@@ -85,6 +86,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

@@ -187,8 +187,34 @@ impl Dice {
     }
 }
 
-fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
-    let [sort, meet] = ["sort", "meet"].map(|name| Compute::new(card, CODE, name).unwrap());
+/// Made once for each test: making them takes the software driver longer than running them, on some of GitHub's machines by far.
+struct Programs {
+    card: Arc<Card>,
+    sort: Compute,
+    meet: Compute,
+}
+
+impl Programs {
+    fn new() -> Programs {
+        let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+        let [sort, meet] = ["sort", "meet"].map(|name| Compute::new(&card, CODE, name).unwrap());
+        Programs { card, sort, meet }
+    }
+}
+
+/// Works out one answer for each ray, on all cores.
+fn each<T: Send>(rays: &[[V3; 2]], answer: impl Fn(&[V3; 2]) -> T + Sync) -> Vec<T> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|s| {
+        let parts: Vec<_> = rays
+            .chunks(rays.len().div_ceil(cores))
+            .map(|part| s.spawn(|| part.iter().map(&answer).collect::<Vec<T>>()))
+            .collect();
+        parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
+    })
+}
+
+fn meet(Programs { card, sort, meet }: &Programs, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
     let grid = recipe.cells(48).unwrap();
     let cells = Buffer::new(card, grid.many() * Cells::BYTES, Memory::Card).unwrap();
     let bytes = (rays.len() * size_of::<Met>()) as u64;
@@ -212,8 +238,8 @@ fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
         all: rays.len() as u32,
         _gap: 0,
     };
-    work.compute(&sort, &told, grid.count.map(|c| c.div_ceil(4)));
-    work.compute(&meet, &told, [told.all.div_ceil(64), 1, 1]);
+    work.compute(sort, &told, grid.count.map(|c| c.div_ceil(4)));
+    work.compute(meet, &told, [told.all.div_ceil(64), 1, 1]);
     work.copy(&met, 0, &seen, 0, bytes);
     work.send().unwrap();
     turns.finish().unwrap();
@@ -242,7 +268,7 @@ fn walk(recipe: &Recipe, from: V3, way: V3) -> Option<f32> {
 /// Many seams on each other make the value grow much faster than the distance. Rays once went through thin walls there.
 #[test]
 fn no_ray_goes_through_a_thin_wall() {
-    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let programs = Programs::new();
     let mut dice = Dice(1);
     let (mut met_all, mut late) = (0, 0);
     for n in 0..40 {
@@ -254,13 +280,16 @@ fn no_ray_goes_through_a_thin_wall() {
                 [from, unit(sub(to, from))]
             })
             .collect();
-        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
-            let Some(first) = walk(&recipe, ray[0], ray[1]) else {
+        let walls = each(&rays, |ray| {
+            let first = walk(&recipe, ray[0], ray[1])?;
+            Some((first, recipe.hit(ray[0], ray[1]).map_or(f32::MAX, |h| h.far)))
+        });
+        for (wall, met) in walls.into_iter().zip(meet(&programs, &recipe, &rays)) {
+            let Some((first, twin)) = wall else {
                 continue;
             };
             met_all += 1;
             let card = if met.far < 0.0 { f32::MAX } else { met.far };
-            let twin = recipe.hit(ray[0], ray[1]).map_or(f32::MAX, |h| h.far);
             if card.max(twin) > first + 0.01 {
                 late += 1;
                 println!("part {n}: the wall is at {first}, the card says {card}, Rust says {twin}");
@@ -276,7 +305,7 @@ fn no_ray_goes_through_a_thin_wall() {
 
 #[test]
 fn the_cells_lose_nothing() {
-    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let programs = Programs::new();
     let mut dice = Dice(1);
     let (mut all, mut near, mut off) = (0, 0, 0);
     for n in 0..30 {
@@ -296,8 +325,8 @@ fn the_cells_lose_nothing() {
             let v = recipe.value(p).0;
             assert!(v > -0.001, "recipe {n}: {p:?} at the border is {v} inside");
         }
-        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
-            let want = recipe.hit(ray[0], ray[1]);
+        let wanted = each(&rays, |ray| recipe.hit(ray[0], ray[1]));
+        for ((ray, want), met) in rays.iter().zip(wanted).zip(meet(&programs, &recipe, &rays)) {
             all += 1;
             match want {
                 Some(want) if met.far >= 0.0 && (want.far - met.far).abs() < 0.01 => {
@@ -324,14 +353,18 @@ fn the_cells_lose_nothing() {
     println!("{near} of {all} the same, {off} facing another way");
     assert!(all - near < all / 1000, "{} of {all} rays differ", all - near);
     assert!(off < all / 200, "{off} of {all} spots face another way");
-    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+    assert_eq!(
+        programs.card.mistakes(),
+        0,
+        "Vulkan's checker found mistakes, printed above"
+    );
 }
 
 /// The grid over an outline knows only a distance far from it. Once that began right beside the outline, and single pixels there
 /// were lit as if they faced elsewhere.
 #[test]
 fn flat_places_beside_a_drawn_outline_stay_flat() {
-    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let programs = Programs::new();
     let mut dice = Dice(1);
     let (mut flat, mut wrong) = (0, 0);
     for _ in 0..60 {
@@ -373,17 +406,17 @@ fn flat_places_beside_a_drawn_outline_stay_flat() {
                 [from, unit(sub(to, from))]
             })
             .collect();
-        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
-            let Some(want) = recipe.hit(ray[0], ray[1]) else {
-                continue;
-            };
-            // on top, and not where the ray grazes the outline
-            let around = [[0.1, 0.0], [-0.1, 0.0], [0.0, 0.1], [0.0, -0.1]];
+        // where the ray meets the top, and not where it grazes the outline
+        let tops = each(&rays, |ray| {
             let up = |[x, y]: [f32; 2]| {
                 let hit = recipe.hit(add(ray[0], [x, y, 0.0]), ray[1]);
-                hit.is_some_and(|h| h.normal[2] > 0.999)
+                hit.filter(|h| h.normal[2] > 0.999)
             };
-            if want.normal[2] > 0.999 && (want.far - met.far).abs() < 0.01 && around.into_iter().all(up) {
+            let around = [[0.1, 0.0], [-0.1, 0.0], [0.0, 0.1], [0.0, -0.1]];
+            up([0.0; 2]).filter(|_| around.into_iter().all(|at| up(at).is_some()))
+        });
+        for (top, met) in tops.into_iter().zip(meet(&programs, &recipe, &rays)) {
+            if top.is_some_and(|top| (top.far - met.far).abs() < 0.01) {
                 flat += 1;
                 wrong += usize::from(met.normal[2] < 0.99);
             }
