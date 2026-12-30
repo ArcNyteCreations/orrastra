@@ -4,16 +4,19 @@
 use std::sync::Arc;
 
 use orrastra_core::{Ask, RowKind, STEPS};
+use orrastra_nodes::Facts;
 use orrastra_scene::{
     DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, kind, lengths,
     object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
-    Button, Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, half_width, rect, theme as t,
+    Button, Change, Color, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, half_width, rect,
+    theme as t,
 };
 
 use crate::form::numeric;
+use crate::nodes::shade;
 use crate::same::{Named, Same};
 use crate::{Inside, names};
 
@@ -66,6 +69,8 @@ enum Line<'a> {
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
     Note(String),
+    /// One line of why a node has no result.
+    Wrong(String, Color),
     Gap,
 }
 
@@ -75,9 +80,61 @@ impl Line<'_> {
             Line::Head { .. } => 34.0,
             Line::Set(..) => 28.0,
             Line::Note(_) => 24.0,
+            Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
         }
     }
+}
+
+/// A text in lines no wider than this.
+fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last_mut().expect("there is one");
+        let longer = if last.is_empty() {
+            word.into()
+        } else {
+            format!("{last} {word}")
+        };
+        if last.is_empty() || ui.width(&longer, Face::Plain, t::SMALL) <= wide {
+            *last = longer;
+        } else {
+            lines.push(word.into());
+        }
+    }
+    lines
+}
+
+fn size(facts: &Facts, unit: &Unit) -> String {
+    let many = |x: u64, one, more| match x {
+        1 => format!("1 {one}"),
+        _ => format!("{} {more}", grouped(x)),
+    };
+    let mut text = many(facts.points, "point", "points");
+    if facts.faces > 0 {
+        text += &format!(", {}", many(facts.faces, "face", "faces"));
+    }
+    if let Some([low, high]) = facts.bounds {
+        // six digits: the corners of shapes know no more
+        let one = |i: usize| format!("{:.5e}", high[i] - low[i]).parse().unwrap_or_default();
+        let [x, y, z] = std::array::from_fn(|i| exact(&Value::Real(one(i)), *unit));
+        text += &format!(", {x} × {y} × {z}");
+    }
+    text
+}
+
+/// 1,234,567
+fn grouped(x: u64) -> String {
+    let digits = x.to_string();
+    let start = digits.len() % 3;
+    let mut text = digits[..start].to_string();
+    for (i, digit) in digits[start..].chars().enumerate() {
+        if i % 3 == 0 && !text.is_empty() {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 impl Inside {
@@ -360,6 +417,7 @@ impl Inside {
         side.top(4.0);
         side.cut_bottom(4.0);
 
+        let told = self.told.get();
         let mut lines = Lines {
             wanted: half_width(&self.settings_filter).to_lowercase(),
             changed: self.changed_only,
@@ -396,6 +454,16 @@ impl Inside {
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             let open = self.part(&mut lines, of, title(node), all, i < 2);
+            if lines.all.len() > before {
+                let mut about = vec![];
+                if let Some((wrong, why)) = told.wrong.get(id) {
+                    let why = fitted(ui, why, side.w - 36.0);
+                    about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
+                } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == id) {
+                    about.push(Line::Note(size(facts, &self.unit("m"))));
+                }
+                lines.all.splice(before + 1..before + 1, about); // under its head
+            }
             if open && lines.all() {
                 if known.is_none() {
                     lines.all.push(Line::Note(
@@ -473,9 +541,12 @@ impl Inside {
                             ui.again(0.0);
                         }
                     }
-                    Line::Set(of, s, n) => self.setting(ui, r, *of, s, *n),
+                    Line::Set(of, s, n) => self.setting(ui, r, Id::of("settings"), *of, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
+                    }
+                    Line::Wrong(text, color) => {
+                        ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, *color);
                     }
                     Line::Gap => {}
                 }
@@ -500,7 +571,7 @@ impl Inside {
         }
         let state = self.now.clone();
         self.same
-            .keep_up(&self.desk, "Settings", self.same_for.0, move |_, job| {
+            .keep_up(&self.desk, "Settings", (self.same_for.0, 0), move |_, job| {
                 Same::of(&state, job)
             });
     }
@@ -542,9 +613,8 @@ impl Inside {
             ui.label(inner, &text, Face::Plain, t::SMALL, t::AMBER);
             ui.tip(id, r, touch.hover, &format!("{title}\n{step}"));
         } else if let Of::Node(name, ..) = of
-            && !name.starts_with('~')
+            && !is_id(name)
         {
-            // an id that was drawn by chance says nothing to a person
             ui.label(inner, name, Face::Plain, t::SMALL, t::TEXT_OFF);
         }
         ui.say(id, Role::Button, title, r, |n| {
@@ -838,10 +908,12 @@ impl Inside {
         }
     }
 
-    fn setting(&mut self, ui: &mut Ui, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
+    /// One row: a setting with its name, its field and its menu, in any rectangle. `at` is what the rectangle is part of,
+    /// so that the same setting can show in two places.
+    fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
         let known = self.value(of, s);
         let now = known.clone().unwrap_or(s.default.clone());
-        let id = Id::of(("set", matches!(of, Of::Node(..)), of.id(), &*s.id, n));
+        let id = at.and(("set", matches!(of, Of::Node(..)), of.id(), &*s.id, n));
         let mut row = r.shrink(6.0, 1.0);
         let three = s.wide() == 3 && matches!(s.kind, Kind::Numbers(_));
         let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
@@ -1185,7 +1257,7 @@ impl Inside {
         }
         let (scene, wanted) = (self.now.scene.clone(), query.clone());
         self.named
-            .keep_up(&self.desk, "Names", self.named_for.0, move |_, job| {
+            .keep_up(&self.desk, "Names", (self.named_for.0, 0), move |_, job| {
                 Named::find(&scene, wanted, job)
             });
         let named = self.named.get();
@@ -1440,7 +1512,13 @@ fn row_id(name: &str, light: bool) -> Id {
     Id::of(("row", name, light))
 }
 
-fn title(node: &Node) -> &str {
+/// Whether it was drawn by chance, and so says nothing to a person.
+pub fn is_id(name: &str) -> bool {
+    name.starts_with('~')
+}
+
+/// What people call a type of node.
+pub fn title(node: &Node) -> &str {
     kind(&node.kind).map_or(&node.kind, |k| &k.name)
 }
 

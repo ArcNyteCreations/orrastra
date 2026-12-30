@@ -6,11 +6,13 @@
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
 mod grid;
+mod shape;
 mod solid;
 mod vec3;
 
 use anyhow::{Result, ensure};
 
+pub use shape::{Bend, Contour, Pulled, Shape, ShapeKind, turned};
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use vec3::{V3, add, cross, dot, scale, sub, unit};
 

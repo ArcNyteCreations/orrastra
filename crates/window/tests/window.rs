@@ -3,10 +3,13 @@
 
 mod stage;
 
+use std::time::{Duration, Instant};
+
 use orrastra_core::command;
-use orrastra_scene::{Kind, Value, kind};
+use orrastra_scene::{Kind, Name, Value, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
+use orrastra_view::Parts;
 use stage::{Camera, Stage};
 
 /// The one node that is picked, and a setting of it.
@@ -371,6 +374,42 @@ fn wires_are_pulled_by_hand() {
     s.go([to[0], to[1] + 200.0]);
     s.release();
     s.until(|n| n.scene.wires().count() == 0);
+}
+
+#[test]
+fn a_node_says_why_it_has_no_result() {
+    let mut s = Stage::new();
+    for (i, kind) in ["field_transform", "field_transform", "grid"].into_iter().enumerate() {
+        let at = [150.0 * i as f64, 0.0].map(Value::from).to_vec();
+        let args = [("type", kind.into()), ("at", Value::List(at.into()))];
+        s.window.desk().run("add_node", args);
+    }
+    s.until(|n| n.scene.nodes().len() == 3);
+    let reading = s.window.desk().reading();
+    let [first, second, grid] = [0, 1, 2].map(|i| reading.cards[i].name.clone());
+    let ends = [
+        ("source", &*first),
+        ("output", "field"),
+        ("target", &*second),
+        ("input", "field"),
+    ];
+    let args = ends.map(|(end, name)| (end, name.into()));
+    s.window.desk().run("connect", args);
+    s.key("Shift+F3");
+    s.until(|n| n.scene.wires().count() == 1);
+    s.click_on("Frame All");
+    let label = |name: &Name| format!("Transform Shape {name}");
+    s.click_on(&label(&second));
+    s.until(|n| n.nodes.last() == Some(&second));
+    let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
+    assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
+    assert_eq!(why(&s, &label(&second)).unwrap(), "Waits for Transform Shape");
+    let mut camera = Camera::new(&s);
+    camera.save(&mut s, "why");
+    s.click_on(&format!("Grid {grid}"));
+    s.until(|n| n.nodes.last() == Some(&grid));
+    camera.save(&mut s, "facts");
+    assert_eq!(why(&s, &format!("Grid {grid}")), None);
 }
 
 /// Every part, drawn by the card. Pictures to look at go into the folder that ORRASTRA_PICTURES names.
@@ -774,4 +813,50 @@ fn several_numbers_are_changed_in_one_go() {
     assert_eq!(own(&s, "location"), [-1.0, 2.0, 3.0]);
     assert_eq!(own(&s, "rotation"), [0.0, 0.0, -30.0]);
     assert_eq!(steps(&s), before + 1);
+}
+
+/// Each of these gives an object another shape, which is not worked out yet when the scene has changed.
+#[test]
+fn nothing_blinks_when_objects_change_their_shape() {
+    let mut s = Stage::new();
+    let tools = [
+        ("make_single_user", "duplicate_linked", 2),
+        ("apply_rotation_scale", "duplicate", 2),
+        ("cut", "duplicate", 1),
+        ("join", "duplicate", 1),
+    ];
+    for (tool, twice, left) in tools {
+        // A machine that is busy with something else may take longer than the view holds still. It is so every time only when
+        // it is our mistake.
+        let tries = [0; 3].map(|_| pictures_after(&mut s, tool, twice));
+        assert!(tries.iter().all(|t| t.last().unwrap().0 == left), "{tool}: {tries:?}");
+        assert!(tries.iter().any(|t| t.len() <= 2), "{tool}: {tries:?}");
+    }
+}
+
+/// How many objects the view shows after a tool and how wide they are together, in millimeters, each time that changes.
+fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<i64>)> {
+    s.window.desk().run("new_scene", []);
+    s.until(|n| n.scene.objects().is_empty());
+    s.window.desk().run("add_cube", []);
+    s.window.desk().run(twice, []);
+    s.window.desk().run("move", [("by", [0.5, 0.0, 0.5].into())]);
+    s.window.desk().run("scale", [("by", [1.5, 1.5, 1.5].into())]);
+    s.window.desk().run("select_all", []);
+    s.until(|n| n.picked.len() == 2);
+    let before = s.now().version;
+    s.window.desk().run(tool, []);
+    let (mut seen, mut quiet, began) = (vec![], 0, Instant::now());
+    while quiet < 10 {
+        let parts = s.step(vec![]).shown().expect("the view shows").parts.clone();
+        let wide = Parts::bounds(parts.all.iter()).map(|(low, high)| ((high[0] - low[0]) * 1000.0).round() as i64);
+        seen.push((parts.all.len(), wide));
+        seen.dedup();
+        let is_done = s.window.desk().jobs().now().is_empty() && s.now().version != before;
+        quiet = if is_done { quiet + 1 } else { 0 };
+        let notice = s.window.desk().notice();
+        assert!(began.elapsed() < Duration::from_secs(30), "{tool}: {notice:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    seen
 }
