@@ -29,6 +29,12 @@ seen() {
     tail -c $((900 * 600 * 4)) "$work/seen" | md5sum
 }
 
+# Whether the cube is on the screen: its light front is where the search and the empty view are dark.
+cube() {
+    seen > /dev/null
+    [ "$(tail -c $((900 * 600 * 4)) "$work/seen" | od -An -tu1 -j $(((323 * 900 + 300) * 4)) -N 1)" -gt 90 ]
+}
+
 # Waits until it looks like that.
 same() {
     for _ in $(seq 60); do
@@ -44,14 +50,17 @@ mkdir "$work/scenes"
 shot=$work/scenes/shot.orrastra
 cp "$(dirname "$0")/../crates/scene/src/empty.orrastra" "$shot"
 cp "$shot" "$work/before"
-start "12 2" "$shot"
-timeout 5 sh -c "until xdotool getwindowname $window | grep -q '^\*'; do sleep 0.1; done" # the star: the cube is there
+start "20 2" "$shot"
+# A busy machine shows the cube seconds after it is in the scene, and in the title. A picture from before that is no measure.
+for _ in $(seq 60); do if cube; then break; fi; sleep 0.25; done
+cube || { echo "the cube never came"; exit 1; }
 before=
-until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done # and on the screen: a busy machine shows it late
+until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done
 [ ! -s "$work/said" ] || { echo "too slow: the card was lost before the window came to rest"; exit 1; }
 timeout 30 sh -c "until [ \$(wc -l < $work/said) = 2 ]; do sleep 0.1; done"
-sleep 1.5 # it says what happened, for 3 seconds
-if [ "$(seen)" = "$before" ]; then echo "the person was not told"; exit 1; fi
+told= # it says what happened, for 3 seconds
+for _ in $(seq 150); do if [ "$(seen)" != "$before" ]; then told=1; break; fi; sleep 0.1; done
+[ "$told" ] || { echo "the person was not told"; exit 1; }
 same "$before" "the window is not the same after the card was lost"
 xdotool windowsize --sync "$window" 1000 700 # a window that only keeps its last picture would not follow
 sleep 1

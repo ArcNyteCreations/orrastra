@@ -9,8 +9,6 @@ use orrastra_ui::{Rect, rect};
 
 /// Between two panels, where they are dragged.
 pub const GAP: f32 = 5.0;
-/// A panel can't be made smaller by hand: its button and a few lines are always there to reach.
-const LEAST: [f32; 2] = [180.0, 100.0];
 /// The number of this file's format.
 const FORMAT: i64 = 1;
 const DEEPEST: usize = 24;
@@ -143,6 +141,14 @@ impl Side {
     }
 }
 
+/// A panel can't be made smaller by hand: its button and a few lines are always there to reach, and numbers can be read.
+fn least(editor: Editor) -> [f32; 2] {
+    match editor {
+        Editor::Objects | Editor::Settings => [260.0, 100.0],
+        _ => [180.0, 100.0],
+    }
+}
+
 const NAMES: [(Editor, &str); 5] = [
     (Editor::View, "view"),
     (Editor::Objects, "objects"),
@@ -198,7 +204,10 @@ impl Area {
     }
 
     fn least(&self) -> [f32; 2] {
-        let Area::Two(two) = self else { return LEAST };
+        let two = match self {
+            Area::One(p) => return least(p.editor),
+            Area::Two(two) => two,
+        };
         let [a, b] = &two.parts;
         match (a.shown(), b.shown()) {
             (0, _) => b.least(),
