@@ -969,6 +969,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-cutting"
+version = "0.0.1"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "bytemuck",
+ "orrastra-field",
+ "orrastra-gpu",
+ "orrastra-slang",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
+name = "orrastra-field"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "orrastra-gpu",
+ "orrastra-slang",
+]
+
+[[package]]
 name = "orrastra-gpu"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,20 @@
+[package]
+name = "orrastra-field"
+description = "Shapes as recipes: solids joined and cut in order, and where their surface is"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+orrastra-gpu = { path = "../gpu" }
+
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
+
+[lints]
+workspace = true

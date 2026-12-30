@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A recipe on the graphics card: its value at a point, and where a ray meets it. The same rules as src/lib.rs and
+// src/solid.rs, which say what the names mean; tests/card.rs holds the two together.
+module field;
+
+public struct Step
+{
+    float3 at; uint bits;        // sides in the low 8, then: cut, and which edges are flat
+    float3 x; float half_x;
+    float3 y; float half_y;
+    float3 out; float corner;
+    float low, high, low_edge, high_edge;
+    float wall, seam, spacing, copies;
+}
+
+static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000;
+static const uint WORDS = 4;     // Recipe::MOST / 32
+static const float FAR = 1.0e6;
+static const float ROOT = 0.70710678;
+
+// The steps that matter in one small cube of space.
+public struct Cell
+{
+    uint steps[WORDS];           // a bit for each; none where the cube holds no surface
+    float start;                 // the value before the first of them; with none, how far around its middle there is nothing
+    float grows;                 // how much faster than the distance the value grows here, at most
+}
+
+public struct Field
+{
+    public Step* steps;
+    public Cell* cells;
+    public float3 low; public float size;      // the corner of the first cell, and the side of each
+    public uint3 count; public uint many;      // cells each way, and steps
+}
+
+float both(float a, float b, float r, bool flat_)
+{
+    if (flat_) return max(max(a, b), (a + b + r) * ROOT);
+    return min(max(a, b), -r) + length(max(float2(a, b) + r, 0.0));
+}
+
+// `turn` is the cosine of half a side's angle, worked out on the processor: a card's own sine and arc tangent are off by
+// enough to see.
+float regular(float2 p, uint n, float r, float turn, float round_)
+{
+    float2 half_ = float2(sqrt(1.0 - turn * turn), turn), whole = float2(2.0 * half_.x * half_.y, 1.0 - 2.0 * half_.x * half_.x);
+    float deep = r * turn;
+    round_ = min(round_, deep * 0.999);
+    deep -= round_;
+    float side = deep * half_.x / half_.y;
+    // turned back side by side until the nearest one lies between straight up and the first corner
+    p.x = abs(p.x);
+    for (uint i = 0; i < n / 2 && p.x * whole.y > p.y * whole.x; i++)
+        p = float2(p.x * whole.y - p.y * whole.x, p.x * whole.x + p.y * whole.y);
+    float ahead = dot(p, half_) - deep, across = abs(p.x * half_.y - p.y * half_.x) - side;
+    return (across <= 0.0 ? ahead : length(float2(ahead, across))) - round_;
+}
+
+float solid(Step* s, float3 p)
+{
+    float3 d = p - s.at;
+    float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
+    if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
+    uint sides = s.bits & 0xFF;
+    float v = sides == 0 ? both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0)
+            : sides == 1 ? length(l.xy) - s.half_x
+                         : regular(l.xy, sides, s.half_x, s.half_y, s.corner);
+    if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
+    v = both(v, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0);
+    return both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);
+}
+
+// x: the value. A seam can make it grow faster than the distance, more so where many seams meet.
+// y: how far around there is surely nothing, a little too small at seams. Rays go by it.
+float2 join(Step* s, float2 v, float c)
+{
+    bool cut = (s.bits & CUT) != 0, flat_ = (s.bits & FLAT_SEAM) != 0;
+    float r = s.seam;
+    if (cut) return float2(r > 0.0 ? both(v.x, -c, r, flat_) : max(v.x, -c), max(v.y, -c));
+    // The foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one.
+    return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, c), max(min(v.y, c) - 0.5 * r, max(v.y, c) - r)));
+}
+
+// A solid's value grows as fast as the distance. Where two surfaces run side by side a seam adds the two up: a round one
+// to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at most 2.42.
+float grown(Step* s, float v)
+{
+    if (s.seam <= 0.0) return v;
+    return (s.bits & FLAT_SEAM) != 0 ? max(v, (v + 1.0) * ROOT) : sqrt(v * v + 1.0);
+}
+
+// What the program that counts reads; the others never do, so there the compiler drops them.
+public static uint looks = 0, solids = 0, rays = 0;
+
+// The value at p from the steps kept in a cell, and the step that made the nearest spot.
+float2 value(Field f, Cell* cell, float3 p, out uint owner)
+{
+    looks++;
+    float2 v = cell.start;
+    owner = 0;
+    for (uint w = 0; w < WORDS; w++)
+        for (uint left = cell.steps[w]; left != 0; left &= left - 1)
+        {
+            solids++;
+            uint i = w * 32 + firstbitlow(left);
+            float2 now = join(f.steps + i, v, solid(f.steps + i, p));
+            if (now.x != v.x) owner = i;
+            v = now;
+        }
+    return v;
+}
+
+// Notes which steps matter in cell `at`. Over a cube a step's distance stays within the cube's half diagonal of the
+// distance at its middle, so each step has a least and a most there, and whatever can't reach the surface is left out.
+public void sort_cell(Field f, uint3 at)
+{
+    Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
+    float3 middle = f.low + (float3(at) + 0.5) * f.size;
+    float reach = 0.8660255 * f.size + 1.0e-3;
+    // How far from a surface something can still change it, now or through a later seam. Beyond its size a rounded seam
+    // does nothing; a flat one still raises values where both surfaces are up to 1 / (2 - sqrt(2)) sizes away.
+    float deep = 0.0;
+    for (uint i = 0; i < f.many; i++)
+        deep = max(deep, f.steps[i].seam * ((f.steps[i].bits & FLAT_SEAM) != 0 ? 1.7072 : 1.0));
+    float least = FAR, most = FAR, start = FAR;
+    float2 clear = FAR;
+    float grows = 1.0;
+    uint steps[WORDS];
+    for (uint w = 0; w < WORDS; w++) steps[w] = 0;
+    for (uint i = 0; i < f.many; i++)
+    {
+        Step* s = f.steps + i;
+        bool cut = (s.bits & CUT) != 0;
+        float c = solid(s, middle);
+        clear = join(s, clear, c);
+        if (c - reach > deep) continue;             // too far away to do anything here
+        bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
+        if (all || (cut ? most < -deep : least > deep))
+        {
+            start = least = most = cut == all ? FAR : -FAR;
+            grows = 1.0;
+            for (uint w = 0; w < WORDS; w++) steps[w] = 0;
+            if (all) continue;
+        }
+        least = join(s, least, cut ? c + reach : c - reach).x;
+        most = join(s, most, cut ? c - reach : c + reach).x;
+        steps[i / 32] |= 1u << (i % 32);
+        grows = grown(s, grows);
+    }
+    bool none = least > 0.0 || most < 0.0;
+    for (uint w = 0; w < WORDS; w++) cell.steps[w] = none ? 0 : steps[w];
+    cell.start = none ? clear.y : start;
+    cell.grows = grows;
+}
+
+// Which way the surface faces at p.
+float3 slope(Field f, Cell* cell, float3 p)
+{
+    const float H = 0.02;
+    float2 k = float2(1.0, -1.0);
+    uint owner;
+    return normalize(k.xyy * value(f, cell, p + k.xyy * H, owner).x + k.yyx * value(f, cell, p + k.yyx * H, owner).x
+                     + k.yxy * value(f, cell, p + k.yxy * H, owner).x + k.xxx * value(f, cell, p + k.xxx * H, owner).x);
+}
+
+public struct Hit
+{
+    public float far;
+    public float3 normal;
+    public uint step;            // the one that made this spot
+}
+
+// Follows a ray from outside to the surface, no farther than `most`. `cone` is how much wider a pixel gets per
+// millimeter of way; a hit is exact to a small part of that. After `tries` looks it gives up and calls it a miss: 400 is
+// enough for any ray from the eye, and a shadow can do with fewer. `way` has length 1.
+public bool march(Field f, float3 from, float3 way, float most, float cone, int tries, out Hit hit)
+{
+    hit = {};
+    rays++;
+    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
+    float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
+    float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
+    float far = max(0.0, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
+    far += 1.0e-3;
+    for (int i = 0; i < tries && far < leave; i++)
+    {
+        float3 p = from + way * far;
+        int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
+        Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
+        float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
+        float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
+        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
+        {
+            far = max(end, far + cell.start - length(p - corner - 0.5 * f.size));
+            continue;
+        }
+        // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a
+        // wall. What a cell says holds only inside it, so no step leaves it.
+        float reach = 1.5, last = 0.0, step = 0.0, old = 0.0;
+        for (; i < tries; i++)
+        {
+            uint owner;
+            float2 now = value(f, cell, from + way * far, owner);
+            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * cone * far);
+            if (reach > 1.0 && last + max(free, 0.0) < step)
+            {
+                far += last - step;
+                step = last;
+                reach = 1.0;
+                continue;
+            }
+            // coming in steeply, the last half pixel is nearly a straight line: no need to creep along it
+            if (v < close || (v < 5.0 * close && old - v > 0.3 * step))
+            {
+                for (int k = 0; k < 3 && abs(v) > close && old > v; k++)
+                {
+                    float on = clamp(v * step / (old - v), -step, 5.0 * close);
+                    uint other;
+                    float next = value(f, cell, from + way * (far + on), other).x;
+                    if (abs(next) >= abs(v)) break;
+                    far += on;
+                    step += on;
+                    owner = other;
+                    v = next;
+                }
+                hit.far = far;
+                hit.step = owner;
+                hit.normal = slope(f, cell, from + way * far);
+                return far < leave;
+            }
+            old = v;
+            last = free;
+            if (far + free >= end) { far = end; break; }
+            step = far + free * reach < end ? free * reach : free;
+            far += step;
+        }
+    }
+    return false;
+}
