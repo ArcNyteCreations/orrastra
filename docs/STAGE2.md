@@ -60,6 +60,8 @@ Every later format has a step that converts, so a missing setting is no harm: it
 - **A path to a file is a kind of value of its own,** with the way from the scene, the full path, size, date and sum. So a scene can list its files without working anything out.
 - **Whatever came from outside** keeps where from: file, the id in it, the options used.
 - **What belongs to the scene and what to the person:** units, frame rate, cursor, own orientations, saved picks, rulers and color are in the scene. Where the views look, the frame and open rows are in the file too, in a part of their own outside undo. The layout of panels, keys, theme, folders and limits belong to the person on this PC.
+- **Hand changes to generated things** (one plant, one house, one broken piece) hang on that thing's lasting id, so new settings or a new neighbor don't move or drop them.
+- **Anything with an id can carry settings of the person's or an add-on's own,** under that name, kept also when the add-on is missing. A script kept in a scene is data.
 - **Order is data:** several wires into one input, children, collections, steps, layers.
 - **A setting may hold a color ramp or a curve** as its value, like any other.
 - **A setting is shown only when something reads it.** The old app showed and saved some that did nothing.
@@ -155,7 +157,7 @@ A new tool that needs something of this kind changes this list first.
 
 ### Scripts and AI
 
-- The commands stay the one way in. New: **big data** (a result's columns) reaches Python as shared memory it can read, and goes back through a command. **Limits** on memory, time, output and number of calls, which the person can raise.
+- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that. New: **big data** (a result's columns) reaches Python as shared memory it can read, and goes back through a command. **Limits** on memory, time, output and number of calls, which the person can raise.
 - **Scripts that an AI writes** run in Monty, a Python written in Rust that has no way to files, network or programs. The old app uses it already. It runs in a process of its own with limits and gets the same `app`. The person's own scripts stay in
   full Python. To try first: that `app.move(...)` works in it and that it runs on Windows. If not: our Python in a Windows app container.
 - **Outside AI** connects by MCP to a small program, `orrastra-mcp`, that ships beside the app. It speaks MCP on one side (the `rmcp` crate, pinned; both the 2026-07-28 protocol and the one before) and our own pipe on the other. The pipe is open to this user of this
@@ -196,6 +198,9 @@ shows with one made-up example each that its data can hold it.
 | 08 Light, camera, rendering | R-054 to 6 | 9 |
 | 09 Animation | none | 9 |
 | 10 Cloth, hair, simulation | none | 20, with 11 for places on a surface |
+| 11 World and breaking | W-051 to 10; W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 10, 11, 20, 21 |
+| 12 Scripts, AI, sound | all to 13 | 9, 13 |
+| Lines added at the end of 01 to 10 | S-146, S-151 to 7; F-161, O-124 to 16; S-144, V-198, V-201 to 14; S-141, S-142, S-147, S-149, S-150, V-185 to 15; V-179, V-180 to 18; V-184 to 17; V-186 to V-192 to 12 | O-125, F-159, F-163: 6; A-149: 9; A-156: 11; T-159, T-164, T-173: 11, 20 |
 
 A list that arrives or changes later gets its line here before the piece it falls to starts.
 
@@ -332,7 +337,7 @@ Key curves with every kind of in-between and their modifiers, on nodes and objec
 
 ### 13. Scripts and AI
 
-*A person can* let an AI help on the open scene, see each thing it did, and take any of it back, or turn it off and lose nothing else.
+*A person can* write, run and stop scripts without losing one, add add-ons and take them out again, and let an AI help on the open scene, see each thing it did, and take any of it back, or turn it off and lose nothing else.
 
 *Passes if* a script reads 10 million points in under 0.1 s; endless loops, 100 GB of memory and a flood of output or calls end with a plain message and the window keeps its pace; a set of tries to reach files, network, programs and other users' pipes all fail, a path set on a node, an import, an export, a link and a bake among them; two AI programs of both protocols connect; an AI's *take back* never
 undoes the person's step.
