@@ -163,8 +163,11 @@ run_script
 run_script.code - ""
 run_script.keep - False
 run_script.name - ""
+run_selection
 run_trial
 save
+save_output
+save_output.path - ""
 save_scene
 save_scene.path - ""
 save_script
@@ -218,12 +221,14 @@ stop_script
 to_deltas
 to_deltas.objects - None
 to_deltas.what - "ALL"
+toggle_addons
 toggle_grid
 toggle_meter
 toggle_nodes
 toggle_python
 toggle_render
 toggle_render.objects - None
+toggle_script_names
 toggle_sidebar
 toggle_tools
 toggle_view

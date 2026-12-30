@@ -33,7 +33,11 @@ impl TreeChangeHandler for Quiet {
 
 impl Stage {
     pub fn new() -> Stage {
-        let mut window = Window::new(Desk::open(|| {}));
+        Stage::on(Desk::open(|| {}))
+    }
+
+    pub fn on(desk: Desk) -> Stage {
+        let mut window = Window::new(desk);
         window.ui.access_on = true;
         Stage {
             window,

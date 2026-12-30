@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use orrastra_scene::{Name, Scene, Value};
 
@@ -36,7 +38,10 @@ pub enum Allow {
 }
 
 #[derive(Default)]
-pub(crate) struct Events(Mutex<Now>);
+pub(crate) struct Events {
+    now: Mutex<Now>,
+    going: Arc<AtomicUsize>,
+}
 
 #[derive(Default)]
 struct Now {
@@ -46,7 +51,7 @@ struct Now {
 }
 
 /// The scripts in a scene.
-pub(crate) fn kept(scene: &Scene) -> Vec<Kept> {
+pub fn kept(scene: &Scene) -> Vec<Kept> {
     let Some(Value::Map(all)) = scene.top("scripts") else {
         return vec![];
     };
@@ -65,7 +70,7 @@ pub(crate) fn kept(scene: &Scene) -> Vec<Kept> {
 impl Events {
     /// The scripts that would run by themselves and wait for the person's word.
     pub fn waiting(&self) -> Arc<[Kept]> {
-        lock(&self.0).waiting.clone()
+        lock(&self.now).waiting.clone()
     }
 
     /// Something happened to the scene. Only starts a thread.
@@ -76,7 +81,7 @@ impl Events {
             .collect();
         let mut run = vec![];
         {
-            let mut now = lock(&self.0);
+            let mut now = lock(&self.now);
             if event == "opened" {
                 *now = Now::default();
             }
@@ -91,13 +96,13 @@ impl Events {
             }
             now.waiting = waiting.into();
         }
-        go(desk, run, event);
+        self.go(desk, run, event);
     }
 
     /// The person's word on those that wait.
     pub fn allow(&self, desk: &Desk, rights: &Rights, how: Allow) {
         let waiting = {
-            let mut now = lock(&self.0);
+            let mut now = lock(&self.now);
             let waiting = std::mem::take(&mut now.waiting);
             for script in waiting.iter() {
                 let sum = contents(&script.code);
@@ -111,33 +116,42 @@ impl Events {
         };
         if how != Allow::No {
             let opened = waiting.iter().filter(|s| *s.when == *"opened").cloned().collect();
-            go(desk, opened, "");
+            self.go(desk, opened, "");
         }
         desk.wake();
     }
-}
 
-/// Runs these one after the other, and then the add-ons that listen.
-fn go(desk: &Desk, scripts: Vec<Kept>, event: &'static str) {
-    let listens = desk.addons().all().iter().any(|a| a.on && a.hears(event));
-    if scripts.is_empty() && !listens {
-        return;
-    }
-    let desk = desk.clone();
-    std::thread::spawn(move || {
-        for script in scripts {
-            desk.python().wait(
-                &desk,
-                Script {
-                    name: script.name.to_string(),
-                    code: script.code.to_string(),
-                    event: true,
-                    ..Script::default()
-                },
-            );
+    /// Runs these one after the other, and then the add-ons that listen.
+    fn go(&self, desk: &Desk, scripts: Vec<Kept>, event: &'static str) {
+        let listens = desk.addons().all().iter().any(|a| a.on && a.hears(event));
+        if scripts.is_empty() && !listens {
+            return;
         }
-        desk.addons().happened(&desk, event);
-    });
+        let (desk, going) = (desk.clone(), self.going.clone());
+        going.fetch_add(1, Ordering::AcqRel);
+        std::thread::spawn(move || {
+            for script in scripts {
+                desk.python().wait(
+                    &desk,
+                    Script {
+                        name: script.name.to_string(),
+                        code: script.code.to_string(),
+                        event: true,
+                        ..Script::default()
+                    },
+                );
+            }
+            desk.addons().happened(&desk, event);
+            going.fetch_sub(1, Ordering::AcqRel);
+        });
+    }
+
+    /// Waits until none of them runs any more.
+    pub fn wait(&self) {
+        while self.going.load(Ordering::Acquire) > 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 /// Loads the add-ons and runs the scripts of the person's `startup` folder, after the window is there. When Orrastra did not

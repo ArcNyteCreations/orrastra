@@ -2,7 +2,7 @@
 //! Values people and add-ons add to objects, nodes and the scene. The scene keeps them whether anybody knows them or not.
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Map, Name, Scene, Value, read_setting};
+use orrastra_scene::{Map, Name, Scene, Setting, Value, read_setting};
 
 use super::{Args, Command, Run, maybe, plain, text};
 use crate::Edit;
@@ -95,6 +95,33 @@ fn all_of(scene: &Scene, args: &Args) -> Map {
     }
     let top = [VALUES, ABOUT, ADDONS].into_iter();
     top.filter_map(|n| Some((n.into(), scene.top(n)?.clone()))).collect()
+}
+
+/// The person's own values of a record, each with how it is shown.
+pub fn custom_values(record: &Map) -> Vec<(Setting, Value)> {
+    let about = record.map(ABOUT);
+    let all = record.map(VALUES).into_iter().flat_map(Map::iter);
+    let one = |(name, value): (&Name, &Value)| {
+        let mut how = about.and_then(|a| a.map(name)).cloned().unwrap_or_default();
+        if how.get("default").is_none() {
+            how.set("default", value.clone());
+        }
+        if how.text("label").is_none() {
+            how.set("label", Value::Text(name.clone()));
+        }
+        match value {
+            Value::Bool(_) => how.set("toggle", true.into()),
+            _ if value.number().is_none() && value.list().is_none() => how.set("text", true.into()),
+            // three numbers have fields beside each other, anything else is shown as it is written
+            Value::List(all) if all.len() == 3 && all.iter().all(|v| v.number().is_some()) => {
+                how.set("vector", true.into())
+            }
+            Value::List(_) => how.set("text", true.into()),
+            _ => {}
+        }
+        Some((read_setting(name, &how)?, value.clone()))
+    };
+    all.filter_map(one).collect()
 }
 
 fn custom(scene: &Scene, args: &Args) -> Map {

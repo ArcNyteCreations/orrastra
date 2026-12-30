@@ -348,3 +348,13 @@ fn the_history_is_a_script_that_does_it_again() {
     desk.close();
     other.close();
 }
+
+#[test]
+fn the_examples_run() {
+    for (name, code) in orrastra_core::EXAMPLES {
+        let desk = Desk::open(|| {});
+        let said = run(&desk, code);
+        assert!(desk.python().mistake().is_none(), "{name}: {said}");
+        desk.close();
+    }
+}

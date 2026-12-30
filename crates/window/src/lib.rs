@@ -2,6 +2,7 @@
 //! The inside of the window: takes what the person does, gives what to draw. It opens no window itself, so a test uses it
 //! just as the program does.
 
+mod addons;
 mod bars;
 mod form;
 mod navigate;
@@ -59,6 +60,10 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    OpenScript,
+    SaveScript,
+    SaveOutput,
+    Addon,
 }
 
 struct Inside {
@@ -80,7 +85,6 @@ struct Inside {
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
-    printed: u64,
     /// The mouse went down in the view here: a click, or the start of a box.
     start: Option<[f32; 2]>,
     form: Option<Form>,
@@ -103,7 +107,11 @@ struct Inside {
     next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
     /// The list of undo steps is on screen.
     listing: bool,
-    script: String,
+    scripting: script::Scripting,
+    /// The add-on that is shown.
+    addon: Option<Name>,
+    /// The command that was clicked with the right button.
+    asked: Option<&'static Command>,
     side: f32,
     list: f32,
     panel: f32,
@@ -261,7 +269,6 @@ impl Window {
                 list_area: Rect::default(),
                 number_area: Rect::default(),
                 report: None,
-                printed: 0,
                 start: None,
                 form: None,
                 file: None,
@@ -278,7 +285,9 @@ impl Window {
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
                 listing: false,
-                script: script::FIRST.into(),
+                scripting: Default::default(),
+                addon: None,
+                asked: None,
                 side: 320.0,
                 list: 0.42,
                 panel: 0.5,
@@ -322,7 +331,11 @@ impl Window {
             (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
             (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
             (File::Save, None) => self.inside.leaving = None,
-            (File::Open, None) => {}
+            (File::OpenScript, Some(path)) => self.inside.with_file("open_script", path),
+            (File::SaveScript, Some(path)) => self.inside.with_file("save_script_as", path),
+            (File::SaveOutput, Some(path)) => self.inside.with_file("save_output", path),
+            (File::Addon, Some(path)) => self.inside.with_file("install_addon", path),
+            (_, None) => {}
         }
     }
 
@@ -369,6 +382,17 @@ impl Inside {
                 self.nodes_picked = now.nodes.iter().cloned().collect();
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
+        }
+        // what a script asked of the window
+        for (command, args) in self.desk.for_window() {
+            match command.run {
+                Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                Run::Window(run) => run(&mut self.look, &args),
+                _ => {}
+            }
+        }
+        if std::mem::take(&mut self.look.run_selection) {
+            self.run_page(true);
         }
         let reading = self.desk.reading();
         if !Arc::ptr_eq(&reading, &self.reading) {
@@ -420,6 +444,7 @@ impl Inside {
         self.bottom_bar(ui, rest.cut_bottom(42.0));
         rest.top(3.0);
         rest.cut_bottom(3.0);
+        self.trust_bar(ui, &mut rest);
         if self.look.sidebar {
             self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
             let side = rest.cut_right(self.side);
@@ -439,11 +464,13 @@ impl Inside {
             match panel {
                 Panel::Nodes => self.node_editor(ui, area),
                 Panel::Python => self.python(ui, area),
+                Panel::Addons => self.addons(ui, area),
             }
         }
         let view = self.view(ui, rest);
         self.messages(ui, rest);
         self.over_everything(ui, whole);
+        self.about_command(ui);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
         view
@@ -481,7 +508,7 @@ impl Inside {
             {
                 self.file = Some(File::Save)
             }
-            ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
+            (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
                 run(&mut self.look, &args);
@@ -528,6 +555,17 @@ impl Inside {
         let (id, owner, name) = match of {
             side::Of::Node(name, _) => ("set_node_param", "node", name),
             side::Of::Object(name, _) => ("set_object_param", "object", name),
+            side::Of::Addon(addon, _) => return self.desk.addons().set_setting(&self.desk, &addon.id, setting, value),
+            side::Of::Custom(object, _) => {
+                let mut args: Args = [("name".into(), setting.into()), ("value".into(), value)]
+                    .into_iter()
+                    .collect();
+                if let Some(object) = object {
+                    args.0.set("object", Value::Text(object.clone()));
+                }
+                let id = "set_custom".into();
+                return self.desk.ask(Ask { id, args, drag });
+            }
         };
         let args = [
             (owner, Value::Text(name.clone())),
@@ -622,6 +660,7 @@ impl Inside {
     fn menu_of(&self, menu: &str) -> Vec<&'static Command> {
         let mut all: Vec<_> = commands()
             .iter()
+            .copied()
             .filter(|c| c.menu.is_some_and(|m| m.0 == menu))
             .collect();
         all.sort_by_key(|c| c.menu.map(|m| m.1));

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk};
+use orrastra_core::{Clocks, Desk, Folders, Start};
 use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event};
@@ -42,24 +42,32 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    // `--safe` leaves out add-ons and scripts that run by themselves, `--offline` keeps add-ons from going online. `--trial`
+    // plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    let (safe, offline) = (has("--safe"), has("--offline"));
+    let start = Start { safe, offline };
+    let mut words = std::env::args_os()
+        .skip(1)
+        .filter(|w| w != "--safe" && w != "--offline");
     let events = EventLoop::with_user_event().build()?;
     let to = events.create_proxy();
     let awake = Arc::new(AtomicBool::new(false));
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open(move || {
+        Desk::open_in(Folders::usual(), start, move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
         })
     };
-    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    let mut words = std::env::args_os().skip(1);
     let word = words.next();
     let trial = word.as_ref().is_some_and(|w| w == "--trial");
     if let Some(file) = word.filter(|_| !trial) {
         desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
+    }
+    if !trial {
+        desk.begin();
     }
     let mut app = App {
         to,
@@ -85,6 +93,10 @@ fn run() -> Result<()> {
         ),
         Err(e) => why.context(format!("Your last changes could not be saved: {e:#}")),
     })
+}
+
+fn has(word: &str) -> bool {
+    std::env::args_os().any(|w| w == word)
 }
 
 /// What reaches the window's thread from others.

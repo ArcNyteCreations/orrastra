@@ -276,7 +276,7 @@ fn a_script_being_typed_survives_a_crash() {
     let desk = home.open(Start::default());
     desk.scripts().add("", "print(");
     let page = desk.scripts().active().unwrap();
-    desk.scripts().write(page.id, "print('half a scr");
+    desk.scripts().write(page.id, "print('half a scr".into());
     desk.scripts().add("Other", "2");
     // a second Orrastra beside it has pages of its own
     let beside = home.open(Start::default());
@@ -330,7 +330,7 @@ fn a_file_changed_elsewhere_is_noticed() {
     fs::write(&file, "two").unwrap();
     desk.scripts().look(&desk);
     until(&desk, "it follows", |d| &*d.scripts().active().unwrap().text == "two");
-    desk.scripts().write(id, "mine");
+    desk.scripts().write(id, "mine".into());
     fs::write(&file, "theirs").unwrap();
     desk.run("save_script", []);
     until(&desk, "it sees that", |d| d.scripts().active().unwrap().other);
@@ -338,5 +338,25 @@ fn a_file_changed_elsewhere_is_noticed() {
     desk.scripts().save(&desk, id, None, true).unwrap();
     until(&desk, "it is saved", |d| !d.scripts().active().unwrap().unsaved);
     assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+    desk.close();
+}
+
+#[test]
+fn the_addon_in_the_docs_works() {
+    let home = Home::new("docs");
+    let text = include_str!("../../../docs/ADDONS.md");
+    let part = |of: &str| {
+        let from = text.split_once(&format!("```{of}\n")).unwrap().1;
+        from.split_once("```").unwrap().0
+    };
+    let folder = home.0.join("tiles");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("addon.json"), part("json")).unwrap();
+    fs::write(folder.join("main.py"), part("python")).unwrap();
+    let desk = home.open(Start::default());
+    install(&desk, &folder);
+    until(&desk, "it is on", |d| d.addons().all().iter().any(|a| a.on));
+    desk.run("run_script", [("code", "app.tiles_row(gap=0.2)".into())]);
+    until(&desk, "a row", |d| d.now().scene.objects().len() == 3);
     desk.close();
 }

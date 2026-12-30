@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::RowKind;
+use orrastra_core::{Addon, Args, Ask, Command, PanelRow, RowKind, custom_values};
 use orrastra_nodes::Facts;
 use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
@@ -21,6 +21,10 @@ const STEPS: usize = 24;
 pub enum Of<'a> {
     Node(&'a Name, &'a Arc<Node>),
     Object(&'a Name, &'a Arc<Object>),
+    /// A value the person added, to an object or to the scene.
+    Custom(Option<&'a Name>, &'a Value),
+    /// Of an add-on, and whether it stands in the sidebar: it can be in two places at once.
+    Addon(&'a Addon, bool),
 }
 
 /// One line of the settings.
@@ -30,6 +34,8 @@ enum Line<'a> {
     /// A setting, or one number of one that has more than three.
     Set(Of<'a>, &'a Setting, Option<usize>),
     Note(String),
+    /// A tool an add-on shows, with what to give it.
+    Tool(&'static Command, &'a Args),
     /// One line of why a node has no result.
     Wrong(String, Color),
     Gap,
@@ -40,6 +46,7 @@ impl Line<'_> {
         match self {
             Line::Head(..) => 34.0,
             Line::Set(..) => 28.0,
+            Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
@@ -48,7 +55,7 @@ impl Line<'_> {
 }
 
 /// A text in lines no wider than this.
-fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+pub fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let last = lines.last_mut().expect("there is one");
@@ -321,6 +328,17 @@ impl Inside {
         let node = self.now.nodes.last().cloned();
         // A node that was picked by itself shows alone.
         let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
+        let whole = scene.top("custom").map(|_| {
+            let part = |n: &str| Some((n.into(), scene.top(n)?.clone()));
+            ["custom", "custom_about"].into_iter().filter_map(part).collect()
+        });
+        let custom = match (object, &node) {
+            (Some((_, o)), _) => custom_values(o.all()),
+            (None, None) => whole.as_ref().map(custom_values).unwrap_or_default(),
+            _ => vec![],
+        };
+        let addons = self.desk.addons().all();
+        let addons: Vec<&Addon> = addons.iter().filter(|a| a.on && a.broken.is_none()).collect();
         let (whose, name, icon) = match (object, &node) {
             (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
@@ -328,18 +346,19 @@ impl Inside {
                 let title = scene.nodes().get(node).map(|n| title(n));
                 (node.clone(), title.unwrap_or_default().into(), "nodetree")
             }
-            (None, None) => {
+            (None, None) if custom.is_empty() && addons.iter().all(|a| a.panels.is_empty()) => {
                 let text = "Pick something to see its settings";
                 ui.centered(side, text, Face::Plain, t::BODY, t::TEXT_OFF);
                 return;
             }
+            (None, None) => ("".into(), "Scene".into(), "grid"),
         };
         let mut head = side.top(36.0).shrink(10.0, 0.0);
         ui.icon(head.left(20.0), icon, 16.0, t::AMBER);
         head.left(4.0);
         let more = match object {
             Some((id, _)) => self.now.picked.len() - usize::from(self.is_picked.contains(id)),
-            None => self.now.nodes.len() - 1,
+            None => self.now.nodes.len().saturating_sub(1),
         };
         if more > 0 {
             let more = format!("and {more} more");
@@ -417,6 +436,42 @@ impl Inside {
         for (part, all) in rest {
             self.part(&mut lines, object, part, all, &wanted);
         }
+        let own: Vec<_> = custom
+            .iter()
+            .filter(|(s, _)| fits(&wanted, &s.name, "Custom"))
+            .collect();
+        if !own.is_empty() {
+            let head = Id::of(("part", "Custom"));
+            let open = self.is_open(head, true, &wanted);
+            lines.push(Line::Head(head, "Custom", "", open));
+            for (s, value) in own.into_iter().filter(|_| open) {
+                fields(&mut lines, Of::Custom(object.map(|o| o.0), value), s);
+            }
+            lines.push(Line::Gap);
+        }
+        for addon in &addons {
+            for panel in addon.panels.iter().filter(|p| fits(&wanted, &p.name, &addon.name)) {
+                let head = Id::of(("addon", &*addon.id, &*panel.name));
+                let open = self.is_open(head, true, &wanted);
+                let by = if panel.name == addon.name { "" } else { &addon.name };
+                lines.push(Line::Head(head, &panel.name, by, open));
+                for row in panel.rows.iter().filter(|_| open) {
+                    match row {
+                        PanelRow::Text(text) => {
+                            lines.extend(fitted(ui, text, side.w - 36.0).into_iter().map(Line::Note));
+                        }
+                        PanelRow::Setting(id) => {
+                            let setting = addon.settings.iter().find(|s| s.id == *id);
+                            setting
+                                .into_iter()
+                                .for_each(|s| fields(&mut lines, Of::Addon(addon, true), s));
+                        }
+                        PanelRow::Button(command, args) => lines.push(Line::Tool(command, args)),
+                    }
+                }
+                lines.push(Line::Gap);
+            }
+        }
         if lines.is_empty() {
             lines.push(Line::Note("No setting has this in its name".into()));
         }
@@ -460,6 +515,22 @@ impl Inside {
                         }
                     }
                     Line::Set(of, s, n) => self.setting(ui, r, *of, s, *n),
+                    Line::Tool(command, args) => {
+                        let id = Id::of(("addon tool", command.id, Value::Map(args.0.clone()).write_short()));
+                        let name = command.name.trim_end_matches("...");
+                        if ui.button(id, r.shrink(8.0, 2.0), name, false) {
+                            match (command.refuses)(&self.now) {
+                                Some(why) => self.desk.tell(why, true),
+                                None if args.0.is_empty() => self.go(ui, command.id),
+                                None => self.desk.ask(Ask {
+                                    id: command.id.into(),
+                                    args: (*args).clone(),
+                                    drag: None,
+                                }),
+                            }
+                        }
+                        ui.tip(id, r, ui.over(r), command.help);
+                    }
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
                     }
@@ -509,14 +580,25 @@ impl Inside {
         lines.push(Line::Gap);
     }
 
-    fn setting(&mut self, ui: &mut Ui, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
+    pub fn setting(&mut self, ui: &mut Ui, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
         let (name, now) = match of {
             Of::Node(name, node) => (name, node.setting(&s.id)),
             Of::Object(name, object) => (name, object.setting(&s.id)),
+            Of::Custom(object, value) => (object.unwrap_or(&s.id), Some(value)),
+            Of::Addon(addon, _) => (&addon.id, addon.set.get(&s.id)),
         };
-        let id = Id::of(("set", matches!(of, Of::Node(..)), &**name, &*s.id, n));
+        let sort = (std::mem::discriminant(&of), matches!(of, Of::Addon(_, true)));
+        let id = Id::of(("set", sort, &**name, &*s.id, n));
         let now = now.unwrap_or(&s.default);
         let mut row = r.shrink(6.0, 1.0);
+        if let Of::Custom(object, _) = of {
+            let at = row.cut_right(24.0).center(20.0, 20.0);
+            if ui.tool(id.and("remove"), at, "cancel", "Remove this value", false, None) {
+                let object = object.map_or(Value::Null, |o| Value::Text(o.clone()));
+                let args = [("name", Value::Text(s.id.clone())), ("object", object)];
+                self.desk.run("remove_custom", args);
+            }
+        }
         let three = matches!(s.kind, Kind::Numbers(_)) && n.is_none();
         let title = row.left(if three { row.w * 0.3 } else { row.w * 0.42 });
         row.left(6.0);
@@ -537,7 +619,12 @@ impl Inside {
         }
         ui.label(title, &text, Face::Plain, t::BODY, t::TEXT_SOFT);
         let over = ui.over(title);
-        ui.tip(id.and("tip"), title, over, &format!("{}\n{}", s.name, s.help));
+        let named = if self.look.script_names {
+            format!("\n{}", s.id)
+        } else {
+            String::new()
+        };
+        ui.tip(id.and("tip"), title, over, &format!("{}\n{}{named}", s.name, s.help));
         let label = match n {
             Some(i) => format!("{} {}", s.name, axis(i)),
             None => s.name.to_string(),
@@ -631,7 +718,8 @@ impl Inside {
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
-                    let plain = matches!(s.kind, Kind::Text) || matches!(now, Value::Text(_));
+                    let written = matches!(now, Value::List(_) | Value::Map(_));
+                    let plain = matches!(s.kind, Kind::Text) && !written || matches!(now, Value::Text(_));
                     let value = Value::read(&text).ok().filter(|_| !plain);
                     self.set(of, &s.id, value.unwrap_or_else(|| text.as_str().into()), None);
                 }

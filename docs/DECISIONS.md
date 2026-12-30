@@ -47,6 +47,10 @@ What is settled in the code and why, newest last, and what is still open. Change
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
+  installed. What an AI writes gets a real wall (piece 13, second part).
+- **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
+- **Names of tools and inputs stay.** `core/tests/names.txt` lists them, and the test fails when one goes. One that has to change keeps an old name that still works.
 
 ## Open
 
@@ -65,8 +69,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
-- **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
-  limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

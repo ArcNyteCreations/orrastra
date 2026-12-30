@@ -141,6 +141,8 @@ enum Message {
     },
     /// Something went wrong elsewhere, in words.
     Tell(String),
+    /// Only answers.
+    Here(Sender<()>),
     /// Everything before this is done.
     Over(Sender<()>),
 }
@@ -370,6 +372,11 @@ impl Desk {
         self.shared.events.allow(self, &self.shared.rights, how);
     }
 
+    /// Waits for the scripts that run by themselves.
+    pub fn wait_for_events(&self) {
+        self.shared.events.wait();
+    }
+
     fn happened(&self, event: &'static str) {
         if !self.shared.safe {
             self.shared.events.happened(self, &self.shared.rights, event);
@@ -493,6 +500,46 @@ impl Desk {
                 Err(e) => desk.tell(&format!("{e:#}"), true),
             },
         );
+    }
+
+    /// Opens a scene and waits until it is there, for a program without a window.
+    pub fn open_now(&self, path: &Path) -> Result<()> {
+        let scene = orrastra_scene::open(path)?;
+        self.put(scene, Some(path.into()), self.now().version, true);
+        self.settle();
+        ensure!(
+            self.now().file.as_deref() == Some(path),
+            "{} was not opened",
+            file_name(path)
+        );
+        Ok(())
+    }
+
+    /// Saves the scene to its file and waits for it.
+    pub fn save_now(&self) -> Result<()> {
+        let now = self.now();
+        let path = now
+            .file
+            .clone()
+            .ok_or_else(|| anyhow!("The scene has no file to save it to"))?;
+        let turn = self.write_file(&now.scene, &path, Some(&path))?;
+        let (opened, version) = (now.opened, now.version);
+        let _ = self.to.send(Message::Saved(Saved {
+            opened,
+            version,
+            path,
+            turn,
+        }));
+        self.settle();
+        Ok(())
+    }
+
+    /// Waits until the scene's thread has done everything it was told so far.
+    fn settle(&self) {
+        let (done, wait) = channel();
+        if self.to.send(Message::Here(done)).is_ok() {
+            let _ = wait.recv();
+        }
     }
 
     /// Saves the scene of this state in a job.
@@ -788,6 +835,10 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let asked = matches!(message, Message::Ask(_) | Message::TakeBack(_));
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
+            Message::Here(done) => {
+                let _ = done.send(());
+                continue;
+            }
             Message::Over(done) => {
                 let _ = done.send(());
                 return;
@@ -851,7 +902,12 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 };
                 let said = match made {
                     Ok(Some(edit)) => {
-                        now.take(desk, edit, name, who, None);
+                        // one tool is said as that tool, not as a script nobody can see into
+                        let did = match &asked.commands[..] {
+                            [(id, args)] => command(id).map(|c| Last::new(c, args.clone(), &now.state, &edit)),
+                            _ => None,
+                        };
+                        now.take(desk, edit, name, who, did);
                         let file = &mut now.files[now.state.opened as usize];
                         if let Some(s) = saved.filter(|s| s.turn > file.turn) {
                             *file = File {
@@ -1027,6 +1083,7 @@ impl Now {
             desk.used(self.redo.drain(..).map(|s| s.before).collect::<Vec<_>>());
             self.versions += 1;
             edit.state.version = self.versions;
+            let did = did.filter(|_| who == Who::Person); // to repeat and adjust is for what the hand did
             if did.is_some() {
                 self.repeat.clone_from(&did);
             }

@@ -179,6 +179,8 @@ pub struct Ui {
     pub(crate) popup: Option<Popup>,
     pub(crate) scrolls: HashMap<Id, f32>,
     hover_since: Option<(Id, f64)>,
+    /// A line of a menu that was clicked with the right button.
+    pub(crate) asked: Option<(Id, usize)>,
     tip: Option<(Rect, String)>,
     /// A screen reader is listening.
     pub access_on: bool,
@@ -213,6 +215,7 @@ impl Default for Ui {
             sheets: vec![],
             editors: HashMap::new(),
             popup: None,
+            asked: None,
             scrolls: HashMap::new(),
             hover_since: None,
             tip: None,

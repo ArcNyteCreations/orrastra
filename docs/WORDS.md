@@ -60,6 +60,11 @@ wrong way costs a reader more than no name at all.
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
 | `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
+| `core::Python`, `Script`, `Running` | The Python for scripts, with its output; a text to run; one that runs |
+| `core::Scripts`, `Page` | The scripts that are open in the editor, kept through a crash; one of them |
+| `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
+| `core::Kept`, `Allow` | A script inside a scene; the person's answer to whether it may run |
+| `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
@@ -76,6 +81,7 @@ wrong way costs a reader more than no name at all.
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
+| `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |

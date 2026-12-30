@@ -46,7 +46,7 @@ jobs:
           mkdir -p dist
           cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/app/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
-          cp target/release/orrastra.exe LICENSE dist/
+          cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
           mkdir -p dist/FONT_AND_ICON_LICENCES
           cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
           cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
@@ -67,6 +67,8 @@ jobs:
           $null = $app.Handle
           if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
           Get-Content pictures/trial.txt
+          dist/orrastra-run.exe --code "print(app.add_cube(), app.version())"
+          if ($LASTEXITCODE -ne 0) { throw "a script does not run without a window" }
           if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

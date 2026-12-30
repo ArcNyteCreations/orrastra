@@ -21,6 +21,7 @@ impl Workspace {
 pub enum Panel {
     Nodes,
     Python,
+    Addons,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,10 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// Tooltips say what scripts call each thing.
+    pub script_names: bool,
+    /// Set to run what is selected in the editor; the window does it and clears it.
+    pub run_selection: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +189,8 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            script_names: false,
+            run_selection: false,
         }
     }
 }

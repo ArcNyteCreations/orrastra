@@ -99,14 +99,25 @@ impl Scripts {
         all.pages.iter().find(|p| p.id == all.active).cloned()
     }
 
+    /// Everything the console was given, as one script.
+    pub fn console(&self) -> String {
+        self.lines().iter().map(|l| format!("{l}\n")).collect()
+    }
+
+    /// Nobody has written anything here yet.
+    pub fn fresh(&self) -> bool {
+        let all = lock(&self.0.all);
+        all.pages.is_empty() && all.closed.is_empty() && all.lines.is_empty() && all.next == 0
+    }
+
     pub fn pick(&self, id: u64) {
         self.change(|a| a.active = id);
     }
 
-    pub fn write(&self, id: u64, text: &str) {
+    pub fn write(&self, id: u64, text: Name) {
         self.change(|a| {
             if let Some(page) = a.pages.iter_mut().find(|p| p.id == id) {
-                page.text = text.into();
+                page.text = text;
                 page.unsaved = page.differs();
             }
         });

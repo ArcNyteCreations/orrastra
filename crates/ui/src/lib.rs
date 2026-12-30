@@ -4,6 +4,7 @@
 //!
 //! [`Ui`] works on the window's thread and makes a [`Frame`]; a [`Brush`] draws it on the thread that draws.
 
+mod code;
 mod draw;
 mod icons;
 mod text;
@@ -13,6 +14,7 @@ mod ui;
 mod widgets;
 
 pub use accesskit;
+pub use code::{Code, CodeDid, CodeLook, Place};
 pub use draw::{Brush, Color, Draw, Frame, Letters, Quad, Rect, Sheet, rect};
 pub use text::{Face, Text};
 pub use text_field::{TextField, Typed, reckon};

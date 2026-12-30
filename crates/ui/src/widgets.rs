@@ -272,6 +272,11 @@ impl Ui {
         self.menu(id, all)
     }
 
+    /// The line of a menu that was clicked with the right button.
+    pub fn asked_of(&mut self, menu: Id) -> Option<usize> {
+        self.asked.take_if(|a| a.0 == menu).map(|a| a.1)
+    }
+
     /// Shows a menu if it is open (see [`Ui::open`]), and gives the line that was chosen.
     pub fn menu(&mut self, id: Id, all: &[Item]) -> Option<usize> {
         let popup = self.popup.as_ref().filter(|p| p.id == id)?;
@@ -356,6 +361,9 @@ impl Ui {
                                 n.set_disabled();
                             }
                         });
+                        if touch.hover && ui.pressed(Button::Right) {
+                            ui.asked = Some((id, i));
+                        }
                         if touch.clicked && item.off.is_none() {
                             chosen = Some(i);
                         }

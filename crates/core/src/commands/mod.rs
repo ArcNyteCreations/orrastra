@@ -14,7 +14,8 @@ mod scripts;
 mod select;
 mod view;
 
-pub use scripts::help;
+pub use custom::custom_values;
+pub use scripts::{EXAMPLES, help};
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, PoisonError, RwLock};

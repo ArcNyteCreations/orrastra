@@ -50,6 +50,17 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            keys: &["Alt+Return"],
+            words: "part lines highlighted",
+            ..plain(
+                "run_selection",
+                "Run Selection",
+                ("Script", 0),
+                "Run only what is selected in the editor, or the line the cursor is in",
+                Run::Window(|l, _| l.run_selection = true),
+            )
+        },
+        Command {
             keys: &["Ctrl+."],
             words: "cancel kill endless",
             ..plain(
@@ -257,6 +268,35 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "log export text print",
+            inputs: vec![text("path", "File", "Where to save it")],
+            ..plain(
+                "save_output",
+                "Save Output...",
+                ("Script", 3),
+                "Save what scripts have printed as a text file",
+                outside(|d, _, a| {
+                    let (path, desk, text) = (path(a)?, d.clone(), d.python().output());
+                    let work = move |_: &_| crate::paper::write(&path, text.as_bytes());
+                    d.jobs().must("Saving the output", work, move |did| match did {
+                        Ok(()) => desk.tell("Saved the output", false),
+                        Err(e) => desk.tell(&format!("The output can't be saved: {e:#}"), true),
+                    });
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "copy python name tooltip api",
+            ..plain(
+                "toggle_script_names",
+                "Script Names",
+                ("Script", 3),
+                "Have tooltips say what scripts call each tool and setting",
+                Run::Window(|l, _| l.script_names = !l.script_names),
+            )
+        },
+        Command {
             words: "forget variables python restart",
             ..plain(
                 "reset_console",
@@ -298,6 +338,16 @@ pub(super) fn list() -> Vec<Command> {
                     d.set_memory(a.0.get("limit").and_then(Value::number).unwrap_or(8.0));
                     Ok(())
                 }),
+            )
+        },
+        Command {
+            words: "plugin extension manage list",
+            ..plain(
+                "toggle_addons",
+                "Add-ons",
+                ("Script", 4),
+                "See what is installed, turn it on and off, and set it up",
+                Run::Window(|l, _| l.toggle(crate::Panel::Addons)),
             )
         },
         Command {
@@ -369,6 +419,15 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+/// Scripts to begin with, by what they do.
+pub const EXAMPLES: [(&str, &str); 5] = [
+    ("A Row of Cubes", include_str!("../examples/row.py")),
+    ("Scatter Copies", include_str!("../examples/scatter.py")),
+    ("List Objects", include_str!("../examples/list.py")),
+    ("Read the Points", include_str!("../examples/points.py")),
+    ("Make and Save Scenes", include_str!("../examples/files.py")),
+];
+
 /// Counts up when a tool or one of its inputs goes or means something else. `tests/names.txt` has them all.
 const TOOLS: i64 = 1;
 
@@ -398,7 +457,9 @@ fn in_scene(edit: &mut Edit, name: &str, script: Option<Value>) {
 pub fn help(command: &Command) -> String {
     let mut lines = vec![];
     let usual = |i: &Setting| format!("{}={}", i.id, python(&i.default));
-    let inputs: Vec<_> = command.inputs.iter().filter(|i| *i.id != *"new").collect();
+    // what makes something passes on its id by itself, and a shape its type
+    let own = |i: &&Setting| *i.id != *"new" && !i.name.is_empty() && !(*i.id == *"type" && i.help.is_empty());
+    let inputs: Vec<_> = command.inputs.iter().filter(own).collect();
     let given: Vec<_> = inputs.iter().map(|i| usual(i)).collect();
     lines.push(format!("app.{}({})", command.id, given.join(", ")));
     lines.push(format!(
@@ -424,7 +485,7 @@ pub fn help(command: &Command) -> String {
         }
         lines.push(line);
     }
-    if command.menu.is_none() {
+    if matches!(command.run, Run::Answer(_) | Run::Data(_)) {
         lines.push("It only answers and changes nothing.".into());
     } else if let Some((menu, _)) = command.menu {
         let key = command.keys.first().map(|k| format!(", {k}")).unwrap_or_default();

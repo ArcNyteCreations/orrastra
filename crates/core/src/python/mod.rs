@@ -6,6 +6,7 @@ mod host;
 mod log;
 mod work;
 
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ struct Shared {
     host: Host,
     log: Mutex<log::Log>,
     wrong: Mutex<Option<Arc<Mistake>>>,
+    hears: Mutex<Option<Sender<Line>>>,
 }
 
 /// Where the last script failed.
@@ -66,6 +68,7 @@ impl Python {
             host: Host::new("", memory, Value::Null),
             log: Mutex::default(),
             wrong: Mutex::default(),
+            hears: Mutex::default(),
         }))
     }
 
@@ -84,6 +87,20 @@ impl Python {
         (log.lines(), log.left_out)
     }
 
+    /// All of it as one text.
+    pub fn output(&self) -> String {
+        let (lines, left_out) = self.log();
+        let mut all = match left_out {
+            0 => String::new(),
+            many => format!("({many} older lines are gone)\n"),
+        };
+        for line in lines {
+            all += &line.text;
+            all.push('\n');
+        }
+        all
+    }
+
     /// Another number means the log has changed.
     pub fn changes(&self) -> u64 {
         lock(&self.0.log).changes
@@ -98,13 +115,36 @@ impl Python {
         desk.wake();
     }
 
+    /// Gives everything that is printed from now on, as it was: with its line breaks.
+    pub fn hear(&self) -> Receiver<Line> {
+        let (to, from) = channel();
+        *lock(&self.0.hears) = Some(to);
+        from
+    }
+
+    /// Ends what [`Python::hear`] gives.
+    pub fn quiet(&self) {
+        lock(&self.0.hears).take();
+    }
+
+    fn tell(&self, text: &str, kind: LineKind) {
+        if let Some(to) = &*lock(&self.0.hears) {
+            let _ = to.send(Line {
+                text: text.into(),
+                kind,
+            }); // nobody has to listen on
+        }
+    }
+
     fn print(&self, desk: &Desk, text: &str, kind: LineKind) {
         lock(&self.0.log).print(text, kind);
+        self.tell(text, kind);
         desk.wake();
     }
 
     pub(crate) fn say(&self, desk: &Desk, text: &str, kind: LineKind) {
         lock(&self.0.log).say(text, kind);
+        self.tell(&format!("{text}\n"), kind);
         desk.wake();
     }
 

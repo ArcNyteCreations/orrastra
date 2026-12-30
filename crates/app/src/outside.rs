@@ -46,13 +46,22 @@ pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What
     let kinds: &[&str] = match file {
         File::Open => &["orrastra", "orrun"],
         File::Save => &["orrastra"],
+        File::OpenScript | File::SaveScript => &["py"],
+        File::SaveOutput => &["txt"],
+        File::Addon => &["zip"],
     };
-    let dialog = rfd::FileDialog::new().set_parent(window).add_filter("Scene", kinds);
-    let name = format!("{name}.orrastra");
+    let what = match file {
+        File::Open | File::Save => "Scene",
+        File::OpenScript | File::SaveScript => "Script",
+        File::SaveOutput => "Text",
+        File::Addon => "Add-on",
+    };
+    let dialog = rfd::FileDialog::new().set_parent(window).add_filter(what, kinds);
+    let name = format!("{name}.{}", kinds[0]);
     std::thread::spawn(move || {
         let path = match file {
-            File::Open => dialog.pick_file(),
-            File::Save => dialog.set_file_name(name).save_file(),
+            File::Open | File::OpenScript | File::Addon => dialog.pick_file(),
+            File::Save | File::SaveScript | File::SaveOutput => dialog.set_file_name(name).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });

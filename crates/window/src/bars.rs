@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Look, Panel, Shading, Workspace, command, commands};
+use orrastra_core::{Command, Look, Panel, Run, Shading, Workspace, command, commands};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
 
@@ -34,6 +34,8 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_tools" => look.tools,
         "toggle_nodes" => look.panel == Some(Panel::Nodes),
         "toggle_python" => look.panel == Some(Panel::Python),
+        "toggle_addons" => look.panel == Some(Panel::Addons),
+        "toggle_script_names" => look.script_names,
         "toggle_meter" => look.meter,
         "toggle_grid" => look.grid,
         "view_flat" => !look.camera.flat,
@@ -43,13 +45,60 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
     })
 }
 
-/// The name, its keys, and what it does.
-fn tip(c: &Command) -> String {
-    let keys = c.keys.first().map_or(String::new(), |k| format!("   {k}"));
-    format!("{}{keys}\n{}", c.name.trim_end_matches("..."), c.help)
-}
-
 impl Inside {
+    /// The name, its keys, and what it does.
+    fn tip_of(&self, c: &Command) -> String {
+        let keys = c.keys.first().map_or(String::new(), |k| format!("   {k}"));
+        format!("{}{keys}\n{}", c.name.trim_end_matches("..."), self.help_of(c))
+    }
+
+    /// What it does, whose it is, and what scripts call it when the person wants to know that.
+    fn help_of(&self, c: &Command) -> String {
+        let mut help = c.help.to_owned();
+        if let Run::Addon(id) = c.run {
+            help += &format!("\nFrom the add-on {}", self.desk.addons().name(id));
+        }
+        if self.look.script_names {
+            help += &format!("\napp.{}()", c.id);
+        }
+        help
+    }
+
+    /// What there is to do with the button of a command.
+    fn ask_about(&mut self, ui: &mut Ui, c: &'static Command, r: Rect) {
+        self.asked = Some(c);
+        ui.open(Id::of("about command"), r);
+    }
+
+    /// The menu [`Inside::ask_about`] opened.
+    pub fn about_command(&mut self, ui: &mut Ui) {
+        let id = Id::of("about command");
+        let Some(c) = self.asked else { return };
+        let items = ["Copy as Script", "Copy Name", "What It Does"].map(|text| Item {
+            text,
+            ..Item::default()
+        });
+        match ui.menu(id, &items) {
+            Some(0) => {
+                let mut args = c.fill(&Default::default()).unwrap_or_default().0;
+                // the numbers of the last time say more than none
+                if let Some(last) = self.now.last.as_ref().filter(|l| l.command.id == c.id) {
+                    args = last.args.0.clone();
+                }
+                ui.asks.copy = Some(orrastra_core::line(c, &args));
+            }
+            Some(1) => ui.asks.copy = Some(c.id.into()),
+            Some(_) => {
+                self.look.panel = Some(Panel::Python);
+                self.show_help(c.id);
+            }
+            None => {}
+        }
+        if !ui.is_open(id) {
+            self.asked = None;
+        }
+    }
+
     /// A row of menus. Once one is open, going to another opens that.
     pub fn menus(&mut self, ui: &mut Ui, bar: &mut Rect, names: &[&'static str]) {
         let id = |name: &str| Id::of(("menu", name));
@@ -74,12 +123,13 @@ impl Inside {
                 let all = self.menu_of(name);
                 let mut last = None;
                 let texts: Vec<String> = all.iter().map(|c| self.said(c)).collect();
+                let helps: Vec<String> = all.iter().map(|c| self.help_of(c)).collect();
                 let items: Vec<Item> = all
                     .iter()
-                    .zip(&texts)
-                    .map(|(c, text)| Item {
+                    .zip(texts.iter().zip(&helps))
+                    .map(|(c, (text, help))| Item {
                         text,
-                        help: c.help,
+                        help,
                         keys: c.keys.first().copied().unwrap_or_default(),
                         icon: c.icon.map(icon),
                         off: (c.refuses)(&self.now),
@@ -89,8 +139,10 @@ impl Inside {
                             .is_some_and(|l| l != c.menu.map(|m| m.1)),
                     })
                     .collect();
-                if let Some(i) = ui.menu(me, &items) {
-                    self.go(ui, all[i].id);
+                match (ui.menu(me, &items), ui.asked_of(me)) {
+                    (Some(i), _) => self.go(ui, all[i].id),
+                    (_, Some(i)) => self.ask_about(ui, all[i], r),
+                    _ => {}
                 }
             }
         }
@@ -116,11 +168,14 @@ impl Inside {
             Id::of(("tool", id, r.x as i32)),
             r,
             icon,
-            &tip(c),
+            &self.tip_of(c),
             on,
             (c.refuses)(&self.now),
         ) {
             self.go(ui, id);
+        }
+        if ui.over(r) && ui.pressed(Button::Right) {
+            self.ask_about(ui, c, r);
         }
     }
 
@@ -182,7 +237,7 @@ impl Inside {
     }
 
     pub fn tool_column(&mut self, ui: &mut Ui, column: Rect) {
-        let tools: Vec<_> = commands().iter().filter_map(|c| Some((c, c.icon?))).collect();
+        let tools: Vec<_> = commands().iter().filter_map(|c| Some((*c, c.icon?))).collect();
         let height = tools.len() as f32 * 38.0 + 5.0;
         let column = rect(column.x, column.y, column.w, (height + 8.0).min(column.h));
         ui.fill(column, t::PANEL, t::PANEL_RADIUS);
@@ -249,18 +304,34 @@ impl Inside {
             }
             left.left(10.0);
         }
-        if self.desk.python().running() {
+        let script = self.desk.python().running().map(|r| (None, r));
+        let addons = self.desk.addons().running().into_iter().map(|(id, r)| (Some(id), r));
+        for (addon, run) in script.into_iter().chain(addons) {
             busy = true;
-            let r = left.left(110.0);
-            ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::CYAN, 4.0);
-            ui.label(
-                rect(r.x + 13.0, r.y, r.w, r.h),
-                "Script runs",
-                Face::Plain,
-                t::SMALL,
-                t::TEXT_SOFT,
+            let much = match run.progress {
+                Some([at, of]) if of > 0.0 => format!("  {:.0} %", (at / of * 100.0).clamp(0.0, 100.0).floor()),
+                _ => String::new(),
+            };
+            let text = format!(
+                "{}{much}  {:.0} s  {}",
+                run.name,
+                run.since.elapsed().as_secs_f32(),
+                run.text
             );
-            self.tool_button(ui, left.left(28.0).center(26.0, 26.0), "stop_script", "cancel");
+            let w = (ui.width(text.trim(), Face::Plain, t::SMALL) + 20.0).min(360.0);
+            let r = left.left(w);
+            ui.fill(rect(r.x, r.middle()[1] - 4.0, 8.0, 8.0), t::CYAN, 4.0);
+            let words = rect(r.x + 13.0, r.y, r.w - 13.0, r.h);
+            ui.label(words, text.trim(), Face::Plain, t::SMALL, t::TEXT_SOFT);
+            let me = Id::of(("stop script", &addon));
+            let tip = format!("Stop {}", run.name);
+            if ui.tool(me, left.left(28.0).center(26.0, 26.0), "cancel", &tip, false, None) {
+                match addon {
+                    Some(id) => self.desk.addons().stop(&id),
+                    None => self.go(ui, "stop_script"),
+                }
+            }
+            left.left(10.0);
         }
         if busy || !jobs.is_empty() {
             ui.again(0.25);
