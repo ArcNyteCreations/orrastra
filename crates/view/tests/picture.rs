@@ -27,9 +27,9 @@ fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
     }
 }
 
-/// Draws a scene and gives the pixels.
-fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
-    let shown = Shown {
+/// A scene as a camera sees it.
+fn seen(parts: &Parts, camera: &Camera) -> Shown {
+    Shown {
         parts: parts.clone(),
         picked: [].into(),
         active: None,
@@ -45,13 +45,84 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         colors: true,
         grid: false,
         axes: false,
-        xray: false,
+        xray: None,
         hidden: Arc::default(),
-    };
+    }
+}
+
+/// Draws a scene and gives the pixels.
+fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
+    let shown = seen(parts, camera);
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
     viewer.draw(&mut work, 0, &shown, size).unwrap();
     work.send().unwrap();
     viewer.picture(0).unwrap().read(turns).unwrap()
+}
+
+/// Coming close to things the card needs long for used to hold the window up, for a tenth of a second and more: the card has
+/// to notice by itself, before it draws all of them.
+#[test]
+fn a_picture_that_would_take_too_long_stays_rough() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let desk = Desk::open(|| {});
+    let (parts, _) = made(&desk, &scene(shape("field_box", "{}"), &PLACES), &Parts::default());
+    let mut camera = Camera::FIRST;
+    camera.distance = 12.0;
+    let size = [480, 270];
+    let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
+    for (most, all) in [(1e-3, false), (60_000.0, true)] {
+        let mut viewer = Viewer::new(&card).unwrap();
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        let shown = seen(&parts, &camera);
+        viewer
+            .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
+            .unwrap();
+        work.send().unwrap();
+        let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+        assert_eq!(got == whole, all, "with {most} ms");
+        // the rough one still shows the same, as well as it can
+        let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+        assert!(off / (got.len() as u64) < 4, "it shows something else");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// In numbers of the card, 100 km from the origin is no place for a part of 2 mm.
+#[test]
+fn a_tiny_part_far_away_is_drawn_as_well() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let pictures = [0.0, 1e5].map(|x| {
+        let place = format!(r#"{{"location": [{x}, 0, 0], "rotation": [10, 20, 30], "scale": [0.002, 0.002, 0.002]}}"#);
+        let (parts, _) = made(
+            &desk,
+            &scene(shape("field_cylinder", "{}"), &[&place]),
+            &Parts::default(),
+        );
+        [0.01, 0.0015].map(|distance| {
+            let camera = Camera {
+                target: [x, 0.0, 0.0],
+                distance,
+                ..Camera::FIRST
+            };
+            let [from, way] = camera.ray([0.0; 2]);
+            let far = parts.hit(from, way).expect("it is right ahead").0;
+            let mut viewer = Viewer::new(&card).unwrap();
+            (drawn(&mut turns, &mut viewer, &parts, &camera, [480, 270]), far)
+        })
+    });
+    for (near, away) in pictures[0].iter().zip(&pictures[1]) {
+        assert!(
+            (near.1 - away.1).abs() < 1e-9,
+            "a click finds it at {} and at {}",
+            near.1,
+            away.1
+        );
+        let off = near.0.iter().zip(&away.0).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+        assert!(off < near.0.len() / 200, "{off} of {} values differ", near.0.len());
+    }
+    assert_eq!(card.mistakes(), 0);
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.

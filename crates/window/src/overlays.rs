@@ -86,17 +86,14 @@ impl Inside {
             lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
             lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
         }
-        let mut told = vec![];
-        let [old, none] = self.told.get().objects;
-        if old > 0 {
-            told.push(format!("{old} shown as before: a node failed"));
-        }
-        if none > 0 {
-            told.push(format!("{none} not shown: a node failed or is not here yet"));
-        }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
-        let told = told.into_iter().map(|line| (line, t::WARNING));
-        for (i, (line, color)) in lines.chain(told).chain(self.view_signs(i)).enumerate() {
+        let [old, none] = self.told.get().objects;
+        let failed = [
+            (old > 0).then(|| format!("{old} shown as before: a node failed")),
+            (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+        ];
+        let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
+        for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
             let y = area.y + top + i as f32 * 17.0;
             ui.write(area.x + 19.0, y + 1.0, &line, Face::Plain, t::SMALL, t::APP.thin(0.8));
             ui.write(area.x + 18.0, y, &line, Face::Plain, t::SMALL, color);
@@ -161,6 +158,14 @@ impl Inside {
             for ends in lines_of(empty) {
                 line(ui, ends, 1.5, color);
             }
+        }
+        if let Some([x, y]) = self
+            .turns_about()
+            .filter(|_| i == self.look.at)
+            .and_then(|p| on_screen(camera, area, p))
+        {
+            let ring = Quad::plain(ui.px(rect(x - 5.0, y - 5.0, 10.0, 10.0)), t::APP.thin(0.4)).round(ui.at(5.0));
+            ui.quad(ring.border(t::VALUE, ui.at(1.5)));
         }
         if !look.overlays {
             return;

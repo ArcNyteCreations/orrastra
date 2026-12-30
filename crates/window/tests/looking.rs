@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Looking around in the 3D views, with the mouse and the keys.
 
+#[allow(dead_code)] // the other tests use the rest
 mod stage;
 
 use orrastra_core::Args;
@@ -112,6 +113,29 @@ fn a_tool_goes_on_while_the_view_turns() {
 }
 
 #[test]
+fn a_3d_mouse_moves_the_thing_in_view() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    let [x, y, far] = s.window.look().view().camera.place([0.0; 3]);
+    for (axis, moved) in [(0, 0), (1, 1), (2, 2)] {
+        s.push[axis] = 1.0;
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            s.step(vec![]);
+        }
+        s.push = [0.0; 6];
+        s.step(vec![]);
+        let now = s.window.look().view().camera.place([0.0; 3]);
+        // to the right, up, and toward the person
+        let by = [now[0] - x, now[1] - y, far - now[2]][moved];
+        assert!(by > 0.001, "pushed along {axis} it went {by}");
+    }
+    assert_eq!(s.now().undo.as_deref(), Some("Add Cube"));
+}
+
+#[test]
 fn views_come_back_with_the_scene() {
     let file = std::env::temp_dir().join(format!("views-{}.orrastra", std::process::id()));
     let path: Value = file.to_string_lossy().as_ref().into();
@@ -202,4 +226,25 @@ fn views_side_by_side_are_drawn() {
         assert!(colors.len() > 20, "nothing at {x} {y}");
     }
     camera.save(&mut s, "four views");
+}
+
+/// One thing left far away by mistake used to make all the others too small to see.
+#[test]
+fn framing_all_leaves_out_what_is_far_away() {
+    let mut s = Stage::new();
+    for (i, x) in [1.0, 3.0, 5.0, 5000.0].into_iter().enumerate() {
+        s.window.desk().run("add_cube", []);
+        s.until(|n| n.scene.objects().len() == i + 1);
+        s.window.desk().run("move", [("by", [x, 0.0, 0.0].into())]);
+        s.until(|n| n.undo.as_deref().is_some_and(|u| !u.starts_with("Add")));
+    }
+    s.go(middle(&s));
+    s.key("Home");
+    rest(&mut s);
+    assert!(s.window.look().view().camera.distance < 50.0);
+    let said = s.window.desk().notice().unwrap().text;
+    assert!(said.contains("so far away"), "{said}");
+    s.key("Num .");
+    let (camera, far) = (s.window.look().view().camera, at(&s, 3));
+    assert!((camera.target[0] - far[0]).abs() < 5.0, "the picked one is not in view");
 }

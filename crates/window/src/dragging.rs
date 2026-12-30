@@ -169,6 +169,8 @@ impl Inside {
     /// Does what the hand and the keys tell the tool that runs.
     pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Rect) {
         let Some(mut run) = self.drag.take() else { return };
+        ui.keys
+            .retain(|k| !k.again || ["Left", "Right", "Up", "Down", "Backspace"].contains(&&*k.key));
         let camera = self.look.view().camera;
         let here = ui.mouse().map(|m| pointer(ui, view, m));
         let mut changed = false;

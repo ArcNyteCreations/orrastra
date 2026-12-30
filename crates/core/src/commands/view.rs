@@ -36,7 +36,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["Num ."],
+            keys: &["Num .", "3D Fit"],
             words: "zoom to focus",
             at: Where::Anywhere,
             ..plain(
@@ -157,11 +157,11 @@ fn sides() -> Vec<Command> {
         "view_bottom",
     ];
     let keys: [&[&str]; 6] = [
-        &["Num 3"],
+        &["Num 3", "3D Right"],
         &["Ctrl+Num 1"],
-        &["Num 7"],
+        &["Num 7", "3D Top"],
         &["Ctrl+Num 3"],
-        &["Num 1"],
+        &["Num 1", "3D Front"],
         &["Ctrl+Num 7"],
     ];
     let runs: [fn(&mut Look, &Args); 6] = [
@@ -643,6 +643,24 @@ fn shown() -> Vec<Command> {
             },
         ),
         (
+            "xray_clearer",
+            "X-Ray Clearer",
+            &[],
+            "transparent see through opacity",
+            0,
+            "With X-ray on, more is seen through shapes",
+            |l, _| l.view_mut().see_through(1.25),
+        ),
+        (
+            "xray_denser",
+            "X-Ray Denser",
+            &[],
+            "transparent see through opacity",
+            0,
+            "With X-ray on, shapes hide more of what is behind them",
+            |l, _| l.view_mut().see_through(0.8),
+        ),
+        (
             "toggle_overlays",
             "Overlays",
             &["Shift+Alt+Z"],
@@ -868,10 +886,10 @@ fn saved() -> Vec<Command> {
             "Give a saved view another name",
             vec![
                 text("name", "Name", "What it is called now"),
-                text("to", "To", "Its new name"),
+                text("label", "New Name", "Its new name"),
             ],
             |e, a| {
-                let (mut all, to) = (views(e), a.text("to").trim().to_owned());
+                let (mut all, to) = (views(e), a.text("label").trim().to_owned());
                 let at = named(&all, a.text("name"))?;
                 if to.is_empty() || named(&all, &to).is_ok_and(|i| i != at) {
                     bail!("Give it a name that no other saved view has");

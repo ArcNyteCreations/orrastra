@@ -530,6 +530,10 @@ impl Inside {
         if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
+        // a key that is held down does again only what is done step by step
+        const AGAIN: [&str; 4] = ["Left", "Right", "Up", "Down"];
+        ui.keys
+            .retain(|k| !k.again || k.ctrl && k.key == "Z" || AGAIN.contains(&&*k.key) || k.key.starts_with("Num "));
         let drags = self.drag.is_some();
         let at = match () {
             () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {

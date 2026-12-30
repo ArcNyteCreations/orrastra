@@ -28,8 +28,15 @@ struct View
     uint grid;                  // 1: the grid, 2: the axes, 4: it stands behind everything; 8: `marks` was drawn
     float3 ground; float major; // the grid's origin from the eye, and from one strong line to the next
     uint from, to;              // pictures of `finish`
+    uint most, rough;           // when the rough picture took more steps of the clock than this, it is all there is
+    uint* clock;                // when it began and when it was done, 64 bits each; 0: there is no rough picture
+    float clear;                // how much comes through a shape that is seen through
     uint marks;                 // see `color_mark`
 };
+// The rough picture has this much fewer pixels each way.
+static const int ROUGH = 3;
+
+bool too_long(View* v) { return (uint64_t)v.clock != 0 && v.clock[2] - v.clock[0] > v.most; }
 
 struct Told { View* view; Thing* things; Field field; };
 [[vk::push_constant]] Told told;
@@ -84,7 +91,7 @@ Corner place(uint i, uint n, bool near)
     Corner o;
     o.thing = n;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
-    if (faces != near) o.at = float4(0, 0, 0, 1);
+    if (faces != near || too_long(v)) o.at = float4(0, 0, 0, 1);
     else if (v.flat_ != 0) o.at = float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
     else o.at = float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
     return o;
@@ -188,6 +195,7 @@ float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c
 [shader("fragment")]
 float4 color_mark(Corner c): SV_Target
 {
+    if (too_long(told.view)) discard;
     float there = images[told.view.from][int2(c.at.xy)].a;
     if (abs(there - mark(told.things[c.thing].flags)) < 0.1) discard; // it is seen, which costs nothing to find out
     return see(c).color;
@@ -198,14 +206,19 @@ float4 color_mark(Corner c): SV_Target
 float4 color_thin(Corner c): SV_Target
 {
     Seen s = see(c);
-    float much = lerp(0.65, 0.22, s.facing);
-    if (s.color.a < 0.6) s.color.rgb = lerp(s.color.rgb, s.color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
+    float much = 1 - told.view.clear * lerp(0.7, 1.5, s.facing);
+    much = clamp(much, 0.05, 0.95);
+    if (s.color.a < 0.9) s.color.rgb = lerp(s.color.rgb, s.color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
     return float4(s.color.rgb * much, much);
 }
 
 // Behind everything: the gray of the old view, and the ground's lines.
 [shader("vertex")]
-float4 whole(uint i: SV_VertexID): SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 1.0e-30, 1); }
+float4 whole(uint i: SV_VertexID): SV_Position
+{
+    if (too_long(told.view)) return float4(0, 0, 0, 1);
+    return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 1.0e-30, 1);
+}
 
 // How much of a pixel lines at each whole number cover, for lines one pixel wide. They fade once they get dense.
 float lines(float2 p, float2 wide)
@@ -276,23 +289,25 @@ void finish(uint3 id: SV_DispatchThreadID)
     View* v = told.view;
     int2 size = int2(v.size), at = int2(id.xy);
     if (any(at >= size)) return;
-    Texture2D<float4> from = images[v.from];
-    float4 here = from[at];
+    int by = too_long(v) ? ROUGH : 1;
+    Texture2D<float4> from = images[by > 1 ? v.rough : v.from];
+    int2 last = size - 1;
+    float4 here = from[at / by];
     int2 way[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
     float4 near[4];
     float least = 1e9, most = 0, picked = 0, hover = 0, active = 0, covered = 0;
     int wide = v.size.y > 1500 ? 2 : 1;
     for (int i = 0; i < 4; i++)
     {
-        near[i] = from[clamp(at + way[i], int2(0), size - 1)];
+        near[i] = from[clamp(at + way[i], int2(0), last) / by];
         float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
         least = min(least, l);
         most = max(most, l);
         for (int k = 0; k < 4; k++)
         {
             int2 side = k % 2 == 0 ? way[i] : way[i] + way[(i + 1) % 4];
-            int2 there = clamp(at + side * (k < 2 ? wide : 2 * wide), int2(0), size - 1);
-            float a = from[there].a, much = k == 0 ? 1.0 : 0.5;
+            int2 there = clamp(at + side * (k < 2 ? wide : 2 * wide), int2(0), last);
+            float a = from[there / by].a, much = k == 0 ? 1.0 : 0.5;
             if (a < 0.4) active += k == 3 ? 0.5 : 1.0;
             else if (k < 2 && a < 0.6) picked += much;
             if ((v.grid & 8) == 0 || k > 1) continue;

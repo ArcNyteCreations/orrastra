@@ -47,6 +47,13 @@ What is settled in the code and why, newest last, and what is still open. Change
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
+  from outside comes too late or is wrong; a card without a clock draws all of it.
+- **Turning is about what is under the mouse, and zooming goes to it** (stage 2), unlike Blender as it is first installed. Both can be switched.
+- **A click on the same spot goes to what lies behind** (stage 2), also with a quick second click, as in Blender. A box takes also what is hidden behind other things, until stage 4 brings the switch.
+- **Shift and a click has Blender's three cases** (stage 2): picked too, made the active one, or taken out. Ctrl and a click turns one around. Dragging with Ctrl draws a lasso; only a Ctrl pressed after that takes away.
+- **The middle button turns the view while a tool runs** (stage 2). In Blender it also chooses an axis there; X, Y and Z do that here.
+- **While typing, an axis without a number stays where it is** (stage 2), and one number sizes all three.
 
 ## Open
 

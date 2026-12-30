@@ -34,6 +34,8 @@ pub(crate) struct Hand {
     pub zooms: bool,
     /// What the wheel zooms to, while the mouse stays there: a point of the scene.
     wheel: Option<([f32; 2], V3)>,
+    /// When a 3D mouse moved the view last.
+    puck: Option<f64>,
     /// The point the view turned about last.
     pivot: Option<V3>,
     /// The number of the undo step that moves an object with the view, and when it went on last.
@@ -175,6 +177,9 @@ impl Inside {
     /// The point to turn about.
     fn pivot(&self, view: usize, at: [f64; 2], reach: Option<Reach>, parts: &Parts) -> V3 {
         let camera = &self.look.views[view].camera;
+        if let Some((_, Some(at))) = &self.look.views[view].follows {
+            return *at;
+        }
         if self.look.navigation.about_picked
             && let Some((low, high)) = self.bounds(parts, Some(Seen::Picked), view)
         {
@@ -284,10 +289,61 @@ impl Inside {
         with_empties(Parts::bounds(all), empties)
     }
 
+    /// What is so far from all the rest that nothing would be seen with it in the view, when there is little of it.
+    fn strays(&self, parts: &Parts, view: usize) -> HashSet<Name> {
+        /// So many times as far off as nearly all of the others are.
+        const FAR: f64 = 20.0;
+        let (look, shows) = (&self.look.views[view], self.shows(view));
+        let all = parts.all.iter().filter(|p| look.shows.shapes && shows(&p.object));
+        let all: Vec<_> = all
+            .filter_map(|p| Some((&p.object, Parts::bounds(std::iter::once(p))?)))
+            .filter(|(_, (low, high))| low.iter().chain(high).all(|x| x.is_finite()))
+            .collect();
+        if all.len() < 3 {
+            return HashSet::new();
+        }
+        let ends = |b: &(V3, V3), i: usize| (b.0[i] + b.1[i]) / 2.0;
+        let middle: V3 = std::array::from_fn(|i| {
+            let mut at: Vec<f64> = all.iter().map(|(_, b)| ends(b, i)).collect();
+            *at.select_nth_unstable_by(all.len() / 2, f64::total_cmp).1
+        });
+        let off = |b: &(V3, V3)| {
+            let far = |i: usize| (b.0[i] - middle[i]).abs().max((b.1[i] - middle[i]).abs());
+            far(0).hypot(far(1)).hypot(far(2))
+        };
+        let mut far: Vec<f64> = all.iter().map(|(_, b)| off(b)).collect();
+        let most = (all.len() * 9 / 10).min(all.len() - 2);
+        let usual = *far.select_nth_unstable_by(most, f64::total_cmp).1;
+        let strays = all.iter().filter(|(_, b)| off(b) > usual * FAR);
+        strays.map(|(object, _)| (*object).clone()).collect()
+    }
+
     fn frame_view(&mut self, ui: &Ui, i: usize, view: Rect, which: Option<Seen>, parts: &Parts) {
-        let found = self.bounds(parts, which, i);
+        let mut found = (which == Some(Seen::Picked))
+            .then(|| self.bounds(parts, which, i))
+            .flatten();
         // what is picked may be no longer there, or have no shape yet
-        let found = found.or_else(|| self.bounds(parts, Some(Seen::All), i));
+        if found.is_none() {
+            let strays = self.strays(parts, i);
+            if let Some(one) = strays.iter().next() {
+                let name = self.now.scene.label(one);
+                let text = match strays.len() {
+                    1 => format!("{name} is so far away that it is left out. Pick it and frame it to see it"),
+                    n => format!("{name} and {} more are so far away that they are left out", n - 1),
+                };
+                self.desk.tell(&text, false);
+                let mut near = parts.clone();
+                near.all = near
+                    .all
+                    .iter()
+                    .filter(|p| !strays.contains(&p.object))
+                    .cloned()
+                    .collect();
+                found = self.bounds(&near, Some(Seen::All), i);
+            } else {
+                found = self.bounds(parts, Some(Seen::All), i);
+            }
+        }
         // The part of the view that nothing lies over.
         let mut free = view;
         if view.w > 420.0 && view.h > 260.0 {
@@ -704,6 +760,34 @@ impl Inside {
         }
     }
 
+    /// A 3D mouse moves what is in the middle of the view, as if it had it under its cap. It works beside the other mouse.
+    pub(crate) fn puck(&mut self, ui: &mut Ui, i: usize, area: Rect, parts: &Parts) {
+        /// So little is a cap that rests.
+        const RESTS: f32 = 0.04;
+        let push = ui.input.push.map(|p| if p.abs() < RESTS { 0.0 } else { f64::from(p) });
+        if push == [0.0; 6] {
+            self.hand.puck = None;
+            return;
+        }
+        ui.again(0.0);
+        let before = self.hand.puck.replace(ui.input.time);
+        if before.is_none()
+            && let Ok(reach) = self.reach(i, parts, [0.0; 2])
+        {
+            let held = self.held(i, [0.0; 2], Some(reach));
+            let c = &mut self.look.views[i].camera;
+            c.aim(c.place(held)[2].max(Camera::NEAR));
+            c.target = held;
+        }
+        let time = before.map_or(0.0, |b| (ui.input.time - b).clamp(0.0, 0.1));
+        let [side, up, near, tilt, turn, _] = push.map(|p| p * time);
+        self.for_the_tool(ui, i, area);
+        let about = self.look.views[i].camera.target;
+        self.slide(i, about, [side, -up]);
+        self.zoom(i, about, near * 10.0);
+        self.turn(i, about, [turn * 0.7, tilt * 0.7]);
+    }
+
     /// The mouse and the wheel move the view. True when they are taken, and nothing else should have them.
     pub(crate) fn navigate(&mut self, ui: &mut Ui, i: usize, view: Rect, touch: &Touch, parts: &Parts) -> bool {
         let tall = f64::from(view.h.max(1.0));
@@ -893,9 +977,12 @@ impl Inside {
         walk.speed = (walk.speed * 1.2f64.powf(f64::from(wheel))).clamp(1e-3, 1e4);
         let turned = ui.moved().map(|m| f64::from(m / view.h.max(1.0)) * 1.5);
         let key = |all: [&str; 2]| f64::from(u8::from(all.iter().any(|k| ui.down(k))));
-        let ahead = key(["W", "Up"]) - key(["S", "Down"]);
-        let side = key(["D", "Right"]) - key(["A", "Left"]);
-        let high = key(["E", "E"]) - key(["Q", "Q"]);
+        // a 3D mouse goes and looks where its cap is pushed and turned
+        let push = ui.input.push.map(f64::from);
+        let ahead = key(["W", "Up"]) - key(["S", "Down"]) - push[2];
+        let side = key(["D", "Right"]) - key(["A", "Left"]) + push[0];
+        let high = key(["E", "E"]) - key(["Q", "Q"]) + push[1];
+        let turned = [turned[0] - push[4] * time, turned[1] - push[3] * time];
         let pace = match (ui.input.shift, ui.input.alt) {
             (true, _) => 5.0,
             (_, true) => 0.2,
@@ -934,6 +1021,12 @@ impl Inside {
         }
     }
 
+    /// The point the view turns about, while it does.
+    pub(crate) fn turns_about(&self) -> Option<V3> {
+        let grip = self.hand.grip.as_ref()?;
+        (grip.way == Way::Turn && grip.began).then_some(grip.held)
+    }
+
     /// What this view does that a person could forget.
     pub(crate) fn view_signs(&self, i: usize) -> Vec<(String, Color)> {
         let look = &self.look.views[i];
@@ -946,6 +1039,9 @@ impl Inside {
             ));
             all.push("W A S D: go, Q E: down and up, Shift: faster, Alt: slower, Space: jump to what is ahead".into());
             all.push("Click: stay here, Escape: go back".into());
+        }
+        if look.xray {
+            all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));
         }
         if self.hand.zooms {
             all.push("Draw a box to fill the view with it. Escape: don't".into());

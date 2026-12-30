@@ -47,6 +47,8 @@ pub struct Stroke {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// It is still down from before.
+    pub again: bool,
 }
 
 impl Stroke {
@@ -90,6 +92,8 @@ pub struct Input {
     pub alt: bool,
     /// The keys that are down, by where they are: "W" is the key that types W on an American keyboard.
     pub down: Vec<String>,
+    /// How far a 3D mouse is pushed and turned, from -1 to 1: to the right, up, toward the person, then about these.
+    pub push: [f32; 6],
     pub events: Vec<Event>,
 }
 

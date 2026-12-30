@@ -293,11 +293,11 @@ undoes the person's step.
 
 ### 14. Picking and tools
 
-*A person can* pick by click, again for what lies behind, by box and lasso, by kind and by name, hide and isolate, and drag with typed numbers, axis locks and fine steps, past the edge of the screen. Escape always gives back what was there.
+Done, see DESIGN.md. Left for others:
 
-One rule for how every tool starts, shows, confirms and cancels, so each tool of stage 4 has it for free. What is under the pointer is found on a worker, never waited for.
-
-*Passes if* its lists do; every tool there is goes through one test: cancel at each moment gives back scene, pick and undo as they were (only *Duplicate* leaves its copy, as in Blender, and says so), a confirmed drag is one step, and a change of nothing is none; a box over 50,000 objects takes under 50 ms; the window never waits.
+- The step or part inside a shape under the pointer (S-009's double-click) needs faces that know their step (10, 11). Until then a pick is a whole object and the node that makes it.
+- The keys a running tool takes are fixed, and the distance after which a click is a drag is too: they become preferences with 17.
+- How it feels on the owner's PC, and the box over many real shapes there, are not tried yet.
 
 ### 15. Numbers
 
@@ -319,10 +319,7 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 
 ### 18. Looking around
 
-*A person can* turn about what is under the pointer, zoom and slide without getting stuck, frame, look from the sides, walk, look through a camera, split the view in several, and use a pen, a touchpad, a 3D mouse or no middle button. Navigation starts as in Blender; the ways of Maya, 3ds Max
-and Houdini are presets.
-
-*Passes if* its lists do; a drag that turns the view never edits; looking close at 0.1 mm and at a whole town never loses the thing in sight; four views while dragging keep the pace of one at 4K.
+Done, see DESIGN.md. The pace at 4K on the owner's PC, a real pen, touchpad and 3D mouse are not tried yet.
 
 ### 19. Panels and windows
 
