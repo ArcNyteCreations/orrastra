@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::{Cells, Packed};
+use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Work};
 use orrastra_scene::{Matrix, Name};
 
@@ -137,8 +138,9 @@ pub struct Viewer {
     outside: Paint,
     inside: Paint,
     behind: Paint,
-    /// The same three for shapes one looks through.
-    thin: [Paint; 3],
+    mesh: Paint,
+    /// The same four for shapes one looks through.
+    thin: [Paint; 4],
     store: Buffer,
     used: u64,
     /// What is in the store.
@@ -168,11 +170,33 @@ const SORTS: u64 = 2_000_000;
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
 
-/// What of a scene is in a picture, for the card: `outside` of so many boxes the eye is, then come those it is in.
+/// What of a scene is in a picture, for the card, in the order it is drawn.
 struct Listed {
     things: u64,
-    outside: u32,
-    inside: u32,
+    runs: Vec<Run>,
+}
+
+/// Things drawn at once: so many from `start` on.
+struct Run {
+    what: What,
+    start: usize,
+    many: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    /// Recipes, the eye outside their box.
+    Outside,
+    /// Recipes, the eye in their box.
+    Inside,
+    /// One mesh of so many corners, in all of its places.
+    Mesh(u32),
+}
+
+/// The rows of a part of a picture.
+fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
+    let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+    row(part)..row(part + 1)
 }
 
 impl Viewer {
@@ -199,10 +223,12 @@ impl Viewer {
             outside: paint("corner", "color")?,
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
+            mesh: paint("mesh_corner", "mesh_color")?,
             thin: [
                 thin("corner", "color_thin")?,
                 thin("corner_inside", "color_thin")?,
                 thin("whole", "behind")?,
+                thin("mesh_corner", "mesh_thin")?,
             ],
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
@@ -255,7 +281,7 @@ impl Viewer {
         parts: u32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size)?;
+            let list = me.list(work, shown, size, rows(size, part, parts))?;
             me.paint(work, shown, held, &list, part, parts, None)?;
             Ok(part + 1 == parts)
         })
@@ -273,7 +299,7 @@ impl Viewer {
         most: f32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size)?;
+            let list = me.list(work, shown, size, 0..size[1].max(1))?;
             let small = size.map(|s| s.max(1).div_ceil(Self::ROUGH));
             if me.rough.len() <= view {
                 me.rough.resize_with(view + 1, Vec::new);
@@ -362,13 +388,15 @@ impl Viewer {
         }
     }
 
-    fn list(&self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<Listed> {
+    fn list(&self, work: &mut Work, shown: &Shown, size: [u32; 2], rows_now: Range<u32>) -> Result<Listed> {
         let eye = &shown.eye;
         let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
         let view = Self::view(shown, size.map(|s| s.max(1)));
         let View { right, up, back, .. } = view;
         let picked: HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
+        // in the order they come, or two in the same plane would flicker
+        let (mut meshes, mut known) = (Vec::<(&Arc<Body>, Vec<Thing>)>::new(), HashMap::new());
         for (object, Placed { at, body }) in shown
             .parts
             .all
@@ -425,23 +453,68 @@ impl Viewer {
                 turn,
                 back: there,
             };
+            if body.is_mesh() {
+                // a mesh with many corners isn't gone through for a strip that it doesn't reach
+                let ends = [dot(up) - reach, dot(up) + reach].map(|high| {
+                    let deep = if eye.flat {
+                        [1.0; 2]
+                    } else {
+                        [ahead - reach, ahead + reach]
+                    };
+                    deep.map(|d| (1.0 - high / (d * view.spread)) * 0.5 * view.size[1])
+                });
+                let ends = ends.as_flattened();
+                let end = |f: fn(f32, f32) -> f32| ends.iter().copied().reduce(f).expect("there are four");
+                let close = !eye.flat && ahead <= reach;
+                if close || end(f32::min) < rows_now.end as f32 + 1.0 && end(f32::max) > rows_now.start as f32 - 1.0 {
+                    if shown.xray.is_some() {
+                        things.push((ahead - reach, What::Mesh(body.many), thing));
+                        continue;
+                    }
+                    let i = *known.entry(body).or_insert_with(|| {
+                        meshes.push((body, vec![]));
+                        meshes.len() - 1
+                    });
+                    meshes[i].1.push(thing);
+                }
+                continue;
+            }
             // the eye in its own space, with 2 mm to spare
             let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
             let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
             let inside = !eye.flat && (0..3).all(inside);
-            if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
+            if inside {
+                around.push(thing);
+            } else {
+                things.push((ahead - reach, What::Outside, thing));
+            }
         }
         // the nearest first, so the card can skip most of what is hidden
         things.sort_by(|a, b| a.0.total_cmp(&b.0));
         if shown.xray.is_some() {
             things.reverse(); // what is in front goes over the rest
         }
-        let (outside, inside) = (things.len() as u32, around.len() as u32);
-        let list: Vec<Thing> = things.into_iter().chain(around).map(|t| t.1).collect();
+        let meshes = meshes
+            .into_iter()
+            .flat_map(|(body, places)| places.into_iter().map(|t| (What::Mesh(body.many), t)));
+        let things = things.into_iter().map(|(_, what, t)| (what, t));
+        let around = around.into_iter().map(|t| (What::Inside, t));
+        let (mut list, mut runs) = (vec![], Vec::<Run>::new());
+        for (what, thing) in meshes.chain(things).chain(around) {
+            let same = |last: &Thing| !matches!(what, What::Mesh(_)) || last.field.steps == thing.field.steps;
+            match runs.last_mut() {
+                Some(run) if run.what == what && list.last().is_some_and(same) => run.many += 1,
+                _ => runs.push(Run {
+                    what,
+                    start: list.len(),
+                    many: 1,
+                }),
+            }
+            list.push(thing);
+        }
         Ok(Listed {
             things: work.put(&list)?,
-            outside,
-            inside,
+            runs,
         })
     }
 
@@ -504,24 +577,21 @@ impl Viewer {
             field: Field::default(),
         };
         let clear = (part == 0).then_some([0.0; 4]);
-        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
-        let [outside, inside, behind] = if shown.xray.is_some() {
-            [&self.thin[0], &self.thin[1], &self.thin[2]]
-        } else {
-            [&self.outside, &self.inside, &self.behind]
+        let [outside, inside, behind, mesh] = match &self.thin {
+            [outside, inside, behind, mesh] if shown.xray.is_some() => [outside, inside, behind, mesh],
+            _ => [&self.outside, &self.inside, &self.behind, &self.mesh],
         };
-        work.paint(color, (!shown.xray.is_some()).then_some(depth), clear, |p| {
-            p.only(row(part)..row(part + 1));
+        work.paint(color, shown.xray.is_none().then_some(depth), clear, |p| {
+            p.only(rows(size, part, parts));
             p.draw(behind, &told, 3, 1);
-            if list.outside > 0 {
-                p.draw(outside, &told, 36, list.outside);
-            }
-            if list.inside > 0 {
-                let rest = Told {
-                    things: told.things + u64::from(list.outside) * size_of::<Thing>() as u64,
-                    ..told
+            for run in &list.runs {
+                let things = told.things + run.start as u64 * size_of::<Thing>() as u64;
+                let (paint, corners) = match run.what {
+                    What::Outside => (outside, 36),
+                    What::Inside => (inside, 36),
+                    What::Mesh(corners) => (mesh, corners),
                 };
-                p.draw(inside, &rest, 36, list.inside);
+                p.draw(paint, &Told { things, ..told }, corners, run.many);
             }
         });
         Ok(told)
@@ -530,8 +600,13 @@ impl Viewer {
     /// Sees to it that the card has every body.
     fn keep(&mut self, work: &mut Work, parts: &Parts) -> Result<()> {
         let bytes = |b: &Body| {
-            let steps = size_of_val(&*b.packed) as u64;
-            (steps, (b.cells.many() * Cells::BYTES).next_multiple_of(16))
+            let [steps, corners] = b.data().map(|d| d.len() as u64);
+            let rest = if b.is_mesh() {
+                corners
+            } else {
+                b.cells.many() * Cells::BYTES
+            };
+            (steps, rest.next_multiple_of(16))
         };
         let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
             let mut seen = HashSet::new();
@@ -573,8 +648,9 @@ impl Viewer {
         for body in add {
             let (steps, cells) = bytes(&body);
             let at = (self.used - start) as usize;
-            let packed: &[Packed] = &body.packed;
-            data[at..at + steps as usize].copy_from_slice(bytemuck::cast_slice(packed));
+            let [first, second] = body.data();
+            data[at..at + steps as usize].copy_from_slice(first);
+            data[at + steps as usize..][..second.len()].copy_from_slice(second);
             let field = Field {
                 steps: base + self.used,
                 cells: base + self.used + steps,
@@ -585,7 +661,7 @@ impl Viewer {
             };
             if body.sorts() {
                 sorts.push(field);
-            } else {
+            } else if !body.is_mesh() {
                 // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
                 let cell = [(1u32 << body.many) - 1, 0, 0, 0, 1.0e6f32.to_bits(), 1.0f32.to_bits()];
                 let all = &mut data[at + steps as usize..][..(body.cells.many() * Cells::BYTES) as usize];

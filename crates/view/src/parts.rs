@@ -9,10 +9,12 @@ use anyhow::Result;
 use orrastra_field::{
     Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
 };
+use orrastra_geometry::Geometry;
 use orrastra_nodes::{Data, Outcome, Results, Want};
 use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
 
 use crate::body::{Body, Round, RoundKind};
+use crate::mesh::Mesh;
 
 const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
@@ -36,7 +38,24 @@ pub struct Bodies {
     pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
-    from: Arc<Shape>,
+    from: Source,
+}
+
+/// What came out of the node.
+#[derive(Clone)]
+enum Source {
+    Shape(Arc<Shape>),
+    Geometry(Arc<Geometry>),
+}
+
+impl Source {
+    fn same(&self, other: &Source) -> bool {
+        match (self, other) {
+            (Source::Shape(a), Source::Shape(b)) => Arc::ptr_eq(a, b),
+            (Source::Geometry(a), Source::Geometry(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -125,10 +144,10 @@ impl Parts {
                         all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
-                    let before = old.shapes.get(node).filter(|s| Arc::ptr_eq(&s.from, from));
+                    let before = old.shapes.get(node).filter(|s| s.from.same(&from));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(from, &mut bodies)?),
+                        None => Arc::new(Bodies::of(&from, &mut bodies, &stop)?),
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
@@ -201,7 +220,9 @@ impl Parts {
                 }
                 if enter <= leave {
                     let meters = unit / MM / long;
-                    let from = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32); // near it, where numbers are finer
+                    // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+                    let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
+                    let from = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32);
                     near.push((enter * meters, part, p, from, way.map(|x| x as f32), meters));
                 }
             }
@@ -254,27 +275,37 @@ fn want(node: &Name) -> Want {
     }
 }
 
-/// The first shape that came out.
-fn shape_of(outcome: &Outcome) -> Option<&Arc<Shape>> {
-    outcome
-        .data
-        .iter()
-        .flat_map(|all| all.iter())
-        .find_map(|data| match data {
-            Data::Field(shape) => Some(shape),
-            _ => None,
-        })
+/// The first shape or geometry that came out.
+fn shape_of(outcome: &Outcome) -> Option<Source> {
+    let mut all = outcome.data.iter().flat_map(|all| all.iter());
+    all.find_map(|data| match data {
+        Data::Field(shape) => Some(Source::Shape(shape.clone())),
+        Data::Geometry(geometry) => Some(Source::Geometry(geometry.clone())),
+        _ => None,
+    })
 }
 
 impl Bodies {
-    fn of(from: &Arc<Shape>, bodies: &mut HashSet<Arc<Body>>) -> Result<Bodies> {
+    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Bodies> {
+        let shape = match from {
+            Source::Shape(shape) => shape,
+            Source::Geometry(geometry) => {
+                let (mesh, at) = Mesh::of(geometry, stop)?;
+                let body = Body::mesh(mesh).map(|body| known(body, bodies, stop)).transpose()?;
+                return Ok(Bodies {
+                    bodies: body.into_iter().map(|body| Placed { at, body }).collect(),
+                    partly: false,
+                    from: from.clone(),
+                });
+            }
+        };
         let mut making = Making {
             left: VISITS,
             partly: false,
             points: vec![],
         };
         let mut placed = vec![];
-        for group in making.groups(from, &Frame::NONE, 0) {
+        for group in making.groups(shape, &Frame::NONE, 0) {
             let at = group[0].at;
             let mut made = vec![];
             if let What::Round(round) = group[0].what {
@@ -289,16 +320,8 @@ impl Bodies {
                     made.push(Body::recipe(making.recipe(steps))?);
                 }
             }
-            for mut body in made.into_iter().flatten() {
-                let body = match bodies.get(&body) {
-                    Some(known) => known.clone(),
-                    None => {
-                        body.prepare();
-                        let body = Arc::new(body);
-                        bodies.insert(body.clone());
-                        body
-                    }
-                };
+            for body in made.into_iter().flatten() {
+                let body = known(body, bodies, stop)?;
                 placed.push(Placed { at, body });
             }
         }
@@ -308,6 +331,17 @@ impl Bodies {
             from: from.clone(),
         })
     }
+}
+
+/// The one of `bodies` that is the same. A new one is made ready to draw.
+fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Arc<Body>> {
+    if let Some(known) = bodies.get(&body) {
+        return Ok(known.clone());
+    }
+    body.prepare(stop)?;
+    let body = Arc::new(body);
+    bodies.insert(body.clone());
+    Ok(body)
 }
 
 /// A long tube as many short ones, so the card can sort them into its cells and look at the near ones only.
