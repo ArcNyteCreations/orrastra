@@ -15,8 +15,12 @@ scenes, made by a script.
 | `answers/node-types.jsonl` | All 524 node types: inputs, outputs, and settings with their limits and defaults |
 | `answers/node-results.jsonl` | Each node type's result with default settings, with nothing wired in where it allows that |
 | `answers/node-seconds.jsonl` | How long each of those took |
+| `answers/nodes/FAMILY.jsonl` | The 198 node types of stage 2 with other settings, real and wrong things wired in, and at frames 0, 1 and 24: one case a line |
+| `answers/nodes/sources.json`, `sources.jsonl` | The small nodes that are wired into those cases, and all that each of them gives at frame 0 |
+| `answers/nodes/no-difference.jsonl` | Settings that never changed an answer there, however they were tried: those cases don't prove that the setting works |
 | `answers/pictures/NAME.png` | The final render of a scene at frame 0: 320 x 180, 256 samples a pixel, seed 0, not denoised |
 | `answers/pictures.jsonl` | Which node was shown, for a scene saved with none shown |
+| `files` | A picture, a sound, a lamp and three texts for the nodes that read files, made by `cases.py` |
 | `export.py` | Wrote all of `answers`; run by the old app's own Python. The node types were done in four parts to save memory, then put together in order |
 
 ## Reading a result
@@ -30,6 +34,18 @@ scenes, made by a script.
 - `{"is": "Settlement"}` and the like: a thing of the old code with no plain meaning. Only its kind is noted. **40 of the 470
   results in `node-results.jsonl` hold no more than that** (all of `camera_*`, most of `skin_*` and `plant*`), so they say that
   the node works, not that its result is right. Don't count them as checked.
+
+## A case in `answers/nodes`
+
+- `nodes` has the node under test, `it`, and in a loop the few it needs around it: `type`, `params` (only what differs from the defaults), `keys`
+  (`[frame, value, kind]` for each keyed setting) and `muted`. `wires` are `[node.output, node.input]`. A node named there but not in
+  `nodes` is one of `sources.json`, with the wires that lead to it. `frame` is 0 when it is not given, at 24 frames a second.
+- `result` has every output of `it`, or only the one that `read` names. `refused` is the error text and `when` says where it came up: `set` (the setting
+  or wire is not accepted), `worked out`, or `broke` (a slip in the old code, nothing to copy). `FILES` stands for the folder `files`.
+- A value is worked out on the 12 points of the source that `on` names, one row a point; `everywhere` is one answer for all of them.
+- A geometry's `same_as` names what is exactly as in a source wired straight in, so only the rest is written out. An attribute of up to 12 rows
+  has them all; a longer one is an array as above. `made_real` is a geometry of copies after making them real.
+- A field also has `rays` (start, way, how far to the surface, none for a miss) and `tags` (what its parts are made of).
 
 ## Where an object stands
 
@@ -45,6 +61,7 @@ switched on, also in renders) and `outputs` (Effect Output nodes, always drawn).
 
 ## What these are good for
 
+- `cases.py OUT TYPES.txt` makes `answers/nodes` again in about three minutes; two runs with different hash seeds gave the same files.
 - Every node result was worked out twice with a different hash seed, and gave the same answer. One render was made twice too, the same to the pixel.
 - They came from Linux on a 4-core cloud machine without a graphics card, renders on Mesa's lavapipe. So the times are
   the processor's, for finding a slow spot, not for a race on another PC, and render times were not kept.
