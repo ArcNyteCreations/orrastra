@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! From a scene to what there is to do, with the key of each result. Nothing is worked out here.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
+
+use crate::channels::setting_at;
+use crate::key::KeyMaker;
+use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
+
+/// Finds the code for a type.
+pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
+
+/// All that a result is made from. Two nodes that do the same with the same have the same key, and share the result.
+pub(crate) struct Spec {
+    /// The node, or one of those that share the result.
+    pub node: Name,
+    pub key: Key,
+    pub how: How,
+    /// The input it goes to, what comes in there, and by which of its outputs.
+    pub inputs: Vec<(usize, Arc<Spec>, usize)>,
+}
+
+pub(crate) enum How {
+    Code {
+        code: &'static NodeCode,
+        kind: &'static NodeKind,
+        settings: Vec<Value>,
+        muted: bool,
+        time: Option<Time>,
+        /// For a type that has what comes before it worked out itself.
+        within: Option<Within>,
+    },
+    /// There already.
+    There(Vec<Data>),
+    /// The facts about each thing that comes in.
+    Facts,
+    Cannot(Wrong),
+}
+
+/// The graph a node is in, as it is worked out.
+#[derive(Clone)]
+pub(crate) struct Within {
+    pub scene: Scene,
+    pub time: Time,
+    pub given: Arc<HashMap<Name, Given>>,
+}
+
+impl Spec {
+    /// Whether its inputs have to be there before it can begin.
+    pub fn waits(&self) -> bool {
+        !matches!(self.how, How::Code { within: Some(_), .. })
+    }
+
+    pub fn quick(&self) -> bool {
+        match &self.how {
+            How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick),
+            How::Code { muted: true, .. } | How::Facts => false, // joining and measuring go through all rows
+            How::There(_) | How::Cannot(_) => true,
+        }
+    }
+
+    pub fn facts(self: &Arc<Spec>) -> Arc<Spec> {
+        let outputs = match &self.how {
+            How::Code { kind, .. } => kind.outputs.len(),
+            _ => 0,
+        };
+        Arc::new(Spec {
+            node: self.node.clone(),
+            key: self.key.beside("facts"),
+            how: How::Facts,
+            inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
+        })
+    }
+}
+
+impl Drop for Spec {
+    /// Without calling itself for each node before another, for which a long chain has too many.
+    fn drop(&mut self) {
+        let mut left = std::mem::take(&mut self.inputs);
+        while let Some((_, spec, _)) = left.pop() {
+            if let Some(mut spec) = Arc::into_inner(spec) {
+                left.append(&mut spec.inputs);
+            }
+        }
+    }
+}
+
+/// The nodes of a scene that were asked for so far, and all before them. Kept from version to version, so only what changed is
+/// looked at again.
+pub(crate) struct Plan {
+    codes: Codes,
+    within: Within,
+    found: HashMap<Name, Arc<Spec>>,
+    /// Those that change with the frame.
+    timed: HashSet<Name>,
+    /// By node: whose expressions read its settings.
+    read_by: HashMap<Name, HashSet<Name>>,
+}
+
+impl Plan {
+    pub fn new(codes: &Codes, within: Within) -> Plan {
+        Plan {
+            codes: codes.clone(),
+            within,
+            found: HashMap::new(),
+            timed: HashSet::new(),
+            read_by: HashMap::new(),
+        }
+    }
+
+    pub fn nodes(&self) -> usize {
+        self.found.len()
+    }
+
+    pub fn go_to(&mut self, scene: Scene, time: Time) {
+        let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
+        if self.within.time != time {
+            changed.extend(self.timed.drain());
+        }
+        (self.within.scene, self.within.time) = (scene, time);
+        while let Some(name) = changed.pop() {
+            let readers = self.read_by.remove(&name).into_iter().flatten();
+            changed.extend(readers);
+            // One that nobody asked for has nothing behind it that somebody asked for.
+            if self.found.remove(&name).is_some() {
+                changed.extend(self.within.scene.wires_out(&name).map(|w| w.to.clone()));
+            }
+        }
+    }
+
+    /// What there is to do for a node. Goes as deep as the graph is, with a list of its own.
+    pub fn spec(&mut self, name: &Name) -> Arc<Spec> {
+        if let Some(known) = self.found.get(name) {
+            return known.clone();
+        }
+        // each node on the way, what comes into it, and how much of that was looked at
+        let mut path = vec![(name.clone(), self.before(name), 0)];
+        let mut on_path = HashMap::from([(name.clone(), 0)]);
+        let mut circle: HashSet<Name> = HashSet::new();
+        while let Some((here, before, at)) = path.last_mut() {
+            if let Some((_, from, _)) = before.get(*at) {
+                *at += 1;
+                if self.found.contains_key(from) {
+                    continue;
+                }
+                let from = from.clone();
+                if let Some(start) = on_path.get(&from) {
+                    circle.extend(path[*start..].iter().map(|(name, ..)| name.clone()));
+                } else {
+                    on_path.insert(from.clone(), path.len());
+                    let before = self.before(&from);
+                    path.push((from, before, 0));
+                }
+                continue;
+            }
+            let (here, before) = (here.clone(), std::mem::take(before));
+            path.pop();
+            on_path.remove(&here);
+            let spec = if circle.contains(&here) {
+                cannot(&here, Wrong::Failed(CIRCLE.into()))
+            } else {
+                self.make(&here, before)
+            };
+            self.found.insert(here, Arc::new(spec));
+        }
+        self.found[name].clone()
+    }
+
+    /// The inputs of a node that count: which one, the node its wire comes from, and by which output. The first wire of an input
+    /// that takes one.
+    fn before(&self, name: &Name) -> Vec<(usize, Name, usize)> {
+        let scene = &self.within.scene;
+        let Some(to) = scene.nodes().get(name).and_then(|n| kind(&n.kind)) else {
+            return vec![];
+        };
+        if self.within.given.contains_key(name) || !self.codes.contains_key(&*to.id) {
+            return vec![];
+        }
+        let mut all: Vec<(usize, Name, usize)> = vec![];
+        for wire in scene.wires_in(name) {
+            let from = scene.nodes().get(&wire.from).and_then(|n| kind(&n.kind));
+            let out = from.map(|from| from.outputs.iter().position(|o| o.id == wire.out));
+            let Some(into) = to.inputs.iter().position(|i| i.id == wire.into) else {
+                continue; // a wire to nowhere: files can hold it
+            };
+            // of a type that no Orrastra has had, nobody knows the outputs
+            let out = match out {
+                Some(None) => continue,
+                Some(Some(out)) => out,
+                None if scene.nodes().get(&wire.from).is_none() => continue,
+                None => 0,
+            };
+            if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
+                all.push((into, wire.from.clone(), out));
+            }
+        }
+        all
+    }
+
+    fn make(&mut self, name: &Name, before: Vec<(usize, Name, usize)>) -> Spec {
+        if let Some(given) = self.within.given.get(name) {
+            return Spec {
+                node: name.clone(),
+                key: given.key,
+                how: How::There(given.data.clone()),
+                inputs: vec![],
+            };
+        }
+        let scene = &self.within.scene;
+        let Some(node) = scene.nodes().get(name) else {
+            return cannot(name, Wrong::Failed("It is not in the scene".into()));
+        };
+        let Some(kind) = kind(&node.kind) else {
+            return cannot(name, Wrong::NotYet(node.kind.clone()));
+        };
+        let Some(code) = self.codes.get(&*kind.id) else {
+            return match crate::call::unknown(kind) {
+                Some(data) => Spec {
+                    node: name.clone(),
+                    key: KeyMaker::new("unknown").text(&kind.id).done(),
+                    how: How::There(data),
+                    inputs: vec![],
+                },
+                None => cannot(name, Wrong::NotYet(kind.name.clone())),
+            };
+        };
+        let mut reads = vec![];
+        let settings = kind
+            .settings
+            .iter()
+            .map(|s| setting_at(scene, node, s, self.within.time, &mut reads));
+        let settings: Vec<Value> = settings.collect();
+        let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
+        let time = (!muted && code.reads.contains(&Reads::Time)).then_some(self.within.time);
+        let inputs: Vec<_> = before
+            .into_iter()
+            .map(|(into, from, out)| (into, self.found[&from].clone(), out))
+            .collect();
+
+        let mut key = KeyMaker::new(&kind.id);
+        key.number(u64::from(code.version)).number(u64::from(muted));
+        if !muted {
+            settings.iter().for_each(|s| {
+                key.text(&s.write_short());
+            });
+        }
+        if let Some(time) = time {
+            key.number(time.frame.to_bits()).number(time.fps.to_bits());
+        }
+        for (into, from, out) in &inputs {
+            key.number(*into as u64).key(&from.key).number(*out as u64);
+        }
+        let within = matches!(code.sort, Sort::Upstream) && !muted;
+        let how = How::Code {
+            code,
+            kind,
+            settings,
+            muted,
+            time,
+            within: within.then(|| self.within.clone()),
+        };
+        if time.is_some() {
+            self.timed.insert(name.clone());
+        }
+        for read in reads {
+            self.read_by.entry(read).or_default().insert(name.clone());
+        }
+        Spec {
+            node: name.clone(),
+            key: key.done(),
+            how,
+            inputs,
+        }
+    }
+}
+
+const CIRCLE: &str = "Its wires go in a circle";
+
+fn cannot(node: &Name, why: Wrong) -> Spec {
+    let mut key = KeyMaker::new("cannot");
+    match &why {
+        Wrong::Failed(text) => key.number(0).text(text),
+        Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
+    };
+    Spec {
+        node: node.clone(),
+        key: key.done(),
+        how: How::Cannot(why),
+        inputs: vec![],
+    }
+}

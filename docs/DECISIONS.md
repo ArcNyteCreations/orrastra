@@ -32,6 +32,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
+- **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
+- **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
+- **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
+- **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
 
 ## Open
 
@@ -54,4 +58,4 @@ What is settled in the code and why, newest last, and what is still open. Change
   limit goes into the job object that already ends the process with the app (`family.rs`).
 - **A lost graphics card** (stage 2, with the scene). Today any graphics error closes the program. `vk::Result` is kept inside each error,
   and everything can be made again from a new `Card`; what is missing is the code that does it, and keeps the scene.
-- **How "the same" is judged against the old app's answers** (stage 2 for data and nodes, stage 3 for pictures).
+- **How "the same" is judged for pictures against the old app's** (stage 3).

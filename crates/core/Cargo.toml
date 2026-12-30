@@ -8,7 +8,10 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+orrastra-jobs = { path = "../jobs" }
+orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
+orrastra-store = { path = "../store" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

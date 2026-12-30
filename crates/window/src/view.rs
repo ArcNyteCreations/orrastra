@@ -190,10 +190,19 @@ impl Inside {
             lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
             lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
         }
+        let plain = lines.len();
+        let [old, none] = self.told.get().objects;
+        if old > 0 {
+            lines.push(format!("{old} shown as before: a node failed"));
+        }
+        if none > 0 {
+            lines.push(format!("{none} not shown: a node failed or is not here yet"));
+        }
         for (i, line) in lines.iter().enumerate() {
             let y = view.y + 50.0 + i as f32 * 17.0;
+            let color = if i < plain { t::TEXT } else { t::WARNING };
             ui.write(view.x + 19.0, y + 1.0, line, Face::Plain, t::SMALL, t::APP.thin(0.8));
-            ui.write(view.x + 18.0, y, line, Face::Plain, t::SMALL, t::TEXT);
+            ui.write(view.x + 18.0, y, line, Face::Plain, t::SMALL, color);
         }
     }
 

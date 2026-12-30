@@ -4,7 +4,7 @@
 mod stage;
 
 use orrastra_core::command;
-use orrastra_scene::{Kind, Value, kind};
+use orrastra_scene::{Kind, Name, Value, kind};
 use orrastra_ui::Event;
 use stage::{Camera, Stage};
 
@@ -234,6 +234,42 @@ fn wires_are_pulled_by_hand() {
     s.go([to[0], to[1] + 200.0]);
     s.release();
     s.until(|n| n.scene.wires().count() == 0);
+}
+
+#[test]
+fn a_node_says_why_it_has_no_result() {
+    let mut s = Stage::new();
+    for (i, kind) in ["field_transform", "field_transform", "grid"].into_iter().enumerate() {
+        let at = [150.0 * i as f64, 0.0].map(Value::from).to_vec();
+        let args = [("type", kind.into()), ("at", Value::List(at.into()))];
+        s.window.desk().run("add_node", args);
+    }
+    s.until(|n| n.scene.nodes().len() == 3);
+    let reading = s.window.desk().reading();
+    let [first, second, grid] = [0, 1, 2].map(|i| reading.cards[i].name.clone());
+    let ends = [
+        ("source", &*first),
+        ("output", "field"),
+        ("target", &*second),
+        ("input", "field"),
+    ];
+    let args = ends.map(|(end, name)| (end, name.into()));
+    s.window.desk().run("connect", args);
+    s.key("Shift+F3");
+    s.until(|n| n.scene.wires().count() == 1);
+    s.click_on("Frame All");
+    let label = |name: &Name| format!("Transform Shape {name}");
+    s.click_on(&label(&second));
+    s.until(|_| true);
+    let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
+    assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
+    assert_eq!(why(&s, &label(&second)).unwrap(), format!("Waits for {first}"));
+    let mut camera = Camera::new(&s);
+    camera.save(&mut s, "why");
+    s.click_on(&format!("Grid {grid}"));
+    s.until(|_| true);
+    camera.save(&mut s, "facts");
+    assert_eq!(why(&s, &format!("Grid {grid}")), None);
 }
 
 /// Every part, drawn by the card. Pictures to look at go into the folder that ORRASTRA_PICTURES names.

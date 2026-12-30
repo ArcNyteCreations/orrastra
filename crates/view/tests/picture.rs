@@ -1,17 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the view shows, and what a click picks, are the same thing at the same place.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orrastra_core::{Camera, hall};
+use orrastra_core::{Camera, Desk, Urgency, hall};
 use orrastra_gpu::{Card, Turns};
-use orrastra_scene::{Map, Node, Scene, Value, Wire};
+use orrastra_nodes::{Time, Wrong};
+use orrastra_scene::{Map, Name, Node, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Viewer};
+
+/// What a scene looks like once all of it is worked out, and how many nodes that took.
+fn parts(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
+    static VERSION: AtomicU64 = AtomicU64::new(1);
+    let version = VERSION.fetch_add(1, Ordering::Relaxed);
+    let engine = desk.engine();
+    engine.want("view", version, scene, Time::first(scene), Urgency::View, Parts::wants);
+    loop {
+        let results = engine.results("view");
+        if results.done && results.version == version {
+            return (Parts::of(scene, &results, old, || Ok(())).unwrap(), results.worked);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 #[test]
 fn a_click_picks_what_is_seen() {
-    let parts = Parts::of(&hall(), &Parts::default(), || Ok(())).unwrap();
+    let (parts, _) = parts(&Desk::open(|| {}), &hall(), &Parts::default());
     assert_eq!(parts.all.len(), 2406);
     assert!(parts.all.iter().all(|p| !p.partly));
     let card = Arc::new(Card::open(None).unwrap());
@@ -72,6 +90,27 @@ fn a_click_picks_what_is_seen() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// The hall has 5,832 nodes. Changing the box a crate starts with is work for that crate and for nothing else.
+#[test]
+fn a_change_is_work_for_what_hangs_on_it() {
+    let desk = Desk::open(|| {});
+    let mut scene = hall();
+    let (first, all) = parts(&desk, &scene, &Parts::default());
+    let after: HashMap<Name, Name> = scene.wires().map(|w| (w.from.clone(), w.to.clone())).collect();
+    let chain = |name: &Name| std::iter::successors(Some(name), |n| after.get(*n)).count();
+    let (name, node) = scene.nodes().iter().find(|(name, _)| chain(name) > 2).unwrap();
+    let (name, mut node, chain) = (name.clone(), (**node).clone(), chain(name));
+    node.set("size", [0.5, 0.6, 0.7].into());
+    scene.set_node(&name, node);
+    let (then, worked) = parts(&desk, &scene, &first);
+    assert!(
+        all > 5000 && worked == chain,
+        "{worked} of {all} for a chain of {chain}"
+    );
+    let same = first.all.iter().zip(then.all.iter()).filter(|(a, b)| Arc::ptr_eq(a, b));
+    assert_eq!((then.all.len(), same.count()), (2406, 2405));
+}
+
 /// Shapes of every kind, moved, turned, cut and joined, and where the old app says rays meet them (tests/old-app/shapes.py).
 #[test]
 fn shapes_are_where_the_old_app_has_them() {
@@ -93,6 +132,7 @@ fn shapes_are_where_the_old_app_has_them() {
         let [from, to, into] = [0, 1, 2].map(|i| wire.list().unwrap()[i].text().unwrap());
         scene.add_wire(Wire::new(from, "field", to, into));
     }
+    let desk = Desk::open(|| {});
     let (mut met, mut wrong) = (0, vec![]);
     for rays in list("rays").chunk_by(|a, b| a.list().unwrap()[0] == b.list().unwrap()[0]) {
         let name = rays[0].list().unwrap()[0].text().unwrap();
@@ -100,7 +140,7 @@ fn shapes_are_where_the_old_app_has_them() {
         let mut object = Map::default();
         object.set("node", Value::Text(name.into()));
         one.set_object("thing", object);
-        let parts = Parts::of(&one, &Parts::default(), || Ok(())).unwrap();
+        let (parts, _) = parts(&desk, &one, &Parts::default());
         assert!(parts.all.len() == 1 && !parts.all[0].partly, "{name} is not all there");
         for ray in rays {
             let ray = ray.list().unwrap();
@@ -117,7 +157,7 @@ fn shapes_are_where_the_old_app_has_them() {
 
 /// Files can hold these; one of them once took all the memory, the other never ended.
 #[test]
-fn shapes_made_of_themselves_are_drawn_in_part() {
+fn shapes_made_of_themselves_do_no_harm() {
     let object = |scene: &mut Scene, node: &str| {
         let mut o = Map::default();
         o.set("node", Value::Text(node.into()));
@@ -142,10 +182,12 @@ fn shapes_made_of_themselves_are_drawn_in_part() {
         ring.add_wire(Wire::new(from, "field", to, into));
     }
     object(&mut ring, "a");
-    for scene in [twice, ring] {
-        let parts = Parts::of(&scene, &Parts::default(), || Ok(())).unwrap();
-        assert!(parts.all.len() == 1 && parts.all[0].partly);
-        let again = Parts::of(&scene, &parts, || Ok(())).unwrap();
-        assert!(Arc::ptr_eq(&parts.all[0], &again.all[0]), "nothing changed");
-    }
+    let desk = Desk::open(|| {});
+    let (first, _) = parts(&desk, &twice, &Parts::default());
+    assert!(first.all.len() == 1 && first.all[0].partly);
+    let (again, _) = parts(&desk, &twice, &first);
+    assert!(Arc::ptr_eq(&first.all[0], &again.all[0]), "nothing changed");
+    assert!(parts(&desk, &ring, &Parts::default()).0.all.is_empty());
+    let why = desk.engine().results("view").wrong["a"].clone();
+    assert_eq!(why, Wrong::Failed("Its wires go in a circle".into()));
 }

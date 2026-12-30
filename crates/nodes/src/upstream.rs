@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+use orrastra_geometry::Bench;
+use orrastra_scene::{Name, NodeKind};
+
+use crate::plan::{Plan, Spec, Within};
+use crate::{Data, Engine, Key};
+
+/// What comes out of a node, given from outside instead of worked out: the turn of a loop, one piece, the frame before.
+#[derive(Clone)]
+pub struct Given {
+    /// Tells it from everything else that could be given, for it goes into the key of all that is made from it.
+    pub key: Key,
+    /// One for each output.
+    pub data: Vec<Data>,
+}
+
+/// The graph before a node, which that node has worked out as often as it wants. All of it happens in the node's own job, so
+/// nothing waits for anything else; a big node in it still shares its rows out.
+pub struct Upstream<'a> {
+    pub(crate) engine: &'a Engine,
+    pub(crate) bench: &'a Bench,
+    pub(crate) within: &'a Within,
+    pub(crate) node: &'a Name,
+    pub(crate) kind: &'static NodeKind,
+}
+
+impl Upstream<'_> {
+    /// What comes into an input when these nodes give this. Things that don't hang on them are made once.
+    pub fn work(&self, input: &str, given: impl IntoIterator<Item = (Name, Given)>) -> Result<Vec<Data>> {
+        let mut all = HashMap::clone(&self.within.given);
+        all.extend(given);
+        let within = Within {
+            given: Arc::new(all),
+            ..self.within.clone()
+        };
+        let input = self.kind.inputs.iter().position(|i| *i.id == *input);
+        let input = input.expect("an input of this type");
+        let spec = Plan::new(self.engine.codes(), within).spec(self.node);
+        let mut made: HashMap<Key, Arc<[Data]>> = HashMap::new();
+        let here = spec.inputs.iter().filter(|(to, ..)| *to == input);
+        here.map(|(_, from, out)| self.data(from, *out, &mut made)).collect()
+    }
+
+    /// Works out one result and all it needs, unless they are there.
+    fn data(&self, spec: &Arc<Spec>, out: usize, made: &mut HashMap<Key, Arc<[Data]>>) -> Result<Data> {
+        let mut path = vec![spec.clone()];
+        while let Some(here) = path.last().cloned() {
+            if made.contains_key(&here.key) {
+                path.pop();
+                continue;
+            }
+            if let Some(known) = self.engine.known(&here.key) {
+                made.insert(here.key, known);
+                continue;
+            }
+            let needs = here.inputs.iter().filter(|_| here.waits());
+            let missing: Vec<_> = needs
+                .map(|(_, s, _)| s)
+                .filter(|s| !made.contains_key(&s.key))
+                .cloned()
+                .collect();
+            if !missing.is_empty() {
+                path.extend(missing);
+                continue;
+            }
+            let inputs: Vec<Arc<[Data]>> = match here.waits() {
+                true => here.inputs.iter().map(|(_, s, _)| made[&s.key].clone()).collect(),
+                false => vec![],
+            };
+            let did = self.engine.work(&here, &inputs, self.bench);
+            let did = did.map_err(|why| anyhow!("{}: {why}", here.node))?;
+            self.engine.keep(here.key, &did);
+            made.insert(here.key, did);
+        }
+        Ok(made[&spec.key].get(out).cloned().unwrap_or(Data::Nothing))
+    }
+}

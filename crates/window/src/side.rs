@@ -4,12 +4,14 @@
 use std::sync::Arc;
 
 use orrastra_core::RowKind;
+use orrastra_nodes::Facts;
 use orrastra_scene::{Kind, Name, Node, Setting, Value, kind};
 use orrastra_ui::accesskit::{Action, Role};
-use orrastra_ui::{Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::Inside;
 use crate::form::numeric;
+use crate::nodes::shade;
 
 /// Steps of an object shown under each other.
 const STEPS: usize = 24;
@@ -20,6 +22,8 @@ enum Line<'a> {
     /// A setting, or one number of one that has several.
     Set(&'a Name, &'a Arc<Node>, &'a Setting, Option<usize>),
     Note(String),
+    /// One line of why a node has no result.
+    Wrong(String, Color),
     Gap,
 }
 
@@ -29,9 +33,59 @@ impl Line<'_> {
             Line::Head(..) => 34.0,
             Line::Set(..) => 28.0,
             Line::Note(_) => 24.0,
+            Line::Wrong(..) => 18.0,
             Line::Gap => 8.0,
         }
     }
+}
+
+/// A text in lines no wider than this.
+fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last_mut().expect("there is one");
+        let longer = if last.is_empty() {
+            word.into()
+        } else {
+            format!("{last} {word}")
+        };
+        if last.is_empty() || ui.width(&longer, Face::Plain, t::SMALL) <= wide {
+            *last = longer;
+        } else {
+            lines.push(word.into());
+        }
+    }
+    lines
+}
+
+fn size(facts: &Facts) -> String {
+    let many = |x: u64, one, more| match x {
+        1 => format!("1 {one}"),
+        _ => format!("{} {more}", grouped(x)),
+    };
+    let mut text = many(facts.points, "point", "points");
+    if facts.faces > 0 {
+        text += &format!(", {}", many(facts.faces, "face", "faces"));
+    }
+    if let Some([low, high]) = facts.bounds {
+        let [x, y, z] = std::array::from_fn(|i| (f64::from(high[i] - low[i]) * 1000.0).round() / 1000.0);
+        text += &format!(", {x} × {y} × {z} m");
+    }
+    text
+}
+
+/// 1,234,567
+fn grouped(x: u64) -> String {
+    let digits = x.to_string();
+    let start = digits.len() % 3;
+    let mut text = digits[..start].to_string();
+    for (i, digit) in digits[start..].chars().enumerate() {
+        if i % 3 == 0 && !text.is_empty() {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 impl Inside {
@@ -264,7 +318,7 @@ impl Inside {
         side.cut_bottom(4.0);
 
         let wanted = self.settings_filter.to_lowercase();
-        let steps = self.steps(&last);
+        let (steps, told) = (self.steps(&last), self.told.get());
         let mut lines = vec![];
         for (i, name) in steps.iter().enumerate() {
             let Some((name, node)) = scene.nodes().name(name).zip(scene.nodes().get(name)) else {
@@ -281,6 +335,12 @@ impl Inside {
             }
             let open = !wanted.is_empty() || *self.folded.get(&Id::of(("open", &**name))).unwrap_or(&(i < 2));
             lines.push(Line::Head(name, node, open));
+            if let Some(wrong) = told.wrong.get(name) {
+                let why = fitted(ui, &wrong.to_string(), side.w - 36.0);
+                lines.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
+            } else if let Some((_, facts)) = told.facts.as_ref().filter(|(of, _)| of == name) {
+                lines.push(Line::Note(size(facts)));
+            }
             if open {
                 for s in &all {
                     match &s.kind {
@@ -350,6 +410,9 @@ impl Inside {
                     Line::Set(name, node, s, n) => self.setting(ui, r, name, node, s, *n),
                     Line::Note(text) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::TEXT_FAINT);
+                    }
+                    Line::Wrong(text, color) => {
+                        ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, *color);
                     }
                     Line::Gap => {}
                 }

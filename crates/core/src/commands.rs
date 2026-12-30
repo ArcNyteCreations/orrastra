@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, kind, kinds};
 
 use crate::look::{Look, Panel, Seen, Shading, Workspace};
-use crate::{Desk, Edit, State};
+use crate::{Desk, Edit, State, Urgency};
 
 /// One thing a person, a script or an AI can do.
 pub struct Command {
@@ -317,7 +317,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                         Ok(scene) => desk.put(scene, None, over),
                         Err(e) => desk.tell(&format!("{e:#}"), true),
                     };
-                    d.jobs().start("open", "Building the hall", |_| Ok(crate::hall()), put);
+                    d.jobs()
+                        .start("open", "Building the hall", Urgency::Hand, |_| Ok(crate::hall()), put);
                     Ok(())
                 }),
             )

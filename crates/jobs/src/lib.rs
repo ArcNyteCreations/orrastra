@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Long work, done by a few threads beside the window. What is under the hand goes first, and a big job is shared out: its
+//! pieces are done by whoever is free.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow, bail};
+
+/// How much someone waits for a job. The first goes before all others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Urgency {
+    /// What the hand is dragging, and what was just asked for.
+    Hand,
+    /// What the 3D view shows.
+    View,
+    /// What a panel shows.
+    Panel,
+    /// Nobody waits for it yet.
+    Ahead,
+}
+
+/// The workers. Copies are the same workers.
+#[derive(Clone)]
+pub struct Jobs(Arc<Shared>);
+
+struct Shared {
+    todo: Mutex<Todo>,
+    more: Condvar,
+    hand: Condvar, // for the one worker that takes only what is under the hand
+    ended: Condvar,
+    threads: usize,
+}
+
+#[derive(Default)]
+struct Todo {
+    waiting: [VecDeque<(Arc<Job>, Work)>; 4], // by urgency
+    all: BTreeMap<u64, Arc<Job>>,             // waiting or running
+    next: u64,
+    over: bool,
+}
+
+type Work = Box<dyn FnOnce(&Arc<Job>) + Send>;
+
+/// One piece of long work, as its worker and the window see it.
+pub struct Job {
+    pub name: Arc<str>,
+    /// Must be finished once started, such as saving: closing waits for it.
+    pub must: bool,
+    urgency: AtomicU8,
+    key: Arc<str>,
+    began: Instant,
+    stop: AtomicBool,
+    until: OnceLock<Instant>,
+    workers: Jobs,
+}
+
+impl Urgency {
+    pub const ALL: [Urgency; 4] = [Urgency::Hand, Urgency::View, Urgency::Panel, Urgency::Ahead];
+}
+
+impl Job {
+    pub fn urgency(&self) -> Urgency {
+        Urgency::ALL[usize::from(self.urgency.load(Ordering::Relaxed))]
+    }
+
+    /// Fails once the job is to stop. Ask often: after each step that takes a few milliseconds.
+    pub fn check(&self) -> Result<()> {
+        if self.stopped() {
+            bail!("stopped");
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Stops it then, if it is not over by then. Only the first time counts.
+    pub fn stop_at(&self, when: Instant) {
+        let _ = self.until.set(when);
+    }
+
+    /// Whether it was told when to stop.
+    pub fn limited(&self) -> bool {
+        self.until.get().is_some()
+    }
+
+    /// Someone waits for it more than was thought.
+    pub fn hurry(self: &Arc<Self>, urgency: Urgency) {
+        self.workers.hurry(self, urgency);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.until.get().is_some_and(|when| Instant::now() >= *when)
+    }
+
+    pub fn since(&self) -> Duration {
+        self.began.elapsed()
+    }
+
+    /// Does `count` pieces of this job on all threads that are free, and gives what came of them in their order. This thread
+    /// does pieces too, and nothing else until all are done, so no two jobs can wait for each other. A piece should take a
+    /// few milliseconds: a stop, and more urgent work, wait for one.
+    pub fn share<T: Send + 'static>(
+        self: &Arc<Self>,
+        count: usize,
+        piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<Vec<T>> {
+        let helpers = (self.workers.0.threads - 1).min(count.saturating_sub(1));
+        if helpers == 0 {
+            return (0..count).map(|i| self.check().and_then(|()| piece(i))).collect();
+        }
+        let pieces = Arc::new(Pieces {
+            next: AtomicUsize::new(0),
+            count,
+            piece,
+            done: Mutex::new(Done {
+                all: (0..count).map(|_| None).collect(),
+                working: 0,
+                wrong: None,
+            }),
+            idle: Condvar::new(),
+        });
+        for _ in 0..helpers {
+            self.help(pieces.clone());
+        }
+        while pieces.one(self) {}
+        let mut done = lock(&pieces.done);
+        while done.working > 0 {
+            done = pieces.idle.wait(done).unwrap_or_else(PoisonError::into_inner);
+        }
+        if let Some((_, e)) = done.wrong.take() {
+            return Err(e);
+        }
+        self.check()?;
+        Ok(done.all.iter_mut().map(|t| t.take().expect("all were done")).collect())
+    }
+
+    /// Has another thread do pieces, before what waits at the same urgency. After each piece it sees whether something more
+    /// urgent waits.
+    fn help<T: Send + 'static, F: Fn(usize) -> Result<T> + Send + Sync + 'static>(
+        self: &Arc<Self>,
+        pieces: Arc<Pieces<T, F>>,
+    ) {
+        let work: Work = Box::new(move |job| {
+            while pieces.one(job) {
+                if job.workers.more_urgent(job.urgency()) {
+                    return job.help(pieces);
+                }
+            }
+        });
+        let urgency = self.urgency();
+        let mut todo = lock(&self.workers.0.todo);
+        todo.waiting[urgency as usize].push_front((self.clone(), work));
+        drop(todo);
+        self.workers.0.call(urgency);
+    }
+}
+
+struct Pieces<T, F> {
+    next: AtomicUsize,
+    count: usize,
+    piece: F,
+    done: Mutex<Done<T>>,
+    idle: Condvar,
+}
+
+struct Done<T> {
+    all: Vec<Option<T>>,
+    working: usize,
+    /// Of several that fail, the first counts, so the reason is always the same.
+    wrong: Option<(usize, anyhow::Error)>,
+}
+
+impl<T, F: Fn(usize) -> Result<T>> Pieces<T, F> {
+    /// Does one that is left, if there is any.
+    fn one(&self, job: &Job) -> bool {
+        // Counted as working before it is taken, so whoever waits can't miss it.
+        lock(&self.done).working += 1;
+        let i = self.next.fetch_add(1, Ordering::Relaxed);
+        let did = (i < self.count).then(|| {
+            job.check()?;
+            let did = catch_unwind(AssertUnwindSafe(|| (self.piece)(i)));
+            did.unwrap_or_else(|_| Err(broke(&job.name)))
+        });
+        let mut done = lock(&self.done);
+        done.working -= 1;
+        let goes_on = match did {
+            None => false,
+            Some(Ok(t)) => {
+                done.all[i] = Some(t);
+                true
+            }
+            Some(Err(e)) => {
+                if done.wrong.as_ref().is_none_or(|(first, _)| i < *first) {
+                    done.wrong = Some((i, e));
+                }
+                self.next.store(self.count, Ordering::Relaxed); // the rest is of no use
+                false
+            }
+        };
+        if done.working == 0 {
+            self.idle.notify_all();
+        }
+        goes_on
+    }
+}
+
+fn broke(name: &str) -> anyhow::Error {
+    anyhow!("something in {name} broke")
+}
+
+impl Jobs {
+    /// This many workers for everything, and one more that only takes what is under the hand, so that never waits for a job to
+    /// end.
+    pub fn new(threads: usize) -> Jobs {
+        let threads = threads.max(1);
+        let jobs = Jobs(Arc::new(Shared {
+            todo: Mutex::default(),
+            more: Condvar::new(),
+            hand: Condvar::new(),
+            ended: Condvar::new(),
+            threads,
+        }));
+        for i in 0..=threads {
+            let shared = jobs.0.clone();
+            let least = if i == threads { Urgency::Hand } else { Urgency::Ahead };
+            std::thread::spawn(move || work(&shared, least));
+        }
+        jobs
+    }
+
+    /// Does `work` in any case, though nobody waits for it.
+    pub fn must<T: 'static>(
+        &self,
+        name: &str,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+        after: impl FnOnce(Result<T>) + Send + 'static,
+    ) {
+        self.add("", name, Urgency::Hand, true, work, after);
+    }
+
+    /// Does `work` when a thread is free, then calls `after` with what came of it, unless the job was stopped. A job of the
+    /// same key that is not done yet is stopped: this one replaces it. An empty key replaces nothing.
+    pub fn start<T: 'static>(
+        &self,
+        key: &str,
+        name: &str,
+        urgency: Urgency,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+        after: impl FnOnce(Result<T>) + Send + 'static,
+    ) -> Arc<Job> {
+        self.add(key, name, urgency, false, work, after)
+    }
+
+    fn add<T: 'static>(
+        &self,
+        key: &str,
+        name: &str,
+        urgency: Urgency,
+        must: bool,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+        after: impl FnOnce(Result<T>) + Send + 'static,
+    ) -> Arc<Job> {
+        let job = Arc::new(Job {
+            name: name.into(),
+            must,
+            urgency: AtomicU8::new(urgency as u8),
+            key: key.into(),
+            began: Instant::now(),
+            stop: AtomicBool::new(false),
+            until: OnceLock::new(),
+            workers: self.clone(),
+        });
+        let mut todo = lock(&self.0.todo);
+        let number = todo.next;
+        todo.next += 1;
+        let workers = self.clone();
+        let all: Work = Box::new(move |job| {
+            if job.check().is_ok() {
+                let did = catch_unwind(AssertUnwindSafe(|| work(job)));
+                let did = did.unwrap_or_else(|_| Err(broke(&job.name)));
+                if job.check().is_ok() {
+                    after(did);
+                }
+            }
+            workers.ended(number);
+        });
+        if todo.over {
+            drop(todo);
+            if must {
+                all(&job); // nobody else is left to do it
+            }
+            return job;
+        }
+        if !key.is_empty() {
+            let same = todo.all.values().filter(|j| !j.must && *j.key == *key);
+            same.for_each(|j| j.stop());
+        }
+        todo.all.insert(number, job.clone());
+        let line = &mut todo.waiting[urgency as usize];
+        match must {
+            true => line.push_front((job.clone(), all)), // a save comes before everything else
+            false => line.push_back((job.clone(), all)),
+        }
+        drop(todo);
+        self.0.call(urgency);
+        job
+    }
+
+    fn ended(&self, number: u64) {
+        let mut todo = lock(&self.0.todo);
+        todo.all.remove(&number);
+        if todo.over {
+            self.0.ended.notify_all();
+        }
+    }
+
+    fn hurry(&self, job: &Arc<Job>, urgency: Urgency) {
+        let mut todo = lock(&self.0.todo);
+        let before = job.urgency();
+        if urgency >= before {
+            return;
+        }
+        job.urgency.store(urgency as u8, Ordering::Relaxed);
+        let line = &mut todo.waiting[before as usize];
+        let (its, others) = std::mem::take(line).into_iter().partition(|(j, _)| Arc::ptr_eq(j, job));
+        *line = others;
+        let its: VecDeque<_> = its;
+        let many = its.len();
+        todo.waiting[urgency as usize].extend(its);
+        drop(todo);
+        (0..many).for_each(|_| self.0.call(urgency));
+    }
+
+    /// Whether it was ended. Nothing new begins then.
+    pub fn over(&self) -> bool {
+        lock(&self.0.todo).over
+    }
+
+    fn more_urgent(&self, than: Urgency) -> bool {
+        let todo = lock(&self.0.todo);
+        todo.waiting[..than as usize].iter().any(|line| !line.is_empty())
+    }
+
+    /// How many work on everything.
+    pub fn threads(&self) -> usize {
+        self.0.threads
+    }
+
+    /// What is waiting or running now, the oldest first.
+    pub fn now(&self) -> Vec<Arc<Job>> {
+        lock(&self.0.todo).all.values().cloned().collect()
+    }
+
+    /// Stops everything, but for what must be finished: that is waited for, so not on the window's thread.
+    pub fn end(&self) {
+        let mut todo = lock(&self.0.todo);
+        todo.all.values().filter(|j| !j.must).for_each(|j| j.stop());
+        todo.over = true;
+        self.0.more.notify_all();
+        self.0.hand.notify_all();
+        while todo.all.values().any(|j| j.must) {
+            todo = self.0.ended.wait(todo).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Shared {
+    fn call(&self, urgency: Urgency) {
+        self.more.notify_one();
+        if urgency == Urgency::Hand {
+            self.hand.notify_one();
+        }
+    }
+}
+
+fn work(shared: &Shared, least: Urgency) {
+    let more = if least == Urgency::Hand {
+        &shared.hand
+    } else {
+        &shared.more
+    };
+    loop {
+        let mut todo = lock(&shared.todo);
+        let (job, work) = loop {
+            if let Some(next) = todo.waiting[..=least as usize].iter_mut().find_map(VecDeque::pop_front) {
+                break next;
+            }
+            if todo.over {
+                return;
+            }
+            todo = more.wait(todo).unwrap_or_else(PoisonError::into_inner);
+        };
+        drop(todo);
+        work(&job);
+    }
+}
+
+/// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
