@@ -222,6 +222,19 @@ fn only_what_changed_is_worked_out() {
     assert_eq!((facts.points, facts.faces), (20_000, 2 * 9 * 999));
 }
 
+/// The wires of a node stay when another type takes its place, and count again once it has that output.
+#[test]
+fn a_wire_that_led_nowhere_is_seen_again() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "from", "value_number", []);
+    node(&mut scene, "sorted", "shape_sort", []);
+    wire(&mut scene, "from.geometry", "sorted.geometry");
+    assert!(works.work(&scene, ["sorted"]).wrong.contains_key("sorted"));
+    node(&mut scene, "from", "grid", []);
+    assert_eq!(geometry(&works.work(&scene, ["sorted"]), "sorted").points.many(), 100);
+}
+
 #[test]
 fn a_muted_node_lets_its_input_through() {
     let works = Works::new(2, 1 << 30, &[]);

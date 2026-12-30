@@ -183,11 +183,30 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
     outputs.collect()
 }
 
-/// What a type that can't be worked out yet gives: a shape goes on without it, everything else has to wait.
-pub(crate) fn unknown(kind: &NodeKind) -> Option<Vec<Data>> {
-    let outputs = kind.outputs.iter().map(|out| match &*out.carries {
-        "field" => Some(Data::Field(Shape::new(ShapeKind::Unknown, true))),
-        _ => None,
-    });
-    outputs.collect()
+/// Stands for a type of node that makes a shape and is not here yet: the first shape that comes in goes on without it, marked as
+/// not all there.
+pub(crate) static SKIPPED: NodeCode = NodeCode {
+    of: "",
+    version: 0,
+    reads: &[],
+    sort: Sort::Quick,
+    work: |call| {
+        let first = call.kind.inputs.iter().find_map(|i| call.shapes(&i.id).next());
+        let kind = match first.cloned() {
+            Some(of) => ShapeKind::Placed {
+                at: [0.0; 3],
+                degrees: [0.0; 3],
+                size: 1.0,
+                of,
+            },
+            None => ShapeKind::Unknown,
+        };
+        let shape = Data::Field(Shape::new(kind, true));
+        Ok(vec![shape; call.kind.outputs.len()])
+    },
+};
+
+/// Whether [`SKIPPED`] can stand for a type.
+pub(crate) fn skips(kind: &NodeKind) -> bool {
+    kind.outputs.iter().all(|out| *out.carries == *"field")
 }

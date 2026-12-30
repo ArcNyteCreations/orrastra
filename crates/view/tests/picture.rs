@@ -230,6 +230,23 @@ fn a_change_is_work_for_what_hangs_on_it() {
     assert_eq!((then.all.len(), same.count()), (2406, 2405));
 }
 
+/// A step that is not here yet is left out, and the rest still shows.
+#[test]
+fn a_shape_goes_through_what_is_not_here_yet() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    scene.set_node("later", shape("field_displace", "{}"));
+    scene.add_wire(Wire::new("box", "field", "later", "field"));
+    scene.set_object("thing", Object::new("thing", Some("later")));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert!(parts.all[0].shape.partly);
+    assert_eq!(
+        parts.hit([0.0, 0.0, 9.0], [0.0, 0.0, -1.0]).map(|(far, _)| far.round()),
+        Some(9.0)
+    );
+}
+
 /// Shapes of every kind, moved, turned, cut and joined, and where the old app says rays meet them (tests/old-app/shapes.py).
 #[test]
 fn shapes_are_where_the_old_app_has_them() {

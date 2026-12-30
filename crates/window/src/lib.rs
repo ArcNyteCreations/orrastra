@@ -12,7 +12,7 @@ mod view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
@@ -23,7 +23,7 @@ use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Ui, rect, theme as t};
-use orrastra_view::{Parts, Shown};
+use orrastra_view::{HOLD, Parts, Shown};
 
 use crate::side::{is_id, title};
 
@@ -42,6 +42,13 @@ pub struct Window {
 pub struct Picture {
     frame: Arc<Frame>,
     view: Option<(Shown, [u32; 2])>,
+}
+
+impl Picture {
+    /// What the 3D view shows, for tests.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.view.as_ref().map(|(shown, _)| shown)
+    }
 }
 
 /// What a file is asked for.
@@ -214,7 +221,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk.jobs().start(
             name,
             name,
-            Urgency::Hand, // short, and all workers may be busy with long nodes
+            Urgency::Window,
             move |job| work(&old, job),
             move |new| {
                 let new = new.map(|new| {
@@ -381,8 +388,13 @@ impl Inside {
         self.wanted = (number, last.cloned());
         let version = (number, engine.number());
         let of = (scene.clone(), engine.clone());
+        let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
+        if let Some(left) = held.filter(|left| !left.is_zero()) {
+            ui.again(left.as_secs_f64());
+        }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
+        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
             Parts::of(&scene, &engine.results("view"), old, || job.check())
         });

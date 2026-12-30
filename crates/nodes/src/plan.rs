@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
 
+use crate::call::{SKIPPED, skips};
 use crate::channels::setting_at;
 use crate::key::KeyMaker;
 use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
@@ -111,6 +112,10 @@ impl Plan {
         }
     }
 
+    pub fn scene(&self) -> &Scene {
+        &self.within.scene
+    }
+
     pub fn nodes(&self) -> usize {
         self.found.len()
     }
@@ -120,6 +125,14 @@ impl Plan {
         if self.within.time != time {
             changed.extend(self.timed.drain());
         }
+        // a wire of a node that is new or of another type now may have led nowhere before
+        let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
+        let other = changed
+            .iter()
+            .filter(|name| kind(&scene, name) != kind(&self.within.scene, name));
+        let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
+        let after: Vec<Name> = after.collect();
+        changed.extend(after);
         (self.within.scene, self.within.time) = (scene, time);
         self.forget(changed);
     }
@@ -190,7 +203,8 @@ impl Plan {
         let Some(to) = scene.nodes().get(name).and_then(|n| kind(&n.kind)) else {
             return vec![];
         };
-        if self.within.given.contains_key(name) || !self.codes.contains_key(&*to.id) {
+        let known = self.codes.contains_key(&*to.id);
+        if self.within.given.contains_key(name) || !known && !skips(to) {
             return vec![];
         }
         let mut all: Vec<(usize, Name, usize)> = vec![];
@@ -200,6 +214,9 @@ impl Plan {
             let Some(into) = to.inputs.iter().position(|i| i.id == wire.into) else {
                 continue; // a wire to nowhere: files can hold it
             };
+            if !known && *to.inputs[into].carries != *"field" {
+                continue;
+            }
             // of a type that no Orrastra has had, nobody knows the outputs
             let out = match out {
                 Some(None) => continue,
@@ -230,16 +247,10 @@ impl Plan {
         let Some(kind) = kind(&node.kind) else {
             return cannot(name, Wrong::NotYet(node.kind.clone()));
         };
-        let Some(code) = self.codes.get(&*kind.id) else {
-            return match crate::call::unknown(kind) {
-                Some(data) => Spec {
-                    node: name.clone(),
-                    key: KeyMaker::new("unknown").text(&kind.id).done(),
-                    how: How::There(data),
-                    inputs: vec![],
-                },
-                None => cannot(name, Wrong::NotYet(kind.name.clone())),
-            };
+        let code = match self.codes.get(&*kind.id) {
+            Some(code) => *code,
+            None if skips(kind) => &SKIPPED,
+            None => return cannot(name, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind

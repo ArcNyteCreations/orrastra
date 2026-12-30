@@ -3,9 +3,12 @@
 
 mod stage;
 
+use std::time::{Duration, Instant};
+
 use orrastra_core::command;
 use orrastra_scene::{Kind, Name, Value, kind};
 use orrastra_ui::Event;
+use orrastra_view::Parts;
 use stage::{Camera, Stage};
 
 /// The one node that is picked, and a setting of it.
@@ -467,4 +470,50 @@ fn the_picture_is_the_same_on_a_new_card() {
     let after = camera.whole(&picture, size);
     let other = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
     assert_eq!(other, 0, "so many pixels are not the same");
+}
+
+/// Each of these gives an object another shape, which is not worked out yet when the scene has changed.
+#[test]
+fn nothing_blinks_when_objects_change_their_shape() {
+    let mut s = Stage::new();
+    let tools = [
+        ("make_single_user", "duplicate_linked", 2),
+        ("apply_rotation_scale", "duplicate", 2),
+        ("cut", "duplicate", 1),
+        ("join", "duplicate", 1),
+    ];
+    for (tool, twice, left) in tools {
+        // A machine that is busy with something else may take longer than the view holds still. It is so every time only when
+        // it is our mistake.
+        let tries = [0; 3].map(|_| pictures_after(&mut s, tool, twice));
+        assert!(tries.iter().all(|t| t.last().unwrap().0 == left), "{tool}: {tries:?}");
+        assert!(tries.iter().any(|t| t.len() <= 2), "{tool}: {tries:?}");
+    }
+}
+
+/// How many objects the view shows after a tool and how wide they are together, in millimeters, each time that changes.
+fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<i64>)> {
+    s.window.desk().run("new_scene", []);
+    s.until(|n| n.scene.objects().is_empty());
+    s.window.desk().run("add_cube", []);
+    s.window.desk().run(twice, []);
+    s.window.desk().run("move", [("by", [0.5, 0.0, 0.5].into())]);
+    s.window.desk().run("scale", [("by", [1.5, 1.5, 1.5].into())]);
+    s.window.desk().run("select_all", []);
+    s.until(|n| n.picked.len() == 2);
+    let before = s.now().version;
+    s.window.desk().run(tool, []);
+    let (mut seen, mut quiet, began) = (vec![], 0, Instant::now());
+    while quiet < 10 {
+        let parts = s.step(vec![]).shown().expect("the view shows").parts.clone();
+        let wide = Parts::bounds(parts.all.iter()).map(|(low, high)| ((high[0] - low[0]) * 1000.0).round() as i64);
+        seen.push((parts.all.len(), wide));
+        seen.dedup();
+        let is_done = s.window.desk().jobs().now().is_empty() && s.now().version != before;
+        quiet = if is_done { quiet + 1 } else { 0 };
+        let notice = s.window.desk().notice();
+        assert!(began.elapsed() < Duration::from_secs(30), "{tool}: {notice:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    seen
 }

@@ -13,6 +13,8 @@ use anyhow::{Result, anyhow, bail};
 /// How much someone waits for a job. The first goes before all others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Urgency {
+    /// Keeps the window up with the scene. Short, and never the work on a node.
+    Window,
     /// What the hand is dragging, and what was just asked for.
     Hand,
     /// What the 3D view shows.
@@ -30,14 +32,15 @@ pub struct Jobs(Arc<Shared>);
 struct Shared {
     todo: Mutex<Todo>,
     more: Condvar,
-    hand: Condvar, // for the one worker that takes only what is under the hand
+    /// For the worker that takes only what is for the window, and the one that also takes what is under the hand.
+    first: [Condvar; 2],
     ended: Condvar,
     threads: usize,
 }
 
 #[derive(Default)]
 struct Todo {
-    waiting: [VecDeque<(Arc<Job>, Work)>; 4], // by urgency
+    waiting: [VecDeque<(Arc<Job>, Work)>; 5], // by urgency
     all: BTreeMap<u64, Arc<Job>>,             // waiting or running
     next: u64,
     over: bool,
@@ -62,7 +65,13 @@ pub struct Job {
 }
 
 impl Urgency {
-    pub const ALL: [Urgency; 4] = [Urgency::Hand, Urgency::View, Urgency::Panel, Urgency::Ahead];
+    pub const ALL: [Urgency; 5] = [
+        Urgency::Window,
+        Urgency::Hand,
+        Urgency::View,
+        Urgency::Panel,
+        Urgency::Ahead,
+    ];
 }
 
 impl Job {
@@ -228,20 +237,20 @@ fn broke(name: &str) -> anyhow::Error {
 }
 
 impl Jobs {
-    /// This many workers for everything, and one more that only takes what is under the hand, so that never waits for a job to
-    /// end.
+    /// This many workers for everything, one more that only takes what is under the hand or for the window, and one for the
+    /// window alone. So neither waits for something less urgent to end.
     pub fn new(threads: usize) -> Jobs {
         let threads = threads.max(1);
         let jobs = Jobs(Arc::new(Shared {
             todo: Mutex::default(),
             more: Condvar::new(),
-            hand: Condvar::new(),
+            first: Default::default(),
             ended: Condvar::new(),
             threads,
         }));
-        for i in 0..=threads {
+        let only = [Urgency::Window, Urgency::Hand];
+        for least in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)) {
             let shared = jobs.0.clone();
-            let least = if i == threads { Urgency::Hand } else { Urgency::Ahead };
             std::thread::spawn(move || work(&shared, least));
         }
         jobs
@@ -395,7 +404,7 @@ impl Jobs {
         todo.all.values().filter(|j| !j.must).for_each(|j| j.stop());
         todo.over = true;
         self.0.more.notify_all();
-        self.0.hand.notify_all();
+        self.0.first.iter().for_each(Condvar::notify_all);
         while todo.all.values().any(|j| j.must) {
             todo = self.0.ended.wait(todo).unwrap_or_else(PoisonError::into_inner);
         }
@@ -405,18 +414,12 @@ impl Jobs {
 impl Shared {
     fn call(&self, urgency: Urgency) {
         self.more.notify_one();
-        if urgency == Urgency::Hand {
-            self.hand.notify_one();
-        }
+        self.first.iter().skip(urgency as usize).for_each(Condvar::notify_one);
     }
 }
 
 fn work(shared: &Shared, least: Urgency) {
-    let more = if least == Urgency::Hand {
-        &shared.hand
-    } else {
-        &shared.more
-    };
+    let more = shared.first.get(least as usize).unwrap_or(&shared.more);
     loop {
         let mut todo = lock(&shared.todo);
         let (job, work) = loop {

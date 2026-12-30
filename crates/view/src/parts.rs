@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_field::{
@@ -67,7 +68,13 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
+    /// Since when an object has changed together with its shape, and the shape is not worked out yet.
+    pub waits: Option<Instant>,
 }
+
+/// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
+/// applying would blink otherwise.
+pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
     /// What has to be worked out to draw a scene.
@@ -76,14 +83,16 @@ impl Parts {
         nodes.into_iter().map(want).collect()
     }
 
-    /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`. `stop`
-    /// is asked now and then.
+    /// What a scene looks like, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
+    /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
     pub fn of(scene: &Scene, results: &Results, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
         let known = old.shapes.values().flat_map(|s| &s.bodies);
         let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
         let mut stand = Places::new(scene);
+        let of_now = scene.differs(&results.scene).is_empty();
+        let mut waits = false;
         for (i, (id, object)) in seen(scene).enumerate() {
             if i % 256 == 0 {
                 stop()?;
@@ -100,10 +109,20 @@ impl Parts {
                 });
                 continue;
             };
+            let before = old.places.get(id).map(|p| &old.all[*p as usize]);
+            let outcome = results.all.get(&want(node));
+            let comes = match outcome {
+                Some(outcome) => outcome.wrong.is_none() && (!of_now || outcome.old || outcome.data.is_none()),
+                None => true,
+            };
+            let place = stand.world(id, object);
+            waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
                 None => {
-                    let Some(from) = results.all.get(&want(node)).and_then(shape_of) else {
+                    let Some(from) = outcome.and_then(shape_of) else {
+                        // until its own shape is there
+                        all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
                     let before = old.shapes.get(node).filter(|s| Arc::ptr_eq(&s.from, from));
@@ -118,10 +137,9 @@ impl Parts {
             if shape.bodies.is_empty() {
                 continue;
             }
-            let place = stand.world(id, object);
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
             let selectable = scene.shows(object, "selectable");
-            if let Some(before) = old.places.get(id).map(|p| &old.all[*p as usize])
+            if let Some(before) = before
                 && before.place == place
                 && before.node == *node
                 && before.selectable == selectable
@@ -140,12 +158,20 @@ impl Parts {
                 selectable,
             }));
         }
+        let since = waits.then(|| old.waits.unwrap_or_else(Instant::now));
+        if since.is_some_and(|since| since.elapsed() < HOLD) {
+            return Ok(Parts {
+                waits: since,
+                ..old.clone()
+            });
+        }
         let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
         Ok(Parts {
             places: Arc::new(places.collect()),
             all: all.into(),
             empties: empties.into(),
             shapes: Arc::new(shapes),
+            waits: since,
         })
     }
 
