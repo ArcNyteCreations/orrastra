@@ -132,6 +132,14 @@ impl Tool {
         recipe(&self.cuts)
     }
 
+    /// Whether a mouse button holds something now: a cut, a handle, a slider or the view.
+    pub fn holds(&self) -> bool {
+        matches!(
+            self.doing,
+            Doing::Drawing { .. } | Doing::Gripping { .. } | Doing::Sliding { .. } | Doing::Looking { .. }
+        )
+    }
+
     /// The steps of the recipe to light up: the chosen cut and the one under the pointer.
     pub fn lit(&self) -> [Option<usize>; 2] {
         let first = block().len();

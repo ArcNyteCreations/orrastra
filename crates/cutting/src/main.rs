@@ -92,13 +92,19 @@ struct Open {
     speed: Arc<Speed>,
     /// The first move that no picture shows yet.
     asked: Option<Instant>,
+    /// When the numbers in the corner were last written.
+    said: Option<Instant>,
 }
 
 impl Open {
     fn show(&mut self) {
         let size = self.window.inner_size();
         self.tool.camera.size = [size.width.max(1) as f32, size.height.max(1) as f32];
-        self.tool.news = self.speed();
+        // numbers that change with every picture can't be read, and flicker
+        if self.said.is_none_or(|s| s.elapsed() > Duration::from_millis(500)) {
+            self.tool.news = self.speed();
+            self.said = Some(Instant::now());
+        }
         self.painter
             .show((shown(&self.tool, &self.letters), self.asked), size.into());
     }
@@ -169,6 +175,7 @@ impl App {
             letters,
             speed,
             asked: None,
+            said: None,
         });
         Ok(())
     }

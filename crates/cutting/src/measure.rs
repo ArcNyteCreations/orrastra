@@ -36,6 +36,7 @@ pub fn shown(tool: &Tool, letters: &Letters) -> Shown {
         camera: tool.camera,
         lit: tool.lit(),
         marks: tool.marks(letters).0,
+        held: tool.holds(),
     }
 }
 
