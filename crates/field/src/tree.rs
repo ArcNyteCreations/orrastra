@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use anyhow::Result;
+
 use crate::V3;
 
 /// Boxes in boxes, to find the few things near a place or along a ray among a great many.
@@ -19,24 +21,29 @@ struct Node {
 }
 
 const FEW: usize = 4;
+/// Sorting this many takes about a millisecond.
+const MANY: usize = 1 << 16;
 
 impl Tree {
-    /// One box, low and high corner, for each thing.
-    pub fn new(boxes: &[[V3; 2]]) -> Tree {
+    /// One box, low and high corner, for each thing. `stop` is asked now and then.
+    pub fn new(boxes: &[[V3; 2]], stop: &dyn Fn() -> Result<()>) -> Result<Tree> {
         let mut tree = Tree {
             nodes: Vec::with_capacity(boxes.len()),
             items: (0..boxes.len() as u32).collect(),
         };
         let mut items = std::mem::take(&mut tree.items);
         if !items.is_empty() {
-            tree.split(boxes, &mut items, 0);
+            tree.split(boxes, &mut items, 0, stop)?;
         }
         tree.items = items;
-        tree
+        Ok(tree)
     }
 
     /// Never deeper than the boxes can be halved.
-    fn split(&mut self, boxes: &[[V3; 2]], items: &mut [u32], first: u32) {
+    fn split(&mut self, boxes: &[[V3; 2]], items: &mut [u32], first: u32, stop: &dyn Fn() -> Result<()>) -> Result<()> {
+        if items.len() > MANY {
+            stop()?;
+        }
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
         let (mut from, mut to) = (low, high); // of the middles
         for i in items.iter() {
@@ -55,7 +62,7 @@ impl Tree {
             many: items.len() as u32,
         });
         if items.len() <= FEW {
-            return;
+            return Ok(());
         }
         let wide = |k: &usize| to[*k] - from[*k];
         let k = (0..3).max_by(|a, b| wide(a).total_cmp(&wide(b))).expect("three sides");
@@ -63,10 +70,11 @@ impl Tree {
         let middle = |i: &u32| boxes[*i as usize][0][k] + boxes[*i as usize][1][k];
         items.select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
         let (a, b) = items.split_at_mut(half);
-        self.split(boxes, a, first);
+        self.split(boxes, a, first, stop)?;
         let second = self.nodes.len() as u32;
-        self.split(boxes, b, first + half as u32);
+        self.split(boxes, b, first + half as u32, stop)?;
         (self.nodes[me].first, self.nodes[me].many) = (second, 0);
+        Ok(())
     }
 
     /// Goes through what may be nearer than `most`, roughly the nearest first. `how_far` says how far a box is away, `look`

@@ -308,7 +308,7 @@ pub(super) fn close(bench: &Bench, held: &Held, rows: &[u64], reach: f64, chain:
     const PARTS: usize = 256;
     let rows: Arc<Vec<usize>> = Arc::new(rows.iter().map(|row| *row as usize).collect());
     let place: Arc<Vec<Vector>> = Arc::new(rows.iter().map(|row| held.place[*row]).collect());
-    let points = Arc::new(Points::new(place.to_vec()));
+    let points = Arc::new(Points::new(place.to_vec(), &|| bench.job.check())?);
     let mut to = Joined::new(held.place.len());
     // what is near is found for many at once, but who takes whom goes by their order
     for first in (0..rows.len()).step_by(PART * PARTS) {
@@ -487,7 +487,7 @@ fn normals(call: &Call) -> Result<Vec<Data>> {
             };
             ensure!(other.points.many() > 0, "Wire the geometry to copy from into from");
             let n = vectors(&other, "N", up)?;
-            let near = Points::new(vectors(&other, "P", up)?);
+            let near = Points::new(vectors(&other, "P", up)?, &|| bench.job.check())?;
             let (all, parts) = (Arc::new(place.clone()), place.len().div_ceil(4096));
             let blocks = bench.job.share(parts, move |part| {
                 let mix = |p: &Vector| {

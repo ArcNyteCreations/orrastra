@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What is nearest: points among points, and the place on faces.
 
+use anyhow::Result;
 use orrastra_field::{Tree, V3};
 
 use crate::Held;
@@ -25,13 +26,13 @@ fn to_box(p: Vector) -> impl Fn(V3, V3) -> f64 {
 }
 
 impl Points {
-    /// The places are numbers of 32 bits, as columns hold them.
-    pub fn new(place: Vec<Vector>) -> Points {
+    /// The places are numbers of 32 bits, as columns hold them. `stop` is asked now and then.
+    pub fn new(place: Vec<Vector>, stop: &dyn Fn() -> Result<()>) -> Result<Points> {
         let boxes: Vec<[V3; 2]> = place.iter().map(|p| [small(*p); 2]).collect();
-        Points {
-            tree: Tree::new(&boxes),
+        Ok(Points {
+            tree: Tree::new(&boxes, stop)?,
             place,
-        }
+        })
     }
 
     /// The `many` nearest, the nearest first, each with how far it is, squared. Of two as far, the lower number.
@@ -87,8 +88,8 @@ pub struct OnFace {
 }
 
 impl Triangles {
-    /// Faces as fans round their first corner, as the old app did it.
-    pub fn new(held: &Held) -> Triangles {
+    /// Faces as fans round their first corner, as the old app did it. `stop` is asked now and then.
+    pub fn new(held: &Held, stop: &dyn Fn() -> Result<()>) -> Result<Triangles> {
         let mut corners = vec![];
         for face in (0..held.faces()).filter(|i| held.closed[*i]) {
             let all = held.face(face);
@@ -103,8 +104,8 @@ impl Triangles {
                 std::array::from_fn(|k| a[k].max(b[k]).max(c[k])),
             ]
         };
-        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>());
-        Triangles { corners, place, tree }
+        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>(), stop)?;
+        Ok(Triangles { corners, place, tree })
     }
 
     /// None when there are no faces.
@@ -175,14 +176,14 @@ mod tests {
         };
         for round in [1.0, 1000.0] {
             let all: Vec<Vector> = (0..500).map(|_| place(round)).collect();
-            let points = Points::new(all.clone());
+            let points = Points::new(all.clone(), &|| Ok(())).unwrap();
             let held = Held {
                 place: all.clone(),
                 point: (0..498).collect(),
                 start: (0..167).map(|i| i * 3).collect(),
                 closed: vec![true; 166],
             };
-            let faces = Triangles::new(&held);
+            let faces = Triangles::new(&held, &|| Ok(())).unwrap();
             for _ in 0..50 {
                 let p = place(round * 2.0);
                 let far = |q: Vector| dot(less(q, p), less(q, p));

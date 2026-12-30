@@ -517,7 +517,10 @@ fn transfer(call: &Call) -> Result<Vec<Data>> {
     let set = |new: &mut Geometry, name: &str, column| new.rows_mut(on).set(name, column);
     if from_place && source.build.closed.bits(bench)?.many() > 0 {
         let held = Arc::new(source.held(bench)?);
-        let (faces, owners) = (Arc::new(Triangles::new(&held)), Arc::new(held.owners()));
+        let (faces, owners) = (
+            Arc::new(Triangles::new(&held, &|| bench.job.check())?),
+            Arc::new(held.owners()),
+        );
         let (at, f, c) = (at(&new)?, faces.clone(), cuts.clone());
         let near = bench.job.share(cuts.blocks(), move |i| {
             let near = c.of(i).map(|row| {
@@ -581,7 +584,11 @@ fn transfer(call: &Call) -> Result<Vec<Data>> {
         }
         _ => {
             names.retain(|(_, domain)| !from_place || *domain == Domain::Point);
-            let (points, at, c) = (Points::new(at(source)?), at(&new)?, cuts.clone());
+            let (points, at, c) = (
+                Points::new(at(source)?, &|| bench.job.check())?,
+                at(&new)?,
+                cuts.clone(),
+            );
             let near = bench.job.share(cuts.blocks(), move |i| {
                 let near = c.of(i).map(|row| {
                     points
