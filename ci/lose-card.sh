@@ -41,8 +41,10 @@ same() {
 
 program=$1
 start "8 2"
-sleep 1
-before=$(seen)
+timeout 5 sh -c "until xdotool getwindowname $window | grep -q '^\*'; do sleep 0.1; done" # the cube is there
+before=
+until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 0.7; done # and nothing moves any more
+[ ! -s "$work/said" ] || { echo "too slow: the card was lost before the window came to rest"; exit 1; }
 timeout 30 sh -c "until [ \$(wc -l < $work/said) = 2 ]; do sleep 0.1; done"
 sleep 1.5 # it says what happened, for 3 seconds
 if [ "$(seen)" = "$before" ]; then echo "the person was not told"; exit 1; fi
@@ -60,7 +62,7 @@ mkdir "$work/scenes"
 shot=$work/scenes/shot.orrun
 cp "$(dirname "$0")/../crates/scene/src/empty.orrun" "$shot"
 cp "$shot" "$work/before"
-start "5 0 0" "$shot"
+start "5 3 3" "$shot"
 for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
 cat "$work/said"

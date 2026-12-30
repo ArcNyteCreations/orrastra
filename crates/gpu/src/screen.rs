@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::ffi::c_char;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use ash::prelude::VkResult;
 use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
-use crate::card::{Checker, turn};
+use crate::card::{Checker, STUCK, turn};
 use crate::{Card, Format, Image, Work};
 
 /// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
@@ -41,7 +41,7 @@ pub(crate) struct Place {
 }
 
 // SAFETY: the handles are numbers and pointers that Vulkan is given to find the window. Windows, X11 and Wayland let any
-// thread do that, and `_alive` keeps the window there.
+// thread do that, and `_alive` keeps the window there. (A Mac would not: there only the window's own thread may.)
 unsafe impl Send for Place {}
 
 /// What Vulkan needs for windows of this window system.
@@ -217,7 +217,12 @@ impl Screen {
         // `let_go` tells where the card can.
         unsafe {
             if to.let_go != vk::Fence::null() {
-                self.card.ask(|d| d.wait_for_fences(&[to.let_go], true, u64::MAX))?;
+                let began = Instant::now();
+                while let Err(e) = self.card.ask(|d| d.wait_for_fences(&[to.let_go], true, PATIENCE)) {
+                    if e != vk::Result::TIMEOUT || began.elapsed() > STUCK {
+                        return Err(e).context("the window does not let go of its image");
+                    }
+                }
                 self.card.device.reset_fences(&[to.let_go])?;
             }
             self.record(&work, picture, to.image);
@@ -360,7 +365,7 @@ impl Screen {
             if card.lets_go {
                 self.old.push(old);
             } else {
-                card.wait_idle()?; // the only way left to know that the window has let go of them
+                card.finish()?; // the only way left to know that the window has let go of them
                 self.free(old);
             }
             self.chain.chain = made.context("the window can't be drawn into")?;

@@ -67,6 +67,7 @@ fn run() -> Result<()> {
         desk: desk.clone(),
         open: None,
         failed: None,
+        left: false,
         trial: trial.then(|| words.next().map(|f| f.to_string_lossy().into_owned())),
     };
     let ran = events.run_app(&mut app);
@@ -75,7 +76,7 @@ fn run() -> Result<()> {
     let Some(why) = app.failed else { return Ok(()) };
     let now = desk.now();
     if !now.changed() {
-        return Err(why);
+        return if app.left { Ok(()) } else { Err(why) };
     }
     Err(match lost::rescue(&now) {
         Ok(file) => anyhow!(
@@ -114,6 +115,8 @@ struct App {
     desk: Desk,
     open: Option<Open>,
     failed: Option<anyhow::Error>,
+    /// The person closed it when it could not ask whether to save.
+    left: bool,
     /// It was started only to play the speed trial.
     trial: Option<Option<String>>, // and its scene
 }
@@ -137,6 +140,8 @@ struct Open {
     title: String,
     cursor: Cursor,
     asks_file: bool,
+    /// There is no graphics card right now, so no picture and no question can be shown.
+    waits: bool,
     player: Option<Player>,
 }
 
@@ -195,6 +200,7 @@ impl App {
             title: String::new(),
             cursor: Cursor::Arrow,
             asks_file: false,
+            waits: false,
             player: self.trial.clone().map(Player::new),
             window,
         };
@@ -357,12 +363,17 @@ impl ApplicationHandler<What> for App {
                 open.clocks.shown(at);
             }
             What::Painter(News::Lost) => {
+                open.waits = true;
                 open.title = "Waiting for the graphics card - Orrastra".into(); // until the next picture
                 open.window.set_title(&open.title);
             }
-            What::Painter(News::Back) => {
-                let text = "The graphics card was restarted. Nothing is lost";
-                open.inside.desk().tell(text, false);
+            What::Painter(News::Back(other)) => {
+                open.waits = false;
+                let text = match other {
+                    None => "The graphics card was restarted. Nothing is lost".into(),
+                    Some(card) => format!("Now drawing on {card}, as the graphics card is gone. Nothing is lost"),
+                };
+                open.inside.desk().tell(&text, false);
                 open.changed(false);
             }
             What::Painter(News::Broke(e)) => self.stop(events, e),
@@ -386,10 +397,17 @@ impl ApplicationHandler<What> for App {
         }
     }
 
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(open) = &mut self.open else { return };
         open.access.process_event(&open.window, &event);
         match event {
+            WindowEvent::CloseRequested if open.waits => {
+                self.left = true;
+                self.stop(
+                    events,
+                    anyhow!("Orrastra was closed while it waited for the graphics card."),
+                );
+            }
             WindowEvent::CloseRequested => {
                 if open.window.is_minimized() == Some(true) {
                     open.window.set_minimized(false); // to see the question, if there is one

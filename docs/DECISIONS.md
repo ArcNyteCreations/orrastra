@@ -32,9 +32,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
-- **A lost graphics card is replaced by the painter** (stage 2), on its own thread: whatever the driver refused, it lets go of everything, opens a card again and
-  draws the newest picture. Any refusal counts, not only "lost", because drivers don't agree on what they say after a reset; three within a minute end the program, so a mistake of ours can't
-  hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
+  draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
+  losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 
 ## Open
 

@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use ash::vk;
 use bytemuck::Pod;
 
+use crate::card::Gone;
 use crate::table::TOLD;
 use crate::things::Format;
 use crate::{Buffer, Card, Compute, Image, Memory, Paint};
@@ -173,15 +174,7 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        if self.wait(Duration::MAX).is_err() {
-            let _ = self.card.wait_idle(); // the card is lost: only the driver knows when it has let go
-        }
-        // SAFETY: the card is done with it; what was never made is null, which Vulkan ignores.
-        unsafe {
-            let d = &self.card.device;
-            d.destroy_query_pool(self.clock, None);
-            d.destroy_command_pool(self.pool, None);
-        }
+        self.card.drop_later(Gone::Turn(self.pool, self.clock));
     }
 }
 

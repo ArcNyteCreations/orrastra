@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use ash::prelude::VkResult;
@@ -15,6 +16,9 @@ use raw_window_handle::RawDisplayHandle;
 use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
+/// The longest one work may take. Windows ends one after 2 seconds itself; a driver on a
+/// busy processor has needed more than 20 for a big picture, and was not stuck.
+pub(crate) const STUCK: Duration = Duration::from_secs(60);
 const NO_DRIVER: &str = "Orrastra found no Vulkan graphics driver. Install the newest driver for your graphics card, from \
                          the website of its maker (NVIDIA, AMD or Intel), then start Orrastra again";
 
@@ -41,6 +45,8 @@ pub struct Card {
     done: vk::Semaphore, // counts the works the card has finished
     name: String,
     lost: AtomicBool, // the driver was reset, or the card is gone: nothing works any more, for good
+    moved: Mutex<(u64, Instant)>, // how many works were done when it last finished one, and when that was
+    asking: Mutex<HashMap<ThreadId, Instant>>, // who waits for the driver to answer, and since when
     #[cfg(test)]
     pub(crate) calls: Arc<Calls>,
     pub(crate) vulkan: Vulkan, // last, so it ends after the device
@@ -90,6 +96,7 @@ pub(crate) enum Gone {
     Buffer(vk::Buffer, Allocation),
     Image(vk::Image, vk::ImageView, Option<Allocation>, Option<u32>),
     Pipeline(vk::Pipeline),
+    Turn(vk::CommandPool, vk::QueryPool),
 }
 
 impl Card {
@@ -199,6 +206,8 @@ impl Card {
             done,
             name,
             lost: AtomicBool::new(false),
+            moved: Mutex::new((0, Instant::now())),
+            asking: Mutex::default(),
             #[cfg(test)]
             calls: Arc::default(),
             vulkan,
@@ -235,22 +244,78 @@ impl Card {
         if self.lost.load(Ordering::Acquire) {
             return Err(vk::Result::ERROR_DEVICE_LOST);
         }
+        let me = std::thread::current().id();
+        lock(&self.asking).insert(me, Instant::now());
         let got = what(&self.device);
+        lock(&self.asking).remove(&me);
         if matches!(got, Err(vk::Result::ERROR_DEVICE_LOST)) {
             self.lose();
         }
         got
     }
 
-    /// Fails when the card is lost, also one that has nothing to do. Waits for all it has been given.
-    pub(crate) fn look(&self) -> VkResult<()> {
-        self.ask(|_| self.wait_idle())
+    /// How long the driver has not answered by now, to the thread that has waited longest.
+    pub(crate) fn silent(&self) -> Duration {
+        let asking = lock(&self.asking);
+        asking.values().map(Instant::elapsed).max().unwrap_or_default()
     }
 
-    /// Whether a new card may do what this one failed at: it is lost, or its driver refused something. Drivers don't
-    /// always say "lost" first, and on a new card everything starts empty.
-    pub(crate) fn gave_up(&self, why: &anyhow::Error) -> bool {
-        why.chain().any(|e| e.is::<vk::Result>()) || self.look().is_err()
+    /// Fails when the card is lost, also one that has nothing to do: that one gets an empty work, and is asked whether it came
+    /// through. Never waits long.
+    pub(crate) fn look(&self) -> VkResult<()> {
+        let sent = {
+            let mut queue = lock(&self.queue);
+            // SAFETY: only reads our own semaphore.
+            let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) })?;
+            if done < queue.sent {
+                return self.moves();
+            }
+            *lock(&self.moved) = (done, Instant::now());
+            let count = [vk::SemaphoreSubmitInfo::default()
+                .semaphore(self.done)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .value(queue.sent + 1)];
+            let work = [vk::SubmitInfo2::default().signal_semaphore_infos(&count)];
+            // SAFETY: it does nothing but count, and the lock keeps other threads off the queue.
+            self.ask(|d| unsafe { d.queue_submit2(queue.queue, &work, vk::Fence::null()) })?;
+            queue.sent += 1;
+            queue.sent
+        };
+        self.reach(sent, Duration::from_millis(100)).map(drop) // what is not there yet is seen the next time
+    }
+
+    /// The card has work. When it has finished none of it for [`STUCK`], it is lost, whatever its driver says.
+    fn moves(&self) -> VkResult<()> {
+        // SAFETY: only reads our own semaphore.
+        let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) })?;
+        let mut moved = lock(&self.moved);
+        if moved.0 != done {
+            *moved = (done, Instant::now());
+        } else if moved.1.elapsed() > STUCK {
+            self.lose();
+            return Err(vk::Result::ERROR_DEVICE_LOST);
+        }
+        Ok(())
+    }
+
+    /// Waits until so many works are done, for `patience` at most. A second at a time: another thread may find out meanwhile that
+    /// the card is lost, and a driver may never say so.
+    fn reach(&self, sent: u64, patience: Duration) -> VkResult<bool> {
+        const PIECE: Duration = Duration::from_secs(1);
+        let end = Instant::now().checked_add(patience);
+        loop {
+            let left = end.map_or(PIECE, |e| e.saturating_duration_since(Instant::now()).min(PIECE));
+            let (done, values) = ([self.done], [sent]);
+            let info = vk::SemaphoreWaitInfo::default().semaphores(&done).values(&values);
+            // SAFETY: our own semaphore, which lives as long as the card.
+            match self.ask(|d| unsafe { d.wait_semaphores(&info, left.as_nanos() as u64) }) {
+                Err(vk::Result::TIMEOUT) => self.moves()?,
+                did => return did.map(|()| true),
+            }
+            if end.is_some_and(|e| e <= Instant::now()) {
+                return Ok(false);
+            }
+        }
     }
 
     pub(crate) fn allocate(
@@ -337,6 +402,9 @@ impl Card {
                 .wait_semaphore_infos(&wait)
                 .command_buffer_infos(&both)
                 .signal_semaphore_infos(&signal);
+            if self.device.get_semaphore_counter_value(self.done) == Ok(queue.sent) {
+                *lock(&self.moved) = (queue.sent, Instant::now()); // it rested until now
+            }
             self.ask(|d| d.queue_submit2(queue.queue, &[work], vk::Fence::null()))?;
         }
         queue.sent += 1;
@@ -355,8 +423,15 @@ impl Card {
         self.ask(|_| unsafe { to.queue_present(queue.queue, image) })
     }
 
-    /// Waits until the card has finished everything anyone gave it. Asks the driver itself, also when the card is lost: after
-    /// this nothing is in use.
+    /// Waits until the card has finished everything anyone gave it so far.
+    pub(crate) fn finish(&self) -> VkResult<()> {
+        let sent = lock(&self.queue).sent;
+        self.reach(sent, Duration::MAX)?;
+        self.wait_idle()
+    }
+
+    /// Waits until the card uses nothing any more. Asks the driver itself, also when the card is lost, and has no limit: only for
+    /// letting go of everything, where nobody waits for it.
     pub(crate) fn wait_idle(&self) -> VkResult<()> {
         let _queue = lock(&self.queue);
         // SAFETY: this uses the queue too; the lock keeps other threads off it.
@@ -386,18 +461,11 @@ impl Card {
             return Ok(true);
         };
         let Some(sent) = sent else { return Ok(false) };
-        let (done, values) = ([self.done], [sent]);
-        let info = vk::SemaphoreWaitInfo::default().semaphores(&done).values(&values);
-        let long = patience.as_nanos().try_into().unwrap_or(u64::MAX);
-        // SAFETY: our own semaphore, which lives as long as the card.
-        match self.ask(|d| unsafe { d.wait_semaphores(&info, long) }) {
-            Ok(()) => {
-                self.clear();
-                Ok(true)
-            }
-            Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(e) => Err(e),
+        let over = self.reach(sent, patience)?;
+        if over {
+            self.clear();
         }
+        Ok(over)
     }
 
     /// This work will never be handed over.
@@ -458,6 +526,11 @@ impl Card {
                 }
                 Gone::Pipeline(pipeline) => {
                     self.device.destroy_pipeline(pipeline, None);
+                    None
+                }
+                Gone::Turn(pool, clock) => {
+                    self.device.destroy_query_pool(clock, None); // what was never made is null, which Vulkan ignores
+                    self.device.destroy_command_pool(pool, None);
                     None
                 }
             }

@@ -5,13 +5,15 @@
 //! opens a card again, and draws the newest picture there. The window only hears of it.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
+use ash::vk;
 
-use crate::card::{Checker, lock};
+use crate::card::{Checker, STUCK, lock};
 use crate::screen::Place;
 use crate::things::Format;
 use crate::{Card, Image, Screen, Turns, Work};
@@ -31,11 +33,15 @@ const LOOKS: Duration = Duration::from_secs(1);
 /// A card that is lost this often within [`WHILE`] is not tried again.
 const LOSSES: usize = 3;
 const WHILE: Duration = Duration::from_secs(60);
-/// How long there may be no card, as while a driver is updated.
-const AWAY: Duration = Duration::from_secs(30);
+/// How long there may be no card that works, as while a driver is updated.
+const AWAY: Duration = Duration::from_secs(300);
 /// For so long only the card from before will do. Then any is better than none, such as the one built into the processor.
 const SAME: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(250);
+/// The longest a driver may take to let go of a lost card, or to open one. One that takes longer is left behind.
+const DRIVER: Duration = Duration::from_secs(10);
+/// A driver that takes longer to answer one call will not. Making a program is one call, and can take many seconds.
+const SILENT: Duration = if cfg!(test) { Duration::from_secs(10) } else { STUCK };
 
 /// Draws what the window's thread hands it. Only the newest counts: what comes while it is busy replaces what waits.
 /// Dropping it waits a moment for the card: do that on another thread where a window stays open.
@@ -59,10 +65,10 @@ pub enum News {
     Ready,
     /// The card finished the oldest picture not told of yet, then. The screen shows it with its next refresh.
     Shown(Instant),
-    /// The card is lost. The window keeps its last picture until there is one again, half a minute at most.
+    /// The card is lost. The window keeps its last picture until there is one again, a few minutes at most.
     Lost,
-    /// It draws again, on a new card. Nothing is missing.
-    Back,
+    /// It draws again, and nothing is missing. Names the card when it is another one than at first.
+    Back(Option<String>),
     /// It has stopped and draws nothing any more.
     Broke(anyhow::Error),
 }
@@ -149,7 +155,7 @@ struct Kept<T> {
 }
 
 /// Paints until the window closes, on one card after another.
-fn keep_painting<T, D>(
+fn keep_painting<T: Send, D>(
     mut screen: Screen,
     mut prepare: impl FnMut(&Arc<Card>) -> Result<D>,
     shared: &(Mutex<Waiting<T>>, Condvar),
@@ -159,33 +165,48 @@ where
     D: FnMut(&mut Work, &Image, &T) -> Result<Option<Duration>>,
 {
     let mut kept = Kept { now: None, owed: 0 };
-    let mut losses = vec![];
+    let first = screen.card().name().to_owned();
+    let mut losses: Vec<Instant> = vec![];
+    let mut refused: Option<(Instant, String)> = None;
+    let mut since: Option<Instant> = None; // when the card was lost that nothing was shown after yet
     loop {
         let card = screen.card().clone();
-        let did = prepare(&card).and_then(|draw| {
-            if !losses.is_empty() {
-                tell(News::Back);
+        let shown = AtomicBool::new(false);
+        let works = || {
+            if !shown.swap(true, Ordering::Relaxed) && since.is_some() {
+                tell(News::Back(Some(card.name().to_owned()).filter(|n| *n != first)));
             }
-            let (done, pictures) = channel();
-            std::thread::scope(|s| {
-                let watches = s.spawn(|| watch(&card, pictures, tell));
-                let did = paint(&card, &mut screen, draw, shared, tell, &done, &mut kept);
-                drop(done);
-                kept.owed += watches.join().unwrap_or(0);
-                did
-            })
+        };
+        let (done, pictures) = channel();
+        let did = std::thread::scope(|s| {
+            let watches = s.spawn(|| watch(&card, pictures, shared, &works, tell));
+            let did = prepare(&card).and_then(|draw| paint(&card, &mut screen, draw, shared, tell, &done, &mut kept));
+            drop(done);
+            kept.owed += watches.join().unwrap_or(0);
+            did
         });
         let Err(why) = did else { return Ok(()) };
         if lock(&shared.0).over {
             return Ok(()); // nobody waits for a picture any more
         }
-        if !card.gave_up(&why) {
-            return Err(why);
+        if card.look().is_ok() {
+            // It is there and refuses something. Drivers don't always say "lost" first, and on a new card everything starts
+            // empty, so that is tried once.
+            let says = format!("{why:#}");
+            let again = |(then, said): &(Instant, String)| *said == says && then.elapsed() < WHILE;
+            if !why.chain().any(|e| e.is::<vk::Result>()) || refused.as_ref().is_some_and(again) {
+                return Err(why);
+            }
+            refused = Some((Instant::now(), says));
         }
         lock(&shared.0).free = false;
-        tell(News::Lost);
-        losses.retain(|l: &Instant| l.elapsed() < WHILE);
-        losses.push(Instant::now());
+        let shown = shown.into_inner();
+        if shown || since.is_none() {
+            tell(News::Lost);
+            since = Some(Instant::now());
+            losses.retain(|l| l.elapsed() < WHILE);
+            losses.push(Instant::now());
+        }
         if losses.len() == LOSSES {
             return Err(anyhow!(
                 "The graphics card stopped working three times within a minute, so Orrastra can't draw any more. Restart the \
@@ -193,37 +214,58 @@ where
                  What the card said last: {why:#}"
             ));
         }
-        let (place, checker, name) = (screen.place(), card.checker(), card.name().to_owned());
-        drop((screen, card)); // the driver takes a card away only when nobody holds it
-        let Some(new) = reopen(&place, &checker, &name, shared)? else {
+        let began = since.expect("set above");
+        if began.elapsed() > AWAY {
+            return Err(
+                why.context("The graphics card stopped working, and nothing can be drawn on it since. Restart the PC")
+            );
+        }
+        let (place, checker) = (screen.place(), card.checker());
+        // The driver takes a card away only when nobody holds it, and a window takes one at a time.
+        within(DRIVER, move || drop((screen, card)));
+        let Some(new) = reopen(&place, &checker, &first, began, shown, shared)? else {
             return Ok(());
         };
         screen = new;
     }
 }
 
-/// Opens a card in place of the one of this name. `None` when the window closes meanwhile.
+/// Does this on a thread of its own, which is left behind when it takes longer: a driver gone wrong may never come back.
+fn within<R: Send + 'static>(limit: Duration, what: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let (done, did) = channel();
+    std::thread::spawn(move || {
+        let _ = done.send(what()); // nobody may be waiting any more
+    });
+    did.recv_timeout(limit).ok()
+}
+
+/// Opens a card in place of one that was lost then, the one of this name if it can be had. `None` when the window closes meanwhile.
 fn reopen<T>(
     place: &Place,
     checker: &Checker,
     name: &str,
+    lost: Instant,
+    mut at_once: bool,
     shared: &(Mutex<Waiting<T>>, Condvar),
 ) -> Result<Option<Screen>> {
-    let began = Instant::now();
     loop {
-        let new = Screen::reopen(place.clone(), checker.clone());
-        match new {
-            Ok(new) if new.card().name() == name || began.elapsed() > SAME => return Ok(Some(new)),
-            Err(e) if began.elapsed() > AWAY => return Err(e).context(
+        if !std::mem::replace(&mut at_once, false) {
+            let waiting = shared.1.wait_timeout_while(lock(&shared.0), AGAIN, |w| !w.over);
+            if waiting.unwrap_or_else(PoisonError::into_inner).0.over {
+                return Ok(None);
+            }
+        }
+        let (place, checker) = (place.clone(), checker.clone());
+        let new = within(DRIVER, move || Screen::reopen(place, checker));
+        match new.unwrap_or_else(|| Err(anyhow!("Its driver does not answer"))) {
+            Ok(new) if new.card().name() == name || lost.elapsed() > SAME => return Ok(Some(new)),
+            Err(e) if lost.elapsed() > AWAY => {
+                return Err(e).context(
                     "The graphics card stopped working and did not come back. Restart the PC, and see that the card's driver \
                      is installed",
-                ),
+                );
+            }
             _ => {}
-        }
-        drop(new);
-        let waiting = shared.1.wait_timeout_while(lock(&shared.0), AGAIN, |w| !w.over);
-        if waiting.unwrap_or_else(PoisonError::into_inner).0.over {
-            return Ok(None);
         }
     }
 }
@@ -323,19 +365,44 @@ struct Sent {
 
 /// Says when the card is done with each picture. On a thread of its own, since the one that draws
 /// is busy with the next by then. Gives how many it could not tell of, because the card was lost.
-fn watch(card: &Card, pictures: Receiver<Sent>, tell: &impl Fn(News)) -> u32 {
+///
+/// It also notices when that thread is stuck in the driver. Nothing can get it out, and it holds the window, so no other card
+/// could draw there: it is left behind, and the window hears that it is over.
+fn watch<T: Send>(
+    card: &Card,
+    pictures: Receiver<Sent>,
+    shared: &(Mutex<Waiting<T>>, Condvar),
+    works: &impl Fn(),
+    tell: &impl Fn(News),
+) -> u32 {
     let mut left = 0;
-    for sent in pictures {
+    loop {
+        let sent = match pictures.recv_timeout(LOOKS) {
+            Ok(sent) => sent,
+            Err(RecvTimeoutError::Disconnected) => return left,
+            Err(RecvTimeoutError::Timeout) => {
+                let mut waiting = lock(&shared.0);
+                if card.silent() > SILENT && !waiting.over {
+                    (waiting.over, waiting.gone) = (true, true); // should it come back, it stops
+                    drop(waiting);
+                    tell(News::Broke(anyhow!(
+                        "The driver of the graphics card does not answer any more, so Orrastra can't draw. Restart the PC. \
+                         If it happens again, install the newest driver for the card, from the website of its maker"
+                    )));
+                }
+                continue;
+            }
+        };
         if card.wait(sent.number, Duration::MAX).is_err() {
             left += sent.pictures; // the thread that draws finds out too
             continue;
         }
         let now = Instant::now();
+        works(); // also when the window waits for no picture: one that rests is only drawn again
         for _ in 0..sent.pictures {
             tell(News::Shown(now));
         }
     }
-    left
 }
 
 impl<T> Drop for Painter<T> {
@@ -451,7 +518,7 @@ mod losing {
                 match news.recv_timeout(Duration::from_secs(20)) {
                     Ok(News::Shown(_)) => break,
                     Ok(News::Lost) => lost += 1,
-                    Ok(News::Ready | News::Back) => {}
+                    Ok(News::Ready | News::Back(None)) => {}
                     other => panic!("lost at {at}, picture {i}: {other:?}"),
                 }
             }
@@ -493,27 +560,111 @@ mod losing {
         assert!(lost > 20, "the card was lost only {lost} times");
     }
 
-    #[test]
-    fn one_that_is_lost_again_and_again_is_given_up() {
+    /// What the window hears when it shows one picture after another, until it hears of `until` losses or the end.
+    fn hear(prepare: impl FnMut(&Arc<Card>) -> Result<Draws> + Send + 'static, until: usize) -> Vec<News> {
         let window = Arc::new(NoWindow);
         let card = Arc::new(Card::open(Some(window.display_handle().unwrap().as_raw())).unwrap());
         let screen = Screen::new(&card, window, false).unwrap();
         drop(card);
         let (tell, news) = channel();
-        let losing = |card: &Arc<Card>| {
-            card.lose();
-            prepare(card)
-        };
-        let _painter = Painter::start(screen, losing, move |n| {
+        let painter = Painter::start(screen, prepare, move |n| {
             let _ = tell.send(n);
         })
         .unwrap();
-        let all: Vec<_> = (0..4)
-            .map(|_| news.recv_timeout(Duration::from_secs(20)).unwrap())
-            .collect();
-        let [News::Lost, News::Lost, News::Lost, News::Broke(why)] = &all[..] else {
+        painter.show([1, 2, 3, 255], [64, 64]);
+        let mut all = vec![];
+        loop {
+            match news.recv_timeout(Duration::from_secs(20)).unwrap() {
+                News::Ready => {}
+                News::Shown(_) if all.len() == until => return all,
+                News::Shown(_) => painter.show([1, 2, 3, 255], [64, 64]),
+                News::Broke(why) => {
+                    all.push(News::Broke(why));
+                    return all;
+                }
+                other => all.push(other),
+            }
+        }
+    }
+
+    type Draws = Box<dyn FnMut(&mut Work, &Image, &Picture) -> Result<Option<Duration>>>;
+
+    #[test]
+    fn one_that_is_lost_again_and_again_is_given_up() {
+        let all = hear(
+            |card| {
+                let (mut draw, card, mut times) = (prepare(card)?, card.clone(), 0);
+                Ok(Box::new(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+                    times += 1;
+                    if times == 2 {
+                        card.lose();
+                    }
+                    draw(work, canvas, picture)
+                }))
+            },
+            usize::MAX,
+        );
+        use News::{Back, Broke, Lost};
+        let [Lost, Back(None), Lost, Back(None), Lost, Broke(why)] = &all[..] else {
             panic!("{all:?}");
         };
         assert!(format!("{why:#}").contains("three times within a minute"), "{why:#}");
+    }
+
+    /// While a driver is updated the card comes and goes. That is one loss, until a picture is shown again.
+    #[test]
+    fn a_card_that_comes_and_goes_is_waited_for() {
+        let mut times = 0;
+        let all = hear(
+            move |card| {
+                times += 1;
+                if (2..7).contains(&times) {
+                    card.lose();
+                }
+                let (mut draw, card, mut first) = (prepare(card)?, card.clone(), times == 1);
+                Ok(Box::new(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+                    if std::mem::take(&mut first) {
+                        card.lose();
+                    }
+                    draw(work, canvas, picture)
+                }))
+            },
+            2,
+        );
+        assert!(matches!(all[..], [News::Lost, News::Back(None)]), "{all:?}");
+    }
+
+    /// A thread that is stuck in the driver can't be helped, but the window must hear of it, and close.
+    #[test]
+    fn a_driver_that_never_answers_is_left_behind() {
+        let all = hear(
+            |card| {
+                let card = card.clone();
+                Ok(Box::new(move |_: &mut Work, _: &Image, _: &Picture| {
+                    card.ask(|_| {
+                        loop {
+                            std::thread::park();
+                        }
+                    })?
+                }))
+            },
+            usize::MAX,
+        );
+        let [News::Broke(why)] = &all[..] else {
+            panic!("{all:?}");
+        };
+        assert!(why.to_string().contains("does not answer"), "{why:#}");
+    }
+
+    /// A card that is there and refuses the same thing twice is not lost, and the person hears what it said.
+    #[test]
+    fn what_a_card_refuses_twice_is_told() {
+        let refuse =
+            |_: &Arc<Card>| Err(anyhow::Error::from(vk::Result::ERROR_FEATURE_NOT_PRESENT).context("no such thing"));
+        let all = hear(refuse, usize::MAX);
+        let [News::Lost, News::Broke(why)] = &all[..] else {
+            panic!("{all:?}");
+        };
+        assert!(why.to_string().contains("no such thing"), "{why:#}");
     }
 }
