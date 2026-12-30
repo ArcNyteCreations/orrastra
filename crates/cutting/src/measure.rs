@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The measuring run: the same moves a hand makes, without a window, timed. `orrastra-cutting --measure FOLDER [1920x1080]`.
 
+use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use crate::tool::{Button, Tool};
 const TURN: f32 = 1000.0 / 60.0;
 /// Pictures for each line of the report, unless the time runs out first.
 const PICTURES: usize = 240;
+pub const REPORT: &str = "cutting-report.txt";
 const PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn shown(tool: &Tool, letters: &Letters) -> Shown {
@@ -43,7 +45,10 @@ fn spread(times: &mut [f32]) -> [f32; 3] {
 
 struct Run {
     hand: Vec<f32>,
+    /// From one picture to the next.
     turn: Vec<f32>,
+    /// From the hand's move until its picture is done.
+    wait: Vec<f32>,
     card: Vec<f32>,
 }
 
@@ -60,17 +65,25 @@ fn run(
     let mut run = Run {
         hand: vec![],
         turn: vec![],
+        wait: vec![],
         card: vec![],
     };
     look.fixed = Some(1);
     let started = Instant::now();
     let mut last = Instant::now();
+    let mut open = VecDeque::new(); // the moves whose pictures the card is at
     for i in 0..PICTURES {
         let asked = Instant::now();
         step(tool, i);
         let shown = shown(tool, letters);
         run.hand.push(asked.elapsed().as_secs_f32() * 1e3);
         let mut work = turns.begin(Duration::MAX)?.context("the card did not answer")?;
+        // a turn begins when the picture before the last is done
+        if open.len() == 2 {
+            let asked: Instant = open.pop_front().expect("two");
+            run.wait.push(asked.elapsed().as_secs_f32() * 1e3);
+        }
+        open.push_back(asked);
         let took: f32 = work.times().iter().map(|t| t.1).sum();
         look.draw(&mut work, &canvas, &shown)?;
         work.send()?;
@@ -115,6 +128,16 @@ fn move_a_cut(tool: &mut Tool, which: usize) -> Option<impl FnMut(&mut Tool, usi
     })
 }
 
+/// Adds to the report in this folder.
+pub fn report(folder: &Path, said: &str) -> Result<()> {
+    let file = std::fs::File::options()
+        .append(true)
+        .create(true)
+        .open(folder.join(REPORT));
+    file.and_then(|mut f| std::io::Write::write_all(&mut f, said.as_bytes()))
+        .with_context(|| format!("{REPORT} can't be written in {}", folder.display()))
+}
+
 /// Measures every case at each size, and writes to `folder` how it went and two finished pictures.
 pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
     let card = Arc::new(Card::open(None)?);
@@ -137,17 +160,21 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
         for close in [false, true] {
             for many in [0, 10, 25, 50] {
                 let mut line = |what: &str, mut run: Run| {
-                    let ([a, b, c], [d, e, f], [g, _, h]) =
-                        (spread(&mut run.turn), spread(&mut run.card), spread(&mut run.hand));
-                    let good = b < TURN;
+                    let [picture, wait, card, hand] =
+                        [&mut run.turn, &mut run.wait, &mut run.card, &mut run.hand].map(|t| spread(t));
+                    let good = picture[1] < TURN;
                     failed += usize::from(!good);
+                    let three = |[a, b, c]: [f32; 3]| format!("{a:6.1} /{b:6.1} /{c:6.1}");
                     writeln!(
                         said,
-                        "{:>2} cuts, {}, {what:<16} picture {a:6.1} /{b:6.1} /{c:6.1}   card {d:6.1} /{e:6.1} /{f:6.1}   \
-                         hand {g:5.2} /{h:5.2}   {}",
-                        many,
+                        "{many:>2} cuts, {}, {what:<16} picture {}   wait {}   card {}   hand {:5.2} /{:5.2}   {}",
                         if close { "close" } else { "whole" },
-                        if good { "keeps up" } else { "TOO SLOW" },
+                        three(picture),
+                        three(wait),
+                        three(card),
+                        hand[0],
+                        hand[2],
+                        if good { "60 a second" } else { "TOO SLOW" },
                     )
                 };
                 let fresh = || {
@@ -176,15 +203,17 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
     }
     writeln!(
         said,
-        "{}\nA picture is what a person would wait for, without the screen's own delay. Card is its share on the graphics card,\n\
-         hand what the program itself needs to follow the pointer.",
+        "{}\nPicture: from one picture to the next, so how smoothly it moves.\n\
+         Wait: from the hand's move until its picture is done, so how far the cut trails behind the hand. It is longer than\n\
+         a picture, because the next one is prepared while the card draws. The screen adds its own delay.\n\
+         Card: what the graphics card worked on one picture. Hand: what the program needs to follow the pointer (middle / worst).",
         match failed {
-            0 => "Every case keeps up at 60 pictures a second.".into(),
+            0 => "Every case gives 60 pictures a second.".into(),
             n => format!("{n} cases are slower than 60 pictures a second."),
         }
     )?;
     println!("{said}");
-    std::fs::write(folder.join("cutting-report.txt"), said).context("the report can't be written")?;
+    report(folder, &said)?;
     let size = *sizes.first().context("no size to measure")?;
     for (name, target, far) in [
         ("whole", [0.0, 0.0, 10.0], 900.0),

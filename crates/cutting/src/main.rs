@@ -2,7 +2,7 @@
 //! The window of the cutting test. It only passes on what the hand does; `tool.rs` decides what that means.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use orrastra_cutting::look::{Look, Shown};
 use orrastra_cutting::marks::Letters;
-use orrastra_cutting::measure::{measure, shown};
+use orrastra_cutting::measure::{REPORT, measure, report, shown};
 use orrastra_cutting::tool::{Button, Held, Key, Tool};
 use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use winit::application::ApplicationHandler;
@@ -21,23 +21,34 @@ use winit::keyboard::{Key as Pressed, ModifiersState, NamedKey};
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::window::{Window, WindowId};
 
+#[path = "../../app/src/trouble.rs"]
+mod trouble; // the same message box
+
 fn main() {
     let mut words = std::env::args_os().skip(1);
-    let did = if words.next().is_some_and(|w| w == "--measure") {
-        let folder = words.next().map_or_else(|| ".".into(), PathBuf::from);
-        run_measure(folder, words.next().map(|w| w.to_string_lossy().into_owned()))
-    } else {
-        run()
+    let measures = words.next().is_some_and(|w| w == "--measure");
+    let folder = words.next().map_or_else(|| ".".into(), PathBuf::from);
+    let size = words.next().map(|w| w.to_string_lossy().into_owned());
+    // The measuring run writes what went wrong into its report; a window that has to close says it in a box.
+    let into = measures.then(|| folder.clone());
+    let tell = move |why: &str| match &into {
+        Some(folder) if report(folder, &format!("The measuring run stopped: {why}\n")).is_ok() => eprintln!("{why}"),
+        _ => trouble::tell(why),
     };
+    let broke = tell.clone();
+    std::panic::set_hook(Box::new(move |what| {
+        broke(&format!("Something in the cutting test broke.\n\n{what}"))
+    }));
+    let did = if measures { run_measure(&folder, size) } else { run() };
     if let Err(e) = did {
-        // also beside the program, since a window program on Windows has nowhere to print
-        let _ = std::fs::write("cutting-trouble.txt", format!("{e:#}"));
-        eprintln!("The cutting test has to close: {e:#}");
+        tell(&format!("{e:#}"));
         std::process::exit(1);
     }
 }
 
-fn run_measure(folder: PathBuf, size: Option<String>) -> Result<()> {
+fn run_measure(folder: &Path, size: Option<String>) -> Result<()> {
+    std::fs::create_dir_all(folder).with_context(|| format!("{} can't be made", folder.display()))?;
+    let _ = std::fs::remove_file(folder.join(REPORT)); // an older run's; most often there is none
     let sizes = match size {
         Some(size) => {
             let sides = size
@@ -47,8 +58,7 @@ fn run_measure(folder: PathBuf, size: Option<String>) -> Result<()> {
         }
         None => vec![[2560, 1440], [3840, 2160]],
     };
-    std::fs::create_dir_all(&folder).with_context(|| format!("{} can't be made", folder.display()))?;
-    measure(&folder, &sizes)
+    measure(folder, &sizes)
 }
 
 fn run() -> Result<()> {
@@ -130,11 +140,13 @@ impl App {
             screen,
             move |card| {
                 let mut look = Look::new(card, &mine)?;
+                let mut free = Instant::now(); // when the card will have done all it was given
                 Ok(move |work: &mut Work, canvas: &Image, (shown, asked): &Asked| {
+                    // the times read back belong to an earlier picture much like this one, which starts when the card is free
+                    let card: f32 = work.times().iter().map(|t| t.1).sum();
+                    free = free.max(Instant::now()) + Duration::from_secs_f32(card / 1e3);
                     if let Some(asked) = asked {
-                        // the time read back now belongs to an earlier picture much like this one
-                        let card: f32 = work.times().iter().map(|t| t.1).sum();
-                        let wait = asked.elapsed().as_secs_f32() * 1e3 + card;
+                        let wait = free.duration_since(*asked).as_secs_f32() * 1e3;
                         let mut waits = told.waits.lock().unwrap_or_else(PoisonError::into_inner);
                         waits.push((Instant::now(), wait));
                     }

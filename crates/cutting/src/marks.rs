@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The flat things over the 3D view: boxes, lines, pieces of a ring and text. Only for this test; the real panels come from
-//! the window toolkit.
+//! the window toolkit, and nothing here counts in the contest for it.
 
 use ab_glyph::{Font, FontVec, Glyph, ScaleFont, point};
 use anyhow::{Context, Result};

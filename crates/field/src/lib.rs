@@ -144,16 +144,17 @@ impl Recipe {
 
     /// A box round everything the steps add.
     pub fn bounds(&self) -> Option<(V3, V3)> {
-        self.steps
-            .iter()
-            .filter(|s| s.join == Join::Add)
-            .map(|s| s.solid.bounds())
-            .reduce(|(a, b), (c, d)| {
-                (
-                    std::array::from_fn(|i| a[i].min(c[i])),
-                    std::array::from_fn(|i| b[i].max(d[i])),
-                )
-            })
+        let adds = self.steps.iter().filter(|s| s.join == Join::Add);
+        adds.fold(None, |all, step| {
+            let (c, d) = step.solid.bounds();
+            let Some((a, b)) = all else { return Some((c, d)) };
+            // the seam's foot lies within its size of both, and can stand out over a low piece
+            let r = step.seam.size;
+            Some((
+                std::array::from_fn(|i| a[i].min(c[i]).min(a[i].max(c[i]) - r)),
+                std::array::from_fn(|i| b[i].max(d[i]).max(b[i].min(d[i]) + r)),
+            ))
+        })
     }
 
     /// Cells round everything, `most` along the longest side. None for an empty recipe.

@@ -151,6 +151,10 @@ impl Tool {
         let fine = if self.held.shift { 0.1 } else { 1.0 };
         match self.doing.clone() {
             Doing::Pressed { from, hit } if far(from, to) > CLICK * self.unit => match hit {
+                Some(_) if block().len() + self.cuts.len() >= Recipe::MOST => {
+                    self.refused = Some("This part is full: the test takes no more cuts. Remove one to go on");
+                    self.doing = Doing::Nothing;
+                }
                 Some(from) => {
                     self.begin();
                     self.cuts.push(self.drawn(&from));
@@ -218,10 +222,9 @@ impl Tool {
         self.refused = None;
         self.accept_typed();
         match (button, &self.doing) {
-            (Button::Middle, _) => {
-                if !matches!(self.doing, Doing::Deepening { .. } | Doing::Drawing { .. }) {
-                    self.doing = Doing::Looking { pan: self.held.shift };
-                }
+            // not in the middle of a change, which has to end first
+            (Button::Middle, Doing::Nothing | Doing::Pressed { .. } | Doing::Ring { .. }) => {
+                self.doing = Doing::Looking { pan: self.held.shift };
             }
             (Button::Left, Doing::Ring { .. }) => self.pick(),
             (Button::Left | Button::Right, Doing::Deepening { .. }) => {
@@ -325,9 +328,10 @@ impl Tool {
     }
 
     pub fn wheel(&mut self, steps: f32) {
+        self.accept_typed();
         let slider = self.strip().and_then(|s| s.under(self.pointer));
         match slider {
-            Some((Spot::Slide(field), _)) => {
+            Some((Spot::Slide(field), _)) if self.doing == Doing::Nothing => {
                 self.begin();
                 let step = steps * if self.held.shift { 0.002 } else { 0.02 };
                 let cut = self.chosen().expect("the strip is of one");

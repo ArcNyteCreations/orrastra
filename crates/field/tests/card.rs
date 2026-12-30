@@ -112,7 +112,10 @@ impl Dice {
                     spacing: 2.3 * half[0],
                 },
                 join: if first || self.one_in(4) { Join::Add } else { Join::Cut },
-                seam: self.edge(3.0),
+                seam: {
+                    let big = if self.one_in(6) { 40.0 } else { 3.0 };
+                    self.edge(big)
+                },
             });
         }
         recipe
@@ -164,6 +167,14 @@ fn the_cells_lose_nothing() {
                 [from, unit(sub(to, from))]
             })
             .collect();
+        // nothing of the part lies outside the cells: a big seam can stand out over a low piece
+        let (low, high) = recipe.bounds().unwrap();
+        for i in 0..RAYS {
+            let mut p: V3 = std::array::from_fn(|a| dice.roll(low[a], high[a]));
+            p[i % 3] = if i % 2 == 0 { low[i % 3] } else { high[i % 3] };
+            let v = recipe.value(p).0;
+            assert!(v > -0.001, "recipe {n}: {p:?} at the border is {v} inside");
+        }
         for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
             let want = recipe.hit(ray[0], ray[1]);
             all += 1;

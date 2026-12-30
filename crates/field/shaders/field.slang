@@ -104,8 +104,11 @@ public void sort_cell(Field f, uint3 at)
     Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
     float3 middle = f.low + (float3(at) + 0.5) * f.size;
     float reach = 0.8660255 * f.size + 1.0e-3;
-    float seams = 0.0;                              // a later seam still looks this far from the surface
-    for (uint i = 0; i < f.many; i++) seams = max(seams, f.steps[i].seam);
+    // How far from a surface something can still change it, now or through a later seam. Beyond its size a rounded seam
+    // does nothing; a flat one still raises values where both surfaces are up to 1 / (2 - sqrt(2)) sizes away.
+    float deep = 0.0;
+    for (uint i = 0; i < f.many; i++)
+        deep = max(deep, f.steps[i].seam * ((f.steps[i].bits & FLAT_SEAM) != 0 ? 1.7072 : 1.0));
     float least = FAR, most = FAR, start = FAR;
     float2 clear = FAR;
     uint steps[WORDS];
@@ -114,7 +117,7 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(s, middle), deep = s.seam + seams;
+        float c = solid(s, middle);
         clear = join(s, clear, c);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
@@ -148,7 +151,6 @@ public struct Hit
     public float far;
     public float3 normal;
     public uint step;            // the one that made this spot
-    public uint looks;           // how many times a value was worked out, to see where time goes
 }
 
 // Follows a ray from outside to the surface, no farther than `most`. `cone` is how much wider a pixel gets per
@@ -182,7 +184,6 @@ public bool march(Field f, float3 from, float3 way, float most, float cone, int 
             uint owner;
             float2 now = value(f, cell, from + way * far, owner);
             float v = now.x, free = max(now.y, 0.5 * v), close = max(5.0e-4, 0.1 * cone * far);
-            hit.looks++;
             if (reach > 1.0 && last + max(free, 0.0) < step)
             {
                 far += last - step;
@@ -198,7 +199,6 @@ public bool march(Field f, float3 from, float3 way, float most, float cone, int 
                     float on = clamp(v * step / (old - v), -step, 5.0 * close);
                     uint other;
                     float next = value(f, cell, from + way * (far + on), other).x;
-                    hit.looks++;
                     if (abs(next) >= abs(v)) break;
                     far += on;
                     step += on;

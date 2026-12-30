@@ -23,16 +23,14 @@ What is settled in the code and why, newest last, and what is still open. Change
   and warning checks and Vulkan's own checker.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
-- **A shape's recipe is drawn directly, not turned into triangles or bricks first** (stage 1, cutting test). A recipe is an ordered list of solids
-  joined on or cut out. For every picture where it changed, the card sorts the steps into cells, so a ray asks only the few steps near it. Seams are
-  part of the arithmetic, so a thin groove or a small bevel is exact at any zoom, and moving an old cut costs the same as drawing a new one.
-  Proven for correct results on the software driver. **Its speed on a real card is not.**
 
 ## Open
 
-- **Do recipes draw fast enough?** (stage 1, cutting test). `orrastra-cutting --measure` on the RTX 4090 answers it. If they don't, the plan's section 9
-  says what then: curved pieces or tuned bricks draw, and the recipe stays for editing. Also untried: many such parts in one picture, a recipe of more than
-  128 steps, and cuts into shapes that are not recipes.
+- **Is a shape drawn straight from its recipe?** (stage 1, cutting test). It is built that way, and stays only if `orrastra-cutting --measure` on the RTX 4090
+  says it is fast enough. A recipe is an ordered list of solids joined on or cut out. When it changes, the card sorts the steps into cells, so a ray asks only the
+  few steps near it. A thin groove or a small bevel is exact at any zoom, and moving an old cut costs the same as drawing a new one. If it is too slow, the
+  plan's section 9 says what then: curved pieces or tuned bricks draw, and the recipe stays for editing. Also untried: many such parts in one picture, more
+  than 128 steps, and cuts into shapes that are not recipes. The cutting test's ring, strip and letters don't count in the contest below.
 - **The window toolkit** (stage 1): our own or Qt Quick, by contest. Today's window is opened by `winit`, only in
   `crates/app/src/main.rs`, and holds no panels, text or widgets on purpose. It must not count as a head start.
   Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and

@@ -128,3 +128,71 @@ fn an_old_cut_can_be_changed_and_put_back() {
     tool.released(Button::Left);
     assert_eq!(tool.cuts, now);
 }
+
+/// Turning the wheel or pressing another button in the middle of a change once threw away every cut.
+#[test]
+fn no_cut_is_lost_when_two_things_happen_at_once() {
+    let mut tool = Tool::new(SIZE, 1.0);
+    tool.cuts = example(10);
+    tool.selected = Some(2);
+    let old = tool.cuts.clone();
+    // a slider is where the wheel changes the cut and not the view
+    let camera = tool.camera;
+    let slider = (0..120 * 68).map(|i| [(i % 120 * 8) as f32, (i / 120 * 8) as f32]);
+    let slider = slider.into_iter().find(|at| {
+        tool.moved(*at);
+        tool.wheel(1.0);
+        tool.camera = camera;
+        std::mem::replace(&mut tool.cuts, old.clone()) != old
+    });
+    let slider = slider.expect("the strip is beside the cut");
+    let grip = tool.camera.seen(old[2].place.at).unwrap();
+    for from in [slider, grip] {
+        for middle in [false, true] {
+            for escape in [false, true] {
+                tool.camera = camera;
+                tool.moved(from);
+                tool.pressed(Button::Left);
+                tool.moved([from[0] + 9.0, from[1]]);
+                if middle {
+                    tool.pressed(Button::Middle);
+                    tool.released(Button::Middle);
+                } else {
+                    tool.wheel(1.0);
+                }
+                assert_ne!(tool.cuts, old);
+                if escape {
+                    tool.key(Key::Escape);
+                }
+                tool.released(Button::Left);
+                if !escape {
+                    tool.key(Key::Undo);
+                }
+                assert!(tool.cuts == old, "from {from:?}, middle {middle}, escape {escape}");
+            }
+        }
+    }
+    // typing, then the wheel: both are steps to undo
+    tool.moved(slider);
+    tool.pressed(Button::Left);
+    tool.released(Button::Left);
+    tool.key(Key::Letter('5'));
+    tool.wheel(1.0);
+    tool.key(Key::Enter);
+    tool.key(Key::Undo);
+    tool.key(Key::Undo);
+    assert_eq!(tool.cuts, old);
+}
+
+#[test]
+fn a_full_part_refuses_another_cut() {
+    let mut tool = Tool::new(SIZE, 1.0);
+    tool.cuts = example(50).into_iter().cycle().take(125).collect();
+    let from = tool.camera.seen([-120.0, -60.0, 40.0]).unwrap();
+    tool.moved(from);
+    tool.pressed(Button::Left);
+    tool.moved([from[0] + 30.0, from[1] + 30.0]);
+    tool.released(Button::Left);
+    assert_eq!(tool.cuts.len(), 125);
+    assert!(tool.recipe().packed().is_ok());
+}

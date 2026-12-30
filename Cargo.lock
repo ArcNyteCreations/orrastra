@@ -959,6 +959,7 @@ dependencies = [
  "orrastra-field",
  "orrastra-gpu",
  "orrastra-slang",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
