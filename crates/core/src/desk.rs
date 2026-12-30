@@ -387,7 +387,7 @@ impl Desk {
         let query = lock(&self.shared.query).clone();
         let work = move |job: &Arc<crate::Job>| reading::read(&state, &old, &query, job);
         self.jobs()
-            .start("reading", "Panels", Urgency::Panel, work, move |read| {
+            .start("reading", "Panels", Urgency::Hand, work, move |read| {
                 let _ends = ends;
                 if let Ok(read) = read {
                     let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));

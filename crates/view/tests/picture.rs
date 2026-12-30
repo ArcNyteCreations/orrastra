@@ -155,6 +155,72 @@ fn shapes_are_where_the_old_app_has_them() {
     assert!(met > 200 && wrong.is_empty(), "{met} met, wrong: {wrong:#?}");
 }
 
+/// The same for each type of shape by itself, with all its settings (tests/old-app/answers/nodes).
+#[test]
+fn each_type_of_shape_is_as_in_the_old_app() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/answers/nodes/");
+    let read = |name: &str| std::fs::read_to_string(format!("{folder}{name}")).unwrap();
+    let map = |text: &str| match Value::read(text).unwrap() {
+        Value::Map(map) => map,
+        _ => panic!("not a case"),
+    };
+    let put = |scene: &mut Scene, case: &Map| {
+        for (name, node) in case.map("nodes").unwrap().iter() {
+            let Value::Map(node) = node else { panic!("no node") };
+            let settings = node.map("params").cloned().unwrap_or_default();
+            scene.set_node(name, Node::new(node.text("type").unwrap(), settings, [0.0; 2]));
+        }
+        for wire in case.get("wires").and_then(Value::list).unwrap_or_default() {
+            let [from, to] = [0, 1].map(|i| wire.list().unwrap()[i].text().unwrap().split_once('.').unwrap());
+            scene.add_wire(Wire::new(from.0, from.1, to.0, to.1));
+        }
+    };
+    let mut sources = Scene::new();
+    put(&mut sources, &map(&read("sources.json")));
+    let mut thing = Map::default();
+    thing.set("node", Value::Text("it".into()));
+    sources.set_object("thing", thing);
+
+    let desk = Desk::open(|| {});
+    let (mut cases, mut met, mut partly, mut wrong) = (0, 0, HashMap::new(), vec![]);
+    for file in ["shapes.jsonl", "moves.jsonl", "curves-and-surfaces.jsonl"] {
+        for line in read(file).lines() {
+            let case = map(line);
+            let of = case.text("type").unwrap();
+            let it = case.map("nodes").unwrap().map("it").unwrap();
+            let here = orrastra_nodes::codes().any(|code| *code.of == **of);
+            let later = it.get("keys").is_some() || case.get("frame").is_some() || it.get("muted").is_some();
+            let field = case.map("result").and_then(|all| all.map("field"));
+            let Some(rays) = field.and_then(|field| field.get("rays")).and_then(Value::list) else {
+                continue;
+            };
+            if !here || later {
+                continue; // keys are not here yet, and crates/nodes tests what is muted
+            }
+            let mut scene = sources.clone();
+            put(&mut scene, &case);
+            let (parts, _) = parts(&desk, &scene, &Parts::default());
+            let name = format!("{of}, {}", case.text("name").unwrap());
+            if parts.all.iter().any(|part| part.partly) {
+                *partly.entry(of.to_string()).or_insert(0) += 1;
+                continue;
+            }
+            cases += 1;
+            for ray in rays {
+                let ray = ray.list().unwrap();
+                let [from, way] = [0, 1].map(|i| ray[i].numbers::<3>().unwrap());
+                let (want, ours) = (ray[2].number(), parts.hit(from, way).map(|h| h.0));
+                met += usize::from(want.is_some());
+                if want.is_some() != ours.is_some() || want.zip(ours).is_some_and(|(a, b)| (a - b).abs() > 2e-5) {
+                    wrong.push(format!("{name}: {want:?} there, {ours:?} here"));
+                }
+            }
+        }
+    }
+    println!("{met} rays met in {cases} cases; drawn in part and marked so: {partly:?}");
+    assert!(cases > 100 && wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Files can hold these; one of them once took all the memory, the other never ended.
 #[test]
 fn shapes_made_of_themselves_do_no_harm() {

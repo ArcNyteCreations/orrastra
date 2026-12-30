@@ -71,20 +71,23 @@ impl Stage {
         self.window.desk().now()
     }
 
-    /// Makes pictures until this is so.
+    /// Makes pictures until this is so and all work is done. One job can lead to another by way of a picture, so it has to stay
+    /// quiet for a few.
     pub fn until(&mut self, what: impl Fn(&State) -> bool) {
         let began = Instant::now();
-        while !what(&self.now()) || !self.window.desk().jobs().now().is_empty() {
+        let mut quiet = 0;
+        while quiet < 4 {
+            let is_quiet = what(&self.now()) && self.window.desk().jobs().now().is_empty();
+            quiet = if is_quiet { quiet + 1 } else { 0 };
             self.step(vec![]);
             let notice = self.window.desk().notice();
             assert!(
                 began.elapsed() < Duration::from_secs(30),
                 "it never came; notice: {notice:?}"
             );
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        for _ in 0..3 {
-            self.step(vec![]);
+            if quiet == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
     }
 

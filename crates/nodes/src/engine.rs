@@ -103,6 +103,8 @@ struct State {
     helpers: usize,
     count: u64,
     bytes: u64,
+    /// Not before the count is here, results are thrown away again.
+    swept: u64,
     spent: Vec<Round>,
 }
 
@@ -169,9 +171,9 @@ struct Round {
     version: u64,
     began: Instant,
     wants: Vec<(Want, Arc<Spec>)>,
-    /// What had to be worked out for it, and how much of that is not done.
+    /// How much had to be worked out for it, and what of that is not done.
+    worked: usize,
     needs: HashSet<Key>,
-    left: usize,
 }
 
 impl Engine {
@@ -277,7 +279,8 @@ impl Engine {
         });
         let wants: Vec<_> = specs.collect();
         let mut state = self.state();
-        let old = state.begin(name, next.version, next.urgency, wants, plan);
+        let (old, hurry) = state.begin(name, next.version, next.urgency, wants, plan);
+        self.0.jobs.hurry(&hurry, next.urgency);
         self.go_on(&mut state);
         let news = state.news([name.clone()]);
         drop(state);
@@ -543,7 +546,8 @@ impl State {
         self.count
     }
 
-    /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped.
+    /// Puts a new version of what someone wants in place of the last one. Gives back what is to be dropped, and the jobs that
+    /// someone waits for now.
     fn begin(
         &mut self,
         name: &Name,
@@ -551,7 +555,7 @@ impl State {
         urgency: Urgency,
         wants: Vec<(Want, Arc<Spec>)>,
         plan: Plan,
-    ) -> Vec<Round> {
+    ) -> (Vec<Round>, Vec<Arc<Job>>) {
         for key in std::mem::take(&mut self.outside) {
             self.made.remove(&key);
         }
@@ -566,12 +570,12 @@ impl State {
                 order.push(spec);
             }
         }
-        let mut new = vec![];
+        let (mut new, mut hurry) = (vec![], vec![]);
         for spec in &order {
             if let Some(task) = self.tasks.get_mut(&spec.key) {
                 (task.until, task.urgency) = (None, task.urgency.min(urgency));
                 match &task.job {
-                    Some(job) => job.hurry(urgency),
+                    Some(job) => hurry.push(job.clone()),
                     None if task.missing == 0 && spec.quick() => self.quick[urgency as usize].push_back(spec.key),
                     None => {}
                 }
@@ -617,7 +621,7 @@ impl State {
             version,
             wants,
             began: Instant::now(),
-            left: needs.len(),
+            worked: needs.len(),
             needs,
         };
         let mut old: Vec<Round> = vec![];
@@ -625,7 +629,7 @@ impl State {
         let last = who.rounds.pop_back();
         old.extend(who.rounds.pop_front_if(|r| r.began.elapsed() > GRACE));
         match last {
-            Some(last) if last.left > 0 && who.rounds.is_empty() && last.began.elapsed() < GRACE => {
+            Some(last) if !last.needs.is_empty() && who.rounds.is_empty() && last.began.elapsed() < GRACE => {
                 who.rounds.push_back(last);
             }
             last => old.extend(last),
@@ -633,7 +637,7 @@ impl State {
         who.rounds.push_back(round);
         old.iter().for_each(|round| self.let_go(round));
         self.limit(name);
-        old
+        (old, hurry)
     }
 
     /// What only the older of two versions needs ends when that one's time is over.
@@ -670,14 +674,20 @@ impl State {
             if self.needed(key, false) {
                 continue;
             }
-            let Some(task) = self.tasks.remove(key) else { continue };
-            if let Some(job) = task.job {
-                job.stop();
+            if let Some(task) = self.tasks.remove(key) {
+                self.leave(key, &task);
             }
-            for (_, from, _) in &task.spec.inputs {
-                if let Some(from) = self.tasks.get_mut(&from.key) {
-                    from.after.retain(|k| k != key);
-                }
+        }
+    }
+
+    /// For a task that ends before its own job is done: stops that, and no longer waits for anything.
+    fn leave(&mut self, key: &Key, task: &Task) {
+        if let Some(job) = &task.job {
+            job.stop();
+        }
+        for (_, from, _) in &task.spec.inputs {
+            if let Some(from) = self.tasks.get_mut(&from.key) {
+                from.after.retain(|k| k != key);
             }
         }
     }
@@ -728,16 +738,19 @@ impl State {
             _ => return vec![],
         };
         let task = self.tasks.remove(&key).expect("it is there");
-        if let Some(job) = task.job.filter(|_| !mine) {
-            job.stop(); // another one was quicker
+        if !mine {
+            self.leave(&key, &task); // another one was quicker
         }
-        let before = |s: &Self| {
-            task.spec
-                .inputs
-                .iter()
-                .any(|(_, from, _)| s.outside.contains(&from.key))
+        let again = match &did {
+            Err(Broke::Outside(_)) => true,
+            // what it waited for is to be tried again, or was thrown away to do so
+            Err(Broke::Before) => {
+                let mut before = task.spec.inputs.iter().map(|(_, from, _)| &from.key);
+                before.any(|key| self.outside.contains(key) || !self.made.contains_key(key))
+            }
+            _ => false,
         };
-        if matches!(did, Err(Broke::Outside(_))) || matches!(did, Err(Broke::Before)) && before(self) {
+        if again {
             self.outside.insert(key);
         }
         self.keep(key, did);
@@ -751,20 +764,18 @@ impl State {
         }
         let mut whos = vec![];
         for (name, who) in &mut self.whos {
-            let rounds = who.rounds.iter_mut().filter(|r| r.needs.contains(&key));
-            let left: Vec<usize> = rounds
-                .map(|r| {
-                    r.left -= 1;
-                    r.left
-                })
-                .collect();
-            if left.is_empty() {
+            let theirs = who
+                .rounds
+                .iter_mut()
+                .filter_map(|r| r.needs.remove(&key).then_some(()))
+                .count();
+            if theirs == 0 {
                 continue;
             }
             whos.push(name.clone());
-            if who.rounds.iter().any(|r| r.left == 0) {
+            if who.rounds.iter().any(|r| r.needs.is_empty()) {
                 who.show(&self.made);
-                while who.rounds.len() > 1 && (who.rounds[0].left == 0 || who.rounds[1].left == 0) {
+                while who.rounds.len() > 1 && who.rounds.iter().any(|r| r.needs.is_empty()) {
                     let round = who.rounds.pop_front().expect("there are two");
                     self.spent.push(round);
                 }
@@ -804,9 +815,10 @@ impl State {
     fn sweep(&mut self, hold: u64) -> Vec<Made> {
         let wanted: usize = self.whos.values().map(|w| w.plan.as_ref().map_or(0, Plan::nodes)).sum();
         let many = 2 * wanted + SPARE;
-        if self.made.len() <= many && self.bytes <= 4 * hold {
+        if self.made.len() <= many && self.bytes <= 4 * hold || self.count < self.swept {
             return vec![];
         }
+        self.swept = self.count + self.made.len() as u64; // it goes through all, so not after each
         let inputs = self.tasks.values().flat_map(|t| &t.spec.inputs).map(|(_, s, _)| s.key);
         let rounds = self.whos.values().flat_map(|w| &w.rounds);
         let stay: HashSet<Key> = rounds
@@ -872,10 +884,10 @@ impl State {
         who.results = Arc::new(Results {
             number: who.number,
             version: round.version,
-            done: round.left == 0,
+            done: round.needs.is_empty(),
             all,
             wrong,
-            worked: round.needs.len(),
+            worked: round.worked,
         });
         who.results.clone()
     }

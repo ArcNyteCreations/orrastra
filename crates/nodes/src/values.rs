@@ -140,7 +140,10 @@ fn math(call: &Call) -> Result<Vec<Data>> {
         other => bail!("there is no operation {other}"),
     };
     let made = if call.on("clamp") { made.max(0.0).min(1.0) } else { made };
-    let made = made.to(ValueKind::Number);
+    let made = made.to(match call.word("operation") {
+        "less_than" | "greater_than" | "compare" => ValueKind::Yes,
+        _ => ValueKind::Number,
+    });
     made.check()?;
     Ok(vec![Data::Value(made)])
 }

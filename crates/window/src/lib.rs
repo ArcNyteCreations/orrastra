@@ -191,7 +191,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk.jobs().start(
             name,
             name,
-            Urgency::View,
+            Urgency::Hand, // short, and all workers may be busy with long nodes
             move |job| work(&old, job),
             move |new| {
                 let new = new.map(|new| {

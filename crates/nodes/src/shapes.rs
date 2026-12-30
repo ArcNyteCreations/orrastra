@@ -131,7 +131,14 @@ fn list(text: &str) -> Vec<Value> {
 
 fn outline(call: &Call) -> Result<Vec<Data>> {
     let [w, h, tall] = call.numbers("size");
-    let (corner, all) = (call.number("corner"), call.number("corner_radius")); // `all`: every edge without a size of its own
+    let more = call.number("wall") > 0.0 || call.word("copies") != "none" || call.word("mirror") != "none";
+    let (corner, cap, turn) = (call.number("corner"), call.number("cap"), call.number("turn"));
+    // for every edge without a size of its own. A plain one is rounded no more than half its thinnest side
+    let mut all = call.number("corner_radius");
+    if !more && [corner, cap, turn] == [0.0; 3] {
+        let thin = if call.word("shape") == "box" { w.min(h) } else { w };
+        all = all.min(thin.min(tall) / 2.0);
+    }
     let size = if corner > 0.0 { corner } else { all };
     let sides = call.number("sides");
     let outline = match call.word("shape") {
@@ -147,14 +154,11 @@ fn outline(call: &Call) -> Result<Vec<Data>> {
     let flat = corner > 0.0 && call.word("corner_style") == "flat";
     let partly = matches!(outline, Contour::Drawn(_)) && size > 0.0
         || matches!(outline, Contour::Sides(_)) && (flat || sides > 64.0)
-        || call.number("wall") > 0.0
-        || call.word("copies") != "none"
-        || call.word("mirror") != "none";
+        || more;
     let edge = |x: f64, flat| Bend {
         size: x.min(0.999 * tall),
         flat,
     };
-    let cap = call.number("cap");
     let bevel = if cap > 0.0 {
         edge(cap, call.word("cap_style") == "flat")
     } else {
@@ -182,7 +186,7 @@ fn outline(call: &Call) -> Result<Vec<Data>> {
         },
         low,
         high,
-        turn: call.number("turn").to_radians(),
+        turn: turn.to_radians(),
         block: false,
     };
     made(ShapeKind::Pulled(solid), partly)

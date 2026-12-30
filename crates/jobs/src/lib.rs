@@ -2,7 +2,7 @@
 //! Long work, done by a few threads beside the window. What is under the hand goes first, and a big job is shared out: its
 //! pieces are done by whoever is free.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -87,11 +87,6 @@ impl Job {
     /// Whether it was told when to stop.
     pub fn limited(&self) -> bool {
         self.until.get().is_some()
-    }
-
-    /// Someone waits for it more than was thought.
-    pub fn hurry(self: &Arc<Self>, urgency: Urgency) {
-        self.workers.hurry(self, urgency);
     }
 
     pub fn stopped(&self) -> bool {
@@ -320,19 +315,30 @@ impl Jobs {
         }
     }
 
-    fn hurry(&self, job: &Arc<Job>, urgency: Urgency) {
+    /// Someone waits for these more than was thought. Goes through all that wait, so for many jobs in one call.
+    pub fn hurry(&self, jobs: &[Arc<Job>], urgency: Urgency) {
         let mut todo = lock(&self.0.todo);
-        let before = job.urgency();
-        if urgency >= before {
+        let slower = jobs.iter().filter(|job| job.urgency() > urgency);
+        let these: HashSet<*const Job> = slower.map(Arc::as_ptr).collect();
+        if these.is_empty() {
             return;
         }
-        job.urgency.store(urgency as u8, Ordering::Relaxed);
-        let line = &mut todo.waiting[before as usize];
-        let (its, others) = std::mem::take(line).into_iter().partition(|(j, _)| Arc::ptr_eq(j, job));
-        *line = others;
-        let its: VecDeque<_> = its;
+        let mut its = VecDeque::new();
+        for line in &mut todo.waiting[urgency as usize + 1..] {
+            for one in std::mem::take(line) {
+                let to = if these.contains(&Arc::as_ptr(&one.0)) {
+                    &mut its
+                } else {
+                    &mut *line
+                };
+                to.push_back(one);
+            }
+        }
+        jobs.iter().for_each(|job| {
+            job.urgency.fetch_min(urgency as u8, Ordering::Relaxed);
+        });
         let many = its.len();
-        todo.waiting[urgency as usize].extend(its);
+        todo.waiting[urgency as usize].append(&mut its);
         drop(todo);
         (0..many).for_each(|_| self.0.call(urgency));
     }
@@ -350,6 +356,11 @@ impl Jobs {
     /// How many work on everything.
     pub fn threads(&self) -> usize {
         self.0.threads
+    }
+
+    /// The first few of [`Jobs::now`], also when there are many thousands.
+    pub fn oldest(&self, many: usize) -> Vec<Arc<Job>> {
+        lock(&self.0.todo).all.values().take(many).cloned().collect()
     }
 
     /// What is waiting or running now, the oldest first.
