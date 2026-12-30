@@ -273,6 +273,8 @@ impl Open {
             let (at, size) = (LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h));
             self.window.set_ime_cursor_area(at, size);
         }
+        self.hands.endless(asks.endless);
+        self.hands.go_round(&self.window);
         if self.cursor != asks.cursor {
             self.cursor = asks.cursor;
             self.window.set_cursor(match asks.cursor {
@@ -426,6 +428,7 @@ impl ApplicationHandler<What> for App {
             event => {
                 let scale = open.window.scale_factor() as f32;
                 if open.hands.take(event, scale) {
+                    open.hands.go_round(&open.window);
                     open.changed(true);
                 }
             }

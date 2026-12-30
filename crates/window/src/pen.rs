@@ -29,13 +29,12 @@ impl Pen {
 
     /// Gives a time when the view is only drawn roughly: if nothing changes until then, drawing the same again draws all of it.
     pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<Option<Duration>> {
-        let Some((shown, size)) = &picture.view else {
-            self.brush.draw(work, canvas, &picture.frame, &[&self.gray])?;
-            return Ok(None);
-        };
-        let view = self.view.draw(work, shown, *size)?;
+        let mut views = self.view.draw(work, &picture.views)?;
+        if views.is_empty() {
+            views.push(&self.gray);
+        }
         work.part("window");
-        self.brush.draw(work, canvas, &picture.frame, &[view])?;
+        self.brush.draw(work, canvas, &picture.frame, &views)?;
         Ok(self.view.again())
     }
 }

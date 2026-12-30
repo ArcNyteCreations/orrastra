@@ -25,7 +25,7 @@ struct View
     float3 up; float spread;    // half the picture's height at distance 1; without perspective, half of it everywhere
     float3 back; uint flat_;
     float2 size; float before;  // without perspective, rays start this far before the eye
-    uint grid;
+    uint grid;                  // 1: the grid, 2: the axes, 4: it stands behind everything
     float3 ground; float major; // the grid's origin from the eye, and from one strong line to the next
     uint from, to;              // pictures of `finish`
 };
@@ -33,8 +33,9 @@ struct View
 struct Told { View* view; Thing* things; Field field; };
 [[vk::push_constant]] Told told;
 
-static const float NEAR = 0.1;
+static const float NEAR = 1.0e-3;
 
+// Without perspective `cone` is how wide a pixel is, the same everywhere, and rays start at the eye and go back from it too.
 struct Ray { float3 from, way; float cone; };
 
 Ray ray(float2 pixel)
@@ -42,7 +43,7 @@ Ray ray(float2 pixel)
     View* v = told.view;
     float2 p = (pixel / v.size * 2 - 1) * float2(v.aspect, -1) * v.spread;
     float3 side = v.right * p.x + v.up * p.y;
-    if (v.flat_ != 0) return { side + v.back * v.before, -v.back, 2 * v.spread / v.size.y / v.before };
+    if (v.flat_ != 0) return { side, -v.back, 2 * v.spread / v.size.y };
     return { float3(0), normalize(side - v.back), 2 * v.spread / v.size.y };
 }
 
@@ -126,7 +127,7 @@ bool round_hit(Round* r, float3 from, float3 way, float cone, float reach, out H
     return false;
 }
 
-struct Seen { float4 color; float depth; };
+struct Seen { float4 color; float depth; float facing; };
 
 Seen see(Corner c)
 {
@@ -140,8 +141,14 @@ Seen see(Corner c)
     r.cone *= min(1.0, t.turn[0].w / scale);
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     float3 a = (t.low - from) / way, b = (t.high - from) / way, n0 = min(a, b);
-    float enter = max(0.0, max(n0.x, max(n0.y, n0.z)));
-    float start = max(0.0, enter / t.unit - 2000.0), cone = r.cone * enter / max(enter - start * t.unit, 1.0e-3);
+    bool flat_ = told.view.flat_ != 0;
+    float enter = max(flat_ ? -told.view.before * scale : 0.0, max(n0.x, max(n0.y, n0.z)));
+    float start = enter / t.unit - 2000.0, cone = r.cone * scale / 2000.0 / t.unit;
+    if (!flat_)
+    {
+        start = max(0.0, start);
+        cone = r.cone * enter / max(enter - start * t.unit, 1.0e-3);
+    }
     from = from / t.unit + way * start;
     bool met = (t.flags & ROUND) != 0
         ? round_hit((Round*)t.field.steps, from, way, cone, length(t.high) / t.unit, hit)
@@ -159,6 +166,7 @@ Seen see(Corner c)
     Seen s;
     s.color = float4(sqrt(saturate(color)), (t.flags & PICKED) == 0 ? 1.0 : (t.flags & ACTIVE) != 0 ? 0.25 : 0.5);
     s.depth = depth(-dot(r.from + r.way * hit.far, v.back));
+    s.facing = abs(dot(hit.normal, r.way));
     return s;
 }
 
@@ -166,6 +174,16 @@ Seen see(Corner c)
 float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
 [shader("fragment")]
 float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+
+// Seen through: thin where it faces the eye, thicker along its outline.
+[shader("fragment")]
+float4 color_thin(Corner c): SV_Target
+{
+    Seen s = see(c);
+    float much = lerp(0.65, 0.22, s.facing);
+    if (s.color.a < 0.9) s.color.rgb = lerp(s.color.rgb, s.color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
+    return float4(s.color.rgb * much, much);
+}
 
 // Behind everything: the gray of the old view, and the ground's lines.
 [shader("vertex")]
@@ -184,21 +202,52 @@ float4 behind(float4 at: SV_Position): SV_Target
 {
     View* v = told.view;
     float3 color = lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255;
-    if (v.grid == 0) return float4(color, 1);
+    if ((v.grid & 3) == 0) return float4(color, 1);
     Ray r = ray(at.xy);
-    float far = (v.ground.z - r.from.z) / r.way.z;
-    if (r.way.z == 0 || far <= 0) return float4(color, 1);
-    float2 p = (r.from + r.way * far - v.ground).xy;
-    // how far the next pixels are on the ground
-    float wide = max(r.cone * (v.flat_ != 0 ? v.before : far), 1e-4);
-    float2 spread = wide * float2(1, 1) / max(abs(r.way.z), 0.02);
-    float fade = saturate(1.5 - far * abs(r.cone) * 0.35 / max(abs(r.way.z), 1e-3) / v.major * 10);
-    color = lerp(color, float3(0x4b) / 255, lines(p / v.major * 10, spread / v.major * 10) * fade);
-    color = lerp(color, float3(0x58) / 255, lines(p / v.major, spread / v.major) * fade);
-    float2 axis = saturate(1.2 - abs(p) / spread) * fade;
-    color = lerp(color, float3(0.62, 0.27, 0.31), axis.y);
-    color = lerp(color, float3(0.36, 0.52, 0.18), axis.x);
-    return float4(color, 1);
+    float3 across = float3(0.62, 0.27, 0.31), along = float3(0.36, 0.52, 0.18), z = float3(0.2, 0.42, 0.7);
+    float upright = 0;
+    if ((v.grid & 6) == 2 && dot(r.way.xy, r.way.xy) > 1e-9)
+    {
+        float2 to = v.ground.xy - r.from.xy;
+        float far = dot(to, r.way.xy) / dot(r.way.xy, r.way.xy);
+        float beside = abs(to.x * r.way.y - to.y * r.way.x) / length(r.way.xy);
+        if (v.flat_ != 0) upright = saturate(1.2 - beside / r.cone);
+        else if (far > 0) upright = saturate(1.2 - beside / (r.cone * far));
+    }
+    float2 p, spread;
+    float fade;
+    if ((v.grid & 4) != 0)
+    {
+        p = float2(dot(r.from - v.ground, v.right), dot(r.from - v.ground, v.up));
+        spread = r.cone;
+        fade = 1.0;
+        float3 a = abs(v.right), b = abs(v.up);
+        float3 colors[3] = { across, along, z };
+        across = colors[a.x > 0.5 ? 0 : a.y > 0.5 ? 1 : 2];
+        along = colors[b.x > 0.5 ? 0 : b.y > 0.5 ? 1 : 2];
+    }
+    else
+    {
+        float far = (v.ground.z - r.from.z) / r.way.z;
+        if (r.way.z == 0 || far <= (v.flat_ != 0 ? -v.before : 0)) return float4(lerp(color, z, upright), 1);
+        p = (r.from + r.way * far - v.ground).xy;
+        // how far the next pixels are on the ground
+        float wide = max(r.cone * (v.flat_ != 0 ? 1.0 : far), 1e-6);
+        spread = wide / max(abs(r.way.z), 0.02);
+        fade = saturate(1.5 - wide * 0.35 / max(abs(r.way.z), 1e-3) / v.major * 10);
+    }
+    if ((v.grid & 1) != 0)
+    {
+        color = lerp(color, float3(0x4b) / 255, lines(p / v.major * 10, spread / v.major * 10) * fade);
+        color = lerp(color, float3(0x58) / 255, lines(p / v.major, spread / v.major) * fade);
+    }
+    if ((v.grid & 2) != 0)
+    {
+        float2 axis = saturate(1.2 - abs(p) / spread) * fade;
+        color = lerp(color, across, axis.y);
+        color = lerp(color, along, axis.x);
+    }
+    return float4(lerp(color, z, upright), 1);
 }
 
 // Puts a line around what is picked, a white one around the active object, and softens the steps along edges.

@@ -81,6 +81,11 @@ pub struct Notice {
 }
 
 impl State {
+    /// Another number for each scene that is opened or begun.
+    pub fn opening(&self) -> u64 {
+        self.opened
+    }
+
     pub fn changed(&self) -> bool {
         self.version != self.saved
     }
@@ -190,6 +195,7 @@ struct Shared {
     engine: Engine,
     python: Python,
     saves: Mutex<Saves>,
+    look: Mutex<Value>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -227,6 +233,7 @@ impl Desk {
                 engine,
                 python: Python::default(),
                 saves: Mutex::default(),
+                look: Mutex::new(Value::Null),
                 used: Mutex::new(used),
                 wake,
             }),
@@ -248,6 +255,11 @@ impl Desk {
     /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
     pub fn reading(&self) -> Arc<Reading> {
         lock(&self.shared.reading).clone()
+    }
+
+    /// Where the window's views look, for the file: it goes in with each save and is no change of the scene.
+    pub fn looks(&self, look: Value) {
+        *lock(&self.shared.look) = look;
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -375,7 +387,11 @@ impl Desk {
     /// Saves the scene of this state in a job.
     pub(crate) fn save_file(&self, state: &State, path: PathBuf) {
         let (desk, to, from) = (self.clone(), path.clone(), state.file.clone());
-        let (scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
+        let (mut scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
+        let look = lock(&self.shared.look).clone();
+        if look != Value::Null {
+            scene.set_top("look", look);
+        }
         let turn = {
             let mut saves = lock(&self.shared.saves);
             saves.turns += 1;

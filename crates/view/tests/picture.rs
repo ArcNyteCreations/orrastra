@@ -36,16 +36,21 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         eye: Eye {
             at: camera.eye(),
             axes: camera.axes(),
-            half: if camera.flat { camera.half() } else { Camera::spread() },
+            half: if camera.flat { camera.half() } else { camera.spread },
             flat: camera.flat,
+            before: camera.before(),
+            side: false,
         },
         colors: true,
         grid: false,
+        axes: false,
+        xray: false,
+        hidden: Arc::default(),
     };
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-    let image = viewer.draw(&mut work, &shown, size).unwrap();
+    viewer.draw(&mut work, 0, &shown, size).unwrap();
     work.send().unwrap();
-    image.read(turns).unwrap()
+    viewer.picture(0).unwrap().read(turns).unwrap()
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.

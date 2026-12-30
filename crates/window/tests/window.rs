@@ -317,7 +317,7 @@ fn an_empty_is_clicked_and_picks_go_by_object() {
     let look = s.window.look().clone();
     let (_, view) = s.find("3D view, 2 objects").unwrap();
     let at = |p: [f64; 3]| {
-        let [x, y, _] = look.camera.place(p);
+        let [x, y, _] = look.view().camera.place(p);
         let half = view.h / 2.0;
         [view.middle()[0] + x as f32 * half, view.middle()[1] - y as f32 * half]
     };
@@ -445,7 +445,7 @@ fn a_view_that_rests_is_sharp() {
     };
     let mut rough = vec![];
     for _ in 0..4 {
-        s.window.look().camera.distance *= 0.95;
+        s.window.look().view_mut().camera.distance *= 0.95;
         rough = middle(camera.take(&mut s));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
