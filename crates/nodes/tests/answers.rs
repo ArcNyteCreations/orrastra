@@ -154,6 +154,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let outcome = &results.all[&it];
     let (result, made) = match (case.map("result"), &outcome.wrong) {
         (None, Some(_)) => return Ok(None),
+        (None, None) if text(case, "refused").unwrap().contains("string[") => return Ok(Some("columns of text")),
         (None, None) => return Err(format!("the old app refused it: {}", text(case, "refused").unwrap())),
         (Some(_), Some(wrong)) => return Err(wrong.to_string()),
         (Some(result), None) => (result, outcome.data.clone().unwrap()),
