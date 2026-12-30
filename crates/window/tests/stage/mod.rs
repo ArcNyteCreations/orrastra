@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window without a window: hands and keys go in, pictures come out.
+#![allow(dead_code)] // each file of tests uses a part of it
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

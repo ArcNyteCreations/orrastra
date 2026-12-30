@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{
-    Args, Ask, Camera, Desk, Drag, Edit, Handling, Hold, Lock, Pointer, Run, State, Tool, Where, change, command, commands, search,
+    Args, Ask, Camera, Desk, Drag, Edit, Handling, Hold, Lock, Pointer, Run, State, Tool, Where, change, command,
+    commands, search,
 };
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
@@ -120,7 +121,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("select", objects("Cone")),
         ("select_same_type", args([])),
         ("save_selection", args([("name", "Solids".into())])),
-        ("rename_selection", args([("name", "Solids".into()), ("label", "All".into())])),
+        (
+            "rename_selection",
+            args([("name", "Solids".into()), ("label", "All".into())]),
+        ),
         ("select_saved", args([("name", "All".into())])),
         ("delete_selection", args([("name", "All".into())])),
         ("select", objects("Cone,Torus")),
@@ -1027,7 +1031,13 @@ fn a_tool_goes_where_keys_and_numbers_say() {
     // the same key again: the object's own X, which is the world's Y here
     drag.press(0, false, Handling::default());
     assert_eq!(drag.axes()[1][0].round(), 1.0);
-    assert!(drag.ask(&camera).args.0.text("orientation").is_some_and(|o| **o == *"LOCAL"));
+    assert!(
+        drag.ask(&camera)
+            .args
+            .0
+            .text("orientation")
+            .is_some_and(|o| **o == *"LOCAL")
+    );
     drag.press(0, false, Handling::default());
     assert_eq!(drag.lock, Lock::Free);
     // finer from here on, with no jump

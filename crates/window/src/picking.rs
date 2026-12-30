@@ -185,7 +185,8 @@ fn in_pieces<T: Sync>(
         }
         Ok(done)
     };
-    let done: Vec<Result<Vec<(usize, Vec<Name>)>>> = std::thread::scope(|s| {
+    type Pieces = Vec<(usize, Vec<Name>)>;
+    let done: Vec<Result<Pieces>> = std::thread::scope(|s| {
         let all: Vec<_> = (0..threads.min(pieces.len())).map(|_| s.spawn(one)).collect();
         let join = |t: std::thread::ScopedJoinHandle<_>| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
         all.into_iter().map(join).collect()
@@ -390,7 +391,9 @@ impl Inside {
 
     /// What the mouse picks in the view, when no tool runs and nothing moves the view.
     pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
-        self.list(ui);
+        if self.list(ui) {
+            return;
+        }
         let free = (self.picking.start.is_some() || ui.over(view))
             && ui.focus.is_none()
             && !ui.something_open()
@@ -484,11 +487,11 @@ impl Inside {
         self.settle_picks(ui);
     }
 
-    /// The list of all that is under the pointer, when it is open. The line the mouse is on lights up in the view.
-    fn list(&mut self, ui: &mut Ui) {
+    /// The list of all that is under the pointer. True when it is open. The line the mouse is on lights up in the view.
+    fn list(&mut self, ui: &mut Ui) -> bool {
         let id = Id::of(LIST);
         if !ui.is_open(id) {
-            return;
+            return false;
         }
         let list = self.picking.list.clone();
         let scene = self.now.scene.clone();
@@ -515,6 +518,7 @@ impl Inside {
         if let Some(object) = chosen.and_then(|i| list.get(i)) {
             self.select(std::slice::from_ref(object), how);
         }
+        true
     }
 
     /// What the bar below says while a box or a lasso is drawn, or about to be.
