@@ -32,6 +32,8 @@ What is settled in the code and why, newest last, and what is still open. Change
   `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
+- **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
+  limit goes into the job object that already ends the process with the app (`family.rs`).
 - **What of `gpu` stays** (end of stage 1): whatever neither the window nor the cutting test uses by then goes.
 - **A lost graphics card** (stage 2, with the scene). Today any graphics error closes the program. `vk::Result` is kept inside each error,
   and everything can be made again from a new `Card`; what is missing is the code that does it, and keeps the scene.

@@ -43,9 +43,11 @@ same list above. Both are then judged by the plan's pass list, with the clocks a
 `State`, a pointer swapped whole. No lock is held longer than it takes to copy a pointer, so nobody can hold up the window.
 
 **A limit, kept by a test.** Every command runs on a made-up scene of 50,000 nodes, and the test fails above 1 ms, unless the command says it
-is long. A long one, and a whole script, is worked out on a worker from the version it saw and put in with one swap. If the
-scene changed meanwhile, it is worked out again on the newer one. Commands that wait in line give way to a newer one of the same drag. A command is never cut off
-halfway; in use each is timed, and slow ones are named in the log.
+is long; those are held to 50 ms. That counts for a few picked nodes; with more it grows with what is changed, not with the scene (moving 5,000 at once takes about 10 ms). Stop Script waits in the same line. A long one (select all, deleting thousands) keeps its place in line, because what comes after it may count on it; the window goes on meanwhile. A script is
+worked out on a worker from the version it saw and put in with one swap. If the
+scene changed meanwhile, its commands are done again on the newer one, with the names its own new nodes got there; when it had read something that is different now,
+nothing is put in and the person is told. Commands that wait in line give way to a newer one of the same drag. A command is never cut off
+halfway; the slowest one is kept for the speed display.
 
 **Old versions are freed by a worker.** Dropping the last pointer to a version frees all that only it held. So versions that fall out of undo, and
 those the window has read, are sent to a worker to be dropped.
@@ -89,8 +91,8 @@ those the window has read, are sent to a worker to be dropped.
   bytes and back, and replays a list of them to the same state.
 - That record is what goes to Python and AI and back, what a log of an AI's work shows, what a recorded session for measuring is made of, and, in
   stage 2, the journal that keeps a crash from costing more than a minute: the last save plus the commands since.
-- What does something outside the scene is asked for by name in the same list, but marked as such and never replayed: opening, saving, running a script, undo, quitting, what the window shows.
-  The scene a file held then arrives as an ordinary change.
+- What does something outside the scene is asked for by name in the same list, but marked as such and never replayed: opening, saving, running a script, quitting, what the window shows.
+  The scene a file held then arrives as an ordinary change. Undo and redo do go into the journal, as entries of their own, so replaying one gives the same scene.
 - A command also has search words, one line of help, keys, where it applies, its place in the menus, and a check that says **why not** in words.
 - Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
@@ -107,8 +109,8 @@ longer than a moment, with a stop button.
 
 ## What panels read
 
-Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job **from what differs from the last
-version**, and published like the state. Only opening a scene looks at all of it. The window touches only rows and cards it shows.
+Anything that grows with the scene (the object list, node positions and wires, search entries) is worked out by a job and published like the state.
+It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and keeps the cards that did not change. The window touches only rows and cards it shows.
 
 ## Python: processes of its own
 
@@ -116,10 +118,11 @@ The plan says "inside the app on its own thread, can be stopped at any time". Th
 that catches every error, can't be stopped without taking the app along, and a crash in NumPy or an AI library would be ours. So Python
 runs as a child process, plain CPython shipped beside the app, that sees the scene only through commands and questions over a pipe.
 
-- *Stop* asks first and ends the process after a second.
+- *Stop* asks first and ends the process after a second, with every program the script started. They also go when Orrastra crashes: on Windows
+  through a job object, elsewhere because the process sees its pipe close.
 - **A script works on one version.** What it reads doesn't shift under it, its commands build on that version, and the
   whole script is put in as one swap and one undo step.
-- **Questions take many things at once**, so a script that looks at every node asks once, not 5,832 times. The cost of a call is measured when Python goes in, not guessed.
+- **Questions take many things at once**, so a script that looks at every node asks once, not 5,832 times. One call takes about 70 microseconds.
 - **Big data** (points, fields, pictures) goes through shared memory, not the pipe. Comes with the first node that has some.
 - One process for each add-on and for AI-written scripts later, so none can take down another.
 

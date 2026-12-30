@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so every window built on
+//! it has the same tools and the same data.
+
+mod commands;
+mod desk;
+mod edit;
+mod family;
+mod jobs;
+mod look;
+mod pulse;
+mod python;
+mod reading;
+mod tools;
+
+pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
+pub use desk::{Ask, Desk, Notice, State, change};
+pub use edit::Edit;
+pub use jobs::{Job, Jobs};
+pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
+pub use pulse::Pulse;
+pub use python::Python;
+pub use reading::{CARD_WIDTH, Card, LINE, Reading, Row, RowKind};
+pub use tools::{Drag, Pointer, Tool};
+
+/// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
+pub(crate) fn lock<T>(what: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
