@@ -88,7 +88,7 @@ float3 at_of(View* view, float2 at, Found f)
     return view.eye + way_of(view, at) * f.far + f.normal * (0.02 + 0.5 * view.cone * f.far);
 }
 
-// Ray k of a pixel, through `at` on screen.
+// The ray through `at` on screen.
 Found look(View* view, float2 at)
 {
     Found f = { NO_HIT, float3(0.0), 255, 0.0, 1.0 };

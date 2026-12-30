@@ -155,14 +155,24 @@ public void sort_cell(Field f, uint3 at)
     cell.grows = grows;
 }
 
-// Which way the surface faces at p.
+// Which way the surface faces at p, from four values round it. All four in one go over the steps, so the card can read each once.
 float3 slope(Field f, Cell* cell, float3 p)
 {
     const float H = 0.02;
     float2 k = float2(1.0, -1.0);
-    uint owner;
-    return normalize(k.xyy * value(f, cell, p + k.xyy * H, owner).x + k.yyx * value(f, cell, p + k.yyx * H, owner).x
-                     + k.yxy * value(f, cell, p + k.yxy * H, owner).x + k.xxx * value(f, cell, p + k.xxx * H, owner).x);
+    looks += 4;
+    float2 a = cell.start, b = a, c = a, d = a;
+    for (uint w = 0; w < WORDS; w++)
+        for (uint left = cell.steps[w]; left != 0; left &= left - 1)
+        {
+            solids += 4;
+            Step* s = f.steps + w * 32 + firstbitlow(left);
+            a = join(s, a, solid(s, p + k.xyy * H));
+            b = join(s, b, solid(s, p + k.yyx * H));
+            c = join(s, c, solid(s, p + k.yxy * H));
+            d = join(s, d, solid(s, p + k.xxx * H));
+        }
+    return normalize(k.xyy * a.x + k.yyx * b.x + k.yxy * c.x + k.xxx * d.x);
 }
 
 public struct Hit
