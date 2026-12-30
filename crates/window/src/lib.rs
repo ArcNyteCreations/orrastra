@@ -377,7 +377,16 @@ impl Inside {
         match (command.id, command.run) {
             ("load_scene", _) => self.file = Some(File::Open),
             ("save_scene", _) => self.file = Some(File::Save),
-            ("save", _) if self.now.file.is_none() => self.file = Some(File::Save),
+            // a file of the old app is never written over
+            ("save", _)
+                if self
+                    .now
+                    .file
+                    .as_ref()
+                    .is_none_or(|f| f.extension() == Some("orrun".as_ref())) =>
+            {
+                self.file = Some(File::Save)
+            }
             ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
             (_, Run::Window(run)) => {
                 let args = command.fill(&Args::default()).unwrap_or_default();

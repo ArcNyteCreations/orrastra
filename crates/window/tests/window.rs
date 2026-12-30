@@ -190,7 +190,15 @@ fn another_scene_takes_no_unsaved_work_away() {
     s.click_on("Don't Save");
     s.until(|n| n.undo.is_none() && !n.changed());
     assert_eq!(s.now().scene.nodes().len(), 1);
-    std::fs::remove_file(path).unwrap();
+
+    // A scene of the old app is saved beside itself, so Save asks where.
+    let old = path.with_extension("orrun");
+    std::fs::rename(&path, &old).unwrap();
+    s.window.chosen(orrastra_window::File::Open, Some(&old));
+    s.until(|n| n.file.as_ref() == Some(&old));
+    s.key("Ctrl+S");
+    s.window.wants_file().expect("the old file stays as it is");
+    std::fs::remove_file(old).unwrap();
     s.key("Ctrl+N");
     s.until(|n| n.scene.objects().is_empty());
 }

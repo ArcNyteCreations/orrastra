@@ -783,7 +783,7 @@ fn saving_keeps_undo_and_opening_ends_it() {
     // Undo takes back the edit, not where the scene was saved.
     let other = folder.join("b.orrastra");
     desk.run("add_cone", []);
-    desk.run("save_scene", [("path", other.to_str().unwrap().into())]);
+    desk.run("save_scene", [("path", folder.join("b").to_str().unwrap().into())]); // the ending is added
     until(&desk, |s| s.file.as_ref() == Some(&other));
     desk.run("undo", []);
     let back = until(&desk, |s| s.scene.nodes().len() == 1);
