@@ -4,6 +4,7 @@
 Run it with the old app's Python, from any folder:
 
     python export.py nodes OUT [PART/PARTS]     every node type, and its result on standard inputs
+    python export.py commands OUT               every command with its inputs
     python export.py scenes OUT SCENE.orrun...  what the old app reads from a scene, and every node's result in it
     python export.py picture OUT SCENE.orrun    the final render of a scene (Vulkan; works on Mesa's lavapipe)
 
@@ -12,6 +13,7 @@ commit the result: this repo is public.
 """
 
 import dataclasses
+import inspect
 import json
 import os
 import signal
@@ -25,7 +27,7 @@ import numpy as np  # noqa: E402
 from orrunfx.core import looks  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
 from orrunfx.core import values as V  # noqa: E402
-from orrunfx.core.commands import CommandError, Engine  # noqa: E402  (registers every node)
+from orrunfx.core.commands import COMMANDS, CommandError, Engine  # noqa: E402  (registers every node)
 from orrunfx.core.geometry import Geometry  # noqa: E402
 from orrunfx.fields.model import FieldModel  # noqa: E402
 from orrunfx.terrain.core import Terrain  # noqa: E402
@@ -257,9 +259,19 @@ def picture(out: Path, path: Path) -> None:
     print(json.dumps({"scene": path.stem, "shown": shown}, separators=(",", ":")))
 
 
+def commands(out: Path) -> None:
+    rows = []
+    for k in sorted(COMMANDS):
+        given = list(inspect.signature(getattr(Engine, k)).parameters.values())[1:]
+        rows.append({"command": k, "inputs": [{"name": p.name, "type": str(p.annotation), **({} if p.default is p.empty else {"default": answer(p.default)})} for p in given]})
+    write(out / "commands.jsonl", rows)
+
+
 if __name__ == "__main__":
     what, folder, *rest = sys.argv[1:]
     if what == "nodes":
         nodes(Path(folder), *rest)
+    if what == "commands":
+        commands(Path(folder))
     for p in rest if what in ("scenes", "picture") else ():
         (scene if what == "scenes" else picture)(Path(folder), Path(p))
