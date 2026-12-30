@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::{Clocks, Speeds};
 
-/// What the hand does. All with the storage hall, in the window's first size.
+/// What the hand does. With the storage hall or a scene of one's own, in the window's first size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     /// The empty view is turned while the hall opens.
@@ -27,9 +27,9 @@ pub enum Part {
 }
 
 const PARTS: [(Part, &str, f32); 7] = [
-    (Part::Open, "turn the view while the hall opens", 4.0),
-    (Part::PanNodes, "pan over 5,832 nodes", 6.0),
-    (Part::Turn, "turn the view of 2,406 objects", 6.0),
+    (Part::Open, "turn the view while the scene opens", 4.0),
+    (Part::PanNodes, "pan over all nodes", 6.0),
+    (Part::Turn, "turn the view of everything", 6.0),
     (Part::Drag, "drag a number", 5.0),
     (Part::Type, "type while a scene opens", 4.0),
     (Part::Script, "turn the view beside an endless script", 5.0),

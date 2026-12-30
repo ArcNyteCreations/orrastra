@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use ash::vk::{self, Handle};
+use ash::vk;
 use bytemuck::Pod;
 use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::Allocation;
@@ -245,11 +245,6 @@ impl Image {
 
     pub fn size(&self) -> [u32; 2] {
         self.size
-    }
-
-    /// Vulkan's own handle (`VkImage`), for a window toolkit that shows it. It is in the layout GENERAL.
-    pub fn raw(&self) -> u64 {
-        self.image.as_raw()
     }
 }
 

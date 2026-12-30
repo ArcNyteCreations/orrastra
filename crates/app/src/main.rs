@@ -52,8 +52,9 @@ fn run() -> Result<()> {
             }
         })
     };
-    // `--trial` plays the speed trial, prints how it went and closes
-    let word = std::env::args_os().nth(1);
+    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    let mut words = std::env::args_os().skip(1);
+    let word = words.next();
     let trial = word.as_ref().is_some_and(|w| w == "--trial");
     if let Some(file) = word.filter(|_| !trial) {
         desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
@@ -64,7 +65,7 @@ fn run() -> Result<()> {
         desk: desk.clone(),
         open: None,
         failed: None,
-        trial,
+        trial: trial.then(|| words.next().map(|f| f.to_string_lossy().into_owned())),
     };
     let ran = events.run_app(&mut app);
     desk.close(); // the window is gone; what is being saved gets on disk
@@ -98,7 +99,7 @@ struct App {
     open: Option<Open>,
     failed: Option<anyhow::Error>,
     /// It was started only to play the speed trial.
-    trial: bool,
+    trial: Option<Option<String>>, // and its scene
 }
 
 struct Open {
@@ -169,7 +170,7 @@ impl App {
             title: String::new(),
             cursor: Cursor::Arrow,
             asks_file: false,
-            player: self.trial.then(Player::new),
+            player: self.trial.clone().map(Player::new),
             window,
         });
         Ok(())
@@ -202,7 +203,7 @@ impl Open {
             return;
         }
         if std::mem::take(&mut self.inside.look().trial) {
-            self.player = Some(Player::new());
+            self.player = Some(Player::new(None));
         }
         if let Some(player) = self.player.as_mut().filter(|_| self.clocks.started()) {
             if let Some(report) = player.play(&mut self.inside, &mut self.hands, &mut self.clocks) {
@@ -298,7 +299,7 @@ impl ApplicationHandler<What> for App {
             }
             What::Painter(News::Ready) => {} // about_to_wait makes the next one
             What::Painter(News::Shown(at)) => {
-                if self.trial && !open.clocks.started() {
+                if self.trial.is_some() && !open.clocks.started() {
                     println!(
                         "first picture {:.0} ms after the window opened",
                         (at - open.began).as_secs_f64() * 1000.0
@@ -362,7 +363,7 @@ impl ApplicationHandler<What> for App {
         }
         open.picture(&self.to);
         events.set_control_flow(open.again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
-        if open.inside.closed() || self.trial && open.player.is_none() {
+        if open.inside.closed() || self.trial.is_some() && open.player.is_none() {
             self.close();
             events.exit();
         }

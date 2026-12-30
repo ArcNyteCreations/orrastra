@@ -14,29 +14,20 @@ The core design of stage 1. The plan's section 3 says what it is for; this says 
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
 | `app` | The program: opens `window` with winit, brings the clipboard, file dialogs and screen readers | |
-| `app-qt` | The same window with Qt Quick, for the contest | `ui` |
 
-**What both windows get**, and all they get:
+**What the window gets**, and all it gets:
 
 - From `core`: the list of commands with everything a menu, search or key needs; `ask(command, inputs)`; the newest `State`; what panels read;
   the running jobs; the tool layer, which takes plain input (the ray under the pointer, keys, pressure) and gives commands and lines to draw.
-- From `view`: `draw(work, image, camera, state)`. The image is the hand-over: our window draws it like any other, Qt gets its raw handle.
-- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and keeps our work off the queue while Qt
-  uses it (`Card::hold`).
-
-Two things in `gpu` serve only a window that leaves the drawing to us: `Screen` and `Painter`. Qt makes its own swapchain and its own
-drawing thread, and uses its own scene graph for them. Neither window may ask for anything else in the shared crates that the other can't use.
-
-Both windows are built in stage 1: ours first, Qt's right after it by a session that has not worked on ours, against the
-same list above. Both are then judged by the plan's pass list, with the clocks and the recorded input of
-"Measuring" below, and the owner decides after trying both.
+- From `view`: `draw(work, image, camera, state)`. The image is the hand-over: the window draws it like any other.
+- From `gpu`: the `Card`, and `Screen` and `Painter`, which own the window's pictures and the thread that draws them.
 
 ## Threads
 
 | Thread | Does | Never |
 | --- | --- | --- |
 | Window | Takes input, lays out what is visible, hands over a list of things to draw | Files, waiting, work that grows with the scene, freeing a scene |
-| Draw (ours; Qt has its own) | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
+| Draw | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
 | Python | Processes of their own (below) | |
@@ -137,23 +128,26 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   measuring run on the owner's PC checks this.
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
 - **The card holds nothing that can't be made again** from the scene and from results on disk. That is what makes a lost card survivable.
-- Everything is drawn into an image. The window only shows it, tests read it, and Qt can be given it.
+- Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's cards stay on the card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
 
-## Measuring both windows the same way
+## Measuring the window
 
 Three clocks, because a window whose thread always answers can still stand still:
 
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
-2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: `frameSwapped`.
+2. **Longest gap between two pictures** reaching the screen while something changes. Counted when the card has finished one.
 3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in.
 
 What they do not say: the third ends with the first picture made after the input. The panels and the 3D view follow a changed scene a moment later, so
-there the hand can be ahead of what it changes. The painter also counts waiting for the screen as work of the card. Both are to be looked at on the first run with a real card.
+there the hand can be ahead of what it changes. And a finished picture still waits for the screen's next refresh.
 
-`core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; each window plays it through its own toolkit's way
-in (*Window > Speed Trial*, or `orrastra --trial`). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
+**One picture at a time.** The next one is begun when the last is on the screen (`VK_KHR_present_wait`), so it shows the newest input and never stands in a line. A picture
+that takes the card longer than a refresh is followed as soon as the card is done, and so is every picture where the driver can't tell.
+
+`core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; the window plays it through the way real input comes
+in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
 
 ## Not in this stage
 

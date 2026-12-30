@@ -19,6 +19,7 @@ pub struct Screen {
     card: Arc<Card>,
     surfaces: khr::surface::Instance,
     swapchains: khr::swapchain::Device,
+    waits: Option<khr::present_wait::Device>,
     surface: vk::SurfaceKHR,
     format: vk::SurfaceFormatKHR,
     mode: vk::PresentModeKHR,
@@ -35,6 +36,7 @@ struct Chain {
     size: vk::Extent2D,
     asked: [u32; 2], // the size `show` was told; the window system may differ for a moment
     images: Vec<Shown>,
+    given: u64, // how many pictures went to the window
     stale: bool,
 }
 
@@ -55,6 +57,11 @@ impl Screen {
         let (display, handle) = (window.display_handle()?.as_raw(), window.window_handle()?.as_raw());
         let surfaces = khr::surface::Instance::new(&card.vulkan.entry, &card.vulkan.instance);
         let swapchains = khr::swapchain::Device::new(&card.vulkan.instance, &card.device);
+        let waits = card
+            .tells
+            .then_some(())
+            .filter(|_| !at_once)
+            .map(|_| khr::present_wait::Device::new(&card.vulkan.instance, &card.device));
         // SAFETY: the window is kept in `_window` for as long as the surface lives.
         let surface =
             unsafe { ash_window::create_surface(&card.vulkan.entry, &card.vulkan.instance, display, handle, None) }?;
@@ -63,6 +70,7 @@ impl Screen {
             card: card.clone(),
             surfaces,
             swapchains,
+            waits,
             surface,
             format: vk::SurfaceFormatKHR::default(),
             mode: vk::PresentModeKHR::FIFO,
@@ -154,8 +162,16 @@ impl Screen {
             if self.card.lets_go {
                 give = give.push_next(&mut fences);
             }
+            let ids = [self.chain.given + 1];
+            let mut ids = vk::PresentIdKHR::default().present_ids(&ids);
+            if self.waits.is_some() {
+                give = give.push_next(&mut ids);
+            }
             match self.card.present(&self.swapchains, &give) {
-                Ok(changed) => self.chain.stale |= changed,
+                Ok(changed) => {
+                    self.chain.given += 1;
+                    self.chain.stale |= changed;
+                }
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                     self.chain.stale = true;
                     return Ok(false);
@@ -164,6 +180,21 @@ impl Screen {
             }
         }
         Ok(true)
+    }
+
+    /// Waits until the last picture is on the screen, for `patience` at most: a covered window may never show it. Nothing
+    /// to wait for where the driver can't tell.
+    pub fn seen(&self, patience: Duration) {
+        let Some(waits) = self.waits.as_ref().filter(|_| self.chain.given > 0) else {
+            return;
+        };
+        // SAFETY: the chain is there and only this thread uses it. When this fails, the next `show` finds out why.
+        let _ = unsafe { waits.wait_for_present(self.chain.chain, self.chain.given, patience.as_nanos() as u64) };
+    }
+
+    /// Whether no picture waits in a line for the screen: [`Screen::seen`] can tell, or they are shown at once.
+    pub fn no_line(&self) -> bool {
+        self.waits.is_some() || self.mode == vk::PresentModeKHR::IMMEDIATE
     }
 
     /// Copies the picture into the window's image, stretched if the sizes differ for a moment.

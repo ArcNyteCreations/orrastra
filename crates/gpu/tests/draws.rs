@@ -184,28 +184,3 @@ fn what_is_dropped_goes_when_the_card_is_done() {
     assert!(turns.begin(Duration::ZERO).unwrap().is_some());
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
-
-/// What another toolkit does that draws with our card: its own extensions, our handles, the queue to itself for a while.
-#[test]
-fn the_card_can_be_shared() {
-    let card = Arc::new(Card::open_with(None, &[c"VK_KHR_surface"], &[c"VK_KHR_swapchain"]).unwrap());
-    assert!(Card::open_with(None, &[], &[c"VK_no_such_thing"]).is_err());
-    let raw = card.raw();
-    assert!(
-        [raw.instance, raw.physical_device, raw.device, raw.queue]
-            .iter()
-            .all(|h| *h != 0)
-    );
-    let mut turns = Turns::new(&card).unwrap();
-    let work = turns.begin(Duration::MAX).unwrap().unwrap();
-    std::thread::scope(|s| {
-        let held = card.hold();
-        let sends = s.spawn(move || work.send().unwrap());
-        drop(Image::new(&card, [8, 8], Format::Color).unwrap()); // images come and go meanwhile
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(!sends.is_finished(), "ours waits while the queue is held");
-        drop(held);
-    });
-    turns.finish().unwrap();
-    assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
-}

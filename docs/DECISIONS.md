@@ -6,9 +6,11 @@ What is settled in the code and why, newest last, and what is still open. Change
 
 - **Vulkan through `ash`, version 1.3** (stage 0). The plan wants one Vulkan device for the window and the 3D view, and Slang makes
   Vulkan programs. `ash` is a thin, complete binding and hides nothing we will need, such as ray tracing.
-- **`Card` is made to be shared, `Screen` is for windows that leave the drawing to us** (stage 0). Any thread may use the `Card`; it lets one at a
-  time at the queue. `Screen` takes a window's raw handles and makes its own surface and swapchain, which suits winit and a toolkit of our own.
+- **The window is made with our own toolkit** (stage 1, the owner's choice on December 30, 2026, after both were built): `crates/ui`, `window` and `app`. The other one, with Qt
+  Quick, stays in pull request 6 and is not merged.
+- **Any thread may use the `Card`**; it lets one at a time at the queue. `Screen` takes a window's raw handles and makes its own surface and swapchain (stage 0).
 - **A thread of its own draws** (stage 1). The window's thread hands `Painter` what to draw and never waits for the card or the screen.
+- **One picture at a time goes to the screen** (stage 1), so the hand is seen as soon as can be. Pictures that wait in a line look smooth and are old.
 - **In stage 1 Slang is compiled when Orrastra is built**, by Slang's own release, pinned by checksum, and doesn't ship. The
   drivers' own step from SPIR-V to the card remains, and is not measured on a real card yet. What this leaves open is below.
 - **All programs share one layout, buffers are reached by address, images by number** (stage 1). No code to connect each program, and the same
@@ -34,14 +36,10 @@ What is settled in the code and why, newest last, and what is still open. Change
   costs about the same as drawing a new one. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): 50 of 54 cases keep up with the
   hand, among them every one at 2560 x 1440. The other four are 50 cuts seen close up at 3840 x 2160: 60 pictures a second still, but the cut trails 26 to 36 ms behind the
   hand, where 25 is the limit. The first thing to try there is cheaper shadows while the hand moves. Not settled: one picture is one piece of work for the card and
-  doesn't always fit 4 ms slices (up to 17 ms); many such parts in one picture; more than 128 steps; cuts into shapes that are not recipes. The cutting test's ring,
-  strip and letters don't count in the contest below.
+  doesn't always fit 4 ms slices (up to 17 ms); many such parts in one picture; more than 128 steps; cuts into shapes that are not recipes.
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
-- **The window toolkit** (stage 1): our own or Qt Quick, by contest. Ours is `crates/ui`, `window` and `app`; if Qt wins, those three go.
-  Sharing the `Card` with Qt Quick is untried and part of the contest. Prepared: `Card::open_with` takes the extensions Qt needs, `Card::raw` and
-  `Image::raw` give the handles, and `Card::hold` keeps our work off the queue while Qt's frame uses it. Qt makes the swapchain itself, so `Screen` goes unused there.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.
   The 4 ms slices need a few shapes sorted a picture, the others drawn as boxes until then. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
