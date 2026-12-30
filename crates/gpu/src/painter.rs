@@ -106,8 +106,25 @@ impl<T: Send + 'static> Painter<T> {
 
     /// Whether a picture would be drawn at once. Until then a later one is better: see [`News::Ready`].
     pub fn ready(&self) -> bool {
-        let waiting = lock(&self.shared.0);
-        waiting.free && waiting.next.is_none()
+        lock(&self.shared.0).ready()
+    }
+}
+
+impl<T> Waiting<T> {
+    fn ready(&self) -> bool {
+        self.free && self.next.is_none()
+    }
+
+    /// The newest picture the window handed in, if there is one. Taking it shuts the door until the card has room again.
+    /// Without one the door stays open: the thread may then draw the old picture once more (a strip of a resting view, new
+    /// shapes being sorted), and the window must be able to hand in a new one meanwhile. Shutting it here kept typing waiting
+    /// for up to 32 strips, 0.4 s on a fast card.
+    fn take(&mut self) -> Option<(T, [u32; 2])> {
+        let next = self.next.take();
+        if next.is_some() {
+            self.free = false;
+        }
+        next
     }
 }
 
@@ -156,12 +173,15 @@ fn paint<T>(
             if !free {
                 continue;
             }
-            let next = waiting.next.take();
+            let next = waiting.take();
             if next.is_none() && later.is_some_and(|l| l <= Instant::now()) {
                 again = true;
             }
+            if next.is_some() {
+                told = false;
+            }
             if next.is_some() || again {
-                (waiting.free, told, later) = (false, false, None);
+                later = None;
             }
             (next, waiting.refresh)
         };
@@ -222,5 +242,30 @@ impl<T> Drop for Painter<T> {
         self.shared.1.notify_all();
         let waiting = lock(&self.shared.0);
         let _ = self.shared.1.wait_timeout_while(waiting, LAST, |w| !w.gone); // it told of its trouble already
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_the_same_again_keeps_no_new_picture_waiting() {
+        let mut waiting = Waiting {
+            next: None,
+            refresh: 1000.0 / 60.0,
+            free: true,
+            over: false,
+            gone: false,
+        };
+        // the thread comes by with nothing new, to draw the old picture once more
+        assert!(waiting.take().is_none());
+        assert!(
+            waiting.ready(),
+            "the window may hand in a picture while the old one is drawn again"
+        );
+        waiting.next = Some(("typed", [1, 1]));
+        assert_eq!(waiting.take(), Some(("typed", [1, 1])));
+        assert!(!waiting.ready(), "one picture at a time: the next waits for the card");
     }
 }
