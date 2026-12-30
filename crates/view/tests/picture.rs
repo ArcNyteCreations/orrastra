@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orrastra_core::{Camera, Desk, Urgency, hall as practice};
+use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, hall as practice};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Time, Wrong};
 use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
@@ -86,6 +86,49 @@ fn shape(kind: &str, settings: &str) -> Node {
     Node::new(kind, settings, [0.0; 2])
 }
 
+/// A scene of one object that shows the last of these nodes. The wires as "from.output to.input".
+fn wired(nodes: &[(&str, &str, &str)], wires: &[&str]) -> Scene {
+    let mut scene = Scene::new();
+    for (id, kind, settings) in nodes {
+        scene.set_node(id, shape(kind, settings));
+    }
+    for wire in wires {
+        let (from, to) = wire.split_once(' ').unwrap();
+        let ((from, output), (to, input)) = (from.split_once('.').unwrap(), to.split_once('.').unwrap());
+        scene.add_wire(Wire::new(from, output, to, input));
+    }
+    scene.set_object("all", Object::new("all", nodes.last().map(|node| node.0)));
+    scene
+}
+
+/// Copies of copies, turned, stretched and mirrored, beside points that stand for nothing.
+fn crowd() -> Scene {
+    let wires = [
+        "small.geometry few.points",
+        "box.geometry few.things",
+        "ground.geometry many.points",
+        "few.geometry many.things",
+    ];
+    wired(
+        &[
+            ("small", "grid", r#"{"size": [0.5, 0.5, 0], "rows": 2, "columns": 2}"#),
+            ("box", "box_mesh", r#"{"size": [0.2, 0.3, 0.4]}"#),
+            (
+                "few",
+                "instance_on_points",
+                r#"{"rotation": [20, 30, 0], "scale": [1, -1, 0.5]}"#,
+            ),
+            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#),
+            (
+                "many",
+                "instance_on_points",
+                r#"{"random_turn": 180, "random_size": 0.5}"#,
+            ),
+        ],
+        &wires,
+    )
+}
+
 /// Turned, stretched unevenly, mirrored, about an origin of their own, beside a stretched parent, and far too flat.
 const PLACES: [&str; 6] = [
     r#"{"location": [-3, 0, 0], "rotation": [30, 40, 50], "scale": [2, 0.5, 1]}"#,
@@ -136,6 +179,7 @@ fn a_click_picks_what_is_seen() {
         (cones, 5, few),
         (faces, 5, few),
         (floor, 5, few),
+        (crowd(), 1, few),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
@@ -157,7 +201,7 @@ fn a_click_picks_what_is_seen() {
                     let hit = |dx: f64, dy: f64| {
                         let [x, y] = [f64::from(x) + 0.5 + dx, f64::from(y) + 0.5 + dy];
                         let [from, way] = camera.ray([x / h * 2.0 - w / h, 1.0 - y / h * 2.0]);
-                        parts.hit(from, way).map(|(_, p)| p.color)
+                        parts.hit(from, way, [0.0; 2]).map(|(_, p)| p.color)
                     };
                     let here = hit(0.0, 0.0);
                     // edges are softened, so only places inside something count
@@ -202,7 +246,7 @@ fn no_click_goes_through_a_flat_mesh() {
                 let from: [f64; 3] = std::array::from_fn(|k| to[k] + up[k] * 5.0 + [x, y, x * y][k] * 4.0);
                 let way: [f64; 3] = std::array::from_fn(|k| to[k] - from[k]);
                 let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-                let met = alone.hit(from, way.map(|x| x / far)).map(|(far, _)| far);
+                let met = alone.hit(from, way.map(|x| x / far), [0.0; 2]).map(|(far, _)| far);
                 assert!(
                     met.is_some_and(|met| (met - far).abs() < 1e-4),
                     "{kind}: {met:?}, not {far}"
@@ -317,8 +361,10 @@ fn a_shape_goes_through_what_is_not_here_yet() {
     let parts = made(&desk, &scene, &Parts::default()).0;
     assert!(parts.all[0].shape.partly);
     assert_eq!(
-        parts.hit([0.0, 0.0, 9.0], [0.0, 0.0, -1.0]).map(|(far, _)| far.round()),
-        Some(9.0)
+        parts
+            .hit([0.0, 0.0, 9.0], [0.0, 0.0, -1.0], [0.0; 2])
+            .map(|(far, _)| (far * 1e3).round()),
+        Some(8500.0)
     );
 }
 
@@ -357,7 +403,7 @@ fn shapes_are_where_the_old_app_has_them() {
         for ray in rays {
             let ray = ray.list().unwrap();
             let [x, y, z, a, b, c] = ray[1].numbers().unwrap();
-            let (want, ours) = (ray[2].number(), parts.hit([x, y, z], [a, b, c]).map(|h| h.0));
+            let (want, ours) = (ray[2].number(), parts.hit([x, y, z], [a, b, c], [0.0; 2]).map(|h| h.0));
             met += usize::from(want.is_some());
             if want.is_some() != ours.is_some() || want.zip(ours).is_some_and(|(a, b)| (a - b).abs() > 2e-5) {
                 wrong.push(format!("{name}: {want:?} there, {ours:?} here"));
@@ -419,7 +465,7 @@ fn each_type_of_shape_is_as_in_the_old_app() {
             for ray in rays {
                 let ray = ray.list().unwrap();
                 let [from, way] = [0, 1].map(|i| ray[i].numbers::<3>().unwrap());
-                let (want, ours) = (ray[2].number(), parts.hit(from, way).map(|h| h.0));
+                let (want, ours) = (ray[2].number(), parts.hit(from, way, [0.0; 2]).map(|h| h.0));
                 met += usize::from(want.is_some());
                 if want.is_some() != ours.is_some() || want.zip(ours).is_some_and(|(a, b)| (a - b).abs() > 2e-5) {
                     wrong.push(format!("{name}: {want:?} there, {ours:?} here"));
@@ -462,4 +508,125 @@ fn shapes_made_of_themselves_do_no_harm() {
     assert!(made(&desk, &ring, &Parts::default()).0.all.is_empty());
     let why = desk.engine().results("view").wrong["a"].clone();
     assert_eq!(why, Wrong::Failed("Its wires go in a circle".into()));
+}
+
+/// Lines and points have no side to follow a ray to, so a click a few pixels beside them counts too, and none farther away.
+#[test]
+fn lines_and_points_are_picked_where_they_are_seen() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let blade = r#"{"origin": [0.1, 0, 0], "direction": [0.2, 0.3, 1], "length": 0.7, "points": 4}"#;
+    let blades = wired(
+        &[
+            ("blade", "line", blade),
+            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#),
+            (
+                "all",
+                "instance_on_points",
+                r#"{"random_turn": 180, "random_size": 0.5}"#,
+            ),
+        ],
+        &["ground.geometry all.points", "blade.geometry all.things"],
+    );
+    let points = wired(
+        &[
+            ("ground", "grid", r#"{"size": [6, 6, 0]}"#),
+            ("all", "scatter", r#"{"count": 400}"#),
+        ],
+        &["ground.geometry all.geometry"],
+    );
+    let size = [600, 340];
+    for scene in [blades, points] {
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        // from inside too, where some of it is behind the eye
+        for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
+            let camera = Camera {
+                target: [0.0; 3],
+                distance,
+                flat,
+                ..Camera::FIRST
+            };
+            let pixels = drawn(&mut turns, &mut viewer, &parts, &camera, size);
+            let (w, h) = (f64::from(size[0]), f64::from(size[1]));
+            let met = |x: u32, y: u32, wide: f64| {
+                let at = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                let [from, way] = camera.ray([at[0] / h * 2.0 - w / h, 1.0 - at[1] / h * 2.0]);
+                let slack = wide * 2.0 / h * if flat { camera.half() } else { Camera::spread() };
+                parts
+                    .hit(from, way, if flat { [slack, 0.0] } else { [0.0, slack] })
+                    .is_some()
+            };
+            let bright = |x: u32, y: u32| pixels[(y * size[0] + x) as usize * 4 + 1] > 100;
+            let all = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| (x, y)));
+            let seen: Vec<_> = all.filter(|(x, y)| bright(*x, *y)).collect();
+            assert!(seen.len() > 100, "only {} pixels", seen.len());
+            let far = seen.iter().filter(|(x, y)| !met(*x, *y, 3.5)).count();
+            assert_eq!(far, 0, "of {} pixels, {distance} m, flat: {flat}", seen.len());
+            let on = (0..size[1])
+                .step_by(2)
+                .flat_map(|y| (0..size[0]).step_by(2).map(move |x| (x, y)));
+            let dark = on.filter(|(x, y)| met(*x, *y, 0.4) && !bright(*x, *y)).count();
+            assert_eq!(dark, 0, "{distance} m, flat: {flat}");
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A box with the name of what was deleted stands in each of its places, until something else is wired in there.
+#[test]
+fn what_is_lost_keeps_its_places() {
+    let desk = Desk::open(|| {});
+    let whole = {
+        let mut whole = crowd();
+        whole.set_node("tall", shape("box_mesh", r#"{"size": [0.1, 0.1, 0.9]}"#));
+        whole.add_wire(Wire::new("tall", "geometry", "few", "things"));
+        whole
+    };
+    let mut edit = Edit::new(State {
+        scene: whole.clone(),
+        ..State::default()
+    });
+    let args = |all: &[(&str, Value)]| Args(all.iter().map(|(n, v)| ((*n).into(), v.clone())).collect());
+    let boxes = |parts: &Parts| -> Vec<usize> {
+        let bodies = parts.all[0].shape.bodies.iter();
+        bodies.map(|b| b.many_times()).collect()
+    };
+    let before = made(&desk, &whole, &Parts::default()).0;
+    change(
+        &mut edit,
+        "delete_nodes",
+        &args(&[("nodes", Value::List(vec!["box".into()].into()))]),
+    )
+    .unwrap();
+    let lost = made(&desk, &edit.state.scene, &before).0;
+    assert_eq!(
+        boxes(&lost),
+        boxes(&before),
+        "no place is gone, and the other thing stands where it stood"
+    );
+    assert_eq!(lost.all[0].shape.lost[0].0.as_ref(), "box");
+    // also after the file is closed
+    let read = Scene::read(&edit.state.scene.write()).unwrap();
+    assert_eq!(made(&desk, &read, &Parts::default()).0.all[0].shape.lost.len(), 1);
+
+    edit.state
+        .scene
+        .set_node("new", shape("box_mesh", r#"{"size": [0.2, 0.3, 0.4]}"#));
+    let ends = [
+        ("source", "new"),
+        ("output", "geometry"),
+        ("target", "few"),
+        ("input", "things"),
+    ];
+    change(&mut edit, "connect", &args(&ends.map(|(n, v)| (n, v.into())))).unwrap();
+    let again = made(&desk, &edit.state.scene, &lost).0;
+    assert!(again.all[0].shape.lost.is_empty());
+    assert_eq!(Parts::bounds(again.all.iter()), Parts::bounds(before.all.iter()));
+
+    // the same when it is there, but fails
+    edit.state.scene.set_node("new", shape("line", r#"{"points": 1}"#));
+    let failed = made(&desk, &edit.state.scene, &again).0;
+    assert_eq!(failed.all[0].shape.lost[0].0.as_ref(), "new");
+    assert_eq!(boxes(&failed), boxes(&before));
 }

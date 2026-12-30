@@ -9,6 +9,8 @@ use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Pain
 use orrastra_scene::{Matrix, Name};
 
 use crate::body::Body;
+use crate::crowd::Crowd;
+use crate::mesh::MeshKind;
 use crate::parts::{Parts, Placed};
 
 const CODE: Code = orrastra_gpu::code!("view");
@@ -110,15 +112,28 @@ pub struct Viewer {
     outside: Paint,
     inside: Paint,
     behind: Paint,
-    mesh: Paint,
+    triangles: Paint,
+    lines: Paint,
+    dots: Paint,
     store: Buffer,
     used: u64,
     /// What is in the store.
     bodies: HashMap<Arc<Body>, Field>,
+    /// By where each lies in memory; it is kept, so nothing else gets its place.
+    crowds: HashMap<*const Crowd, (Arc<Crowd>, u64)>,
     /// Of the last two sizes, the newest last: a window that is slow goes back and forth between them.
     images: Vec<Held>,
     /// Some bodies are not in the store yet.
     waits: bool,
+}
+
+/// A mesh in all of its places.
+struct Drawn {
+    kind: MeshKind,
+    corners: u32,
+    /// Where the card has the places of the copies, and how many.
+    spots: Option<(u64, usize)>,
+    things: Vec<Thing>,
 }
 
 struct Held {
@@ -148,10 +163,13 @@ impl Viewer {
             outside: paint("corner", "color")?,
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
-            mesh: paint("mesh_corner", "mesh_color")?,
+            triangles: paint("mesh_corner", "mesh_color")?,
+            lines: paint("line_corner", "thin_color")?,
+            dots: paint("dot_corner", "thin_color")?,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
+            crowds: HashMap::new(),
             images: vec![],
             waits: false,
         })
@@ -234,21 +252,25 @@ impl Viewer {
         let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
         let rows_now = row(part)..row(part + 1);
         // in the order they come, or two in the same plane would flicker
-        let (mut meshes, mut known) = (Vec::<(&Arc<Body>, Vec<Thing>)>::new(), HashMap::new());
-        for (object, Placed { at, body }) in shown
+        let (mut meshes, mut known) = (Vec::<Drawn>::new(), HashMap::new());
+        for (object, placed) in shown
             .parts
             .all
             .iter()
             .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
+            let Placed { at, body, crowd } = placed;
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
+            let spots = crowd
+                .as_ref()
+                .map(|crowd| (self.crowds[&Arc::as_ptr(crowd)].1, crowd.spots.len()));
             let at = from_eye(object.place.point(*at));
             let rows = |m: &Matrix| m.turn.map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]);
             let (mut turn, there) = (rows(&object.place), rows(&object.back));
             let long: [f32; 3] = std::array::from_fn(|i| turn.iter().map(|r| r[i] * r[i]).sum::<f32>().sqrt());
             turn[0][3] = 1.0 / long.iter().fold(0f32, |a, b| a.max(*b));
             let unit = body.unit;
-            let (low, high) = (body.low.map(|x| x * unit), body.high.map(|x| x * unit));
+            let [low, high] = placed.bounds();
             let reach = (0..3)
                 .map(|r| {
                     let side = |i: usize| turn[r][i].abs() * low[i].abs().max(high[i].abs());
@@ -290,7 +312,7 @@ impl Viewer {
                 turn,
                 back: there,
             };
-            if body.is_mesh() {
+            if let Some(kind) = body.mesh_kind() {
                 // a mesh with many corners isn't gone through for a strip that it doesn't reach
                 let ends = [dot(up) - reach, dot(up) + reach].map(|high| {
                     let deep = if eye.flat {
@@ -304,11 +326,22 @@ impl Viewer {
                 let end = |f: fn(f32, f32) -> f32| ends.iter().copied().reduce(f).expect("there are four");
                 let close = !eye.flat && ahead <= reach;
                 if close || end(f32::min) < rows_now.end as f32 + 1.0 && end(f32::max) > rows_now.start as f32 - 1.0 {
-                    let i = *known.entry(body).or_insert_with(|| {
-                        meshes.push((body, vec![]));
+                    let mut new = || {
+                        meshes.push(Drawn {
+                            kind,
+                            corners: body.many,
+                            spots,
+                            things: vec![],
+                        });
                         meshes.len() - 1
-                    });
-                    meshes[i].1.push(thing);
+                    };
+                    // many copies are told by their number, so only one object at a time has them
+                    let i = if spots.is_some() {
+                        new()
+                    } else {
+                        *known.entry(body).or_insert_with(new)
+                    };
+                    meshes[i].things.push(thing);
                 }
                 continue;
             }
@@ -328,17 +361,27 @@ impl Viewer {
             field: Field::default(),
         };
         // each once, in all of its places
-        let meshes = meshes.into_iter().map(|(body, places)| {
-            let things = work.put(&places)?;
-            Ok((Told { things, ..told }, body.many, places.len() as u32))
+        let meshes = meshes.into_iter().map(|drawn| {
+            let (steps, times) = drawn.spots.unwrap_or((0, drawn.things.len()));
+            let field = Field {
+                steps,
+                ..Field::default()
+            };
+            let things = work.put(&drawn.things)?;
+            Ok((drawn, Told { things, field, ..told }, times as u32))
         });
         let meshes: Vec<_> = meshes.collect::<Result<_>>()?;
         let clear = (part == 0).then_some([0.0; 4]);
         work.paint(color, Some(depth), clear, |p| {
             p.only(rows_now);
             p.draw(&self.behind, &told, 3, 1);
-            for (told, corners, places) in &meshes {
-                p.draw(&self.mesh, told, *corners, *places);
+            for (drawn, told, times) in &meshes {
+                let program = match drawn.kind {
+                    MeshKind::Triangles => &self.triangles,
+                    MeshKind::Lines => &self.lines,
+                    MeshKind::Dots => &self.dots,
+                };
+                p.draw(program, told, drawn.corners, *times);
             }
             if many > 0 {
                 p.draw(&self.outside, &told, 36, many);
@@ -361,34 +404,45 @@ impl Viewer {
     fn keep(&mut self, work: &mut Work, parts: &Parts) -> Result<()> {
         let bytes = |b: &Body| {
             let [steps, corners] = b.data().map(|d| d.len() as u64);
-            let rest = if b.is_mesh() {
+            let rest = if b.mesh_kind().is_some() {
                 corners
             } else {
                 b.cells.many() * Cells::BYTES
             };
             (steps, rest.next_multiple_of(16))
         };
-        let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
+        let spots = |c: &Crowd| (c.spots.len() * size_of_val(&c.spots[0])) as u64;
+        // what the card doesn't have yet, and its bytes
+        let new = |viewer: &Viewer| -> (Vec<Arc<Body>>, Vec<Arc<Crowd>>, u64) {
+            let all = || parts.all.iter().flat_map(|p| &p.shape.bodies);
             let mut seen = std::collections::HashSet::new();
-            let all = parts.all.iter().flat_map(|p| &p.shape.bodies).map(|b| &b.body);
-            let new: Vec<_> = all
-                .filter(|b| !bodies.contains_key(*b) && seen.insert(*b))
+            let bodies = all().map(|b| &b.body);
+            let bodies: Vec<_> = bodies
+                .filter(|b| !viewer.bodies.contains_key(*b) && seen.insert(*b))
                 .cloned()
                 .collect();
-            let size = new.iter().map(|b| bytes(b).0 + bytes(b).1).sum();
-            (new, size)
+            let mut seen = std::collections::HashSet::new();
+            let crowds = all().filter_map(|b| b.crowd.as_ref());
+            let crowds: Vec<_> = crowds
+                .filter(|c| !viewer.crowds.contains_key(&Arc::as_ptr(c)) && seen.insert(Arc::as_ptr(c)))
+                .cloned()
+                .collect();
+            let size = bodies.iter().map(|b| bytes(b).0 + bytes(b).1).sum::<u64>();
+            let size = size + crowds.iter().map(|c| spots(c)).sum::<u64>();
+            (bodies, crowds, size)
         };
-        let (mut add, mut size) = new(&self.bodies);
+        let (mut add, mut crowds, mut size) = new(self);
         self.waits = false;
-        if add.is_empty() {
+        if add.is_empty() && crowds.is_empty() {
             return Ok(());
         }
         let mut seen = HashMap::new(); // before, so they must not go missing now
         if self.used + size > self.store.bytes() {
             // Full, mostly of what is long gone: start anew, with room for as much again.
             seen = std::mem::take(&mut self.bodies);
+            self.crowds.clear();
             self.used = 0;
-            (add, size) = new(&self.bodies);
+            (add, crowds, size) = new(self);
             if size * 2 > self.store.bytes() {
                 self.store = Buffer::new(&self.card, size * 3, Memory::Card)?;
             }
@@ -401,10 +455,17 @@ impl Viewer {
             self.waits |= !now;
             now
         });
-        size = add.iter().map(|b| bytes(b).0 + bytes(b).1).sum();
+        size = add.iter().map(|b| bytes(b).0 + bytes(b).1).sum::<u64>() + crowds.iter().map(|c| spots(c)).sum::<u64>();
         let (start, base) = (self.used, self.store.address());
         let mut data = vec![0u8; size as usize];
         let mut sorts = vec![];
+        for crowd in crowds {
+            let rows: &[u8] = bytemuck::cast_slice(&crowd.spots);
+            data[(self.used - start) as usize..][..rows.len()].copy_from_slice(rows);
+            let known = (crowd.clone(), base + self.used);
+            self.crowds.insert(Arc::as_ptr(&crowd), known);
+            self.used += rows.len() as u64;
+        }
         for body in add {
             let (steps, cells) = bytes(&body);
             let at = (self.used - start) as usize;
@@ -421,7 +482,7 @@ impl Viewer {
             };
             if body.sorts() {
                 sorts.push(field);
-            } else if !body.is_mesh() {
+            } else if body.mesh_kind().is_none() {
                 // every step matters everywhere, after "nothing here yet"; without seams the value grows as the distance
                 let cell = [(1u32 << body.many) - 1, 0, 0, 0, 1.0e6f32.to_bits(), 1.0f32.to_bits()];
                 let all = &mut data[at + steps as usize..][..(body.cells.many() * Cells::BYTES) as usize];

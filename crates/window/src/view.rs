@@ -206,7 +206,10 @@ impl Inside {
             };
             let [from, way] = camera.ray(pointer(ui, view, mouse).at);
             let empty = parts.empties.iter().rfind(near).map(|e| e.object.clone());
-            let hit = || parts.hit(from, way).map(|(_, p)| p.object.clone());
+            // a line or a point is met so many pixels beside it
+            let slack = 6.0 * 2.0 * if camera.flat { camera.half() } else { Camera::spread() } / f64::from(view.h);
+            let slack = if camera.flat { [slack, 0.0] } else { [0.0, slack] };
+            let hit = || parts.hit(from, way, slack).map(|(_, p)| p.object.clone());
             empty.or_else(hit).into_iter().collect()
         };
         if !(found.is_empty() && (how != "new" || self.now.picked.is_empty())) {

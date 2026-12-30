@@ -4,13 +4,14 @@
 use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
-use orrastra_geometry::copies::{AXES, Copy, DEEPEST, NO_TURN, Turn, WHICH, both, turned};
+use orrastra_geometry::copies::{AXES, Copy, DEEPEST, LOST, NO_TURN, Turn, WHICH, both, turned};
 use orrastra_geometry::random::Random;
 use orrastra_geometry::vector::{Vector, cross, dot, less, long, plus, times};
 use orrastra_geometry::{Bits, Build, Column, ColumnKind, Cuts, Domain, Formula, Geometry, Here, Take, ValueKind};
 use orrastra_scene::Kind;
 
 use super::change::only_points;
+use super::make::cube;
 use super::{code, domain, group, only_bits};
 use crate::{Call, Data, NodeCode, Sort};
 
@@ -125,8 +126,29 @@ pub(super) fn once_each(call: &Call, things: Vec<Arc<Geometry>>, at: [f64; 3]) -
     points.standing_for(call.bench, things, (0..many as i64).collect(), &vec![NO_TURN; many])
 }
 
+/// What copies are made of. A box stands for one that is lost, with its name in the attribute [`LOST`].
+pub(super) fn things(call: &Call) -> Result<Vec<Arc<Geometry>>> {
+    let all = call.all("things").filter_map(|data| match data {
+        Data::Geometry(geometry) => Some(Ok(geometry.clone())),
+        Data::Lost(name) => {
+            let mut stands = match cube(call.bench, [0.2; 3], [0.0, 0.0, 0.1]) {
+                Ok(cube) => cube,
+                Err(e) => return Some(Err(e)),
+            };
+            let name = name.clone();
+            let name = Column::texts(call.bench, &stands.whole.cuts, move |_| Ok(vec![name.clone()]));
+            Some(name.map(|name| {
+                stands.whole.set(LOST, name);
+                Arc::new(stands)
+            }))
+        }
+        _ => None,
+    });
+    all.collect()
+}
+
 fn make(call: &Call) -> Result<Vec<Data>> {
-    let things: Vec<_> = call.geometries("things").cloned().collect();
+    let things = things(call)?;
     Ok(vec![once_each(call, things, call.numbers("move"))?.into()])
 }
 
@@ -163,7 +185,7 @@ fn facing(front: &str, way: Vector, up: Vector) -> Turn {
 fn on_points(call: &Call) -> Result<Vec<Data>> {
     let points = call.geometry("points")?;
     ensure!(call.all("things").next().is_some(), "Nothing is wired into things");
-    let mut things: Vec<_> = call.geometries("things").cloned().collect();
+    let mut things = things(call)?;
     if things.is_empty() {
         return Ok(vec![Geometry::empty().into()]);
     }

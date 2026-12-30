@@ -34,6 +34,11 @@ impl Geometry {
 
     pub fn held(&self, bench: &Bench) -> Result<Held> {
         bench.needs(self.held_needs(0))?;
+        self.held_now()
+    }
+
+    /// The same for whoever has no budget to ask. Look at how big it is first.
+    pub fn held_now(&self) -> Result<Held> {
         let place = self.points.get("P").expect("points have a place").all::<f32>()?;
         let (point, closed) = (self.build.point.all::<i64>()?, self.build.closed.all::<u8>()?);
         Ok(Held {

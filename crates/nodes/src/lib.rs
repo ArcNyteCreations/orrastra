@@ -39,6 +39,8 @@ pub enum Data {
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
     Facts(Facts),
+    /// What should be here is gone or can't be worked out. It was called so.
+    Lost(Arc<str>),
 }
 
 /// Four rows of four numbers.
@@ -57,6 +59,8 @@ impl From<Geometry> for Data {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Facts {
     pub points: u64,
+    /// So many of the points stand for a copy of something.
+    pub copies: u64,
     pub corners: u64,
     pub faces: u64,
     pub bounds: Option<[[f32; 3]; 2]>,

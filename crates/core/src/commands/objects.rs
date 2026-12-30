@@ -310,14 +310,17 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
         node.put_at([x + 40.0, y + 40.0]);
         let new = edit.id()?;
         edit.put_node(&new, node);
-        next.extend(edit.state.scene.wires_in(&old).map(|w| w.from.clone()));
+        let scene = &edit.state.scene;
+        let there = scene.wires_in(&old).filter(|w| scene.nodes().get(&w.from).is_some());
+        next.extend(there.map(|w| w.from.clone()));
         copies.insert(old.clone(), new);
         fresh.push(old);
     }
     for old in fresh {
         let wires: Vec<_> = edit.state.scene.wires_in(&old).cloned().collect();
         for w in wires {
-            edit.scene().add_wire(w.between(&copies[&w.from], &copies[&old]));
+            let from = copies.get(&w.from).unwrap_or(&w.from); // or it is lost
+            edit.scene().add_wire(w.between(from, &copies[&old]));
         }
     }
     Ok(copies[node].clone())

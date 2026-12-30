@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orrastra_nodes::Facts;
-use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
+use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, is_id, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Color, Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
 
@@ -70,7 +70,15 @@ fn size(facts: &Facts) -> String {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
     };
-    let mut text = many(facts.points, "point", "points");
+    let mut text = match (facts.points - facts.copies, facts.copies) {
+        (0, copies @ 1..) => many(copies, "copy", "copies"),
+        (points, 0) => many(points, "point", "points"),
+        (points, copies) => format!(
+            "{}, {}",
+            many(copies, "copy", "copies"),
+            many(points, "point", "points")
+        ),
+    };
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
@@ -445,11 +453,6 @@ impl Inside {
             }
         }
     }
-}
-
-/// Whether it was drawn by chance, and so says nothing to a person.
-pub fn is_id(name: &str) -> bool {
-    name.starts_with('~')
 }
 
 /// What people call a type of node.
