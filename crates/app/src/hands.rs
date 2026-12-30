@@ -29,6 +29,14 @@ impl Hands {
         self.mouse = Some(to);
     }
 
+    /// Where the mouse is and was, when a point has another size now.
+    pub fn rescale(&mut self, by: f32) {
+        let all = self.events.iter_mut().map(|e| &mut e.1);
+        for at in all.chain([&mut self.mouse]).flatten() {
+            *at = at.map(|x| x * by);
+        }
+    }
+
     pub fn add(&mut self, event: Event) {
         self.events.push_back((event, self.mouse, self.keys));
     }

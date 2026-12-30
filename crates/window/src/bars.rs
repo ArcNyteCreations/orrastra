@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Look, Panel, Shading, Workspace, command, commands};
+use orrastra_core::{Command, Look, Shading, command, commands};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -27,13 +27,10 @@ fn icon(name: &str) -> &'static str {
     }
 }
 
-/// Whether what this command turns on is on.
+/// Whether what this command turns on in the view is on.
 fn is_on(look: &Look, id: &str) -> Option<bool> {
     Some(match id {
-        "toggle_sidebar" => look.sidebar,
         "toggle_tools" => look.tools,
-        "toggle_nodes" => look.panel == Some(Panel::Nodes),
-        "toggle_python" => look.panel == Some(Panel::Python),
         "toggle_meter" => look.meter,
         "toggle_grid" => look.grid,
         "view_flat" => !look.camera.flat,
@@ -50,8 +47,28 @@ fn tip(c: &Command) -> String {
 }
 
 impl Inside {
-    /// A row of menus. Once one is open, going to another opens that.
+    /// A row of menus. Once one is open, going to another opens that. Where they have no room they are all in one.
     pub fn menus(&mut self, ui: &mut Ui, bar: &mut Rect, names: &[&'static str]) {
+        if self.wide(ui, names) > bar.w + 0.5 && names.len() > 1 {
+            let me = Id::of(("menus", names[0]));
+            let r = bar.left(36.0);
+            let touch = ui.press(me, r);
+            if touch.hover || ui.is_open(me) {
+                ui.fill(r.shrink(1.0, 6.0), t::BUTTON, t::RADIUS);
+            }
+            ui.icon(r, "collapsemenu", 18.0, t::TEXT);
+            let all = names.join(", ");
+            ui.tip(me, r, touch.hover, &all);
+            ui.say(me, Role::MenuItem, &all, r, |n| {
+                n.add_action(orrastra_ui::accesskit::Action::Click);
+                n.set_has_popup(orrastra_ui::accesskit::HasPopup::Menu);
+            });
+            if touch.pressed || touch.clicked && !ui.is_open(me) {
+                ui.open(me, r);
+            }
+            self.command_menu(ui, me, names);
+            return;
+        }
         let id = |name: &str| Id::of(("menu", name));
         let open = names.iter().any(|n| ui.is_open(id(n)));
         for name in names {
@@ -70,30 +87,44 @@ impl Inside {
                 n.add_action(orrastra_ui::accesskit::Action::Click);
                 n.set_has_popup(orrastra_ui::accesskit::HasPopup::Menu);
             });
-            if ui.is_open(me) {
-                let all = self.menu_of(name);
-                let mut last = None;
-                let texts: Vec<String> = all.iter().map(|c| self.said(c)).collect();
-                let items: Vec<Item> = all
-                    .iter()
-                    .zip(&texts)
-                    .map(|(c, text)| Item {
-                        text,
-                        help: c.help,
-                        keys: c.keys.first().copied().unwrap_or_default(),
-                        icon: c.icon.map(icon),
-                        off: (c.refuses)(&self.now),
-                        on: is_on(&self.look, c.id),
-                        line: last
-                            .replace(c.menu.map(|m| m.1))
-                            .is_some_and(|l| l != c.menu.map(|m| m.1)),
-                    })
-                    .collect();
-                if let Some(i) = ui.menu(me, &items) {
-                    self.go(ui, all[i].id);
-                }
-            }
+            self.command_menu(ui, me, &[name]);
         }
+    }
+
+    /// The room a row of menus takes.
+    fn wide(&self, ui: &mut Ui, names: &[&str]) -> f32 {
+        let one = |n: &&str| ui.width(n, Face::Plain, t::BODY) + 22.0;
+        names.iter().map(one).sum()
+    }
+
+    /// Shows the commands of these menus while `me` is open, and does what is chosen.
+    pub fn command_menu(&mut self, ui: &mut Ui, me: Id, names: &[&str]) {
+        if !ui.is_open(me) {
+            return;
+        }
+        let all: Vec<_> = names.iter().flat_map(|n| self.menu_of(n)).collect();
+        let mut last = None;
+        let texts: Vec<String> = all.iter().map(|c| self.said(c)).collect();
+        let items: Vec<Item> = all
+            .iter()
+            .zip(&texts)
+            .map(|(c, text)| Item {
+                text,
+                help: c.help,
+                keys: c.keys.first().copied().unwrap_or_default(),
+                icon: c.icon.map(icon),
+                off: (c.refuses)(&self.now),
+                on: self.on(c.id),
+                line: last.replace(c.menu).is_some_and(|l| l != c.menu),
+            })
+            .collect();
+        if let Some(i) = ui.menu(me, &items) {
+            self.go(ui, all[i].id);
+        }
+    }
+
+    fn on(&self, id: &str) -> Option<bool> {
+        is_on(&self.look, id).or_else(|| self.is_on(id))
     }
 
     /// A command as a menu names it: with what it would do now.
@@ -111,7 +142,7 @@ impl Inside {
     /// The button of a command, with this icon.
     pub fn tool_button(&mut self, ui: &mut Ui, r: Rect, id: &'static str, icon: &str) {
         let Some(c) = command(id) else { return };
-        let on = is_on(&self.look, id).unwrap_or(false);
+        let on = self.on(id).unwrap_or(false);
         if ui.tool(
             Id::of(("tool", id, r.x as i32)),
             r,
@@ -125,14 +156,34 @@ impl Inside {
     }
 
     pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect) {
+        const MENUS: [&str; 4] = ["File", "Edit", "Script", "Window"];
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
-        let mut left = bar.shrink(6.0, 0.0);
-        self.menus(ui, &mut left, &["File", "Edit", "Script", "Window"]);
+        let bar = bar.shrink(6.0, 0.0);
+        let mut right = bar;
+        for (id, icon) in [("search", "viewzoom"), ("redo", "loop_forwards"), ("undo", "loop_back")] {
+            let r = right.cut_right(36.0).center(32.0, 32.0);
+            self.tool_button(ui, r, id, icon);
+        }
+
+        let names: Vec<String> = self.layout.spaces.iter().map(|s| s.name.clone()).collect();
+        let wide: Vec<f32> = names
+            .iter()
+            .map(|n| (ui.width(n, Face::Plain, t::BODY) + 28.0).clamp(92.0, 220.0) + 4.0)
+            .collect();
+        const MORE: f32 = 34.0; // the button after them
+        let (tabs, menus) = (wide.iter().sum::<f32>() + MORE, self.wide(ui, &MENUS));
+        // where there is no room for the tabs they are one list, and after that the menus are one too
+        const LIST: f32 = 150.0;
+        let folded = menus + tabs + 10.0 > right.w;
+        let tabs = if folded { LIST + MORE } else { tabs };
+        let mut left = right;
+        left.w = (right.w - tabs - 10.0).max(36.0);
+        self.menus(ui, &mut left, &MENUS);
         left.left(10.0);
-        // the workspaces are in the middle, and stay there however long the name is
-        const TAB: f32 = 96.0;
-        let mut middle = bar.center(3.0 * TAB, bar.h);
-        middle.x = middle.x.max(left.x);
+        // they are in the middle, and stay there however long the name is
+        let mut middle = bar.center(tabs, bar.h);
+        middle.x = middle.x.min(right.right() - tabs).max(left.x);
+        middle.w = middle.w.min((right.right() - middle.x).max(0.0));
         left.w = (middle.x - left.x).max(0.0);
         if left.w > 110.0 {
             let mark = left.cut_right(90.0);
@@ -147,38 +198,55 @@ impl Inside {
             mark.left(6.0);
             ui.label(mark, state, Face::Plain, t::SMALL, t::TEXT_FAINT);
         }
+        self.workspaces(ui, middle, &names, &wide, folded);
+    }
 
-        let mut right = bar.shrink(6.0, 0.0);
-        for (id, icon) in [("search", "viewzoom"), ("redo", "loop_forwards"), ("undo", "loop_back")] {
-            let r = right.cut_right(36.0).center(32.0, 32.0);
-            self.tool_button(ui, r, id, icon);
-        }
-
-        let tabs = [
-            ("go_layout", Workspace::Layout),
-            ("go_modeling", Workspace::Modeling),
-            ("go_shading", Workspace::Shading),
-        ];
-        for (id, workspace) in tabs {
-            let Some(c) = command(id) else { continue };
-            let r = middle.left(TAB).center(TAB - 4.0, 32.0);
-            let on = self.look.workspace == workspace;
-            let me = Id::of(id);
-            let touch = ui.press(me, r);
-            if on {
-                ui.framed(r, t::LATCH, t::AMBER, t::RADIUS);
-            } else if touch.hover {
-                ui.fill(r, t::BUTTON, t::RADIUS);
+    fn workspaces(&mut self, ui: &mut Ui, mut bar: Rect, names: &[String], wide: &[f32], folded: bool) {
+        let (me, now) = (Id::of("workspace menu"), self.layout.now);
+        let more = bar.cut_right(34.0).center(28.0, 28.0);
+        let mut to = None;
+        if folded {
+            let items: Vec<Item> = names
+                .iter()
+                .map(|text| Item {
+                    text,
+                    ..Item::default()
+                })
+                .collect();
+            let r = bar.center(bar.w - 4.0, 28.0);
+            to = ui.choice(Id::of("workspaces"), r, "Workspace", &items, now);
+        } else {
+            for (i, (name, wide)) in names.iter().zip(wide).enumerate() {
+                let r = bar.left(*wide).center(wide - 4.0, 32.0);
+                let tab = Id::of(("workspace", name));
+                let touch = ui.press(tab, r);
+                if i == now {
+                    ui.framed(r, t::LATCH, t::AMBER, t::RADIUS);
+                } else if touch.hover {
+                    ui.fill(r, t::BUTTON, t::RADIUS);
+                }
+                ui.centered(r.shrink(6.0, 0.0), name, Face::Plain, t::BODY, t::TEXT);
+                ui.say(tab, Role::Tab, name, r, |n| {
+                    n.add_action(orrastra_ui::accesskit::Action::Click);
+                    n.set_selected(i == now);
+                });
+                if touch.clicked || touch.right {
+                    to = Some(i);
+                }
+                if touch.right {
+                    ui.open(me, r);
+                }
             }
-            ui.centered(r, c.name, Face::Plain, t::BODY, t::TEXT);
-            ui.say(me, Role::Tab, c.name, r, |n| {
-                n.add_action(orrastra_ui::accesskit::Action::Click);
-                n.set_selected(on);
-            });
-            if touch.clicked {
-                self.go(ui, id);
-            }
         }
+        if let Some(i) = to {
+            self.layout.now = i;
+            ui.again(0.0);
+        }
+        let help = "Workspaces\nKeep these panels under a name, or change the workspace you are in";
+        if ui.tool(me, more, "add", help, false, None) {
+            ui.open(me, more);
+        }
+        self.command_menu(ui, me, &["Workspace"]);
     }
 
     pub fn tool_column(&mut self, ui: &mut Ui, column: Rect) {

@@ -2,6 +2,7 @@
 //! The toolkit's core: what the mouse and the keys do to what is on screen now. A window's inside is described anew for
 //! every picture, so what is shown can't differ from the data; only what a person is in the middle of is kept here.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -11,16 +12,22 @@ use accesskit::{Action, ActionRequest, Node, NodeId, Rect as AccessRect, Role, T
 use crate::draw::{Color, Draw, Frame, Quad, Rect, Sheet, rect};
 use crate::text_field::Editing;
 use crate::theme as t;
-use crate::{Face, Text};
+use crate::{Face, Text, Theme};
 
-/// Names one thing on screen, the same one in every picture.
+thread_local! {
+    /// The part of the window whose inside is being described, see [`Ui::part`].
+    static PART: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Names one thing on screen, the same one in every picture. The same words name different things in different parts of the
+/// window ([`Ui::part`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(pub u64);
 
 impl Id {
     pub fn of(what: impl Hash) -> Id {
         let mut h = std::hash::DefaultHasher::new();
-        what.hash(&mut h);
+        (PART.get(), what).hash(&mut h);
         Id(h.finish() | 2) // 0 and 1 are taken
     }
 
@@ -98,6 +105,7 @@ pub enum Cursor {
     Wide,
     Tall,
     Grab,
+    Cross,
 }
 
 /// What a picture asks of the window around it.
@@ -135,6 +143,8 @@ pub(crate) struct Popup {
     fresh: bool,
     /// Picked with the keys.
     pub row: Option<usize>,
+    /// What had the keys before. It gets them back.
+    back: Option<Id>,
 }
 
 /// A number that is being dragged.
@@ -152,6 +162,7 @@ const LAYERS: usize = 3; // the window, what is open over it, the tooltip
 
 pub struct Ui {
     pub text: Text,
+    pub theme: Theme,
     pub input: Input,
     pub asks: Asks,
     /// Keys nobody has used yet. A field that is typed in takes them first.
@@ -191,6 +202,7 @@ impl Default for Ui {
     fn default() -> Ui {
         Ui {
             text: Text::default(),
+            theme: Theme::default(),
             input: Input::default(),
             asks: Asks::default(),
             keys: vec![],
@@ -333,7 +345,10 @@ impl Ui {
     }
 
     fn frame(&mut self) -> Frame {
-        let mut frame = Frame::default();
+        let mut frame = Frame {
+            theme: self.theme,
+            ..Frame::default()
+        };
         let mut from = 0;
         frame.quads = std::mem::take(&mut self.layers[0]);
         for (at, sheet) in self.sheets.drain(..) {
@@ -430,14 +445,24 @@ impl Ui {
         if touch.focus && (self.key("Return") || self.key("Space")) {
             touch.clicked = true;
         }
-        if touch.focus && self.focus_shown {
+        self.ring(id, r);
+        touch
+    }
+
+    /// Shows that this one has the keys, when they were sent there with the keys.
+    pub fn ring(&mut self, id: Id, r: Rect) {
+        if self.focus == Some(id) && self.focus_shown {
             self.quad(
                 Quad::plain(self.px(r.inside(-2.0)), Color::NONE)
                     .round(self.at(t::RADIUS + 2.0))
                     .border(t::AMBER, self.at(1.5)),
             );
         }
-        touch
+    }
+
+    /// Sends the keys to this one, as Tab does.
+    pub fn give_keys(&mut self, id: Id) {
+        (self.focus, self.focus_shown) = (Some(id), true);
     }
 
     /// Tab stops here.
@@ -579,14 +604,33 @@ impl Ui {
         did
     }
 
+    /// Describes a part of the window whose inside can be there more than once, such as a panel. Each needs its own number.
+    pub fn part<R>(&mut self, number: u64, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let around = PART.replace(number);
+        let did = inside(self);
+        PART.set(around);
+        did
+    }
+
+    /// Everything `inside` draws over a picture keeps its colors in every theme, because the picture does. Not what opens over
+    /// the window from there.
+    pub fn over_picture<R>(&mut self, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let from = self.layers[0].len();
+        let did = inside(self);
+        self.layers[0][from..].iter_mut().for_each(|q| q.fixed = 1);
+        did
+    }
+
     /// Opens something over the window, for `by`. Whoever has this id shows it with [`Ui::above`] from now on.
     pub fn open(&mut self, id: Id, by: Rect) {
+        let back = self.popup.take().map_or(self.focus, |p| p.back);
         self.popup = Some(Popup {
             id,
             by,
             area: by,
             fresh: true,
             row: None,
+            back,
         });
         self.asks.again = Some(0.0);
     }
@@ -600,7 +644,13 @@ impl Ui {
     }
 
     pub fn shut(&mut self) {
-        self.popup = None;
+        // The keys go back to where they were, unless what was open has sent them somewhere.
+        if let Some(popup) = self.popup.take()
+            && !self.pressed.iter().any(|p| *p > 0)
+            && self.focus.is_none_or(|f| self.stops.contains(&f))
+        {
+            self.focus = popup.back;
+        }
         self.asks.again = Some(0.0);
     }
 

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::RowKind;
+use orrastra_core::{Editor, RowKind};
 use orrastra_scene::{Kind, Name, Node, Object, STILL, Scene, Setting, Value, kind, lengths, object_settings};
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{Face, Id, Item, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -45,7 +45,8 @@ impl Line<'_> {
 impl Inside {
     /// Something was picked elsewhere: its line in the list is scrolled to.
     pub fn show_picked(&mut self, ui: &mut Ui) {
-        self.nodes.follow = !self.frames_nodes(ui);
+        let over = self.here(ui).map(|h| h.0);
+        self.follow_picked(over);
         self.show_active(ui);
     }
 
@@ -56,20 +57,31 @@ impl Inside {
         let Some(i) = rows.position(|r| r.name == *active && r.kind != RowKind::Light) else {
             return false;
         };
-        let y = i as f32 * t::ROW;
-        ui.scroll_to(Id::of("objects"), self.list_area, y, y + t::ROW);
-        true
+        let (y, mut there) = (i as f32 * t::ROW, false);
+        self.in_each(ui, Editor::Objects, |_, ui, r| {
+            let mut list = r;
+            list.top(40.0);
+            list.cut_bottom(4.0);
+            ui.scroll_to(Id::of("objects"), list, y, y + t::ROW);
+            there = true;
+        });
+        there
     }
 
     /// Has the active object's name typed where it stands in the list. False when the list doesn't show it.
     pub fn rename_in_list(&mut self, ui: &mut Ui) -> bool {
-        let Some(active) = self.now.active.clone().filter(|_| self.look.sidebar) else {
+        let Some(active) = self.now.active.clone() else {
             return false;
         };
         if !self.show_active(ui) {
             return false;
         }
-        self.begin_renaming(ui, &active);
+        let mut first = true;
+        self.in_each(ui, Editor::Objects, |all, ui, _| {
+            if std::mem::take(&mut first) {
+                all.begin_renaming(ui, &active);
+            }
+        });
         true
     }
 
@@ -80,13 +92,10 @@ impl Inside {
         ui.again(0.0);
     }
 
-    pub fn sidebar(&mut self, ui: &mut Ui, mut side: Rect) {
-        let mut list = side.top((side.h * self.list).clamp(100.0, (side.h - 120.0).max(100.0)));
-        let gap = side.top(5.0);
-        self.list += ui.split(Id::of("list"), gap, false) / (list.h + side.h).max(1.0);
+    pub fn object_list(&mut self, ui: &mut Ui, mut list: Rect) {
         ui.fill(list, t::PANEL, t::PANEL_RADIUS);
         let mut top = list.top(40.0).shrink(6.0, 6.0);
-        top.left(2.0);
+        top.left(crate::panels::LEAD - 6.0);
         let how = TextField {
             label: "Search Objects",
             face: Face::Plain,
@@ -110,7 +119,6 @@ impl Inside {
         ui.group(Id::of("list group"), Role::ListBox, &label, list, |ui| {
             self.objects(ui, list)
         });
-        self.settings(ui, side);
     }
 
     fn objects(&mut self, ui: &mut Ui, area: Rect) {
@@ -259,12 +267,13 @@ impl Inside {
         all
     }
 
-    fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
+    pub fn settings(&mut self, ui: &mut Ui, mut side: Rect) {
         ui.fill(side, t::PANEL, t::PANEL_RADIUS);
         let scene = self.now.scene.clone();
-        let object = self.now.active.as_ref();
+        let pin = self.pin.clone();
+        let object = pin.as_ref().map_or(self.now.active.as_ref(), |p| p.object.as_ref());
         let object = object.and_then(|a| scene.objects().name(a).zip(scene.objects().get(a)));
-        let node = self.now.nodes.last().cloned();
+        let node = pin.as_ref().map_or(self.now.nodes.last(), |p| p.node.as_ref()).cloned();
         // A node that was picked by itself shows alone.
         let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
         let (whose, name, icon) = match (object, &node) {
@@ -281,9 +290,13 @@ impl Inside {
             }
         };
         let mut head = side.top(36.0).shrink(10.0, 0.0);
+        head.left(crate::panels::LEAD - 10.0);
+        let r = head.cut_right(28.0).center(28.0, 28.0);
+        self.tool_button(ui, r, "panel_pin", if pin.is_some() { "pinned" } else { "unpinned" });
         ui.icon(head.left(20.0), icon, 16.0, t::AMBER);
         head.left(4.0);
         let more = match object {
+            _ if pin.is_some() => 0,
             Some((id, _)) => self.now.picked.len() - usize::from(self.is_picked.contains(id)),
             None => self.now.nodes.len() - 1,
         };

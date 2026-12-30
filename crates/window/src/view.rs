@@ -9,6 +9,7 @@ use orrastra_view::{Empty, Eye, Parts, Shown};
 
 use crate::Inside;
 use crate::overlays::{lines_of, on_screen};
+use crate::panels::LEAD;
 
 /// The mouse as tools want it: up from -1 to 1, across by the same measure.
 pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
@@ -80,7 +81,7 @@ impl Inside {
         ui.again(0.0);
     }
 
-    pub fn view(&mut self, ui: &mut Ui, view: Rect) -> Option<(Shown, [u32; 2])> {
+    pub fn view(&mut self, ui: &mut Ui, view: Rect) {
         self.view_area = view;
         let parts = self.parts.get();
         self.frame_view(ui, &parts);
@@ -92,34 +93,36 @@ impl Inside {
         let was_dragging = self.drag.is_some();
         self.follow(ui, view);
         ui.within(view, |ui| {
-            self.marks(ui, view, &parts);
-            // words stay readable over bright things
-            let top = ui.px(rect(view.x, view.y, view.w, 90.0));
-            ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
-            self.header(ui, view);
-            self.ball(ui, rect(view.right() - 104.0, view.y + 46.0, 88.0, 88.0));
-            let mut column = rect(view.right() - 78.0, view.y + 142.0, 36.0, 120.0);
-            let all = [
-                ("frame_picked", "view_zoom"),
-                ("frame_all", "zoom_all"),
-                (
-                    "view_flat",
-                    if self.look.camera.flat {
-                        "view_ortho"
-                    } else {
-                        "view_perspective"
-                    },
-                ),
-            ];
-            for (command, icon) in all {
-                let r = column.top(40.0).center(34.0, 34.0);
-                ui.fill(r, t::APP.thin(0.7), 17.0);
-                self.tool_button(ui, r, command, icon);
-            }
-            self.words(ui, view);
-            if !was_dragging {
-                self.mouse_in_view(ui, id, view, &parts);
-            }
+            ui.over_picture(|ui| {
+                self.marks(ui, view, &parts);
+                // words stay readable over bright things
+                let top = ui.px(rect(view.x, view.y, view.w, 90.0));
+                ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
+                self.header(ui, view);
+                self.ball(ui, rect(view.right() - 104.0, view.y + 46.0, 88.0, 88.0));
+                let mut column = rect(view.right() - 78.0, view.y + 142.0, 36.0, 120.0);
+                let all = [
+                    ("frame_picked", "view_zoom"),
+                    ("frame_all", "zoom_all"),
+                    (
+                        "view_flat",
+                        if self.look.camera.flat {
+                            "view_ortho"
+                        } else {
+                            "view_perspective"
+                        },
+                    ),
+                ];
+                for (command, icon) in all {
+                    let r = column.top(40.0).center(34.0, 34.0);
+                    ui.fill(r, t::APP.thin(0.7), 17.0);
+                    self.tool_button(ui, r, command, icon);
+                }
+                self.words(ui, view);
+                if !was_dragging {
+                    self.mouse_in_view(ui, id, view, &parts);
+                }
+            })
         });
 
         let c = &self.look.camera;
@@ -137,11 +140,12 @@ impl Inside {
             colors: self.look.shading == Shading::Color,
             grid: self.look.grid,
         };
-        size.iter().all(|s| *s > 0).then_some((shown, size))
+        self.view = size.iter().all(|s| *s > 0).then_some((shown, size));
     }
 
     fn header(&mut self, ui: &mut Ui, view: Rect) {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
+        bar.left(LEAD - 8.0);
         self.menus(ui, &mut bar, &["View", "Select", "Add", "Object"]);
         for (id, icon) in [
             ("shade_color", "shading_texture"),

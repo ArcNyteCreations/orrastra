@@ -421,7 +421,7 @@ fn a_view_that_rests_is_sharp() {
 fn the_picture_is_the_same_on_a_new_card() {
     let mut s = Stage::new();
     s.hall();
-    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
     let (picture, size) = (s.step(vec![]), s.size);
     let mut camera = Camera::new(&s);

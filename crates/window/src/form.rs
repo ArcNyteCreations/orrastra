@@ -2,7 +2,7 @@
 //! What floats over the window: search, the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, State, Who, search};
+use orrastra_core::{Args, Ask, Command, Run, State, Who, search};
 use orrastra_scene::{Kind, Map, Setting, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
@@ -339,13 +339,19 @@ impl Inside {
                 {
                     values.set("value", value);
                 }
+                let args: Args = values
+                    .iter()
+                    .filter(|(_, v)| **v != Value::Null)
+                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .collect();
+                if let Run::Window(run) = form.command.run {
+                    run(&mut self.look, &args);
+                    ui.again(0.0);
+                    return;
+                }
                 self.desk.ask(Ask {
                     id: form.command.id.into(),
-                    args: values
-                        .iter()
-                        .filter(|(_, v)| **v != Value::Null)
-                        .map(|(n, v)| (n.clone(), v.clone()))
-                        .collect(),
+                    args,
                     drag: None,
                 });
             }

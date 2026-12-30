@@ -14,8 +14,10 @@ macro_rules! icons {
 }
 
 icons![
+    "add",
     "cancel",
     "checkmark",
+    "collapsemenu",
     "con_rotlike",
     "con_sizelike",
     "console",
@@ -34,9 +36,12 @@ icons![
     "mesh_torus",
     "mesh_uvsphere",
     "nodetree",
+    "outliner",
     "outliner_ob_empty",
     "outliner_ob_light",
     "outliner_ob_mesh",
+    "pinned",
+    "properties",
     "restrict_render_off",
     "restrict_render_on",
     "select_extend",
@@ -46,6 +51,8 @@ icons![
     "time",
     "tria_down",
     "tria_right",
+    "unpinned",
+    "view3d",
     "view_ortho",
     "view_perspective",
     "view_zoom",

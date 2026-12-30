@@ -71,6 +71,11 @@ impl Ui {
             () => (t::BUTTON, t::BUTTON_EDGE),
         };
         self.framed(r, ground, edge, t::RADIUS);
+        if on {
+            // seen without its color too
+            let line = rect(r.x + r.w * 0.25, r.bottom() - 4.0, r.w * 0.5, 2.0);
+            self.fill(line, t::AMBER, 1.0);
+        }
     }
 
     pub fn button(&mut self, id: Id, r: Rect, label: &str, on: bool) -> bool {
@@ -308,6 +313,9 @@ impl Ui {
                     }
                 }
                 row = Some(at);
+                let lines = all[..=at].iter().filter(|i| i.line).count() as f32;
+                let y = 3.0 + lines * 9.0 + at as f32 * t::ROW;
+                self.scroll_to(id.and("menu"), area.inside(1.0), y - 4.0, y + t::ROW + 4.0);
             }
         }
         let mut chosen = row.filter(|_| self.key("Return"));
@@ -408,20 +416,5 @@ impl Ui {
     pub fn scroll_to(&mut self, id: Id, r: Rect, from: f32, to: f32) {
         let by = self.scrolls.entry(id).or_default();
         *by = by.min(from).max(to - r.h);
-    }
-
-    /// The gap between two parts: drag it. Gives how far.
-    pub fn split(&mut self, id: Id, r: Rect, wide: bool) -> f32 {
-        let touch = self.touch(id, r);
-        if touch.hover || touch.down {
-            self.asks.cursor = if wide { Cursor::Wide } else { Cursor::Tall };
-            let thin = if wide { r.center(2.0, r.h) } else { r.center(r.w, 2.0) };
-            self.fill(thin, t::AMBER, 1.0);
-        }
-        if touch.down && !touch.pressed {
-            self.moved()[usize::from(!wide)]
-        } else {
-            0.0
-        }
     }
 }

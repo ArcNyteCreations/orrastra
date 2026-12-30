@@ -16,5 +16,6 @@ pub use accesskit;
 pub use draw::{Brush, Color, Draw, Frame, Letters, Quad, Rect, Sheet, rect};
 pub use text::{Face, Text};
 pub use text_field::{TextField, Typed, reckon};
+pub use theme::Theme;
 pub use ui::{Asks, Button, Cursor, Event, Id, Input, Stroke, Touch, Ui};
 pub use widgets::{Item, Numeric};

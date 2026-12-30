@@ -2,25 +2,68 @@
 //! What belongs to one window and not to the scene: where the camera stands and what is open. Not undone, and changed on
 //! the window's own thread, so the view follows the hand at once.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Workspace {
-    Layout,
-    Modeling,
-    Shading,
-}
-
-impl Workspace {
-    pub const ALL: [(Workspace, &str); 3] = [
-        (Workspace::Layout, "Layout"),
-        (Workspace::Modeling, "Modeling"),
-        (Workspace::Shading, "Shading"),
-    ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
+/// What a panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Editor {
+    View,
+    Objects,
+    Settings,
     Nodes,
     Python,
+}
+
+/// The colors of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Colors {
+    #[default]
+    Dark,
+    Light,
+    Contrast,
+    /// One of the three, as the system is set.
+    System,
+}
+
+/// What is asked of the panels, the windows and the workspaces. "This" panel is the one the mouse was in last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    /// Shows this editor, or hides it.
+    Toggle(Editor),
+    /// The same for the object list and the settings together.
+    Sidebar,
+    /// This panel shows another editor.
+    Become(Editor),
+    Pin,
+    Maximize,
+    /// `wide`: side by side.
+    Split {
+        wide: bool,
+    },
+    Swap,
+    Close,
+    /// Into a window of its own.
+    Out {
+        copy: bool,
+    },
+    /// The keyboard goes to the next panel, or the one before.
+    Next(bool),
+    /// Every window comes to this screen.
+    Gather,
+    Reset,
+    ResetAll,
+    /// To the workspace of this name.
+    Go(&'static str),
+    /// To the next workspace, or the one before.
+    Along(bool),
+    Add(String),
+    Rename(String),
+    /// The tab goes right, or left.
+    Shift(bool),
+    Delete,
+    /// Larger, smaller, or 0 for as the system has it.
+    Size(i8),
+    Colors(Colors),
+    /// Whether nothing glides.
+    Still,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +76,11 @@ pub enum Shading {
 /// What one window shows. One value says where the person is.
 #[derive(Clone, Debug)]
 pub struct Look {
-    pub workspace: Workspace,
-    pub panel: Option<Panel>,
-    pub sidebar: bool,
+    /// What the panels and windows are to do; the window does it and clears it.
+    pub arrange: Vec<Arrange>,
     pub tools: bool,
+    /// Nothing glides: the person or the system wants it so.
+    pub still: bool,
     pub shading: Shading,
     pub grid: bool,
     pub camera: Camera,
@@ -170,10 +214,9 @@ impl Camera {
 impl Default for Look {
     fn default() -> Look {
         Look {
-            workspace: Workspace::Layout,
-            panel: None,
-            sidebar: true,
+            arrange: vec![],
             tools: true,
+            still: false,
             shading: Shading::Solid,
             grid: true,
             camera: Camera::FIRST,
@@ -185,16 +228,5 @@ impl Default for Look {
             meter: false,
             quit: false,
         }
-    }
-}
-
-impl Look {
-    pub fn go(&mut self, to: Workspace) {
-        self.workspace = to;
-        self.panel = (to == Workspace::Shading).then_some(Panel::Nodes);
-    }
-
-    pub fn toggle(&mut self, panel: Panel) {
-        self.panel = if self.panel == Some(panel) { None } else { Some(panel) };
     }
 }

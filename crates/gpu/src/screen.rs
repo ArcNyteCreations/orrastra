@@ -32,13 +32,29 @@ pub struct Screen {
     place: Place,    // last, so the window outlives its surface
 }
 
-/// The window, for as long as someone draws into it, and how it is drawn into.
+/// A window to draw into, for as long as someone does, and how it is drawn into.
 #[derive(Clone)]
-pub(crate) struct Place {
+pub struct Place {
     display: RawDisplayHandle,
     window: RawWindowHandle,
     at_once: bool,
     _alive: Arc<dyn Send + Sync>,
+}
+
+impl Place {
+    /// Only on the window's own thread. `at_once` shows pictures without waiting for the screen's rhythm, which can tear: only
+    /// for measuring.
+    pub fn new<W>(window: Arc<W>, at_once: bool) -> Result<Place>
+    where
+        W: HasDisplayHandle + HasWindowHandle + Send + Sync + 'static,
+    {
+        Ok(Place {
+            display: window.display_handle()?.as_raw(),
+            window: window.window_handle()?.as_raw(),
+            at_once,
+            _alive: window,
+        })
+    }
 }
 
 // SAFETY: the handles are numbers and pointers that Vulkan is given to find the window. Windows, X11 and Wayland let any
@@ -99,22 +115,17 @@ impl Screen {
     where
         W: HasDisplayHandle + HasWindowHandle + Send + Sync + 'static,
     {
-        let place = Place {
-            display: window.display_handle()?.as_raw(),
-            window: window.window_handle()?.as_raw(),
-            at_once,
-            _alive: window,
-        };
-        Screen::at(card, place)
+        Screen::at(card, Place::new(window, at_once)?)
     }
 
-    /// The window, to open it on another card with [`Screen::reopen`] once this is dropped: a window takes one at a time.
+    /// The window, to open it on another card with [`Screen::open`] once this is dropped: a window takes one at a time.
     pub(crate) fn place(&self) -> Place {
         self.place.clone()
     }
 
-    /// Opens a card for a window whose last one was lost.
-    pub(crate) fn reopen(place: Place, checker: Checker) -> Result<Screen> {
+    /// Opens a card of its own for this window, on any thread: it can take a while. `checker` goes on counting its mistakes.
+    /// Also for a window whose last card was lost.
+    pub fn open(place: Place, checker: Checker) -> Result<Screen> {
         let card = Card::open_after(Some(place.display), checker)?;
         Screen::at(&Arc::new(card), place)
     }

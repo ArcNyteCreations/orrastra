@@ -259,7 +259,7 @@ fn reopen<T>(
             }
         }
         let (place, checker) = (place.clone(), checker.clone());
-        let new = within(DRIVER, move || Screen::reopen(place, checker));
+        let new = within(DRIVER, move || Screen::open(place, checker));
         match new.unwrap_or_else(|| Err(anyhow!("Its driver does not answer"))) {
             Ok(new) if new.card().name() == name || lost.elapsed() > SAME => return Ok(Some(new)),
             Err(e) if lost.elapsed() > AWAY => {

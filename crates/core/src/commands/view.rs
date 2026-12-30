@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What changes only what this window shows.
 
-use super::{Args, Command, PICKED, Run, Where, plain};
-use crate::look::{Look, Panel, Seen, Shading, Workspace};
+use super::{Command, PICKED, Run, Where, plain};
+use crate::look::{Seen, Shading};
 
 pub(super) fn list() -> Vec<Command> {
     let window = Run::Window;
-    let mut all = vec![
+    vec![
         Command {
             keys: &["Ctrl+Q"],
             words: "exit close",
@@ -131,17 +131,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["N"],
-            words: "properties panel outliner",
-            ..plain(
-                "toggle_sidebar",
-                "Sidebar",
-                ("Window", 0),
-                "Show or hide the object list and settings",
-                window(|l, _| l.sidebar = !l.sidebar),
-            )
-        },
-        Command {
             keys: &["T"],
             words: "tools column",
             ..plain(
@@ -153,33 +142,11 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["Shift+F3"],
-            words: "graph network",
-            ..plain(
-                "toggle_nodes",
-                "Node Editor",
-                ("Window", 1),
-                "Show or hide the nodes",
-                window(|l, _| l.toggle(Panel::Nodes)),
-            )
-        },
-        Command {
-            keys: &["Shift+F4"],
-            words: "script console",
-            ..plain(
-                "toggle_python",
-                "Python",
-                ("Window", 1),
-                "Show or hide the place to write scripts",
-                window(|l, _| l.toggle(Panel::Python)),
-            )
-        },
-        Command {
             words: "speed fps measure stop",
             ..plain(
                 "toggle_meter",
                 "Speed",
-                ("Window", 2),
+                ("Window", 6),
                 "Show how fast the window is",
                 window(|l, _| l.meter = !l.meter),
             )
@@ -189,26 +156,10 @@ pub(super) fn list() -> Vec<Command> {
             ..plain(
                 "run_trial",
                 "Speed Trial",
-                ("Window", 2),
+                ("Window", 6),
                 "Play half a minute of work in the storage hall and show how fast the window was",
                 window(|l, _| l.trial = true),
             )
         },
-    ];
-    for (id, name, to) in [
-        ("go_layout", "Layout", |l: &mut Look, _: &Args| l.go(Workspace::Layout)),
-        ("go_modeling", "Modeling", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Modeling)
-        }),
-        ("go_shading", "Shading", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Shading)
-        }),
-    ] as [(_, _, fn(&mut Look, &Args)); 3]
-    {
-        all.push(Command {
-            words: "workspace tab",
-            ..plain(id, name, ("Window", 3), "Go to this workspace", window(to))
-        });
-    }
-    all
+    ]
 }
