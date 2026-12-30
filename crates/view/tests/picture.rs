@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk, Urgency, hall as practice};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Time, Wrong};
 use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Shown, Viewer};
+use orrastra_view::{Eye, Parts, Region, Shown, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -52,10 +52,23 @@ fn seen(parts: &Parts, camera: &Camera) -> Shown {
 
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
+    in_strips(1, turns, viewer, parts, camera, size)
+}
+
+fn in_strips(
+    strips: u32,
+    turns: &mut Turns,
+    viewer: &mut Viewer,
+    parts: &Parts,
+    camera: &Camera,
+    size: [u32; 2],
+) -> Vec<u8> {
     let shown = seen(parts, camera);
-    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-    viewer.draw(&mut work, 0, &shown, size).unwrap();
-    work.send().unwrap();
+    for strip in 0..strips {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        viewer.draw_part(&mut work, 0, &shown, size, strip, strips).unwrap();
+        work.send().unwrap();
+    }
     viewer.picture(0).unwrap().read(turns).unwrap()
 }
 
@@ -162,6 +175,7 @@ fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let mut other = Viewer::new(&card).unwrap();
     let size = [480, 270];
     let cut = {
         let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
@@ -172,9 +186,31 @@ fn a_click_picks_what_is_seen() {
         cut
     };
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    // seen without perspective, the middle of a big triangle must not come nearer than it is
+    let floor = {
+        let place = r#"{"location": [0, 0, -0.5], "scale": [100, 100, 1]}"#;
+        let mut floor = scene(shape("box_mesh", "{}"), &[place]);
+        floor.set_node("cube", shape("field_box", "{}"));
+        for (i, [x, y]) in [[0.0, 0.0], [2.5, 1.0], [-2.0, 2.0], [1.0, -3.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cube = Object::new(&format!("cube {i}"), Some("cube"));
+            cube.set("location", [x, y, 0.5].into());
+            floor.set_object(&format!("cube{i}"), cube);
+        }
+        floor
+    };
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
-    for (scene, many, (target, views)) in [(practice(), 2406, hall), (cut, 5, few), (cones, 5, few)] {
+    for (scene, many, (target, views)) in [
+        (practice(), 2406, hall),
+        (cut, 5, few),
+        (cones, 5, few),
+        (faces, 5, few),
+        (floor, 5, few),
+    ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
         assert!(parts.all.iter().all(|p| !p.shape.partly));
@@ -186,6 +222,8 @@ fn a_click_picks_what_is_seen() {
                 ..Camera::FIRST
             };
             let pixels = drawn(&mut turns, &mut viewer, &parts, &camera, size);
+            let strips = in_strips(9, &mut turns, &mut other, &parts, &camera, size);
+            assert!(pixels == strips, "in strips it looks different");
             let (mut all, mut met, mut same) = (0, 0, 0);
             for y in (3..size[1]).step_by(13) {
                 for x in (3..size[0]).step_by(13) {
@@ -220,6 +258,87 @@ fn a_click_picks_what_is_seen() {
         }
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// What is in a box goes by the shapes: the same as a ray through every spot of it finds.
+#[test]
+fn a_box_takes_what_rays_find_in_it() {
+    let desk = Desk::open(|| {});
+    let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
+    cut.set_node("box", shape("field_box", "{}"));
+    cut.set_node("hole", shape("field_cylinder", r#"{"radius": 0.3, "height": 2}"#));
+    cut.add_wire(Wire::new("box", "field", "shape", "a"));
+    cut.add_wire(Wire::new("hole", "field", "shape", "b"));
+    let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    const SPOTS: usize = 24;
+    let spots = |low: [f64; 2], high: [f64; 2]| {
+        let on = move |i: usize, k: usize| low[i] + (high[i] - low[i]) * k as f64 / SPOTS as f64;
+        (0..=SPOTS).flat_map(move |x| (0..=SPOTS).map(move |y| [on(0, x), on(1, y)]))
+    };
+    let (mut taken, mut left) = (0, 0);
+    for scene in [cut, cones, faces] {
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        for (distance, flat) in [(8.0, false), (3.0, false), (8.0, true)] {
+            let camera = Camera {
+                target: [0.0, 0.0, 0.3],
+                distance,
+                flat,
+                ..Camera::FIRST
+            };
+            let eye = seen(&parts, &camera).eye;
+            for i in 0..60 {
+                let [x, y, w, h] = [0.618, 0.755, 0.57, 0.819].map(|by| (f64::from(i + 1) * by).fract());
+                let low = [x * 3.0 - 1.5, y * 2.0 - 1.0];
+                let high = [low[0] + w * 0.3 + 0.01, low[1] + h * 0.3 + 0.01];
+                let region = Region::square(low, high);
+                for part in parts.all.iter() {
+                    let mut alone = parts.clone();
+                    alone.all = vec![part.clone()].into();
+                    let meets = |[x, y]: [f64; 2]| {
+                        let [from, way] = camera.ray([x, y]);
+                        alone.hit(from, way).is_some()
+                    };
+                    let takes = region.takes(&eye, part, false, 0.002);
+                    let some = spots(low, high).any(meets);
+                    assert!(takes || !some, "a box leaves out what is in it");
+                    // rays may miss what is thinner than the steps between them
+                    let fine = |i: usize| (high[i] - low[i]) / 6.0 + 0.01;
+                    let near = || spots([0, 1].map(|i| low[i] - fine(i)), [0, 1].map(|i| high[i] + fine(i))).any(meets);
+                    let thin = part.place.turn.iter().all(|row| (row[2]).abs() < 0.01);
+                    assert!(!takes || some || thin || near(), "a box takes what is not in it");
+                    (taken, left) = (taken + usize::from(takes), left + usize::from(!takes));
+                }
+            }
+        }
+    }
+    assert!(taken > 200 && left > 200, "{taken} taken, {left} left");
+}
+
+/// A flat mesh lies exactly in the sides of its box, where a ray comes in.
+#[test]
+fn no_click_goes_through_a_flat_mesh() {
+    let desk = Desk::open(|| {});
+    for (kind, top) in [("grid", 0.0), ("box_mesh", 0.5)] {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES[..3]), &Parts::default()).0;
+        for part in parts.all.iter() {
+            let mut alone = parts.clone();
+            alone.all = vec![part.clone()].into();
+            let up = part.place.way([0.0, 0.0, 1.0]);
+            for i in 0..1000 {
+                let [x, y] = [0.618, 0.755].map(|by| (f64::from(i) * by).fract() * 0.9 - 0.45);
+                let to = part.place.point([x, y, top]);
+                let from: [f64; 3] = std::array::from_fn(|k| to[k] + up[k] * 5.0 + [x, y, x * y][k] * 4.0);
+                let way: [f64; 3] = std::array::from_fn(|k| to[k] - from[k]);
+                let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let met = alone.hit(from, way.map(|x| x / far)).map(|(far, _)| far);
+                assert!(
+                    met.is_some_and(|met| (met - far).abs() < 1e-4),
+                    "{kind}: {met:?}, not {far}"
+                );
+            }
+        }
+    }
 }
 
 /// A stretched box looks like a box of that size, the light on it too, and a mirrored cone like one that stands on its tip.
@@ -265,6 +384,14 @@ fn scale_looks_like_size() {
             assert!(seen > 2000 && off < seen / 50, "{kind}: {off} differ, {seen} seen");
         }
     }
+    // faces look like the shape with the same surface
+    let mut picture = |kind| {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default()).0;
+        drawn(&mut turns, &mut viewer, &parts, &Camera::FIRST, size)
+    };
+    let (faces, solid) = (picture("box_mesh"), picture("field_box"));
+    let off = faces.iter().zip(&solid).filter(|(a, b)| a.abs_diff(**b) > 6).count();
+    assert!(off < 1000, "{off} differ"); // along edges
     // and 14 km from the middle of the world it is as steady as in it
     let mut at = |x: f64| {
         let place = format!(r#"{{"location": [{x}, {x}, 0], "rotation": [20, 30, 40], "scale": [2, 1, -1]}}"#);

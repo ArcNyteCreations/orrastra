@@ -8,12 +8,14 @@
 mod grid;
 mod shape;
 mod solid;
+mod tree;
 mod vec3;
 
 use anyhow::{Result, ensure};
 
 pub use shape::{Bend, Contour, Pulled, Shape, ShapeKind, turned};
 pub use solid::{Edge, Outline, Place, Point, Solid};
+pub use tree::Tree;
 pub use vec3::{V3, add, cross, dot, scale, sub, unit};
 
 /// How a step meets what the steps before it made.
