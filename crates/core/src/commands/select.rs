@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, ensure};
 use orrastra_scene::{Name, Object, Scene, Setting, Value, kind};
 
 use super::objects::tidy;
-use super::{Args, Command, PICKED, Run, maybe, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, maybe, objects, one_of, plain, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -90,6 +90,7 @@ pub(super) fn list() -> Vec<Command> {
                     "The one other tools go by; the last when left out",
                 )),
             ],
+            unseen: Unseen::Changed,
             ..plain(
                 "select",
                 "By Name...",
@@ -616,10 +617,21 @@ fn unlock_all(edit: &mut Edit, _: &Args) -> Result<()> {
         object.set("selectable", true.into());
         edit.put_object(id, object);
     }
-    edit.say(match all.len() {
-        0 => "Nothing is locked".into(),
-        1 => format!("{} is unlocked", edit.label(&all[0])),
-        many => format!("{many} objects are unlocked"),
+    let sets = edit.state.scene.collections().iter();
+    let sets: Vec<Name> = sets
+        .filter(|(_, c)| !c.is("selectable"))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &sets {
+        let mut one = edit.collection(id)?;
+        one.switch("selectable", true);
+        edit.put_collection(id, one);
+    }
+    edit.say(match (all.len(), sets.len()) {
+        (0, 0) => "Nothing is locked".into(),
+        (1, 0) => format!("{} is unlocked", edit.label(&all[0])),
+        (many, 0) => format!("{many} objects are unlocked"),
+        (many, sets) => format!("Unlocked: {many} objects, {sets} collections"),
     });
     Ok(())
 }

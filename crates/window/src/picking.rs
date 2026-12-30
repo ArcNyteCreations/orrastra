@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use anyhow::Result;
-use orrastra_core::{Camera, Outline, Urgency};
+use orrastra_core::{Camera, Job, Outline, Urgency, command};
 use orrastra_scene::Name;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
@@ -144,61 +144,24 @@ impl Spot {
     }
 
     /// All in a part of the view, in the order of the scene's shapes, then its empties.
-    fn within(&self, region: &Region, wholly: bool, stop: impl Fn() -> Result<()> + Sync) -> Result<Vec<Name>> {
-        const MANY: usize = 1000;
-        let eye = eye_of(&self.camera);
-        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+    fn within(self, region: Region, wholly: bool, job: &Arc<Job>) -> Result<Vec<Name>> {
         // many small pieces, because some shapes take much longer than others
-        let shapes = in_pieces(&self.parts.all, threads, MANY, |parts| {
-            stop()?;
-            let parts = parts.iter().filter(|p| self.counts(p));
-            let parts = parts.filter(|p| region.takes(&eye, p, wholly, self.point));
-            Ok(parts.map(|p| p.object.clone()).collect())
-        })?;
-        let empties = in_pieces(&self.parts.empties, threads, MANY, |empties| {
-            stop()?;
-            let empties = empties.iter().filter(|e| self.counts_empty(e));
-            let empties = empties.filter(|e| region.takes_lines(&eye, lines_of(e), wholly));
+        const MANY: usize = 500;
+        let eye = eye_of(&self.camera);
+        let shapes = self.parts.all.len().div_ceil(MANY);
+        let pieces = shapes + self.parts.empties.len().div_ceil(MANY);
+        let found = job.share(pieces, move |i| {
+            if i < shapes {
+                let parts = self.parts.all.iter().skip(i * MANY).take(MANY);
+                let parts = parts.filter(|p| self.counts(p) && region.takes(&eye, p, wholly, self.point));
+                return Ok(parts.map(|p| p.object.clone()).collect::<Vec<_>>());
+            }
+            let empties = self.parts.empties.iter().skip((i - shapes) * MANY).take(MANY);
+            let empties = empties.filter(|e| self.counts_empty(e) && region.takes_lines(&eye, lines_of(e), wholly));
             Ok(empties.map(|e| e.object.clone()).collect())
         })?;
-        Ok(shapes.into_iter().chain(empties).collect())
+        Ok(found.into_iter().flatten().collect())
     }
-}
-
-/// Does this for all, so many at once, and keeps the order.
-fn in_pieces<T: Sync>(
-    all: &[T],
-    threads: usize,
-    many: usize,
-    work: impl Fn(&[T]) -> Result<Vec<Name>> + Sync,
-) -> Result<Vec<Name>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    if all.len() <= many {
-        return work(all);
-    }
-    let (pieces, next) = (all.chunks(many).collect::<Vec<_>>(), AtomicUsize::new(0));
-    let one = || {
-        let mut done = vec![];
-        while let Some((i, piece)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, pieces.get(i)?)))
-        {
-            done.push((i, work(piece)?));
-        }
-        Ok(done)
-    };
-    type Pieces = Vec<(usize, Vec<Name>)>;
-    let done: Vec<Result<Pieces>> = std::thread::scope(|s| {
-        let all: Vec<_> = (0..threads.min(pieces.len())).map(|_| s.spawn(one)).collect();
-        let join = |t: std::thread::ScopedJoinHandle<_>| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-        all.into_iter().map(join).collect()
-    });
-    let mut done: Vec<_> = done
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    done.sort_by_key(|d| d.0);
-    Ok(done.into_iter().flat_map(|d| d.1).collect())
 }
 
 /// How far a point is from a line between two others.
@@ -244,10 +207,7 @@ impl Inside {
         self.picking.start.is_some()
     }
 
-    fn work_out<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&orrastra_core::Job) -> Result<T> + Send + 'static,
-    ) -> Receiver<T> {
+    fn work_out<T: Send + 'static>(&self, work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static) -> Receiver<T> {
         let (to, from) = channel();
         let desk = self.desk.clone();
         let after = move |found: Result<T>| {
@@ -257,7 +217,7 @@ impl Inside {
         let name = "Finding what to pick";
         self.desk
             .jobs()
-            .start("", name, Urgency::Window, move |job| work(job), after);
+            .start("", name, Urgency::Hand, move |job| work(job), after);
         from
     }
 
@@ -304,9 +264,7 @@ impl Inside {
                         _ => None,
                     };
                     let answer = match region {
-                        Some((region, wholly)) => {
-                            self.work_out(move |job| spot.within(&region, wholly, || job.check()))
-                        }
+                        Some((region, wholly)) => self.work_out(move |job| spot.within(region, wholly, job)),
                         None => self.work_out(move |_| Ok(spot.under())),
                     };
                     self.picking.asked[0].answer = Some(answer);
@@ -435,6 +393,10 @@ impl Inside {
             && let Some(tool) = self.look.tool
         {
             self.picking.start = None;
+            // what isn't seen stays where it is
+            let objects = command(tool.command()).map(|c| self.not_hidden(c));
+            let Some(Ok(objects)) = objects else { return };
+            self.on = objects;
             return self.begin_tool(ui, tool, Some(start));
         }
         self.picking.by_ctrl &= ui.input.ctrl;

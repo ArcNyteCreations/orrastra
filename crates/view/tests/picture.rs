@@ -79,24 +79,74 @@ fn a_picture_that_would_take_too_long_stays_rough() {
     let card = Arc::new(Card::open(None).unwrap());
     let mut turns = Turns::new(&card).unwrap();
     let desk = Desk::open(|| {});
-    let (parts, _) = made(&desk, &scene(shape("field_box", "{}"), &PLACES), &Parts::default());
+    for kind in ["field_box", "box_mesh"] {
+        let (parts, _) = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default());
+        let mut camera = Camera::FIRST;
+        camera.distance = 12.0;
+        let size = [480, 270];
+        let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
+        for (most, all) in [(1e-3, false), (60_000.0, true)] {
+            let mut viewer = Viewer::new(&card).unwrap();
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            let shown = seen(&parts, &camera);
+            viewer
+                .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
+                .unwrap();
+            work.send().unwrap();
+            let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+            assert_eq!(got == whole, all, "{kind} with {most} ms");
+            // the rough one still shows the same, as well as it can
+            let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            assert!(off / (got.len() as u64) < 4, "it shows something else");
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// In X-ray whatever is in front lets through what is behind it, recipes and triangles alike and in any order.
+#[test]
+fn xray_shows_what_is_behind() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut camera = Camera::FIRST;
-    camera.distance = 12.0;
-    let size = [480, 270];
-    let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
-    for (most, all) in [(1e-3, false), (60_000.0, true)] {
-        let mut viewer = Viewer::new(&card).unwrap();
-        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        let shown = seen(&parts, &camera);
-        viewer
-            .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
-            .unwrap();
-        work.send().unwrap();
-        let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
-        assert_eq!(got == whole, all, "with {most} ms");
-        // the rough one still shows the same, as well as it can
-        let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-        assert!(off / (got.len() as u64) < 4, "it shows something else");
+    camera.distance = 8.0;
+    let size = [160, 90];
+    let near = camera.eye().map(|x| x * 0.4);
+    for (front, back) in [("field_box", "box_mesh"), ("box_mesh", "field_box")] {
+        let mut middle = |fronts: bool, backs: bool, xray: Option<f32>| {
+            let at = format!(r#"{{"location": [{}, {}, {}]}}"#, near[0], near[1], near[2]);
+            let mut scene = scene(shape(front, "{}"), &[at.as_str()][..usize::from(fronts)]);
+            scene.set_node("back", shape(back, "{}"));
+            if backs {
+                scene.set_object("back", Object::new("back", Some("back")));
+            }
+            let shown = Shown {
+                xray,
+                ..seen(&made(&desk, &scene, &Parts::default()).0, &camera)
+            };
+            let mut viewer = Viewer::new(&card).unwrap();
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            viewer.draw(&mut work, 0, &shown, size).unwrap();
+            work.send().unwrap();
+            let pixels = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+            let i = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
+            [0, 1, 2].map(|c| i32::from(pixels[i + c]))
+        };
+        let off = |a: [i32; 3], b: [i32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap();
+        assert!(
+            off(middle(true, true, None), middle(true, false, None)) < 3,
+            "{front} hides {back}"
+        );
+        let (both, alone, behind) = (
+            middle(true, true, Some(0.5)),
+            middle(true, false, Some(0.5)),
+            middle(false, true, Some(0.5)),
+        );
+        assert!(
+            off(both, alone) > 10,
+            "{back} is seen through {front}: {both:?} {alone:?}"
+        );
+        assert!(off(both, behind) > 10, "{front} is still there: {both:?} {behind:?}");
     }
     assert_eq!(card.mistakes(), 0);
 }

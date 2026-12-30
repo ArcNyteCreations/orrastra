@@ -148,9 +148,9 @@ pub struct Viewer {
     behind: Paint,
     /// What only gets a line around it: seen from outside, with the eye in its box, and triangles.
     marks: [Paint; 3],
+    mesh: Paint,
     /// The same four for shapes one looks through.
     thin: [Paint; 4],
-    mesh: Paint,
     store: Buffer,
     used: u64,
     /// What is in the store.
@@ -184,36 +184,48 @@ const SORTS: u64 = 2_000_000;
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
 
-/// What of a scene is in a picture, for the card: `outside` of so many boxes the eye is, then come those it is in.
+/// What of a scene is in a picture, for the card, in the order it is drawn.
 struct Listed {
     things: u64,
-    outside: u32,
-    inside: u32,
-    /// Those of triangles, each once: its places, how many corners it has, and how many places.
-    meshes: Vec<(u64, u32, u32)>,
+    runs: Vec<Run>,
 }
 
 impl Listed {
-    /// Draws all, with one way for those the eye is outside of, one for those it is in and one for triangles.
+    /// Draws all, with one way for each of [`What`].
     fn draw(&self, p: &mut Painting, told: &Told, [outside, inside, mesh]: [&Paint; 3]) {
-        for (things, corners, places) in &self.meshes {
-            let told = Told {
-                things: *things,
-                ..*told
+        for run in &self.runs {
+            let things = self.things + run.start as u64 * size_of::<Thing>() as u64;
+            let (paint, corners) = match run.what {
+                What::Outside => (outside, 36),
+                What::Inside => (inside, 36),
+                What::Mesh(corners) => (mesh, corners),
             };
-            p.draw(mesh, &told, *corners, *places);
-        }
-        if self.outside > 0 {
-            p.draw(outside, told, 36, self.outside);
-        }
-        if self.inside > 0 {
-            let rest = Told {
-                things: told.things + u64::from(self.outside) * size_of::<Thing>() as u64,
-                ..*told
-            };
-            p.draw(inside, &rest, 36, self.inside);
+            p.draw(paint, &Told { things, ..*told }, corners, run.many);
         }
     }
+}
+
+/// Things drawn at once: so many from `start` on.
+struct Run {
+    what: What,
+    start: usize,
+    many: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    /// Recipes, the eye outside their box.
+    Outside,
+    /// Recipes, the eye in their box.
+    Inside,
+    /// One mesh of so many corners, in all of its places.
+    Mesh(u32),
+}
+
+/// The rows of a part of a picture.
+fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
+    let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+    row(part)..row(part + 1)
 }
 
 impl Viewer {
@@ -247,13 +259,13 @@ impl Viewer {
                 mark("corner_inside", "color_mark")?,
                 mark("mesh_corner", "mesh_mark")?,
             ],
+            mesh: paint("mesh_corner", "mesh_color")?,
             thin: [
                 thin("corner", "color_thin")?,
                 thin("corner_inside", "color_thin")?,
-                thin("mesh_corner", "mesh_thin")?,
                 thin("whole", "behind")?,
+                thin("mesh_corner", "mesh_thin")?,
             ],
-            mesh: paint("mesh_corner", "mesh_color")?,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
@@ -305,7 +317,7 @@ impl Viewer {
         parts: u32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size, false, Self::rows(size[1], part, parts))?;
+            let list = me.list(work, shown, size, false, rows(size, part, parts))?;
             held.gate = None;
             me.paint(work, shown, held, &list, part, parts)?;
             Ok(part + 1 == parts)
@@ -324,7 +336,7 @@ impl Viewer {
         most: f32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, shown, size, false, 0..size[1])?;
+            let list = me.list(work, shown, size, false, 0..size[1].max(1))?;
             let small = size.map(|s| s.max(1).div_ceil(Self::ROUGH));
             if me.rough.len() <= view {
                 me.rough.resize_with(view + 1, Vec::new);
@@ -422,12 +434,6 @@ impl Viewer {
         }
     }
 
-    /// The rows from the top down that are part `part` of `parts`.
-    fn rows(height: u32, part: u32, parts: u32) -> Range<u32> {
-        let row = |part| (u64::from(height) * u64::from(part) / u64::from(parts)) as u32;
-        row(part)..row(part + 1)
-    }
-
     /// The bodies to draw in some rows. With `marks` only those that get a line around them.
     fn list(
         &self,
@@ -518,6 +524,10 @@ impl Viewer {
                 let end = |f: fn(f32, f32) -> f32| ends.iter().copied().reduce(f).expect("there are four");
                 let close = !eye.flat && ahead <= reach;
                 if close || end(f32::min) < rows_now.end as f32 + 1.0 && end(f32::max) > rows_now.start as f32 - 1.0 {
+                    if shown.xray.is_some() {
+                        things.push((ahead - reach, What::Mesh(body.many), thing));
+                        continue;
+                    }
                     let i = *known.entry(body).or_insert_with(|| {
                         meshes.push((body, vec![]));
                         meshes.len() - 1
@@ -530,25 +540,38 @@ impl Viewer {
             let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
             let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
             let inside = !eye.flat && (0..3).all(inside);
-            if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
+            if inside {
+                around.push(thing);
+            } else {
+                things.push((ahead - reach, What::Outside, thing));
+            }
         }
         // the nearest first, so the card can skip most of what is hidden
         things.sort_by(|a, b| a.0.total_cmp(&b.0));
         if shown.xray.is_some() {
             things.reverse(); // what is in front goes over the rest
         }
-        let (outside, inside) = (things.len() as u32, around.len() as u32);
-        let list: Vec<Thing> = things.into_iter().chain(around).map(|t| t.1).collect();
-        // each once, in all of its places
         let meshes = meshes
             .into_iter()
-            .map(|(body, places)| Ok((work.put(&places)?, body.many, places.len() as u32)));
-        let meshes = meshes.collect::<Result<_>>()?;
+            .flat_map(|(body, places)| places.into_iter().map(|t| (What::Mesh(body.many), t)));
+        let things = things.into_iter().map(|(_, what, t)| (what, t));
+        let around = around.into_iter().map(|t| (What::Inside, t));
+        let (mut list, mut runs) = (vec![], Vec::<Run>::new());
+        for (what, thing) in meshes.chain(things).chain(around) {
+            let same = |last: &Thing| !matches!(what, What::Mesh(_)) || last.field.steps == thing.field.steps;
+            match runs.last_mut() {
+                Some(run) if run.what == what && list.last().is_some_and(same) => run.many += 1,
+                _ => runs.push(Run {
+                    what,
+                    start: list.len(),
+                    many: 1,
+                }),
+            }
+            list.push(thing);
+        }
         Ok(Listed {
             things: work.put(&list)?,
-            outside,
-            inside,
-            meshes,
+            runs,
         })
     }
 
@@ -575,7 +598,7 @@ impl Viewer {
     fn finish(&self, work: &mut Work, shown: &Shown, held: &mut Held) -> Result<()> {
         let size = held.color.size();
         let list = self.list(work, shown, size, true, 0..size[1])?;
-        let some = list.outside + list.inside > 0 || !list.meshes.is_empty();
+        let some = !list.runs.is_empty();
         if some && held.marks.is_none() {
             held.marks = Some(Image::new(&self.card, size, Format::Color)?);
         }
@@ -631,14 +654,12 @@ impl Viewer {
             field: Field::default(),
         };
         let clear = (part == 0).then_some([0.0; 4]);
-        let rows = Self::rows(size[1], part, parts);
-        let [outside, inside, mesh, behind] = if shown.xray.is_some() {
-            [&self.thin[0], &self.thin[1], &self.thin[2], &self.thin[3]]
-        } else {
-            [&self.outside, &self.inside, &self.mesh, &self.behind]
+        let [outside, inside, behind, mesh] = match &self.thin {
+            [outside, inside, behind, mesh] if shown.xray.is_some() => [outside, inside, behind, mesh],
+            _ => [&self.outside, &self.inside, &self.behind, &self.mesh],
         };
-        work.paint(color, (!shown.xray.is_some()).then_some(depth), clear, |p| {
-            p.only(rows);
+        work.paint(color, shown.xray.is_none().then_some(depth), clear, |p| {
+            p.only(rows(size, part, parts));
             p.draw(behind, &told, 3, 1);
             list.draw(p, &told, [outside, inside, mesh]);
         });

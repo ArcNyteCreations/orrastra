@@ -80,6 +80,7 @@ impl Stage {
 
     /// Makes pictures until this is so and all work is done. One job can lead to another by way of a picture, so it has to stay
     /// quiet for a few.
+    #[track_caller]
     pub fn until(&mut self, what: impl Fn(&State) -> bool) {
         let began = Instant::now();
         let mut quiet = 0;
@@ -126,6 +127,38 @@ impl Stage {
         self.go(at);
         self.press();
         self.release();
+    }
+
+    pub fn right_click(&mut self, at: [f32; 2]) {
+        self.go(at);
+        self.step(vec![Event::Press(Button::Right, 1)]);
+        self.step(vec![Event::Release(Button::Right)]);
+        self.step(vec![]);
+    }
+
+    /// "Ctrl", "Shift" or both, held until told otherwise.
+    pub fn hold(&mut self, keys: &str) {
+        self.held = ["Ctrl", "Shift", "Alt"].map(|k| keys.contains(k));
+        self.step(vec![]);
+    }
+
+    /// Takes hold of something and lets it go elsewhere, in a few moves.
+    pub fn drag(&mut self, from: [f32; 2], to: [f32; 2]) {
+        self.go(from);
+        self.press();
+        for i in 1..=8 {
+            let part = i as f32 / 8.0;
+            self.go(std::array::from_fn(|k| from[k] + (to[k] - from[k]) * part));
+        }
+        self.release();
+    }
+
+    /// Where something is on screen.
+    pub fn place(&self, label: &str) -> [f32; 2] {
+        self.find(label)
+            .unwrap_or_else(|| panic!("there is no {label}"))
+            .1
+            .middle()
     }
 
     /// "Ctrl+Z", "G", "Return"

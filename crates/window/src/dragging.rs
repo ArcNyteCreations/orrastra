@@ -3,7 +3,7 @@
 //! in [`Drag`].
 
 use orrastra_core::{Camera, Drag, Hold, Lock, Tool};
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Value};
 use orrastra_ui::{Button, Cursor, Face, Rect, Ui, reckon, rect, theme as t};
 
 use crate::Inside;
@@ -121,10 +121,12 @@ impl Typing {
 }
 
 impl Inside {
-    /// What is picked and shown in this view.
+    /// What a tool works on: all that is picked, or what of it `on` holds.
     fn in_reach(&self) -> Vec<Name> {
-        let shows = self.shows(self.look.at);
-        self.now.picked.iter().filter(|p| shows(p)).cloned().collect()
+        match self.on.as_ref().and_then(Value::list) {
+            Some(on) => on.iter().filter_map(Value::text).map(Name::from).collect(),
+            None => self.now.picked.to_vec(),
+        }
     }
 
     /// Starts a tool on what is picked, as G, R and S do. It changes nothing until the mouse moves or a number is typed. With
@@ -144,12 +146,7 @@ impl Inside {
     fn begin(&mut self, ui: &mut Ui, tool: Tool, pressed: Option<[f32; 2]>, command: &'static str) {
         let handling = self.look.handling;
         let Some(hold) = Hold::of(&self.now, &self.in_reach(), handling.pivot) else {
-            let why = if self.now.picked.is_empty() {
-                "Nothing is picked"
-            } else {
-                "What is picked is not shown in this view"
-            };
-            self.desk.tell(why, true);
+            self.desk.tell("Nothing is picked", true);
             return;
         };
         let from = pressed.or(ui.mouse().filter(|m| self.view_area.has(*m)));

@@ -68,7 +68,7 @@ impl Inside {
             ui.say(id, Role::GraphicsObject, &label, *area, |_| {});
             ui.within(*area, |ui| {
                 if self.hand.walk.is_some() {
-                    return self.walk(ui, *area, &parts);
+                    return self.walk_on(ui, *area, &parts);
                 }
                 self.puck(ui, *i, *area, &parts);
                 let dragged = self.drag.is_some();

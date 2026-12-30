@@ -4,7 +4,7 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Matrix, Name, Object, Value, keep};
 
-use super::{Args, Command, PICKED, Run, maybe, new, objects, places, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, maybe, new, objects, places, plain, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -34,6 +34,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![objects(), to()],
             refuses: two,
             long: true,
+            unseen: Unseen::NotActive,
             ..plain(
                 "parent",
                 "Set Parent",
@@ -47,6 +48,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![objects(), to()],
             refuses: two,
             long: true,
+            unseen: Unseen::NotActive,
             ..plain(
                 "parent_without_inverse",
                 "Set Parent (Without Inverse)",
@@ -145,6 +147,7 @@ fn to_empty(edit: &mut Edit, args: &Args) -> Result<()> {
     let empty = edit.id()?;
     let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
     record.set("location", middle.map(orrastra_scene::neat).into());
+    super::collections::into_active(edit, &mut record);
     edit.put_object(&empty, record);
     for id in &all {
         attach(edit, id, &empty)?;

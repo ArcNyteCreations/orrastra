@@ -5,6 +5,7 @@
 mod bars;
 mod dragging;
 mod form;
+mod list;
 mod navigate;
 mod nodes;
 mod overlays;
@@ -32,6 +33,7 @@ use orrastra_view::{HOLD, Parts, Shown};
 use crate::side::{is_id, title};
 
 use form::Form;
+use list::List;
 use nodes::Nodes;
 pub use pen::Pen;
 
@@ -75,6 +77,8 @@ struct Inside {
     counted: Worked<usize>,
     nodes: Nodes,
     hand: navigate::Hand,
+    /// What the tool that was asked for last works on, when that is not all that is picked.
+    on: Option<Value>,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
     picking: picking::Picking,
@@ -83,7 +87,6 @@ struct Inside {
     view_area: Rect,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
-    list_area: Rect,
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
@@ -94,13 +97,10 @@ struct Inside {
     searching: bool,
     search: String,
     found: usize,
-    filter: String,
     settings_filter: String,
-    renaming: Option<orrastra_scene::Name>,
+    list: List,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
-    /// Where the last pick in the list was, for Shift.
-    anchor: Option<usize>,
     picked: Arc<[orrastra_scene::Name]>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
@@ -110,7 +110,8 @@ struct Inside {
     listing: bool,
     script: String,
     side: f32,
-    list: f32,
+    /// How much of the side the scene list has.
+    list_part: f32,
     panel: f32,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
@@ -212,6 +213,11 @@ impl<T: Send + Sync + 'static> Worked<T> {
         self.done.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Whether what is there is of this version.
+    fn is_done(&self, version: (u64, u64)) -> bool {
+        self.version == version && Arc::strong_count(&self.works) == 1
+    }
+
     /// Has it worked out anew when `version` is new. What is being worked out gets done first: in a drag there is always a
     /// newer version, and stopping for each would show none of them.
     fn keep_up(
@@ -262,12 +268,12 @@ impl Window {
                 counted: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
+                on: None,
                 drag: None,
                 picking: picking::Picking::default(),
                 pressed: (String::new(), 0.0),
                 view_area: Rect::default(),
                 drawn: vec![],
-                list_area: Rect::default(),
                 number_area: Rect::default(),
                 report: None,
                 printed: 0,
@@ -276,11 +282,9 @@ impl Window {
                 searching: false,
                 search: String::new(),
                 found: 0,
-                filter: String::new(),
                 settings_filter: String::new(),
-                renaming: None,
+                list: List::default(),
                 folded: Default::default(),
-                anchor: None,
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
@@ -288,7 +292,7 @@ impl Window {
                 listing: false,
                 script: script::FIRST.into(),
                 side: 320.0,
-                list: 0.42,
+                list_part: 0.42,
                 panel: 0.5,
                 leaving: None,
                 closed: false,
@@ -457,13 +461,36 @@ impl Inside {
         self.over_everything(ui, whole);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
-        self.desk.looks(self.look.write());
+        self.desk.keep(self.now.opened, "look", self.look.write());
         std::mem::take(&mut self.drawn)
     }
 
     /// Does a command as a button, a menu or a key asks for it.
     fn go(&mut self, ui: &mut Ui, id: &str) {
         let Some(command) = command(id) else { return };
+        let Ok(objects) = self.not_hidden(command) else { return };
+        self.go_for(ui, command, objects);
+    }
+
+    /// What a command works on when it is not asked for in the scene list: hidden things are left alone, and that is said.
+    /// None is all that is picked. An error is told already.
+    pub(crate) fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
+        let shown = command
+            .in_view(&self.now, self.shows(self.look.at))
+            .map_err(|why| self.desk.tell(&why.to_string(), true))?;
+        Ok(shown.map(|shown| {
+            let what = match self.now.picked.len() - shown.len() {
+                1 => "1 object that is hidden or can't be picked here is".to_owned(),
+                many => format!("{many} objects that are hidden or can't be picked here are"),
+            };
+            self.desk.tell(&format!("{what} left alone"), false);
+            names(&shown)
+        }))
+    }
+
+    /// The same for these objects, or for all that is picked.
+    fn go_for(&mut self, ui: &mut Ui, command: &'static Command, objects: Option<Value>) {
+        self.on = objects;
         match (command.id, command.run) {
             ("move", _) => self.begin_tool(ui, Tool::Move, None),
             ("rotate", _) => self.begin_tool(ui, Tool::Rotate, None),
@@ -471,7 +498,7 @@ impl Inside {
             ("duplicate" | "duplicate_linked", _) => self.begin_copy(ui, command.id),
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
-            ("rename", _) if self.rename_in_list(ui) => {}
+            (id, _) if self.list_does(ui, id) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
         }
@@ -506,12 +533,22 @@ impl Inside {
                 self.form = Some(Form::new(command, &self.now));
                 ui.again(0.0);
             }
-            _ => self.desk.ask(Ask {
-                id: command.id.into(),
-                args: self.in_this_view(command, Args::default()),
-                drag: None,
-            }),
+            _ => self.run_on(command.id),
         }
+    }
+
+    /// Runs a command on what [`Inside::go_for`] was told.
+    fn run_on(&self, id: &str) {
+        let Some(command) = command(id) else { return };
+        let mut args = self.in_this_view(command, Args::default());
+        if let Some(objects) = self.on.clone() {
+            args.0.set("objects", objects);
+        }
+        self.desk.ask(Ask {
+            id: id.into(),
+            args,
+            drag: None,
+        });
     }
 
     /// Rules that pick look only at what this view shows.
@@ -551,12 +588,21 @@ impl Inside {
                 continue;
             }
             let digits = self.look.navigation.digits && at == Where::View;
-            let pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
-            if here && command.keys.iter().any(pressed) {
-                match (command.refuses)(&self.now) {
-                    Some(why) => self.desk.tell(why, true),
-                    None => self.go(ui, command.id),
+            let numbers = command.keys.len() == 10; // a key for each number
+            if numbers && digits {
+                continue; // they turn the view
+            }
+            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
+                continue;
+            };
+            match (command.refuses)(&self.now) {
+                Some(why) => self.desk.tell(why, true),
+                None if numbers => {
+                    self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
+                None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
+                None => self.go(ui, command.id),
             }
         }
     }

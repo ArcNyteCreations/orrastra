@@ -159,7 +159,7 @@ impl Inside {
     }
 
     /// What is under a place of the view: at once, or later.
-    fn reach(&self, view: usize, parts: &Parts, at: [f64; 2]) -> Result<Reach, Receiver<Reach>> {
+    fn reach_at(&self, view: usize, parts: &Parts, at: [f64; 2]) -> Result<Reach, Receiver<Reach>> {
         let asked = self.ask_reach(view, parts, self.look.views[view].camera.ray(at));
         asked.recv_timeout(PATIENCE).map_err(|_| asked)
     }
@@ -202,12 +202,14 @@ impl Inside {
 
     /// What all views do by themselves, before anything is drawn: they go with objects.
     pub(crate) fn views_go(&mut self) {
-        if self.hand.opened != Some(self.now.opening()) {
-            if self.hand.opened.replace(self.now.opening()).is_some() || self.now.file.is_some() {
+        if self.hand.opened != Some(self.now.opened) {
+            if self.hand.opened.replace(self.now.opened).is_some() || self.now.file.is_some() {
                 self.look.first();
             }
             (self.hand.pivot, self.hand.wheel, self.hand.walk, self.hand.grip) = (None, None, None, None);
-            if let Some(look) = self.now.scene.top("look") {
+            if let Some(Value::Map(window)) = self.now.scene.top("window")
+                && let Some(look) = window.get("look")
+            {
                 self.look.read(look);
             }
         }
@@ -463,7 +465,7 @@ impl Inside {
 
     fn center(&mut self, view: usize, at: [f64; 2], parts: &Parts) {
         let reach = self
-            .reach(view, parts, at)
+            .reach_at(view, parts, at)
             .or_else(|late| late.recv_timeout(20 * PATIENCE));
         let look = &mut self.look.views[view];
         let Ok(Reach { far: Some(far), .. }) = reach else {
@@ -484,7 +486,7 @@ impl Inside {
     /// Fills the view with a box that was drawn in it.
     pub(crate) fn zoom_to(&mut self, ui: &Ui, view: Rect, area: Rect, parts: &Parts) {
         let (i, at) = (self.look.at, spot(ui, view, area.middle()));
-        let reach = self.reach(i, parts, at).ok();
+        let reach = self.reach_at(i, parts, at).ok();
         let point = self.held(i, at, reach);
         let look = self.look.view_mut();
         look.through = None;
@@ -772,7 +774,7 @@ impl Inside {
         ui.again(0.0);
         let before = self.hand.puck.replace(ui.input.time);
         if before.is_none()
-            && let Ok(reach) = self.reach(i, parts, [0.0; 2])
+            && let Ok(reach) = self.reach_at(i, parts, [0.0; 2])
         {
             let held = self.held(i, [0.0; 2], Some(reach));
             let c = &mut self.look.views[i].camera;
@@ -815,7 +817,7 @@ impl Inside {
                 centers: button == Button::Middle && ui.input.alt && self.look.navigation.ways == Ways::Blender,
             };
             self.look.views[i].glide = None;
-            let reach = self.reach(i, parts, at).map_err(|late| grip.late = Some(late)).ok();
+            let reach = self.reach_at(i, parts, at).map_err(|late| grip.late = Some(late)).ok();
             self.take_hold(&mut grip, i, at, reach, parts);
             self.hand.grip = Some(grip);
         }
@@ -929,7 +931,7 @@ impl Inside {
         let known = known.filter(|k| camera.flat || camera.place(*k)[2] > Camera::NEAR);
         let mut reach = None;
         let held = known.unwrap_or_else(|| {
-            reach = self.reach(i, parts, at).ok();
+            reach = self.reach_at(i, parts, at).ok();
             self.held(i, at, reach)
         });
         if let Some(Reach { far: None, size, .. }) = reach
@@ -956,7 +958,7 @@ impl Inside {
             });
             return;
         }
-        let reach = reach.or_else(|| self.reach(i, parts, at).ok()).unwrap_or_default();
+        let reach = reach.or_else(|| self.reach_at(i, parts, at).ok()).unwrap_or_default();
         self.hand.wheel = None;
         // through the wall, or on by a little
         let on = reach.through.or(reach.far).unwrap_or(0.0) + 2.0 * Camera::NEAR;
@@ -965,7 +967,7 @@ impl Inside {
     }
 
     /// Walks on: the mouse looks around, keys go. A click stays there, Escape goes back.
-    pub(crate) fn walk(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+    pub(crate) fn walk_on(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
         let Some(mut walk) = self.hand.walk.take() else { return };
         let i = self.look.at;
         let time = (ui.input.time - std::mem::replace(&mut walk.at, ui.input.time)).clamp(0.0, 0.1);
@@ -998,7 +1000,7 @@ impl Inside {
             c.go([by[0], by[1], by[2] + high * pace]);
         });
         if ui.key("Space")
-            && let Ok(Reach { far: Some(far), .. }) = self.reach(i, parts, [0.0; 2])
+            && let Ok(Reach { far: Some(far), .. }) = self.reach_at(i, parts, [0.0; 2])
         {
             let c = &mut self.look.views[i].camera;
             let ([from, way], eye) = (c.ray([0.0; 2]), c.eye());

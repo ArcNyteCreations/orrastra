@@ -215,16 +215,15 @@ float4 color_mark(Corner c): SV_Target
 }
 
 // Seen through: thin where it faces the eye, thicker along its outline.
-float4 thin(Seen s)
+float4 thin(float4 color, float facing)
 {
-    float much = 1 - told.view.clear * lerp(0.7, 1.5, s.facing);
-    much = clamp(much, 0.05, 0.95);
-    if (s.color.a < 0.9) s.color.rgb = lerp(s.color.rgb, s.color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
-    return float4(s.color.rgb * much, much);
+    float much = clamp(1 - told.view.clear * lerp(0.7, 1.5, facing), 0.05, 0.95);
+    if (color.a < 0.9) color.rgb = lerp(color.rgb, color.a < 0.4 ? float3(1) : float3(1, 0.7, 0.24), 0.5);
+    return float4(color.rgb * much, much);
 }
 
 [shader("fragment")]
-float4 color_thin(Corner c): SV_Target { return thin(see(c)); }
+float4 color_thin(Corner c): SV_Target { Seen s = see(c); return thin(s.color, s.facing); }
 
 // Triangles. `field.steps` are their points, `field.cells` for each corner which point it is.
 struct MeshPoint { float3 at; uint normal; }; // the normal on an octahedron, unfolded into a square; 0x80008000: none
@@ -246,7 +245,7 @@ MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
     return o;
 }
 
-Seen mesh_see(MeshCorner c)
+Seen mesh_seen(MeshCorner c)
 {
     View* v = told.view;
     float3 side = cross(ddx(c.from), ddy(c.from)), eye = v.flat_ != 0 ? v.back : -c.from;
@@ -260,14 +259,16 @@ Seen mesh_see(MeshCorner c)
 }
 
 [shader("fragment")]
-float4 mesh_color(MeshCorner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = mesh_see(c); d = s.depth; return s.color; }
+float4 mesh_color(MeshCorner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = mesh_seen(c); d = s.depth; return s.color; }
+
 [shader("fragment")]
-float4 mesh_thin(MeshCorner c): SV_Target { return thin(mesh_see(c)); }
+float4 mesh_thin(MeshCorner c): SV_Target { Seen s = mesh_seen(c); return thin(s.color, s.facing); }
+
 [shader("fragment")]
 float4 mesh_mark(MeshCorner c): SV_Target
 {
     if (!marks(c.at.xy, c.thing)) discard;
-    return mesh_see(c).color;
+    return mesh_seen(c).color;
 }
 
 // Behind everything: the gray of the old view, and the ground's lines.

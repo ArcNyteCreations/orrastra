@@ -263,6 +263,10 @@ fn name(event: &KeyEvent) -> Option<String> {
     if let Some(pad) = pad {
         return Some(format!("Num {pad}"));
     }
+    // with Shift, or on a French keyboard, they give other signs
+    if let Some(digit) = place.strip_prefix("Digit") {
+        return Some(digit.into());
+    }
     // with Shift a key types another sign, but it is still that key
     Some(match &event.key_without_modifiers() {
         Key::Named(NamedKey::Enter) => "Return".into(),
@@ -274,7 +278,7 @@ fn name(event: &KeyEvent) -> Option<String> {
         Key::Named(key) => format!("{key:?}"),
         Key::Character(c) if c.is_ascii() => c.to_uppercase(),
         // A layout with other letters: the key where the letter is on others.
-        _ => place.strip_prefix("Key").or(place.strip_prefix("Digit"))?.into(),
+        _ => place.strip_prefix("Key")?.into(),
     })
 }
 
