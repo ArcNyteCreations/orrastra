@@ -459,6 +459,7 @@ impl Making<'_> {
                 wall: 0.0,
                 copies: 1,
                 spacing: 0.0,
+                block: false,
             })
         };
         let round = |kind: RoundKind| {
@@ -471,7 +472,12 @@ impl Making<'_> {
             "field_box" => {
                 let [x, y, z] = three("size").map(|s| s / 2.0);
                 let r = number("corner_radius").min(x).min(y).min(z);
-                solid(Outline::Box, [x, y], z, r, word("corner_style") == "flat")
+                // every edge is bevelled alike, so three bevels meet at a corner
+                let block = word("corner_style") == "flat";
+                match solid(Outline::Box, [x, y], z, r, block) {
+                    What::Solid(made) => What::Solid(Solid { block, ..made }),
+                    other => other,
+                }
             }
             "field_cylinder" => {
                 let (r, h) = (number("radius"), number("height") / 2.0);

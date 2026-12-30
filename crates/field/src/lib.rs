@@ -281,6 +281,7 @@ impl Step {
             wall,
             copies,
             spacing,
+            block,
         } = self.solid;
         let sides = match outline {
             Outline::Box => 0,
@@ -300,6 +301,7 @@ impl Step {
             corner.flat,
             low_edge.flat,
             high_edge.flat,
+            block && outline == Outline::Box,
         ];
         let word = bits
             .iter()

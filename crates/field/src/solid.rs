@@ -118,6 +118,10 @@ pub struct Solid {
     /// copies would not be the one whose middle is nearest.
     pub copies: u32,
     pub spacing: f32,
+    /// For a box with flat bevels. Off: the bevel of an end follows the outline with its cut corners, as the floor of a
+    /// pocket does. On: a block with every edge bevelled alike, so the bevel of an end meets the four sides as they were
+    /// before their corners were cut, and three bevels meet at each corner, as on the old app's Cube.
+    pub block: bool,
 }
 
 impl Solid {
@@ -130,8 +134,17 @@ impl Solid {
         if self.copies > 1 && !matches!(self.outline, Outline::Drawn { .. }) {
             x -= self.spacing * (x / self.spacing).round().clamp(0.0, (self.copies - 1) as f32);
         }
+        let sides = [x.abs() - self.half[0], y.abs() - self.half[1]];
+        if self.block && self.outline == Outline::Box {
+            let (side, uncut) = (self.corner.both(sides[0], sides[1]), sides[0].max(sides[1]));
+            let ends = self
+                .low_edge
+                .both(uncut, self.low - z)
+                .max(self.high_edge.both(uncut, z - self.high));
+            return side.max(ends);
+        }
         let mut side = match self.outline {
-            Outline::Box => self.corner.both(x.abs() - self.half[0], y.abs() - self.half[1]),
+            Outline::Box => self.corner.both(sides[0], sides[1]),
             Outline::Circle => (x * x + y * y).sqrt() - self.half[0],
             Outline::Sides(n) => regular(x, y, n.clamp(3, 64), self.half[0], self.corner.size),
             _ => drawn([x, y], self.points(points)),
