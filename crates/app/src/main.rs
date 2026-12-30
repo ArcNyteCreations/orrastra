@@ -3,11 +3,13 @@
 //! (`orrastra_window` is its inside).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod broke;
 mod clipboard;
 mod hands;
 mod lost;
 mod outside;
 mod play;
+mod registry;
 mod trouble;
 
 use std::sync::Arc;
@@ -15,11 +17,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk};
+use orrastra_core::{Clocks, Desk, Folders};
 use orrastra_gpu::{Card, Checker, Image, News, Painter, Screen, Work};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Cursor, Event};
-use orrastra_window::{File, Pen, Picture};
+use orrastra_window::{Cards, File, Pen, Picture};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
@@ -33,6 +35,8 @@ use play::Player;
 
 fn main() {
     std::panic::set_hook(Box::new(|what| {
+        let trace = std::backtrace::Backtrace::force_capture();
+        broke::note(&format!("{what}\n\n{trace}"));
         trouble::tell(&format!("Something in Orrastra broke.\n\n{what}"))
     }));
     if let Err(e) = run() {
@@ -48,16 +52,21 @@ fn run() -> Result<()> {
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open(move || {
+        Desk::open_in(Folders::usual(), move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
         })
     };
     // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    let mut words = std::env::args_os().skip(1);
+    // `--factory` starts as if the person had no preferences, and leaves theirs alone. So does the trial.
+    let mut words = std::env::args_os().skip(1).peekable();
+    let factory = words.next_if(|w| w == "--factory").is_some();
     let word = words.next();
     let trial = word.as_ref().is_some_and(|w| w == "--trial");
+    if factory || trial {
+        desk.use_factory();
+    }
     if let Some(file) = word.filter(|_| !trial) {
         desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
     }
@@ -142,6 +151,7 @@ struct Open {
     asks_file: bool,
     /// There is no graphics card right now, so no picture and no question can be shown.
     waits: bool,
+    cards: Cards,
     player: Option<Player>,
 }
 
@@ -158,9 +168,23 @@ impl App {
         }
         let window = Arc::new(events.create_window(look)?);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
-        let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
+        let wanted = self.desk.preferences().text("graphics_card");
+        let card = Arc::new(Card::open_named(Some(window.display_handle()?.as_raw()), &wanted)?);
+        if !wanted.is_empty() && *wanted != *card.name() {
+            let text = format!("{wanted} is not here, so Orrastra draws on {}", card.name());
+            self.desk.tell(&text, true);
+        }
         let screen = Screen::new(&card, window.clone(), false)?;
-        let inside = orrastra_window::Window::new(self.desk.clone());
+        let mut inside = orrastra_window::Window::new(self.desk.clone());
+        let cards = Cards {
+            name: card.name().into(),
+            driver: card.driver().into(),
+            all: card.all().to_vec(),
+        };
+        inside.draws_on(cards.clone());
+        if let Some(how) = broke::last_time().filter(|_| self.trial.is_none()) {
+            inside.broke(how);
+        }
         let (to, letters) = (self.to.clone(), inside.ui.text.letters());
         let checker = card.checker();
         drop(card); // the painter has it, and opens another when it is lost
@@ -201,6 +225,7 @@ impl App {
             cursor: Cursor::Arrow,
             asks_file: false,
             waits: false,
+            cards,
             player: self.trial.clone().map(Player::new),
             window,
         };
@@ -294,6 +319,13 @@ impl Open {
         {
             outside::ask_file(file, &self.inside.desk().now().name(), &self.window, to.clone());
         }
+        if let Some(on) = self.inside.wants_opening() {
+            let desk = self.inside.desk().clone();
+            std::thread::spawn(move || match registry::open_scenes_here(on) {
+                Ok(text) => desk.tell(&text, false),
+                Err(e) => desk.tell(&format!("Windows could not be told: {e:#}"), true),
+            });
+        }
     }
 
     /// Answers everything the person did since the last picture, and gives the one that shows it.
@@ -369,6 +401,11 @@ impl ApplicationHandler<What> for App {
             }
             What::Painter(News::Back(other)) => {
                 open.waits = false;
+                if let Some(name) = &other {
+                    // its driver is not known here
+                    (open.cards.name, open.cards.driver) = (name.to_string(), String::new());
+                    open.inside.draws_on(open.cards.clone());
+                }
                 let text = match other {
                     None => "The graphics card was restarted. Nothing is lost".into(),
                     Some(card) => format!("Now drawing on {card}, as the graphics card is gone. Nothing is lost"),
@@ -420,7 +457,7 @@ impl ApplicationHandler<What> for App {
             }
             WindowEvent::Moved(_) => open.screen(),
             WindowEvent::DroppedFile(path) => {
-                open.inside.chosen(File::Open, Some(&path));
+                open.inside.dropped(&path);
                 open.changed(true);
             }
             event => {

@@ -26,11 +26,11 @@ pub use folders::Folders;
 pub use look::{Camera, Look, Opens, Panel, Seen, Shading, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use practice::hall;
-pub use preferences::{Change, Kept, Preference, Preferences, import, plain_name, preferences};
+pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::Python;
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
-pub use search::{Found, Search, What, search};
+pub use search::{Found, FoundKind, Search, search};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

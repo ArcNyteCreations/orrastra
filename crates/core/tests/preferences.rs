@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Change, Desk, Folders, Kept, Preferences, command, commands, import, preferences};
+use orrastra_core::{Desk, Folders, Kept, PreferenceChange, Preferences, command, commands, import, preferences};
 use orrastra_scene::Value;
 
 struct Home(PathBuf);
@@ -64,7 +64,11 @@ fn what_was_chosen_is_there_after_the_next_start() {
     let home = Home::new("kept");
     let desk = home.start();
     desk.prefer([Preferences::set("undo_steps", 50.into())]);
-    desk.prefer([Change::Set(Kept::Favorites, "add_cube".into(), Some(true.into()))]);
+    desk.prefer([PreferenceChange::Set(
+        Kept::Favorites,
+        "add_cube".into(),
+        Some(true.into()),
+    )]);
     bind(&desk, "add_cube", "Ctrl+Shift+K");
     desk.close();
     let desk = home.start();
@@ -162,7 +166,7 @@ fn one_key_never_means_two_things_in_one_place() {
     // a key of one's own also stays when only that is written down, as after an update that brings a new one
     let taken = Preferences::default().bind(cube, 0, "Ctrl+Shift+F12").unwrap();
     desk.prefer([
-        Change::All(Default::default()),
+        PreferenceChange::All(Default::default()),
         taken.unwrap_or_else(|c| panic!("{} has it", c.id)),
     ]);
     assert_eq!(desk.preferences().key(hide), "Home");

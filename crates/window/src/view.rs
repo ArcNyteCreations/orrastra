@@ -197,10 +197,25 @@ impl Inside {
         ui.label(r.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, t::TEXT);
     }
 
+    /// The menu of what is under the mouse. What is not picked yet is picked first; with nothing there, nothing stays picked.
+    fn menu_in_view(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let Some(mouse) = ui.mouse() else { return };
+        match self.under(view, parts, mouse) {
+            Some(object) if self.is_picked.contains(&object) => {}
+            Some(object) => self.select(&[object], "new"),
+            None => self.select(&[], "new"),
+        }
+        ui.open_at_mouse(Id::of("object menu"));
+    }
+
     fn mouse_in_view(&mut self, ui: &mut Ui, id: Id, view: Rect, parts: &Parts) {
         let camera = self.look.camera;
         let touch = ui.touch(id, view);
         self.navigate(ui, view, &touch);
+        let asks = touch.pressed && ui.pressed(Button::Right) && !ui.input.alt && self.dropper.is_none();
+        if asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10")) {
+            self.menu_in_view(ui, view, parts);
+        }
         let Some(mouse) = ui.mouse() else { return };
         if touch.pressed && ui.held(Button::Left) && !ui.input.alt {
             self.start = Some(mouse);

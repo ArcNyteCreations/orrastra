@@ -90,6 +90,42 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             at: Where::View,
+            keys: &["Ctrl+Num 1"],
+            words: "behind",
+            ..plain(
+                "view_back",
+                "Back",
+                ("View", 1),
+                "Look from behind, without perspective",
+                window(|l, _| l.camera.from(90.0, 0.0)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Ctrl+Num 3"],
+            words: "side",
+            ..plain(
+                "view_left",
+                "Left",
+                ("View", 1),
+                "Look from the left, without perspective",
+                window(|l, _| l.camera.from(180.0, 0.0)),
+            )
+        },
+        Command {
+            at: Where::View,
+            keys: &["Ctrl+Num 7"],
+            words: "below under",
+            ..plain(
+                "view_bottom",
+                "Bottom",
+                ("View", 1),
+                "Look from below, without perspective",
+                window(|l, _| l.camera.from(-90.0, -90.0)),
+            )
+        },
+        Command {
+            at: Where::View,
             keys: &["Num 5"],
             words: "orthographic",
             ..plain(

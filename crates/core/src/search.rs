@@ -8,12 +8,12 @@ use crate::preferences::{Preference, Preferences, preferences};
 
 /// Something search found.
 pub struct Found {
-    pub what: What,
+    pub what: FoundKind,
     pub name: Name,
 }
 
 #[derive(Clone)]
-pub enum What {
+pub enum FoundKind {
     Command(&'static Command),
     /// Adds a node of this type.
     Node(&'static NodeKind),
@@ -84,7 +84,7 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
     let search = Search::new(query);
     let shown = commands().iter().filter(|c| c.menu.is_some());
     let of_command = |c: &'static Command| Found {
-        what: What::Command(c),
+        what: FoundKind::Command(c),
         name: c.name.into(),
     };
     if search.is_empty() {
@@ -98,7 +98,7 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
         .collect();
     all.extend(kinds().iter().filter_map(|k| {
         let found = Found {
-            what: What::Node(k),
+            what: FoundKind::Node(k),
             name: format!("Add {}", k.name).into(),
         };
         let more = format!("add node {} {}", k.group, k.id);
@@ -106,7 +106,7 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
     }));
     all.extend(preferences().iter().filter_map(|p| {
         let found = Found {
-            what: What::Preference(p),
+            what: FoundKind::Preference(p),
             name: p.setting.name.clone(),
         };
         let more = format!("preferences {} {} {}", p.part, p.words, p.setting.help);

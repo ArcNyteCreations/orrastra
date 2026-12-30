@@ -172,7 +172,7 @@ impl Kept {
 
 /// One change. Only these reach the file, so two running copies of Orrastra don't undo each other's.
 #[derive(Clone, Debug)]
-pub enum Change {
+pub enum PreferenceChange {
     /// Nothing for a value: as it comes with Orrastra.
     Set(Kept, Name, Option<Value>),
     /// All of it at once, from another file. Nothing: all as it comes with Orrastra.
@@ -272,7 +272,7 @@ impl Preferences {
 
     /// What has to change so that this place among the command's keys holds this one: `""` takes a key away. Refuses in words
     /// what can't be one, and gives the command that has the key already.
-    pub fn bind(&self, to: &Command, place: usize, key: &str) -> Result<Result<Change, &'static Command>> {
+    pub fn bind(&self, to: &Command, place: usize, key: &str) -> Result<Result<PreferenceChange, &'static Command>> {
         if !key.is_empty() {
             can_be_key(key)?;
             if let Some(other) = self.owner(key, to) {
@@ -289,7 +289,7 @@ impl Preferences {
     }
 
     /// The same when another command has the key: that one gets what stood in this place before.
-    pub fn swap(&self, to: &Command, place: usize, key: &str, other: &Command) -> Vec<Change> {
+    pub fn swap(&self, to: &Command, place: usize, key: &str, other: &Command) -> Vec<PreferenceChange> {
         let old = self.keys(to).get(place).cloned().unwrap_or_default();
         let keys = self.keys(other).iter().map(|k| match **k == *key {
             true => old.clone(),
@@ -304,13 +304,13 @@ impl Preferences {
         vec![taken, self.with_keys(to, mine)]
     }
 
-    fn with_keys(&self, of: &Command, mut keys: Vec<Name>) -> Change {
+    fn with_keys(&self, of: &Command, mut keys: Vec<Name>) -> PreferenceChange {
         while keys.last().is_some_and(|k| k.is_empty()) {
             keys.pop();
         }
         let usual = USUAL.get(of.id).is_some_and(|u| *u == keys);
         let keys = (!usual).then(|| Value::List(keys.into_iter().map(Value::Text).collect()));
-        Change::Set(Kept::Keys, of.id.into(), keys)
+        PreferenceChange::Set(Kept::Keys, of.id.into(), keys)
     }
 
     /// The command that answers to this key where `but` does.
@@ -332,13 +332,13 @@ impl Preferences {
     }
 
     /// The change that sets a preference, or takes the person's own value away where it is the usual one again.
-    pub fn set(id: &str, value: Value) -> Change {
+    pub fn set(id: &str, value: Value) -> PreferenceChange {
         let usual = preference(id).is_some_and(|s| s.default == value);
-        Change::Set(Kept::Settings, id.into(), (!usual).then_some(value))
+        PreferenceChange::Set(Kept::Settings, id.into(), (!usual).then_some(value))
     }
 
     /// All that takes a section back, or everything in it for `Keys`.
-    pub fn reset(&self, kept: Kept, part: Option<&str>) -> Vec<Change> {
+    pub fn reset(&self, kept: Kept, part: Option<&str>) -> Vec<PreferenceChange> {
         let all = self.all.map(kept.name());
         let ours = |id: &Name| match part {
             Some(part) => ALL.iter().any(|p| p.part == part && *p.setting.id == **id),
@@ -346,12 +346,12 @@ impl Preferences {
         };
         let ids = all.into_iter().flat_map(Map::iter).map(|(id, _)| id);
         ids.filter(|id| ours(id))
-            .map(|id| Change::Set(kept, id.clone(), None))
+            .map(|id| PreferenceChange::Set(kept, id.clone(), None))
             .collect()
     }
 
     /// These with some changes.
-    pub(crate) fn with(&self, changes: &[Change]) -> Preferences {
+    pub(crate) fn with(&self, changes: &[PreferenceChange]) -> Preferences {
         let mut all = self.all.clone();
         changes.iter().for_each(|c| apply(&mut all, c));
         Preferences::of(all).0
@@ -442,10 +442,10 @@ fn can_be_key(key: &str) -> Result<()> {
     }
 }
 
-fn apply(all: &mut Map, change: &Change) {
+fn apply(all: &mut Map, change: &PreferenceChange) {
     let (kept, id, value) = match change {
-        Change::All(new) => return *all = new.clone(),
-        Change::Set(kept, id, value) => (*kept, id, value),
+        PreferenceChange::All(new) => return *all = new.clone(),
+        PreferenceChange::Set(kept, id, value) => (*kept, id, value),
     };
     let mut part = all.map(kept.name()).cloned().unwrap_or_default();
     if kept == Kept::Recent {
@@ -487,12 +487,12 @@ fn read(text: &str) -> Result<Map> {
 }
 
 /// Preferences someone else wrote down, or this person on another PC. With what in them can't be used here.
-pub fn import(path: &Path) -> Result<(Change, Vec<String>)> {
+pub fn import(path: &Path) -> Result<(PreferenceChange, Vec<String>)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let all = there(path).and_then(|text| read(&text.ok_or_else(|| anyhow!("it is not there"))?));
     let all = all.with_context(|| format!("{name} can't be used"))?;
     let (_, wrong) = Preferences::of(all.clone());
-    Ok((Change::All(all), wrong))
+    Ok((PreferenceChange::All(all), wrong))
 }
 
 /// The text of a file; nothing when there is none.
@@ -566,12 +566,12 @@ impl Drawer {
 
     /// Puts changes into the file as it is now, which another Orrastra may have written since. `now` is taken when there is no
     /// usable file any more.
-    pub(crate) fn save(&self, changes: &[Change], now: &Preferences) -> Result<()> {
+    pub(crate) fn save(&self, changes: &[PreferenceChange], now: &Preferences) -> Result<()> {
         let folder = self.path.parent().context("it lies in no folder")?;
         fs::create_dir_all(folder)?;
         let lock = File::create(self.path.with_extension("lock"))?;
         lock.lock()?; // let go when it is dropped, also by a crash
-        if changes.iter().any(|c| matches!(c, Change::All(_))) {
+        if changes.iter().any(|c| matches!(c, PreferenceChange::All(_))) {
             self.keep_copy()?;
         }
         let there = there(&self.path);

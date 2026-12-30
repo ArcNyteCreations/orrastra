@@ -16,7 +16,7 @@ use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command};
-use crate::preferences::{Change, Drawer, Preferences};
+use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::{Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
 const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
@@ -186,8 +186,8 @@ struct Shared {
     query: Mutex<Name>,
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
-    drawer: Mutex<Option<Drawer>>, // where those are on disk
-    changes: Mutex<Vec<Change>>,   // of those, on their way there
+    drawer: Mutex<Option<Drawer>>,         // where those are on disk
+    changes: Mutex<Vec<PreferenceChange>>, // of those, on their way there
     folders: Option<Folders>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
@@ -267,8 +267,8 @@ impl Desk {
     }
 
     /// Changes preferences. They count at once, and are written down by a job.
-    pub fn prefer(&self, changes: impl IntoIterator<Item = Change>) {
-        let changes: Vec<Change> = changes.into_iter().collect();
+    pub fn prefer(&self, changes: impl IntoIterator<Item = PreferenceChange>) {
+        let changes: Vec<PreferenceChange> = changes.into_iter().collect();
         if changes.is_empty() {
             return;
         }
