@@ -152,7 +152,7 @@ fn drawing_ends() {
 }
 
 fn picture_sent() {
-    pictures::clocks(|c| c.sent());
+    pictures::begun();
 }
 
 fn picture_handed() {

@@ -185,7 +185,7 @@ fn what_is_dropped_goes_when_the_card_is_done() {
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
 
-/// What another toolkit does that draws with our card: its own extensions, our handles, the queue to itself for a while.
+/// What another toolkit does that draws with our card: its own extensions, our handles, work of its own on one thread.
 #[test]
 fn the_card_can_be_shared() {
     let card = Arc::new(Card::open_with(None, &[c"VK_KHR_surface"], &[c"VK_KHR_swapchain"]).unwrap());
@@ -197,15 +197,11 @@ fn the_card_can_be_shared() {
             .all(|h| *h != 0)
     );
     let mut turns = Turns::new(&card).unwrap();
+    card.only_here();
+    turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
     let work = turns.begin(Duration::MAX).unwrap().unwrap();
-    std::thread::scope(|s| {
-        let held = card.hold();
-        let sends = s.spawn(move || work.send().unwrap());
-        drop(Image::new(&card, [8, 8], Format::Color).unwrap()); // images come and go meanwhile
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(!sends.is_finished(), "ours waits while the queue is held");
-        drop(held);
-    });
+    let elsewhere = std::thread::scope(|s| s.spawn(move || work.send().unwrap()).join());
+    assert!(elsewhere.is_err(), "two threads at the queue are noticed");
     turns.finish().unwrap();
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }

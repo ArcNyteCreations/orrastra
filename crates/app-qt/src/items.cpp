@@ -289,8 +289,11 @@ QSGNode *View3D::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     }
     if (!node)
         node = new PictureNode(window());
-    node->size = (size() * window()->effectiveDevicePixelRatio()).toSize();
-    node->setRect(boundingRect());
+    // Whole pixels of the screen, also at 125%: one of the picture's for each of them.
+    const qreal scale = window()->effectiveDevicePixelRatio();
+    const QPointF corner = mapToScene(QPointF()) * scale;
+    node->size = (size() * scale).toSize();
+    node->setRect(QRectF((QPointF(corner.toPoint()) - corner) / scale, QSizeF(node->size) / scale));
     return node;
 }
 

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::Clocks;
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::{Card, Turns, is_slow};
 use orrastra_view::{Shown, Viewer};
 
 struct Drawer {
@@ -89,11 +89,21 @@ pub fn follow(card: &Arc<Card>) -> Result<()> {
     let (to, from) = channel();
     let mine = card.clone();
     *lock(&FOLLOWER) = Some(Follower {
+        card: card.clone(),
         turns: Turns::new(card)?,
+        untold: 0,
         to,
         thread: std::thread::spawn(move || watch(&mine, &from)),
     });
     Ok(())
+}
+
+/// Qt's drawing thread takes up a picture. The thread can be a new one when the window was hidden.
+pub fn begun() {
+    if let Some(f) = lock(&FOLLOWER).as_ref() {
+        f.card.only_here();
+    }
+    clocks(|c| c.sent());
 }
 
 /// Qt has handed a picture over. Waits until there is room for the next one, on Qt's drawing thread: that is before the
@@ -108,10 +118,16 @@ pub fn handed() {
 }
 
 struct Follower {
+    card: Arc<Card>,
     turns: Turns,
-    to: Sender<(u64, Instant)>,
+    /// Pictures that were handed over and that nobody waits for yet.
+    untold: u32,
+    to: Sender<Sent>,
     thread: JoinHandle<()>,
 }
+
+/// What went to the card: the number of the work behind it, when, and how many pictures.
+type Sent = (u64, Instant, u32);
 
 /// A picture takes the card longer than the screen waits for one. Then only one is under way: a second would show the hand
 /// later and nothing sooner.
@@ -120,35 +136,37 @@ static SLOW: AtomicBool = AtomicBool::new(false);
 impl Follower {
     fn handed(&mut self) -> Result<()> {
         let patience = Duration::from_secs(1);
-        // Work with nothing in it, behind Qt's: it is over when all before it is.
+        self.untold += 1;
+        // Work with nothing in it, behind Qt's: it is over when all before it is. The card also needs it to know when an
+        // image of ours that was dropped can go: Qt's own work, which reads it, has no number, but this one comes after it.
         if let Some(work) = self.turns.begin(patience)? {
             let number = work.number();
             work.send()?;
-            let _ = self.to.send((number, Instant::now()));
+            let _ = self.to.send((number, Instant::now(), std::mem::take(&mut self.untold)));
         }
         self.turns.free(SLOW.load(Ordering::Relaxed), patience)?;
         Ok(())
     }
 }
 
-fn watch(card: &Card, pictures: &Receiver<(u64, Instant)>) {
+fn watch(card: &Card, pictures: &Receiver<Sent>) {
     let mut last: Option<Instant> = None;
-    for (number, handed) in pictures {
+    for (number, handed, count) in pictures {
         if card.wait(number, Duration::MAX).is_err() {
             return; // who draws finds out too, and tells
         }
         let now = Instant::now();
         let began = last.map_or(handed, |l| l.max(handed));
-        SLOW.store(now - began > Duration::from_millis(16), Ordering::Relaxed);
+        SLOW.store(is_slow(now - began, SLOW.load(Ordering::Relaxed)), Ordering::Relaxed);
         last = Some(now);
-        clocks(|c| c.shown(now));
+        clocks(|c| (0..count).for_each(|_| c.shown(now)));
     }
 }
 
 /// Lets go of everything on the card, after the last picture.
 pub fn end() {
     let follower = lock(&FOLLOWER).take();
-    if let Some(Follower { turns, to, thread }) = follower {
+    if let Some(Follower { turns, to, thread, .. }) = follower {
         drop((turns, to));
         let _ = thread.join();
     }

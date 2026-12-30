@@ -21,8 +21,8 @@ The core design of stage 1. The plan's section 3 says what it is for; this says 
 - From `core`: the list of commands with everything a menu, search or key needs; `ask(command, inputs)`; the newest `State`; what panels read;
   the running jobs; the tool layer, which takes plain input (the ray under the pointer, keys, pressure) and gives commands and lines to draw.
 - From `view`: `draw(work, image, camera, state)`. The image is the hand-over: our window draws it like any other, Qt gets its raw handle.
-- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and can keep our work off the queue while Qt
-  uses it (`Card::hold`).
+- From `gpu`: a `Card` that can be opened with the extensions Qt asks for, gives out its raw handles, and checks that our work comes from
+  the thread Qt uses the queue on (`Card::only_here`).
 
 Two things in `gpu` serve only a window that leaves the drawing to us: `Screen` and `Painter`. Qt makes its own swapchain and its own
 drawing thread, and uses its own scene graph for them. Neither window may ask for anything else in the shared crates that the other can't use.
