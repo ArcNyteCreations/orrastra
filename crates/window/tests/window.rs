@@ -668,6 +668,10 @@ fn many_picked_objects_change_together() {
         (was, steps)
     );
     assert_ne!(shown(&s, "Location Y"), "differs");
+    // one that can't be seen changes too, and the panel says so
+    s.window.desk().run("toggle_view", [("objects", "Cube".into())]);
+    s.until(|_| true);
+    assert!(s.find("3 objects change together, 1 hidden").is_some());
     typed(&mut s, "Location Y", "2");
     assert!(all_of(&s, "location").iter().all(|l| l[1] == 2.0));
     typed(&mut s, "Location X", "+=50cm");

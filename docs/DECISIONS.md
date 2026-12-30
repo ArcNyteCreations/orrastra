@@ -37,6 +37,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **`leg` and `Leg` are two names** (stage 2). A name that is taken gets `.001`, also when a script gives it.
 - **An object without a material shows the scene's default one** (stage 2). Its record says nothing then. Materials come with the stage that builds them.
 - **An old object with a motion or a used shape keeps its place in the shape** (stage 2): its own place then starts at zero, and its origin where the old app turned it about.
+- **Clicking a switch of something picked sets all that is picked** (stage 2), Shift adds all that is in it, Ctrl isolates a collection. Blender wants a key for the first.
+- **Hiding a parent hides only the parent** (stage 2), as in Blender. Shift on its eye takes the children along.
+- **Deleting a collection keeps what is in it** (stage 2): it goes to the collection around. *Delete Hierarchy* takes all, but for what is in another collection too.
 - **Licences are read from the parts themselves** (stage 0). `cargo-about` writes the list that ships with each build, and stops the
   build at a licence not in `about.toml`.
 - **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
@@ -50,6 +53,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A change in the settings goes to all picked objects** (stage 2); with Alt held only to the active one. Blender does it the other way round (Alt means all). Ours is what the
   panel says it does: it names how many objects change together and shows "differs" where they do. For the owner to try.
 - **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
+- **Settings change picked objects that are hidden too** (stage 2), as the scene list does, and the panel says how many those are. Tools in the view leave them alone.
+- **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
 - **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
 - **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
 

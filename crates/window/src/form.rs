@@ -68,7 +68,8 @@ impl Form {
         let asks = |i: &&'static Setting| match &*i.id {
             "new" => false,
             "objects" | "nodes" => !self.done && self.command.id != "rename",
-            "object" | "to" | "node" | "source" | "target" => !self.done,
+            "object" | "to" | "node" | "source" | "target" | "collections" | "collection" | "inside" | "from"
+            | "before" | "above" => !self.done,
             // numbers that were left out: there is nothing to go on from
             id => !(self.done && matches!(self.values.get(id), None | Some(Value::Null))),
         };
@@ -92,6 +93,7 @@ impl Inside {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
         self.history_box(ui, whole);
+        self.collection_box(ui, whole);
         self.report_box(ui, whole);
     }
 
@@ -188,11 +190,20 @@ impl Inside {
             match (f.command.refuses)(&self.now) {
                 Some(why) => self.desk.tell(why, true),
                 None if f.args == Args::default() => self.go(ui, f.command.id),
-                None => self.desk.ask(Ask {
-                    id: f.command.id.into(),
-                    args: f.args.clone(),
-                    drag: None,
-                }),
+                None => {
+                    let mut args = f.args.clone();
+                    let Ok(objects) = self.not_hidden(f.command) else {
+                        return;
+                    };
+                    if let Some(objects) = objects {
+                        args.0.set("objects", objects);
+                    }
+                    self.desk.ask(Ask {
+                        id: f.command.id.into(),
+                        args,
+                        drag: None,
+                    });
+                }
             }
         }
         if !self.look.search && ui.is_open(id) {
