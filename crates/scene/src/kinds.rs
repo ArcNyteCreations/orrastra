@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What each type of node is: its inputs, outputs and settings, as data. The settings panel, search, scripts and checks all
+//! read this one description.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use crate::{Map, Name, Value};
+
+/// A type of node.
+#[derive(Clone, Debug)]
+pub struct NodeKind {
+    pub id: Name,
+    pub name: Name,
+    pub group: Name,
+    pub inputs: Vec<Socket>,
+    pub outputs: Vec<Socket>,
+    pub settings: Vec<Setting>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Socket {
+    pub id: Name,
+    /// What runs through its wires, for example "field".
+    pub carries: Name,
+    /// Takes more than one wire.
+    pub many: bool,
+}
+
+/// One setting of a node, or one input of a command.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    pub id: Name,
+    pub name: Name,
+    pub help: Name,
+    pub unit: Name,
+    pub kind: Kind,
+    pub default: Value,
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Number(Range),
+    /// Several numbers of the same range, X, Y, Z when there are three.
+    Numbers(Range),
+    Choice(Vec<Name>),
+    Switch,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Range {
+    pub min: f64,
+    pub max: f64,
+    /// Where values usually lie: what a slider spans. Values outside can be typed.
+    pub usual: Option<[f64; 2]>,
+    pub step: f64,
+    pub decimals: usize,
+    pub whole: bool,
+}
+
+impl Setting {
+    /// Why this value can't be taken, in words for the person.
+    pub fn refuses(&self, value: &Value) -> Option<String> {
+        let one = |r: &Range, v: &Value| -> Option<String> {
+            let Some(x) = v.number() else {
+                return Some(format!("{} takes a number", self.name));
+            };
+            let unit = if self.unit.is_empty() { "" } else { " " };
+            if x < r.min {
+                return Some(format!("{} is at least {}{unit}{}", self.name, r.min, self.unit));
+            }
+            if x > r.max {
+                return Some(format!("{} is at most {}{unit}{}", self.name, r.max, self.unit));
+            }
+            (r.whole && x.fract() != 0.0).then(|| format!("{} takes a whole number", self.name))
+        };
+        match &self.kind {
+            Kind::Number(r) => one(r, value),
+            Kind::Numbers(r) => {
+                let wanted = self.default.list().map_or(3, <[_]>::len);
+                match value.list() {
+                    Some(l) if l.len() == wanted => l.iter().find_map(|v| one(r, v)),
+                    _ => Some(format!("{} takes {wanted} numbers", self.name)),
+                }
+            }
+            Kind::Choice(all) => {
+                let known = value.text().is_some_and(|t| all.iter().any(|c| &**c == t));
+                (!known).then(|| format!("{} is one of: {}", self.name, all.join(", ")))
+            }
+            Kind::Switch => (!matches!(value, Value::Bool(_))).then(|| format!("{} is on or off", self.name)),
+            Kind::Text => value.text().is_none().then(|| format!("{} takes text", self.name)),
+        }
+    }
+}
+
+impl NodeKind {
+    pub fn setting(&self, id: &str) -> Option<&Setting> {
+        self.settings.iter().find(|s| &*s.id == id)
+    }
+}
+
+/// The type with this id. `None` for one no Orrastra has had: its nodes stay in the file as they are.
+pub fn kind(id: &str) -> Option<&'static NodeKind> {
+    KINDS.1.get(id).map(|i| &KINDS.0[*i])
+}
+
+/// Every type, by id.
+pub fn kinds() -> &'static [NodeKind] {
+    &KINDS.0
+}
+
+/// Read when first asked for, which takes some milliseconds.
+static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(|| {
+    // What the old app declares, written down in stage 0. A type moves out of it when Rust declares it.
+    let table = include_str!("../../../tests/old-app/answers/node-types.jsonl");
+    let all: Vec<_> = table
+        .lines()
+        .map(|line| read(&Value::read(line).expect("our own file")).expect("our own file"))
+        .collect();
+    let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
+    (all, places)
+});
+
+fn read(value: &Value) -> Option<NodeKind> {
+    let Value::Map(all) = value else { return None };
+    let sockets = |name| -> Option<Vec<Socket>> {
+        let read = |v: &Value| {
+            let Value::Map(m) = v else { return None };
+            Some(Socket {
+                id: m.text("name")?.clone(),
+                carries: m.text("type")?.clone(),
+                many: m.get("multi") == Some(&Value::Bool(true)),
+            })
+        };
+        all.get(name)?.list()?.iter().map(read).collect()
+    };
+    Some(NodeKind {
+        id: all.text("type")?.clone(),
+        name: all.text("label")?.clone(),
+        group: all.text("category")?.clone(),
+        inputs: sockets("inputs")?,
+        outputs: sockets("outputs")?,
+        settings: all
+            .map("settings")?
+            .iter()
+            .map(|(id, v)| match v {
+                Value::Map(m) => setting(id, m),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
+fn setting(id: &Name, m: &Map) -> Option<Setting> {
+    let text = |name| m.text(name).cloned().unwrap_or_default();
+    let yes = |name| m.get(name) == Some(&Value::Bool(true));
+    let number = |name| m.get(name).and_then(Value::number);
+    let kind = if let Some(all) = m.get("choices") {
+        let names = all.list()?.iter().map(|c| Some(Name::from(c.text()?)));
+        Kind::Choice(names.collect::<Option<_>>()?)
+    } else if yes("toggle") {
+        Kind::Switch
+    } else if yes("text") {
+        Kind::Text
+    } else {
+        let whole = yes("integer");
+        let range = Range {
+            min: number("min").unwrap_or(f64::NEG_INFINITY),
+            max: number("max").unwrap_or(f64::INFINITY),
+            usual: number("soft_min").zip(number("soft_max")).map(|(a, b)| [a, b]),
+            step: number("step").unwrap_or(0.01),
+            decimals: if whole {
+                0
+            } else {
+                number("decimals").unwrap_or(3.0) as usize
+            },
+            whole,
+        };
+        if yes("vector") {
+            Kind::Numbers(range)
+        } else {
+            Kind::Number(range)
+        }
+    };
+    Some(Setting {
+        id: id.clone(),
+        name: text("label"),
+        help: text("help"),
+        unit: text("unit"),
+        kind,
+        default: m.get("default")?.clone(),
+    })
+}

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::fmt;
+use std::sync::Arc;
+
+use immutable_chunkmap::map::Map as Shared;
+
+use crate::Name;
+
+/// Many named things that remember their order. A copy costs nothing, and a changed copy shares all that did not change.
+#[derive(Clone)]
+pub struct Table<T> {
+    all: Shared<Name, Entry<T>, 64>,
+    next: u64,
+}
+
+struct Entry<T> {
+    place: u64,
+    what: Arc<T>,
+}
+
+impl<T> Clone for Entry<T> {
+    fn clone(&self) -> Self {
+        Entry {
+            place: self.place,
+            what: self.what.clone(),
+        }
+    }
+}
+
+impl<T> Default for Table<T> {
+    fn default() -> Self {
+        Table {
+            all: Shared::new(),
+            next: 0,
+        }
+    }
+}
+
+impl<T> Table<T> {
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.len() == 0
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Arc<T>> {
+        self.all.get(name).map(|e| &e.what)
+    }
+
+    /// The table's own copy of a name, to keep without a new one.
+    pub fn name(&self, name: &str) -> Option<&Name> {
+        self.all.get_key(name)
+    }
+
+    /// In place of the one of this name, or at the end.
+    pub fn set(&mut self, name: &str, what: T) {
+        let (name, place) = match self.all.get_full(name) {
+            Some((name, old)) => (name.clone(), old.place),
+            None => {
+                self.next += 1;
+                (Name::from(name), self.next)
+            }
+        };
+        let what = Arc::new(what);
+        self.all.insert_cow(name, Entry { place, what });
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<Arc<T>> {
+        self.all.remove_cow(name).map(|e| e.what)
+    }
+
+    /// By name, which is quick.
+    pub fn iter(&self) -> impl Iterator<Item = (&Name, &Arc<T>)> {
+        self.all.into_iter().map(|(n, e)| (n, &e.what))
+    }
+
+    /// In the order they were added. Sorts them all: for jobs.
+    pub fn in_order(&self) -> Vec<(&Name, &Arc<T>)> {
+        let mut all: Vec<_> = self.all.into_iter().collect();
+        all.sort_unstable_by_key(|(_, e)| e.place);
+        all.into_iter().map(|(n, e)| (n, &e.what)).collect()
+    }
+}
+
+impl<T> fmt::Debug for Table<T> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} things", self.len())
+    }
+}
