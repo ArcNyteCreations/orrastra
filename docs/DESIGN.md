@@ -96,7 +96,7 @@ those the window has read, are sent to a worker to be dropped.
 
 ## Jobs
 
-A name, a stop flag and a key. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
+A name, a stop flag and a key. Progress comes with the first job that can tell how far it is. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
 pointless. A job never changes the scene: it hands its result to the scene thread. The window lists what runs
 longer than a moment, with a stop button.
 
