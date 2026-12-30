@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A piece of a scene: some objects with all they are made of, as a small scene of its own. Copy and paste, bringing something in
+//! from another scene and the library all use it.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::{Collection, Map, Name, Node, Object, Scene, Value};
+
+/// Lists of the graph with what lies on the canvas beside the nodes: frames and notes.
+pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
+
+/// Entries whose text is the id of something, also ids of the old app, which look like any word.
+const POINTS: [&str; 4] = ["node", "parent", "net", "collections"];
+
+impl Scene {
+    /// These objects with their shapes, these nodes with the wires among them, and these collections, with whatever of the scene
+    /// they need. Groups, frames and notes are named among the nodes; a frame also comes with all its nodes. What they only point at, such as an object that is followed, stays behind.
+    pub fn piece(&self, objects: &[Name], nodes: &[Name], collections: &[Name]) -> Scene {
+        let mut piece = Scene::default();
+        let kept: HashSet<&Name> = collections.iter().collect();
+        for (id, collection) in self.collections().in_order() {
+            if kept.contains(id) {
+                piece.set_collection(id, Some(Collection::clone(collection)));
+            }
+        }
+        let chosen: HashSet<&Name> = objects.iter().collect();
+        let mut next: Vec<Name> = vec![];
+        // many are quicker to find among all; a few are not
+        let some: Vec<(&Name, &Object)> = if objects.len() > 64 {
+            let all = self.objects().in_order().into_iter();
+            all.filter(|(id, _)| chosen.contains(id))
+                .map(|(id, o)| (id, &**o))
+                .collect()
+        } else {
+            objects.iter().filter_map(|id| self.objects().full(id)).collect()
+        };
+        for (id, object) in some {
+            let mut object = object.clone();
+            next.extend(object.node().cloned());
+            object.set("label", Value::Text(self.label(id).clone()));
+            let sets: Vec<Value> = object
+                .collections()
+                .map(Name::from)
+                .filter(|c| kept.contains(c))
+                .map(Value::Text)
+                .collect();
+            object.set(
+                "collections",
+                if sets.is_empty() {
+                    Value::Null
+                } else {
+                    Value::List(sets.into())
+                },
+            );
+            piece.set_object(id, object);
+        }
+        // a shape with everything it is made of
+        let mut wanted: BTreeSet<Name> = nodes.iter().cloned().collect();
+        let mut seen = HashSet::new();
+        while let Some(node) = next.pop() {
+            if seen.insert(node.clone()) {
+                next.extend(self.wires_in(&node).map(|w| w.from.clone()));
+                wanted.insert(node);
+            }
+        }
+        for id in &wanted {
+            if let Some(node) = self.nodes().get(id) {
+                piece.set_node(id, Node::clone(node));
+                for wire in self.wires_in(id).filter(|w| wanted.contains(&w.from)) {
+                    piece.add_wire(wire.as_ref().clone());
+                }
+            }
+        }
+        let nets = self.graph_part("nets").cloned().unwrap_or_default();
+        let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
+        let mut used: HashSet<Name> = piece.nodes().iter().filter_map(|(_, n)| of(n)).collect();
+        used.extend(nodes.iter().filter(|id| nets.get(id).is_some()).cloned());
+        let mut inner: Vec<Name> = used.iter().cloned().collect();
+        while let Some(net) = inner.pop() {
+            let around = nets.map(&net).and_then(|n| n.text("net")).cloned();
+            inner.extend(around.filter(|a| used.insert(a.clone())));
+        }
+        piece.set_graph_part(
+            "nets",
+            nets.iter().filter(|(id, _)| used.contains(*id)).map(copied).collect(),
+        );
+        let named: HashSet<&Name> = nodes.iter().collect();
+        for list in ON_CANVAS {
+            let comes = |one: &&Value| {
+                let Some(one) = one.map() else { return false };
+                let inside = one.get("nodes").and_then(Value::list).unwrap_or_default();
+                let whole = inside.iter().all(|n| n.text().is_some_and(|n| wanted.contains(n)));
+                one.text("id").is_some_and(|id| named.contains(id)) || !inside.is_empty() && whole
+            };
+            let all = self.graph(list).and_then(Value::list).unwrap_or_default();
+            let all: Vec<Value> = all.iter().filter(comes).cloned().collect();
+            if !all.is_empty() {
+                piece.set_graph(list, Value::List(all.into()));
+            }
+        }
+        piece.set_graph_part("assets", self.assets_of(&piece));
+        if let Some(Value::Map(files)) = self.top("files") {
+            let used = piece.outside();
+            let files: Map = files
+                .iter()
+                .filter(|(path, _)| used.contains_key(*path))
+                .map(copied)
+                .collect();
+            if !files.is_empty() {
+                piece.set_top("files", Value::Map(files));
+            }
+        }
+        piece
+    }
+
+    /// The nodes made of nodes that these use, also those inside one another.
+    fn assets_of(&self, piece: &Scene) -> Map {
+        let Some(all) = self.graph_part("assets") else {
+            return Map::default();
+        };
+        let mut next: Vec<Name> = piece.nodes().iter().map(|(_, n)| n.kind.clone()).collect();
+        let mut used = HashSet::new();
+        while let Some(kind) = next.pop() {
+            if let Some(what) = all.get(&kind).filter(|_| !used.contains(&kind)) {
+                what.changed(&[], &mut |v| {
+                    next.extend(v.text().filter(|t| all.get(t).is_some()).map(Name::from));
+                    None
+                });
+                used.insert(kind);
+            }
+        }
+        all.iter()
+            .filter(|(kind, _)| used.contains(*kind))
+            .map(copied)
+            .collect()
+    }
+
+    /// Every id that belongs to something in this piece.
+    pub fn ids(&self) -> BTreeSet<Name> {
+        let objects = self.objects().iter().map(|(id, _)| id);
+        let all = objects.chain(self.nodes().iter().map(|(id, _)| id));
+        let all = all.chain(self.collections().iter().map(|(id, _)| id));
+        let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
+        let lists = ON_CANVAS.iter().filter_map(|list| self.graph(list)?.list()).flatten();
+        let lists = lists.filter_map(|one| one.map()?.text("id"));
+        all.chain(nets.map(|(id, _)| id)).chain(lists).cloned().collect()
+    }
+
+    /// The same with other ids, wherever one is named. Names people gave stay.
+    pub fn with_ids(&self, new: &HashMap<Name, Name>) -> Scene {
+        let of = |id: &Name| new.get(id).unwrap_or(id).clone();
+        let mut scene = self.clone();
+        scene.graph_clear();
+        scene.set_graph_part("assets", self.graph_part("assets").cloned().unwrap_or_default());
+        for (id, collection) in self.collections().in_order() {
+            scene.set_collection(&of(id), Some(Collection::read(renamed(collection.all(), new))));
+        }
+        for (id, node) in self.nodes().in_order() {
+            scene.set_node(&of(id), Node::of(renamed(node.all(), new)));
+        }
+        for wire in self.wires() {
+            scene.add_wire(wire.between(&of(&wire.from), &of(&wire.to)));
+        }
+        for (id, object) in self.objects().in_order() {
+            scene.set_object(&of(id), Object::read(renamed(object.all(), new)));
+        }
+        let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
+        let nets = nets.map(|(id, net)| {
+            (
+                of(id),
+                net.map().map_or_else(|| net.clone(), |n| Value::Map(renamed(n, new))),
+            )
+        });
+        scene.set_graph_part("nets", nets.collect());
+        for list in ON_CANVAS {
+            let of = |one: &Value| {
+                let mut one = one.map()?.clone();
+                for key in ["id", "net", "nodes"] {
+                    let new = one
+                        .get(key)
+                        .and_then(|v| v.changed(&[], &mut |v| Some(Value::Text(new.get(v.text()?)?.clone()))));
+                    new.into_iter().for_each(|new| one.set(key, new));
+                }
+                Some(Value::Map(one))
+            };
+            if let Some(all) = self.graph(list).and_then(Value::list) {
+                scene.set_graph(list, Value::List(all.iter().filter_map(of).collect()));
+            }
+        }
+        scene
+    }
+
+    /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, and what is known of outside files. Gives
+    /// the piece as it fits now: where this scene has another thing of the same name, the one that comes gets a name of its own.
+    pub fn take_in(&mut self, piece: &Scene) -> Scene {
+        let mut piece = piece.clone();
+        let theirs = piece.graph_part("assets").cloned().unwrap_or_default();
+        let mut ours = self.graph_part("assets").cloned().unwrap_or_default();
+        let mut new: HashMap<Name, Name> = HashMap::new();
+        for (kind, what) in theirs.iter() {
+            // two may each have versions the other lacks. The same one twice has to be the same
+            let clash = ours
+                .map(kind)
+                .zip(what.map())
+                .is_some_and(|(a, b)| a.iter().any(|(v, x)| b.get(v).is_some_and(|y| x != y)));
+            if clash {
+                let names = (2..).map(|n| Name::from(format!("{kind}_{n}")));
+                let mut free = names.filter(|n| ours.get(n).is_none() && theirs.get(n).is_none());
+                new.insert(kind.clone(), free.next().expect("numbers don't end"));
+            }
+        }
+        let other = |v: &Value| new.get(v.text()?).cloned().map(Value::Text);
+        for (kind, what) in theirs.iter() {
+            let what = what.changed(&[], &mut |v| other(v)).unwrap_or_else(|| what.clone());
+            let kind = new.get(kind).unwrap_or(kind);
+            let mut all = ours.map(kind).cloned().unwrap_or_default();
+            what.map()
+                .into_iter()
+                .flat_map(Map::iter)
+                .for_each(|(v, one)| all.set(v, one.clone()));
+            ours.set(kind, Value::Map(all));
+        }
+        if !theirs.is_empty() {
+            self.set_graph_part("assets", ours);
+        }
+        for (id, node) in self::nodes_of(&piece) {
+            if let Some(kind) = new.get(&node.kind) {
+                let mut all = node.all().clone();
+                all.set("type", Value::Text(kind.clone()));
+                piece.set_node(&id, Node::of(all));
+            }
+        }
+        if let Some(Value::Map(files)) = piece.top("files") {
+            let mut ours = self.top("files").and_then(Value::map).cloned().unwrap_or_default();
+            for (path, about) in files.iter().filter(|(p, _)| {
+                self.top("files")
+                    .and_then(Value::map)
+                    .is_none_or(|o| o.get(p).is_none())
+            }) {
+                // the way beside that scene is none from ours
+                let mut about = about.map().cloned().unwrap_or_default();
+                about.take("beside");
+                ours.set(path, Value::Map(about));
+            }
+            self.set_top("files", Value::Map(ours));
+        }
+        piece
+    }
+
+    /// What this piece points at and doesn't hold: an object that is followed or an expression looks at.
+    pub fn left_behind(&self) -> BTreeSet<Name> {
+        let ids = self.ids();
+        let mut all = BTreeSet::new();
+        let objects = self.objects().iter().map(|(_, o)| o.all());
+        for one in objects.chain(self.nodes().iter().map(|(_, n)| n.all())) {
+            each_id(one, &mut |may| {
+                let known = may.iter().position(|id| ids.contains(*id));
+                if known.is_none() {
+                    all.extend(may.last().filter(|id| !id.is_empty()).map(|id| Name::from(*id)));
+                }
+                None
+            });
+        }
+        all
+    }
+}
+
+impl Node {
+    /// The same with other ids, wherever it names one, also in its expressions.
+    pub fn with_ids(&self, new: &HashMap<Name, Name>) -> Node {
+        Node::of(renamed(self.all(), new))
+    }
+}
+
+fn copied((name, value): (&Name, &Value)) -> (Name, Value) {
+    (name.clone(), value.clone())
+}
+
+fn nodes_of(scene: &Scene) -> Vec<(Name, std::sync::Arc<Node>)> {
+    scene.nodes().iter().map(|(id, n)| (id.clone(), n.clone())).collect()
+}
+
+fn renamed(all: &Map, new: &HashMap<Name, Name>) -> Map {
+    each_id(all, &mut |may| {
+        may.iter()
+            .enumerate()
+            .find_map(|(i, id)| Some((i, new.get(*id)?.clone())))
+    })
+}
+
+/// Is given what may be an id, the likeliest first, and says which it was and what comes in its place.
+type How<'a> = &'a mut dyn FnMut(&[&str]) -> Option<(usize, Name)>;
+
+/// Asks about every id that an object or a node names, and puts in what `how` gives for it.
+fn each_id(all: &Map, how: How) -> Map {
+    // one of ours is one wherever it stands. One of the old app only where nothing but ids can be
+    let ours = |t: &str| crate::Ids::from(t).is_some();
+    let one = |(name, value): (&Name, &Value)| {
+        let new = match &**name {
+            key if POINTS.contains(&key) => value.changed(&[], &mut |v| one_id(v, how)),
+            "constraints" => value.list().map(|all| {
+                let one = |v: &Value| match v {
+                    Value::Map(m) => Value::Map(target(m, how)),
+                    other => other.clone(),
+                };
+                Value::List(all.iter().map(one).collect())
+            }),
+            "expr" => value.changed(&[], &mut |v| Some(Value::Text(looked_at(v.text()?, how)?.into()))),
+            // what a net shows of the nodes in it
+            "params" if value.list().is_some() => value.changed(&[], &mut |v| {
+                let mut one = v.map()?.clone();
+                one.set("target", setting(one.text("target")?, how)?.as_str().into());
+                Some(Value::Map(one))
+            }),
+            "label" | "note" => None,
+            _ => value.changed(&[], &mut |v| one_id(v.text().is_some_and(ours).then_some(v)?, how)),
+        };
+        (name.clone(), new.unwrap_or_else(|| value.clone()))
+    };
+    all.iter().map(one).collect()
+}
+
+fn one_id(value: &Value, how: How) -> Option<Value> {
+    how(&[value.text()?]).map(|(_, id)| Value::Text(id))
+}
+
+/// A constraint names what it goes by in `target`, or in entries of its own kind that end like that.
+fn target(all: &Map, how: How) -> Map {
+    let one = |(name, value): (&Name, &Value)| {
+        let points = name.ends_with("target") || name.ends_with("targets");
+        let new = points.then(|| value.changed(&[], &mut |v| one_id(v, how))).flatten();
+        (name.clone(), new.unwrap_or_else(|| value.clone()))
+    };
+    all.iter().map(one).collect()
+}
+
+/// A setting of something, `table.size.x`.
+fn setting(channel: &str, how: How) -> Option<String> {
+    // an old id can have dots in it, so the longest that is known counts
+    let cuts: Vec<usize> = channel.rmatch_indices('.').map(|(i, _)| i).collect();
+    let may: Vec<&str> = cuts.iter().map(|cut| &channel[..*cut]).collect();
+    let (which, id) = how(&may)?;
+    Some(format!("{id}{}", &channel[cuts[which]..]))
+}
+
+/// An expression where `ch("table.size.x")` looks at something else. None when all stays.
+fn looked_at(text: &str, how: How) -> Option<String> {
+    let (mut new, mut rest, mut any) = (String::new(), text, false);
+    while let Some(at) = rest.find("ch(") {
+        let (before, after) = rest.split_at(at + 3);
+        new.push_str(before);
+        rest = after;
+        let open = rest.trim_start();
+        let Some(quote) = open.chars().next().filter(|c| "\"'".contains(*c)) else {
+            continue;
+        };
+        let skipped = rest.len() - open.len() + 1;
+        let Some(end) = rest[skipped..].find(quote) else {
+            continue;
+        };
+        let channel = &rest[skipped..skipped + end];
+        if let Some(other) = setting(channel, how) {
+            any = true;
+            new.push_str(&rest[..skipped]);
+            new.push_str(&other);
+            rest = &rest[skipped + end..];
+        }
+    }
+    new.push_str(rest);
+    any.then_some(new)
+}
+
+#[test]
+fn expressions_look_at_the_copies() {
+    let mut how = |may: &[&str]| {
+        let which = may.iter().position(|id| ["a.b", "box"].contains(id))?;
+        Some((which, Name::from("~new")))
+    };
+    for (old, new) in [
+        (
+            r#"ch("box.size.x") * 2 + ch( 'a.b.at')"#,
+            Some(r#"ch("~new.size.x") * 2 + ch( '~new.at')"#),
+        ),
+        (r#"ch("other.box") + sin(F)"#, None),
+        (r#"ch("box.x"#, None),
+    ] {
+        assert_eq!(looked_at(old, &mut how).as_deref(), new);
+    }
+}

@@ -10,10 +10,10 @@ mod edit;
 mod family;
 mod graph;
 mod look;
+mod outliner;
 mod practice;
 mod pulse;
 mod python;
-mod reading;
 mod tools;
 mod trial;
 
@@ -23,14 +23,14 @@ pub use canvas::{
 };
 pub use clocks::{Clocks, Speeds};
 pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
-pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
+pub use desk::{Ask, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
 pub use pulse::Pulse;
 pub use python::Python;
-pub use reading::{Reading, Row, RowKind};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

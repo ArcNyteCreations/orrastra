@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_store::Store;
 
-use crate::commands::{Args, Command, Run, command};
-use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
+use crate::commands::{Args, Command, Run, command, switched};
+use crate::{Edit, Jobs, Python, Urgency, lock};
 
 const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const STEPS: usize = 1000; // to undo; each costs only what it changed
@@ -34,9 +34,12 @@ pub struct State {
     pub active: Option<Name>,
     /// The nodes that are picked in the node editor.
     pub nodes: Arc<[Name]>,
+    /// The collections that are picked in the scene list. The last is the active one: what is made goes into it. None: the
+    /// scene itself.
+    pub collections: Arc<[Name]>,
     pub file: Option<PathBuf>,
     /// Which opened scene it is. All its versions share the file, also after undo.
-    pub(crate) opened: u64,
+    pub opened: u64,
     /// Counts scenes, so two states with the same number hold the same scene.
     pub version: u64,
     /// The version that is in `file`.
@@ -170,20 +173,19 @@ struct Saves {
     done: HashMap<PathBuf, u64>,
 }
 
-/// Whether the panels are being read, and whether there is something newer to read after that.
-#[derive(Default)]
-struct Reads {
-    now: bool,
-    again: bool,
+/// For the clipboard: a piece of a scene, and the names of what is in it for programs that only know text.
+pub struct Copied {
+    pub piece: String,
+    pub names: String,
 }
 
 struct Shared {
     now: Mutex<Arc<State>>,
-    reading: Mutex<Arc<Reading>>,
-    reads: Mutex<Reads>,
     behind: AtomicU64, // what was asked for and is not done
-    query: Mutex<Name>,
+    /// What windows keep in the file outside undo, and the opened scene it belongs to.
+    kept: Mutex<(u64, Map)>,
     notice: Mutex<Option<Notice>>,
+    copied: Mutex<Option<Copied>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
@@ -216,11 +218,10 @@ impl Desk {
             to,
             shared: Arc::new(Shared {
                 now: Mutex::new(Arc::new(first)),
-                reading: Mutex::default(),
-                reads: Mutex::default(),
                 behind: AtomicU64::new(0),
-                query: Mutex::new("".into()),
+                kept: Mutex::default(),
                 notice: Mutex::default(),
+                copied: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
                 jobs,
@@ -243,11 +244,6 @@ impl Desk {
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
     pub fn now(&self) -> Arc<State> {
         lock(&self.shared.now).clone()
-    }
-
-    /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
-    pub fn reading(&self) -> Arc<Reading> {
-        lock(&self.shared.reading).clone()
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -297,15 +293,30 @@ impl Desk {
         });
     }
 
-    /// Shows only objects whose name has this in it.
-    pub fn filter(&self, query: &str) {
-        *lock(&self.shared.query) = query.into();
-        self.read_again();
+    /// Keeps something about how this scene is shown, such as which rows are open. It goes into the file with the next save, and
+    /// is no change of the scene: nothing to undo, and no reason to save. Read it from the scene's `window` entry.
+    pub fn keep(&self, opened: u64, name: &str, value: Value) {
+        let mut kept = lock(&self.shared.kept);
+        if kept.0 != opened {
+            *kept = (opened, Map::default());
+        }
+        kept.1.set(name, value);
     }
 
     /// The steps there are to undo and redo.
     pub fn history(&self) -> Arc<History> {
         lock(&self.shared.history).clone()
+    }
+
+    /// Has the clipboard take a piece of the scene.
+    pub(crate) fn copied(&self, piece: String, names: String) {
+        *lock(&self.shared.copied) = Some(Copied { piece, names });
+        self.wake();
+    }
+
+    /// What goes to the clipboard now. Whoever has the clipboard takes it.
+    pub fn take_copied(&self) -> Option<Copied> {
+        lock(&self.shared.copied).take()
     }
 
     pub fn notice(&self) -> Option<Notice> {
@@ -355,7 +366,7 @@ impl Desk {
             "open",
             &name,
             Urgency::Hand,
-            move |_| orrastra_scene::open(&from),
+            move |_| orrastra_scene::open(&from, |_| Ok(())),
             move |scene| match scene {
                 Ok(scene) => {
                     if let Some(format) = scene.newer() {
@@ -375,7 +386,16 @@ impl Desk {
     /// Saves the scene of this state in a job.
     pub(crate) fn save_file(&self, state: &State, path: PathBuf) {
         let (desk, to, from) = (self.clone(), path.clone(), state.file.clone());
-        let (scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
+        let (mut scene, version, opened, name) = (state.scene.clone(), state.version, state.opened, file_name(&path));
+        let kept = lock(&self.shared.kept).clone();
+        if kept.0 == opened && !kept.1.is_empty() {
+            let mut window = match scene.top("window") {
+                Some(Value::Map(window)) => window.clone(),
+                _ => Map::default(),
+            };
+            kept.1.iter().for_each(|(name, value)| window.set(name, value.clone()));
+            scene.set_top("window", Value::Map(window));
+        }
         let turn = {
             let mut saves = lock(&self.shared.saves);
             saves.turns += 1;
@@ -389,7 +409,14 @@ impl Desk {
                 let _one = lock(&ONE);
                 let newest = lock(&all.shared.saves).done.get(&to).copied();
                 if newest.is_none_or(|n| n < turn) {
-                    orrastra_scene::save(&scene, &to, from.as_deref())?;
+                    orrastra_scene::save(
+                        &scene,
+                        &to,
+                        orrastra_scene::How {
+                            from: from.as_deref(),
+                            older: 1,
+                        },
+                    )?;
                     lock(&all.shared.saves).done.insert(to, turn);
                 }
                 Ok(())
@@ -427,47 +454,6 @@ impl Desk {
             from = newer;
         }
         Ok(())
-    }
-
-    /// Has the panels read the newest scene. What is being read gets done first: in a drag there is always a newer one, and
-    /// stopping for each would show none of them.
-    fn read_again(&self) {
-        {
-            let mut reads = lock(&self.shared.reads);
-            if std::mem::replace(&mut reads.now, true) {
-                reads.again = true;
-                return;
-            }
-        }
-        let ends = ReadEnds(self.clone());
-        let (state, old, desk) = (self.now(), self.reading(), self.clone());
-        let query = lock(&self.shared.query).clone();
-        let work = move |job: &Arc<crate::Job>| reading::read(&state, &old, &query, job);
-        self.jobs()
-            .start("reading", "Panels", Urgency::Window, work, move |read| {
-                let _ends = ends;
-                if let Ok(read) = read {
-                    let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));
-                    desk.used(old);
-                    desk.wake();
-                }
-            });
-    }
-}
-
-/// Goes when a reading is over, also one that was stopped.
-struct ReadEnds(Desk);
-
-impl Drop for ReadEnds {
-    fn drop(&mut self) {
-        let again = {
-            let mut reads = lock(&self.0.shared.reads);
-            reads.now = false;
-            std::mem::take(&mut reads.again)
-        };
-        if again {
-            self.0.read_again();
-        }
     }
 }
 
@@ -594,7 +580,6 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         repeat: None,
     };
     let mut line = VecDeque::new();
-    desk.read_again();
     loop {
         if line.is_empty() {
             let Ok(message) = from.recv() else { return };
@@ -639,6 +624,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let mut edit = Edit::new(State::clone(&now.state));
                 *edit.scene() = scene;
                 edit.pick(vec![]);
+                edit.state.collections = Arc::default();
                 edit.state.opened = now.files.len() as u64;
                 now.open(desk, edit);
                 now.files.push(File {
@@ -702,9 +688,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
-            if last.version != now.state.version {
-                desk.read_again();
-            }
+            if last.version != now.state.version {}
             desk.wake();
         }
         if asked {
@@ -722,10 +706,7 @@ impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
         let command = command(&ask.id).ok_or_else(|| anyhow!("There is no command {}", ask.id))?;
         if let Run::Outside(run) = command.run {
-            if let Some(why) = (command.refuses)(&self.state) {
-                bail!(why);
-            }
-            let args = command.fill(&ask.args)?;
+            let args = command.inputs(&self.state, &ask.args)?;
             match command.id {
                 "undo" => self.back(desk, 1, true),
                 "redo" => self.back(desk, 1, false),
@@ -900,12 +881,16 @@ impl Now {
     fn repeat(&mut self, desk: &Desk) -> Result<()> {
         let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
         let mut args = last.args.clone();
-        for input in ["objects", "nodes", "new"] {
+        for input in ["objects", "nodes", "collections", "new"] {
             args.0.take(input);
         }
         if args.0.get("object").is_some() {
             let active = self.state.active.clone().ok_or_else(|| anyhow!("Nothing is picked"))?;
             args.0.set("object", Value::Text(active));
+        }
+        if let Some(shown) = last.command.in_view(&self.state)? {
+            args.0
+                .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
         let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
@@ -998,9 +983,19 @@ impl Now {
 
 /// What a step is called: the tool, and what it worked on.
 fn named(command: &Command, args: &Args, before: &State) -> Name {
-    let name = command.name.trim_end_matches("...");
+    let name = match command.id {
+        "set_switch" => switched(args),
+        _ => command.name.trim_end_matches("..."),
+    };
+    let label = |id: &Name| before.scene.collections().get(id)?.label().cloned();
     if command.menu.is_some_and(|m| m.0 == "Add") {
         return format!("Add {name}").into();
+    }
+    let sets = args.0.get("collections").and_then(Value::list).unwrap_or_default();
+    if let [Value::Text(one)] = sets
+        && let Some(label) = label(one)
+    {
+        return format!("{name} {label}").into();
     }
     let on = match args.objects(before) {
         Ok(all) if args.0.get("objects").is_some() => all,

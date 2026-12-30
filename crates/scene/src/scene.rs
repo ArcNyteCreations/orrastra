@@ -3,16 +3,18 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
+use std::collections::HashMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::assets::{self, Assets};
 use crate::groups::GROUP;
 use crate::value::{group, quoted};
-use crate::{Map, Name, Object, Table, V3, Value, steps};
+use crate::{Collection, Map, Name, Object, Table, V3, Value, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
@@ -28,10 +30,11 @@ pub(crate) static WRITER: LazyLock<String> =
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     top: Map,                       // the file's own entries in their order; "graph" only marks its place
-    graph: Map,                     // the same for the graph; "nodes", "links" and "objects" mark theirs
+    graph: Map,                     // the same for the graph; "nodes", "links", "objects" and "collections" mark theirs
     pub(crate) assets: Arc<Assets>, // what the graph says of them, read
     pub(crate) nodes: Table<Node>,
     objects: Table<Object>,
+    collections: Table<Collection>,
     of_group: Pairs, // finds the nodes of a group
     // each finds objects: from their node, their parent, their label
     of_node: Pairs,
@@ -39,6 +42,15 @@ pub struct Scene {
     of_label: Pairs,
     pub(crate) wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+}
+
+/// Where in a scene something is said.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum User {
+    Object(Name),
+    Node(Name),
+    /// A part of the file, by its name there, such as "lighting".
+    Part(Name),
 }
 
 type Pairs = Shared<(Name, Name), (), 64>;
@@ -49,6 +61,14 @@ fn second<'a>(all: &'a Pairs, first: &str) -> impl Iterator<Item = &'a Name> {
     all.range(from..)
         .take_while(move |((a, _), ())| *a == first)
         .map(|((_, b), ())| b)
+}
+
+/// A name without the number that made it unlike others: `Leg` of `Leg.001`.
+pub fn stem(label: &str) -> &str {
+    match label.rsplit_once('.') {
+        Some((head, tail)) if !head.is_empty() && tail.len() >= 3 && tail.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => label,
+    }
 }
 
 /// One step of a shape's recipe, or of anything else that is worked out.
@@ -113,12 +133,16 @@ impl Node {
     }
 
     pub(crate) fn read(value: Value) -> Result<Node> {
-        let Value::Map(all) = value else {
-            bail!("it is not a group of settings");
-        };
+        match value {
+            Value::Map(all) => Ok(Node::of(all)),
+            _ => bail!("it is not a group of settings"),
+        }
+    }
+
+    pub(crate) fn of(all: Map) -> Node {
         // A layer's change to a node of another file has no type of its own.
         let kind = all.text("type").cloned().unwrap_or_default();
-        Ok(Node { kind, all })
+        Node { kind, all }
     }
 
     /// What the file says about it, all of it.
@@ -236,7 +260,7 @@ impl Scene {
         if let Some(header) = top.map("format") {
             let version = header.get("version").and_then(Value::number).unwrap_or(0.0) as i64;
             match header.text("name").map(|n| &**n) {
-                Some(NAME) => {}
+                Some(NAME) => top = steps::up_from(version, top),
                 Some(OLD_NAME) => {
                     ensure!(
                         version >= *OLD_APP.start(),
@@ -270,6 +294,18 @@ impl Scene {
                     scene.put_object(name, Object::read(object.clone()));
                 }
                 graph.set("objects", Value::Null);
+            }
+            if let Some(collections) = graph.get("collections") {
+                let Value::Map(collections) = collections else {
+                    bail!("its collections are not a group of settings");
+                };
+                for (name, collection) in collections.iter() {
+                    let Value::Map(collection) = collection else {
+                        bail!("collection {name} is not a group of settings");
+                    };
+                    scene.collections.set(name, Collection::read(collection.clone()));
+                }
+                graph.set("collections", Value::Null);
             }
             if let Some(Value::List(links)) = graph.get("links") {
                 let mut loose = vec![];
@@ -356,6 +392,14 @@ impl Scene {
                             Value::Map(object.all().clone()).write_to(out, level);
                         });
                     }
+                    ("collections", Value::Null) => {
+                        let all = self.collections.in_order();
+                        group(out, level, ['{', '}'], all.into_iter(), |out, (name, one), level| {
+                            quoted(out, name);
+                            out.push_str(": ");
+                            Value::Map(one.all().clone()).write_to(out, level);
+                        });
+                    }
                     ("links", Value::Null) => {
                         let mut all: Vec<_> = self.wires.into.into_iter().collect();
                         all.sort_unstable_by_key(|((_, place), _)| *place);
@@ -374,6 +418,25 @@ impl Scene {
     /// The scene's own settings and everything else outside the graph, by the names of the file.
     pub fn top(&self, name: &str) -> Option<&Value> {
         self.top.get(name).filter(|_| name != "graph")
+    }
+
+    /// What the graph has besides nodes, wires, objects and collections: "assets", nodes that are made of nodes, and "nets", the
+    /// frames around nodes.
+    pub(crate) fn graph_part(&self, name: &str) -> Option<&Map> {
+        self.graph.map(name)
+    }
+
+    pub(crate) fn set_graph_part(&mut self, name: &str, what: Map) {
+        if !what.is_empty() || self.graph.get(name).is_some() {
+            self.set_graph(name, Value::Map(what));
+        }
+    }
+
+    /// Takes everything out of the graph.
+    pub(crate) fn graph_clear(&mut self) {
+        let empty = Scene::default();
+        let top = std::mem::take(&mut self.top);
+        *self = Scene { top, ..empty };
     }
 
     /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.
@@ -414,31 +477,52 @@ impl Scene {
         self.objects.get(id).and_then(|o| o.label()).unwrap_or(id)
     }
 
-    /// The groups objects are in. They move nothing.
-    pub fn collections(&self) -> &Map {
-        static NONE: LazyLock<Map> = LazyLock::new(Map::default);
-        self.graph.map("collections").unwrap_or(&NONE)
+    /// The groups objects are in, by id. They move nothing. Their order is the one the person gave them.
+    pub fn collections(&self) -> &Table<Collection> {
+        &self.collections
     }
 
-    /// Whether an object is seen in the "view" or a "render", or "selectable": its own switch, and one of its collections at
+    /// A collection, the one it is in, and so on. Ends also where a broken file goes round in a circle.
+    pub fn collection_line<'a>(&'a self, collection: &str) -> impl Iterator<Item = (&'a Name, &'a Collection)> {
+        let mut next = self.collections.full(collection);
+        let up = std::iter::from_fn(move || {
+            let now = next?;
+            next = now.1.parent().and_then(|p| self.collections.full(p));
+            Some(now)
+        });
+        up.take(self.collections.len())
+    }
+
+    /// Whether an object is seen in the "view" or a "render", or "selectable": its own switches, and one of its collections at
     /// least has to let it.
     pub fn shows(&self, object: &Object, what: &str) -> bool {
-        let all = self.collections();
-        let old = if what == "selectable" { "pick" } else { what };
-        let lets = |first: &str| {
-            let mut next = Some(first);
-            for _ in 0..=all.len() {
-                let Some(one) = next.and_then(|n| all.map(n)) else {
-                    break;
-                };
-                if one.get(old) == Some(&Value::Bool(false)) {
-                    return false;
-                }
-                next = one.text("parent").map(|p| &**p);
+        if !object.is(what) || what == "view" && !object.is("viewport") {
+            return false;
+        }
+        let mut known = object.collections().filter(|c| self.collections.get(c).is_some());
+        let lets = |id: &str| self.collection_line(id).all(|(_, c)| c.lets(what));
+        known.next().is_none_or(|first| lets(first) || known.any(lets))
+    }
+
+    /// The same for many objects: every collection is looked at once, however many are in it.
+    pub fn all_shown(&self, what: &str) -> impl Fn(&Object) -> bool {
+        let all = self.collections.iter();
+        let lets = |id: &str| self.collection_line(id).all(|(_, c)| c.lets(what));
+        let lets: HashMap<&str, bool> = all.map(|(id, _)| (&**id, lets(id))).collect();
+        move |object| {
+            if !object.is(what) || what == "view" && !object.is("viewport") {
+                return false;
             }
-            true
-        };
-        object.is(what) && (all.is_empty() || object.collections().next().is_none() || object.collections().any(lets))
+            let mut known = object.collections().filter_map(|c| lets.get(c));
+            known.next().is_none_or(|first| *first || known.any(|c| *c))
+        }
+    }
+
+    /// Whether an object can't be picked in the view because somebody said so: not because it is hidden or excluded.
+    pub fn is_locked(&self, object: &Object) -> bool {
+        let mut known = object.collections().filter(|c| self.collections.get(c).is_some());
+        let lets = |id: &str| self.collection_line(id).all(|(_, c)| c.is("selectable"));
+        !object.is("selectable") || known.next().is_some_and(|first| !lets(first) && !known.any(lets))
     }
 
     /// A label no object has yet: `Leg`, then `Leg.001`. Copying `Leg.001` goes on from `Leg`. Looks at few, however many there are.
@@ -447,12 +531,7 @@ impl Scene {
         if !taken(like) {
             return like.to_owned();
         }
-        let stem = match like.rsplit_once('.') {
-            Some((head, tail)) if !head.is_empty() && tail.len() >= 3 && tail.bytes().all(|b| b.is_ascii_digit()) => {
-                head
-            }
-            _ => like,
-        };
+        let stem = stem(like);
         let name = |i: u64| format!("{stem}.{i:03}");
         let (mut last_taken, mut free) = (0, 1);
         while taken(&name(free)) {
@@ -509,6 +588,39 @@ impl Scene {
         all
     }
 
+    /// The scene with other things in place of some that it says, anywhere: `how` is asked about every value, and gives them.
+    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&User, &Value) -> Option<Value>) -> Scene {
+        let mut new = self.clone();
+        for (id, node) in self.nodes.iter() {
+            let user = User::Node(id.clone());
+            if let Some(all) = node.all.changed(but, &mut |v| how(&user, v)) {
+                let kind = node.kind.clone();
+                new.nodes.set(id, Node { kind, all });
+            }
+        }
+        for (id, object) in self.objects.iter() {
+            let user = User::Object(id.clone());
+            if let Some(all) = object.all().changed(but, &mut |v| how(&user, v)) {
+                new.put_object(id, Object::read(all));
+            }
+        }
+        let user = User::Part("collections".into());
+        for (id, collection) in self.collections.iter() {
+            if let Some(all) = collection.all().changed(but, &mut |v| how(&user, v)) {
+                new.collections.set(id, Collection::read(all));
+            }
+        }
+        for (own, all) in [(&mut new.top, &self.top), (&mut new.graph, &self.graph)] {
+            for (name, value) in all.iter().filter(|(name, _)| !but.contains(&&***name)) {
+                let user = User::Part(name.clone());
+                if let Some(value) = value.changed(but, &mut |v| how(&user, v)) {
+                    own.set(name, value);
+                }
+            }
+        }
+        new
+    }
+
     // What follows changes this copy.
 
     pub fn set_node(&mut self, name: &str, node: Node) {
@@ -540,6 +652,20 @@ impl Scene {
     pub fn set_object(&mut self, id: &str, object: Object) {
         self.has("objects");
         self.put_object(id, object);
+    }
+
+    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent or label, by which
+    /// they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
+    /// when nothing changed.
+    pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
+        let mut bytes = 0;
+        self.objects.change(ids, |old| {
+            let new = how(old).filter(|new| new != old)?;
+            debug_assert!((old.node(), old.parent(), old.label()) == (new.node(), new.parent(), new.label()));
+            bytes += 128 + 2 * size_of::<Value>() * new.all().len(); // nearly all names and values are shared
+            Some(new)
+        });
+        bytes
     }
 
     fn put_object(&mut self, id: &str, object: Object) {
@@ -586,14 +712,22 @@ impl Scene {
     }
 
     /// Writes down what a collection is, or takes it away.
-    pub fn set_collection(&mut self, id: &str, what: Option<Map>) {
-        let mut all = self.collections().clone();
+    pub fn set_collection(&mut self, id: &str, what: Option<Collection>) {
+        self.has("collections");
         match what {
-            Some(what) => all.set(id, Value::Map(what)),
-            None => drop(all.take(id)),
+            Some(what) => self.collections.set(id, what),
+            None => drop(self.collections.remove(id)),
         }
-        self.has("nodes");
-        self.graph.set("collections", Value::Map(all));
+    }
+
+    /// Changes the order of objects by hand: these come just before that one, or last.
+    pub fn order_objects(&mut self, objects: &[Name], before: Option<&str>) -> usize {
+        self.objects.put_before(objects, before)
+    }
+
+    /// The same for collections.
+    pub fn order_collections(&mut self, collections: &[Name], before: Option<&str>) -> usize {
+        self.collections.put_before(collections, before)
     }
 
     /// Changes one of the scene's own settings: its units, the 3D cursor.

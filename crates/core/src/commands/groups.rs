@@ -951,8 +951,8 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
             }
         }
         let around = one.all().text(GROUP).and_then(|g| new.get(g)).unwrap_or(&group).clone();
+        one = one.with_ids(&new);
         one.put(GROUP, Value::Text(around));
-        graph::followed(&mut one, &new);
         edit.put_node(&renamed(inner), one);
     }
     for list in [FRAMES, NOTES] {

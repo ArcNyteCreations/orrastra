@@ -106,7 +106,7 @@ pub(super) fn picked(before: &Arc<[Name]>, given: Vec<Name>, how: &str) -> Arc<[
     stay.chain(come).cloned().collect()
 }
 
-fn make_active(edit: &mut Edit, object: Option<Name>) {
+pub(super) fn make_active(edit: &mut Edit, object: Option<Name>) {
     let node = object
         .as_ref()
         .and_then(|o| edit.state.scene.objects().get(o)?.node().cloned());

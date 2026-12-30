@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow};
-use orrastra_scene::{GROUP, Map, Name, Node, Scene, Value, Wire};
+use orrastra_scene::{GROUP, Map, Name, Scene, Value, Wire};
 
 use crate::Edit;
 use crate::canvas::names;
@@ -69,52 +69,6 @@ pub(crate) fn list_of(all: impl IntoIterator<Item = Name>) -> Value {
 
 pub(crate) fn map<const N: usize>(all: [(&str, Value); N]) -> Map {
     all.into_iter().map(|(n, v)| (n.into(), v)).collect()
-}
-
-/// Texts of expressions with other nodes in place of these: `ch("box.size")` reads from what `box` is called now.
-pub(crate) fn follow(text: &str, new: &HashMap<Name, Name>) -> String {
-    let (mut all, mut rest) = (String::new(), text);
-    while let Some(at) = rest.find("ch(") {
-        let inside = &rest[at + 3..];
-        let quote = inside.len() - inside.trim_start().len();
-        let start = at + 3 + quote + 1;
-        let quoted = inside[quote..].starts_with(['"', '\'']);
-        let word = rest[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
-        let node = rest
-            .get(start..)
-            .filter(|_| quoted && !word)
-            .and_then(|r| r.split_once('.'));
-        match node.and_then(|(node, _)| Some((node, new.get(node)?))) {
-            Some((node, new)) => {
-                all.push_str(&rest[..start]);
-                all.push_str(new);
-                rest = &rest[start + node.len()..];
-            }
-            None => {
-                all.push_str(&rest[..at + 3]);
-                rest = inside;
-            }
-        }
-    }
-    all + rest
-}
-
-/// The same for all expressions of a node.
-pub(crate) fn followed(node: &mut Node, new: &HashMap<Name, Name>) {
-    if let Some(all) = node.all().map("expr") {
-        let follow = |v: &Value| match v {
-            Value::Text(t) => follow(t, new).as_str().into(),
-            v => v.clone(),
-        };
-        let all = all.iter().map(|(n, v)| (n.clone(), follow(v))).collect();
-        node.put("expr", Value::Map(all));
-    }
-}
-
-/// Whether an expression of this node reads from one of these.
-fn reads(node: &Node, gone: &HashMap<Name, Name>) -> bool {
-    let all = node.all().map("expr");
-    all.is_some_and(|all| all.iter().filter_map(|(_, v)| v.text()).any(|t| follow(t, gone) != t))
 }
 
 impl Edit {
@@ -256,7 +210,7 @@ impl Edit {
         let miss = scene
             .nodes()
             .iter()
-            .filter(|(id, n)| !gone.contains_key(*id) && reads(n, &gone));
+            .filter(|(id, n)| !gone.contains_key(*id) && n.with_ids(&gone) != ***n);
         let miss: Vec<String> = miss.map(|(id, _)| scene.title(id)).collect();
         if let Some(first) = miss.first() {
             self.say(match miss.len() {
@@ -348,12 +302,4 @@ impl Edit {
 fn corner(of: &Map) -> Option<[f64; 2]> {
     let [x, y, _, _] = of.get("rect")?.numbers()?;
     Some([x, y])
-}
-
-#[test]
-fn expressions_follow_what_they_read() {
-    let new = HashMap::from([("box".into(), "~1".into())]);
-    let text = r#"ch("box.size.0") + ch( 'box.x') - ch("boxes.x") * sch("box.y") + ch("other.box.x")"#;
-    let after = r#"ch("~1.size.0") + ch( '~1.x') - ch("boxes.x") * sch("box.y") + ch("other.box.x")"#;
-    assert_eq!(follow(text, &new), after);
 }

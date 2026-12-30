@@ -141,6 +141,7 @@ fn to_empty(edit: &mut Edit, args: &Args) -> Result<()> {
     let empty = edit.id()?;
     let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
     record.set("location", middle.map(orrastra_scene::neat).into());
+    super::collections::into_active(edit, &mut record);
     edit.put_object(&empty, record);
     for id in &all {
         attach(edit, id, &empty)?;
