@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Many recipes in one picture. Each object's box is drawn, and every pixel of it follows its ray through the recipe. All
+// lengths are millimeters from the eye.
+import table;
+import field;
+
+struct Thing
+{
+    Field field;                // or, for a cone or a torus, only its one step: see Round
+    float3 at; uint color;
+    float3 low; uint flags;
+    float3 high; float unit;    // the recipe's own, in millimeters
+};
+static const uint PICKED = 1, ROUND = 2;
+
+struct Round { float4 x, y, z, numbers; };
+
+struct View
+{
+    float3 right; float aspect;
+    float3 up; float spread;    // half the picture's height at distance 1; without perspective, half of it everywhere
+    float3 back; uint flat_;
+    float2 size; float before;  // without perspective, rays start this far before the eye
+    uint grid;
+    float3 ground; float major; // the grid's origin from the eye, and from one strong line to the next
+    uint from, to;              // pictures of `finish`
+};
+
+struct Told { View* view; Thing* things; Field field; };
+[[vk::push_constant]] Told told;
+
+static const float NEAR = 0.1;
+
+struct Ray { float3 from, way; float cone; };
+
+Ray ray(float2 pixel)
+{
+    View* v = told.view;
+    float2 p = (pixel / v.size * 2 - 1) * float2(v.aspect, -1) * v.spread;
+    float3 side = v.right * p.x + v.up * p.y;
+    if (v.flat_ != 0) return { side + v.back * v.before, -v.back, 2 * v.spread / v.size.y / v.before };
+    return { float3(0), normalize(side - v.back), 2 * v.spread / v.size.y };
+}
+
+// 1 at the eye, 0 infinitely far.
+float depth(float ahead)
+{
+    return NEAR / (told.view.flat_ != 0 ? ahead + told.view.before : ahead);
+}
+
+[shader("compute")] [numthreads(4, 4, 4)]
+void sort(uint3 id: SV_DispatchThreadID)
+{
+    if (all(id < told.field.count)) sort_cell(told.field, id);
+}
+
+struct Corner { float4 at: SV_Position; nointerpolation uint thing; };
+
+Corner place(uint i, uint n, bool near)
+{
+    Thing* t = told.things + n;
+    View* v = told.view;
+    uint side = i / 6, axis = side % 3;
+    float out_ = side < 3 ? -1 : 1;
+    float2 c = float2[](float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1))[i % 6];
+    float3 low = t.at + t.low - 0.5, high = t.at + t.high + 0.5, p;
+    p[axis] = side < 3 ? low[axis] : high[axis];
+    p[(axis + 1) % 3] = lerp(low[(axis + 1) % 3], high[(axis + 1) % 3], c.x);
+    p[(axis + 2) % 3] = lerp(low[(axis + 2) % 3], high[(axis + 2) % 3], c.y);
+    bool faces = v.flat_ != 0 ? v.back[axis] * out_ > 0 : p[axis] * out_ < 0;
+    Corner o;
+    o.thing = n;
+    float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
+    if (faces != near) o.at = float4(0, 0, 0, 1);
+    else if (v.flat_ != 0) o.at = float4(x / (v.spread * v.aspect), -y / v.spread, depth(ahead), 1);
+    else o.at = float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
+    return o;
+}
+
+[shader("vertex")]
+Corner corner(uint i: SV_VertexID, uint n: SV_InstanceID) { return place(i, n, true); }
+[shader("vertex")]
+Corner corner_inside(uint i: SV_VertexID, uint n: SV_InstanceID) { return place(i, n, false); }
+
+float round_value(Round* r, float3 p)
+{
+    p = float3(dot(p, r.x.xyz), dot(p, r.y.xyz), dot(p, r.z.xyz));
+    float2 q = float2(length(p.xy), p.z);
+    float a = r.numbers.x, b = r.numbers.y, h = r.numbers.z;
+    if (r.numbers.w > 1.5) return length(float2(q.x - a, q.y)) - b;
+    float2 k1 = float2(b, h), k2 = float2(b - a, 2 * h);
+    float2 ca = float2(q.x - min(q.x, q.y < 0 ? a : b), abs(q.y) - h);
+    float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
+    return (cb.x < 0 && ca.y < 0 ? -1 : 1) * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+bool round_hit(Round* r, float3 from, float3 way, float cone, float reach, out Hit hit)
+{
+    hit = {};
+    float far = max(0.0, dot(-from, way) - reach), leave = dot(-from, way) + reach;
+    for (int i = 0; i < 200 && far < leave; i++)
+    {
+        float3 p = from + way * far;
+        float d = round_value(r, p);
+        if (d < max(1e-3, 0.1 * cone * far))
+        {
+            float2 k = float2(1, -1) * 0.05;
+            hit.far = far;
+            hit.normal = normalize(k.xyy * round_value(r, p + k.xyy) + k.yyx * round_value(r, p + k.yyx)
+                                   + k.yxy * round_value(r, p + k.yxy) + k.xxx * round_value(r, p + k.xxx));
+            return true;
+        }
+        far += d;
+    }
+    return false;
+}
+
+struct Seen { float4 color; float depth; };
+
+Seen see(Corner c)
+{
+    Thing* t = told.things + c.thing;
+    Ray r = ray(c.at.xy);
+    Hit hit;
+    // From where the ray comes into the box, in the recipe's own unit: far from 0 a card's numbers are too rough.
+    float3 way = select(abs(r.way) < 1.0e-9, float3(1.0e-9), r.way), from = r.from - t.at;
+    float3 a = (t.low - from) / way, b = (t.high - from) / way, n0 = min(a, b);
+    float enter = max(0.0, max(n0.x, max(n0.y, n0.z)));
+    float start = max(0.0, enter / t.unit - 2000.0), cone = r.cone * enter / max(enter - start * t.unit, 1.0e-3);
+    from = from / t.unit + way * start;
+    bool met = (t.flags & ROUND) != 0
+        ? round_hit((Round*)t.field.steps, from, way, cone, length(t.high) / t.unit, hit)
+        : march(t.field, from, way, 1.0e9, cone, 400, hit);
+    if (!met) discard;
+    hit.far = (hit.far + start) * t.unit;
+    View* v = told.view;
+    // As a studio in front of the camera: one light from the upper left, a soft one from the right, and sky from above.
+    float3 n = float3(dot(hit.normal, v.right), dot(hit.normal, v.up), dot(hit.normal, v.back));
+    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
+                + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(hit.normal.z);
+    float3 color = float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255 * light;
+    Seen s;
+    s.color = float4(sqrt(saturate(color)), (t.flags & PICKED) != 0 ? 0.5 : 1.0);
+    s.depth = depth(-dot(r.from + r.way * hit.far, v.back));
+    return s;
+}
+
+[shader("fragment")]
+float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+[shader("fragment")]
+float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+
+// Behind everything: the gray of the old view, and the ground's lines.
+[shader("vertex")]
+float4 whole(uint i: SV_VertexID): SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 1.0e-30, 1); }
+
+// How much of a pixel lines at each whole number cover, for lines one pixel wide. They fade once they get dense.
+float lines(float2 p, float2 wide)
+{
+    float2 near = abs(p - round(p)) / max(wide, 1e-6);
+    float2 seen = saturate(1.0 - near) * saturate(1.0 - wide * 6.0);
+    return max(seen.x, seen.y);
+}
+
+[shader("fragment")]
+float4 behind(float4 at: SV_Position): SV_Target
+{
+    View* v = told.view;
+    float3 color = lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255;
+    if (v.grid == 0) return float4(color, 1);
+    Ray r = ray(at.xy);
+    float far = (v.ground.z - r.from.z) / r.way.z;
+    if (r.way.z == 0 || far <= 0) return float4(color, 1);
+    float2 p = (r.from + r.way * far - v.ground).xy;
+    // how far the next pixels are on the ground
+    float wide = max(r.cone * (v.flat_ != 0 ? v.before : far), 1e-4);
+    float2 spread = wide * float2(1, 1) / max(abs(r.way.z), 0.02);
+    float fade = saturate(1.5 - far * abs(r.cone) * 0.35 / max(abs(r.way.z), 1e-3) / v.major * 10);
+    color = lerp(color, float3(0x4b) / 255, lines(p / v.major * 10, spread / v.major * 10) * fade);
+    color = lerp(color, float3(0x58) / 255, lines(p / v.major, spread / v.major) * fade);
+    float2 axis = saturate(1.2 - abs(p) / spread) * fade;
+    color = lerp(color, float3(0.62, 0.27, 0.31), axis.y);
+    color = lerp(color, float3(0.36, 0.52, 0.18), axis.x);
+    return float4(color, 1);
+}
+
+// Puts a white line around what is picked, and softens the steps along edges.
+[shader("compute")] [numthreads(8, 8, 1)]
+void finish(uint3 id: SV_DispatchThreadID)
+{
+    View* v = told.view;
+    int2 size = int2(v.size), at = int2(id.xy);
+    if (any(at >= size)) return;
+    Texture2D<float4> from = images[v.from];
+    float4 here = from[at];
+    int2 way[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
+    float4 near[4];
+    float least = 1e9, most = 0, picked = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        near[i] = from[clamp(at + way[i], int2(0), size - 1)];
+        float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
+        least = min(least, l);
+        most = max(most, l);
+        picked += near[i].a < 0.75 ? 1 : 0;
+        picked += from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), size - 1)].a < 0.75 ? 0.5 : 0;
+    }
+    float3 color = here.rgb;
+    if (most - least > 0.06)
+    {
+        // along the edge, not across it
+        float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));
+        float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
+        color = lerp(color, 0.5 * side, 0.4);
+    }
+    if (here.a > 0.75 && picked > 0) color = lerp(color, float3(1), saturate(picked));
+    pictures[v.to][at] = float4(color, 1);
+}

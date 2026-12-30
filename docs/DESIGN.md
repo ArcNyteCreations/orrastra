@@ -11,7 +11,9 @@ The core design of stage 1. The plan's section 3 says what it is for; this says 
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
 | `core` | The one list of commands, tools that are dragged, undo, jobs, Python, what the panels read | the card, toolkits |
 | `view` | The 3D view: draws shapes into an image | toolkits |
-| `ui`, `app` | Our own toolkit, and the window made with it | |
+| `ui` | Our own toolkit | scenes |
+| `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
+| `app` | The program: opens `window` with winit, brings the clipboard, file dialogs and screen readers | |
 | `app-qt` | The same window with Qt Quick, for the contest | `ui` |
 
 **What both windows get**, and all they get:
@@ -145,10 +147,13 @@ Three clocks, because a window whose thread always answers can still stand still
 
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
 2. **Longest gap between two pictures** reaching the screen while something changes. Ours: when `Screen` showed one. Qt: `frameSwapped`.
-3. **From an input to the first picture that shows it.** Every input has a number, and a picture knows the newest it holds.
+3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in.
 
-Both windows are driven with the same recorded input (pointer, keys and commands with their times), on the same scene, at the same size, and judged by the plan's
-pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
+What they do not say: the third ends with the first picture made after the input. The panels and the 3D view follow a changed scene a moment later, so
+there the hand can be ahead of what it changes. The painter also counts waiting for the screen as work of the card. Both are to be looked at on the first run with a real card.
+
+`core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; each window plays it through its own toolkit's way
+in (*Window > Speed Trial*, or `orrastra --trial`). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,832 nodes panning at 60 pictures a second.
 
 ## Not in this stage
 

@@ -49,6 +49,13 @@ jobs:
           cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/app/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
           cp target/release/orrastra.exe LICENSE dist/
+          mkdir -p dist/FONT_AND_ICON_LICENCES
+          cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
+          cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
+          # Python for scripts, a process beside the app; its own licence lies in its folder
+          curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
+          echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
+          tar -xzf python.tar.gz -C dist
           # the cutting test of stage 1, beside it until stage 4 builds the real tool
           mkdir -p cutting
           cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/cutting/Cargo.toml ci/licences.hbs -o cutting/THIRD_PARTY_LICENCES.txt
@@ -56,6 +63,13 @@ jobs:
           printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
           echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
           cp dist/README.txt cutting/
+      - name: Play the speed trial with what is packed (the software driver draws, so only the stops mean something)
+        run: |
+          $app = Start-Process dist/orrastra.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt
+          $null = $app.Handle
+          if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
+          Get-Content pictures/trial.txt
+          if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: orrastra-windows
@@ -93,7 +107,7 @@ jobs:
             target
           key: linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: linux-
-      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

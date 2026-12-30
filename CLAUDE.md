@@ -28,6 +28,10 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/gpu` | The graphics card: one Vulkan device for the window and the 3D view. Knows no window toolkit |
 | `crates/scene` | A scene and its files. Nothing in a file is ever lost |
 | `crates/core` | The one list of tools, undo, jobs, Python, what the panels read. The same for every window |
+| `crates/view` | The 3D view, drawn into an image. The same for every window |
+| `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
+| `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
+| `assets` | Fonts and icons, with their licences |
 | `crates/slang` | For build scripts: turns `.slang` files into programs for the card |
 | `crates/field` | Shapes as a recipe of solids and cuts, worked out in Rust and on the card. Knows no window |
 | `crates/cutting` | The cutting test of stage 1, a program of its own. Goes when the real cutter comes |
@@ -58,7 +62,7 @@ cargo fmt
 ```
 
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
-`apt-get install mesa-vulkan-drivers vulkan-validationlayers` (the second is Vulkan's own checker; debug builds and tests use
+`apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
 To try the window without a screen: `ci/see-window.sh`.
 

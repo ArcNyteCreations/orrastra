@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Small pictures in one color (assets/icons/README.md says whose). Drawn into the atlas in the size they are shown.
+
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Resolvers, Tree};
+
+use crate::draw::{Color, Quad};
+use crate::text::{Text, stamp};
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[$(($name, include_bytes!(concat!("../../../assets/icons/", $name, ".svg")))),*];
+    };
+}
+
+icons![
+    "cancel",
+    "checkmark",
+    "con_rotlike",
+    "console",
+    "empty_arrows",
+    "error",
+    "grid",
+    "hide_off",
+    "hide_on",
+    "info",
+    "loop_back",
+    "loop_forwards",
+    "mesh_capsule",
+    "mesh_cone",
+    "mesh_cube",
+    "mesh_cylinder",
+    "mesh_torus",
+    "mesh_uvsphere",
+    "nodetree",
+    "outliner_ob_light",
+    "outliner_ob_mesh",
+    "restrict_render_off",
+    "restrict_render_on",
+    "select_extend",
+    "select_subtract",
+    "shading_solid",
+    "shading_texture",
+    "time",
+    "tria_down",
+    "tria_right",
+    "view_ortho",
+    "view_perspective",
+    "view_zoom",
+    "viewzoom",
+    "zoom_all",
+];
+
+impl Text {
+    /// An icon of `size` pixels with its corner here. An unknown name draws nothing.
+    pub(crate) fn icon(&mut self, name: &str, at: [f32; 2], size: u32, color: Color) -> Option<Quad> {
+        let (name, svg) = ICONS.iter().find(|(n, _)| *n == name)?;
+        let uv = match self.icons.get(&(*name, size)) {
+            Some(uv) => (*uv)?,
+            None => {
+                let uv = picture(svg, size).and_then(|bytes| self.keep([size; 2], bytes));
+                self.icons.insert((name, size), uv);
+                uv?
+            }
+        };
+        Some(stamp(at.map(f32::round), uv, color))
+    }
+}
+
+/// How much of each pixel the drawing covers.
+fn picture(svg: &[u8], size: u32) -> Option<Vec<u8>> {
+    let tree = Tree::from_data(svg, &Options::default(), &Resolvers::default()).ok()?;
+    let mut map = Pixmap::new(size, size)?;
+    // Blender draws them 1600 wide, small ones with less around them.
+    let (w, h, size) = (tree.size().width(), tree.size().height(), size as f32);
+    let by = size / w.max(h).max(1600.0);
+    let way = Transform::from_translate((size - w * by) / 2.0, (size - h * by) / 2.0).pre_scale(by, by);
+    resvg::render(&tree, way, &mut map.as_mut());
+    Some(map.pixels().iter().map(|p| p.alpha()).collect())
+}

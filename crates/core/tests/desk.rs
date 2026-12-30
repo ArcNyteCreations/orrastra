@@ -272,12 +272,26 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.ask(second.ask(&camera, at(0.1)));
     desk.run("rename", [("label", "Pipe".into())]);
     let there = until(&desk, |s| {
-        s.scene.objects().iter().any(|(_, o)| o.text("label").is_some())
+        s.scene
+            .objects()
+            .iter()
+            .any(|(_, o)| o.text("label").is_some_and(|l| &**l == "Pipe"))
     });
     desk.ask(second.ask(&camera, at(0.2)));
     desk.run("select_none", []);
     let still = until(&desk, |s| s.picked.is_empty());
     assert_eq!(center(&still, "field_box1"), center(&there, "field_box1"));
+    // Giving a drag up takes back that drag, never what was done after it.
+    desk.take_back(2);
+    let third = Drag::new(Tool::Move, end, at(0.0), 3);
+    desk.run("select", [("nodes", "field_box1".into())]);
+    desk.ask(third.ask(&camera, at(0.3)));
+    desk.take_back(3);
+    while desk.behind() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(center(&desk.now(), "field_box1"), center(&there, "field_box1"));
+    assert_eq!(desk.now().undo.as_deref(), Some("Rename"));
     for _ in 0..4 {
         desk.run("undo", []);
     }
@@ -349,6 +363,28 @@ fn saving_and_opening_can_be_undone_but_not_lost() {
 }
 
 /// One list feeds menus, search and keys, so nothing can be hidden, and no key does two things.
+/// Each change once stopped the reading of the one before, so in a big scene nothing new was read until the drag was over.
+#[test]
+fn panels_keep_up_with_a_drag() {
+    let desk = Desk::open(|| {});
+    desk.run("open_practice", []);
+    until(&desk, |s| s.scene.objects().len() == 2406);
+    let first = desk.now().version;
+    let began = Instant::now();
+    let mut x = 0.0;
+    while desk.reading().version <= first + 1 {
+        assert!(began.elapsed() < Duration::from_secs(20), "nothing new was read");
+        x += 0.001;
+        let args = [("node", "box2".into()), ("param", "corner_radius".into())];
+        desk.run(
+            "set_node_param",
+            [args[0].clone(), args[1].clone(), ("value", Value::from(x))],
+        );
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    desk.close();
+}
+
 #[test]
 fn every_tool_can_be_found_on_screen() {
     let mut keys: Vec<(&str, Where, &str)> = vec![];

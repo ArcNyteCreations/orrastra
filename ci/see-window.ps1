@@ -26,10 +26,12 @@ function Test-Drawing($window, $name) {
     [System.Drawing.Graphics]::FromImage($seen).CopyFromScreen(0, 0, 0, 0, $seen.Size)
     $seen.Save("$(Resolve-Path $Pictures)\$name.png")
     $at = { param($x, $y) $c = $seen.GetPixel($corner.X + $x, $corner.Y + $y); "{0:x2}{1:x2}{2:x2}" -f $c.R, $c.G, $c.B }
-    $middle = & $at ([int]($inside.Right / 2)) ([int]($inside.Bottom / 2))
-    $edge = & $at 20 20
-    Write-Host "$name`: $($inside.Right) x $($inside.Bottom), middle $middle, corner $edge"
-    $middle -eq "f5a82e" -and $edge -eq "2b2b2b"
+    # the ground between the parts, the bar at the bottom, and words in the bar at the top
+    $edge = & $at 2 2
+    $bar = & $at ([int]($inside.Right / 2)) ($inside.Bottom - 12)
+    $words = @(10..200 | Where-Object { (& $at $_ 27) -gt "c0c0c0" }).Count
+    Write-Host "$name`: $($inside.Right) x $($inside.Bottom), edge $edge, bar $bar, $words bright places in the menus"
+    $edge -eq "1c1c1c" -and $bar -eq "2e2e2e" -and $words -gt 5
 }
 
 function Wait-For($what, $seconds, [scriptblock] $test) {
@@ -43,12 +45,17 @@ function Wait-For($what, $seconds, [scriptblock] $test) {
 $app = Start-Process $Program -PassThru
 $null = $app.Handle  # without this its exit code is lost
 try {
-    Wait-For "no window" 60 { $app.Refresh(); if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }; $app.MainWindowHandle -ne 0 }
+    # winit has a window of its own that nobody sees and that has no name; ours comes a little later
+    Wait-For "no window" 60 {
+        $app.Refresh()
+        if ($app.HasExited) { throw "it stopped by itself, code $($app.ExitCode)" }
+        $app.MainWindowTitle -like "*Orrastra*"
+    }
     $window = $app.MainWindowHandle
     Write-Host "window: $($app.MainWindowTitle)"
     [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
     Wait-For "the drawing is not on screen" 30 { Test-Drawing $window "window" }
-    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 560, 640, 0) | Out-Null
+    [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 720, 640, 0) | Out-Null
     Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window-resized" }
     $app.CloseMainWindow() | Out-Null
     if (-not $app.WaitForExit(15000)) { throw "it did not close" }

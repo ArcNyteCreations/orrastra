@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Orrastra. For now one window that the graphics card draws into.
-//!
-//! The window comes from winit, which only opens it: the toolkit for panels, text and input is chosen in stage 1
-//! (docs/DECISIONS.md).
+//! Orrastra. Opens the window with winit, hands on what happens in it, and shows the pictures that come back
+//! (`orrastra_window` is its inside).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod clipboard;
+mod hands;
+mod outside;
+mod play;
 mod trouble;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_gpu::{Card, Format, How, Image, News, Paint, Painter, Screen, Work};
+use orrastra_core::{Clocks, Desk};
+use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
+use orrastra_ui::{Cursor, Event};
+use orrastra_window::{File, Pen, Picture};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::HasDisplayHandle;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
-const GRAY: f32 = 0x2b as f32 / 255.0;
+use hands::Hands;
+use outside::Clipboard;
+use play::Player;
 
 fn main() {
     std::panic::set_hook(Box::new(|what| {
@@ -32,61 +41,137 @@ fn main() {
 
 fn run() -> Result<()> {
     let events = EventLoop::with_user_event().build()?;
+    let to = events.create_proxy();
+    let awake = Arc::new(AtomicBool::new(false));
+    let desk = {
+        let (to, awake) = (to.clone(), awake.clone());
+        // Many wakes before the window comes round to them are one.
+        Desk::open(move || {
+            if !awake.swap(true, Ordering::AcqRel) {
+                let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
+            }
+        })
+    };
+    // `--trial` plays the speed trial, prints how it went and closes
+    let word = std::env::args_os().nth(1);
+    let trial = word.as_ref().is_some_and(|w| w == "--trial");
+    if let Some(file) = word.filter(|_| !trial) {
+        desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
+    }
     let mut app = App {
-        news: events.create_proxy(),
+        to,
+        awake,
+        desk: desk.clone(),
         open: None,
         failed: None,
+        trial,
     };
-    events.run_app(&mut app)?;
+    let ran = events.run_app(&mut app);
+    desk.close(); // the window is gone; what is being saved gets on disk
+    ran?;
     app.failed.map_or(Ok(()), Err)
 }
 
+/// What reaches the window's thread from others.
+#[derive(Debug)]
+pub enum What {
+    /// The scene, a job or a script has something new.
+    Wake,
+    Painter(News),
+    Beat,
+    Access(accesskit_winit::Event),
+    Pasted(String),
+    /// A file dialog is closed, maybe without a file.
+    Chosen(File, Option<std::path::PathBuf>),
+}
+
+impl From<accesskit_winit::Event> for What {
+    fn from(e: accesskit_winit::Event) -> What {
+        What::Access(e)
+    }
+}
+
 struct App {
-    news: EventLoopProxy<News>,
+    to: EventLoopProxy<What>,
+    awake: Arc<AtomicBool>,
+    desk: Desk,
     open: Option<Open>,
     failed: Option<anyhow::Error>,
+    /// It was started only to play the speed trial.
+    trial: bool,
 }
 
 struct Open {
-    painter: Painter<()>,
+    painter: Painter<Picture>,
     window: Arc<Window>,
     card: Arc<Card>,
+    inside: orrastra_window::Window,
+    access: accesskit_winit::Adapter,
+    hands: Hands,
+    clipboard: Clipboard,
+    clocks: Clocks,
+    measured: Instant,
+    began: Instant,
+    /// Something happened that the last picture does not show.
+    stale: bool,
+    /// Make a picture then, though nothing happens.
+    again: Option<Instant>,
+    typing: bool,
+    title: String,
+    cursor: Cursor,
+    asks_file: bool,
+    player: Option<Player>,
 }
 
 impl App {
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
         let look = Window::default_attributes()
             .with_title("Orrastra")
-            .with_inner_size(LogicalSize::new(1280, 720));
+            .with_visible(false) // a screen reader has to know it before it is seen
+            .with_min_inner_size(LogicalSize::new(640, 400))
+            .with_inner_size(LogicalSize::new(1440, 860));
         let window = Arc::new(events.create_window(look)?);
+        let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let card = Arc::new(Card::open(Some(window.display_handle()?.as_raw()))?);
-        window.set_title(&format!("Orrastra - {}", card.name()));
         let screen = Screen::new(&card, window.clone(), false)?;
-        let news = self.news.clone();
+        let inside = orrastra_window::Window::new(self.desk.clone());
+        let (to, letters) = (self.to.clone(), inside.ui.text.letters());
         let painter = Painter::start(
             card.clone(),
             screen,
             |card| {
-                let code = orrastra_gpu::code!("first");
-                let how = How {
-                    into: Format::Color,
-                    over: false,
-                    sorts: false,
-                };
-                let amber = Paint::new(card, code, "corner", "color", how)?;
-                Ok(move |work: &mut Work, canvas: &Image, _: &()| {
-                    let whole = canvas.size().map(|s| s as f32);
-                    let gray = Some([GRAY, GRAY, GRAY, 1.0]);
-                    work.paint(canvas, None, gray, |p| p.draw(&amber, &whole, 6, 1));
-                    Ok(())
-                })
+                let mut pen = Pen::new(card, letters)?;
+                Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
             },
-            move |what| {
-                let _ = news.send_event(what); // fails only when the window is gone
+            move |news| {
+                let _ = to.send_event(What::Painter(news));
             },
         )?;
-        window.request_redraw();
-        self.open = Some(Open { painter, window, card });
+        let to = self.to.clone();
+        let clocks = Clocks::start(move || {
+            let _ = to.send_event(What::Beat);
+        });
+        window.set_visible(true);
+        let now = Instant::now();
+        self.open = Some(Open {
+            painter,
+            card,
+            inside,
+            access,
+            hands: Hands::default(),
+            clipboard: Clipboard::open(self.to.clone()),
+            clocks,
+            measured: now,
+            began: now,
+            stale: true,
+            again: None,
+            typing: false,
+            title: String::new(),
+            cursor: Cursor::Arrow,
+            asks_file: false,
+            player: self.trial.then(Player::new),
+            window,
+        });
         Ok(())
     }
 
@@ -98,11 +183,10 @@ impl App {
 
     /// Lets go of the window while its events still run, as winit wants, and counts what Vulkan's checker saw.
     fn close(&mut self) {
-        let Some(Open { painter, window, card }) = self.open.take() else {
-            return;
-        };
-        window.set_visible(false); // the painter may need a moment to stop
-        drop((painter, window));
+        let Some(open) = self.open.take() else { return };
+        open.window.set_visible(false); // the painter may need a moment to stop
+        let card = open.card.clone();
+        drop(open);
         if card.mistakes() > 0 {
             self.failed
                 .get_or_insert(anyhow!("Vulkan's checker found {} mistakes", card.mistakes()));
@@ -110,7 +194,92 @@ impl App {
     }
 }
 
-impl ApplicationHandler<News> for App {
+impl Open {
+    /// Makes the next picture, if there is something new and room for it.
+    fn picture(&mut self, to: &EventLoopProxy<What>) {
+        let size = self.window.inner_size();
+        if !self.stale || size.width == 0 || size.height == 0 || !self.painter.ready() {
+            return;
+        }
+        if std::mem::take(&mut self.inside.look().trial) {
+            self.player = Some(Player::new());
+        }
+        if let Some(player) = &mut self.player {
+            if let Some(report) = player.play(&mut self.inside, &mut self.hands, &mut self.clocks) {
+                self.player = None;
+                println!("{report}");
+                self.inside.report(report);
+            }
+        } else if self.measured.elapsed() > Duration::from_secs(1) {
+            self.measured = Instant::now();
+            self.inside.measured(self.clocks.take());
+        }
+        self.stale = false;
+        let scale = self.window.scale_factor() as f32;
+        let time = self.began.elapsed().as_secs_f64();
+        let (picture, tree) = loop {
+            let input = self.hands.input([size.width, size.height], scale, time);
+            let (picture, tree) = self.inside.picture(input);
+            let asks = &mut self.inside.ui.asks;
+            if let Some(text) = asks.copy.take() {
+                self.clipboard.copy(text);
+            }
+            if std::mem::take(&mut asks.paste) {
+                self.clipboard.paste();
+            }
+            if !self.hands.more() {
+                break (picture, tree);
+            }
+        };
+        self.clocks.sent();
+        if self.player.is_some() {
+            self.changed(true); // the hand never rests
+        }
+        self.painter.show(picture, size.into());
+        if let Some(tree) = tree {
+            self.access.update_if_active(|| tree);
+        }
+
+        let asks = std::mem::take(&mut self.inside.ui.asks);
+        self.again = asks.again.map(|s| Instant::now() + Duration::from_secs_f64(s));
+        if self.typing != asks.typing.is_some() {
+            self.typing = asks.typing.is_some();
+            self.window.set_ime_allowed(self.typing);
+        }
+        if let Some(r) = asks.typing {
+            let (at, size) = (LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h));
+            self.window.set_ime_cursor_area(at, size);
+        }
+        if self.cursor != asks.cursor {
+            self.cursor = asks.cursor;
+            self.window.set_cursor(match asks.cursor {
+                Cursor::Arrow => CursorIcon::Default,
+                Cursor::Hand => CursorIcon::Pointer,
+                Cursor::Text => CursorIcon::Text,
+                Cursor::Wide => CursorIcon::EwResize,
+                Cursor::Tall => CursorIcon::NsResize,
+                Cursor::Grab => CursorIcon::Grabbing,
+            });
+        }
+        let title = self.inside.title();
+        if self.title != title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+        if let Some(file) = self.inside.wants_file()
+            && !std::mem::replace(&mut self.asks_file, true)
+        {
+            outside::ask_file(file, &self.inside.desk().now().name(), &self.window, to.clone());
+        }
+    }
+
+    fn changed(&mut self, by_hand: bool) {
+        self.stale = true;
+        self.clocks.happened(by_hand);
+    }
+}
+
+impl ApplicationHandler<What> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.open.is_none()
             && let Err(e) = self.open(events)
@@ -119,20 +288,75 @@ impl ApplicationHandler<News> for App {
         }
     }
 
-    fn user_event(&mut self, events: &ActiveEventLoop, news: News) {
-        if let News::Broke(e) = news {
-            self.stop(events, e);
+    fn user_event(&mut self, events: &ActiveEventLoop, what: What) {
+        let Some(open) = &mut self.open else { return };
+        match what {
+            What::Beat => open.clocks.beat(),
+            What::Wake => {
+                self.awake.store(false, Ordering::Release);
+                open.changed(false);
+            }
+            What::Painter(News::Ready) => {} // about_to_wait makes the next one
+            What::Painter(News::Shown(at)) => open.clocks.shown(at),
+            What::Painter(News::Broke(e)) => self.stop(events, e),
+            What::Pasted(text) => {
+                open.hands.add(Event::Paste(text));
+                open.changed(true);
+            }
+            What::Chosen(file, path) => {
+                open.asks_file = false;
+                open.inside.chosen(file, path.as_deref());
+                open.changed(false);
+            }
+            What::Access(e) => {
+                match e.window_event {
+                    accesskit_winit::WindowEvent::InitialTreeRequested => open.inside.ui.access_on = true,
+                    accesskit_winit::WindowEvent::ActionRequested(a) => open.hands.add(Event::Access(a)),
+                    accesskit_winit::WindowEvent::AccessibilityDeactivated => open.inside.ui.access_on = false,
+                }
+                open.changed(true);
+            }
         }
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(open) = &self.open else { return };
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(open) = &mut self.open else { return };
+        open.access.process_event(&open.window, &event);
         match event {
-            WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(_) | WindowEvent::RedrawRequested => {
-                open.painter.show((), open.window.inner_size().into());
+            WindowEvent::CloseRequested => {
+                if open.window.is_minimized() == Some(true) {
+                    open.window.set_minimized(false); // to see the question, if there is one
+                }
+                open.inside.close();
+                open.changed(true);
             }
-            _ => {}
+            WindowEvent::Resized(_) | WindowEvent::RedrawRequested | WindowEvent::ScaleFactorChanged { .. } => {
+                open.changed(false);
+            }
+            WindowEvent::DroppedFile(path) => {
+                open.inside.chosen(File::Open, Some(&path));
+                open.changed(true);
+            }
+            event => {
+                let scale = open.window.scale_factor() as f32;
+                if open.hands.take(event, scale) {
+                    open.changed(true);
+                }
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let Some(open) = &mut self.open else { return };
+        if open.again.is_some_and(|a| a <= Instant::now()) {
+            open.again = None;
+            open.changed(false);
+        }
+        open.picture(&self.to);
+        events.set_control_flow(open.again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        if open.inside.closed() || self.trial && open.player.is_none() {
+            self.close();
+            events.exit();
         }
     }
 

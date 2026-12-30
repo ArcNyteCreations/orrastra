@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The same trial for every window: what a hand does in it, for how long, and how fast the window was meanwhile. The window
+//! makes the mouse and the keys itself, through its toolkit's own way in, since only it knows where things are.
+
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+use crate::{Clocks, Speeds};
+
+/// What the hand does. All with the storage hall, in the window's first size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The empty view is turned while the hall opens.
+    Open,
+    /// The node editor shows every node and is dragged round in circles.
+    PanNodes,
+    /// The view shows all of the hall and is turned.
+    Turn,
+    /// An object is picked, and a number of it dragged back and forth.
+    Drag,
+    /// A number is typed, over and over, while the hall opens again in the background.
+    Type,
+    /// The view is turned while a script runs that never ends: `while True: pass`.
+    Script,
+    /// The script is stopped.
+    Stop,
+}
+
+const PARTS: [(Part, &str, f32); 7] = [
+    (Part::Open, "turn the view while the hall opens", 4.0),
+    (Part::PanNodes, "pan over 5,832 nodes", 6.0),
+    (Part::Turn, "turn the view of 2,406 objects", 6.0),
+    (Part::Drag, "drag a number", 5.0),
+    (Part::Type, "type while a scene opens", 4.0),
+    (Part::Script, "turn the view beside an endless script", 5.0),
+    (Part::Stop, "stop the script", 3.0),
+];
+/// Not counted: things settle after the change to the next part.
+const FIRST: Duration = Duration::from_millis(500);
+
+pub struct Trial {
+    at: usize,
+    began: Instant,
+    counts: bool,
+    pictures: u32,
+    report: String,
+}
+
+impl Trial {
+    pub fn new() -> Trial {
+        Trial {
+            at: 0,
+            began: Instant::now(),
+            counts: false,
+            pictures: 0,
+            report: "longest in ms:                               stop   gap between pictures   hand to picture   pictures/s\n".into(),
+        }
+    }
+
+    /// What to do now and how far it is, from 0 to 1. None at the end. Asked before each picture.
+    pub fn now(&mut self, clocks: &mut Clocks) -> Option<(Part, f32)> {
+        let (part, name, seconds) = *PARTS.get(self.at)?;
+        let gone = self.began.elapsed();
+        // while the hall opens, the first moment is what matters
+        if !self.counts && (gone > FIRST || part == Part::Open) {
+            clocks.take();
+            (self.counts, self.pictures) = (true, 0);
+        }
+        self.pictures += 1;
+        if gone.as_secs_f32() < seconds {
+            return Some((part, gone.as_secs_f32() / seconds));
+        }
+        let Speeds { stop, gap, lag } = clocks.take();
+        let [stop, gap, lag] = [stop, gap, lag].map(|d| d.as_secs_f64() * 1000.0);
+        let counted = seconds - if part == Part::Open { 0.0 } else { FIRST.as_secs_f32() };
+        let each = self.pictures as f32 / counted;
+        let _ = writeln!(self.report, "{name:42} {stop:7.1} {gap:22.1} {lag:17.1} {each:12.0}"); // a text takes it all
+        (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
+        self.now(clocks)
+    }
+
+    /// The numbers so far, as a table.
+    pub fn report(&self) -> &str {
+        &self.report
+    }
+}
+
+impl Default for Trial {
+    fn default() -> Trial {
+        Trial::new()
+    }
+}

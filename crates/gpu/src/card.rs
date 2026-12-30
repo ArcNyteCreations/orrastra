@@ -304,8 +304,9 @@ impl Card {
         !lock(&self.life).open.contains_key(&number)
     }
 
-    /// Waits until this work is over, for `patience` at most. False when it is not.
-    pub(crate) fn wait(&self, number: u64, patience: Duration) -> VkResult<bool> {
+    /// Waits until the work of this number ([`crate::Work::number`]) is over, for `patience` at most. False when it is not. Any thread
+    /// can, except the window's.
+    pub fn wait(&self, number: u64, patience: Duration) -> VkResult<bool> {
         let Some(sent) = lock(&self.life).open.get(&number).copied() else {
             return Ok(true);
         };

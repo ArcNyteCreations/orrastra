@@ -283,8 +283,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 "New",
                 ("File", 0),
                 "Start an empty scene",
-                outside(|d, _, _| {
-                    d.put(orrastra_scene::Scene::new(), None);
+                outside(|d, s, _| {
+                    d.put(orrastra_scene::Scene::new(), None, s.version);
                     Ok(())
                 }),
             )
@@ -298,8 +298,26 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 "Open...",
                 ("File", 0),
                 "Open a scene file",
-                outside(|d, _, a| {
-                    d.open_file(path(a)?);
+                outside(|d, s, a| {
+                    d.open_file(path(a)?, s.version);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "practice demo test big hall",
+            ..plain(
+                "open_practice",
+                "Storage Hall",
+                ("File", 0),
+                "Open a made-up scene of 2,406 objects and 5,832 nodes, to try things in",
+                outside(|d, s, _| {
+                    let (desk, over) = (d.clone(), s.version);
+                    let put = move |scene| match scene {
+                        Ok(scene) => desk.put(scene, None, over),
+                        Err(e) => desk.tell(&format!("{e:#}"), true),
+                    };
+                    d.jobs().start("open", "Building the hall", |_| Ok(crate::hall()), put);
                     Ok(())
                 }),
             )
@@ -624,6 +642,16 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 ("Window", 2),
                 "Show how fast the window is",
                 window(|l, _| l.meter = !l.meter),
+            )
+        },
+        Command {
+            words: "benchmark fps measure",
+            ..plain(
+                "run_trial",
+                "Speed Trial",
+                ("Window", 2),
+                "Play half a minute of work in the storage hall and show how fast the window was",
+                window(|l, _| l.trial = true),
             )
         },
         Command {
@@ -1100,7 +1128,10 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
         _ => size("height") / 2.0,
     };
     edit.set(&name, "center", [0.0, 0.0, up].into())?;
-    let record = [("node".into(), Value::Text(name.clone()))].into_iter().collect();
+    let number = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let label = format!("{} {number}", kind(id).map_or(id, |k| &k.name));
+    let record = [("node", &*name), ("label", &label)];
+    let record = record.into_iter().map(|(n, v)| (n.into(), v.into())).collect();
     edit.scene().set_object(&name, record);
     Ok(())
 }

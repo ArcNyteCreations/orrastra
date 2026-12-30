@@ -43,8 +43,12 @@ pub struct Look {
     pub search: bool,
     /// Set when the view, or the node editor under the mouse, is to show these; the window does it and clears it.
     pub frame: Option<Seen>,
+    /// The same for the node editor, wherever the mouse is.
+    pub nodes_seen: Option<Seen>,
     /// Measurements of the window itself.
     pub meter: bool,
+    /// Set to play the speed trial; the window does it and clears it.
+    pub trial: bool,
     pub quit: bool,
 }
 
@@ -111,7 +115,11 @@ impl Camera {
         let side = |s: f64| std::array::from_fn(|i| (right[i] * x + up[i] * y) * s);
         if self.flat {
             let off: [f64; 3] = side(self.half());
-            return [std::array::from_fn(|i| eye[i] + off[i]), back.map(|b| -b)];
+            // without perspective, what is behind the eye is seen as well
+            return [
+                std::array::from_fn(|i| eye[i] + off[i] + back[i] * 100.0),
+                back.map(|b| -b),
+            ];
         }
         let off: [f64; 3] = side(SPREAD);
         let to: [f64; 3] = std::array::from_fn(|i| off[i] - back[i]);
@@ -169,6 +177,8 @@ impl Default for Look {
             camera: Camera::FIRST,
             search: false,
             frame: None,
+            nodes_seen: None,
+            trial: false,
             meter: false,
             quit: false,
         }

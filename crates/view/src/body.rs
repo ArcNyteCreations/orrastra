@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One shape around its own middle, in a unit that fits it: the longest side is 500 to 1,000 units, so the card's numbers are
+//! as fine for a hall as for a screw. Two objects of the same shape share one, wherever they stand.
+
+use std::hash::{Hash, Hasher};
+
+use anyhow::Result;
+use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
+
+/// A recipe is searched cell by cell only from here on: for fewer steps, looking at all of them is quicker.
+const FEW: usize = 5;
+
+pub struct Body {
+    shape: Shape,
+    pub(crate) packed: Vec<Packed>,
+    /// What it is looked up by.
+    word: u64,
+    /// Millimeters.
+    pub(crate) unit: f32,
+    pub(crate) low: V3,
+    pub(crate) high: V3,
+    pub(crate) cells: Cells,
+}
+
+enum Shape {
+    Recipe(Recipe),
+    Round(Round),
+}
+
+/// The two shapes a recipe has no solid for yet. They can't be joined or cut.
+#[derive(Clone, Copy, Debug)]
+pub struct Round {
+    pub axes: [V3; 3],
+    pub kind: RoundKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RoundKind {
+    /// Bottom and top radius, half the height.
+    Cone([f32; 3]),
+    /// Ring and tube.
+    Torus([f32; 2]),
+}
+
+impl Body {
+    /// From a recipe in millimeters.
+    pub fn recipe(mut recipe: Recipe) -> Result<Option<Body>> {
+        let Some((low, high)) = recipe.bounds() else {
+            return Ok(None);
+        };
+        let unit = unit(low, high);
+        for step in &mut recipe.steps {
+            let s = &mut step.solid;
+            let all = s.place.at.iter_mut().chain(&mut s.half);
+            let rest = [
+                &mut s.low,
+                &mut s.high,
+                &mut s.wall,
+                &mut s.spacing,
+                &mut step.seam.size,
+            ];
+            let edges = [&mut s.corner.size, &mut s.low_edge.size, &mut s.high_edge.size];
+            all.chain(rest).chain(edges).for_each(|x| *x /= unit);
+        }
+        let (low, high) = recipe.bounds().expect("it had some");
+        let sides = sub(high, low);
+        let (long, short) = sides.iter().fold((0f32, f32::MAX), |(l, s), x| (l.max(*x), s.min(*x)));
+        let most = if recipe.steps.len() > FEW {
+            // more would only take memory, 24 bytes each
+            (2 * recipe.steps.len() as u32).clamp(12, 32)
+        } else {
+            (long / short.max(0.01)).clamp(1.0, 8.0) as u32
+        };
+        let cells = recipe.cells(most).expect("it has bounds");
+        let packed = recipe.packed()?;
+        Ok(Some(Body::new(Shape::Recipe(recipe), packed, unit, low, high, cells)))
+    }
+
+    pub fn round(mut round: Round) -> Body {
+        let numbers: &mut [f32] = match &mut round.kind {
+            RoundKind::Cone(all) => all,
+            RoundKind::Torus(all) => all,
+        };
+        let long = numbers.iter().sum::<f32>();
+        let unit = unit([-long; 3], [long; 3]);
+        numbers.iter_mut().for_each(|x| *x /= unit);
+        let (out, along, numbers) = match round.kind {
+            RoundKind::Cone([a, b, h]) => (a.max(b), h, [a, b, h, 1.0]),
+            RoundKind::Torus([ring, tube]) => (ring + tube, tube, [ring, tube, 0.0, 2.0]),
+        };
+        let [x, y, z] = round.axes;
+        // of a disk turned this way, pulled along its axis
+        let reach: V3 = std::array::from_fn(|i| out * (x[i] * x[i] + y[i] * y[i]).sqrt() + along * z[i].abs());
+        let row = |v: V3| [v[0], v[1], v[2], 0.0];
+        let cells = Cells {
+            low: [0.0; 3],
+            size: 1.0,
+            count: [1; 3],
+        };
+        let packed = vec![[row(x), row(y), row(z), numbers, [0.0; 4], [0.0; 4]]];
+        Body::new(Shape::Round(round), packed, unit, reach.map(|r| -r), reach, cells)
+    }
+
+    fn new(shape: Shape, packed: Vec<Packed>, unit: f32, low: V3, high: V3, cells: Cells) -> Body {
+        let mut hash = std::hash::DefaultHasher::new();
+        (unit.to_bits(), bytemuck::cast_slice::<_, u8>(&packed)).hash(&mut hash);
+        Body {
+            shape,
+            packed,
+            word: hash.finish(),
+            unit,
+            low,
+            high,
+            cells,
+        }
+    }
+
+    pub(crate) fn is_round(&self) -> bool {
+        matches!(self.shape, Shape::Round(_))
+    }
+
+    /// Whether the card sorts its steps into cells. With seams it always does: it then works out how far a ray may go at once.
+    pub(crate) fn sorts(&self) -> bool {
+        let seams = |r: &Recipe| r.steps.iter().any(|s| s.seam.size > 0.0);
+        self.packed.len() > FEW || matches!(&self.shape, Shape::Recipe(r) if seams(r))
+    }
+
+    /// Where a ray meets it, all in its units.
+    pub fn hit(&self, from: V3, way: V3) -> Option<f32> {
+        match &self.shape {
+            Shape::Recipe(r) => r.hit(from, way).map(|h| h.far),
+            Shape::Round(r) => {
+                let mut far = 0.0;
+                let most = dot(from, from).sqrt() + 2.0 * dot(self.high, self.high).sqrt();
+                for _ in 0..300 {
+                    let d = r.value(add(from, scale(way, far)));
+                    if d < 1e-2 {
+                        return Some(far);
+                    }
+                    far += d;
+                    if far > most {
+                        return None;
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+/// A power of two, so that dividing by it loses nothing.
+fn unit(low: V3, high: V3) -> f32 {
+    let long = sub(high, low).into_iter().fold(1e-3, f32::max);
+    (long / 1000.0).log2().ceil().exp2()
+}
+
+impl Round {
+    fn value(&self, p: V3) -> f32 {
+        let [x, y, z] = self.axes.map(|a| dot(a, p));
+        let out = x.hypot(y);
+        match self.kind {
+            RoundKind::Torus([ring, tube]) => (out - ring).hypot(z) - tube,
+            // the distance to a cut cone, as in shaders/view.slang
+            RoundKind::Cone([a, b, h]) => {
+                let (k1, k2) = ([b, h], [b - a, 2.0 * h]);
+                let ca = [out - out.min(if z < 0.0 { a } else { b }), z.abs() - h];
+                let t =
+                    (((k1[0] - out) * k2[0] + (k1[1] - z) * k2[1]) / (k2[0] * k2[0] + k2[1] * k2[1])).clamp(0.0, 1.0);
+                let cb = [out - k1[0] + k2[0] * t, z - k1[1] + k2[1] * t];
+                let s = if cb[0] < 0.0 && ca[1] < 0.0 { -1.0 } else { 1.0 };
+                s * (ca[0] * ca[0] + ca[1] * ca[1])
+                    .min(cb[0] * cb[0] + cb[1] * cb[1])
+                    .sqrt()
+            }
+        }
+    }
+}
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Body) -> bool {
+        self.word == other.word
+            && self.unit == other.unit
+            && self.is_round() == other.is_round()
+            && bytemuck::cast_slice::<_, u8>(&self.packed) == bytemuck::cast_slice::<_, u8>(&other.packed)
+    }
+}
+
+impl Eq for Body {}
+
+impl Hash for Body {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.word.hash(state);
+    }
+}

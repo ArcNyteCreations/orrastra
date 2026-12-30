@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -66,8 +67,10 @@ pub struct Ask {
 
 enum Message {
     Ask(Ask),
-    /// Another scene, and its file.
-    Put(Scene, Option<PathBuf>),
+    /// Takes back this drag, if it is the last step.
+    TakeBack(u64),
+    /// Another scene, its file, and the version it was asked for in place of.
+    Put(Scene, Option<PathBuf>, u64),
     /// A version is on disk.
     Saved(Saved),
     /// What a script made of this state. The answer: nothing when it was put in, or the state it has to be made from anew.
@@ -114,9 +117,18 @@ struct Saves {
     done: HashMap<PathBuf, u64>,
 }
 
+/// Whether the panels are being read, and whether there is something newer to read after that.
+#[derive(Default)]
+struct Reads {
+    now: bool,
+    again: bool,
+}
+
 struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
+    reads: Mutex<Reads>,
+    behind: AtomicU64, // what was asked for and is not done
     query: Mutex<Name>,
     notice: Mutex<Option<Notice>>,
     slowest: Mutex<(Duration, Name)>,
@@ -144,6 +156,8 @@ impl Desk {
             shared: Arc::new(Shared {
                 now: Mutex::new(Arc::new(first)),
                 reading: Mutex::default(),
+                reads: Mutex::default(),
+                behind: AtomicU64::new(0),
                 query: Mutex::new("".into()),
                 notice: Mutex::default(),
                 slowest: Mutex::default(),
@@ -188,7 +202,22 @@ impl Desk {
 
     /// Runs a command, from a button, a key or a menu. Inputs that are left out get their defaults.
     pub fn ask(&self, ask: Ask) {
-        let _ = self.to.send(Message::Ask(ask)); // fails only while closing
+        self.tell_scene(Message::Ask(ask));
+    }
+
+    /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
+    pub fn take_back(&self, drag: u64) {
+        self.tell_scene(Message::TakeBack(drag));
+    }
+
+    fn tell_scene(&self, what: Message) {
+        self.shared.behind.fetch_add(1, Ordering::AcqRel);
+        let _ = self.to.send(what); // fails only while closing
+    }
+
+    /// Whether [`Desk::now`] lacks something that was already asked for. It is there in a moment.
+    pub fn behind(&self) -> bool {
+        self.shared.behind.load(Ordering::Acquire) > 0
     }
 
     /// The simple form of [`Desk::ask`].
@@ -235,16 +264,18 @@ impl Desk {
         self.jobs().end();
     }
 
-    pub(crate) fn wake(&self) {
+    /// Asks the window for another picture, from any thread.
+    pub fn wake(&self) {
         (self.shared.wake)();
     }
 
-    pub(crate) fn put(&self, scene: Scene, file: Option<PathBuf>) {
-        let _ = self.to.send(Message::Put(scene, file));
+    /// `over` is the version that was open when this was asked for. What was changed since is not taken away.
+    pub(crate) fn put(&self, scene: Scene, file: Option<PathBuf>, over: u64) {
+        let _ = self.to.send(Message::Put(scene, file, over));
     }
 
     /// Opens a scene in a job. What is open now stays until the new one is there.
-    pub(crate) fn open_file(&self, path: PathBuf) {
+    pub(crate) fn open_file(&self, path: PathBuf, over: u64) {
         let (desk, from) = (self.clone(), path.clone());
         let name = format!("Opening {}", file_name(&path));
         self.jobs().start(
@@ -260,7 +291,7 @@ impl Desk {
                         );
                         desk.tell(&text, true);
                     }
-                    desk.put(scene, Some(path));
+                    desk.put(scene, Some(path), over);
                 }
                 Err(e) => desk.tell(&format!("{e:#}"), true),
             },
@@ -324,17 +355,44 @@ impl Desk {
         Ok(())
     }
 
+    /// Has the panels read the newest scene. What is being read gets done first: in a drag there is always a newer one, and
+    /// stopping for each would show none of them.
     fn read_again(&self) {
+        {
+            let mut reads = lock(&self.shared.reads);
+            if std::mem::replace(&mut reads.now, true) {
+                reads.again = true;
+                return;
+            }
+        }
+        let ends = ReadEnds(self.clone());
         let (state, old, desk) = (self.now(), self.reading(), self.clone());
         let query = lock(&self.shared.query).clone();
         let work = move |job: &crate::Job| reading::read(&state, &old, &query, job);
         self.jobs().start("reading", "Panels", work, move |read| {
+            let _ends = ends;
             if let Ok(read) = read {
                 let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));
                 desk.used(old);
                 desk.wake();
             }
         });
+    }
+}
+
+/// Goes when a reading is over, also one that was stopped.
+struct ReadEnds(Desk);
+
+impl Drop for ReadEnds {
+    fn drop(&mut self) {
+        let again = {
+            let mut reads = lock(&self.0.shared.reads);
+            reads.now = false;
+            std::mem::take(&mut reads.again)
+        };
+        if again {
+            self.0.read_again();
+        }
     }
 }
 
@@ -458,10 +516,13 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             && a.drag == b.drag
             && a.id == b.id
         {
+            desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
             continue;
         }
         let began = Instant::now();
         let last = now.state.clone();
+        let mut tell = None;
+        let asked = matches!(message, Message::Ask(_) | Message::TakeBack(_));
         let (id, did) = match message {
             Message::Over(done) => {
                 let _ = done.send(());
@@ -473,7 +534,16 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
             }
-            Message::Put(scene, file) => {
+            Message::TakeBack(drag) => {
+                now.take_back(desk, drag);
+                ("undo".into(), Ok(()))
+            }
+            Message::Put(_, file, over) if now.state.changed() && now.state.version != over => {
+                let name = file.map_or("The other scene".into(), |f| file_name(&f));
+                let why = anyhow!("{name} was not opened, because you changed this scene meanwhile. Open it again");
+                ("open".into(), Err(why))
+            }
+            Message::Put(scene, file, _) => {
                 let mut edit = Edit::new(State::clone(&now.state));
                 *edit.scene() = scene;
                 edit.pick(vec![]);
@@ -517,7 +587,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                     Ok(None) => Ok(Some(now.state.clone())),
                     Err(e) => Err(format!("{e:#}")),
                 };
-                let _ = answer.send(said); // the script may be gone
+                tell = Some((answer, said));
                 ("script".into(), Ok(()))
             }
         };
@@ -547,6 +617,13 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 desk.read_again();
             }
             desk.wake();
+        }
+        if asked {
+            desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
+        }
+        // Only now, so that whoever hears it also sees it.
+        if let Some((answer, said)) = tell {
+            let _ = answer.send(said); // the script may be gone
         }
         desk.used(last);
     }
@@ -582,7 +659,7 @@ impl Now {
         if goes_on && let Some(step) = self.undo.pop_back() {
             desk.used(std::mem::replace(&mut self.state, step.before));
         }
-        self.take(desk, edit, command.name, ask.drag);
+        self.take(desk, edit, command.name.trim_end_matches("..."), ask.drag);
         Ok(())
     }
 
@@ -602,6 +679,12 @@ impl Now {
             edit.state.version = self.versions;
         }
         self.state = Arc::new(edit.state);
+    }
+
+    fn take_back(&mut self, desk: &Desk, drag: u64) {
+        if let Some(step) = self.undo.pop_back_if(|s| s.drag == Some(drag)) {
+            desk.used(std::mem::replace(&mut self.state, step.before));
+        }
     }
 
     fn back(&mut self, undo: bool) {

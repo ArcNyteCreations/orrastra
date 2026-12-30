@@ -2,3 +2,4 @@
 *.png binary
 *.zip binary
 tests/old-app/answers/** linguist-generated
+*.ttf binary

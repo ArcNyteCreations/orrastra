@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Plays the speed trial: moves the mouse and presses keys as a person would, from the same place winit's events come in.
+
+use std::f32::consts::TAU;
+
+use orrastra_core::{Clocks, Panel, Part, Seen, Trial};
+use orrastra_ui::{Button, Event, Rect, Stroke};
+use orrastra_window::Window;
+
+use crate::hands::Hands;
+
+pub struct Player {
+    trial: Trial,
+    part: Option<Part>,
+    /// How many letters are typed in this part.
+    typed: u32,
+    held: Option<Button>,
+    asked: bool,
+}
+
+impl Player {
+    pub fn new() -> Player {
+        Player {
+            trial: Trial::new(),
+            part: None,
+            typed: 0,
+            held: None,
+            asked: false,
+        }
+    }
+
+    /// Does the next bit. Gives the report when all is done.
+    pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
+        let Some((part, t)) = self.trial.now(clocks) else {
+            self.release(hands);
+            return Some(self.trial.report().to_owned());
+        };
+        if self.part != Some(part) {
+            self.begin(part, window, hands);
+            (self.part, self.typed, self.asked) = (Some(part), 0, false);
+            return None; // the window shows what is new before a hand reaches for it
+        }
+        let [view, nodes, number] = window.places();
+        let round = |r: Rect| {
+            let (sin, cos) = (t * 3.0 * TAU).sin_cos();
+            let [x, y] = r.middle();
+            [x + cos * r.w * 0.3, y + sin * r.h * 0.3]
+        };
+        match part {
+            Part::Open | Part::Turn | Part::Script => self.hold(hands, Button::Middle, round(view)),
+            Part::PanNodes => self.hold(hands, Button::Middle, round(nodes)),
+            Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
+            Part::Drag => {
+                let [x, y] = number.middle();
+                self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);
+            }
+            Part::Type => {
+                if !std::mem::replace(&mut self.asked, true) {
+                    hands.go(number.middle());
+                    hands.add(Event::Press(Button::Left, 1));
+                    hands.add(Event::Release(Button::Left));
+                }
+                if self.typed < (t * 40.0) as u32 {
+                    self.typed += 1;
+                    let digit = (self.typed % 9 + 1).to_string();
+                    key(hands, &digit);
+                    hands.add(Event::Text(digit));
+                }
+            }
+            Part::Stop => {
+                if !std::mem::replace(&mut self.asked, true) {
+                    window.desk().run("stop_script", []);
+                }
+            }
+        }
+        None
+    }
+
+    fn begin(&mut self, part: Part, window: &mut Window, hands: &mut Hands) {
+        self.release(hands);
+        let desk = window.desk().clone();
+        let look = window.look();
+        look.panel = (part == Part::PanNodes).then_some(Panel::Nodes);
+        match part {
+            Part::Open | Part::Type => desk.run("open_practice", []),
+            Part::PanNodes => look.nodes_seen = Some(Seen::All),
+            Part::Turn => look.frame = Some(Seen::All),
+            Part::Drag => {
+                if let Some(row) = desk.reading().rows.first() {
+                    desk.run("select", [("nodes", row.node.as_ref().into())]);
+                }
+            }
+            Part::Script => desk.run("run_script", [("code", "while True: pass".into())]),
+            Part::Stop => {}
+        }
+    }
+
+    fn hold(&mut self, hands: &mut Hands, button: Button, at: [f32; 2]) {
+        hands.go(at);
+        if self.held.is_none() {
+            hands.add(Event::Press(button, 1));
+            self.held = Some(button);
+        }
+    }
+
+    fn release(&mut self, hands: &mut Hands) {
+        if let Some(button) = self.held.take() {
+            hands.add(Event::Release(button));
+        }
+        key(hands, "Escape"); // whatever is being typed
+    }
+}
+
+fn key(hands: &mut Hands, name: &str) {
+    hands.add(Event::Key(Stroke {
+        key: name.into(),
+        ..Stroke::default()
+    }));
+}
