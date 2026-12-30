@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::{Tree, V3, cross, dot, scale, sub};
 use orrastra_geometry::Geometry;
@@ -69,7 +69,7 @@ impl Mesh {
             _ => std::array::from_fn(|i| (f64::from(low[i]) + f64::from(high[i])) / 2.0),
         };
         let own = |p: &V3| std::array::from_fn(|i| ((f64::from(p[i]) - middle[i]) * 1000.0) as f32);
-        let points = places.iter().map(|p| MeshPoint::new(own(p), None)).collect();
+        let points: Vec<_> = places.iter().map(|p| MeshPoint::new(own(p), None)).collect();
         let (corners, starts) = (build.point.all::<i64>()?, build.start.all::<i64>()?);
         let closed = build.closed.all::<u8>()?;
         let ends = starts.iter().skip(1).copied().chain([corners.len() as i64]);
@@ -81,7 +81,9 @@ impl Mesh {
             if closed == 0 {
                 continue;
             }
-            let face = &corners[*start as usize..end as usize];
+            let face = corners.get(*start as usize..end as usize);
+            let face = face.filter(|f| f.iter().all(|i| (0..points.len() as i64).contains(i)));
+            let face = face.context("a face goes through a point that isn't there")?;
             let fan = face
                 .windows(2)
                 .skip(1)

@@ -231,7 +231,10 @@ impl Viewer {
         };
         let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
-        let mut meshes: HashMap<&Arc<Body>, Vec<Thing>> = HashMap::new();
+        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+        let rows_now = row(part)..row(part + 1);
+        // in the order they come, or two in the same plane would flicker
+        let (mut meshes, mut known) = (Vec::<(&Arc<Body>, Vec<Thing>)>::new(), HashMap::new());
         for (object, Placed { at, body }) in shown
             .parts
             .all
@@ -288,7 +291,25 @@ impl Viewer {
                 back: there,
             };
             if body.is_mesh() {
-                meshes.entry(body).or_default().push(thing);
+                // a mesh with many corners isn't gone through for a strip that it doesn't reach
+                let ends = [dot(up) - reach, dot(up) + reach].map(|high| {
+                    let deep = if eye.flat {
+                        [1.0; 2]
+                    } else {
+                        [ahead - reach, ahead + reach]
+                    };
+                    deep.map(|d| (1.0 - high / (d * view.spread)) * 0.5 * view.size[1])
+                });
+                let ends = ends.as_flattened();
+                let end = |f: fn(f32, f32) -> f32| ends.iter().copied().reduce(f).expect("there are four");
+                let close = !eye.flat && ahead <= reach;
+                if close || end(f32::min) < rows_now.end as f32 + 1.0 && end(f32::max) > rows_now.start as f32 - 1.0 {
+                    let i = *known.entry(body).or_insert_with(|| {
+                        meshes.push((body, vec![]));
+                        meshes.len() - 1
+                    });
+                    meshes[i].1.push(thing);
+                }
                 continue;
             }
             // the eye in its own space, with 2 mm to spare
@@ -313,9 +334,8 @@ impl Viewer {
         });
         let meshes: Vec<_> = meshes.collect::<Result<_>>()?;
         let clear = (part == 0).then_some([0.0; 4]);
-        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
         work.paint(color, Some(depth), clear, |p| {
-            p.only(row(part)..row(part + 1));
+            p.only(rows_now);
             p.draw(&self.behind, &told, 3, 1);
             for (told, corners, places) in &meshes {
                 p.draw(&self.mesh, told, *corners, *places);

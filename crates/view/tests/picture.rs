@@ -29,6 +29,17 @@ fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
 
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
+    in_strips(1, turns, viewer, parts, camera, size)
+}
+
+fn in_strips(
+    strips: u32,
+    turns: &mut Turns,
+    viewer: &mut Viewer,
+    parts: &Parts,
+    camera: &Camera,
+    size: [u32; 2],
+) -> Vec<u8> {
     let shown = Shown {
         parts: parts.clone(),
         picked: [].into(),
@@ -42,10 +53,15 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         colors: true,
         grid: false,
     };
-    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-    let image = viewer.draw(&mut work, &shown, size).unwrap();
-    work.send().unwrap();
-    image.read(turns).unwrap()
+    for strip in 0..strips {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        let image = viewer.draw_part(&mut work, &shown, size, strip, strips).unwrap();
+        work.send().unwrap();
+        if strip + 1 == strips {
+            return image.read(turns).unwrap();
+        }
+    }
+    unreachable!("there is at least one strip")
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.
@@ -85,6 +101,7 @@ fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let mut other = Viewer::new(&card).unwrap();
     let size = [480, 270];
     let cut = {
         let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
@@ -96,6 +113,21 @@ fn a_click_picks_what_is_seen() {
     };
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
     let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    // seen without perspective, the middle of a big triangle must not come nearer than it is
+    let floor = {
+        let place = r#"{"location": [0, 0, -0.5], "scale": [100, 100, 1]}"#;
+        let mut floor = scene(shape("box_mesh", "{}"), &[place]);
+        floor.set_node("cube", shape("field_box", "{}"));
+        for (i, [x, y]) in [[0.0, 0.0], [2.5, 1.0], [-2.0, 2.0], [1.0, -3.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cube = Object::new(&format!("cube {i}"), Some("cube"));
+            cube.set("location", [x, y, 0.5].into());
+            floor.set_object(&format!("cube{i}"), cube);
+        }
+        floor
+    };
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
     for (scene, many, (target, views)) in [
@@ -103,6 +135,7 @@ fn a_click_picks_what_is_seen() {
         (cut, 5, few),
         (cones, 5, few),
         (faces, 5, few),
+        (floor, 5, few),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
@@ -115,6 +148,8 @@ fn a_click_picks_what_is_seen() {
                 ..Camera::FIRST
             };
             let pixels = drawn(&mut turns, &mut viewer, &parts, &camera, size);
+            let strips = in_strips(9, &mut turns, &mut other, &parts, &camera, size);
+            assert!(pixels == strips, "in strips it looks different");
             let (mut all, mut met, mut same) = (0, 0, 0);
             for y in (3..size[1]).step_by(13) {
                 for x in (3..size[0]).step_by(13) {

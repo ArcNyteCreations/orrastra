@@ -197,9 +197,11 @@ MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
 }
 
 [shader("fragment")]
-float4 mesh_color(MeshCorner c): SV_Target
+float4 mesh_color(MeshCorner c, out float d: SV_DepthLessEqual): SV_Target
 {
     View* v = told.view;
+    // Without perspective the card's own is too near inside a triangle: it goes straight from corner to corner.
+    d = depth(-dot(c.from, v.back));
     float3 side = cross(ddx(c.from), ddy(c.from)), eye = v.flat_ != 0 ? v.back : -c.from;
     float3 normal = all(c.normal == 0) ? side : c.normal; // flat, or smooth
     // both sides are seen, each lit as if it were the front
