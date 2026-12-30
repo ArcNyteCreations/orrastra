@@ -9,7 +9,7 @@ use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Pain
 use orrastra_scene::Name;
 
 use crate::body::Body;
-use crate::parts::Parts;
+use crate::parts::{Parts, Placed};
 
 const CODE: Code = orrastra_gpu::code!("view");
 const BEFORE: f32 = 1.0e5; // without perspective: how far before the eye a ray starts, in millimeters, as `Camera::ray`
@@ -177,10 +177,15 @@ impl Viewer {
         };
         let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
-        for part in shown.parts.all.iter() {
-            let at = from_eye(part.at);
-            let unit = part.body.unit;
-            let (low, high) = (part.body.low.map(|x| x * unit), part.body.high.map(|x| x * unit));
+        for (part, Placed { at, body }) in shown
+            .parts
+            .all
+            .iter()
+            .flat_map(|p| p.bodies.iter().map(move |b| (p, b)))
+        {
+            let at = from_eye(*at);
+            let unit = body.unit;
+            let (low, high) = (body.low.map(|x| x * unit), body.high.map(|x| x * unit));
             let reach = (0..3)
                 .map(|i| low[i].abs().max(high[i].abs()).powi(2))
                 .sum::<f32>()
@@ -207,11 +212,11 @@ impl Viewer {
             }
             let rgb = if shown.colors { part.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);
             let thing = Thing {
-                field: self.bodies[&part.body],
+                field: self.bodies[body],
                 at,
                 color: rgb[0] | rgb[1] << 8 | rgb[2] << 16,
                 low,
-                flags: u32::from(picked.contains(&part.node)) | u32::from(part.body.is_round()) << 1,
+                flags: u32::from(picked.contains(&part.node)) | u32::from(body.is_round()) << 1,
                 high,
                 unit,
             };
@@ -252,7 +257,7 @@ impl Viewer {
         };
         let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
             let mut seen = std::collections::HashSet::new();
-            let all = parts.all.iter().map(|p| &p.body);
+            let all = parts.all.iter().flat_map(|p| &p.bodies).map(|b| &b.body);
             let new: Vec<_> = all
                 .filter(|b| !bodies.contains_key(*b) && seen.insert(*b))
                 .cloned()

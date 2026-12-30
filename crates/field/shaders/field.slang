@@ -58,6 +58,47 @@ float regular(float2 p, uint n, float r, float turn, float round_)
     return (across <= 0.0 ? ahead : length(float2(ahead, across))) - round_;
 }
 
+// From a point to a side of an outline, squared. `e` and `p` are from the side's end.
+float side(float2 p, float2 e)
+{
+    float2 off = p - e * saturate(dot(p, e) / max(dot(e, e), 1.0e-12));
+    return dot(off, off);
+}
+
+bool left(float2 p, float2 e) { return p.x * e.y < p.y * e.x; }
+
+// The same as below from only the sides that matter near p (src/grid.rs). `grid` is where that begins.
+float drawn_near(float2 p, float4* grid)
+{
+    float2 low = grid.xy, size = grid.zw;
+    float n = grid[1].x;
+    float2 on = clamp(p, low, low + size * n);
+    float2 at = clamp(floor((on - low) / size), 0.0, n - 1.0);
+    float4 cell = grid[2 + uint(at.y * n + at.x)];
+    float v = cell.w;
+    if (cell.y > 0.0)
+    {
+        // Which side of the line p is on: the same as the cell's middle, changed by every side crossed on the way there, first
+        // along x and then along y.
+        float2 middle = low + (at + 0.5) * size;
+        bool inside = cell.z < 0.0;
+        float near = 1.0e30;
+        float4* sides = grid + uint(cell.x);
+        for (uint i = 0; i < uint(cell.y); i++)
+        {
+            float2 to = sides[i].xy, from = sides[i].zw, e = from - to;
+            near = min(near, side(on - to, e));
+            bool turn = left(float2(middle.x, on.y) - to, e);
+            if ((to.y > on.y) != (from.y > on.y) && left(on - to, e) != turn) inside = !inside;
+            if ((to.x > middle.x) != (from.x > middle.x) && left(middle - to, e) != turn) inside = !inside;
+        }
+        v = inside ? -sqrt(near) : sqrt(near);
+    }
+    // outside the grid: at least as far as this, for the grid holds all of the outline
+    float out_ = length(p - on);
+    return out_ > 0.0 ? length(float2(out_, max(v, 0.0))) : v;
+}
+
 // A closed line through these points.
 float drawn(float2 p, float4* points, uint many)
 {
@@ -67,10 +108,9 @@ float drawn(float2 p, float4* points, uint many)
     for (uint i = 0; i < many; i++)
     {
         float2 to = points[i].xy, e = from - to, w = p - to;
-        float2 off = w - e * saturate(dot(w, e) / max(dot(e, e), 1.0e-12));
-        near = min(near, dot(off, off));
+        near = min(near, side(w, e));
         // whether a line straight along x crosses this side
-        if ((to.y > p.y) != (from.y > p.y) && (w.x * e.y < w.y * e.x) == (e.y > 0.0)) inside = !inside;
+        if ((to.y > p.y) != (from.y > p.y) && left(w, e) == (e.y > 0.0)) inside = !inside;
         from = to;
     }
     return inside ? -sqrt(near) : sqrt(near);
@@ -98,15 +138,21 @@ float solid(Field f, uint i, float3 p)
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
     uint sides = s.bits & 0xFF;
     float4* points = (float4*)(f.steps + f.many) + (sides >= DRAWN ? uint(s.half_x) : 0);
-    if (sides == TUBE) return tube(l, points, uint(s.half_y));
-    if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
-    float v = sides == DRAWN ? drawn(l.xy, points, uint(s.half_y))
-            : sides == 0 ? both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0)
-            : sides == 1 ? length(l.xy) - s.half_x
-                         : regular(l.xy, sides, s.half_x, s.half_y, s.corner);
-    if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
-    v = both(v, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0);
-    return both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);
+    float v;
+    if (sides == TUBE) v = tube(l, points, uint(s.half_y));
+    else
+    {
+        if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
+        if (sides == 0) v = both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0);
+        else if (sides == 1) v = length(l.xy) - s.half_x;
+        else if (sides != DRAWN) v = regular(l.xy, sides, s.half_x, s.half_y, s.corner);
+        else if (points[0].z > 0.0) v = drawn_near(l.xy, (float4*)f.steps + uint(points[0].z));
+        else v = drawn(l.xy, points, uint(s.half_y));
+        if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
+        v = both(v, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0);
+        v = both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);
+    }
+    return v;
 }
 
 // x: the value. A seam can make it grow faster than the distance, more so where many seams meet.

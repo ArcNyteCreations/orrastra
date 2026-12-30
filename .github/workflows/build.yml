@@ -17,10 +17,12 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
 
+# All of it together takes 10 minutes at most. When a job nears that, split it into two side by side.
 jobs:
+  # The program people download, built, looked at and tried out.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -29,14 +31,10 @@ jobs:
             ~/.cargo/bin/cargo-about.exe
             ~/.cargo/registry
             target
-          key: windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: windows-
+          key: windows-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: windows-build-
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
-      - name: Test
-        run: |
-          $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked
       - name: Open the window and look at it
@@ -91,6 +89,25 @@ jobs:
           name: pictures-of-the-window
           path: pictures
           if-no-files-found: ignore
+
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-tests-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: windows-tests-
+      - name: Software graphics driver
+        run: ci/software-vulkan.ps1
+      - name: Test
+        run: |
+          $env:ORRASTRA_PYTHON = (Get-Command python).Source
+          cargo test --workspace --locked
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:

@@ -187,7 +187,7 @@ impl Solid {
 }
 
 /// A closed line through these points.
-fn drawn([x, y]: [f32; 2], points: &[Point]) -> f32 {
+pub(crate) fn drawn([x, y]: [f32; 2], points: &[Point]) -> f32 {
     let (mut near, mut inside) = (f32::MAX, false);
     let mut from = points[points.len() - 1];
     for &to in points {

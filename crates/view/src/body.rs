@@ -12,7 +12,7 @@ const FEW: usize = 5;
 
 pub struct Body {
     shape: Shape,
-    /// The steps, then their points.
+    /// The steps, their points, and what [`Recipe::speed_up`] adds.
     pub(crate) packed: Vec<Packed>,
     pub(crate) many: u32,
     /// What it is looked up by.
@@ -24,19 +24,20 @@ pub struct Body {
     pub(crate) cells: Cells,
 }
 
+#[derive(PartialEq)]
 enum Shape {
     Recipe(Recipe),
     Round(Round),
 }
 
 /// The two shapes a recipe has no solid for yet. They can't be joined or cut.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Round {
     pub axes: [V3; 3],
     pub kind: RoundKind,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RoundKind {
     /// Bottom and top radius, half the height.
     Cone([f32; 3]),
@@ -129,6 +130,13 @@ impl Body {
         }
     }
 
+    /// To be done once for each new body, before it is drawn.
+    pub fn prepare(&mut self) {
+        if let Shape::Recipe(recipe) = &self.shape {
+            recipe.speed_up(&mut self.packed);
+        }
+    }
+
     pub(crate) fn is_round(&self) -> bool {
         matches!(self.shape, Shape::Round(_))
     }
@@ -147,7 +155,7 @@ impl Body {
                 let most = dot(from, from).sqrt() + 2.0 * dot(self.high, self.high).sqrt();
                 for _ in 0..300 {
                     let d = r.value(add(from, scale(way, far)));
-                    if d < 1e-2 {
+                    if d < 1e-3 {
                         return Some(far);
                     }
                     far += d;
@@ -196,10 +204,7 @@ impl Round {
 
 impl PartialEq for Body {
     fn eq(&self, other: &Body) -> bool {
-        self.word == other.word
-            && self.unit == other.unit
-            && self.is_round() == other.is_round()
-            && bytemuck::cast_slice::<_, u8>(&self.packed) == bytemuck::cast_slice::<_, u8>(&other.packed)
+        self.word == other.word && self.unit == other.unit && self.shape == other.shape
     }
 }
 

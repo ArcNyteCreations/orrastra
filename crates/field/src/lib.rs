@@ -5,6 +5,7 @@
 //! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
+mod grid;
 mod solid;
 mod vec3;
 
@@ -200,6 +201,34 @@ impl Recipe {
             row
         });
         Ok(self.steps.iter().map(Step::packed).chain(points).collect())
+    }
+}
+
+impl Recipe {
+    /// Adds to what [`Recipe::packed`] gave whatever lets the card look at only a few sides of a drawn outline.
+    pub fn speed_up(&self, packed: &mut Vec<Packed>) {
+        let most = |all: &[f32]| all.iter().fold(0.0f32, |a, &b| a.max(b));
+        let seams = self.steps.iter().fold(0.0f32, |a, s| a.max(s.seam.size));
+        let points = 6 * self.steps.len();
+        let mut done = std::collections::HashSet::new();
+        for step in &self.steps {
+            let Outline::Drawn { first, many } = step.solid.outline else {
+                continue;
+            };
+            if !done.insert(first) {
+                continue;
+            }
+            let s = &step.solid;
+            // beyond 1.71 of its size a seam or an edge does nothing
+            let exact = 1.75 * most(&[seams, s.low_edge.size, s.high_edge.size]) + s.wall;
+            let outline = &self.points[first as usize..][..many as usize];
+            if let Some(grid) = grid::grid(outline, exact) {
+                let at = 6 * packed.len();
+                packed.as_flattened_mut()[points + first as usize][2] = at as f32;
+                packed.resize(packed.len() + grid.len().div_ceil(6), Packed::default());
+                packed.as_flattened_mut()[at..at + grid.len()].copy_from_slice(&grid);
+            }
+        }
     }
 }
 

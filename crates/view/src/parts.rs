@@ -17,13 +17,21 @@ const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 pub struct Part {
     pub object: Name,
     pub node: Name,
-    /// Where the middle of its body stands, in meters.
+    /// Where it stands, in meters.
     pub at: [f64; 3],
-    pub body: Arc<Body>,
+    /// What it is made of. A join without a seam needs no recipe that holds both sides.
+    pub bodies: Vec<Placed>,
     pub color: [f32; 3],
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
     from: Vec<From>,
+}
+
+#[derive(Clone)]
+pub struct Placed {
+    /// Where its middle stands, in meters.
+    pub at: [f64; 3],
+    pub body: Arc<Body>,
 }
 
 /// What a part was made of, to see whether it is still the same.
@@ -54,7 +62,7 @@ pub struct Parts {
 impl Parts {
     /// What a scene looks like. What did not change is taken from `old`. `stop` is asked now and then.
     pub fn of(scene: &Scene, old: &Parts, stop: impl Fn() -> Result<()>) -> Result<Parts> {
-        let mut bodies: HashSet<Arc<Body>> = old.all.iter().map(|p| p.body.clone()).collect();
+        let mut bodies: HashSet<Arc<Body>> = old.all.iter().flat_map(|p| &p.bodies).map(|b| b.body.clone()).collect();
         let mut all = Vec::with_capacity(old.all.len());
         for (i, (name, object)) in scene.objects().iter().enumerate() {
             if i % 256 == 0 {
@@ -86,10 +94,12 @@ impl Parts {
     /// The first part a ray meets, from a point in meters, and how many meters away.
     pub fn hit(&self, from: [f64; 3], way: [f64; 3]) -> Option<(f64, &Arc<Part>)> {
         let way32 = way.map(|x| x as f32);
-        let mut near: Vec<(f32, &Arc<Part>, V3)> = self
+        let bodies = self
             .all
             .iter()
-            .filter_map(|p| {
+            .flat_map(|part| part.bodies.iter().map(move |p| (part, p)));
+        let mut near: Vec<(f32, &Arc<Part>, &Body, V3)> = bodies
+            .filter_map(|(part, p)| {
                 let from: V3 = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
                 let (mut enter, mut leave) = (0f32, f32::MAX);
                 for i in 0..3 {
@@ -98,16 +108,16 @@ impl Parts {
                     (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
                 }
                 let from = std::array::from_fn(|i| from[i] + way32[i] * enter); // near it, where numbers are finer
-                (enter <= leave).then_some((enter * p.body.unit, p, from))
+                (enter <= leave).then_some((enter * p.body.unit, part, &*p.body, from))
             })
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut best: Option<(f32, &Arc<Part>)> = None;
-        for (enter, part, from) in near {
+        for (enter, part, body, from) in near {
             if best.is_some_and(|b| b.0 < enter) {
                 break;
             }
-            if let Some(far) = part.body.hit(from, way32).map(|f| enter + f * part.body.unit)
+            if let Some(far) = body.hit(from, way32).map(|f| enter + f * body.unit)
                 && best.is_none_or(|b| far < b.0)
             {
                 best = Some((far, part));
@@ -118,23 +128,20 @@ impl Parts {
 
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<([f64; 3], [f64; 3])> {
-        parts.fold(None, |all, p| {
-            let (a, b) = p.bounds();
-            let (low, high) = all.unwrap_or((a, b));
-            Some((
+        let all = parts.flat_map(|p| &p.bodies).map(|p| {
+            let end = |v: V3| std::array::from_fn(|i| p.at[i] + f64::from(v[i] * p.body.unit) / MM);
+            (end(p.body.low), end(p.body.high))
+        });
+        all.reduce(|(low, high): ([f64; 3], [f64; 3]), (a, b)| {
+            (
                 std::array::from_fn(|i| a[i].min(low[i])),
                 std::array::from_fn(|i| b[i].max(high[i])),
-            ))
+            )
         })
     }
 }
 
 impl Part {
-    pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
-        let end = |v: V3| std::array::from_fn(|i| self.at[i] + f64::from(v[i] * self.body.unit) / MM);
-        (end(self.body.low), end(self.body.high))
-    }
-
     fn of(scene: &Scene, object: &Name, node: &Name, bodies: &mut HashSet<Arc<Body>>) -> Result<Option<Part>> {
         let mut making = Making {
             scene,
@@ -148,44 +155,41 @@ impl Part {
             from.push(one);
             true
         });
-        let mut pieces = vec![];
-        making.pieces(node, &Frame::NONE, &mut pieces);
-        let Some(first) = pieces.first() else { return Ok(None) };
-        let at = first.at;
-        let body = match first.what {
-            What::Round(round) => {
-                making.partly |= pieces.len() > 1;
-                Some(Body::round(round))
+        let mut placed = vec![];
+        for group in making.groups(node, &Frame::NONE) {
+            let at = group[0].at;
+            let mut made = vec![];
+            if let What::Round(round) = group[0].what {
+                making.partly |= group.len() > 1;
+                made.push(Some(Body::round(round)));
+            } else {
+                making.partly |= group.iter().any(|p| matches!(p.what, What::Round(_)));
+                let steps: Vec<Step> = group.iter().filter_map(|p| p.step(at)).flat_map(shorter).collect();
+                let apart = plain(&group);
+                making.partly |= steps.len() > Recipe::MOST && !apart;
+                for steps in steps.chunks(Recipe::MOST).take(if apart { usize::MAX } else { 1 }) {
+                    made.push(Body::recipe(making.recipe(steps))?);
+                }
             }
-            What::Solid(_) => {
-                let step = |p: &Piece| {
-                    let What::Solid(mut solid) = p.what else { return None };
-                    // Without the last digits, so the same bolt in two places is the same body.
-                    solid.place.at = std::array::from_fn(|i| (((p.at[i] - at[i]) * MM * 1e4).round() / 1e4) as f32);
-                    let (join, seam) = (p.join, p.seam);
-                    Some(Step { solid, join, seam })
+            for mut body in made.into_iter().flatten() {
+                let body = match bodies.get(&body) {
+                    Some(known) => known.clone(),
+                    None => {
+                        body.prepare();
+                        let body = Arc::new(body);
+                        bodies.insert(body.clone());
+                        body
+                    }
                 };
-                let mut steps: Vec<Step> = pieces.iter().filter_map(step).flat_map(shorter).collect();
-                making.partly |= steps.len() > Recipe::MOST || pieces.iter().any(|p| matches!(p.what, What::Round(_)));
-                steps.truncate(Recipe::MOST);
-                let points = std::mem::take(&mut making.points);
-                Body::recipe(Recipe { steps, points })?
+                placed.push(Placed { at, body });
             }
-        };
-        let Some(body) = body else { return Ok(None) };
-        let body = match bodies.get(&body) {
-            Some(known) => known.clone(),
-            None => {
-                let body = Arc::new(body);
-                bodies.insert(body.clone());
-                body
-            }
-        };
+        }
+        let Some(first) = placed.first() else { return Ok(None) };
         Ok(Some(Part {
             object: object.clone(),
             node: node.clone(),
-            at,
-            body,
+            at: first.at,
+            bodies: placed,
             color: color(object),
             partly: making.partly,
             from,
@@ -256,6 +260,37 @@ fn list(text: &str) -> Vec<Value> {
     all.as_ref().and_then(Value::list).unwrap_or_default().to_vec()
 }
 
+/// Joined and cut one after the other. Nothing in it is ever empty.
+type Group = Vec<Piece>;
+
+/// Whether it is only solids beside each other, or into each other without a seam.
+fn plain(group: &[Piece]) -> bool {
+    group.iter().all(|p| p.join == Join::Add) && group.iter().skip(1).all(|p| p.seam.size == 0.0)
+}
+
+/// Makes one of all that are plain, for the card looks up many solids in one recipe quicker than in many.
+fn gather(groups: Vec<Group>) -> Vec<Group> {
+    let mut all: Vec<Group> = vec![];
+    let mut first = None;
+    for mut group in groups {
+        let solid = group.iter().all(|p| matches!(p.what, What::Solid(_)));
+        match first {
+            Some(i) if solid && plain(&group) => {
+                let known: &mut Group = &mut all[i];
+                known.append(&mut group);
+            }
+            _ => {
+                if solid && plain(&group) {
+                    first = Some(all.len());
+                }
+                all.push(group);
+            }
+        }
+    }
+    all
+}
+
+#[derive(Clone, Copy)]
 struct Piece {
     what: What,
     at: [f64; 3],
@@ -267,6 +302,16 @@ struct Piece {
 enum What {
     Solid(Solid), // but for where it stands
     Round(Round),
+}
+
+impl Piece {
+    fn step(&self, middle: [f64; 3]) -> Option<Step> {
+        let What::Solid(mut solid) = self.what else { return None };
+        // Without the last digits, so the same bolt in two places is the same body.
+        solid.place.at = std::array::from_fn(|i| (((self.at[i] - middle[i]) * MM * 1e4).round() / 1e4) as f32);
+        let (join, seam) = (self.join, self.seam);
+        Some(Step { solid, join, seam })
+    }
 }
 
 /// Where a shape's own axes and middle lie in the world.
@@ -331,23 +376,64 @@ struct Making<'a> {
 }
 
 impl Making<'_> {
-    /// What the shape at the end of this node is made of.
-    fn pieces(&mut self, name: &Name, frame: &Frame, out: &mut Vec<Piece>) {
+    /// What the shape at the end of this node is made of: all of these together.
+    fn groups(&mut self, name: &Name, frame: &Frame) -> Vec<Group> {
         let Some(node) = self.scene.nodes().get(name) else {
-            return;
+            return vec![];
         };
         // a file can hold wires that go in a circle, though the editor makes none
         if self.left == 0 || self.path.len() == DEEPEST || self.path.contains(name) {
             self.partly = true;
-            return;
+            return vec![];
         }
         self.left -= 1;
         self.path.push(name.clone());
-        self.pieces_of(name, node, frame, out);
+        let groups = self.groups_of(name, node, frame);
         self.path.pop();
+        groups
     }
 
-    fn pieces_of(&mut self, name: &str, node: &Node, frame: &Frame, out: &mut Vec<Piece>) {
+    /// These steps with the points they use.
+    fn recipe(&self, steps: &[Step]) -> Recipe {
+        let (mut steps, mut points) = (steps.to_vec(), vec![]);
+        for step in &mut steps {
+            if let Outline::Drawn { first, many } | Outline::Tube { first, many } = &mut step.solid.outline {
+                let own = &self.points[*first as usize..][..*many as usize];
+                *first = points.len() as u32;
+                points.extend(own);
+            }
+        }
+        Recipe { steps, points }
+    }
+
+    /// Joins all of `a` to all of `b` with a seam. The seam of a few shapes together with another is all of their seams with it
+    /// together, so each two can be looked at alone.
+    fn seamed(&mut self, a: Vec<Group>, b: Vec<Group>, seam: Edge) -> Vec<Group> {
+        const MANY: usize = 64;
+        let mut all = vec![];
+        for (g, h) in a.iter().flat_map(|g| b.iter().map(move |h| (g, h))) {
+            let (to, add) = if plain(h) && (!plain(g) || h.len() <= g.len()) {
+                (g, h)
+            } else {
+                (h, g)
+            };
+            if !plain(add) || all.len() + add.len() > MANY || to.len() > Recipe::MOST {
+                self.partly = true;
+                return gather(a.into_iter().chain(b).collect());
+            }
+            for piece in add {
+                let piece = Piece { seam, ..*piece };
+                all.push(to.iter().copied().chain([piece]).collect());
+            }
+        }
+        if a.is_empty() || b.is_empty() {
+            gather(a.into_iter().chain(b).collect())
+        } else {
+            all
+        }
+    }
+
+    fn groups_of(&mut self, name: &str, node: &Node, frame: &Frame) -> Vec<Group> {
         let setting = |s: &str| node.setting(s).or_else(|| Some(&kind(&node.kind)?.setting(s)?.default));
         let number = |s: &str| setting(s).and_then(Value::number).unwrap_or_default();
         let three = |s: &str| setting(s).and_then(Value::numbers::<3>).unwrap_or_default();
@@ -418,13 +504,13 @@ impl Making<'_> {
                 let turn = Frame::NONE.then([0.0; 3], rotate, size);
                 let (p, t) = (turn.out(pivot), three("translate"));
                 let inner = frame.then(std::array::from_fn(|i| t[i] + pivot[i] - p[i]), rotate, size);
-                if let Some(w) = inputs("field").next() {
-                    self.pieces(&w.from, &inner, out);
-                }
-                return;
+                return inputs("field")
+                    .next()
+                    .map(|w| self.groups(&w.from, &inner))
+                    .unwrap_or_default();
             }
             "field_move" => {
-                let Some(w) = inputs("field").next() else { return };
+                let Some(w) = inputs("field").next() else { return vec![] };
                 let general = |name: &str| match scene.top("settings") {
                     Some(Value::Map(all)) => all.get(name)?.number(),
                     _ => None,
@@ -439,8 +525,7 @@ impl Making<'_> {
                 let rotate = three("turn").map(|d| d * on);
                 let p = Frame::NONE.then([0.0; 3], rotate, 1.0).out(pivot);
                 let at = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * on - p[i]);
-                self.pieces(&w.from, &frame.then(at, rotate, 1.0), out);
-                return;
+                return self.groups(&w.from, &frame.then(at, rotate, 1.0));
             }
             "field_outline" => {
                 let ([w, h, tall], corner) = (three("size"), number("corner"));
@@ -453,7 +538,7 @@ impl Making<'_> {
                         let points: Vec<[f64; 2]> = list(word("points")).iter().filter_map(Value::numbers).collect();
                         if points.len() < 3 {
                             self.partly = true;
-                            return;
+                            return vec![];
                         }
                         let first = self.points.len() as u32;
                         self.points
@@ -472,7 +557,7 @@ impl Making<'_> {
                 let What::Solid(mut made) =
                     solid(outline, [w / 2.0, h / 2.0], tall / 2.0, size.min(w.min(h) / 2.0), flat)
                 else {
-                    return;
+                    return vec![];
                 };
                 let edge = |x: f64, flat| Edge {
                     size: mm(x.min(0.999 * tall)),
@@ -511,7 +596,7 @@ impl Making<'_> {
                 let round = setting("cyclic") == Some(&Value::Bool(true)) && points.len() > 2;
                 if points.len() < 2 {
                     self.partly = true;
-                    return;
+                    return vec![];
                 }
                 // a curved one is shown straight from point to point
                 self.partly |=
@@ -529,20 +614,18 @@ impl Making<'_> {
                 }
                 let many = points.len() as u32;
                 let What::Solid(made) = solid(Outline::Tube { first, many }, [0.0; 2], 0.0, 0.0, false) else {
-                    return;
+                    return vec![];
                 };
-                out.push(Piece {
+                return vec![vec![Piece {
                     what: What::Solid(made),
                     at: frame.out(middle),
                     join: Join::Add,
                     seam: Edge::SHARP,
-                });
-                return;
+                }]];
             }
             "field_boolean" => {
-                let Some(a) = inputs("a").next() else { return };
-                let mut made = vec![];
-                self.pieces(&a.from, frame, &mut made);
+                let Some(a) = inputs("a").next() else { return vec![] };
+                let mut made = self.groups(&a.from, frame);
                 let size = mm(number("radius"));
                 let seam = match word("seam") {
                     "round" => Edge { size, flat: false },
@@ -554,44 +637,37 @@ impl Making<'_> {
                     }
                 };
                 for b in inputs("b") {
-                    let mut other = vec![];
-                    self.pieces(&b.from, frame, &mut other);
-                    let plain = |all: &[Piece]| {
-                        all.iter().all(|p| p.join == Join::Add) && all.iter().skip(1).all(|p| p.seam.size == 0.0)
-                    };
-                    let join = match word("mode") {
-                        "union" if !plain(&other) && plain(&made) => {
-                            // the same from the other side
-                            std::mem::swap(&mut made, &mut other);
-                            Join::Add
+                    let other = self.groups(&b.from, frame);
+                    match word("mode") {
+                        "union" if seam.size > 0.0 => made = self.seamed(made, other, seam),
+                        "union" => {
+                            made.extend(other);
+                            made = gather(made);
                         }
-                        "union" => Join::Add,
-                        "subtract" => Join::Cut,
-                        _ => {
-                            self.partly = true;
-                            continue;
+                        "subtract" => {
+                            let cuts: Vec<_> = other.iter().flatten().filter(|p| p.join == Join::Add).collect();
+                            self.partly |= !other.iter().all(|g| plain(g)) || seam.size > 0.0 && cuts.len() > 1;
+                            let join = Join::Cut;
+                            for group in &mut made {
+                                let room = (Recipe::MOST + 1).saturating_sub(group.len()); // one too many is noticed later
+                                group.extend(cuts.iter().take(room).map(|p| Piece { join, seam, ..**p }));
+                            }
                         }
-                    };
-                    self.partly |= !plain(&other) || seam.size > 0.0 && other.len() > 1;
-                    for piece in other {
-                        if piece.join == Join::Add {
-                            made.push(Piece { join, seam, ..piece });
-                        }
+                        _ => self.partly = true,
                     }
                 }
-                out.append(&mut made);
-                return;
+                return made;
             }
             _ => {
                 self.partly = true;
-                return;
+                return vec![];
             }
         };
-        out.push(Piece {
+        vec![vec![Piece {
             what: one,
             at: frame.out(three("center")),
             join: Join::Add,
             seam: Edge::SHARP,
-        });
+        }]]
     }
 }

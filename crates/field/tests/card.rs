@@ -122,7 +122,7 @@ impl Dice {
 
     /// Round the middle, now near and now far from it.
     fn drawn(&mut self, half: [f32; 2], points: &mut Vec<Point>) -> Outline {
-        let (first, many) = (points.len() as u32, self.roll(3.0, 12.0) as u32);
+        let (first, many) = (points.len() as u32, self.roll(3.0, 40.0) as u32);
         for i in 0..many {
             let (sin, cos) = (i as f32 / many as f32 * std::f32::consts::TAU).sin_cos();
             let far = self.roll(0.4, 1.0);
@@ -196,8 +196,10 @@ fn meet(card: &Arc<Card>, recipe: &Recipe, rays: &[[V3; 2]]) -> Vec<Met> {
     );
     let mut turns = Turns::new(card).unwrap();
     let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    let mut packed = recipe.packed().unwrap();
+    recipe.speed_up(&mut packed);
     let told = Told {
-        steps: work.put(&recipe.packed().unwrap()).unwrap(),
+        steps: work.put(&packed).unwrap(),
         cells: cells.address(),
         low: grid.low,
         size: grid.size,

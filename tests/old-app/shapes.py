@@ -26,10 +26,19 @@ NODES = {
               start_frame=-1000.0, seconds=0.01, ease="steady")),
     "waits": ("field_move", dict(start=(0.2, 0.1, 0.0), end=(5.0, 0.0, 0.0), turn=(90.0, 0.0, 0.0), start_frame=10.0)),
     "twice": ("field_move", dict(end=(0.0, 1.0, 0.0), turn=(0.0, 0.0, 45.0), start_frame=-1000.0, seconds=0.01)),
+    "holed": ("field_boolean", dict(mode="subtract", seam="chamfer", radius=0.01)),
+    "both": ("field_boolean", dict(mode="union", seam="sharp")),
+    "less": ("field_boolean", dict(mode="subtract", seam="round", radius=0.015)),
+    "pair": ("field_boolean", dict(mode="union", seam="sharp")),
+    "soft": ("field_boolean", dict(mode="union", seam="round", radius=0.02)),
+    "cone": ("field_cone", dict(bottom_radius=0.1, top_radius=0.03, height=0.3, center=(0.05, 0.0, 0.1))),
+    "peak": ("field_boolean", dict(mode="union", seam="sharp")),
 }  # fmt: skip
 WIRES = [("arrow", "cut", "a"), ("bar", "cut", "b"), ("cut", "there", "field"), ("plate", "wired", "a"), ("cable", "wired", "b"),
-         ("wired", "waits", "field"), ("there", "twice", "field")]  # fmt: skip
-OBJECTS = ["arrow", "clockwise", "six", "plate", "disk", "cable", "loop", "there", "waits", "twice"]
+         ("wired", "waits", "field"), ("there", "twice", "field"), ("disk", "holed", "a"), ("bar", "holed", "b"),
+         ("cut", "both", "a"), ("holed", "both", "b"), ("both", "less", "a"), ("clockwise", "less", "b"), ("arrow", "pair", "a"), ("plate", "pair", "b"),
+         ("pair", "soft", "a"), ("holed", "soft", "b"), ("cone", "peak", "a"), ("cut", "peak", "b")]  # fmt: skip
+OBJECTS = ["arrow", "clockwise", "six", "plate", "disk", "cable", "loop", "there", "waits", "twice", "both", "less", "soft", "peak"]
 
 
 def main(out):
