@@ -47,6 +47,8 @@ pub struct Shown {
     /// The objects with a line around them.
     pub picked: Arc<[Name]>,
     pub active: Option<Name>,
+    /// What a click would pick.
+    pub hover: Option<Name>,
     pub eye: Eye,
     /// Each object in its own color.
     pub colors: bool,
@@ -60,7 +62,13 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Whether a picture of this is a picture of the other, too.
     pub fn same(&self, o: &Shown) -> bool {
+        self.hover == o.hover && self.same_but_hover(o)
+    }
+
+    /// The same without [`Shown::hover`], which costs next to nothing to draw anew.
+    pub fn same_but_hover(&self, o: &Shown) -> bool {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.picked, &o.picked)
             && self.active == o.active
@@ -114,7 +122,34 @@ struct View {
     major: f32,
     from: u32,
     to: u32,
-    _gap: [u32; 2],
+    marks: u32,
+    _gap: u32,
+}
+
+/// From the eye, in millimeters.
+fn from_eye(eye: &Eye, p: [f64; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32)
+}
+
+impl View {
+    fn of(shown: &Shown, size: [u32; 2]) -> View {
+        let eye = &shown.eye;
+        let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
+        View {
+            right,
+            aspect: size[0] as f32 / size[1] as f32,
+            up,
+            spread: (eye.half * if eye.flat { 1000.0 } else { 1.0 }) as f32,
+            back,
+            flat: eye.flat.into(),
+            size: size.map(|s| s as f32),
+            before: (eye.before * 1000.0) as f32,
+            grid: u32::from(shown.grid) | u32::from(shown.axes) << 1 | u32::from(eye.flat && eye.side) << 2,
+            ground: from_eye(eye, [0.0; 3]),
+            major: (eye.grid() * 10.0 * 1000.0) as f32,
+            ..View::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -133,6 +168,8 @@ pub struct Viewer {
     outside: Paint,
     inside: Paint,
     behind: Paint,
+    /// What only gets a line around it: seen from outside, and with the eye in its box.
+    marks: [Paint; 2],
     /// The same three for shapes one looks through.
     thin: [Paint; 3],
     store: Buffer,
@@ -149,6 +186,8 @@ struct Held {
     color: Image,
     depth: Image,
     done: Image,
+    /// What a click would pick, and where something picked is behind something else. Made when it is needed first.
+    marks: Option<Image>,
     /// What `done` shows, if it is all there.
     shows: Option<Shown>,
 }
@@ -171,6 +210,8 @@ impl Viewer {
             ..how
         };
         let thin = |corner, color| Paint::new(card, CODE, corner, color, over);
+        let plain = How { sorts: false, ..how };
+        let mark = |corner| Paint::new(card, CODE, corner, "color_mark", plain);
         Ok(Viewer {
             card: card.clone(),
             sort: Compute::new(card, CODE, "sort")?,
@@ -178,6 +219,7 @@ impl Viewer {
             outside: paint("corner", "color")?,
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
+            marks: [mark("corner")?, mark("corner_inside")?],
             thin: [
                 thin("corner", "color_thin")?,
                 thin("corner_inside", "color_thin")?,
@@ -235,43 +277,34 @@ impl Viewer {
                 color: image(Format::Color)?,
                 depth: image(Format::Depth)?,
                 done: image(Format::Color)?,
+                marks: None,
                 shows: None,
             }
         };
         images.drain(..images.len().saturating_sub(1));
-        let there = held.shows.as_ref().is_some_and(|s| s.same(shown));
-        if !there {
-            self.keep(work, &shown.parts)?;
-            self.paint(work, shown, &held, part, parts)?;
-            held.shows = (part + 1 == parts && !self.waits).then(|| shown.clone());
+        let shows = held.shows.as_ref();
+        if !shows.is_some_and(|s| s.same(shown)) {
+            let from = View::of(shown, size);
+            if !shows.is_some_and(|s| s.same_but_hover(shown)) {
+                self.keep(work, &shown.parts)?;
+                self.paint(work, shown, from, &held, part, parts)?;
+            }
+            held.shows = None;
+            if part + 1 == parts {
+                self.finish(work, shown, from, &mut held)?;
+                held.shows = (!self.waits).then(|| shown.clone());
+            }
         }
         self.images[view].push(held);
         Ok(())
     }
 
-    fn paint(&self, work: &mut Work, shown: &Shown, held: &Held, part: u32, parts: u32) -> Result<()> {
-        let Held { color, depth, done, .. } = held;
-        let size = color.size();
+    /// The bodies to draw, each with how far ahead it begins, the nearest first: those seen from outside, and those with the eye
+    /// in their box. With `marks` only what gets a line around it.
+    fn things(&self, shown: &Shown, view: &View, marks: bool) -> [Vec<Thing>; 2] {
         let eye = &shown.eye;
-        let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
-        let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
-        let major = eye.grid() * 10.0 * 1000.0;
-        let view = View {
-            right,
-            aspect: size[0] as f32 / size[1] as f32,
-            up,
-            spread: (eye.half * if eye.flat { 1000.0 } else { 1.0 }) as f32,
-            back,
-            flat: eye.flat.into(),
-            size: size.map(|s| s as f32),
-            before: (eye.before * 1000.0) as f32,
-            grid: u32::from(shown.grid) | u32::from(shown.axes) << 1 | u32::from(eye.flat && eye.side) << 2,
-            ground: from_eye([0.0; 3]),
-            major: major as f32,
-            from: color.number(),
-            to: done.number(),
-            ..View::default()
-        };
+        let from_eye = |p| from_eye(eye, p);
+        let View { right, up, back, .. } = *view;
         let picked: HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
         for (object, Placed { at, body }) in shown
@@ -279,6 +312,7 @@ impl Viewer {
             .all
             .iter()
             .filter(|p| !shown.hidden.contains(&p.object))
+            .filter(|p| !marks || shown.hover.as_ref() == Some(&p.object) || !shown.xray && picked.contains(&p.object))
             .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
@@ -324,7 +358,8 @@ impl Viewer {
                 low,
                 flags: u32::from(picked.contains(&object.object))
                     | u32::from(body.is_round()) << 1
-                    | u32::from(shown.active.as_ref() == Some(&object.object)) << 2,
+                    | u32::from(shown.active.as_ref() == Some(&object.object)) << 2
+                    | u32::from(marks && shown.hover.as_ref() == Some(&object.object)) << 3,
                 high,
                 unit,
                 turn,
@@ -336,42 +371,79 @@ impl Viewer {
             let inside = !eye.flat && (0..3).all(inside);
             if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
         }
-        // the nearest first, so the card can skip most of what is hidden
+        // so the card can skip most of what is hidden
         things.sort_by(|a, b| a.0.total_cmp(&b.0));
+        [things, around].map(|all| all.into_iter().map(|t| t.1).collect())
+    }
+
+    fn paint(&self, work: &mut Work, shown: &Shown, view: View, held: &Held, part: u32, parts: u32) -> Result<()> {
+        let view = View {
+            from: held.color.number(),
+            ..view
+        };
+        let [mut things, around] = self.things(shown, &view, false);
         if shown.xray {
             things.reverse(); // what is in front goes over the rest
         }
-        let (many, all) = (things.len() as u32, things.len() + around.len());
-        let list: Vec<Thing> = things.into_iter().chain(around).map(|t| t.1).collect();
         let told = Told {
             view: work.put(&[view])?,
-            things: work.put(&list)?,
+            things: work.put(&things)?,
             field: Field::default(),
         };
+        let rest = Told {
+            things: work.put(&around)?,
+            ..told
+        };
         let clear = (part == 0).then_some([0.0; 4]);
-        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+        let row = |part| (view.size[1] as u64 * u64::from(part) / u64::from(parts)) as u32;
         let [outside, inside, behind] = if shown.xray {
             [&self.thin[0], &self.thin[1], &self.thin[2]]
         } else {
             [&self.outside, &self.inside, &self.behind]
         };
-        work.paint(color, (!shown.xray).then_some(depth), clear, |p| {
+        work.paint(&held.color, (!shown.xray).then_some(&held.depth), clear, |p| {
             p.only(row(part)..row(part + 1));
             p.draw(behind, &told, 3, 1);
-            if many > 0 {
-                p.draw(outside, &told, 36, many);
-            }
-            if all as u32 > many {
-                let rest = Told {
-                    things: told.things + u64::from(many) * size_of::<Thing>() as u64,
-                    ..told
-                };
-                p.draw(inside, &rest, 36, all as u32 - many);
+            for (paint, told, all) in [(outside, &told, &things), (inside, &rest, &around)] {
+                if !all.is_empty() {
+                    p.draw(paint, told, 36, all.len() as u32);
+                }
             }
         });
-        if part + 1 == parts {
-            work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        Ok(())
+    }
+
+    /// Puts the lines around things, and softens edges.
+    fn finish(&self, work: &mut Work, shown: &Shown, view: View, held: &mut Held) -> Result<()> {
+        let all = self.things(shown, &view, true);
+        let some = all.iter().any(|a| !a.is_empty());
+        let size = held.color.size();
+        if some && held.marks.is_none() {
+            held.marks = Some(Image::new(&self.card, size, Format::Color)?);
         }
+        let marks = held.marks.as_ref().filter(|_| some);
+        let view = View {
+            grid: view.grid | u32::from(some) << 3,
+            from: held.color.number(),
+            to: held.done.number(),
+            marks: marks.map_or(0, Image::number),
+            ..view
+        };
+        let told = Told {
+            view: work.put(&[view])?,
+            ..Told::default()
+        };
+        if let Some(marks) = marks {
+            let lists = [work.put(&all[0])?, work.put(&all[1])?];
+            work.paint(marks, None, Some([0.0; 4]), |p| {
+                for ((paint, things), all) in self.marks.iter().zip(lists).zip(&all) {
+                    if !all.is_empty() {
+                        p.draw(paint, &Told { things, ..told }, 36, all.len() as u32);
+                    }
+                }
+            });
+        }
+        work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
         Ok(())
     }
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use orrastra_scene::{Map, Name, Value};
 
-use crate::Camera;
+use crate::{Camera, Handling, Pivot, Tool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Workspace {
@@ -37,6 +37,13 @@ pub enum Shading {
     Color,
 }
 
+/// A line drawn in the view to pick what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outline {
+    Box,
+    Lasso,
+}
+
 /// What one window shows. One value says where the person is.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -49,6 +56,15 @@ pub struct Look {
     /// The view the mouse is in, or was in last. Keys and menus go to it.
     pub at: usize,
     pub navigation: Navigation,
+    /// The tool the hand holds: what a drag in a view does. None picks.
+    pub tool: Option<Tool>,
+    pub handling: Handling,
+    /// The next drag draws this, wherever it begins.
+    pub outline: Option<Outline>,
+    /// Box and lasso take only what is in them as a whole.
+    pub wholly: bool,
+    /// Pressed keys are shown in the view.
+    pub keys: bool,
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
@@ -327,6 +343,11 @@ impl Default for Look {
             views: vec![View::default()],
             at: 0,
             navigation: Navigation::default(),
+            tool: None,
+            handling: Handling::default(),
+            outline: None,
+            wholly: false,
+            keys: false,
             task: None,
             search: false,
             history: false,
@@ -421,6 +442,10 @@ impl Look {
             .iter()
             .find(|w| w.0 == self.workspace)
             .map_or("", |w| w.1);
+        let pivot = Pivot::ALL
+            .iter()
+            .find(|p| p.0 == self.handling.pivot)
+            .map_or("", |p| p.1);
         let all = [
             ("views", Value::List(views.into())),
             ("at", (self.at as i64).into()),
@@ -428,6 +453,9 @@ impl Look {
             ("panel", panel.into()),
             ("sidebar", self.sidebar.into()),
             ("tools", self.tools.into()),
+            ("local", self.handling.local.into()),
+            ("pivot", pivot.into()),
+            ("wholly", self.wholly.into()),
         ];
         Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect())
     }
@@ -458,7 +486,18 @@ impl Look {
             Some(_) => self.panel = None,
             None => {}
         }
-        for (name, on) in [("sidebar", &mut self.sidebar), ("tools", &mut self.tools)] {
+        if let Some(pivot) = Pivot::ALL
+            .iter()
+            .find(|p| all.text("pivot").is_some_and(|t| **t == *p.1))
+        {
+            self.handling.pivot = pivot.0;
+        }
+        for (name, on) in [
+            ("sidebar", &mut self.sidebar),
+            ("tools", &mut self.tools),
+            ("local", &mut self.handling.local),
+            ("wholly", &mut self.wholly),
+        ] {
             if let Some(Value::Bool(is)) = all.get(name) {
                 *on = *is;
             }

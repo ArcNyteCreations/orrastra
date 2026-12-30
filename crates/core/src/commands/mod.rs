@@ -11,7 +11,10 @@ mod parents;
 mod places;
 mod scripts;
 mod select;
+mod tools;
 mod view;
+
+pub use select::{count_pattern, saved};
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -78,7 +81,7 @@ impl FromIterator<(Name, Value)> for Args {
 }
 
 /// The inputs that name objects, and those that name nodes. A person writes names, everything inside goes by ids.
-const OBJECTS: [&str; 3] = ["objects", "object", "to"];
+const OBJECTS: [&str; 4] = ["objects", "among", "object", "to"];
 const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
 
 impl Args {
@@ -128,7 +131,7 @@ impl Args {
     /// The same with ids where names were written, each once.
     fn by_id(mut self, state: &State) -> Result<Args> {
         for input in OBJECTS.iter().chain(&NODES) {
-            let one = !["objects", "nodes"].contains(input);
+            let one = !["objects", "among", "nodes"].contains(input);
             if one && self.text(input).is_empty() {
                 continue;
             }
@@ -204,6 +207,50 @@ impl Command {
             Some(why) if !named("objects") && !named("nodes") => bail!(why),
             _ => Ok(args),
         }
+    }
+}
+
+impl Command {
+    /// Tools of the view leave alone what is hidden there or can't be picked there, though it may be picked in the list. Gives
+    /// what stays to work on, when that is not all; says so. What a script names is always done.
+    pub(crate) fn leaves_hidden(&self, edit: &mut Edit, args: &Args) -> Result<Option<Args>> {
+        let of_picked = matches!(args.0.get("objects"), Some(Value::Null));
+        if self.at != Where::View || !of_picked {
+            return Ok(None);
+        }
+        let scene = &edit.state.scene;
+        let (mut stay, mut hidden, mut first) = (vec![], 0, None);
+        for id in edit.state.picked.iter() {
+            let Some(object) = scene.objects().get(id) else {
+                continue;
+            };
+            let why = match () {
+                () if !scene.shows(object, "view") => "hidden",
+                () if !scene.shows(object, "selectable") => "not selectable",
+                () => {
+                    stay.push(Value::Text(id.clone()));
+                    continue;
+                }
+            };
+            hidden += 1;
+            first.get_or_insert((scene.label(id).clone(), why));
+        }
+        let Some((label, why)) = first else { return Ok(None) };
+        let what = match hidden {
+            1 => format!("{label} is {why}, so {} leaves it alone", self.name),
+            more => format!(
+                "{label} is {why}, and {} more. {} leaves them alone",
+                more - 1,
+                self.name
+            ),
+        };
+        if stay.is_empty() {
+            bail!(what);
+        }
+        edit.say(what);
+        let mut args = args.clone();
+        args.0.set("objects", Value::List(stay.into()));
+        Ok(Some(args))
     }
 }
 
@@ -398,6 +445,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         files::list(),
         history::list(),
         select::list(),
+        tools::list(),
         view::list(),
         objects::list(),
         places::list(),

@@ -81,7 +81,7 @@ impl Edit {
                 .collect();
         }
         if state.active.as_ref().is_some_and(|a| objects.get(a).is_none()) {
-            state.active = state.picked.last().cloned();
+            state.active = None; // none by surprise
         }
         if state.nodes.iter().any(|n| nodes.get(n).is_none()) {
             state.nodes = state.nodes.iter().filter(|n| nodes.get(n).is_some()).cloned().collect();

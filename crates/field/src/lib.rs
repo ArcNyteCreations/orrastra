@@ -83,6 +83,11 @@ impl Recipe {
         (v, owner)
     }
 
+    /// How far around `p` there is surely nothing of the surface. Negative or 0 in the material.
+    pub fn clear(&self, p: V3) -> f32 {
+        self.look(p).1
+    }
+
     /// The value, how far around `p` there is surely nothing, and the owner. A seam can make the value grow faster than
     /// the distance, more so where many seams meet, so rays go by the second.
     fn look(&self, p: V3) -> (f32, f32, usize) {

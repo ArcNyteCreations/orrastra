@@ -33,6 +33,7 @@ fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera,
         parts: parts.clone(),
         picked: [].into(),
         active: None,
+        hover: None,
         eye: Eye {
             at: camera.eye(),
             axes: camera.axes(),

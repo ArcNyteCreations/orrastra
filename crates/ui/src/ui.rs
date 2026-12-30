@@ -141,6 +141,8 @@ pub(crate) struct Popup {
     fresh: bool,
     /// Picked with the keys.
     pub row: Option<usize>,
+    /// The line of a menu that would be chosen now.
+    pub lit: Option<usize>,
 }
 
 /// A number that is being dragged.
@@ -404,6 +406,15 @@ impl Ui {
         at.map(|i| self.keys.remove(i)).is_some()
     }
 
+    /// The letters that were typed, when no field takes them.
+    pub fn letters(&self) -> String {
+        let text = |e: &Event| match e {
+            Event::Text(text) if self.focus.is_none() => Some(text.clone()),
+            _ => None,
+        };
+        self.typed.iter().filter_map(text).collect()
+    }
+
     /// Whether the mouse is over this part and nothing lies over it.
     pub fn over(&self, r: Rect) -> bool {
         let Some(mouse) = self.input.mouse else { return false };
@@ -603,12 +614,18 @@ impl Ui {
             area: by,
             fresh: true,
             row: None,
+            lit: None,
         });
         self.asks.again = Some(0.0);
     }
 
     pub fn is_open(&self, id: Id) -> bool {
         self.popup.as_ref().is_some_and(|p| p.id == id)
+    }
+
+    /// The line of the open menu that the mouse or the keys are on.
+    pub fn lit_line(&self) -> Option<usize> {
+        self.popup.as_ref()?.lit
     }
 
     pub fn something_open(&self) -> bool {

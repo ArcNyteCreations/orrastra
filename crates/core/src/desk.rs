@@ -504,6 +504,8 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     if command.makes() {
         edit.begin(args.text("new"))?;
     }
+    let shown = command.leaves_hidden(edit, args)?;
+    let args = shown.as_ref().unwrap_or(args);
     match command.run {
         Run::Change(run) => run(edit, args),
         _ => bail!("{} changes nothing in the scene", command.name),
@@ -793,6 +795,8 @@ impl Now {
         run_change(&mut edit, command, &args)?;
         if stepped {
             self.undo.pop_back();
+        } else if let Some(said) = &edit.said {
+            desk.tell(said, false); // once is enough
         }
         desk.used(std::mem::replace(&mut self.state, before));
         let changed = edit.changed;

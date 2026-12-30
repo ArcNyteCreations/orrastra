@@ -18,16 +18,16 @@ mod trial;
 
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
+pub use commands::{Args, Command, Found, Run, Where, command, commands, count_pattern, saved, search};
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
-pub use look::{Alone, Kinds, Look, Navigation, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
+pub use look::{Alone, Kinds, Look, Navigation, Outline, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use practice::hall;
 pub use pulse::Pulse;
 pub use python::Python;
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
-pub use tools::{Drag, Pointer, Tool};
+pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.

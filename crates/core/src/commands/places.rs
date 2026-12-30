@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where objects are: move, turn, scale, the origin, and Apply. The formula is in `scene/places.rs`.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
@@ -56,20 +57,18 @@ pub(super) fn list() -> Vec<Command> {
     };
     vec![
         Command {
-            inputs: vec![objects(), three("by", "By", "m", 2.0)],
+            inputs: vec![objects(), three("by", "By", "m", 2.0), orientation()],
             keys: &["G"],
             at: Where::View,
             words: "translate location",
-            icon: Some("move"),
             refuses: PICKED,
             ..plain("move", "Move", ("Object", 0), "Move what is picked", change(moved))
         },
         Command {
-            inputs: vec![objects(), three("by", "By", "°", 180.0), about()],
+            inputs: vec![objects(), three("by", "By", "°", 180.0), orientation(), about()],
             keys: &["R"],
             at: Where::View,
             words: "turn",
-            icon: Some("rotate"),
             refuses: PICKED,
             ..plain("rotate", "Rotate", ("Object", 0), "Turn what is picked", change(rotate))
         },
@@ -78,7 +77,6 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["S"],
             at: Where::View,
             words: "size bigger smaller mirror",
-            icon: Some("scale"),
             refuses: PICKED,
             ..plain(
                 "scale",
@@ -239,6 +237,12 @@ pub(super) fn list() -> Vec<Command> {
     ]
 }
 
+/// Along which axes the numbers of a tool go.
+pub(super) fn orientation() -> Setting {
+    let help = "Global: along the world's axes. Local: each object along its own";
+    one_of("orientation", "Orientation", help, &["GLOBAL", "LOCAL"])
+}
+
 fn factor(id: &str, name: &str) -> Setting {
     let one = three(id, name, "", 2.0);
     let Kind::Numbers(range) = one.kind else { return one };
@@ -311,15 +315,45 @@ fn place(edit: &mut Edit, id: &Name, object: Object) -> Result<()> {
 }
 
 fn moved(edit: &mut Edit, args: &Args) -> Result<()> {
-    let by = args.three("by");
-    for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
-        shift(edit, &id, by, |t| t)?;
+    let all = args.objects(&edit.state)?;
+    move_all(edit, all, args)
+}
+
+/// Moves these by what the inputs say.
+pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<()> {
+    let (by, local) = (args.three("by"), args.text("orientation") == "LOCAL");
+    let mut held = 0;
+    for id in tops(&edit.state.scene, all) {
+        let by = if local { along_own(edit, &id, by) } else { by };
+        held += usize::from(shift(edit, &id, by, |t| t)?);
     }
+    say_held(edit, held);
     Ok(())
 }
 
-/// Moves an object in the world, after `more` was done to its place. Locks are minded.
-fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transform) -> Result<()> {
+/// The axes an object's own numbers go along, in the world.
+fn own_axes(edit: &Edit, id: &Name) -> Turn {
+    let frame = edit.state.scene.frame(id).and_then(|f| f.apart());
+    frame.map_or(Matrix::NONE.turn, |a| a.0)
+}
+
+fn along_own(edit: &Edit, id: &Name, by: V3) -> V3 {
+    let turn = own_axes(edit, id);
+    Matrix { turn, at: [0.0; 3] }.way(by)
+}
+
+fn say_held(edit: &mut Edit, held: usize) {
+    match held {
+        0 => {}
+        1 => edit.say("One object is locked, so it stayed or went only part of the way".into()),
+        many => edit.say(format!(
+            "{many} objects are locked, so they stayed or went only part of the way"
+        )),
+    }
+}
+
+/// Moves an object in the world, after `more` was done to its place. Locks are minded: true when one held it back.
+fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transform) -> Result<bool> {
     let mut object = edit.object(id)?;
     let was = object.transform();
     let mut to = more(was);
@@ -329,9 +363,14 @@ fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transfo
         let by = back.way(by);
         to.location = std::array::from_fn(|i| neat(to.location[i] + by[i]));
     }
-    object.set_transform(&object.unlocked(&was, to));
+    let let_go = object.unlocked(&was, to);
+    let differs = |a: V3, b: V3| (0..3).any(|i| (a[i] - b[i]).abs() > 1e-9);
+    let held = differs(let_go.location, to.location)
+        || differs(let_go.scale, to.scale)
+        || differs(let_go.rotation.degrees().1, to.rotation.degrees().1);
+    object.set_transform(&let_go);
     edit.put_object(id, object);
-    Ok(())
+    Ok(held)
 }
 
 fn parent_flat(edit: &Edit, id: &Name) -> anyhow::Error {
@@ -344,15 +383,21 @@ fn less(a: V3, b: V3) -> V3 {
 
 fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
-    let turn = Matrix {
-        turn: turned(by),
-        at: [0.0; 3],
-    };
+    let local = args.text("orientation") == "LOCAL";
+    let world = turned(by);
+    let locked = Cell::new(0);
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
         let held = edit.state.scene.held(&id);
         let apart = held.apart().ok_or_else(|| parent_flat(edit, &id))?;
         let at = edit.state.scene.frame(&id).unwrap_or(Matrix::NONE).at;
         let object = edit.object(&id)?;
+        let turn = if local {
+            let own = own_axes(edit, &id);
+            after(&own, &after(&world, &flipped(&own)))
+        } else {
+            world
+        };
+        let turn = Matrix { turn, at: [0.0; 3] };
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
             less(turn.point(from), from)
@@ -360,7 +405,7 @@ fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
         let straight = apart.0 == Matrix::NONE.turn;
         shift(edit, &id, shift_by, |was| {
             let delta = turned(was.delta.rotation);
-            let plain = straight && was.delta.rotation == [0.0; 3];
+            let plain = straight && !local && was.delta.rotation == [0.0; 3];
             // as the parent, and what is added on top, see this turn
             let seen = after(&flipped(&apart.0), &after(&turn.turn, &apart.0));
             let own = after(&flipped(&delta), &after(&seen, &delta));
@@ -370,6 +415,9 @@ fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
                 was.rotation.with(&after(&own, &was.rotation.turn()))
             };
             let mut to = object.unlocked(&was, Transform { rotation, ..was });
+            if to.rotation != rotation {
+                locked.set(locked.get() + 1);
+            }
             // what is slanted turns along, by as much as the locks let it
             let went = after(
                 &delta,
@@ -382,22 +430,25 @@ fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
             to
         })?;
     }
+    say_held(edit, locked.get());
     Ok(())
 }
 
 fn scale(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
+    let mut held = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
         let at = edit.state.scene.frame(&id).unwrap_or(Matrix::NONE).at;
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
             std::array::from_fn(|i| from[i] * (by[i] - 1.0))
         });
-        shift(edit, &id, shift_by, |was| Transform {
+        held += usize::from(shift(edit, &id, shift_by, |was| Transform {
             scale: std::array::from_fn(|i| neat(was.scale[i] * by[i])),
             ..was
-        })?;
+        })?);
     }
+    say_held(edit, held);
     Ok(())
 }
 

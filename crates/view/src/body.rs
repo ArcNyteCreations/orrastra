@@ -169,6 +169,33 @@ impl Body {
     }
 }
 
+impl Body {
+    /// Whether something of it may be in a ray that is this wide and gets wider by so much, up to `far`.
+    pub(crate) fn is_near(&self, from: V3, way: V3, far: f32, wide: [f32; 2]) -> bool {
+        match &self.shape {
+            Shape::Recipe(r) => is_near(|p| r.clear(p), from, way, far, wide),
+            Shape::Round(r) => is_near(|p| r.value(p), from, way, far, wide),
+        }
+    }
+}
+
+/// `clear` says how far around a point there is surely nothing.
+fn is_near(clear: impl Fn(V3) -> f32, from: V3, way: V3, most: f32, [wide, grows]: [f32; 2]) -> bool {
+    let mut far = 0.0;
+    for _ in 0..200 {
+        let (free, wide) = (clear(add(from, scale(way, far))), wide + grows * far);
+        if free <= wide + 1e-3 {
+            return true;
+        }
+        // the ball of nothing covers the whole width of the ray up to here
+        far += ((free * free - wide * wide).sqrt() / (1.0 + grows)).max(1e-3);
+        if far > most {
+            return false;
+        }
+    }
+    true
+}
+
 /// How many plain steps it is as much work as.
 fn much(recipe: &Recipe) -> usize {
     recipe.steps.len() + recipe.points.len() / 4

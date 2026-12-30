@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Look, Panel, Shading, Ways, Workspace, command, commands};
+use orrastra_core::{Command, Look, Panel, Pivot, Shading, Tool, Ways, Workspace, command, commands};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -21,6 +21,7 @@ fn icon(name: &str) -> &'static str {
         "move" => "empty_arrows",
         "rotate" => "con_rotlike",
         "scale" => "con_sizelike",
+        "select" => "restrict_select_off",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
@@ -35,6 +36,17 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_nodes" => look.panel == Some(Panel::Nodes),
         "toggle_python" => look.panel == Some(Panel::Python),
         "toggle_meter" => look.meter,
+        "tool_select" => look.tool.is_none(),
+        "tool_move" => look.tool == Some(Tool::Move),
+        "tool_rotate" => look.tool == Some(Tool::Rotate),
+        "tool_scale" => look.tool == Some(Tool::Scale),
+        "toggle_local" => look.handling.local,
+        "pivot_median" => look.handling.pivot == Pivot::Median,
+        "pivot_active" => look.handling.pivot == Pivot::Active,
+        "pivot_cursor" => look.handling.pivot == Pivot::Cursor,
+        "pivot_individual" => look.handling.pivot == Pivot::Individual,
+        "wholly_inside" => look.wholly,
+        "toggle_keys" => look.keys,
         _ => return is_on_in_view(look, id),
     })
 }
@@ -252,6 +264,15 @@ impl Inside {
             self.tool_button(ui, r, id, icon);
         }
         left.left(8.0);
+        // what the hand is at comes before all else
+        let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
+        if let Some([value, keys]) = self.tool_says().or(picking) {
+            let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
+            left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
+            ui.label(left, &keys, Face::Plain, t::SMALL, t::TEXT_SOFT);
+            ui.say(Id::of("tool"), Role::Status, &format!("{value}   {keys}"), bar, |_| {});
+            return;
+        }
         // what takes longer than a moment, with a way to stop it
         let jobs = self.desk.jobs().oldest(3);
         let shown = jobs.iter().filter(|j| j.since() > Duration::from_millis(300));
@@ -310,7 +331,9 @@ impl Inside {
             count(self.now.scene.nodes().len(), "node")
         );
         if !self.now.picked.is_empty() {
-            said = format!("{} picked   {said}", grouped(self.now.picked.len()));
+            let active = self.now.active.as_ref().filter(|a| self.is_picked.contains(*a));
+            let active = active.map_or(String::new(), |a| format!("   active: {}", self.now.scene.label(a)));
+            said = format!("{} picked{active}   {said}", grouped(self.now.picked.len()));
         }
         let w = ui.width(&said, Face::Mono, t::SMALL);
         ui.label(right.cut_right(w), &said, Face::Mono, t::SMALL, t::TEXT_FAINT);

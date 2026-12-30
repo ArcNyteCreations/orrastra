@@ -310,6 +310,7 @@ impl Ui {
                 row = Some(at);
             }
         }
+        let mut lit_line = None;
         let mut chosen = row.filter(|_| self.key("Return"));
         if self.moved() != [0.0; 2] {
             row = None;
@@ -330,6 +331,7 @@ impl Ui {
                         let touch = ui.touch(me, r);
                         let lit = (touch.hover || row == Some(i)) && item.off.is_none();
                         if lit {
+                            lit_line = Some(i);
                             ui.fill(r, t::ROW_PICKED, t::RADIUS);
                         }
                         let color = if item.off.is_some() { t::TEXT_OFF } else { t::TEXT };
@@ -364,7 +366,7 @@ impl Ui {
             });
         });
         if let Some(popup) = &mut self.popup {
-            popup.row = row;
+            (popup.row, popup.lit) = (row, lit_line);
         }
         if chosen.is_some() {
             self.shut();

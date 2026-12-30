@@ -39,6 +39,7 @@ icons![
     "outliner_ob_mesh",
     "restrict_render_off",
     "restrict_render_on",
+    "restrict_select_off",
     "select_extend",
     "select_subtract",
     "shading_solid",

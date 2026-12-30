@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D view: the picture, what floats over it, and the mouse in it.
 
-use orrastra_core::{Drag, Pointer, Shading, Tool};
-use orrastra_scene::Name;
+use orrastra_core::{Camera, Pointer, Shading};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Color, Cursor, Id, Quad, Rect, Touch, Ui, rect, theme as t};
-use orrastra_view::{Empty, Eye, Part, Parts, Shown};
+use orrastra_ui::{Color, Id, Quad, Rect, Ui, rect, theme as t};
+use orrastra_view::{Eye, Shown};
 
 use crate::Inside;
-use crate::overlays::{line_on_screen, lines_of, on_screen};
 
 /// The mouse as tools want it: up from -1 to 1, across by the same measure.
 pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
@@ -20,74 +18,26 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
     }
 }
 
+pub(crate) fn eye_of(c: &Camera) -> Eye {
+    Eye {
+        at: c.eye(),
+        axes: c.axes(),
+        half: if c.flat { c.half() } else { c.spread },
+        flat: c.flat,
+        before: c.before(),
+        side: c.flat && c.is_from().is_some(),
+    }
+}
+
 impl Inside {
-    /// Takes hold of what is picked, as G, R and S do. It follows the mouse until a click.
-    pub fn begin_drag(&mut self, ui: &mut Ui, tool: Tool) {
-        let origins = self.origins(usize::MAX);
-        if origins.is_empty() {
-            self.desk.tell("Nothing is picked", true);
-            return;
-        }
-        // one object turns and scales about its own origin, several about the middle of theirs
-        let many = origins.len() as f64;
-        let middle = std::array::from_fn(|i| origins.iter().map(|o| o.0[i]).sum::<f64>() / many);
-        // From a button the mouse comes from outside the view: the drag starts where it comes in.
-        let from = ui.mouse().filter(|m| self.view_area.has(*m));
-        let number = (1 << 62) + ui.drag;
-        ui.drag += 1;
-        let drag = Drag::new(
-            tool,
-            middle,
-            pointer(ui, self.view_area, from.unwrap_or_default()),
-            number,
-        );
-        self.drag = Some((drag, from.is_some()));
-        ui.again(0.0);
-    }
-
-    fn follow(&mut self, ui: &mut Ui, view: Rect) {
-        let Some((drag, inside)) = &mut self.drag else { return };
-        let Some(mouse) = ui.mouse() else { return };
-        ui.asks.cursor = Cursor::Grab;
-        ui.asks.endless = *inside;
-        if !*inside {
-            if view.has(mouse) {
-                let from = pointer(ui, view, mouse);
-                *drag = Drag::new(drag.tool, drag.middle, from, (1 << 62) + ui.drag);
-                ui.drag += 1;
-                *inside = true;
-            }
-        } else {
-            let mut turned = false;
-            for (i, key) in ["X", "Y", "Z"].into_iter().enumerate() {
-                if ui.key(key) {
-                    drag.hold(i);
-                    turned = true;
-                }
-            }
-            let to = pointer(ui, view, mouse);
-            let held = (ui.input.ctrl, ui.input.shift);
-            if ui.moved() != [0.0; 2] || turned || held != self.held {
-                self.held = held;
-                self.desk.ask(drag.ask(&self.look.view().camera, to));
-            }
-        }
-        if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) {
-            self.desk.take_back(drag.number);
-            self.drag = None;
-        } else if ui.pressed(Button::Left) || ui.key("Return") || ui.away {
-            self.drag = None;
-        }
-        ui.again(0.0);
-    }
-
     /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
+        self.settle_picks(ui);
         let parts = self.parts.get();
         let mut views = self.look.views_of(panel);
         let areas = split(whole, views.len());
         // the view the mouse is in, but for a hand that is busy in another
-        let busy = self.drag.is_some() || self.start.is_some() || self.holds_view() || ui.something_open();
+        let busy = self.drag.is_some() || self.is_picking() || self.holds_view() || ui.something_open();
         // on its way to the menus it leaves the view it is for
         let menus = rect(whole.x, whole.y, whole.w, if views.len() > 1 { HEADER } else { 0.0 });
         let mouse = ui.mouse().filter(|m| !busy && !menus.has(*m));
@@ -126,7 +76,7 @@ impl Inside {
                 if self.navigate(ui, *i, *area, &touch, &parts) {
                     return;
                 }
-                self.follow(ui, *area);
+                self.run_tool(ui, *area);
                 if !dragged {
                     self.pick(ui, *area, &touch, &parts);
                 }
@@ -135,20 +85,17 @@ impl Inside {
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
             let camera = self.drawn_from(ui, i);
             let c = &camera;
-            let eye = Eye {
-                at: c.eye(),
-                axes: c.axes(),
-                half: if c.flat { c.half() } else { c.spread },
-                flat: c.flat,
-                before: c.before(),
-                side: c.flat && c.is_from().is_some(),
-            };
+            let eye = eye_of(c);
             ui.within(*area, |ui| {
                 self.marks(ui, i, *area, top_of(whole, *area), c, &parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid());
+                if i == self.look.at {
+                    self.tool_marks(ui, *area, c);
+                    self.pressed_keys(ui, *area);
+                }
                 if views.len() > 1 && i == self.look.at {
                     ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
                 }
@@ -160,6 +107,11 @@ impl Inside {
                 hidden,
                 picked: self.now.picked.clone(),
                 active: self.now.active.clone().filter(|a| self.is_picked.contains(a)),
+                hover: self
+                    .picking
+                    .hover
+                    .clone()
+                    .filter(|h| i == self.look.at && !self.is_picked.contains(h)),
                 eye,
                 colors: look.shading == Shading::Color,
                 grid: look.grid && look.overlays,
@@ -176,7 +128,7 @@ impl Inside {
         self.menus(
             ui,
             &mut bar,
-            &["View", "Navigate", "Overlays", "Select", "Add", "Object"],
+            &["View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object"],
         );
         for (id, icon) in [
             ("shade_color", "shading_texture"),
@@ -185,65 +137,6 @@ impl Inside {
         ] {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
-        }
-    }
-
-    /// Picks what is clicked, or all in a box.
-    fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
-        let camera = self.look.view().camera;
-        let Some(mouse) = ui.mouse() else { return };
-        if touch.pressed && ui.held(Button::Left) {
-            self.start = Some(mouse);
-        }
-        let Some(start) = self.start else { return };
-        let low = [start[0].min(mouse[0]), start[1].min(mouse[1])];
-        let area = rect(low[0], low[1], (start[0] - mouse[0]).abs(), (start[1] - mouse[1]).abs());
-        let boxed = area.w.max(area.h) > 4.0;
-        if boxed {
-            ui.framed(area, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
-        }
-        if ui.held(Button::Left) {
-            return;
-        }
-        self.start = None;
-        if std::mem::take(&mut self.hand.zooms) {
-            if boxed {
-                self.zoom_to(ui, view, area, parts);
-            }
-            return;
-        }
-        let (shows, picks) = (self.shows(self.look.at), self.look.view());
-        let shape = |p: &Part| p.selectable && picks.picks.shapes && picks.shows.shapes && shows(&p.object);
-        let empty = |e: &Empty| e.selectable && picks.picks.empties && picks.shows.empties && shows(&e.object);
-        let how = match (ui.input.shift, ui.input.ctrl, boxed) {
-            (true, _, false) | (_, true, _) => "toggle",
-            (true, _, true) => "more",
-            _ => "new",
-        };
-        let found: Vec<Name> = if boxed {
-            let seen = |at| on_screen(&camera, view, at).is_some_and(|p| area.has(p));
-            let middle = |p| {
-                let (low, high) = Parts::bounds(std::iter::once(p))?;
-                Some(std::array::from_fn(|i| (low[i] + high[i]) / 2.0))
-            };
-            let shapes = parts.all.iter().filter(|p| shape(p) && middle(p).is_some_and(seen));
-            let empties = parts.empties.iter().filter(|e| empty(e) && seen(e.frame.at));
-            let shapes = shapes.map(|p| &p.object);
-            shapes.chain(empties.map(|e| &e.object)).cloned().collect()
-        } else {
-            // the lines of an empty lie over everything, so they are picked first
-            let near = |e: &&Empty| {
-                empty(e)
-                    && lines_of(e)
-                        .any(|ends| line_on_screen(&camera, view, ends).is_some_and(|[a, b]| beside(mouse, a, b) < 6.0))
-            };
-            let [from, way] = camera.ray(pointer(ui, view, mouse).at);
-            let nearest = parts.empties.iter().rfind(near).map(|e| e.object.clone());
-            let hit = || parts.hit_of(from, way, shape).map(|(_, p)| p.object.clone());
-            nearest.or_else(hit).into_iter().collect()
-        };
-        if !(found.is_empty() && (how != "new" || self.now.picked.is_empty())) {
-            self.select(&found, how);
         }
     }
 }
@@ -271,12 +164,4 @@ fn split(whole: Rect, many: usize) -> Vec<Rect> {
 /// Where the words of a view begin: under the menus, if they are over it.
 fn top_of(whole: Rect, area: Rect) -> f32 {
     if area.y > whole.y { 8.0 } else { HEADER }
-}
-
-/// How far a point is from a line between two others.
-fn beside(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (way, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-    let long = (way[0] * way[0] + way[1] * way[1]).max(1e-6);
-    let on = ((way[0] * to[0] + way[1] * to[1]) / long).clamp(0.0, 1.0);
-    (to[0] - way[0] * on).hypot(to[1] - way[1] * on)
 }

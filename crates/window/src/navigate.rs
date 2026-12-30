@@ -737,7 +737,9 @@ impl Inside {
         }
         if let Some(mut grip) = self.hand.grip.take() {
             if !ui.held(grip.button) {
-                if !grip.began
+                if !grip.began && grip.button == Button::Left {
+                    self.list_under(ui, view, parts);
+                } else if !grip.began
                     && grip.centers
                     && let Some(mouse) = ui.mouse()
                 {
@@ -808,12 +810,13 @@ impl Inside {
 
     /// A tool that is being dragged goes on from where it is when the view moves under it.
     fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect) {
-        if let Some((drag, true)) = &mut self.drag
+        if let Some(run) = self.drag.as_mut().filter(|r| r.inside)
             && let Some(mouse) = ui.mouse()
         {
             let by = ui.moved();
             let from = pointer(ui, view, [mouse[0] - by[0], mouse[1] - by[1]]);
-            drag.view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
+            run.drag
+                .view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
         }
     }
 

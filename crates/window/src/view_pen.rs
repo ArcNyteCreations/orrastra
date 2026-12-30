@@ -79,7 +79,7 @@ impl ViewPen {
             !kept
                 .last
                 .as_ref()
-                .is_some_and(|l| l.shown.same(shown) && l.size == *size)
+                .is_some_and(|l| l.shown.same_but_hover(shown) && l.size == *size)
         };
         let moves: Vec<bool> = self.views.iter().zip(views).map(is_new).collect();
         let whole: f32 = self
@@ -105,6 +105,7 @@ impl ViewPen {
                 fewer: kept.fewer,
                 parts: None,
             });
+            last.shown.hover.clone_from(&shown.hover);
             // a strip of one view at a time
             if last.fewer > 1 && last.since.elapsed() >= RESTS && !self.viewer.waits() && !part_drawn {
                 let (part, parts) = last

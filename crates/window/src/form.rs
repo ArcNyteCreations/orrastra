@@ -2,8 +2,8 @@
 //! What floats over the window: search, the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, State, Who, search};
-use orrastra_scene::{Kind, Map, Setting, Value};
+use orrastra_core::{Args, Ask, Command, State, Who, count_pattern, saved as saved_selections, search};
+use orrastra_scene::{Kind, Map, Name, Setting, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
 
@@ -15,6 +15,8 @@ pub struct Form {
     fresh: bool,
     /// It was done already: every change does it over.
     done: bool,
+    /// What there is to choose from, for a name that has to be there already.
+    names: Vec<Name>,
 }
 
 pub enum Answer {
@@ -37,7 +39,18 @@ impl Form {
             // a script can pick something else while the name is being typed
             values.set("objects", Value::Text(object.clone()));
         }
+        let saved = command.inputs.iter().any(|i| *i.id == *"name")
+            && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
+        let names: Vec<Name> = if saved {
+            saved_selections(&now.scene).into_iter().map(|s| s.0).collect()
+        } else {
+            vec![]
+        };
+        if let Some(first) = names.first() {
+            values.set("name", Value::Text(first.clone()));
+        }
         Form {
+            names,
             command,
             values,
             fresh: true,
@@ -53,14 +66,24 @@ impl Form {
             values: last.args.0.clone(),
             fresh: true,
             done: true,
+            names: vec![],
         })
+    }
+
+    /// The few things an input can be.
+    fn choices(&self, input: &Setting) -> Option<Vec<Name>> {
+        match &input.kind {
+            Kind::Choice(all) => Some(all.to_vec()),
+            _ if *input.id == *"name" && !self.names.is_empty() => Some(self.names.clone()),
+            _ => None,
+        }
     }
 
     /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened, and what was
     /// done stays done to the same things.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
-            "new" => false,
+            "new" | "among" => false,
             "objects" | "nodes" => !self.done && self.command.id != "rename",
             "object" | "to" | "node" | "source" | "target" => !self.done,
             // numbers that were left out: there is nothing to go on from
@@ -184,7 +207,7 @@ impl Inside {
                 None if f.args == Args::default() => self.go(ui, f.command.id),
                 None => self.desk.ask(Ask {
                     id: f.command.id.into(),
-                    args: f.args.clone(),
+                    args: self.in_this_view(f.command, f.args.clone()),
                     drag: None,
                 }),
             }
@@ -196,13 +219,16 @@ impl Inside {
 
     fn form_box(&mut self, ui: &mut Ui, whole: Rect) {
         let id = Id::of("form");
+        let hidden = self.drawn_in(self.look.at, &self.parts.get()).1;
         let Some(form) = &mut self.form else { return };
         let asked = form.asked();
         let before = form.values.clone();
         if form.fresh {
             form.fresh = false;
             ui.open(id, whole);
-            let text = asked.iter().find(|i| matches!(i.kind, Kind::Text) && !form.done);
+            let text = asked
+                .iter()
+                .find(|i| matches!(i.kind, Kind::Text) && !form.done && form.choices(i).is_none());
             if let Some(first) = text {
                 let value = form
                     .values
@@ -217,7 +243,25 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        let mut area = middle(whole, 460.0, 112.0 + asked.len() as f32 * 36.0);
+        // so many choices beside each other
+        const ACROSS: usize = 4;
+        let rows = |form: &Form| -> usize {
+            let rows = |i: &&Setting| form.choices(i).map_or(1, |all| all.len().div_ceil(ACROSS).max(1));
+            asked.iter().map(rows).sum()
+        };
+        let mut area = middle(whole, 460.0, 112.0 + rows(form) as f32 * 36.0);
+        let mut help = form.command.help.to_owned();
+        if form.command.id == "select_pattern"
+            && let Some(pattern) = form.values.text("pattern").filter(|p| !p.trim().is_empty())
+        {
+            use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+            let number = BuildHasherDefault::<DefaultHasher>::default().hash_one(&**pattern);
+            let (now, pattern) = (self.now.clone(), pattern.clone());
+            let work = move |_: &usize, _: &orrastra_core::Job| Ok(count_pattern(&now, &pattern, |o| !hidden.contains(o)));
+            self.counted
+                .keep_up(&self.desk, "Counting", (self.now.version, number), work);
+            help = format!("{} found", self.counted.get());
+        }
         if form.done {
             // beside what it changes, not over it
             (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
@@ -227,29 +271,37 @@ impl Inside {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
             ui.label(inner.top(22.0), name, Face::Strong, t::TITLE, t::TEXT);
-            ui.label(inner.top(24.0), form.command.help, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            ui.label(inner.top(24.0), &help, Face::Plain, t::SMALL, t::TEXT_FAINT);
             inner.top(4.0);
             for input in asked {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
                 let me = id.and(&*input.id);
                 ui.label(row.left(110.0), &input.name, Face::Plain, t::BODY, t::TEXT_SOFT);
-                match &input.kind {
-                    Kind::Choice(all) => {
-                        let now = form
-                            .values
-                            .get(&input.id)
-                            .and_then(Value::text)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
-                        for c in all.iter() {
-                            if ui.button(me.and(&**c), row.left(w), c, now == **c) {
-                                form.values.set(&input.id, Value::Text(c.clone()));
-                            }
-                            row.left(4.0);
+                if let Some(all) = form.choices(input) {
+                    let now = form
+                        .values
+                        .get(&input.id)
+                        .and_then(Value::text)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let across = all.len().min(ACROSS) as f32;
+                    let w = (row.w - 4.0 * (across - 1.0)) / across;
+                    let whole = row;
+                    for (i, c) in all.iter().enumerate() {
+                        if i > 0 && i % ACROSS == 0 {
+                            row = inner.top(30.0);
+                            inner.top(6.0);
+                            (row.x, row.w) = (whole.x, whole.w);
                         }
+                        if ui.button(me.and(&**c), row.left(w), c, now == **c) {
+                            form.values.set(&input.id, Value::Text(c.clone()));
+                        }
+                        row.left(4.0);
                     }
+                    continue;
+                }
+                match &input.kind {
                     Kind::Switch => {
                         let on = form.values.get(&input.id) == Some(&Value::Bool(true));
                         if ui.check(me, row, &input.name, on) {
@@ -339,13 +391,11 @@ impl Inside {
                 {
                     values.set("value", value);
                 }
+                let given = values.iter().filter(|(_, v)| **v != Value::Null);
+                let args = given.map(|(n, v)| (n.clone(), v.clone())).collect();
                 self.desk.ask(Ask {
                     id: form.command.id.into(),
-                    args: values
-                        .iter()
-                        .filter(|(_, v)| **v != Value::Null)
-                        .map(|(n, v)| (n.clone(), v.clone()))
-                        .collect(),
+                    args: self.in_this_view(form.command, args),
                     drag: None,
                 });
             }

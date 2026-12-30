@@ -4,7 +4,9 @@
 
 mod body;
 mod parts;
+mod pick;
 mod viewer;
 
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
+pub use pick::Region;
 pub use viewer::{Eye, Shown, Viewer};
