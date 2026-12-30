@@ -7,6 +7,7 @@ mod ids;
 mod kinds;
 mod matrix;
 mod objects;
+pub mod one_file;
 pub mod outside;
 mod places;
 mod recipes;

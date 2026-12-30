@@ -8,7 +8,9 @@ use std::process::Command;
 
 use anyhow::Result;
 use orrastra_scene::data::{self, Data, clean_up};
-use orrastra_scene::{FORMAT, How, Map, Name, Node, OLD_APP, Object, Scene, Value, Wire, kind, new_id, older, outside};
+use orrastra_scene::{
+    FORMAT, How, Map, Name, Node, OLD_APP, Object, Scene, Value, Wire, kind, new_id, older, one_file, outside,
+};
 
 fn open(path: &Path) -> Result<Scene> {
     orrastra_scene::open(path, |_| Ok(()))
@@ -450,4 +452,67 @@ fn scenes_of_every_format_open() {
         );
         assert_eq!(scene.top("later"), Some(&Value::from("kept")));
     }
+}
+
+#[test]
+fn a_scene_sent_as_one_file_opens_with_everything() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("Someone");
+    let (mut scene, files) = with_files(&home);
+    big(&mut scene, "b", "1.5 2.5 ".repeat(20_000));
+    let bricks = home.join("shots/a.orrastra.bricks/chunks");
+    fs::create_dir_all(&bricks).unwrap();
+    fs::write(bricks.join("1"), "brick").unwrap();
+    let (from, one) = (home.join("shots/a.orrastra"), folder.path().join("a-packed.orrastra"));
+    save(&scene, &from, None).unwrap();
+    let lost = one_file::pack(&scene, Some(&from), &one, |_| Ok(())).unwrap();
+    assert_eq!(lost, [files[1].clone()]);
+    fs::remove_dir_all(&home).unwrap();
+
+    assert!(one_file::is_packed(&one));
+    let there = one_file::unpack(&one, |_| Ok(())).unwrap();
+    assert!(there.ends_with("a-packed/a.orrastra"), "{there:?}");
+    let text = fs::read_to_string(&there).unwrap();
+    assert!(!text.contains("Someone"), "it says nothing about where it was made");
+    let opened = open(&there).unwrap();
+    assert_eq!(opened.unfilled(), 0);
+    let read = |p: &Name| fs::read_to_string(outside::at_frame(p, 1.0)).ok();
+    let mut all: Vec<_> = opened.outside().keys().map(read).collect();
+    all.sort();
+    assert_eq!(all, [None, Some("hit".into()), Some("oak".into()), Some("one".into())]);
+    assert!(there.with_file_name("a.orrastra.bricks").join("chunks/1").is_file());
+
+    // one that somebody broke, or made to write elsewhere, leaves nothing behind
+    let bytes = fs::read(&one).unwrap();
+    let mut evil = bytes.clone();
+    for at in 0..evil.len() - 8 {
+        if evil[at..].starts_with(b"/files/") {
+            evil[at + 1..at + 6].copy_from_slice(b"../..");
+        }
+    }
+    for (name, bad) in [("short", bytes[..bytes.len() / 2].to_vec()), ("evil", evil)] {
+        let path = folder.path().join(format!("{name}.orrastra"));
+        fs::write(&path, bad).unwrap();
+        assert!(one_file::unpack(&path, |_| Ok(())).is_err());
+        assert!(!folder.path().join(name).exists());
+    }
+    let left = fs::read_dir(folder.path()).unwrap().count();
+    assert_eq!(left, 4, "the packed file, its folder and the two broken ones");
+}
+
+#[test]
+fn collected_files_lie_beside_the_scene() {
+    let folder = tempfile::tempdir().unwrap();
+    let (scene, _) = with_files(&folder.path().join("library"));
+    let path = folder.path().join("film/a.orrastra");
+    fs::create_dir_all(folder.path().join("film/files")).unwrap();
+    fs::write(folder.path().join("film/files/oak.png"), "another oak").unwrap();
+    let new = one_file::collect(&scene, &path, |_| Ok(())).unwrap();
+    assert_eq!(new.len(), 3, "the lost one stays where it was");
+    let scene = scene.with_paths(&new);
+    assert_eq!(one_file::collect(&scene, &path, |_| Ok(())).unwrap().len(), 0);
+    let mut looker = outside::Looker::default();
+    let there = scene.outside().into_keys().filter_map(|p| looker.find(&p));
+    let there: Vec<_> = there.map(|p| fs::read_to_string(p).unwrap()).collect();
+    assert!(there.len() == 3 && there.contains(&"oak".to_owned()), "{there:?}");
 }

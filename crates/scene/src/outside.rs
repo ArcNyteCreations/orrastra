@@ -47,7 +47,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// The folder of a path of either system.
-fn folder_of(path: &str) -> &str {
+pub(crate) fn folder_of(path: &str) -> &str {
     path[..path.len() - file_name(path).len()].trim_end_matches(['/', '\\'])
 }
 
@@ -99,7 +99,7 @@ fn way(folder: &str, file: &str) -> Option<String> {
 }
 
 /// The other way round: where a way from a folder leads.
-fn along(folder: &str, way: &str) -> String {
+pub(crate) fn along(folder: &str, way: &str) -> String {
     let (slash, mut at) = (
         if folder.contains('\\') { "\\" } else { "/" },
         folder.trim_end_matches(['/', '\\']).to_owned(),
@@ -188,15 +188,26 @@ impl Looker {
         if !folder.is_empty() && !self.folder(folder) {
             return None;
         }
-        let Some((before, _, after)) = hashes(path) else {
-            return Path::new(path).is_file().then(|| path.into());
-        };
-        let before = file_name(before);
-        let number = |name: &str| name.strip_prefix(before)?.strip_suffix(after)?.parse::<i64>().ok();
-        let all = fs::read_dir(whole(folder)).ok()?;
-        let numbered = all.filter_map(|e| Some((number(e.as_ref().ok()?.file_name().to_str()?)?, e.ok()?.path())));
-        numbered.min_by_key(|(n, _)| *n).map(|(_, path)| path)
+        if has_frames(path) {
+            return row(path).into_iter().next();
+        }
+        Path::new(path).is_file().then(|| path.into())
     }
+}
+
+/// All numbered files that a path with `####` stands for, in their order.
+pub(crate) fn row(path: &str) -> Vec<PathBuf> {
+    let Some((before, _, after)) = hashes(path) else {
+        return vec![];
+    };
+    let before = file_name(before);
+    let number = |name: &str| name.strip_prefix(before)?.strip_suffix(after)?.parse::<i64>().ok();
+    let all = fs::read_dir(whole(folder_of(path))).into_iter().flatten().flatten();
+    let mut all: Vec<_> = all
+        .filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path())))
+        .collect();
+    all.sort();
+    all.into_iter().map(|(_, path)| path).collect()
 }
 
 /// `change` for every path in a value, also in lists that are kept as text.

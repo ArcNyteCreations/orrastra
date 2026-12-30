@@ -155,7 +155,7 @@ pub(crate) fn folder_of(path: &Path) -> String {
 }
 
 /// Names that Windows can't open again, though some ways of writing them seem to work.
-fn refuses(name: &str) -> Option<String> {
+pub(crate) fn refuses(name: &str) -> Option<String> {
     if let Some(c) = name.chars().find(|c| "<>:\"/\\|?*".contains(*c) || c.is_control()) {
         return Some(format!(
             "A file's name can't have {} in it",
@@ -175,7 +175,7 @@ fn refuses(name: &str) -> Option<String> {
 }
 
 /// What went wrong with a file, with what to do about it.
-fn in_words(e: io::Error, what: &str) -> anyhow::Error {
+pub(crate) fn in_words(e: io::Error, what: &str) -> anyhow::Error {
     let why = match e.kind() {
         io::ErrorKind::NotFound => "It is not there any more, or its folder isn't".into(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full. Make room and try again".into(),
@@ -285,7 +285,7 @@ fn keep_older(path: &Path, many: usize) -> Result<()> {
 }
 
 /// Writes beside the place, then moves it there, so a crash or a full disk never leaves half a file.
-fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
+pub(crate) fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
     let fresh = write_beside(path, what)?;
     let did = swap_in(&fresh, path);
     if did.is_err() {
@@ -295,7 +295,7 @@ fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
 }
 
 /// Writes all of it to a file of its own beside the place, and forces it to the disk.
-fn write_beside(path: &Path, what: &mut impl Read) -> Result<PathBuf> {
+pub(crate) fn write_beside(path: &Path, what: &mut impl Read) -> Result<PathBuf> {
     let fresh = path.with_file_name(format!(".{}.{}", shown(path), std::process::id()));
     let did = (|| {
         step()?;
@@ -311,7 +311,7 @@ fn write_beside(path: &Path, what: &mut impl Read) -> Result<PathBuf> {
     did.map(|()| fresh)
 }
 
-fn swap_in(fresh: &Path, path: &Path) -> Result<()> {
+pub(crate) fn swap_in(fresh: &Path, path: &Path) -> Result<()> {
     let mut tries = 0;
     while let Err(e) = fs::rename(fresh, path) {
         tries += 1;

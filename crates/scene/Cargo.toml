@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 immutable-chunkmap = { version = "2.1", default-features = false }
 orrastra-store = { path = "../store" }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 tempfile = "3"
