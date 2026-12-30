@@ -31,10 +31,10 @@ scenes, made by a script.
 
 ## What these are good for
 
-- Every node result was worked out twice with a different hash seed, and gave the same answer. The renders were not.
+- Every node result was worked out twice with a different hash seed, and gave the same answer. One render was made twice too, the same to the pixel.
 - They came from Linux on a 4-core cloud machine without a graphics card, renders on Mesa's lavapipe. So the times are
   the processor's, for finding a slow spot, not for a race on another PC, and render times were not kept.
-- The pictures still have grain, more in dark scenes, and a second render is not the same to the pixel. Compare shape, light and color, not single pixels.
+- The pictures still have grain, more in dark scenes. Compare shape, light and color, not single pixels.
 
 ## Not here yet
 
