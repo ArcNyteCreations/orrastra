@@ -99,14 +99,13 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Files
 
-- **Our own format and ending: `shot.orrastra`** (since piece 1). Opening `shot.orrun` and saving writes a new file beside it and never touches the old one, so the owner goes on using both apps. The text stays JSON with unknown parts
-  kept. Formats count from 1 under our own name, so a later format of the old app can't be mistaken for ours. Every change of format brings a step that converts the one before, on plain data, in a file of its own; it gets its number when it merges, so pieces side by side don't meet there. Saved scenes of each release are kept and must open.
-- **Big data lies beside it** in `shot.orrastra.data`, in packs. A text of more than 64 KB in a setting goes there and is named by its sum. Most scenes are one file. Save writes only blocks that are not there yet, then the scene file, whole, then swaps it.
-  Older versions share the blocks, so ten of them cost little. A scene from elsewhere never runs a script by being opened.
-- **Pack Into One File** for sending: the scene, its data and the files it uses in one zip; opens the same way.
-- **Files a scene uses** (imports, sounds, characters) are kept with their path both from the scene and in full, size, date and sum. A missing one is a list with *Find*, which looks through a folder by name and sum and mends all of the same folder at once. Nothing is lost while one is missing. A scene copied without its data folder is the same case, and says so.
+Built in piece 6: [DESIGN.md](DESIGN.md), *Scene files*. What later pieces add to it:
+
+- **Every change of format brings a step** that converts the one before, on plain data, in a file of its own (`scene/steps/`). It gets its number when it merges, so pieces side by side don't meet there. A scene of each format is kept in `scene/tests/scenes` and must open.
 - **Pinned results.** A node can be told to keep its result as it is. The result is saved with the scene and used whatever the code or settings do later. *Bake* and "this old town must look exactly the same" are both this.
-- **Bring in from another scene:** objects with all they need, as a copy or a link. Copy and paste between two open Orrastras is the same thing through the clipboard.
+- **Links to other scenes** (piece 21): something brought in that follows its own file. Until then what is brought in is a copy.
+- **How many older files are kept** is one until the preferences have a number for it (piece 17), and so is whether a scene's layout is taken along.
+- **A small picture in the file** for the list of recent files needs a picture of the view without its marks (piece 7 takes one for its sessions).
 
 ### Never lose work
 
@@ -183,7 +182,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 3 | Lost card | `gpu`, `view/viewer.rs`, `app` | |
 | 4 | More old answers | `tests/old-app` | |
 | 5 | Memory and disk | `store`, `jobs` | 2 |
-| 6 | Scene files | `scene` files and steps, `commands/files.rs` | 1, 2 |
+| 6 | Scene files: done, see DESIGN.md | | |
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
 | 9 | Keys, time, constraints | `nodes/channels`, `scene/places.rs`, new `window/time.rs` | 1, 2 |
@@ -232,13 +231,6 @@ numbers. Object places with parents, origins and constraints. A scene with brick
 *Passes if* with a small recipe and a budget of 256 MB, 2 GB of results are made, read back in random order and stay right while the whole process stays under the budget plus 300 MB; a pack cut off at any byte loses only its last block; a changed byte is noticed and worked out again; two Orrastras share the cache, and go on when it is deleted under them, on Windows too; with every thread busy and a budget
 for one job, a thousand jobs of random size all finish; a
 full disk is said in words and nothing else happens. The owner's bay is measured on the owner's PC.
-
-### 6. Scene files
-
-*A person can* open old scenes and save them as new ones with the old file untouched, find missing files, open an older version, bring objects in from another scene, copy and paste between two windows, and send a scene as one file.
-
-*Passes if* all old scenes open with the same data and go through save and open unchanged, unknown parts included; a scene with 1 GB of data saves a small change in under a second; stopping the program at every step of a save leaves the old or the new scene whole; a file moved with
-its folder still finds everything; a scene of a newer Orrastra is never saved over; a scene sent as one file opens on a clean PC with nothing missing.
 
 ### 7. Never lose work
 

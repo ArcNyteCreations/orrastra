@@ -790,7 +790,7 @@ impl Inside {
         let area = middle(whole, 460.0, 116.0);
         let mut did = None;
         ui.above(area, |ui| {
-            let mut inner = head(ui, area, &outside::file_name(&path.to_string_lossy()).to_owned());
+            let mut inner = head(ui, area, outside::file_name(&path.to_string_lossy()));
             let text = "Open it in place of this scene, or copy something of it into this one?";
             ui.label(inner.top(24.0), text, Face::Plain, t::BODY, t::TEXT_FAINT);
             let mut foot = inner.cut_bottom(30.0);

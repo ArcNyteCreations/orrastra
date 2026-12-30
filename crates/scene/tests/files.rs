@@ -204,7 +204,10 @@ fn the_unknown_stays() {
     let text = r#"{"format": {"name": "orrastra-scene", "version": 1}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
         "graph": {"nodes": {"a": {"type": "of_tomorrow", "params": {"é": "\ud83d\ude00"}, "mood": null}},
                   "links": [{"from": "a", "out": "x", "to": "gone", "in": "y", "via": [[1, 2]]}],
-                  "objects": {"a": {"node": "a", "wish": [1, {}]}}, "later": 1}}"#;
+                  "objects": {"a": {"node": "a", "wish": [1, {}], "display": {"as": "wire", "in_front": true}}}, "later": 1},
+        "project": {"name": "film", "file": "../film.project"},
+        "pictures": {"~1": {"made": "painted", "width": 2, "data": "AAEC"}}}"#;
+    // The last ones have their tools in stage 4: how an object is shown, the project a scene is of, a picture made here.
     let mut scene = Scene::read(text).unwrap();
     scene.set_node("b", Node::new("field_box", Default::default(), [0.0, 0.0]));
     scene.add_wire(Wire::new("b", "field", "a", "x"));

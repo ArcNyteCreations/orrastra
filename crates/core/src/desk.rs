@@ -545,7 +545,8 @@ impl Desk {
         self.save_to(state, move || orrastra_scene::next_name(&path), false);
     }
 
-    fn save_to(&self, state: &State, to: impl FnOnce() -> PathBuf + Send + 'static, copy: bool) {
+    /// `to` is asked in the job, once it is this one's turn.
+    pub(crate) fn save_to(&self, state: &State, to: impl FnOnce() -> PathBuf + Send + 'static, copy: bool) {
         let (desk, from) = (self.clone(), state.file.clone().or_else(|| state.beside.clone()));
         let (mut scene, version, opened) = (state.scene.clone(), state.version, state.opened);
         let kept = lock(&self.shared.kept).clone();

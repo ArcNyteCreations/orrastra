@@ -459,7 +459,13 @@ pub(super) fn list() -> Vec<Command> {
                 "Let New start with the scene as it is now",
                 outside(|d, s, _| {
                     let home = d.home().context("There is no folder for your own things")?;
-                    d.save_file(s, home.startup(), true);
+                    let path = home.startup();
+                    let made = move || {
+                        // the first of the person's own things may be this one; a failure is told by the save
+                        let _ = path.parent().map(std::fs::create_dir_all);
+                        path
+                    };
+                    d.save_to(s, made, true);
                     Ok(())
                 }),
             )
