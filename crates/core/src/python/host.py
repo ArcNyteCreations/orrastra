@@ -4,6 +4,8 @@
 import _thread
 import ast
 import builtins
+import codecs
+import io
 import itertools
 import json
 import linecache
@@ -218,9 +220,11 @@ def _watch(addon):
 
 
 def _print_others():
+    # Letters and Windows line ends can come in two halves.
+    whole = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
     with os.fdopen(_others, "rb", buffering=0) as other:
         while text := other.read(65536):
-            _say("print", text.decode("utf-8", "replace"))
+            _say("print", whole.decode(text))
 
 
 def _print_soon():

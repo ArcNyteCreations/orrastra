@@ -113,9 +113,10 @@ fn other_programs_and_odd_values_do_no_harm() {
     let said = run(
         &desk,
         "import os, sys, subprocess, time\nos.system('echo one')\n\
-         subprocess.run([sys.executable, '-c', 'print(\"two\")'])\ntime.sleep(.2)\napp.add_cube()",
+         os.write(1, b'two\\r'); time.sleep(.1); os.write(1, b'\\n')\n\
+         subprocess.run([sys.executable, '-c', 'print(\"three\")'])\ntime.sleep(.2)\napp.add_cube()",
     );
-    assert_eq!(said, "one\ntwo");
+    assert_eq!(said, "one\ntwo\nthree");
     for bad in ["float('nan')", "10**400"] {
         let said = run(&desk, &format!("app.move(by=[{bad}, 0, 0])"));
         assert!(
