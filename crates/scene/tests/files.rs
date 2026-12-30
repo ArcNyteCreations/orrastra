@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Old scenes open, and what is in a file comes out again: the promise about saved scenes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -128,6 +128,10 @@ fn as_it_was(text: &str) -> Vec<Said> {
     .collect()
 }
 
+fn said_by(scene: &Scene) -> Said {
+    said(&Value::read(&scene.write()).unwrap())
+}
+
 /// All a scene says but for the table of its outside files, which is made anew in every save.
 fn but_files(scene: &Scene) -> Said {
     let Value::Map(mut all) = Value::read(&scene.write()).unwrap() else {
@@ -161,6 +165,26 @@ fn every_old_scene_opens_and_nothing_is_lost() {
         assert_eq!(but_files(&again), but_files(&scene), "{path:?}: saved and opened");
         assert_eq!(fs::read_to_string(&path).unwrap(), before, "the old file is as it was");
         assert_eq!(Scene::read(&written).unwrap().write(), written, "{path:?}");
+        // all of it as a piece, under other ids: everything still finds everything
+        let all = |ids: Vec<&Name>| ids.into_iter().cloned().collect::<Vec<_>>();
+        let objects = all(scene.objects().iter().map(|(id, _)| id).collect());
+        let nodes = all(scene.nodes().iter().map(|(id, _)| id).collect());
+        let piece = scene.piece(
+            &objects,
+            &nodes,
+            &all(scene.collections().iter().map(|(id, _)| id).collect()),
+        );
+        let new: HashMap<Name, Name> = piece.ids().into_iter().zip((1..).map(new_id)).collect();
+        let back = new.iter().map(|(old, new)| (new.clone(), old.clone())).collect();
+        let other = piece.with_ids(&new);
+        assert!(
+            piece.left_behind().is_empty() && other.left_behind().is_empty(),
+            "{path:?}"
+        );
+        assert_eq!(said_by(&other.with_ids(&back)), said_by(&piece), "{path:?}");
+        for id in &objects {
+            assert_eq!(other.world(&new[id]), scene.world(id), "{path:?}: {id}");
+        }
         for (name, node) in scene.nodes().iter() {
             if node.kind.is_empty() || node.kind.starts_with("asset.") {
                 continue; // a change to another file's node, or a type the scene brings itself

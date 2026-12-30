@@ -180,6 +180,12 @@ struct Reads {
     again: bool,
 }
 
+/// For the clipboard: a piece of a scene, and the names of what is in it for programs that only know text.
+pub struct Copied {
+    pub piece: String,
+    pub names: String,
+}
+
 struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
@@ -188,6 +194,7 @@ struct Shared {
     /// What windows keep in the file outside undo, and the opened scene it belongs to.
     kept: Mutex<(u64, Map)>,
     notice: Mutex<Option<Notice>>,
+    copied: Mutex<Option<Copied>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
     jobs: Jobs,
@@ -225,6 +232,7 @@ impl Desk {
                 behind: AtomicU64::new(0),
                 kept: Mutex::default(),
                 notice: Mutex::default(),
+                copied: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
                 jobs,
@@ -314,6 +322,17 @@ impl Desk {
     /// The steps there are to undo and redo.
     pub fn history(&self) -> Arc<History> {
         lock(&self.shared.history).clone()
+    }
+
+    /// Has the clipboard take a piece of the scene.
+    pub(crate) fn copied(&self, piece: String, names: String) {
+        *lock(&self.shared.copied) = Some(Copied { piece, names });
+        self.wake();
+    }
+
+    /// What goes to the clipboard now. Whoever has the clipboard takes it.
+    pub fn take_copied(&self) -> Option<Copied> {
+        lock(&self.shared.copied).take()
     }
 
     pub fn notice(&self) -> Option<Notice> {
@@ -746,10 +765,7 @@ impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
         let command = command(&ask.id).ok_or_else(|| anyhow!("There is no command {}", ask.id))?;
         if let Run::Outside(run) = command.run {
-            if let Some(why) = (command.refuses)(&self.state) {
-                bail!(why);
-            }
-            let args = command.fill(&ask.args)?;
+            let args = command.inputs(&self.state, &ask.args)?;
             match command.id {
                 "undo" => self.back(desk, 1, true),
                 "redo" => self.back(desk, 1, false),

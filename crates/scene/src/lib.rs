@@ -10,6 +10,7 @@ mod matrix;
 mod objects;
 pub mod one_file;
 pub mod outside;
+mod piece;
 mod places;
 mod recipes;
 mod scene;

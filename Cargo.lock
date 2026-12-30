@@ -1941,6 +1941,7 @@ dependencies = [
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-store",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

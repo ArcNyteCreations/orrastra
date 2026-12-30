@@ -129,12 +129,16 @@ impl Node {
     }
 
     fn read(value: Value) -> Result<Node> {
-        let Value::Map(all) = value else {
-            bail!("it is not a group of settings");
-        };
+        match value {
+            Value::Map(all) => Ok(Node::of(all)),
+            _ => bail!("it is not a group of settings"),
+        }
+    }
+
+    pub(crate) fn of(all: Map) -> Node {
         // A layer's change to a node of another file has no type of its own.
         let kind = all.text("type").cloned().unwrap_or_default();
-        Ok(Node { kind, all })
+        Node { kind, all }
     }
 
     /// What the file says about it, all of it.
@@ -380,6 +384,26 @@ impl Scene {
     /// The scene's own settings and everything else outside the graph, by the names of the file.
     pub fn top(&self, name: &str) -> Option<&Value> {
         self.top.get(name).filter(|_| name != "graph")
+    }
+
+    /// What the graph has besides nodes, wires, objects and collections: "assets", nodes that are made of nodes, and "nets", the
+    /// frames around nodes.
+    pub(crate) fn graph_part(&self, name: &str) -> Option<&Map> {
+        self.graph.map(name)
+    }
+
+    pub(crate) fn set_graph_part(&mut self, name: &str, what: Map) {
+        if !what.is_empty() || self.graph.get(name).is_some() {
+            self.has("nodes");
+            self.graph.set(name, Value::Map(what));
+        }
+    }
+
+    /// Takes everything out of the graph.
+    pub(crate) fn graph_clear(&mut self) {
+        let empty = Scene::default();
+        let top = std::mem::take(&mut self.top);
+        *self = Scene { top, ..empty };
     }
 
     /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.

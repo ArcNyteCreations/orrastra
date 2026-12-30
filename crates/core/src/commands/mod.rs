@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+mod bring;
 mod collections;
 mod files;
 mod hiding;
@@ -465,6 +466,7 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
 static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        bring::list(),
         history::list(),
         select::list(),
         view::list(),

@@ -135,6 +135,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_parent_jump", objects("Cube")),
         ("parent_to_empty", args([])),
         ("add_empty", args([])),
+        ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),
         ("clear_location", args([])),
@@ -186,6 +187,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     ]
 }
 
+const PIECE: &str =
+    r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
 const NODE: &str = "~00000000000000000000000abc";
 
 /// What a journal after a crash, scripts and recorded sessions rest on: a command is data, and gives the same again.

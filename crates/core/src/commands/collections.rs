@@ -390,7 +390,7 @@ pub(super) fn label_of(edit: &Edit, id: &Name) -> Name {
 }
 
 /// A name no other collection has: `Leg`, then `Leg.001`, as objects are named.
-fn free_label(scene: &Scene, like: &str) -> String {
+pub(super) fn free_label(scene: &Scene, like: &str) -> String {
     let all = scene.collections().iter();
     let taken: HashSet<&str> = all.map(|(id, c)| &**c.label().unwrap_or(id)).collect();
     if !taken.contains(like) {
