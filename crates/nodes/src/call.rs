@@ -7,8 +7,8 @@ use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{NodeKind, Scene, Value};
 
-use crate::Data;
-use crate::Upstream;
+use crate::values::{identity, taken_apart};
+use crate::{Data, Matrix, Upstream};
 
 /// How a type of node is worked out.
 pub struct NodeCode {
@@ -123,9 +123,12 @@ impl Call<'_> {
         here.map(|(_, data)| data).filter(|data| !matches!(data, Data::Nothing))
     }
 
-    /// A value that is wired in, as this kind.
+    /// A value that is wired in, as this kind. A matrix is no number: only its rotation can be used as one.
     pub fn wired(&self, input: &str, kind: ValueKind) -> Option<Formula> {
-        self.any(input).map(|formula| formula.to(kind))
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) if kind == ValueKind::Rotation => Some(taken_apart(matrix)[1].clone()),
+            _ => self.any(input).map(|formula| formula.to(kind)),
+        }
     }
 
     /// A value that is wired in, of whatever kind.
@@ -145,29 +148,69 @@ impl Call<'_> {
         wired.unwrap_or_else(|| Formula::number(self.number(id)))
     }
 
+    pub fn whole(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Whole);
+        wired.unwrap_or_else(|| Formula::fixed(&[self.number(id)], ValueKind::Whole))
+    }
+
+    pub fn yes(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Yes);
+        wired.unwrap_or_else(|| Formula::yes(self.on(id)))
+    }
+
     /// The vector that is wired in, else the setting of the same name.
     pub fn vector(&self, id: &str) -> Formula {
         let wired = self.wired(id, ValueKind::Vector);
         wired.unwrap_or_else(|| Formula::vector(self.numbers(id)))
     }
 
-    /// The rotation that is wired in, else the angles of the setting, which are in degrees.
+    pub fn color(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Color);
+        wired.unwrap_or_else(|| Formula::fixed(&self.numbers::<3>(id), ValueKind::Color))
+    }
+
+    /// The vector that is wired in, else where each row is.
+    pub fn place(&self, id: &str) -> Formula {
+        self.wired(id, ValueKind::Vector).unwrap_or_else(Formula::place)
+    }
+
+    /// An angle in radians. Settings have degrees, wires radians, as in Blender.
+    pub fn angle(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Number);
+        wired.unwrap_or_else(|| Formula::number(self.number(id).to_radians()))
+    }
+
+    /// The rotation that is wired in, else the setting with its three angles.
     pub fn turn(&self, id: &str) -> Formula {
         self.wired(id, ValueKind::Rotation).unwrap_or_else(|| {
-            let angles = self.numbers::<3>(id).map(f64::to_radians);
-            Formula::vector(angles).to(ValueKind::Rotation)
+            let half = self.numbers::<3>(id).map(|x| x.to_radians() * 0.5);
+            let ([x, y, z], [a, b, c]) = (half.map(libm::sin), half.map(libm::cos));
+            let all = [
+                a * b * c + x * y * z,
+                x * b * c - a * y * z,
+                a * y * c + x * b * z,
+                a * b * z - x * y * c,
+            ];
+            Formula::fixed(&all, ValueKind::Rotation)
         })
     }
 
     /// The matrix that is wired in, else one that changes nothing.
-    pub fn matrix(&self, input: &str) -> Result<Box<[[Formula; 4]; 4]>> {
+    pub fn matrix(&self, input: &str) -> Result<Box<Matrix>> {
         match self.all(input).next() {
             Some(Data::Matrix(matrix)) => Ok(matrix.clone()),
-            Some(_) => bail!("The input {input} takes a matrix"),
-            None => Ok(Box::new(std::array::from_fn(|row| {
-                std::array::from_fn(|k| Formula::number(f64::from(u8::from(row == k))))
-            }))),
+            Some(_) => bail!("{input} takes a matrix"),
+            None => Ok(Box::new(identity())),
         }
+    }
+
+    /// The text that is wired in, else the setting of the same name.
+    pub fn text(&self, id: &str) -> Arc<str> {
+        let wired = self.all(id).find_map(|data| match data {
+            Data::Text(text) => Some(text.clone()),
+            _ => None,
+        });
+        wired.unwrap_or_else(|| self.word(id).into())
     }
 
     /// All geometries that come into an input, their copies as they are.

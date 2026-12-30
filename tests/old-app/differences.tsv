@@ -1,0 +1,7 @@
+type	case	why ours is another
+value_clamp	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_clamp	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_curve	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_curve	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_mix	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_mix	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later

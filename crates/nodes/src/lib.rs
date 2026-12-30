@@ -32,12 +32,20 @@ pub enum Data {
     Value(Formula),
     Field(Arc<Shape>),
     /// How to turn and move something: the rows of a matrix, each number a formula.
-    Matrix(Box<[[Formula; 4]; 4]>),
+    Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
+    Text(Arc<str>),
+    Bundle(Arc<Bundle>),
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
     Facts(Facts),
 }
+
+/// Four rows of four numbers.
+pub type Matrix = [[Formula; 4]; 4];
+
+/// Things by name, in the order they were put in.
+pub type Bundle = Vec<(Arc<str>, Data)>;
 
 impl From<Geometry> for Data {
     fn from(geometry: Geometry) -> Data {
@@ -56,6 +64,6 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    let points = points::CODES.iter().copied();
-    points.chain([shapes::CODES, values::CODES]).flatten()
+    let all = points::CODES.iter().chain(values::CODES).copied();
+    all.chain([shapes::CODES]).flatten()
 }
