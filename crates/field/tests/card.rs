@@ -112,6 +112,7 @@ impl Dice {
                     wall,
                     copies,
                     spacing: 2.3 * half[0],
+                    block: self.one_in(3),
                 },
                 join: if first || self.one_in(4) { Join::Add } else { Join::Cut },
                 seam: self.edge(40.0), // as far as the slider goes
@@ -155,6 +156,7 @@ impl Dice {
             wall: 0.0,
             copies,
             spacing,
+            block: false,
         };
         let up = |x, y| Place::on([x, y, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
         let mut steps = vec![Step {
@@ -347,6 +349,7 @@ fn flat_places_beside_a_drawn_outline_stay_flat() {
                 wall: 0.0,
                 copies: 1,
                 spacing: 0.0,
+                block: false,
             },
             join: Join::Add,
             seam: Edge::SHARP,

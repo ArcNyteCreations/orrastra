@@ -5,7 +5,7 @@ module field;
 
 public struct Step
 {
-    float3 at; uint bits;        // sides in the low 8, then: cut, and which edges are flat
+    float3 at; uint bits;        // sides in the low 8, then: cut, which edges are flat, and a block
     float3 x; float half_x;
     float3 y; float half_y;
     float3 out; float corner;
@@ -13,7 +13,7 @@ public struct Step
     float wall, seam, spacing, copies;
 }
 
-static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000;
+static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000, BLOCK = 0x2000;
 static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
@@ -143,6 +143,15 @@ float solid(Field f, Step* s, float3 p)
     else
     {
         if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
+        if ((s.bits & BLOCK) != 0)
+        {
+            // every edge bevelled alike: the ends meet the sides as they were before their corners were cut
+            float2 sides_ = abs(l.xy) - float2(s.half_x, s.half_y);
+            float uncut = max(sides_.x, sides_.y);
+            v = both(sides_.x, sides_.y, s.corner, (s.bits & FLAT_CORNER) != 0);
+            v = max(v, both(uncut, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0));
+            return max(v, both(uncut, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0));
+        }
         if (sides == 0) v = both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0);
         else if (sides == 1) v = length(l.xy) - s.half_x;
         else if (sides != DRAWN) v = regular(l.xy, sides, s.half_x, s.half_y, s.corner);

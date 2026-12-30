@@ -33,12 +33,14 @@ NODES = {
     "soft": ("field_boolean", dict(mode="union", seam="round", radius=0.02)),
     "cone": ("field_cone", dict(bottom_radius=0.1, top_radius=0.03, height=0.3, center=(0.05, 0.0, 0.1))),
     "peak": ("field_boolean", dict(mode="union", seam="sharp")),
+    "crate": ("field_box", dict(size=(0.2, 0.16, 0.12), corner_radius=0.05, corner_style="flat", center=(0.3, 0.1, 0.0),
+              rotation=(15.0, 40.0, 70.0))),
 }  # fmt: skip
 WIRES = [("arrow", "cut", "a"), ("bar", "cut", "b"), ("cut", "there", "field"), ("plate", "wired", "a"), ("cable", "wired", "b"),
          ("wired", "waits", "field"), ("there", "twice", "field"), ("disk", "holed", "a"), ("bar", "holed", "b"),
          ("cut", "both", "a"), ("holed", "both", "b"), ("both", "less", "a"), ("clockwise", "less", "b"), ("arrow", "pair", "a"), ("plate", "pair", "b"),
          ("pair", "soft", "a"), ("holed", "soft", "b"), ("cone", "peak", "a"), ("cut", "peak", "b")]  # fmt: skip
-OBJECTS = ["arrow", "clockwise", "six", "plate", "disk", "cable", "loop", "there", "waits", "twice", "both", "less", "soft", "peak"]
+OBJECTS = ["arrow", "clockwise", "six", "plate", "disk", "cable", "loop", "there", "waits", "twice", "both", "less", "soft", "peak", "crate"]
 
 
 def main(out):

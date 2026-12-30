@@ -75,6 +75,7 @@ impl Cut {
                 wall: if groove { self.width } else { 0.0 },
                 copies: self.copies,
                 spacing: self.spacing,
+                block: false,
             },
             join: if raise { Join::Add } else { Join::Cut },
             seam: if raise { self.floor } else { bevel },
@@ -110,6 +111,7 @@ pub fn block() -> Vec<Step> {
         wall: 0.0,
         copies: 1,
         spacing: 0.0,
+        block: false,
     };
     let add = |solid, seam| Step {
         solid,
