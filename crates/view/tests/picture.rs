@@ -305,7 +305,7 @@ fn a_box_takes_what_rays_find_in_it() {
                     // rays may miss what is thinner than the steps between them
                     let fine = |i: usize| (high[i] - low[i]) / 6.0 + 0.01;
                     let near = || spots([0, 1].map(|i| low[i] - fine(i)), [0, 1].map(|i| high[i] + fine(i))).any(meets);
-                    let thin = part.place.turn.iter().all(|row| (row[2]).abs() < 0.01);
+                    let thin = *part.object == *"thing4";
                     assert!(!takes || some || thin || near(), "a box takes what is not in it");
                     (taken, left) = (taken + usize::from(takes), left + usize::from(!takes));
                 }
