@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The same trial for every window: what a hand does in it, for how long, and how fast the window was meanwhile. The window
+//! The speed trial: what a hand does in the window, for how long, and how fast the window was meanwhile. The window
 //! makes the mouse and the keys itself, through its toolkit's own way in, since only it knows where things are.
 
 use std::fmt::Write;

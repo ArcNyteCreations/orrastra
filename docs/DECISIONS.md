@@ -41,7 +41,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   looks for shadows. Measured on an RTX 4090 (December 30, 2026, one part, one ray a pixel, off screen): all 114 cases keep up with the hand, at 2560 x 1440 and at
   3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
   little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
-  picture; more than 128 steps; cuts into shapes that are not recipes. The cutting test's ring, strip and letters don't count in the contest below.
+  picture; more than 128 steps; cuts into shapes that are not recipes.
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
@@ -52,7 +52,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
-- **What of `gpu` stays** (end of stage 1): whatever neither the window nor the cutting test uses by then goes.
 - **A lost graphics card** (stage 2, with the scene). Today any graphics error closes the program. `vk::Result` is kept inside each error,
   and everything can be made again from a new `Card`; what is missing is the code that does it, and keeps the scene.
 - **How "the same" is judged against the old app's answers** (stage 2 for data and nodes, stage 3 for pictures).

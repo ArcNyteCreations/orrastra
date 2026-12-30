@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so every window built on
-//! it has the same tools and the same data.
+//! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so a test drives
+//! it just as the window does.
 
 mod clocks;
 mod commands;
@@ -25,7 +25,7 @@ pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
 pub use practice::hall;
 pub use pulse::Pulse;
 pub use python::Python;
-pub use reading::{CARD_WIDTH, Card, LINE, Reading, Row, RowKind, SPREAD};
+pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

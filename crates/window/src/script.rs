@@ -2,7 +2,7 @@
 //! The place to write Python, with what it prints beside it.
 
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Field, Id, Rect, Typed, Ui, theme as t};
+use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, theme as t};
 
 use crate::Inside;
 
@@ -29,13 +29,13 @@ impl Inside {
         area.cut_bottom(8.0);
         let code = area.left(area.w * 0.58);
         area.left(8.0);
-        let how = Field {
+        let how = TextField {
             label: "Python code",
             face: Face::Mono,
             lines: true,
             framed: true,
         };
-        if let Some(Typed::Now(text) | Typed::Done(text)) = ui.field(Id::of("code"), code, &self.script, how) {
+        if let Some(Typed::Now(text) | Typed::Done(text)) = ui.text_field(Id::of("code"), code, &self.script, how) {
             self.script = text;
         }
 

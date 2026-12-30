@@ -5,7 +5,7 @@
 use orrastra_core::{Args, Ask, Command, State, search};
 use orrastra_scene::{Kind, Map, Setting, Value};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Field, Id, Numeric, Rect, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use crate::Inside;
 
@@ -107,13 +107,13 @@ impl Inside {
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(8.0);
-            let how = Field {
+            let how = TextField {
                 label: "Search every tool",
                 face: Face::Plain,
                 lines: false,
                 framed: true,
             };
-            let typed = ui.field(field, inner.top(34.0), &self.search, how);
+            let typed = ui.text_field(field, inner.top(34.0), &self.search, how);
             inner.top(6.0);
             match typed {
                 Some(Typed::Now(text)) => {
@@ -246,7 +246,7 @@ impl Inside {
                         }
                     }
                     _ => {
-                        let how = Field {
+                        let how = TextField {
                             label: &input.help,
                             face: Face::Plain,
                             lines: false,
@@ -258,7 +258,7 @@ impl Inside {
                             .and_then(Value::text)
                             .unwrap_or_default()
                             .to_owned();
-                        match ui.field(me, row, &value, how) {
+                        match ui.text_field(me, row, &value, how) {
                             Some(Typed::Now(text)) => form.values.set(&input.id, text.as_str().into()),
                             Some(Typed::Done(text)) => form.values.set(&input.id, text.as_str().into()),
                             Some(Typed::Enter(text)) => {

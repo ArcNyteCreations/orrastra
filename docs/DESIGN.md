@@ -90,13 +90,13 @@ those the window has read, are sent to a worker to be dropped.
 - Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
 - **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
-  a command with the drag's gesture number. Both windows, scripts and tests drive the very same tool.
+  a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - "Where am I" is one value, the workspace. It decides the tool column and the open panels.
 - Old command names stay where they fit, so old scripts mostly read the same.
 
 ## Jobs
 
-A name, progress, a stop flag and a key. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
+A name, a stop flag and a key. Starting one with a key that is running stops the older one, which is how an edit cancels work it made
 pointless. A job never changes the scene: it hands its result to the scene thread. The window lists what runs
 longer than a moment, with a stop button.
 
@@ -129,7 +129,7 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
 - **The card holds nothing that can't be made again** from the scene and from results on disk. That is what makes a lost card survivable.
 - Everything is drawn into an image. The window only shows it, tests read it.
-- Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's cards stay on the card in their own
+- Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
 
 ## Measuring the window

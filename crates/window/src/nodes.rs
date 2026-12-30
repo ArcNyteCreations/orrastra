@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_core::{CARD_WIDTH, Card, Job, LINE, Panel, Reading, SPREAD, Seen};
+use orrastra_core::{CARD_WIDTH, Job, LINE, NodeCard, Panel, Reading, SPREAD, Seen};
 use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
@@ -82,7 +82,7 @@ fn color(group: &str) -> Color {
     })
 }
 
-fn place(card: &Card) -> Rect {
+fn place(card: &NodeCard) -> Rect {
     rect(card.at[0], card.at[1], CARD_WIDTH, card.height())
 }
 
@@ -153,7 +153,7 @@ fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
 
 fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
     let mut quads = Vec::with_capacity(reading.wires.len() * 12 + reading.cards.len() * 6);
-    let plug = |card: &Card, output, i| {
+    let plug = |card: &NodeCard, output, i| {
         let at = card.plug(output, i);
         [card.at[0] + at[0], card.at[1] + at[1]]
     };
@@ -215,7 +215,7 @@ impl Nodes {
     }
 
     /// Puts these cards in the middle.
-    fn frame<'a>(&mut self, cards: impl Iterator<Item = &'a Arc<Card>>) {
+    fn frame<'a>(&mut self, cards: impl Iterator<Item = &'a Arc<NodeCard>>) {
         let mut all: Option<[f32; 4]> = None;
         for card in cards {
             let r = place(card);
@@ -397,7 +397,7 @@ impl Inside {
             return;
         }
         let at = self.nodes.on_canvas(mouse);
-        let near = |c: &Card| {
+        let near = |c: &NodeCard| {
             let r = place(c);
             r.inside(-PLUG).has(at)
         };
@@ -515,7 +515,7 @@ impl Inside {
                     (start[0] - at[0]).abs(),
                     (start[1] - at[1]).abs(),
                 );
-                let inside = |c: &&Arc<Card>| {
+                let inside = |c: &&Arc<NodeCard>| {
                     let p = place(c);
                     let b = r.both(&p);
                     b.w > 0.0 && b.h > 0.0

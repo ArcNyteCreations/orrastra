@@ -36,15 +36,11 @@ pub const ROW_HOVER: Color = c(0x383838);
 pub const PICKED_TEXT: Color = c(0x4f6a94);
 pub const FILL: Color = c(0xe8912a);
 pub const CANVAS: Color = c(0x212121);
-pub const CANVAS_GRID: Color = c(0x2c2c2c);
 
 pub const RADIUS: f32 = 4.0;
 pub const PANEL_RADIUS: f32 = 6.0;
 pub const SMALL: f32 = 12.0;
 pub const BODY: f32 = 13.0;
 pub const TITLE: f32 = 15.0;
-pub const BAR: f32 = 48.0;
 pub const ROW: f32 = 26.0;
-pub const FIELD: f32 = 28.0;
 pub const TARGET: f32 = 32.0;
-pub const TOOL: f32 = 36.0;

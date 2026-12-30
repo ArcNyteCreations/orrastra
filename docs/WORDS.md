@@ -1,0 +1,54 @@
+# Words
+
+What the names in the code mean. Whoever writes or reads this code, person or AI session, goes by it: a name that points the
+wrong way costs a reader more than no name at all.
+
+## Rules for a new name
+
+1. Blender's word for what Blender has. Otherwise the usual word of the trade (`TextField`, `Camera`, `Buffer`).
+2. One word, one meaning in the whole repo. Before a new public name, search for it. If it is taken, say more (`NodeCard`).
+3. A name says what the thing is or does, not what it is like. If a line of comment is needed to guess it, find another.
+4. A changed meaning needs a changed name, in the same pull request, and a changed line here.
+5. Rename only what misleads or says nothing. Names below that are merely unusual stay; they are used the same way everywhere.
+
+## Words with one fixed meaning
+
+| Word | Means | Not |
+| --- | --- | --- |
+| card, `gpu::Card` | The graphics card | A node in the node editor: that is a node card, `core::NodeCard` |
+| field, `crates/field` | A shape given as distances to its surface | Where text is typed: `ui::TextField` |
+| recipe, step, seam | A shape as solids added and cut in order; one of them; the rounding or bevel where two meet | |
+| node type, `scene::NodeKind` | What a kind of node is: sockets and settings | `scene::Kind` is the type of one setting |
+| state, `core::State` | The scene, what is picked and what is on disk, at one moment. Never changes | |
+| version | The number of a state. Two states with the same number hold the same scene | The file format, which is `FORMAT` |
+| command | A tool as data: a name plus inputs. The one list is `core::commands()` | |
+| ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
+| drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
+| job | Long work on a worker thread. Never changes the scene itself | Work for the card |
+| work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
+| turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| picture | One finished image of the whole window | A frame of an animation |
+| frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
+| part, `view::Part` | One object as the 3D view draws it | `core::Part`: a part of the speed trial. `Work::part`: a named stretch of card time |
+
+## Who is who
+
+| Name | Is |
+| --- | --- |
+| `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
+| `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
+| `core::Reading` | What the panels show of the whole scene (object rows, node cards, wires), worked out by a job for each version |
+| `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
+| `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
+| `core::hall()` | The made-up test scene, the Storage Hall |
+| `gpu::Screen` | The window's surface: shows finished pictures |
+| `gpu::Painter` | The thread that draws. `News` is what it tells the window |
+| `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
+| `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
+| `ui::Brush` | Draws a `Frame` on the thread that draws |
+| `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
+| `ui::Stroke` | A key with what is held beside it |
+| `view::Parts`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; one shape, shared by objects of that shape; what one picture of the view shows; what draws it |
+| `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
+| `window::Pen` | Draws a whole picture: the 3D view with `Viewer`, then the rest with `Brush` |
+| `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

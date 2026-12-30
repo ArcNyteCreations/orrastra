@@ -17,8 +17,5 @@ winit.workspace = true
 [build-dependencies]
 orrastra-slang = { path = "../slang" }
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
-
 [lints]
 workspace = true

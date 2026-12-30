@@ -7,7 +7,7 @@ use crate::lock;
 const EVERY: Duration = Duration::from_millis(5);
 
 /// Measures how long the window stands still. It asks the window's thread for a sign of life, over and over, the way the
-/// toolkit wakes it; the longest time without an answer is the longest stop. It is the same clock for every toolkit.
+/// toolkit wakes it; the longest time without an answer is the longest stop.
 #[derive(Clone)]
 pub struct Pulse(Arc<(Mutex<Beat>, Condvar)>);
 
