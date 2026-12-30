@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Looking around in the 3D views, with the mouse and the keys.
 
-#[allow(dead_code)] // the other tests use the rest
 mod stage;
 
 use orrastra_core::Args;

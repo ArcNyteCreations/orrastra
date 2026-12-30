@@ -15,10 +15,10 @@ pub(crate) const Z: Color = Color::hex(0x2890ff);
 
 impl Inside {
     /// Where the origins of what is picked stand, and whether it is the active object's. No more than `most`.
-    pub(crate) fn origins(&self, most: usize) -> Vec<(V3, bool)> {
+    pub(crate) fn origins(&self, most: usize, which: impl Fn(&Name) -> bool) -> Vec<(V3, bool)> {
         let (scene, active) = (&self.now.scene, self.now.active.as_ref());
         let mut places = Places::new(scene);
-        let picked = self.now.picked.iter().take(most);
+        let picked = self.now.picked.iter().filter(|id| which(id)).take(most);
         let one = |id: &Name| Some((places.frame(id, scene.objects().get(id)?).at, active == Some(id)));
         picked.filter_map(one).collect()
     }
@@ -168,7 +168,7 @@ impl Inside {
         if look.names {
             self.names(ui, i, area, free, camera, parts);
         }
-        for (at, active) in self.origins(MOST) {
+        for (at, active) in self.origins(MOST, |_| true) {
             let Some([x, y]) = on_screen(camera, area, at) else {
                 continue;
             };

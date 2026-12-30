@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D view: the picture, what floats over it, and the mouse in it.
 
+use std::collections::HashSet;
+
 use orrastra_core::{Drag, Pointer, Shading, Tool};
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Id, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Eye, Part, Parts, Shown};
@@ -23,7 +25,9 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
 impl Inside {
     /// Takes hold of what is picked, as G, R and S do. It follows the mouse until a click.
     pub fn begin_drag(&mut self, ui: &mut Ui, tool: Tool) {
-        let origins = self.origins(usize::MAX);
+        let on = self.on.as_ref().and_then(Value::list);
+        let on = on.map(|on| on.iter().filter_map(Value::text).collect::<HashSet<_>>());
+        let origins = self.origins(usize::MAX, |id| on.as_ref().is_none_or(|on| on.contains(&**id)));
         if origins.is_empty() {
             self.desk.tell("Nothing is picked", true);
             return;
@@ -69,7 +73,11 @@ impl Inside {
             let held = (ui.input.ctrl, ui.input.shift);
             if ui.moved() != [0.0; 2] || turned || held != self.held {
                 self.held = held;
-                self.desk.ask(drag.ask(&self.look.view().camera, to));
+                let mut ask = drag.ask(&self.look.view().camera, to);
+                if let Some(on) = &self.on {
+                    ask.args.0.set("objects", on.clone());
+                }
+                self.desk.ask(ask);
             }
         }
         if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) {
@@ -118,7 +126,7 @@ impl Inside {
             ui.say(id, Role::GraphicsObject, &label, *area, |_| {});
             ui.within(*area, |ui| {
                 if self.hand.walk.is_some() {
-                    return self.walk(ui, *area, &parts);
+                    return self.walk_on(ui, *area, &parts);
                 }
                 self.puck(ui, *i, *area, &parts);
                 let dragged = self.drag.is_some();
