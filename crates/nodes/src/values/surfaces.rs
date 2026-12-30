@@ -34,7 +34,7 @@ fn tangent(call: &Call) -> Result<Vec<Data>> {
             (held.point[c], [0, 1].map(|k| round(uv[c][k], 1e6)), normal, way)
         };
         let (mut sums, mut ways) = (HashMap::new(), vec![false; uv.len()]);
-        for corners in Triangles::new(&held).corners {
+        for corners in Triangles::new(&held, &|| here.bench.job.check())?.corners {
             let [a, b, c] = corners.map(|c| held.place[held.point[c]]);
             let [ua, ub, uc] = corners.map(|c| uv[c]);
             let (s, t) = (less(ub, ua), less(uc, ua));

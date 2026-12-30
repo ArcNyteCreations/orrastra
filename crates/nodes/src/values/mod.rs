@@ -11,10 +11,12 @@ mod lists;
 mod maths;
 mod near;
 mod rotations;
+mod scene;
 mod sources;
 mod surfaces;
 mod texts;
 mod textures;
+mod volumes;
 mod writing;
 
 use anyhow::Result;
@@ -35,10 +37,12 @@ pub(crate) const CODES: &[&[NodeCode]] = &[
     maths::CODES,
     near::CODES,
     rotations::CODES,
+    scene::CODES,
     sources::CODES,
     surfaces::CODES,
     texts::CODES,
     textures::CODES,
+    volumes::CODES,
 ];
 
 type Work = fn(&Call) -> Result<Vec<Data>>;

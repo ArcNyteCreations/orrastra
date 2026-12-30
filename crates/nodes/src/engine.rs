@@ -437,9 +437,12 @@ impl Engine {
                 settings,
                 muted: is_muted,
                 time,
+                frame,
+                files,
+                camera,
                 within,
             } => {
-                let upstream = within.as_ref().map(|within| Upstream {
+                let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
                     engine: self,
                     bench,
@@ -453,6 +456,9 @@ impl Engine {
                     settings,
                     inputs: &come,
                     time: *time,
+                    frame: *frame,
+                    files,
+                    camera: camera.as_ref(),
                     upstream,
                 };
                 let needs = match code.sort {

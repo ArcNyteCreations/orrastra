@@ -41,6 +41,8 @@ pub struct Look {
     pub grid: bool,
     pub camera: Camera,
     pub search: bool,
+    /// Set when a box about files is to open: "recent", "older", "files", "unused". The window does it and clears it.
+    pub boxed: Option<&'static str>,
     /// The list of steps to undo is open.
     pub history: bool,
     /// Set when the view, or the node editor under the mouse, is to show these; the window does it and clears it.
@@ -179,6 +181,7 @@ impl Default for Look {
             camera: Camera::FIRST,
             search: false,
             history: false,
+            boxed: None,
             frame: None,
             nodes_seen: None,
             trial: false,

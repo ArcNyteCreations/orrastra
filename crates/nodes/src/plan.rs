@@ -2,9 +2,13 @@
 //! From a scene to what there is to do, with the key of each result. Nothing is worked out here.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
+use orrastra_scene::outside::{self, Print};
+use orrastra_scene::{Map, Name, NodeKind, Scene, Value, kind};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::setting_at;
@@ -31,8 +35,11 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        frame: f64,
+        files: Vec<(&'static str, String)>,
+        camera: Option<Map>,
         /// For a type that has what comes before it worked out itself.
-        within: Option<Within>,
+        within: Option<Box<Within>>,
     },
     /// There already.
     There(Vec<Data>),
@@ -97,6 +104,8 @@ pub(crate) struct Plan {
     found: HashMap<Name, Arc<Spec>>,
     /// Those that change with the frame.
     timed: HashSet<Name>,
+    /// Those that see through the camera.
+    viewers: HashSet<Name>,
     /// By node: whose expressions read its settings.
     read_by: HashMap<Name, HashSet<Name>>,
 }
@@ -108,6 +117,7 @@ impl Plan {
             within,
             found: HashMap::new(),
             timed: HashSet::new(),
+            viewers: HashSet::new(),
             read_by: HashMap::new(),
         }
     }
@@ -124,6 +134,9 @@ impl Plan {
         let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
         if self.within.time != time {
             changed.extend(self.timed.drain());
+        }
+        if camera(&self.within.scene) != camera(&scene) {
+            changed.extend(self.viewers.drain());
         }
         // a wire of a node that is new or of another type now may have led nowhere before
         let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
@@ -261,12 +274,32 @@ impl Plan {
         let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
         let timed = code.reads.iter().any(|reads| match reads {
             Reads::Time => true,
+            Reads::File(_) | Reads::Camera => false,
             Reads::TimeUnless0(id) => {
                 let i = kind.settings.iter().position(|s| *s.id == **id);
                 settings[i.expect("a setting of this type")].number() != Some(0.0)
             }
         });
         let time = (!muted && timed).then_some(self.within.time);
+        let sees = !muted && code.reads.contains(&Reads::Camera);
+        let camera = if sees { camera(scene) } else { None };
+        if sees {
+            self.viewers.insert(name.clone());
+        }
+        let mut files = vec![];
+        let mut by_wire = false;
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::File(setting) = *read else { continue };
+            let place = kind.settings.iter().position(|s| *s.id == *setting);
+            let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
+            let wired = kind.inputs.iter().position(|i| *i.id == *setting);
+            let wired = wired.is_some_and(|i| before.iter().any(|(into, ..)| *into == i));
+            by_wire |= wired;
+            if wired || outside::has_frames(path) {
+                self.timed.insert(name.clone());
+            }
+            files.push((setting, outside::at_frame(path, self.within.time.frame)));
+        }
         let inputs: Vec<_> = before
             .into_iter()
             .map(|(into, from, out)| (into, self.found[&from].clone(), out))
@@ -282,6 +315,24 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if let Some(camera) = &camera {
+            key.text(&Value::Map(camera.clone()).write_short());
+        }
+        if by_wire {
+            // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
+            static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                AtomicU64::new(now.map_or(0, |d| d.as_nanos() as u64))
+            });
+            key.number(NEXT.fetch_add(1, Ordering::Relaxed));
+        }
+        for (_, path) in &files {
+            // with its date: of a big one not all is read
+            match Print::of(Path::new(path)) {
+                Ok(print) => key.number(print.date as u64).bytes(&print.sum.0),
+                Err(_) => key.number(0),
+            };
+        }
         for (into, from, out) in &inputs {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
@@ -292,7 +343,10 @@ impl Plan {
             settings,
             muted,
             time,
-            within: within.then(|| self.within.clone()),
+            frame: self.within.time.frame,
+            files,
+            camera,
+            within: within.then(|| self.within.clone().into()),
         };
         if time.is_some() {
             self.timed.insert(name.clone());
@@ -307,6 +361,16 @@ impl Plan {
             inputs,
         }
     }
+}
+
+/// The camera of the render settings, with the size of the picture it makes.
+fn camera(scene: &Scene) -> Option<Map> {
+    let render = scene.top("render")?.map()?;
+    let mut camera = render.map("camera")?.clone();
+    for size in ["width", "height"] {
+        camera.set(size, render.get(size)?.clone());
+    }
+    Some(camera)
 }
 
 const CIRCLE: &str = "Its wires go in a circle";

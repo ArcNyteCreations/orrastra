@@ -5,3 +5,16 @@
 mod old_app;
 
 pub(crate) use old_app::from_old_app;
+
+use crate::{FORMAT, Map};
+
+/// From each form to the one after it, the first from 1 to 2. For each there is a scene in `tests/scenes`.
+const STEPS: [fn(Map) -> Map; FORMAT as usize - 1] = [
+    |scene| scene, // 2 only adds: big texts beside the file (`data`), a table of outside files (`outside`)
+];
+
+/// Makes the newest form from an older one. One that is newer than ours stays as it is.
+pub(crate) fn up_from(version: i64, scene: Map) -> Map {
+    let done = usize::try_from(version - 1).unwrap_or(0).min(STEPS.len());
+    STEPS[done..].iter().fold(scene, |scene, step| step(scene))
+}

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use anyhow::Result;
+use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Data, NodeCode, Sort, Time, codes};
@@ -188,7 +189,15 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         }
         _ => {}
     }
+    if case.get("final").is_some() {
+        return Ok(Some("the final picture"));
+    }
     let mut scene = Scene::new();
+    if let Some(view) = case.map("view") {
+        let size = ["width", "height"].map(|name| (name.into(), view.get(name).unwrap().clone()));
+        let camera = ("camera".into(), Value::Map(view.clone()));
+        scene.set_top("render", Value::Map(size.into_iter().chain([camera]).collect()));
+    }
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
         if one.map("keys").is_some() || one.get("keys").is_some() {
@@ -316,9 +325,6 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
 fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     let made = SOURCE.get(from);
-    if name == "fog" {
-        return Err("volumes");
-    }
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) {
         let at = format!("{from} at {frame}");
         let which = if SOURCE.contains_key(&at) { &at } else { from };
@@ -342,8 +348,62 @@ fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static 
     Err("wired to a type that is not here yet")
 }
 
+/// The volume of the old answers, made from the ball as the old app did it: the file has not all of its voxels.
+fn fog(bench: &Bench) -> Result<Geometry> {
+    const WIDE: f64 = 0.15;
+    const BAND: f64 = 3.0 * WIDE;
+    let ball = read(bench, "ball.geometry")?.held(bench)?;
+    let on = &|| Ok(());
+    let faces = Triangles::new(&ball, on)?;
+    let facing = Facing::new(&ball, &faces);
+    let (mut voxels, mut distance) = (vec![], vec![]);
+    for i in 0..19 * 19 * 19 {
+        let voxel = [i / 361, i / 19 % 19, i % 19].map(|x| f64::from(x) - 9.0);
+        let p = voxel.map(|x| x * WIDE);
+        let near = faces.nearest(p).unwrap();
+        let far = near.far.sqrt()
+            * if facing.behind(&ball, &faces, p, &near) {
+                -1.0
+            } else {
+                1.0
+            };
+        if far <= BAND {
+            voxels.extend(voxel.map(|x| x as f32));
+            distance.push(far.max(-BAND) as f32);
+        }
+    }
+    assert_eq!(distance.len(), 493, "as many as the old app had");
+    let cuts = Cuts::even(493);
+    let place = voxels.iter().map(|x| (f64::from(*x) * WIDE) as f32).collect();
+    let mut made = Geometry::points(Column::from_vec(bench, &cuts, 3, place)?, cuts.clone());
+    let density = distance.iter().map(|d| (-d / 0.1).clamp(0.0, 1.0)).collect();
+    let numbers = voxels.iter().map(|x| x + 8.0).collect();
+    for (name, size, all) in [
+        ("voxel", 3, numbers),
+        ("density", 1, density),
+        ("distance", 1, distance),
+    ] {
+        made.points.set(name, Column::from_vec(bench, &cuts, size, all)?);
+    }
+    made.points
+        .set_group("gas", Column::from_vec(bench, &cuts, 1, vec![1u8; 493])?);
+    let told: [(&str, &[f32]); 3] = [
+        ("gas_origin", &[-1.275; 3]),
+        ("gas_dx", &[WIDE as f32]),
+        ("outside_distance", &[BAND as f32]),
+    ];
+    for (name, all) in told {
+        let column = Column::from_vec(bench, &Cuts::even(1), all.len(), all.to_vec())?;
+        made.whole.set(name, column);
+    }
+    Ok(made)
+}
+
 /// A source as geometry.
 fn read(bench: &Bench, name: &str) -> Result<Geometry> {
+    if name == "fog.geometry" {
+        return fog(bench);
+    }
     let from = &SOURCE[name];
     let many = |of: &str| from.map("counts").unwrap().get(of).and_then(Value::number).unwrap() as u64;
     let [points, corners, faces] = ["point", "vertex", "prim"].map(many);

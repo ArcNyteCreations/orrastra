@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_scene::{Map, Name, Node, Value, kind};
+use orrastra_scene::{Name, Node, Value, kind};
 
 use crate::{Job, State};
 
@@ -20,9 +20,7 @@ const SHOWN: usize = 3; // settings on a card
 #[derive(Clone, Default)]
 pub struct Reading {
     pub version: u64,
-    /// The object list, as far as the query lets it through.
-    pub rows: Arc<[Row]>,
-    /// How many there are without the query.
+    /// How many objects there are.
     pub objects: usize,
     /// Every node, in the order of the file.
     pub cards: Arc<[Arc<NodeCard>]>,
@@ -30,25 +28,6 @@ pub struct Reading {
     pub places: Arc<HashMap<Name, u32>>,
     /// Card, output, card, input.
     pub wires: Arc<[[u32; 4]]>,
-}
-
-/// One line of the object list.
-#[derive(Clone, Debug)]
-pub struct Row {
-    pub kind: RowKind,
-    /// Its id; for a light its name.
-    pub name: Name,
-    pub label: Name,
-    pub view: bool,
-    pub render: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowKind {
-    Object,
-    /// An object without a shape.
-    Empty,
-    Light,
 }
 
 /// How a node looks in the editor: its card. Not the graphics card, which is `orrastra_gpu::Card`.
@@ -127,65 +106,13 @@ pub(crate) fn short(value: &Value, unit: &str) -> String {
     }
 }
 
-pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Result<Reading> {
+pub(crate) fn read(state: &State, old: &Reading, job: &Job) -> Result<Reading> {
     let scene = &state.scene;
     let mut new = Reading {
         version: state.version,
         objects: scene.objects().len(),
         ..old.clone()
     };
-    // the object list
-    let wanted = query.to_lowercase();
-    let mut rows = vec![];
-    let fits = |row: &Row| wanted.is_empty() || row.label.to_lowercase().contains(&wanted);
-    let mut add = |row: Row| {
-        if fits(&row) {
-            rows.push(row);
-        }
-    };
-    for (i, (id, object)) in scene.objects().iter().enumerate() {
-        if i % 4096 == 0 {
-            job.check()?;
-        }
-        add(Row {
-            kind: if object.node().is_some() {
-                RowKind::Object
-            } else {
-                RowKind::Empty
-            },
-            name: id.clone(),
-            label: scene.label(id).clone(),
-            view: object.is("view"),
-            render: object.is("render"),
-        });
-    }
-    job.check()?;
-    rows.sort_by_cached_key(|r| natural(&r.label));
-    let mut add = |row: Row| {
-        if fits(&row) {
-            rows.push(row);
-        }
-    };
-    let on = |m: &Map, name| m.get(name) != Some(&Value::Bool(false));
-    let lights = scene.top("lighting").and_then(|l| match l {
-        Value::Map(l) => l.get("lights")?.list(),
-        _ => None,
-    });
-    for light in lights.unwrap_or_default() {
-        let Value::Map(light) = light else { continue };
-        let name = light.text("name").cloned().unwrap_or_default();
-        add(Row {
-            kind: RowKind::Light,
-            label: name.clone(),
-            name,
-            view: on(light, "enabled"),
-            render: on(light, "enabled"),
-        });
-    }
-    new.rows = rows.into();
-    if old.version == state.version {
-        return Ok(new); // only the query is new
-    }
     // the cards: those whose node is the same one as before are kept
     let mut cards = Vec::with_capacity(scene.nodes().len());
     let mut same = old.cards.len() == scene.nodes().len();
@@ -215,22 +142,4 @@ pub(crate) fn read(state: &State, old: &Reading, query: &str, job: &Job) -> Resu
     });
     new.wires = wires.collect();
     Ok(new)
-}
-
-/// Sorts `bolt2` before `bolt10`, and `Leg` beside `leg`.
-fn natural(name: &str) -> Vec<(u64, String)> {
-    let mut all = vec![];
-    let mut rest = name;
-    while !rest.is_empty() {
-        let words = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
-        let digits = rest[words..]
-            .find(|c: char| !c.is_ascii_digit())
-            .map_or(rest.len(), |n| words + n);
-        let number = rest[words..digits].parse().unwrap_or(u64::MAX);
-        all.push((0, rest[..words].to_lowercase()));
-        all.push((number, String::new()));
-        rest = &rest[digits..];
-    }
-    all.push((0, name.to_owned())); // so the order is always the same
-    all
 }

@@ -7,7 +7,9 @@ mod commands;
 mod desk;
 mod edit;
 mod family;
+mod home;
 mod look;
+mod outliner;
 mod practice;
 mod pulse;
 mod python;
@@ -17,14 +19,16 @@ mod trial;
 
 pub use clocks::{Clocks, Speeds};
 pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
-pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
+pub use home::{Home, Recent};
 pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
 pub use pulse::Pulse;
 pub use python::Python;
-pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, Row, RowKind, SPREAD};
+pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use tools::{Drag, Pointer, Tool};
 pub use trial::{Part, Trial};
 

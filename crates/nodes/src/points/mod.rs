@@ -10,6 +10,7 @@ mod lay_out;
 mod make;
 mod scatter;
 
+pub(crate) use change::close;
 pub(crate) use curves::{directions, sides};
 
 use std::sync::Arc;

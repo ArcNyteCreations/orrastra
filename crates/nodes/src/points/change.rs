@@ -303,13 +303,13 @@ impl Joined {
 
 /// Points that are close become one with the first of them: a point that nobody took yet takes all after it that are no farther
 /// than `reach`. With `chain`, those near one of them too, and so on. `rows` are the points that take part.
-pub(super) fn close(bench: &Bench, held: &Held, rows: &[u64], reach: f64, chain: bool) -> Result<Vec<usize>> {
+pub(crate) fn close(bench: &Bench, all: &[Vector], rows: &[u64], reach: f64, chain: bool) -> Result<Vec<usize>> {
     const PART: usize = 4096;
     const PARTS: usize = 256;
     let rows: Arc<Vec<usize>> = Arc::new(rows.iter().map(|row| *row as usize).collect());
-    let place: Arc<Vec<Vector>> = Arc::new(rows.iter().map(|row| held.place[*row]).collect());
-    let points = Arc::new(Points::new(place.to_vec()));
-    let mut to = Joined::new(held.place.len());
+    let place: Arc<Vec<Vector>> = Arc::new(rows.iter().map(|row| all[*row]).collect());
+    let points = Arc::new(Points::new(place.to_vec(), &|| bench.job.check())?);
+    let mut to = Joined::new(all.len());
     // what is near is found for many at once, but who takes whom goes by their order
     for first in (0..rows.len()).step_by(PART * PARTS) {
         let (points, place) = (points.clone(), place.clone());
@@ -431,7 +431,7 @@ fn join(call: &Call) -> Result<Vec<Data>> {
             }
             to.all()
         }
-        _ => close(call.bench, &held, &rows, reach, false)?,
+        _ => close(call.bench, &held.place, &rows, reach, false)?,
     };
     Ok(vec![as_one(call.bench, &geometry, &held, &to)?.into()])
 }
@@ -487,7 +487,7 @@ fn normals(call: &Call) -> Result<Vec<Data>> {
             };
             ensure!(other.points.many() > 0, "Wire the geometry to copy from into from");
             let n = vectors(&other, "N", up)?;
-            let near = Points::new(vectors(&other, "P", up)?);
+            let near = Points::new(vectors(&other, "P", up)?, &|| call.bench.job.check())?;
             let (all, parts) = (Arc::new(place.clone()), place.len().div_ceil(4096));
             let blocks = bench.job.share(parts, move |part| {
                 let mix = |p: &Vector| {

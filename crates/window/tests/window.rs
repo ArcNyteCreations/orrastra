@@ -150,7 +150,7 @@ fn closing_asks_about_what_is_not_saved() {
     s.window.chosen(file, Some(&path));
     s.until(|n| !n.changed());
     assert!(s.window.closed());
-    assert_eq!(orrastra_scene::open(&path).unwrap().objects().len(), 1);
+    assert_eq!(orrastra_scene::open(&path, |_| Ok(())).unwrap().objects().len(), 1);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -175,7 +175,7 @@ fn another_scene_takes_no_unsaved_work_away() {
     let file = s.window.wants_file().expect("it has no file yet");
     s.window.chosen(file, Some(&path));
     s.until(|n| !n.changed());
-    let saved = orrastra_scene::open(&path).unwrap();
+    let saved = orrastra_scene::open(&path, |_| Ok(())).unwrap();
     let (_, node) = saved.nodes().iter().next().unwrap();
     assert_eq!(*node.setting("radius").unwrap(), 0.3.into());
     s.click_on("Radius");

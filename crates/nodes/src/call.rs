@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{NodeKind, Scene, Value};
+use orrastra_scene::{Map, NodeKind, Scene, Value, outside};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -28,6 +29,10 @@ pub enum Reads {
     Time,
     /// Only when this setting isn't 0: how fast something moves.
     TimeUnless0(&'static str),
+    /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
+    File(&'static str),
+    /// The camera that the scene is rendered with.
+    Camera,
 }
 
 /// How much a node holds and how long it may take.
@@ -75,6 +80,10 @@ pub struct Call<'a> {
     /// The input, and what comes in there. Several with the same for one that takes several wires.
     pub(crate) inputs: &'a [(usize, Data)],
     pub(crate) time: Option<Time>,
+    pub(crate) frame: f64,
+    /// The settings that name files, and where those are at this moment.
+    pub(crate) files: &'a [(&'static str, String)],
+    pub(crate) camera: Option<&'a Map>,
     pub(crate) upstream: Option<Upstream<'a>>,
 }
 
@@ -108,6 +117,24 @@ impl Call<'_> {
     /// The seconds, or 0 for a type that doesn't read them now.
     pub fn seconds(&self) -> f64 {
         self.time.map_or(0.0, Time::seconds)
+    }
+
+    /// Where the file is that a setting names, for a type that says it reads it.
+    pub fn file(&self, setting: &str) -> Result<PathBuf> {
+        let file = self.files.iter().find(|(s, _)| *s == setting);
+        there(&file.expect("its code says it reads this file").1)
+    }
+
+    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name.
+    pub fn file_named(&self, name: &str) -> Result<PathBuf> {
+        ensure!(!self.files.is_empty(), "This type of node reads no files");
+        there(&outside::at_frame(name.trim(), self.frame))
+    }
+
+    /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture.
+    pub fn camera(&self) -> Result<&Map> {
+        self.camera
+            .ok_or_else(|| anyhow!("The scene has no render camera yet: set one in the render settings"))
     }
 
     /// The graph before it, for a type that has it worked out itself.
@@ -254,6 +281,13 @@ impl Call<'_> {
         let found = self.shapes(input).next().cloned();
         found.ok_or_else(|| anyhow!("Nothing is wired into {input}"))
     }
+}
+
+fn there(path: &str) -> Result<PathBuf> {
+    ensure!(!path.is_empty(), "No file is chosen");
+    ensure!(outside::is_full(path), "Where is {path}? Give the whole path");
+    ensure!(Path::new(path).is_file(), "The file {path} is missing");
+    Ok(path.into())
 }
 
 /// What a muted node gives: for each output, the first input that carries the same.

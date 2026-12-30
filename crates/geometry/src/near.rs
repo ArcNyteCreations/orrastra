@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use anyhow::Result;
 use orrastra_field::{Tree, V3};
 
 use crate::Held;
@@ -27,13 +28,11 @@ fn to_box(p: Vector) -> impl Fn(V3, V3) -> f64 {
 }
 
 impl Points {
-    /// The places are numbers of 32 bits, as columns hold them.
-    pub fn new(place: Vec<Vector>) -> Points {
+    /// The places are numbers of 32 bits, as columns hold them. `stop` is asked now and then, here and below.
+    pub fn new(place: Vec<Vector>, stop: &dyn Fn() -> Result<()>) -> Result<Points> {
         let boxes: Vec<[V3; 2]> = place.iter().map(|p| [small(*p); 2]).collect();
-        Points {
-            tree: Tree::new(&boxes),
-            place,
-        }
+        let tree = Tree::new(&boxes, stop)?;
+        Ok(Points { place, tree })
     }
 
     /// The `many` nearest, the nearest first, each with how far it is, squared. Of two as far, the lower number.
@@ -111,7 +110,7 @@ pub struct OnEdge {
 }
 
 impl EdgeLines {
-    pub fn new(held: &Held, ends: Vec<[usize; 2]>) -> EdgeLines {
+    pub fn new(held: &Held, ends: Vec<[usize; 2]>, stop: &dyn Fn() -> Result<()>) -> Result<EdgeLines> {
         let place: Vec<[Vector; 2]> = ends.iter().map(|e| e.map(|p| held.place[p])).collect();
         let around = |[a, b]: &[Vector; 2]| -> [V3; 2] {
             let (a, b) = (small(*a), small(*b));
@@ -120,8 +119,8 @@ impl EdgeLines {
                 std::array::from_fn(|k| a[k].max(b[k])),
             ]
         };
-        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>());
-        EdgeLines { ends, place, tree }
+        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>(), stop)?;
+        Ok(EdgeLines { ends, place, tree })
     }
 
     /// None when there are none.
@@ -169,12 +168,12 @@ pub struct OnFace {
 
 impl Triangles {
     /// Faces as fans round their first corner, as the old app did it.
-    pub fn new(held: &Held) -> Triangles {
-        Triangles::of(held, 0..held.faces())
+    pub fn new(held: &Held, stop: &dyn Fn() -> Result<()>) -> Result<Triangles> {
+        Triangles::of(held, 0..held.faces(), stop)
     }
 
     /// Of these faces only. Curves are left out.
-    pub fn of(held: &Held, faces: impl IntoIterator<Item = usize>) -> Triangles {
+    pub fn of(held: &Held, faces: impl IntoIterator<Item = usize>, stop: &dyn Fn() -> Result<()>) -> Result<Triangles> {
         let mut corners = vec![];
         for face in faces.into_iter().filter(|i| held.closed[*i]) {
             let all = held.face(face);
@@ -189,8 +188,8 @@ impl Triangles {
                 std::array::from_fn(|k| a[k].max(b[k]).max(c[k])),
             ]
         };
-        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>());
-        Triangles { corners, place, tree }
+        let tree = Tree::new(&place.iter().map(around).collect::<Vec<_>>(), stop)?;
+        Ok(Triangles { corners, place, tree })
     }
 
     /// None when there are no faces.
@@ -324,6 +323,7 @@ mod tests {
     /// The tree finds what looking at everything finds, also when many are as far.
     #[test]
     fn nearest_is_nearest_and_first_is_first() {
+        let on: &dyn Fn() -> Result<()> = &|| Ok(());
         let mut random = Random::new(&[1]);
         let mut place = |round: f64| -> Vector {
             random
@@ -332,14 +332,14 @@ mod tests {
         };
         for round in [1.0, 1000.0] {
             let all: Vec<Vector> = (0..500).map(|_| place(round)).collect();
-            let points = Points::new(all.clone());
+            let points = Points::new(all.clone(), on).unwrap();
             let held = Held {
                 place: all.clone(),
                 point: (0..498).collect(),
                 start: (0..167).map(|i| i * 3).collect(),
                 closed: vec![true; 166],
             };
-            let faces = Triangles::new(&held);
+            let faces = Triangles::new(&held, on).unwrap();
             for _ in 0..50 {
                 let p = place(round * 2.0);
                 let far = |q: Vector| dot(less(q, p), less(q, p));
@@ -355,16 +355,17 @@ mod tests {
                 let best = faces.nearest(p).unwrap();
                 let each = faces.place.iter().enumerate().map(|(i, t)| on_triangle(p, *t, i).far);
                 assert_eq!(best.far, each.fold(f64::MAX, f64::min));
-                let edges = EdgeLines::new(&held, held.edges().ends);
+                let edges = EdgeLines::new(&held, held.edges().ends, on).unwrap();
                 let near = edges.nearest(p).unwrap();
-                let alone = |edge: &[usize; 2]| EdgeLines::new(&held, vec![*edge]).nearest(p).unwrap().far;
+                let alone = |edge: &[usize; 2]| EdgeLines::new(&held, vec![*edge], on).unwrap().nearest(p).unwrap().far;
                 assert_eq!(near.far, edges.ends.iter().map(alone).fold(f64::MAX, f64::min));
                 // to a place on a triangle, however the ray gets there, it hits that one or one before it
                 let to = faces.place[7].map(|p| times(p, 1.0 / 3.0));
                 let way = less(plus(plus(to[0], to[1], 1.0), to[2], 1.0), p);
                 if long(way) > 0.0 && faces.normal(7) != [0.0; 3] {
                     let hit = faces.hit(p, unit(way, [0.0; 3]), long(way) + 1e-6).unwrap();
-                    let each = (0..166).filter_map(|i| Triangles::of(&held, [i]).hit(p, unit(way, [0.0; 3]), 99.0));
+                    let each = (0..166)
+                        .filter_map(|i| Triangles::of(&held, [i], on).unwrap().hit(p, unit(way, [0.0; 3]), 99.0));
                     assert_eq!(hit.far, each.map(|hit| hit.far).fold(f64::MAX, f64::min));
                 }
             }

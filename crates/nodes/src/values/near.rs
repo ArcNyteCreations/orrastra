@@ -10,7 +10,7 @@ use orrastra_geometry::vector::{Vector, long, unit};
 use orrastra_geometry::{Bench, Column, Domain, Formula, Geometry, Held, Here, ValueKind};
 
 use super::{quick, values};
-use crate::points::domain;
+use crate::points::{close, domain};
 use crate::{Call, Data, Matrix, NodeCode};
 
 pub(super) const CODES: &[NodeCode] = &[
@@ -45,10 +45,15 @@ impl Asked {
                 all: matrix.iter().map(|row| Formula::together(row)).collect(),
                 is_matrix: true,
             },
-            _ => Asked {
-                all: vec![call.any("value").unwrap_or(without)],
-                is_matrix: false,
-            },
+            _ => Asked::of(call.any("value").unwrap_or(without)),
+        }
+    }
+
+    /// A formula that isn't wired in.
+    pub fn of(formula: Formula) -> Asked {
+        Asked {
+            all: vec![formula],
+            is_matrix: false,
         }
     }
 
@@ -189,11 +194,11 @@ fn element(call: &Call) -> Result<Vec<Data>> {
         let (at, place) = (places(here, &asks[0])?, places(&there, &Formula::place())?);
         let held = Arc::new(target.held(here.bench)?);
         let faces = match on {
-            Domain::Point => Triangles::of(&held, []),
-            _ => Triangles::new(&held),
+            Domain::Point => Triangles::of(&held, [], &|| here.bench.job.check())?,
+            _ => Triangles::new(&held, &|| here.bench.job.check())?,
         };
         let found: Vec<(usize, f64)> = if faces.corners.is_empty() {
-            let points = Points::new(place);
+            let points = Points::new(place, &|| here.bench.job.check())?;
             over(here.bench, at.len(), move |i| {
                 let near = points.nearest(at[i], 1);
                 near.first().map_or((0, 0.0), |(far, row)| (*row, far.sqrt()))
@@ -227,7 +232,7 @@ fn neighbour(call: &Call) -> Result<Vec<Data>> {
         let mut found: Vec<Option<usize>> = vec![None; at.len()];
         for rows in groups(&ids).into_values().filter(|rows| rows.len() > 1) {
             let place: Vec<Vector> = rows.iter().map(|row| at[*row]).collect();
-            let points = Points::new(place.clone());
+            let points = Points::new(place.clone(), &|| here.bench.job.check())?;
             let near = over(here.bench, rows.len(), move |i| {
                 let near = points.nearest(place[i], 2);
                 near.iter().map(|n| n.1).find(|other| *other != i)
@@ -319,7 +324,7 @@ fn nearest(
     match to {
         "points" => {
             let (points, rows) = (
-                Points::new(rows.iter().map(|p| held.place[*p]).collect()),
+                Points::new(rows.iter().map(|p| held.place[*p]).collect(), &|| bench.job.check())?,
                 rows.to_vec(),
             );
             over(bench, many, move |i| {
@@ -338,7 +343,7 @@ fn nearest(
             let mut ends: Vec<[usize; 2]> = sides.map(|[a, b]| [a.min(b), a.max(b)]).collect();
             ends.sort_unstable();
             ends.dedup();
-            let edges = EdgeLines::new(&held, ends);
+            let edges = EdgeLines::new(&held, ends, &|| bench.job.check())?;
             over(bench, many, move |i| {
                 edges.nearest(at[mine[i]]).map(|on| Near {
                     spot: Spot::between(edges.ends[on.edge], on.share),
@@ -350,7 +355,7 @@ fn nearest(
             })
         }
         _ => {
-            let faces = Triangles::of(&held, rows.iter().copied());
+            let faces = Triangles::of(&held, rows.iter().copied(), &|| bench.job.check())?;
             let facing = Facing::new(&held, &faces);
             over(bench, many, move |i| {
                 let p = at[mine[i]];
@@ -376,7 +381,7 @@ fn ray(call: &Call) -> Result<Vec<Data>> {
         let (at, ways) = (places(here, position)?, places(here, direction)?);
         let reach = Arc::new(here.read(length)?);
         let there = Here::new(&target, here.bench, Domain::Corner);
-        let faces = Triangles::new(&target.held(here.bench)?);
+        let faces = Triangles::new(&target.held(here.bench)?, &|| here.bench.job.check())?;
         let most = reach.clone();
         let hits = over(here.bench, at.len(), move |i| {
             let way = unit(ways[i], [0.0; 3]);
@@ -433,7 +438,10 @@ fn at_uv(call: &Call) -> Result<Vec<Data>> {
             point: (0..held.point.len()).collect(),
             ..held
         };
-        let (faces, at) = (Triangles::new(&held), places(here, &asks[0])?);
+        let (faces, at) = (
+            Triangles::new(&held, &|| here.bench.job.check())?,
+            places(here, &asks[0])?,
+        );
         let spots = over(here.bench, at.len(), move |i| {
             let near = faces.nearest(flat(at[i])).filter(|on| on.far.sqrt() < 1e-6);
             near.map(|on| Spot::on(&faces, &on))
@@ -568,7 +576,7 @@ fn wide(all: &[f32], size: usize) -> Vec<Row> {
     all.chunks(size).map(row).collect()
 }
 
-fn narrow(all: &[Row], size: usize) -> Vec<f32> {
+pub(super) fn narrow(all: &[Row], size: usize) -> Vec<f32> {
     all.iter()
         .flat_map(|row| row.map(|x| x as f32).into_iter().take(size))
         .collect()
@@ -681,28 +689,9 @@ fn cluster(call: &Call) -> Result<Vec<Data>> {
         for mut rows in groups(&ids).into_values().filter(|_| reach >= 0.0) {
             rows.retain(counts);
             let place: Vec<Vector> = rows.iter().map(|row| at[*row]).collect();
-            let points = Points::new(place.clone());
-            // in the order of their numbers: one that nobody has taken takes every free one within reach
-            let mut first: Vec<Option<usize>> = vec![None; rows.len()];
-            for i in 0..rows.len() {
-                if first[i].is_some() {
-                    continue;
-                }
-                first[i] = Some(i);
-                let mut from = vec![i];
-                while let Some(now) = from.pop() {
-                    points.within(place[now], reach, |other| {
-                        if first[other].is_none() {
-                            first[other] = Some(i);
-                            if chained {
-                                from.push(other);
-                            }
-                        }
-                    });
-                }
-            }
-            for (row, first) in rows.iter().zip(first) {
-                made[*row] = rows[first.expect("all are taken now")];
+            let all: Vec<u64> = (0..place.len() as u64).collect();
+            for (row, first) in rows.iter().zip(close(here.bench, &place, &all, reach, chained)?) {
+                made[*row] = rows[first];
             }
         }
         Ok(vec![here.column(made.into_iter().map(|i| i as f32).collect(), 1)?])

@@ -32,3 +32,4 @@ material_info	material = nobody	The number of a material is whole: on a point be
 material_info	frames	The number of a material is whole: on a point between two materials ours is one of them, not their mean
 curve_sample	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 curve_sample	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+volume_slope	frames	What is 0 across is 0.0000005 beside 3.3 the other ways, as numbers of 32 bits have it

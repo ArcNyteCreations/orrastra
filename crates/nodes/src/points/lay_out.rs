@@ -343,7 +343,7 @@ fn array(call: &Call) -> Result<Vec<Data>> {
 fn welded(call: &Call, geometry: &Geometry, reach: f64) -> Result<Geometry> {
     let held = geometry.held(call.bench)?;
     let rows: Vec<u64> = (0..held.place.len() as u64).collect();
-    let to = close(call.bench, &held, &rows, reach, true)?;
+    let to = close(call.bench, &held.place, &rows, reach, true)?;
     let mut new = vec![0; to.len()];
     let (mut first, mut places) = (vec![], vec![]);
     for (i, root) in to.iter().enumerate() {

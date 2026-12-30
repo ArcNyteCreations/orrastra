@@ -378,6 +378,14 @@ impl Formula {
         self.term.size
     }
 
+    /// Its name, when it is an attribute as it is.
+    pub fn is_attribute(&self) -> Option<&str> {
+        match &self.term.step {
+            Step::Attribute(name, _) => Some(name),
+            _ => None,
+        }
+    }
+
     /// Fails when it can't be worked out, or has become too long to work with.
     pub fn check(&self) -> Result<()> {
         if let Some(why) = &self.term.wrong {

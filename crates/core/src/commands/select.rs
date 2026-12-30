@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use orrastra_scene::{Name, Value};
 
-use super::{Args, Command, Run, how, maybe, objects, plain, text};
+use super::{Args, Command, Run, Unseen, how, maybe, objects, plain, text};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -65,6 +65,7 @@ pub(super) fn list() -> Vec<Command> {
                     "The one other tools go by; the last when left out",
                 )),
             ],
+            unseen: Unseen::Changed,
             ..plain(
                 "select",
                 "By Name...",
@@ -106,7 +107,7 @@ pub(super) fn picked(before: &Arc<[Name]>, given: Vec<Name>, how: &str) -> Arc<[
     stay.chain(come).cloned().collect()
 }
 
-fn make_active(edit: &mut Edit, object: Option<Name>) {
+pub(super) fn make_active(edit: &mut Edit, object: Option<Name>) {
     let node = object
         .as_ref()
         .and_then(|o| edit.state.scene.objects().get(o)?.node().cloned());
