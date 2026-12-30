@@ -324,3 +324,67 @@ fn the_cells_lose_nothing() {
     assert!(off < all / 200, "{off} of {all} spots face another way");
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
+
+/// The grid over an outline knows only a distance far from it. Once that began right beside the outline, and single pixels there
+/// were lit as if they faced elsewhere.
+#[test]
+fn flat_places_beside_a_drawn_outline_stay_flat() {
+    let card = Arc::new(Card::open(None).expect("a Vulkan driver; CLAUDE.md says how to get the software one"));
+    let mut dice = Dice(1);
+    let (mut flat, mut wrong) = (0, 0);
+    for _ in 0..60 {
+        let (many, wide) = (dice.roll(20.0, 300.0) as u32, dice.roll(20.0, 45.0));
+        let block = |outline, half, high| Step {
+            solid: Solid {
+                place: Place::on([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+                outline,
+                half,
+                corner: Edge::SHARP,
+                low: -20.0,
+                high,
+                low_edge: Edge::SHARP,
+                high_edge: Edge::SHARP,
+                wall: 0.0,
+                copies: 1,
+                spacing: 0.0,
+            },
+            join: Join::Add,
+            seam: Edge::SHARP,
+        };
+        let around = |i| {
+            let (sin, cos) = (i as f32 / many as f32 * std::f32::consts::TAU).sin_cos();
+            let far = wide + 10.0 * (sin * 5.0).cos();
+            [cos * far, sin * far, 0.0, 0.0]
+        };
+        let recipe = Recipe {
+            steps: vec![
+                block(Outline::Box, [100.0, 70.0], 10.0),
+                block(Outline::Drawn { first: 0, many }, [0.0; 2], 20.0),
+            ],
+            points: (0..many).map(around).collect(),
+        };
+        let rays: Vec<[V3; 2]> = (0..RAYS)
+            .map(|_| {
+                let to = [dice.roll(-60.0, 60.0), dice.roll(-60.0, 60.0), 10.0];
+                let from = scale(unit([dice.roll(-1.0, 1.0), dice.roll(-1.0, 1.0), 1.0]), 400.0);
+                [from, unit(sub(to, from))]
+            })
+            .collect();
+        for (ray, met) in rays.iter().zip(meet(&card, &recipe, &rays)) {
+            let Some(want) = recipe.hit(ray[0], ray[1]) else {
+                continue;
+            };
+            // on top, and not where the ray grazes the outline
+            let around = [[0.1, 0.0], [-0.1, 0.0], [0.0, 0.1], [0.0, -0.1]];
+            let up = |[x, y]: [f32; 2]| {
+                let hit = recipe.hit(add(ray[0], [x, y, 0.0]), ray[1]);
+                hit.is_some_and(|h| h.normal[2] > 0.999)
+            };
+            if want.normal[2] > 0.999 && (want.far - met.far).abs() < 0.01 && around.into_iter().all(up) {
+                flat += 1;
+                wrong += usize::from(met.normal[2] < 0.99);
+            }
+        }
+    }
+    assert!(flat > 100_000 && wrong == 0, "{wrong} of {flat} are wrong");
+}

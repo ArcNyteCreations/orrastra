@@ -218,9 +218,11 @@ impl Recipe {
             if !done.insert(first) {
                 continue;
             }
-            let s = &step.solid;
             // beyond 1.71 of its size a seam or an edge does nothing
-            let exact = 1.75 * most(&[seams, s.low_edge.size, s.high_edge.size]) + s.wall;
+            let edges = |s: &Solid| 1.75 * most(&[seams, s.low_edge.size, s.high_edge.size]) + s.wall;
+            let same = self.steps.iter().filter(|s| s.solid.outline == step.solid.outline);
+            // at least 0.1: which way the surface faces is read a little beside it
+            let exact = same.fold(0.1f32, |a, s| a.max(edges(&s.solid)));
             let outline = &self.points[first as usize..][..many as usize];
             if let Some(grid) = grid::grid(outline, exact) {
                 let at = 6 * packed.len();

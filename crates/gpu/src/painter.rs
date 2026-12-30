@@ -14,11 +14,12 @@ use crate::{Card, Image, Screen, Turns, Work};
 
 /// The longest a window that closes waits for its painter. One that hangs in a driver is left behind.
 const LAST: Duration = Duration::from_secs(2);
-/// A picture that keeps the card busy for longer is a slow one: the next begins as soon as the card is done with it, rather than
-/// when it is seen, which would cost up to a refresh of the screen each time.
-const SLOW: f32 = 14.0; // milliseconds
+/// A picture that takes more than this share of a refresh of the screen, here and on the card together, may miss the next one.
+/// Then the next picture begins as soon as the card is done with it, rather than when it is seen: else each would cost two
+/// refreshes, and the window would show half as many as it could.
+const SLOW: f32 = 0.85;
 /// Below this it is fast again. Between the two it stays what it was, so the window doesn't change its ways all the time.
-const FAST: f32 = 11.0;
+const FAST: f32 = 0.7;
 /// A covered window may never show its picture.
 const SEEN: Duration = Duration::from_millis(100);
 
@@ -30,9 +31,10 @@ pub struct Painter<T> {
 
 struct Waiting<T> {
     next: Option<(T, [u32; 2])>,
-    free: bool, // the card would begin with it at once
-    over: bool, // it should stop
-    gone: bool, // it has
+    refresh: f32, // of the screen, in milliseconds
+    free: bool,   // the card would begin with it at once
+    over: bool,   // it should stop
+    gone: bool,   // it has
 }
 
 /// What the painter tells the window, from its own thread.
@@ -62,6 +64,7 @@ impl<T: Send + 'static> Painter<T> {
         let shared = Arc::new((
             Mutex::new(Waiting {
                 next: None,
+                refresh: 1000.0 / 60.0,
                 free: false,
                 over: false,
                 gone: false,
@@ -96,6 +99,11 @@ impl<T: Send + 'static> Painter<T> {
         self.shared.1.notify_one();
     }
 
+    /// How often the screen the window is on shows a new picture, each second.
+    pub fn refreshes(&self, each_second: f32) {
+        lock(&self.shared.0).refresh = 1000.0 / each_second.max(1.0);
+    }
+
     /// Whether a picture would be drawn at once. Until then a later one is better: see [`News::Ready`].
     pub fn ready(&self) -> bool {
         let waiting = lock(&self.shared.0);
@@ -118,6 +126,7 @@ fn paint<T>(
     let mut later: Option<Instant> = None; // then it draws the same once more, unless something new comes
     let mut told = false;
     let mut slow = false;
+    let mut here = 0.0; // what the last picture took on this thread, in milliseconds
     let mut owed = 0; // pictures the window still has to hear of
     loop {
         // One picture at a time. A second one would only wait behind it, and show the hand as it was by then.
@@ -130,7 +139,7 @@ fn paint<T>(
             tell(News::Ready);
             told = true;
         }
-        let next = {
+        let (next, refresh) = {
             let waiting = lock(&shared.0);
             let idle = |w: &mut Waiting<T>| free && w.next.is_none() && !w.over && !again;
             let mut waiting = if let Some(later) = later {
@@ -154,7 +163,7 @@ fn paint<T>(
             if next.is_some() || again {
                 (waiting.free, told, later) = (false, false, None);
             }
-            next
+            (next, waiting.refresh)
         };
         if next.is_some() {
             now = next;
@@ -164,11 +173,12 @@ fn paint<T>(
         let Some((what, size)) = now.as_ref().filter(|_| again) else {
             continue;
         };
+        let began = Instant::now();
         let Some(mut work) = turns.begin(Duration::ZERO)? else {
             continue;
         };
         let took: f32 = work.times().iter().map(|t| t.1).sum();
-        slow = took > if slow { FAST } else { SLOW };
+        slow = took + here > refresh * if slow { FAST } else { SLOW };
         work.part("draw");
         let seen = size.map(|s| s.max(1));
         if canvas.as_ref().is_none_or(|c| c.size() != seen) {
@@ -177,6 +187,7 @@ fn paint<T>(
         let canvas = canvas.as_ref().expect("just made");
         later = draw(&mut work, canvas, what)?.map(|long| Instant::now() + long);
         let number = work.number();
+        here = began.elapsed().as_secs_f32() * 1000.0; // without the wait for the screen's image
         again = !screen.show(work, canvas, *size)?;
         if !again {
             let pictures = std::mem::take(&mut owed);

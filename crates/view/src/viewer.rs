@@ -107,10 +107,22 @@ pub struct Viewer {
     /// What is in the store.
     bodies: HashMap<Arc<Body>, Field>,
     /// Of the last two sizes, the newest last: a window that is slow goes back and forth between them.
-    images: Vec<[Image; 3]>,
-    /// What the newest picture shows.
-    last: Option<Shown>,
+    images: Vec<Held>,
+    /// Some bodies are not in the store yet.
+    waits: bool,
 }
+
+struct Held {
+    color: Image,
+    depth: Image,
+    done: Image,
+    /// What `done` shows, if it is all there.
+    shows: Option<Shown>,
+}
+
+/// So many looks at a step the sorting of new bodies may take for one picture: about 10 ms on a fast card. The other bodies
+/// come with the next pictures, so a big scene that opens doesn't hold the window up.
+const SORTS: u64 = 2_000_000;
 
 impl Viewer {
     pub fn new(card: &Arc<Card>) -> Result<Viewer> {
@@ -131,29 +143,56 @@ impl Viewer {
             used: 0,
             bodies: HashMap::new(),
             images: vec![],
-            last: None,
+            waits: false,
         })
     }
 
-    /// Draws, and gives the picture. It costs nothing while the picture would be the same as the last one.
+    /// Whether objects are missing in the last picture, because the card is not done with them. Drawing again adds more.
+    pub fn waits(&self) -> bool {
+        self.waits
+    }
+
+    /// Draws, and gives the picture. It costs nothing while the picture would be the same as the last one of this size.
     pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
+        self.draw_part(work, shown, size, 0, 1)
+    }
+
+    /// Draws part `part` of `parts`, rows from the top down. The picture is whole after the last one, if all showed the same.
+    pub fn draw_part(
+        &mut self,
+        work: &mut Work,
+        shown: &Shown,
+        size: [u32; 2],
+        part: u32,
+        parts: u32,
+    ) -> Result<&Image> {
         let size = size.map(|s| s.max(1));
-        let there = self.images.last().is_some_and(|i| i[0].size() == size);
-        if there && self.last.as_ref().is_some_and(|l| l.same(shown)) {
-            return Ok(&self.images.last().expect("just looked")[2]);
-        }
-        self.last = Some(shown.clone());
-        self.keep(work, &shown.parts)?;
-        let known = self.images.iter().position(|i| i[0].size() == size);
-        let images = if let Some(known) = known {
+        let known = self.images.iter().position(|i| i.color.size() == size);
+        let mut held = if let Some(known) = known {
             self.images.remove(known)
         } else {
             let image = |format| Image::new(&self.card, size, format);
-            [image(Format::Color)?, image(Format::Depth)?, image(Format::Color)?]
+            Held {
+                color: image(Format::Color)?,
+                depth: image(Format::Depth)?,
+                done: image(Format::Color)?,
+                shows: None,
+            }
         };
         self.images.drain(..self.images.len().saturating_sub(1));
-        self.images.push(images);
-        let [color, depth, done] = self.images.last().expect("just put there");
+        let there = held.shows.as_ref().is_some_and(|s| s.same(shown));
+        if !there {
+            self.keep(work, &shown.parts)?;
+            self.paint(work, shown, &held, part, parts)?;
+            held.shows = (part + 1 == parts && !self.waits).then(|| shown.clone());
+        }
+        self.images.push(held);
+        Ok(&self.images.last().expect("just put there").done)
+    }
+
+    fn paint(&self, work: &mut Work, shown: &Shown, held: &Held, part: u32, parts: u32) -> Result<()> {
+        let Held { color, depth, done, .. } = held;
+        let size = color.size();
         let eye = &shown.eye;
         let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
         let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
@@ -182,12 +221,13 @@ impl Viewer {
         };
         let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
-        for (part, Placed { at, body }) in shown
+        for (object, Placed { at, body }) in shown
             .parts
             .all
             .iter()
             .flat_map(|p| p.bodies.iter().map(move |b| (p, b)))
         {
+            let Some(field) = self.bodies.get(body) else { continue }; // it comes later
             let at = from_eye(*at);
             let unit = body.unit;
             let (low, high) = (body.low.map(|x| x * unit), body.high.map(|x| x * unit));
@@ -215,13 +255,13 @@ impl Viewer {
             if ahead < -reach || dot(right).abs() > half(view.aspect) + slack || dot(up).abs() > half(1.0) + slack {
                 continue;
             }
-            let rgb = if shown.colors { part.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);
+            let rgb = if shown.colors { object.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);
             let thing = Thing {
-                field: self.bodies[body],
+                field: *field,
                 at,
                 color: rgb[0] | rgb[1] << 8 | rgb[2] << 16,
                 low,
-                flags: u32::from(picked.contains(&part.node)) | u32::from(body.is_round()) << 1,
+                flags: u32::from(picked.contains(&object.node)) | u32::from(body.is_round()) << 1,
                 high,
                 unit,
             };
@@ -237,7 +277,10 @@ impl Viewer {
             things: work.put(&list)?,
             field: Field::default(),
         };
-        work.paint(color, Some(depth), Some([0.0; 4]), |p| {
+        let clear = (part == 0).then_some([0.0; 4]);
+        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+        work.paint(color, Some(depth), clear, |p| {
+            p.only(row(part)..row(part + 1));
             p.draw(&self.behind, &told, 3, 1);
             if many > 0 {
                 p.draw(&self.outside, &told, 36, many);
@@ -250,8 +293,10 @@ impl Viewer {
                 p.draw(&self.inside, &rest, 36, all as u32 - many);
             }
         });
-        work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
-        Ok(done)
+        if part + 1 == parts {
+            work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        }
+        Ok(())
     }
 
     /// Sees to it that the card has every body.
@@ -271,18 +316,29 @@ impl Viewer {
             (new, size)
         };
         let (mut add, mut size) = new(&self.bodies);
+        self.waits = false;
         if add.is_empty() {
             return Ok(());
         }
+        let mut seen = HashMap::new(); // before, so they must not go missing now
         if self.used + size > self.store.bytes() {
             // Full, mostly of what is long gone: start anew, with room for as much again.
-            self.bodies.clear();
+            seen = std::mem::take(&mut self.bodies);
             self.used = 0;
             (add, size) = new(&self.bodies);
             if size * 2 > self.store.bytes() {
                 self.store = Buffer::new(&self.card, size * 3, Memory::Card)?;
             }
         }
+        let mut looks = 0;
+        add.retain(|b| {
+            let many = b.cells.many() * u64::from(b.many);
+            let now = !b.sorts() || seen.contains_key(b) || looks < SORTS;
+            looks += if now && b.sorts() { many } else { 0 };
+            self.waits |= !now;
+            now
+        });
+        size = add.iter().map(|b| bytes(b).0 + bytes(b).1).sum();
         let (start, base) = (self.used, self.store.address());
         let mut data = vec![0u8; size as usize];
         let mut sorts = vec![];

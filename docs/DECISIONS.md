@@ -23,8 +23,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **All images stay in Vulkan's GENERAL layout** (stage 1). Simpler by far; what it costs on a real card is to be measured with the picture engine.
 - **Lavapipe (Mesa) is the software driver for tests** (stage 0). It has all of Vulkan 1.3 and ray queries, and the old app
   tested on it too. It proves correct results, never speed.
-- **Two automatic jobs** (stage 0). Windows builds the real program, opens its window and looks at the screen. Linux runs the style
-  and warning checks and Vulkan's own checker.
+- **Three automatic jobs, side by side** (stage 1). Windows builds the real program, opens its window and looks at the screen. A second Windows job
+  runs the tests. Linux runs the style and warning checks and Vulkan's own checker.
+- **A view the card is too slow for has fewer pixels while it moves** (stage 1) and gets whole once it rests, in strips, so the window goes on answering.
+- **A window that is covered draws about 10 pictures a second** (stage 1): the painter waits up to 0.1 s for the screen to show each.
 - **A press, a key and a letter are each answered where the mouse was at that moment** (stage 1), also when many come before the next
   picture (`app/src/hands.rs`). On a slow card a click would otherwise land where the mouse is by now.
 - **The Windows clipboard is our own few lines** (stage 1): the usual crate brings a licence that is not in `about.toml`.
@@ -42,8 +44,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
-- **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, and the first picture after a scene opens also sends and sorts every shape.
-  The 4 ms slices need a few shapes sorted a picture, the others drawn as boxes until then. The memory for shapes only grows, and is filled anew when it is full.
+- **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
+  over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens**, by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.

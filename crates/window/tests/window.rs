@@ -275,7 +275,8 @@ fn a_view_that_rests_is_sharp() {
         rough = middle(camera.take(&mut s));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
-    let rests = middle(camera.take(&mut s));
+    // it may come in parts, 32 at most
+    let rests = (0..33).map(|_| middle(camera.take(&mut s))).last().unwrap();
     assert!(rests == middle(Camera::new(&s).take(&mut s)), "it stays rough");
     println!("rough on its way: {}", rough != rests);
 }

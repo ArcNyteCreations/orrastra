@@ -77,7 +77,12 @@ impl Trial {
         let [stop, gap, lag] = [stop, gap, lag].map(|d| d.as_secs_f64() * 1000.0);
         let counted = seconds - if part == Part::Open { 0.0 } else { FIRST.as_secs_f32() };
         let each = self.pictures as f32 / counted;
-        let _ = writeln!(self.report, "{name:42} {stop:7.1} {gap:22.1} {lag:17.1} {each:12.0}"); // a text takes it all
+        // a text takes it all
+        let _ = if gap > 0.0 {
+            writeln!(self.report, "{name:42} {stop:7.1} {gap:22.1} {lag:17.1} {each:12.0}")
+        } else {
+            writeln!(self.report, "{name:42} {stop:7.1}   no picture came")
+        };
         (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
         self.now(clocks)
     }

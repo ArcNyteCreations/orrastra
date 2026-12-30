@@ -104,6 +104,9 @@ fn curve(a: [f32; 2], b: [f32; 2]) -> impl Iterator<Item = [[f32; 2]; 2]> {
 /// had a thousand wires on it, and a good card needed 20 ms for them.
 fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
     const CLOSE: f32 = 32.0; // a pixel at `FARTHEST`
+    const MOST: i64 = 1000; // tracks for one wire; a card can lie anywhere
+    let line = |a, b| Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8));
+    let mut quads = vec![];
     // The steep ones by column, the others by row: from where to where each is covered.
     let mut tracks: HashMap<(usize, i32), Vec<[f32; 2]>> = HashMap::new();
     for [a, b] in wires {
@@ -111,6 +114,10 @@ fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
         let along = 1 - across;
         let (a, b) = if a[across] <= b[across] { (a, b) } else { (b, a) };
         let [first, last] = [a, b].map(|p| (p[across] / CLOSE).floor() as i32);
+        if i64::from(last) - i64::from(first) > MOST {
+            quads.push(line(a, b));
+            continue;
+        }
         let slope = (b[along] - a[along]) / (b[across] - a[across]).max(1e-3);
         for track in first..=last {
             let end = |x: f32| a[along] + (x.clamp(a[across], b[across]) - a[across]) * slope;
@@ -126,7 +133,6 @@ fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
                 .push([from.min(to), from.max(to)]);
         }
     }
-    let mut quads = vec![];
     for ((across, track), mut spans) in tracks {
         spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let middle = (track as f32 + 0.5) * CLOSE;
@@ -139,7 +145,7 @@ fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
         }
         quads.extend(whole.into_iter().map(|span| {
             let [a, b] = span.map(|x| if across == 0 { [middle, x] } else { [x, middle] });
-            Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8))
+            line(a, b)
         }));
     }
     quads
@@ -526,5 +532,19 @@ impl Inside {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// This once took all the memory.
+    #[test]
+    fn a_card_can_lie_very_far_away() {
+        let wires = [
+            [[0.0, 0.0], [3e9, 4e9]],
+            [[0.0, 0.0], [10.0, 90.0]],
+            [[0.0, 0.0], [10.0, 90.0]],
+        ];
+        assert_eq!(super::merged(wires.into_iter()).len(), 2);
     }
 }

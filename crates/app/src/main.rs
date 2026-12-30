@@ -161,7 +161,7 @@ impl App {
         });
         window.set_visible(true);
         let now = Instant::now();
-        self.open = Some(Open {
+        let open = Open {
             painter,
             card,
             inside,
@@ -179,7 +179,9 @@ impl App {
             asks_file: false,
             player: self.trial.clone().map(Player::new),
             window,
-        });
+        };
+        open.screen();
+        self.open = Some(open);
         Ok(())
     }
 
@@ -281,6 +283,14 @@ impl Open {
         }
     }
 
+    /// The window may be on another screen now, with another pace.
+    fn screen(&self) {
+        let pace = self.window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+        if let Some(pace) = pace {
+            self.painter.refreshes(pace as f32 / 1000.0);
+        }
+    }
+
     fn changed(&mut self, by_hand: bool) {
         self.stale = true;
         self.clocks.happened(by_hand);
@@ -353,6 +363,7 @@ impl ApplicationHandler<What> for App {
             WindowEvent::Resized(_) | WindowEvent::RedrawRequested | WindowEvent::ScaleFactorChanged { .. } => {
                 open.changed(false);
             }
+            WindowEvent::Moved(_) => open.screen(),
             WindowEvent::DroppedFile(path) => {
                 open.inside.chosen(File::Open, Some(&path));
                 open.changed(true);

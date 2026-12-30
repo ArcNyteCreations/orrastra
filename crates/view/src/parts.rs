@@ -516,7 +516,9 @@ impl Making<'_> {
                     _ => None,
                 };
                 let (first, fps) = (general("frame_start"), general("fps"));
-                let gone = (first.unwrap_or(0.0) - number("start_frame")) / (fps.unwrap_or(24.0) * number("seconds"));
+                // a file can say 0 for either
+                let long = (fps.unwrap_or(24.0) * number("seconds")).max(1e-6);
+                let gone = (first.unwrap_or(0.0) - number("start_frame")) / long;
                 let on = gone.clamp(0.0, 1.0);
                 // on its way it is shown as if it went straight and steadily
                 let still = on == 0.0 || on == 1.0 && word("repeat") == "once";
