@@ -336,8 +336,20 @@ impl Count {
     }
 }
 
+/// When an object takes it. What writes other numbers anew comes first, so that those that are given with it stay.
+fn turn(task: &Task) -> u8 {
+    match (&*task.setting, &task.how) {
+        // it keeps how the object stands, so that has to be back to the default before
+        ("rotation_mode", How::Default) => 2,
+        ("rotation_mode" | "parent" | "parent_takes" | "origin" | "origin_rotation", _) => 0,
+        (setting, _) if *setting == *DIMENSIONS.id => 2,
+        _ => 1,
+    }
+}
+
 fn set_objects(edit: &mut Edit, args: &Args) -> Result<()> {
-    let tasks = Task::all(args)?;
+    let mut tasks = Task::all(args)?;
+    tasks.sort_by_key(turn);
     let mut count = Count::default();
     for id in owners(args, "object")? {
         count.each(&tasks, |task| set_object(edit, &id, task, args.is("override")));
@@ -386,6 +398,10 @@ fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
 
 /// Makes an object this big by its scale.
 fn set_size(edit: &mut Edit, id: &Name, mut object: Object, task: &Task) -> Result<bool> {
+    ensure!(
+        !matches!(task.how, How::Default),
+        "Dimensions have no default. Reset the scale instead"
+    );
     let label = edit.label(id);
     let now = edit.state.scene.dimensions(&object);
     let now = now.ok_or_else(|| anyhow!("How big {label} is isn't known, so it can't be typed yet"))?;
@@ -411,7 +427,6 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     let tasks = Task::all(args)?;
     let mut count = Count::default();
     let (all, without) = alike_nodes(edit, args)?;
-    let changed = all.len();
     for id in all {
         let mut node = edit.node(&id)?;
         let kind = edit.state.scene.kind(&node);
@@ -420,7 +435,9 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     }
     count.say(edit)?;
     if without > 0 && edit.said.is_none() {
-        edit.say(format!("Changed {changed} shapes. {without} objects have no such step"));
+        let picked = args.given("objects")?.map_or(0, |o| o.len());
+        let have = if without == 1 { "has" } else { "have" };
+        edit.say(format!("{without} of {picked} {have} no such step"));
     }
     Ok(())
 }

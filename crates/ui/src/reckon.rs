@@ -242,6 +242,9 @@ pub fn reckon(text: &str, unit: &Unit) -> Result<Entry, String> {
 pub fn reckon_all(text: &str, unit: &Unit) -> Option<Vec<f64>> {
     let text = half_width(text);
     let text = text.trim();
+    // as Blender's console writes one
+    let vector = text.strip_prefix("Vector(").and_then(|t| t.strip_suffix(')'));
+    let text = vector.unwrap_or(text);
     let open = text.strip_prefix(['(', '[', '{']);
     let inner = open.and_then(|t| t.strip_suffix([')', ']', '}']));
     // brackets around the whole, not `(1+2)*(3+4)`
@@ -506,6 +509,7 @@ impl<'a> Reader<'a> {
         if x.size.is_some() {
             return Ok(x);
         }
+        x.x += self.fraction(x.x);
         let Some((mut size, mut name)) = self.written()? else {
             return match self.peek() {
                 Some(c) if c.is_ascii_digit() => Err("Something is missing between two numbers".into()),
@@ -514,7 +518,8 @@ impl<'a> Reader<'a> {
         };
         x.size = Some(size);
         while self.peek().is_some_and(|c| c.is_ascii_digit() || c == '.') {
-            let y = self.one()?;
+            let mut y = self.one()?;
+            y.x += self.fraction(y.x);
             let (next, called) = match self.written()? {
                 Some(next) => next,
                 // 5'6 is known to everyone
@@ -532,6 +537,30 @@ impl<'a> Reader<'a> {
             (size, name) = (next, called);
         }
         Ok(x)
+    }
+
+    /// The 1/2 of 3 1/2in, as inches are written. Only with a unit behind it: else it could be a number of its own.
+    fn fraction(&mut self, before: f64) -> f64 {
+        self.peek();
+        let rest = &self.t[self.at..];
+        let digits = |from: usize| rest[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let over = digits(0);
+        if before.fract() != 0.0 || over == 0 || rest.get(over) != Some(&'/') {
+            return 0.0;
+        }
+        let end = over + 1 + digits(over + 1);
+        let unit = rest[end..].iter().find(|c| **c != ' ');
+        if !unit.is_some_and(|c| c.is_alphabetic() || matches!(c, '"' | '\'' | '”' | '’' | '″' | '′')) {
+            return 0.0;
+        }
+        let number = |a: usize, b: usize| rest[a..b].iter().collect::<String>().parse::<f64>().ok();
+        match (number(0, over), number(over + 1, end)) {
+            (Some(a), Some(b)) if b > 0.0 => {
+                self.at += end;
+                a / b
+            }
+            _ => 0.0,
+        }
     }
 
     /// The unit that stands here, if one does.
@@ -579,6 +608,7 @@ impl<'a> Reader<'a> {
             ),
             (Some(_), None) if self.unit.kept.is_empty() => format!("This number has no unit, so {name} can't go here"),
             (Some(_), None) => format!("This is in {}, so {name} can't go here", self.unit.kept),
+            _ if matches!(&*name.to_lowercase(), "pi" | "π" | "tau") => format!("Write a * before {name}"),
             _ => format!("Orrastra doesn't know \"{name}\""),
         })
     }
@@ -820,6 +850,8 @@ mod tests {
             ("5'6\"", M, 1.6764),
             ("5'6", M, 1.6764),
             ("5’ 6”", M, 1.6764),
+            ("3 1/2in", M, 0.0889),
+            ("5' 6 1/2\"", M, 1.6891),
             ("1m 20cm", M, 1.2),
             ("1m20cm5mm", M, 1.205),
             ("-1m 20cm", M, -1.2),
@@ -885,6 +917,8 @@ mod tests {
             ("1m 20", M, "Give it a unit"),
             ("20cm 1m", M, "Write a sign"),
             ("1 2", M, "between two numbers"),
+            ("1 1/2", M, "between two numbers"),
+            ("2 pi", none, "Write a *"),
             ("2m * 3m", M, "Only one"),
             ("1/0", M, "divides by zero"),
             ("/0", M, "divides by zero"),
@@ -911,6 +945,7 @@ mod tests {
             ("(1, 2, 3)", vec![1.0, 2.0, 3.0]),
             ("[1,2,3]", vec![1.0, 2.0, 3.0]),
             ("1 2 3", vec![1.0, 2.0, 3.0]),
+            ("Vector((1.0, 2.0, 3.0))", vec![1.0, 2.0, 3.0]),
             ("1\t2\t3", vec![1.0, 2.0, 3.0]),
             ("1,5 2,5 3,5", vec![1.5, 2.5, 3.5]),
             ("1,5; 2; 3 cm", vec![1.5, 2.0, 0.03]),

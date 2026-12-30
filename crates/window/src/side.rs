@@ -446,10 +446,12 @@ impl Inside {
     /// What can be done with a whole part of the settings.
     fn head_menu(&mut self, ui: &mut Ui, r: Rect, id: Id, of: Of, title: &str, all: &[&Setting]) {
         let menu = id.and("menu");
+        // the dimensions are the scale once more
+        let all: Vec<&Setting> = all.iter().copied().filter(|s| s.id != DIMENSIONS.id).collect();
         ui.asks_menu(menu, r);
         if let Some(text) = ui.pasted_text(id) {
             let mirrored = std::mem::take(&mut self.mirrors);
-            self.paste_part(of, title, all, &text, mirrored);
+            self.paste_part(of, title, &all, &text, mirrored);
         }
         if !ui.is_open(menu) || all.is_empty() {
             return;

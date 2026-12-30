@@ -813,6 +813,51 @@ fn several_numbers_are_changed_in_one_go() {
     assert_eq!(own(&s, "location"), [-1.0, 2.0, 3.0]);
     assert_eq!(own(&s, "rotation"), [0.0, 0.0, -30.0]);
     assert_eq!(steps(&s), before + 1);
+
+    // back to the defaults, and still as big as it was made
+    from_menu(&mut s, "Transform", "Reset All of These");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [0.0; 3]);
+    assert_eq!(own(&s, "scale"), [1.0; 3]);
+}
+
+#[test]
+fn a_whole_transform_goes_to_another_object() {
+    for mode in ["XYZ", "ZYX", "QUATERNION", "AXIS_ANGLE"] {
+        let mut s = Stage::new();
+        s.size = [1440.0, 1600.0];
+        s.window.desk().run("add_cylinder", []);
+        s.window.desk().run("rotate", [("by", [5.0, 0.0, 70.0].into())]);
+        s.window.desk().run("scale", [("by", [3.0, 1.0, 1.0].into())]);
+        s.window.desk().run("add_cube", []);
+        let of = |param: &str, value: Value| [("object", "Cube".into()), ("param", param.into()), ("value", value)];
+        s.window.desk().run("rotate", [("by", [10.0, 20.0, 30.0].into())]);
+        s.window.desk().run("scale", [("by", [2.0, 2.0, 2.0].into())]);
+        s.window
+            .desk()
+            .run("set_object_param", of("rotation_mode", mode.into()));
+        s.window.desk().run("select", [("objects", "Cylinder,Cube".into())]);
+        s.until(|n| n.picked.len() == 2);
+        from_menu(&mut s, "Transform", "Copy to Selected");
+        s.until(|_| true);
+        let now = s.now();
+        let turns = now
+            .scene
+            .objects()
+            .iter()
+            .map(|(id, _)| now.scene.world(id).unwrap().turn)
+            .collect::<Vec<_>>();
+        let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
+        assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
+        // and all the way back, whatever way it is written
+        from_menu(&mut s, "Transform", "Reset All of These");
+        s.until(|_| true);
+        let now = s.now();
+        for (id, _) in now.scene.objects().iter() {
+            let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            assert_eq!(now.scene.world(id).unwrap().turn, still, "{mode}");
+        }
+    }
 }
 
 /// Each of these gives an object another shape, which is not worked out yet when the scene has changed.
