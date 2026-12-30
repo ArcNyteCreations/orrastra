@@ -55,6 +55,9 @@ pub struct Job {
     began: Instant,
     stop: AtomicBool,
     until: OnceLock<Instant>,
+    /// Of the pieces that were shared out last: how many are done, and how many there are.
+    did: AtomicUsize,
+    of: AtomicUsize,
     workers: Jobs,
 }
 
@@ -97,6 +100,12 @@ impl Job {
         self.began.elapsed()
     }
 
+    /// How much of the step it is at is done, from 0 to 1, if it knows.
+    pub fn progress(&self) -> Option<f32> {
+        let of = self.of.load(Ordering::Relaxed);
+        (of > 1).then(|| (self.did.load(Ordering::Relaxed) as f32 / of as f32).min(1.0))
+    }
+
     /// Does `count` pieces of this job on all threads that are free, and gives what came of them in their order. This thread
     /// does pieces too, and nothing else until all are done, so no two jobs can wait for each other. A piece should take a
     /// few milliseconds: a stop, and more urgent work, wait for one.
@@ -105,9 +114,17 @@ impl Job {
         count: usize,
         piece: impl Fn(usize) -> Result<T> + Send + Sync + 'static,
     ) -> Result<Vec<T>> {
+        self.did.store(0, Ordering::Relaxed);
+        self.of.store(count, Ordering::Relaxed);
         let helpers = (self.workers.0.threads - 1).min(count.saturating_sub(1));
         if helpers == 0 {
-            return (0..count).map(|i| self.check().and_then(|()| piece(i))).collect();
+            let one = |i| {
+                self.check()?;
+                let did = piece(i);
+                self.did.fetch_add(1, Ordering::Relaxed);
+                did
+            };
+            return (0..count).map(one).collect();
         }
         let pieces = Arc::new(Pieces {
             next: AtomicUsize::new(0),
@@ -187,6 +204,7 @@ impl<T, F: Fn(usize) -> Result<T>> Pieces<T, F> {
         let goes_on = match did {
             None => false,
             Some(Ok(t)) => {
+                job.did.fetch_add(1, Ordering::Relaxed);
                 done.all[i] = Some(t);
                 true
             }
@@ -269,6 +287,8 @@ impl Jobs {
             began: Instant::now(),
             stop: AtomicBool::new(false),
             until: OnceLock::new(),
+            did: AtomicUsize::new(0),
+            of: AtomicUsize::new(0),
             workers: self.clone(),
         });
         let mut todo = lock(&self.0.todo);

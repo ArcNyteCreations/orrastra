@@ -56,15 +56,14 @@ const MORE: &[NodeCode] = &[
 
 static STOPPED: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Goes on until it is stopped.
+/// Goes on, on all threads, until it is stopped.
 fn slow(call: &Call) -> Result<Vec<Data>> {
-    for _ in 0..20_000 {
+    let ended = call.bench.job.share(20_000, |_| {
         std::thread::sleep(Duration::from_millis(1));
-        if let Err(e) = call.bench.job.check() {
-            *STOPPED.lock().unwrap() = Some(Instant::now());
-            return Err(e);
-        }
-    }
+        Ok(())
+    });
+    *STOPPED.lock().unwrap() = Some(Instant::now());
+    ended?;
     bail!("nobody stopped it")
 }
 
@@ -280,7 +279,12 @@ fn stopping_is_quick() {
     works.want(&scene, vec![works::want("slow")], Urgency::View);
     std::thread::sleep(Duration::from_millis(50));
     let began = Instant::now();
-    works.jobs.now().iter().for_each(|j| j.stop());
+    let jobs = works.jobs.now();
+    assert!(
+        jobs.iter().any(|j| j.progress().is_some_and(|p| p < 1.0)),
+        "it doesn't say how far it is"
+    );
+    jobs.iter().for_each(|j| j.stop());
     let results = works.wait();
     assert_eq!(results.wrong["slow"], Wrong::Failed("It was stopped".into()));
     let took = STOPPED.lock().unwrap().unwrap() - began;
