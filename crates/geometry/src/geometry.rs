@@ -263,8 +263,8 @@ impl Geometry {
     }
 
     /// The rows that a text names, as in the old app: `left` a group, `!left` what is not in it, `5`, `0-9` and `0-99:2` numbers,
-    /// several of them with spaces between. None when it is empty, which means all.
-    pub fn chosen(&self, bench: &Bench, domain: Domain, text: &str) -> Result<Option<Bits>> {
+    /// several of them with spaces between. A column of yes and no, or None when the text is empty, which means all.
+    pub fn chosen(&self, bench: &Bench, domain: Domain, text: &str) -> Result<Option<Column>> {
         enum Word {
             Group(Column),
             Numbers(u64, u64, u64),
@@ -294,23 +294,23 @@ impl Geometry {
         if words.is_empty() {
             return Ok(None);
         }
-        let cuts = rows.cuts.clone();
-        let blocks = bench.job.share(cuts.blocks(), move |i| {
-            let rows = cuts.of(i);
-            let mut all = vec![false; (rows.end - rows.start) as usize];
+        let made = Column::make_each(bench, &rows.cuts, 1, move |i, rows| {
+            let mut all = vec![0u8; (rows.end - rows.start) as usize];
             for (word, not) in &words {
+                let not = u8::from(*not);
                 match word {
                     Word::Group(group) => group.block(i, |group: &[u8]| {
-                        all.iter_mut().zip(group).for_each(|(a, g)| *a |= (*g != 0) != *not);
+                        all.iter_mut().zip(group).for_each(|(a, g)| *a |= g ^ not);
                     })?,
                     Word::Numbers(from, to, step) => all.iter_mut().zip(rows.clone()).for_each(|(a, row)| {
-                        *a |= (row >= *from && row <= *to && (row - from) % step == 0) != *not;
+                        let in_it = row >= *from && row <= *to && (row - from).is_multiple_of(*step);
+                        *a |= u8::from(in_it) ^ not;
                     }),
                 }
             }
-            Ok(BitsMaker::of(all))
-        })?;
-        Ok(Some(BitsMaker::joined(blocks)))
+            Ok(all)
+        });
+        made.map(Some)
     }
 
     /// Goes through the faces block by block: `with` gets the number of the first, the first corner of each and behind the last

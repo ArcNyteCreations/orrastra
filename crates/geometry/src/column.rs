@@ -8,7 +8,8 @@ use anyhow::{Result, bail, ensure};
 use bytemuck::Pod;
 use orrastra_store::Block;
 
-use crate::Bench;
+use crate::bits::BitsMaker;
+use crate::{Bench, Bits};
 
 /// The most rows in a block.
 pub const BLOCK: u64 = 65_536;
@@ -102,11 +103,21 @@ impl Column {
         size: usize,
         make: impl Fn(Range<u64>) -> Result<Vec<T>> + Send + Sync + 'static,
     ) -> Result<Column> {
+        Column::make_each(bench, cuts, size, move |_, rows| make(rows))
+    }
+
+    /// As [`Column::make`], for what needs the number of the block too.
+    pub fn make_each<T: Element>(
+        bench: &Bench,
+        cuts: &Cuts,
+        size: usize,
+        make: impl Fn(usize, Range<u64>) -> Result<Vec<T>> + Send + Sync + 'static,
+    ) -> Result<Column> {
         let (store, cut) = (bench.store.clone(), cuts.clone());
         let blocks = bench.job.share(cuts.blocks(), move |i| {
             let rows = cut.of(i);
             let many = (rows.end - rows.start) as usize * size;
-            let made = make(rows)?;
+            let made = make(i, rows)?;
             assert_eq!(made.len(), many, "a block has all of its rows");
             store.put(bytemuck::cast_slice(&made))
         })?;
@@ -114,6 +125,34 @@ impl Column {
             kind: T::kind(size),
             blocks: blocks.into(),
         })
+    }
+
+    /// From other columns of the same rows, block by block. `make` gets the first row and the numbers of each.
+    pub fn make_from<T: Element>(
+        bench: &Bench,
+        cuts: &Cuts,
+        size: usize,
+        from: Vec<Column>,
+        make: impl Fn(u64, &[Cow<[f32]>]) -> Vec<T> + Send + Sync + 'static,
+    ) -> Result<Column> {
+        Column::make_each(bench, cuts, size, move |i, rows| {
+            let bytes: Vec<_> = from.iter().map(|c| c.blocks[i].read()).collect::<Result<_>>()?;
+            let columns: Vec<Cow<[f32]>> = from
+                .iter()
+                .zip(&bytes)
+                .map(|(c, b)| c.as_reals(b))
+                .collect::<Result<_>>()?;
+            Ok(make(rows.start, &columns))
+        })
+    }
+
+    /// The rows of a group, or those where a number is above 0.
+    pub fn bits(&self, bench: &Bench) -> Result<Bits> {
+        let of = self.clone();
+        let blocks = bench.job.share(self.blocks.len(), move |i| {
+            of.reals(i, |rows| BitsMaker::of(rows.iter().map(|x| *x > 0.0)))
+        })?;
+        Ok(BitsMaker::joined(blocks))
     }
 
     /// A column of texts, made block by block.
@@ -188,16 +227,19 @@ impl Column {
     /// Does something with the rows of one block as numbers with decimals, whatever they are.
     pub fn reals<R>(&self, i: usize, with: impl FnOnce(&[f32]) -> R) -> Result<R> {
         let bytes = self.blocks[i].read()?;
-        let all: Cow<[f32]> = match self.kind {
-            ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(&bytes)),
-            ColumnKind::Whole => bytemuck::cast_slice::<_, i64>(&bytes)
+        Ok(with(&self.as_reals(&bytes)?))
+    }
+
+    fn as_reals<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, [f32]>> {
+        Ok(match self.kind {
+            ColumnKind::Real(_) => Cow::Borrowed(bytemuck::cast_slice(bytes)),
+            ColumnKind::Whole => bytemuck::cast_slice::<_, i64>(bytes)
                 .iter()
                 .map(|x| *x as f32)
                 .collect(),
             ColumnKind::Yes => bytes.iter().map(|x| f32::from(*x)).collect(),
             ColumnKind::Text => bail!("it holds text, not numbers"),
-        };
-        Ok(with(&all))
+        })
     }
 
     /// How many numbers a row has.
