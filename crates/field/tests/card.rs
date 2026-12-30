@@ -112,10 +112,7 @@ impl Dice {
                     spacing: 2.3 * half[0],
                 },
                 join: if first || self.one_in(4) { Join::Add } else { Join::Cut },
-                seam: {
-                    let big = if self.one_in(6) { 40.0 } else { 3.0 };
-                    self.edge(big)
-                },
+                seam: self.edge(40.0), // as far as the slider goes
             });
         }
         recipe
