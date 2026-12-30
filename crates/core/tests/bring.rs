@@ -108,10 +108,9 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     let text = scene.write();
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
-    assert!(
-        said.contains("2 things that stayed"),
-        "the room, and the box the leg looks at: {said}"
-    );
+    assert!(said.contains("1 thing that stayed"), "the room: {said}");
+    let looks = scene.nodes().get(leg_is.node().unwrap()).unwrap().all().map("expr").unwrap();
+    assert_eq!(**looks.text("radius").unwrap(), format!("ch(\"{board}.size.x\") / 10"));
 
     let again = paste(&to, &piece);
     assert_eq!(again.scene.objects().len(), 5);
