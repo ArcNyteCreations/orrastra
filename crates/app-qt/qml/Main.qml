@@ -60,10 +60,10 @@ ApplicationWindow {
             visible: App.sidebar
             anchors { right: side.left; top: parent.top; bottom: parent.bottom }
             property real was
-            onBegan: was = window.sideWidth
-            onMoved: by => window.sideWidth = Math.max(240, Math.min(root.width * 0.6, was - by))
+            onBegan: was = side.width
+            onMoved: by => window.sideWidth = Math.max(240, was - by)
         }
-        Sidebar { id: side; visible: App.sidebar; width: window.sideWidth; anchors { right: parent.right; top: parent.top; bottom: parent.bottom } }
+        Sidebar { id: side; visible: App.sidebar; width: Math.min(window.sideWidth, root.width * 0.45); anchors { right: parent.right; top: parent.top; bottom: parent.bottom } }
     }
 
     Search { }
