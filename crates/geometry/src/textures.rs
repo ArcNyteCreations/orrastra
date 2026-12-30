@@ -293,7 +293,7 @@ fn moved<const D: usize>(p: [f32; D], seed: usize) -> [f32; D] {
         } else {
             chance([seed, k as f32])
         };
-        p[k] + 100.0 + by * 100.0
+        p[k] + (100.0 + by * 100.0) // in this order, for the digits
     })
 }
 

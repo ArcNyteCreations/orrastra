@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Nodes that make values. Each gives formulas; the numbers come when somebody uses them.
+
+mod choices;
+mod code;
+mod colors;
+mod maths;
+mod rotations;
+mod sources;
+mod textures;
+
+use anyhow::Result;
+use orrastra_geometry::{Compare, Formula, ValueKind};
+
+use crate::{Call, Data, NodeCode, Reads, Sort};
+
+pub(crate) use rotations::taken_apart;
+
+pub(crate) const CODES: &[&[NodeCode]] = &[
+    choices::CODES,
+    code::CODES,
+    colors::CODES,
+    maths::CODES,
+    rotations::CODES,
+    sources::CODES,
+    textures::CODES,
+];
+
+type Work = fn(&Call) -> Result<Vec<Data>>;
+
+/// A type that makes formulas from its settings and wires.
+const fn quick(of: &'static str, work: Work) -> NodeCode {
+    NodeCode {
+        of,
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work,
+    }
+}
+
+/// The same for one that also reads other things.
+const fn quick_reads(of: &'static str, reads: &'static [Reads], work: Work) -> NodeCode {
+    NodeCode {
+        reads,
+        ..quick(of, work)
+    }
+}
+
+/// What comes out of a type that gives values.
+fn values<const N: usize>(all: [Formula; N]) -> Result<Vec<Data>> {
+    all.iter().try_for_each(Formula::check)?;
+    Ok(all.map(Data::Value).into())
+}
+
+fn clamped(x: &Formula) -> Formula {
+    x.max(0.0).min(1.0)
+}
+
+/// From `a` to `b` as `t` goes from 0 to 1.
+fn mixed(a: &Formula, b: &Formula, t: &Formula) -> Formula {
+    a * (1.0 - t) + b * t
+}
+
+/// Toward 0, for one number.
+fn cut(x: &Formula) -> Formula {
+    let up = x.math(orrastra_geometry::Math::Ceil);
+    x.is(Compare::GreaterEqual, 0.0).choose(&x.floor(), &up)
+}
+
+/// The same done to each of three numbers.
+fn each<const N: usize>(of: [&Formula; N], with: impl Fn([Formula; N]) -> Formula) -> Formula {
+    let of = of.map(|f| f.sized(3));
+    Formula::join(std::array::from_fn(|i| with(of.each_ref().map(|f| f.pick(i)))))
+}
+
+/// Of the kind that so many numbers usually are.
+fn color(f: Formula) -> Formula {
+    f.sized(3).named(ValueKind::Color)
+}

@@ -29,12 +29,14 @@ pub struct PointCode {
 
 /// What the code can read, and what it makes.
 pub struct Given<'a> {
-    /// How many numbers an attribute has that is there; None without it.
-    pub size: &'a dyn Fn(&str) -> Option<usize>,
+    /// An attribute that is there.
+    pub there: &'a dyn Fn(&str) -> Option<Formula>,
     /// The inputs, by name.
     pub inputs: &'a [(&'a str, Formula)],
     /// `time`, `frame` and `dt`, where the code may ask for them.
     pub time: Option<[f64; 3]>,
+    /// The points it changes; without it all.
+    pub only: Option<Formula>,
 }
 
 /// What the code leaves behind.
@@ -167,7 +169,7 @@ impl PointCode {
             read: HashSet::new(),
             order: vec![],
         };
-        runner.steps(&self.steps, None)?;
+        runner.steps(&self.steps, given.only.as_ref())?;
         let mut made = Made {
             attributes: vec![],
             names: HashMap::new(),
@@ -288,7 +290,7 @@ impl<'a> Runner<'a> {
                 Some(now) => Some(now.clone()),
                 // the kind it always has, though nothing made it
                 None if self.read.contains(&**name) => Some(self.attribute(name)?),
-                None => self.there(name).or_else(|| {
+                None => (self.given.there)(name).map(|f| plain(&f)).or_else(|| {
                     let known = THERE.iter().find(|(known, ..)| *known == *name);
                     known.map(|(_, _, kind)| Formula::fixed(&[], *kind))
                 }),
@@ -325,16 +327,6 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    /// An attribute that is in the geometry.
-    fn there(&self, name: &str) -> Option<Formula> {
-        let kind = match (self.given.size)(name)? {
-            1 => ValueKind::Number,
-            3 => ValueKind::Vector,
-            many => ValueKind::Several(many),
-        };
-        Some(Formula::attribute(name, kind, [0.0; 3]))
-    }
-
     /// What a name or an attribute holds now.
     fn held(&mut self, what: &'a Target) -> Result<Formula> {
         if let Some(now) = self.now.get(what) {
@@ -348,7 +340,7 @@ impl<'a> Runner<'a> {
 
     fn attribute(&mut self, name: &'a str) -> Result<Formula> {
         self.read.insert(name);
-        if let Some(there) = self.there(name) {
+        if let Some(there) = (self.given.there)(name).map(|f| plain(&f)) {
             return Ok(there);
         }
         let known = THERE.iter().find(|(known, ..)| *known == name);

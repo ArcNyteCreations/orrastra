@@ -32,8 +32,17 @@ pub enum Data {
     Value(Formula),
     Field(Arc<Shape>),
     Geometry(Arc<Geometry>),
+    Matrix(Box<Matrix>),
+    Text(Arc<str>),
+    Bundle(Arc<Bundle>),
     Facts(Facts),
 }
+
+/// Four rows of four numbers.
+pub type Matrix = [[Formula; 4]; 4];
+
+/// Things by name, in the order they were put in.
+pub type Bundle = Vec<(Arc<str>, Data)>;
 
 impl From<Geometry> for Data {
     fn from(geometry: Geometry) -> Data {
@@ -52,5 +61,6 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [points::CODES, shapes::CODES, values::CODES].into_iter().flatten()
+    let values = values::CODES.iter().copied().flatten();
+    [points::CODES, shapes::CODES].into_iter().flatten().chain(values)
 }
