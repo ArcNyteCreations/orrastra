@@ -293,3 +293,20 @@ fn a_flick_between_two_pictures_turns_as_far_as_a_drag() {
     assert!(turns.iter().all(|t| (t - turns[0]).abs() < 1e-9), "{turns:?}");
     assert!((turns[0] - orrastra_core::Camera::FIRST.turn).abs() > 0.1);
 }
+
+/// Every picture of a moving view was drawn two more times, so a big scene turned at 40 pictures a second instead of 100.
+#[test]
+fn a_view_that_moves_is_drawn_once() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    let (picture, size) = (s.step(vec![]), s.size);
+    camera.whole(&picture, size); // its shapes are on the card
+    for _ in 0..3 {
+        s.window.look().view_mut().camera.distance *= 0.95;
+        camera.take(&mut s);
+        let again = camera.again.expect("nobody knows yet whether it is a rough one");
+        assert!(again.as_millis() > 50, "again after {again:?}");
+    }
+}

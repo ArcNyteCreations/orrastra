@@ -6,17 +6,22 @@ use std::collections::HashSet;
 use orrastra_core::{Drag, Pointer, Shading, Tool};
 use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Color, Cursor, Id, Quad, Rect, Touch, Ui, rect, theme as t};
+use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Eye, Part, Parts, Shown};
 
 use crate::Inside;
 use crate::overlays::{line_on_screen, lines_of, on_screen};
 
-/// The mouse as tools want it: up from -1 to 1, across by the same measure.
-pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
+/// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
+fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
     let ([mx, my], half) = (view.middle(), f64::from(view.h) / 2.0);
+    [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half]
+}
+
+/// The mouse as tools want it.
+pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
     Pointer {
-        at: [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half],
+        at: seen_at(view, at),
         steps: ui.input.ctrl,
         fine: ui.input.shift,
     }
@@ -142,6 +147,7 @@ impl Inside {
                 if !dragged {
                     self.pick(ui, *area, &touch, &parts);
                 }
+                self.drops(ui, *area, &parts);
             });
         }
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
@@ -200,6 +206,53 @@ impl Inside {
         }
     }
 
+    /// Which shapes and which empties a click or a box finds in the view the mouse is in.
+    fn found(&self) -> (impl Fn(&Part) -> bool, impl Fn(&Empty) -> bool) {
+        let (at, view) = (self.look.at, self.look.view());
+        let (shapes, empties) = (self.shows(at), self.shows(at));
+        (
+            move |p: &Part| p.selectable && view.picks.shapes && view.shows.shapes && shapes(&p.object),
+            move |e: &Empty| e.selectable && view.picks.empties && view.shows.empties && empties(&e.object),
+        )
+    }
+
+    /// The object under this point of the window.
+    fn under(&self, view: Rect, parts: &Parts, at: [f32; 2]) -> Option<Name> {
+        let camera = &self.look.view().camera;
+        let (shape, empty) = self.found();
+        // the lines of an empty lie over everything, so they are picked first
+        let near = |e: &&Empty| {
+            empty(e)
+                && lines_of(e)
+                    .any(|ends| line_on_screen(camera, view, ends).is_some_and(|[a, b]| beside(at, a, b) < 6.0))
+        };
+        let nearest = parts.empties.iter().rfind(near).map(|e| e.object.clone());
+        let [from, way] = camera.ray(seen_at(view, at));
+        nearest.or_else(|| parts.hit_of(from, way, shape).map(|(_, p)| p.object.clone()))
+    }
+
+    /// While a field waits for a click on an object: which one it would get.
+    fn drops(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let Some(dropper) = &self.dropper else { return };
+        if ui.key("Escape") || ui.pressed(Button::Right) {
+            self.dropper = None;
+            return;
+        }
+        let Some(mouse) = ui.mouse().filter(|m| view.has(*m)) else {
+            return;
+        };
+        ui.asks.cursor = Cursor::Hand;
+        let what = &dropper.name;
+        let text = match self.under(view, parts, mouse) {
+            Some(object) => format!("{what}: {}", self.now.scene.label(&object)),
+            None => format!("{what}: click an object. Escape leaves it as it is"),
+        };
+        let w = ui.width(&text, Face::Plain, t::BODY) + 16.0;
+        let r = rect(mouse[0] + 14.0, mouse[1] + 16.0, w, 24.0);
+        ui.framed(r, t::APP, t::AMBER, t::RADIUS);
+        ui.label(r.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, t::TEXT);
+    }
+
     /// Picks what is clicked, or all in a box.
     fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
         let camera = self.look.view().camera;
@@ -224,15 +277,13 @@ impl Inside {
             }
             return;
         }
-        let (shows, picks) = (self.shows(self.look.at), self.look.view());
-        let shape = |p: &Part| p.selectable && picks.picks.shapes && picks.shows.shapes && shows(&p.object);
-        let empty = |e: &Empty| e.selectable && picks.picks.empties && picks.shows.empties && shows(&e.object);
         let how = match (ui.input.shift, ui.input.ctrl, boxed) {
             (true, _, false) | (_, true, _) => "toggle",
             (true, _, true) => "more",
             _ => "new",
         };
         let found: Vec<Name> = if boxed {
+            let (shape, empty) = self.found();
             let seen = |at| on_screen(&camera, view, at).is_some_and(|p| area.has(p));
             let middle = |p| {
                 let (low, high) = Parts::bounds(std::iter::once(p))?;
@@ -243,16 +294,7 @@ impl Inside {
             let shapes = shapes.map(|p| &p.object);
             shapes.chain(empties.map(|e| &e.object)).cloned().collect()
         } else {
-            // the lines of an empty lie over everything, so they are picked first
-            let near = |e: &&Empty| {
-                empty(e)
-                    && lines_of(e)
-                        .any(|ends| line_on_screen(&camera, view, ends).is_some_and(|[a, b]| beside(mouse, a, b) < 6.0))
-            };
-            let [from, way] = camera.ray(pointer(ui, view, mouse).at);
-            let nearest = parts.empties.iter().rfind(near).map(|e| e.object.clone());
-            let hit = || parts.hit_of(from, way, shape).map(|(_, p)| p.object.clone());
-            nearest.or_else(hit).into_iter().collect()
+            self.under(view, parts, mouse).into_iter().collect()
         };
         if !(found.is_empty() && (how != "new" || self.now.picked.is_empty())) {
             self.select(&found, how);

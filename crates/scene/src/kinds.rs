@@ -43,11 +43,15 @@ pub enum Kind {
     Number(Range),
     /// Several numbers of the same range, X, Y, Z when there are three.
     Numbers(Range),
+    /// Red, green and blue, linear. Above 1 is brighter than white.
+    Color(Range),
     Choice(Vec<Name>),
     Switch,
     /// Several switches, X, Y, Z when there are three.
     Switches,
     Text,
+    /// Another object, by its id. Empty for none.
+    Object,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +83,7 @@ impl Setting {
         };
         match &self.kind {
             Kind::Number(r) => one(r, value),
-            Kind::Numbers(r) => {
+            Kind::Numbers(r) | Kind::Color(r) => {
                 let wanted = self.default.list().map_or(3, <[_]>::len);
                 match value.list() {
                     Some(l) if l.len() == wanted => l.iter().find_map(|v| one(r, v)),
@@ -98,7 +102,7 @@ impl Setting {
                 let fits = all.is_some_and(|l| l.iter().all(|v| matches!(v, Value::Bool(_))));
                 (!fits).then(|| format!("{} takes a list of on and off", self.name))
             }
-            Kind::Text => value.text().is_none().then(|| format!("{} takes text", self.name)),
+            Kind::Text | Kind::Object => value.text().is_none().then(|| format!("{} takes text", self.name)),
         }
     }
 }
@@ -106,6 +110,28 @@ impl Setting {
 impl NodeKind {
     pub fn setting(&self, id: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| &*s.id == id)
+    }
+}
+
+impl Setting {
+    /// How many numbers or switches stand beside each other in its value. One for a single one.
+    pub fn wide(&self) -> usize {
+        self.default.list().map_or(1, <[_]>::len)
+    }
+
+    /// What scripts and files call one number of several: `location.x`. The turns that begin with W have it first.
+    pub fn channel(&self, i: usize) -> Name {
+        let letters = match (&self.kind, self.wide()) {
+            (_, 1) => return self.id.clone(),
+            (Kind::Color(_), 3) => "rgb",
+            (_, 3) => "xyz",
+            (_, 4) => "wxyz",
+            _ => "",
+        };
+        match letters.get(i..=i) {
+            Some(letter) => format!("{}.{letter}", self.id).into(),
+            None => format!("{}.{i}", self.id).into(),
+        }
     }
 }
 
@@ -161,6 +187,12 @@ fn read(value: &Value) -> Option<NodeKind> {
     })
 }
 
+/// The old app has no word of its own for a color: it is three numbers, and only the name says so.
+fn is_color(name: &str) -> bool {
+    let mut words = name.split(|c: char| !c.is_alphabetic());
+    words.any(|w| ["colour", "color", "tint", "albedo"].contains(&&*w.to_lowercase()))
+}
+
 fn setting(id: &Name, m: &Map) -> Option<Setting> {
     let text = |name| m.text(name).cloned().unwrap_or_default();
     let yes = |name| m.get(name) == Some(&Value::Bool(true));
@@ -186,7 +218,11 @@ fn setting(id: &Name, m: &Map) -> Option<Setting> {
             },
             whole,
         };
-        if yes("vector") {
+        let three = m.get("default").and_then(Value::list).is_some_and(|l| l.len() == 3);
+        let named = [&**id, &*text("label")].iter().any(|n| is_color(n));
+        if yes("vector") && three && named && text("unit").is_empty() {
+            Kind::Color(range)
+        } else if yes("vector") {
             Kind::Numbers(range)
         } else {
             Kind::Number(range)

@@ -158,11 +158,14 @@ impl ViewPen {
 
     /// When a view is only drawn roughly: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        if self.viewer.waits() || self.views.iter().any(|k| k.unsure > 0) {
+        if self.viewer.waits() {
             return Some(Duration::ZERO);
         }
-        let last = self.views.iter().filter_map(|k| k.last.as_ref());
-        let rough = last.filter(|l| l.fewer > 1);
-        rough.map(|l| RESTS.saturating_sub(l.since.elapsed())).min()
+        // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
+        let rough = self.views.iter().filter_map(|k| {
+            let last = k.last.as_ref()?;
+            (last.fewer > 1 || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
+        });
+        rough.min()
     }
 }

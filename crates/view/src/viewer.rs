@@ -139,8 +139,8 @@ pub struct Viewer {
     inside: Paint,
     behind: Paint,
     mesh: Paint,
-    /// The same four for shapes one looks through.
-    thin: [Paint; 4],
+    /// The same four for shapes one looks through, made when someone does: they would keep the first picture waiting.
+    thin: Option<[Paint; 4]>,
     store: Buffer,
     used: u64,
     /// What is in the store.
@@ -210,12 +210,6 @@ impl Viewer {
             sorts: true,
         };
         let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
-        let over = How {
-            over: true,
-            sorts: false,
-            ..how
-        };
-        let thin = |corner, color| Paint::new(card, CODE, corner, color, over);
         Ok(Viewer {
             card: card.clone(),
             sort: Compute::new(card, CODE, "sort")?,
@@ -224,12 +218,7 @@ impl Viewer {
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
             mesh: paint("mesh_corner", "mesh_color")?,
-            thin: [
-                thin("corner", "color_thin")?,
-                thin("corner_inside", "color_thin")?,
-                thin("whole", "behind")?,
-                thin("mesh_corner", "mesh_thin")?,
-            ],
+            thin: None,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
@@ -238,6 +227,21 @@ impl Viewer {
             clocks: Buffer::new(card, 16 * CLOCKS as u64, Memory::Card)?,
             waits: false,
         })
+    }
+
+    fn thin(card: &Arc<Card>) -> Result<[Paint; 4]> {
+        let how = How {
+            into: Format::Color,
+            over: true,
+            sorts: false,
+        };
+        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
+        Ok([
+            paint("corner", "color_thin")?,
+            paint("corner_inside", "color_thin")?,
+            paint("whole", "behind")?,
+            paint("mesh_corner", "mesh_thin")?,
+        ])
     }
 
     /// Whether objects are missing in the last picture, because the card is not done with them. Drawing again adds more.
@@ -360,6 +364,9 @@ impl Viewer {
         let there = held.shows.as_ref().is_some_and(|s| s.same(shown));
         if !there {
             self.keep(work, &shown.parts)?;
+            if shown.xray.is_some() && self.thin.is_none() {
+                self.thin = Some(Self::thin(&self.card)?);
+            }
             let whole = draw(self, work, &held)?;
             held.shows = (whole && !self.waits).then(|| shown.clone());
         }
@@ -578,7 +585,7 @@ impl Viewer {
         };
         let clear = (part == 0).then_some([0.0; 4]);
         let [outside, inside, behind, mesh] = match &self.thin {
-            [outside, inside, behind, mesh] if shown.xray.is_some() => [outside, inside, behind, mesh],
+            Some([outside, inside, behind, mesh]) if shown.xray.is_some() => [outside, inside, behind, mesh],
             _ => [&self.outside, &self.inside, &self.behind, &self.mesh],
         };
         work.paint(color, shown.xray.is_none().then_some(depth), clear, |p| {

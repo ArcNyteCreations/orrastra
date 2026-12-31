@@ -208,6 +208,8 @@ pub struct Camera {
     card: Arc<Card>,
     turns: Turns,
     pen: Pen,
+    /// When the last picture taken wants to be drawn again.
+    pub again: Option<Duration>,
 }
 
 impl Camera {
@@ -217,6 +219,7 @@ impl Camera {
             turns: Turns::new(&card).unwrap(),
             pen: Pen::new(&card, stage.window.ui.text.letters()).unwrap(),
             card,
+            again: None,
         }
     }
 
@@ -224,7 +227,7 @@ impl Camera {
         let picture = stage.step(vec![]);
         let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
         let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
-        self.pen.draw(&mut work, &canvas, &picture).unwrap();
+        self.again = self.pen.draw(&mut work, &canvas, &picture).unwrap();
         work.send().unwrap();
         assert_eq!(self.card.mistakes(), 0);
         canvas.read(&mut self.turns).unwrap()

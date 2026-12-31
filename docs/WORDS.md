@@ -34,6 +34,9 @@ wrong way costs a reader more than no name at all.
 | version | The number of a state. Two states with the same number hold the same scene | The file format, which is `FORMAT` |
 | command | A tool as data: a name plus inputs. The one list is `core::commands()` | |
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
+| setting, channel | One value of a node, an object or the scene, `scene::Setting`; one number or switch of it, as scripts call it: `location.x` | `param` is what commands call both |
+| unit | What a number is kept in, and what it is shown and typed in: `ui::Unit`. `scene::Units` is what one scene shows | |
+| locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
 | result | What a node made. It never changes, and is known by its key | |
@@ -69,6 +72,7 @@ wrong way costs a reader more than no name at all.
 | `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
+| `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
 | `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
@@ -88,10 +92,13 @@ wrong way costs a reader more than no name at all.
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
+| `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
+| `ui::Entry` | What typing came to: a value, or a change by one |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
