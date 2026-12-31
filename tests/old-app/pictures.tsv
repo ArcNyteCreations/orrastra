@@ -1,0 +1,10 @@
+picture	mean	99th of 100	worst tile	stage	notes
+clothes	0.022	0.096	0.051	5	Waits for clothes
+cottage_interior	0.097	0.291	0.192	5	Waits for effect_output, which shows its things; all else it needs comes by stage 3
+effects	0.023	0.097	0.071	5	Waits for particles, forces and the ready effects
+keyed	0.025	0.118	0.066	3	Waits only for the picture engine
+machine	0.021	0.094	0.053	5	Waits for rig and rig_pose
+parts	0.021	0.095	0.055	3	Waits only for the picture engine
+sculpted	0.022	0.095	0.052	4	Waits for sculpt_layer
+vehicle	0.020	0.090	0.051	5	Waits for vehicle, suspension and vehicle_drive
+village	0.022	0.102	0.060	5	Waits for the village nodes

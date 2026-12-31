@@ -29,7 +29,9 @@ const KEPT: usize = 3600;
 /// A window that stands still for longer is a slow moment.
 const SLOW: Duration = Duration::from_millis(100);
 const HEAD: &str = "time,seconds,pictures,stop ms,picture gap ms,hand to picture ms,processor %,processor Orrastra %,\
-                    card %,card Orrastra %,card ms for pictures,memory MB,memory free MB,card memory MB,\
+                    card %,card Orrastra %,card ms for pictures,\
+                    million paths/s,million rays/s,card ms for renders,longest render work ms,render waited for card ms,\
+                    paths in line,slow rays in line,memory MB,memory free MB,card memory MB,\
                     card memory Orrastra MB,read MB/s,written MB/s,workers busy,workers,work waiting,log ms,why idle,doing";
 
 /// One second.
@@ -41,12 +43,30 @@ struct Second {
     long: f32,
     load: Load,
     window: WindowSecond,
+    rendered: Rendered,
     worked: Worked,
     threads: usize,
     ran: BTreeMap<&'static str, (u32, Duration)>,
     script: bool,
     /// What it took to find all this out.
     cost: Duration,
+}
+
+/// What a render did on the card in a while.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rendered {
+    /// Paths that came to their end, and all rays that were followed for them.
+    pub paths: u64,
+    pub rays: u64,
+    /// Works, and what they took on the card, all together and the longest, in milliseconds.
+    pub works: u32,
+    pub took: f32,
+    pub longest: f32,
+    /// How long the render had to wait until the card took its next work, in milliseconds: while it does, the card has enough to do.
+    pub waited: f32,
+    /// How much was in line for the next work when last seen: paths, and rays that take long.
+    pub ready: u32,
+    pub slow: u32,
 }
 
 /// How busy the PC was over a while, and the most memory that was held.
@@ -63,6 +83,7 @@ pub struct PerformanceLog {
     /// About this PC, one line each. Every file has them.
     facts: Mutex<Vec<String>>,
     card: Mutex<Option<[u8; 8]>>,
+    rendered: Mutex<Rendered>,
     /// The process that broke last time, if one did, and the end of its file.
     broke: Mutex<Option<u32>>,
     before: Mutex<String>,
@@ -119,6 +140,7 @@ fn keep(desk: &Desk, window: Option<&WindowMeter>) {
             long: (now - std::mem::replace(&mut last, now)).as_secs_f32().max(0.001),
             load,
             window: window.map(WindowMeter::take).unwrap_or_default(),
+            rendered: std::mem::take(&mut *lock(&log.rendered)),
             worked: desk.jobs().worked(),
             threads: desk.jobs().threads(),
             ran: desk.ran(),
@@ -156,6 +178,21 @@ impl PerformanceLog {
     pub fn draws_on(&self, name: &str, driver: &str, number: Option<[u8; 8]>) {
         self.fact(&format!("Draws on {name}, {driver}"));
         *lock(&self.card) = number;
+    }
+
+    /// What a render did since it last told.
+    pub fn rendered(&self, more: Rendered) {
+        let mut all = lock(&self.rendered);
+        *all = Rendered {
+            paths: all.paths + more.paths,
+            rays: all.rays + more.rays,
+            works: all.works + more.works,
+            took: all.took + more.took,
+            longest: all.longest.max(more.longest),
+            waited: all.waited + more.waited,
+            ready: more.ready,
+            slow: more.slow,
+        };
     }
 
     /// The process in which Orrastra broke last time, for [`PerformanceLog::before`]. To be said before the log begins.
@@ -258,6 +295,7 @@ impl Second {
 
     fn busy(&self) -> bool {
         self.window.pictures > 0
+            || self.rendered.works > 0
             || self.workers() > 0.02
             || !self.ran.is_empty()
             || self.script
@@ -268,6 +306,15 @@ impl Second {
     /// Why there is work and the processor is not busy, as far as it can be seen.
     fn why_idle(&self) -> String {
         let (busy, threads) = (self.workers(), self.threads as f32);
+        let (render, second) = (&self.rendered, self.long * 1000.0);
+        if render.works > 0 && render.took < 0.5 * second {
+            let part = 100.0 * render.took / second;
+            let why = match render.waited > 0.5 * second {
+                true => "something else had the card",
+                false => "it gave the card too little or only began or ended in this second",
+            };
+            return format!("the render had the card for {part:.0} % of the time: {why}");
+        }
         // short work between pictures is no reason for more, and with a busy card the PC is not idle
         let card = self.load.card.unwrap_or(0.0);
         if busy < 0.9 || self.load.processor > 75.0 || card > 75.0 {
@@ -325,6 +372,8 @@ impl Second {
         let mb = |bytes: u64| format!("{}", bytes >> 20);
         let percent = |p: Option<f32>| p.map_or(String::new(), |p| format!("{p:.0}"));
         let (load, window, speeds) = (&self.load, &self.window, &self.window.speeds);
+        let render = &self.rendered;
+        let each = |many: u64| format!("{:.2}", many as f64 / f64::from(self.long) / 1e6);
         let [_, _, _, hour, minute, second] = self.clock;
         let all = [
             format!("{hour:02}:{minute:02}:{second:02}"),
@@ -341,6 +390,13 @@ impl Second {
                 "{:.0}",
                 window.card.iter().map(|c| f64::from(c.1)).fold(0.0, |a, b| a + b)
             ),
+            each(render.paths),
+            each(render.rays),
+            format!("{:.0}", render.took),
+            format!("{:.1}", render.longest),
+            format!("{:.0}", render.waited),
+            render.ready.to_string(),
+            render.slow.to_string(),
             mb(load.memory),
             mb(load.memory_free),
             load.card_memory.map_or(String::new(), mb),

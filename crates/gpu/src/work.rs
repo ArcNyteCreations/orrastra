@@ -298,23 +298,6 @@ impl Work<'_> {
         self.settle();
     }
 
-    /// Sets so many bytes of a buffer to 0, from byte `at` on.
-    ///
-    /// # Panics
-    /// When they don't fit, or are not whole numbers of 32 bits.
-    pub fn empty(&mut self, what: &Buffer, at: u64, bytes: u64) {
-        assert!(at.is_multiple_of(4) && bytes.is_multiple_of(4) && fits(at, bytes, what.bytes()));
-        if bytes == 0 {
-            return;
-        }
-        // SAFETY: `commands` is being recorded; the buffer lives until this turn is done.
-        unsafe {
-            let (d, c) = (&self.turn.card.device, self.turn.commands);
-            d.cmd_fill_buffer(c, what.buffer, at, bytes, 0);
-        }
-        self.settle();
-    }
-
     /// Draws into an image. `clear` empties it to that color first (and its depth to farthest). `draw` says what.
     ///
     /// # Panics

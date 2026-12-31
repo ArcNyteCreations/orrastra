@@ -101,6 +101,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Cards hold all settings, and the sidebar the same once more** (stage 2, the owner's wish): the old app had them only beside the canvas.
 - **The small picture is off until it is switched on for a node** (stage 2). It needs the whole result, where the counts need only its facts.
 - **Node cards keep their body and colored head at every zoom.** Words turn into lines when they are too small to read (owner, 2026-12-30, from pictures).
+- **"The same" as a picture of the old app is a limit on how different the two look** (stage 3), by FLIP: its mean, its 99th of 100 and its worst tile.
+  Not pixel for pixel, for the engine is another one. Each of the nine finals has its own limits, from its own grain (`tests/old-app/README.md`).
+- **FLIP is written here, in Rust** (stage 3), and a test holds it to the numbers of NVIDIA's own program. The bindings to that program need a C++
+  compiler, and the flicker measure needs what lies inside.
 - **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
@@ -133,6 +137,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
+- **The picture engine and the window on one card** (stage 3, piece 1). Both send to one queue, each work under a few milliseconds. A second queue was not tried: no driver promises that two run side by side. Two windows can show pictures of one `Renderer` only on the same card object, and each window has one of its own, so piece 4 settles this.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **How "the same" is judged for pictures against the old app's** (stage 3).

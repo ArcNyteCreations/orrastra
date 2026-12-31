@@ -220,9 +220,11 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
             tracer.work()?;
         }
         let ended = if tracer.is_finished() {
-            "every ray came to its end"
+            "every ray came to its end".into()
         } else {
-            "NOT ALL RAYS ENDED"
+            let pixels = f64::from(sizes[1][0]) * f64::from(sizes[1][1]);
+            let part = 50.0 * tracer.done().samples as f64 / pixels;
+            format!("too slow a card to see every ray end, {part:.0} % did")
         };
         say(&format!(
             "    2 samples of each pixel in {:.2} s: {ended}\n",
