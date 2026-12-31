@@ -262,7 +262,10 @@ fn saving_opening_and_going_back() {
 
     // what was open is remembered, the newest first, and what is gone is still shown
     let recent = || desk.home().unwrap().recent();
-    until(&desk, |_| (recent().len() == 2).then_some(()));
+    until(&desk, |_| {
+        let all = recent();
+        (all.len() == 2 && all[0].objects == 3).then_some(())
+    });
     std::fs::remove_file(file("shot_002.orrastra")).unwrap();
     let all: Vec<_> = recent().into_iter().map(|r| (r.path, r.objects, r.there)).collect();
     assert_eq!(
