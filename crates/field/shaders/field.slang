@@ -74,8 +74,8 @@ float solid(Field f, Step* s, float3 p)
         if (sides == 0) v = both(abs(l.x) - s.half_x, abs(l.y) - s.half_y, s.corner, (s.bits & FLAT_CORNER) != 0);
         else if (sides == 1) v = length(l.xy) - s.half_x;
         else if (sides != DRAWN) v = regular(l.xy, sides, s.half_x, s.half_y, s.corner);
-        else if (points[0].z > 0.0) v = drawn_near(l.xy, (float4*)f.steps + uint(points[0].z));
-        else v = drawn(l.xy, points, uint(s.half_y));
+        else if (points[0].z > 0.0) v = drawn_near(l.xy, (float4*)f.steps + uint(points[0].z)) - s.corner;
+        else v = drawn(l.xy, points, uint(s.half_y)) - s.corner;
         if (s.wall > 0.0) v = abs(v) - 0.5 * s.wall;
         v = both(v, s.low - l.z, s.low_edge, (s.bits & FLAT_LOW) != 0);
         v = both(v, l.z - s.high, s.high_edge, (s.bits & FLAT_HIGH) != 0);

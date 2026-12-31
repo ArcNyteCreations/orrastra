@@ -285,7 +285,7 @@ impl Recipe {
                 continue;
             }
             // beyond 1.71 of its size a seam or an edge does nothing
-            let edges = |s: &Solid| 1.75 * most(&[seams, s.low_edge.size, s.high_edge.size]) + s.wall;
+            let edges = |s: &Solid| 1.75 * most(&[seams, s.low_edge.size, s.high_edge.size]) + s.wall + s.corner.size;
             let same = self.steps.iter().filter(|s| s.solid.outline == step.solid.outline);
             // at least 0.1: which way the surface faces is read a little beside it
             let exact = same.fold(0.1f32, |a, s| a.max(edges(&s.solid)));

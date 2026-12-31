@@ -1411,7 +1411,8 @@ impl Drag {
             .inputs
             .iter()
             .filter(|s| self.hold.given.get(&s.id).is_none() || self.number_of(s).is_some())
-            .filter(|s| ![AXES, FACING, BASE].contains(&&*s.id));
+            .filter(|s| ![AXES, FACING, BASE].contains(&&*s.id))
+            .filter(|s| !self.tool.always.iter().any(|(id, _)| **id == *s.id));
         let control = |s: &Setting| {
             let number = self.number_of(s);
             Control {
@@ -1422,7 +1423,8 @@ impl Drag {
                     .keys
                     .iter()
                     .find(|(_, input)| **input == *s.id)
-                    .map(|(key, _)| *key),
+                    .map(|(key, _)| *key)
+                    .or(number.and_then(|i| self.tool.numbers[i].key)),
                 moves: number == Some(self.at),
                 typed: number.is_some_and(|i| self.moved[i].typed.iter().any(Option::is_some)),
             }
