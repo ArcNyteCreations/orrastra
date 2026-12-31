@@ -120,7 +120,12 @@ fn a_stop_while_a_whole_copy_is_made_loses_nothing() {
     while numbered(&folder, "copy-").len() == first {
         let _ = fs::remove_dir_all(&before);
         assert!(desk.flush(LONGEST));
-        copy(&folder, &before);
+        // the first whole copies are still being made, so a file can go meanwhile
+        let begins = Instant::now();
+        while let Err(e) = try_copy(&folder, &before) {
+            assert!(begins.elapsed() < LONGEST, "{e}");
+            let _ = fs::remove_dir_all(&before);
+        }
         (0..20).for_each(|i| go(&desk, "move", [("by", [f64::from(i), 0.1, 0.0].into())]));
         assert!(desk.flush(LONGEST));
     }
