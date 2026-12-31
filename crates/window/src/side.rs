@@ -455,7 +455,12 @@ impl Inside {
                     }
                     about.push(Line::Note(text));
                 }
-                about.extend(told.simulations.iter().filter(|s| s.nodes.contains(id)).flat_map(|s| s.lines()));
+                about.extend(
+                    told.simulations
+                        .iter()
+                        .filter(|s| s.nodes.contains(id))
+                        .flat_map(|s| s.lines()),
+                );
                 lines.all.splice(before + 1..before + 1, about); // under its head
             }
             if open && lines.all() {

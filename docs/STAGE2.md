@@ -57,7 +57,6 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 - Kinds: lists (8).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
 - The number of the run inside a zone, for expressions (8): it has to go into the key like `Given`.
-- Simulations on `Sort::Upstream` (20). What a node asks for at another frame has to be in its key.
 - A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
 
@@ -68,7 +67,6 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 - **The *kept* data** beside the scene or in its session folder (6, 7), in the same packs. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
 - **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once (6).
 - **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results (6).
-- The Python and simulation processes get a share of the budget handed to them (13, 20). A worker tells the app of a finished frame over their pipe (20).
 - Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out (11). **One budget for the card** from what the driver says is free. Going over either means less detail, never a crash (21).
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
   undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget; the bay is still to be measured.
@@ -100,8 +98,6 @@ Built, see DESIGN.md, "Never losing work". Still to come:
 - **Big data in the journal** (5, 6): new blocks go to the disk first, then the entry that names them. Until then a long text goes by its sum into a file of the session.
 - **Older versions of a file** (6) stand beside the closed sessions.
 - Where the panels are, in the session (19), and another folder for sessions, in Preferences (17).
-- **A simulation runs in a process of its own** and writes each frame into the packs when it is done, and at least every 10 seconds how to go on. After a crash of either side it goes on from the last whole frame. A changed setting gives other keys, so
-  no wrong frame can be shown.
 - **A lost card** is in DESIGN.md. When it can't go on, the next start offers the session.
 
 ### Scripts and AI
@@ -113,7 +109,7 @@ Done, see DESIGN.md, "Python: processes of its own" and "AI". What is left is fo
 The limits are in DESIGN.md. To come:
 
 - Randomness: old nodes draw from NumPy's generators, whose method is published and fixed. We write the few we need ourselves (seed sequence, PCG64, and its uniform, whole, normal and shuffled numbers) and check them
-  against NumPy's (one old node, Randomize Objects, uses Python's own generator; it comes with simulations), because a scatter with other points is another picture. Finished towns and landscapes are still pinned, as the plan says.
+  against NumPy's (one old node, Randomize Objects, uses Python's own generator; it is not here yet), because a scatter with other points is another picture. Finished towns and landscapes are still pinned, as the plan says.
 - A difference on purpose, or a bug of the old app we don't copy, goes in one list with its reason. A test reads it, the reviewer checks it, the owner judges it when it can be seen.
 
 ## Checklists
@@ -167,7 +163,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 17 | Preferences, keys, messages | `window/bars.rs`, new `window/preferences.rs` | 1, 2 |
 | 18 | Looking around | `core/look.rs`, `window/navigate.rs`, `window/overlays.rs`, `window/view_pen.rs` | 1 |
 | 19 | Panels and windows | `window/lib.rs`, new `window/layout.rs`, `app` | 1, 3 |
-| 20 | Simulations | new `core/worker.rs`, zones of simulations | 5, 7, 8, 9, 10, 12 |
+| 20 | Simulations: done, see DESIGN.md | | |
 | 21 | Huge scenes | `view`, `gpu`, linked scenes | 3, 5, 6, 10, 11 |
 
 Lists that many pieces add to (node types, the list of 524, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
@@ -241,11 +237,7 @@ Done, see DESIGN.md. Still to do: once on two real screens of different scale, w
 
 ### 20. Simulations
 
-*A person can* play a simulation while working on, stop it, go on after a crash, and bake it.
-
-Simulation zones in the worker process, with frames in the packs; the same way in for the solvers of stage 5. Played with moving points; no real solver yet.
-
-*Passes if* killing the worker or the app at 10 random moments loses at most 10 seconds, and the frames after it are the same bytes as without the kill; a changed setting never shows an old frame; the window keeps its pace while it runs.
+Done, see DESIGN.md. Not tried on a real Windows PC yet. For the solvers of stage 5: a card of the worker's own and its share of the card's memory, takes, events, a bake inside an asset, others that push against a baked one, and rows so wide that a block has to be cut by bytes.
 
 ### 21. Huge scenes
 

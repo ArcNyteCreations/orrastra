@@ -231,7 +231,9 @@ impl Store {
             let bytes = block.read()?;
             let kept = shelf.write(&block.sum(), &bytes)?;
             // so it isn't written to the cache as well when memory gets short
-            lock(&block.0.held).disk.get_or_insert(There::Shelf(shelf.clone(), kept));
+            lock(&block.0.held)
+                .disk
+                .get_or_insert(There::Shelf(shelf.clone(), kept));
         }
         shelf.note(key, record)
     }

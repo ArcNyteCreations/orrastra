@@ -293,7 +293,10 @@ impl Work {
             "new_scene" => self.go_to(Scene::new(), None)?,
             "open_practice" => self.go_to(crate::hall(), None)?,
             "simulate" | "stop_simulating" | "bake_simulation" => {
-                ensure!(!self.opened, "Only the scene that is open can be simulated, and this script opened another one itself");
+                ensure!(
+                    !self.opened,
+                    "Only the scene that is open can be simulated, and this script opened another one itself"
+                );
                 let (scene, nodes) = (self.edit.state.scene.clone(), args.given("nodes")?);
                 let simulations = &self.desk.shared.simulations;
                 if command.id == "stop_simulating" {

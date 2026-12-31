@@ -19,10 +19,30 @@ fn falling(scene: &mut Scene, name: &str, x: f64, first: i64, substeps: i64, pus
     let id = |part: &str| format!("{name} {part}");
     let size = [("rows", 6.into()), ("columns", 6.into())];
     node(scene, &id("grid"), "grid", size);
-    node(scene, &id("aside"), "transform_geometry", [("translate", [x, 0.0, 1.0].into())]);
-    node(scene, &id("start"), "sim_begin", [("start", first.into()), ("substeps", substeps.into())]);
-    node(scene, &id("push"), if push { "push_apart" } else { "transform_geometry" }, []);
-    node(scene, &id("step"), "particle_step", [("gravity", [0.0, 0.0, -0.5].into())]);
+    node(
+        scene,
+        &id("aside"),
+        "transform_geometry",
+        [("translate", [x, 0.0, 1.0].into())],
+    );
+    node(
+        scene,
+        &id("start"),
+        "sim_begin",
+        [("start", first.into()), ("substeps", substeps.into())],
+    );
+    node(
+        scene,
+        &id("push"),
+        if push { "push_apart" } else { "transform_geometry" },
+        [],
+    );
+    node(
+        scene,
+        &id("step"),
+        "particle_step",
+        [("gravity", [0.0, 0.0, -0.5].into())],
+    );
     node(scene, &id("end"), "sim_end", []);
     for (from, to) in [
         ("grid.geometry", "aside.geometry"),
@@ -43,7 +63,10 @@ fn unwire(scene: &mut Scene, node: &str, input: &str) {
 }
 
 fn frame(works: &Works, scene: &Scene, node: &str, frame: f64) -> Result<std::sync::Arc<Geometry>, Wrong> {
-    let time = Time { frame, fps: scene.fps() };
+    let time = Time {
+        frame,
+        fps: scene.fps(),
+    };
     let results = works.ask_at(scene, time, vec![want(node)], Urgency::View);
     let outcome = &results.all[&want(node)];
     match &outcome.wrong {
@@ -57,7 +80,9 @@ fn frame(works: &Works, scene: &Scene, node: &str, frame: f64) -> Result<std::sy
 
 /// All there is of these frames.
 fn film(works: &Works, scene: &Scene, node: &str, frames: impl Iterator<Item = i64>) -> Vec<Vec<u8>> {
-    frames.map(|f| bytes(&frame(works, scene, node, f as f64).unwrap())).collect()
+    frames
+        .map(|f| bytes(&frame(works, scene, node, f as f64).unwrap()))
+        .collect()
 }
 
 fn two(push: bool) -> Scene {
@@ -75,7 +100,10 @@ fn two_that_touch_share_one_world() {
     assert_eq!(frame(&works, &scene, "a end", 0.0).unwrap().points.many(), 36);
     assert!(matches!(frame(&works, &scene, "a end", 9.0), Err(Wrong::NotMade(what)) if &*what == "Frame 9"));
     assert_eq!(works.engine.runs().wishes()[0].frame, 9);
-    assert_eq!(works.simulate(&scene, "b end", 12).unwrap(), (0..=12).collect::<Vec<_>>());
+    assert_eq!(
+        works.simulate(&scene, "b end", 12).unwrap(),
+        (0..=12).collect::<Vec<_>>()
+    );
     works.engine.try_again();
     works.wait();
     // both are there: what one gives the other gets
@@ -83,14 +111,19 @@ fn two_that_touch_share_one_world() {
     let speed = |scene: &Scene, node: &str| -> [f64; 3] {
         let made = frame(&works, scene, node, 12.0).unwrap();
         let v = Formula::attribute("v", ValueKind::Vector, [0.0; 3]);
-        let all = made.numbers(&bench, Domain::Point, [0, 1, 2].map(|k| v.pick(k))).unwrap();
+        let all = made
+            .numbers(&bench, Domain::Point, [0, 1, 2].map(|k| v.pick(k)))
+            .unwrap();
         all.map(|all| all.into_iter().map(f64::from).sum())
     };
     let (a, b) = (speed(&scene, "a end"), speed(&scene, "b end"));
     println!("{a:?} {b:?}");
     assert!(a[0] < -1.0, "a is pushed away from b");
     assert!((a[0] + b[0]).abs() < 1e-3 && (a[1] + b[1]).abs() < 1e-3);
-    assert!((a[2] + b[2] + 72.0 * 0.5 * 0.5).abs() < 1e-3, "only gravity makes speed: 12 frames are half a second");
+    assert!(
+        (a[2] + b[2] + 72.0 * 0.5 * 0.5).abs() < 1e-3,
+        "only gravity makes speed: 12 frames are half a second"
+    );
 
     // One that touches nobody changes nothing of theirs, and lacks its own frames.
     let before = film(&works, &scene, "a end", 1..=12);
@@ -115,7 +148,12 @@ fn a_changed_setting_never_shows_an_old_frame() {
     let keyed = |scene: &mut Scene, last: f64| {
         let mut action = Action::new("Keys");
         let keys = [[0.0, 0.1], [10.0, 0.1], [20.0, last]].map(|k| Value::List(k.map(Value::from).into()));
-        action.set_channel("drag", Some(Value::Map([("keys".into(), Value::List(keys.into()))].into_iter().collect())));
+        action.set_channel(
+            "drag",
+            Some(Value::Map(
+                [("keys".into(), Value::List(keys.into()))].into_iter().collect(),
+            )),
+        );
         scene.set_action("a step", Some(action));
         let mut node = (**scene.nodes().get("a step").unwrap()).clone();
         node.put("action", "a step".into());
@@ -129,7 +167,10 @@ fn a_changed_setting_never_shows_an_old_frame() {
     // those before the change stay, and only the rest is made
     assert_eq!(film(&works, &other, "a end", 1..=10), before[..10]);
     assert!(frame(&works, &other, "a end", 11.0).is_err());
-    assert_eq!(works.simulate(&other, "a end", 20).unwrap(), (11..=20).collect::<Vec<_>>());
+    assert_eq!(
+        works.simulate(&other, "a end", 20).unwrap(),
+        (11..=20).collect::<Vec<_>>()
+    );
     assert_ne!(film(&works, &other, "a end", 11..=11), before[10..11]);
     for (part, setting, value) in [
         ("a push", "strength", Value::from(3.0)),
@@ -177,7 +218,10 @@ const fn thins(version: u32) -> NodeCode {
             let geometry = call.geometries("geometry").next().unwrap();
             let ids = call.step().ids_before(geometry)?;
             let height = geometry.numbers(call.bench, Domain::Point, [Formula::place().pick(2)])?;
-            let stay = ids.iter().zip(&height[0]).map(|(id, z)| id.rem_euclid(5) > 0 || *z > 0.8);
+            let stay = ids
+                .iter()
+                .zip(&height[0])
+                .map(|(id, z)| id.rem_euclid(5) > 0 || *z > 0.8);
             Ok(vec![geometry.kept(call.bench, Domain::Point, Bits::of(stay))?.into()])
         },
     }
@@ -188,7 +232,12 @@ fn lively(stops: bool) -> Scene {
     let mut scene = two(true);
     falling(&mut scene, "b", 0.3, 3, 3, true);
     node(&mut scene, "new", "grid", [("rows", 2.into()), ("columns", 3.into())]);
-    node(&mut scene, "stop", if stops { "library_model" } else { "sim_begin" }, []);
+    node(
+        &mut scene,
+        "stop",
+        if stops { "library_model" } else { "sim_begin" },
+        [],
+    );
     node(&mut scene, "a gone", "curves_noise", []);
     node(&mut scene, "a more", "merge_geometry", []);
     for from in ["a step.geometry", "new.geometry", "stop.geometry"] {
@@ -206,17 +255,29 @@ fn a_run_that_was_stopped_goes_on_as_if_it_never_was() {
     let scene = lively(true);
     let whole = Works::new(4, 1 << 30, MORE);
     whole.simulate(&scene, "a end", 16).unwrap();
-    let film = |works: &Works| [film(works, &scene, "a end", 1..=16), film(works, &scene, "b end", 1..=16)];
+    let film = |works: &Works| {
+        [
+            film(works, &scene, "a end", 1..=16),
+            film(works, &scene, "b end", 1..=16),
+        ]
+    };
     let right = film(&whole);
     let ids = |frame_at: f64| {
         let made = frame(&whole, &scene, "a end", frame_at).unwrap();
         made.points.ids.all(made.points.many()).unwrap()
     };
     let (early, late) = (ids(4.0), ids(16.0));
-    assert_eq!(late.iter().collect::<BTreeSet<_>>().len(), late.len(), "each its own id");
+    assert_eq!(
+        late.iter().collect::<BTreeSet<_>>().len(),
+        late.len(),
+        "each its own id"
+    );
     let stayed = early.iter().filter(|id| late.contains(id)).count();
     println!("{stayed} of {} stay, {} new", early.len(), late.len() - stayed);
-    assert!(stayed > 20 && stayed < early.len() && late.len() > stayed, "they stay who they are");
+    assert!(
+        stayed > 20 && stayed < early.len() && late.len() > stayed,
+        "they stay who they are"
+    );
 
     // stopped again and again, in the middle of a frame too, with other threads and little memory
     let folder = tempfile::tempdir().unwrap();
@@ -229,7 +290,10 @@ fn a_run_that_was_stopped_goes_on_as_if_it_never_was() {
     }
     LEFT.store(i64::MAX, Ordering::Relaxed);
     println!("{stops} stops, {did} passes");
-    assert!(stops > 6 && did <= 32 + stops, "it goes on, and does not begin anew each time");
+    assert!(
+        stops > 6 && did <= 32 + stops,
+        "it goes on, and does not begin anew each time"
+    );
     let again = Works::in_folder(folder.path(), true, 2, 1 << 30, MORE);
     assert_eq!(film(&again), right);
     // the cache may go, but the frames stay
@@ -252,10 +316,12 @@ fn a_run_that_was_stopped_goes_on_as_if_it_never_was() {
     let healed = loop {
         tries += 1;
         assert!(tries < 100);
-        let one = |(end, f): (&str, i64)| frame(&again, &scene, end, f as f64).map(|g| {
-            let all: anyhow::Result<Vec<_>> = g.blocks().map(|b| Ok(b.read()?.to_vec())).collect();
-            all.map(|all| all.concat())
-        });
+        let one = |(end, f): (&str, i64)| {
+            frame(&again, &scene, end, f as f64).map(|g| {
+                let all: anyhow::Result<Vec<_>> = g.blocks().map(|b| Ok(b.read()?.to_vec())).collect();
+                all.map(|all| all.concat())
+            })
+        };
         let all = ["a end", "b end"].map(|end| (1..=16).map(|f| one((end, f))).collect::<Vec<_>>());
         if all.iter().flatten().all(|one| matches!(one, Ok(Ok(_)))) {
             break all.map(|all| all.into_iter().map(|one| one.unwrap().unwrap()).collect::<Vec<_>>());
@@ -268,6 +334,68 @@ fn a_run_that_was_stopped_goes_on_as_if_it_never_was() {
     };
     println!("healed after {tries} rounds");
     assert!(healed == right);
+}
+
+/// What the solvers to come write down, made up: from which thing a particle came and its seed, a joint of some kind between two
+/// lasting ids that can break, and a layer that wear adds to, apart from the paint a person put on.
+const TO_COME: &[NodeCode] = &[NodeCode {
+    of: "curves_noise",
+    version: 1,
+    reads: &[Reads::World],
+    sort: Sort::Rows,
+    work: |call| {
+        let mut geometry = (**call.geometries("geometry").next().unwrap()).clone();
+        let (cuts, many) = (geometry.points.cuts.clone(), geometry.points.many() as usize);
+        let ids = call.step().ids_before(&geometry)?;
+        let kept = |name: &str| geometry.points.get(name).map(|column| column.all::<i64>()).transpose();
+        let column = |all: Vec<i64>| Column::from_vec(call.bench, &cuts, 1, all);
+        let mut new = vec![];
+        if kept("joint_kind")?.is_none() {
+            let next = |step: usize| ids.iter().cycle().skip(step).take(many).copied().collect();
+            new.push(("from", column(vec![7_000_000_000_000; many])?));
+            new.push(("seed", column(ids.iter().map(|id| id ^ 42).collect())?));
+            new.push(("joint_kind", column((0..many as i64).map(|i| i % 3).collect())?));
+            new.push(("joint_a", column(next(0))?));
+            new.push(("joint_b", column(next(1))?));
+            new.push(("paint", column(vec![5; many])?));
+        }
+        let wear = kept("wear")?.unwrap_or_else(|| vec![0; many]);
+        new.push((
+            "wear",
+            column(wear.iter().zip(0..).map(|(wear, i)| wear + i % 2).collect())?,
+        ));
+        new.into_iter()
+            .for_each(|(name, column)| geometry.points.set(name, column));
+        Ok(vec![geometry.into()])
+    },
+}];
+
+#[test]
+fn what_solvers_to_come_write_down_has_a_place() {
+    let mut scene = Scene::new();
+    falling(&mut scene, "a", 0.0, 0, 2, true);
+    node(&mut scene, "a push", "curves_noise", []);
+    let folder = tempfile::tempdir().unwrap();
+    for until in [3, 8] {
+        let works = Works::in_folder(folder.path(), true, 2, 1 << 30, TO_COME);
+        works.simulate(&scene, "a end", until).unwrap();
+    }
+    let works = Works::in_folder(folder.path(), true, 2, 1 << 30, TO_COME);
+    let shown = frame(&works, &scene, "a end", 8.0).unwrap();
+    let ids = shown.points.ids.all(36).unwrap();
+    let column = |name: &str| shown.points.get(name).unwrap().all::<i64>().unwrap();
+    assert_eq!(column("from"), [7_000_000_000_000; 36]);
+    assert!(column("seed").iter().zip(&ids).all(|(seed, id)| *seed == id ^ 42));
+    assert_eq!(column("joint_kind")[..4], [0, 1, 2, 0]);
+    assert!(
+        column("joint_a") == ids && column("joint_b")[..35] == ids[1..],
+        "each joint still finds its two"
+    );
+    // sixteen passes wore half of them, and nobody touched the paint
+    assert_eq!(
+        (column("wear")[..4].to_vec(), column("paint")),
+        (vec![0, 16, 0, 16], vec![5; 36])
+    );
 }
 
 #[test]
@@ -284,8 +412,18 @@ fn what_can_not_run_says_why() {
     falling(&mut scene, "a", 0.0, 0, 1, false);
     // it flies apart
     let mut wild = scene.clone();
-    node(&mut wild, "a step", "particle_step", [("gravity", [0.0, 0.0, 100.0].into())]);
-    node(&mut wild, "a push", "transform_geometry", [("scale", [1e9, 1e9, 1e9].into())]);
+    node(
+        &mut wild,
+        "a step",
+        "particle_step",
+        [("gravity", [0.0, 0.0, 100.0].into())],
+    );
+    node(
+        &mut wild,
+        "a push",
+        "transform_geometry",
+        [("scale", [1e9, 1e9, 1e9].into())],
+    );
     let e = format!("{:#}", works.simulate(&wild, "a end", 20).unwrap_err());
     println!("{e}");
     assert!(e.contains("Simulation End, frame 4") && e.contains("Step Particles"));
@@ -322,7 +460,11 @@ fn what_can_not_run_says_why() {
     assert!(why(&both, "b end").contains("needs no wire"));
     unwire(&mut chained, "b step", "geometry");
     node(&mut chained, "all", "merge_geometry", []);
-    for (from, to) in [("b push.geometry", "all.geometry"), ("a end.geometry", "all.geometry"), ("all.geometry", "b step.geometry")] {
+    for (from, to) in [
+        ("b push.geometry", "all.geometry"),
+        ("a end.geometry", "all.geometry"),
+        ("all.geometry", "b step.geometry"),
+    ] {
         wire(&mut chained, from, to);
     }
     works.simulate(&chained, "b end", 3).unwrap();
@@ -337,19 +479,27 @@ fn a_bake_stays_whatever_changes() {
     let folder = tempfile::tempdir().unwrap();
     let works = Works::in_folder(folder.path(), true, 4, 1 << 30, MORE);
     let mut scene = lively(false);
-    let ends = |f: f64, works: &Works, scene: &Scene| ["a end", "b end"].map(|end| frame(works, scene, end, f).map(|g| bytes(&g)));
+    let ends = |f: f64, works: &Works, scene: &Scene| {
+        ["a end", "b end"].map(|end| frame(works, scene, end, f).map(|g| bytes(&g)))
+    };
     let run = |works: &Works, scene: &Scene| {
         let _ = frame(works, scene, "a end", 4.0);
         let run = works.engine.runs_of("test").remove(0);
         assert_eq!((run.first, run.last()), (0, 20));
         run
     };
-    scene.set_top("settings", Value::read(r#"{"fps": 24.0, "frame_start": 0, "frame_end": 20}"#).unwrap());
+    scene.set_top(
+        "settings",
+        Value::read(r#"{"fps": 24.0, "frame_start": 0, "frame_end": 20}"#).unwrap(),
+    );
     works.simulate(&scene, "a end", 9).unwrap();
     let runs = works.engine.runs();
     let now = run(&works, &scene);
     assert_eq!(runs.frames(&works.store, &now, None).there, [[0, 9]]);
-    assert!(runs.bake_all(&works.store, &now, None).is_err(), "not all of it is there");
+    assert!(
+        runs.bake_all(&works.store, &now, None).is_err(),
+        "not all of it is there"
+    );
     works.simulate(&scene, "a end", 20).unwrap();
     let right = ends(9.0, &works, &scene);
     let mut baked = scene.clone();
@@ -360,7 +510,11 @@ fn a_bake_stays_whatever_changes() {
     }
     node(&mut baked, "a push", "push_apart", [("strength", 55.into())]);
     assert_eq!(ends(9.0, &works, &baked), right);
-    assert_eq!(ends(99.0, &works, &baked), ends(20.0, &works, &baked), "behind its end it stands still");
+    assert_eq!(
+        ends(99.0, &works, &baked),
+        ends(20.0, &works, &baked),
+        "behind its end it stands still"
+    );
 
     // another code of a node: what the older one made still plays, and is marked
     drop(works);
@@ -398,7 +552,9 @@ const FIXED: &[NodeCode] = &[
         work: |call| {
             let cuts = Cuts::even(5);
             let place = (0..15).map(|i| i as f32).collect();
-            Ok(vec![Geometry::points(Column::from_vec(call.bench, &cuts, 3, place)?, cuts).into()])
+            Ok(vec![
+                Geometry::points(Column::from_vec(call.bench, &cuts, 3, place)?, cuts).into(),
+            ])
         },
     },
     NodeCode {
@@ -443,9 +599,16 @@ fn old_runs_open() {
         }
         let works = Works::in_folder(folder.path(), true, 1, 1 << 30, FIXED);
         let there = film(&works, &scene, "a end", 1..=3);
-        assert_eq!(works.simulate(&scene, "a end", 4).unwrap(), [4], "it goes on from the state");
+        assert_eq!(
+            works.simulate(&scene, "a end", 4).unwrap(),
+            [4],
+            "it goes on from the state"
+        );
         assert_eq!(film(&anew, &scene, "a end", 1..=3), there);
-        assert_eq!(film(&anew, &scene, "a end", 4..=4), film(&works, &scene, "a end", 4..=4));
+        assert_eq!(
+            film(&anew, &scene, "a end", 4..=4),
+            film(&works, &scene, "a end", 4..=4)
+        );
     }
 }
 

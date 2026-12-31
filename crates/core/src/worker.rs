@@ -70,7 +70,11 @@ impl Worker {
         told: impl Fn(Option<Told>) + Send + 'static,
     ) -> Result<Worker> {
         let mut command = Command::new(program);
-        command.arg(SIMULATE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command
+            .arg(SIMULATE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -142,7 +146,9 @@ impl Request {
     }
 
     fn read(line: &str) -> Option<Request> {
-        let Value::Map(all) = Value::read(line).ok()? else { return None };
+        let Value::Map(all) = Value::read(line).ok()? else {
+            return None;
+        };
         let text = |name| all.get(name).and_then(Value::text);
         let number = |name| all.get(name).and_then(Value::number);
         let texts = |name| {
@@ -178,13 +184,21 @@ impl Told {
     }
 
     fn read(line: &str) -> Option<Told> {
-        let Value::List(all) = Value::read(line).ok()? else { return None };
-        Some(match (all.first()?.text()?, all.get(1).and_then(Value::text), all.get(2).and_then(Value::number)) {
-            ("frame", Some(run), Some(frame)) => Told::Frame(run.into(), frame as i64),
-            ("failed", Some(why), _) => Told::Failed(why.into()),
-            ("done", ..) => Told::Done,
-            _ => return None,
-        })
+        let Value::List(all) = Value::read(line).ok()? else {
+            return None;
+        };
+        Some(
+            match (
+                all.first()?.text()?,
+                all.get(1).and_then(Value::text),
+                all.get(2).and_then(Value::number),
+            ) {
+                ("frame", Some(run), Some(frame)) => Told::Frame(run.into(), frame as i64),
+                ("failed", Some(why), _) => Told::Failed(why.into()),
+                ("done", ..) => Told::Done,
+                _ => return None,
+            },
+        )
     }
 }
 
@@ -216,7 +230,10 @@ pub fn simulate_here() -> ExitCode {
 }
 
 fn work(request: &Request, say: &dyn Fn(Told)) -> Result<()> {
-    request.servers.iter().for_each(|server| outside::trust(&format!("//{server}/")));
+    request
+        .servers
+        .iter()
+        .for_each(|server| outside::trust(&format!("//{server}/")));
     let budget = Budget::new(request.memory);
     let (stays, results) = match &request.results {
         Some(results) => (true, results.clone()),

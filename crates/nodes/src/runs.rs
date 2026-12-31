@@ -18,8 +18,8 @@ use orrastra_scene::Name;
 use orrastra_store::{Block, PackFile, Shelf, Store, Sum};
 
 use crate::engine::{Broke, Did};
-use crate::key::KeyMaker;
 use crate::kept::{self, blocks};
+use crate::key::KeyMaker;
 use crate::world::{Run, Wish};
 use crate::{Data, Key, Wrong};
 
@@ -43,7 +43,10 @@ impl Kept {
     pub fn key(&self) -> Key {
         match self {
             // The run may be another one that comes to the same frame, so its key alone does.
-            Kept::Run(wish) => wish.run.frame_key(&wish.part, wish.frame).expect("it has keys as far as it is looked at"),
+            Kept::Run(wish) => wish
+                .run
+                .frame_key(&wish.part, wish.frame)
+                .expect("it has keys as far as it is looked at"),
             Kept::Baked { id, frame } => KeyMaker::new("baked").bytes(&id.0).number(*frame as u64).done(),
         }
     }
@@ -137,7 +140,9 @@ impl Runs {
         let Some(shelf) = store.shelf() else { return found };
         let has = |run: &Run, frame| {
             let key = |part| run.frame_key(part, frame);
-            run.parts.iter().all(|part| key(part).is_some_and(|key| shelf.has(key.bytes())))
+            run.parts
+                .iter()
+                .all(|part| key(part).is_some_and(|key| shelf.has(key.bytes())))
         };
         for frame in wish.first..=wish.last() {
             if !has(wish, frame) {
@@ -202,7 +207,9 @@ impl Runs {
                 let frame = (*frame).clamp(bake.first, bake.last());
                 match found(bake.keys[(frame - bake.first) as usize]) {
                     Some(data) => Ok(data.into()),
-                    None => failed(format!("Frame {frame} of its bake is gone or damaged. Free the bake to simulate it anew")),
+                    None => failed(format!(
+                        "Frame {frame} of its bake is gone or damaged. Free the bake to simulate it anew"
+                    )),
                 }
             }
         }
@@ -251,7 +258,9 @@ impl Runs {
         for id in shelf.keys().iter().filter(|id| stays(&Sum(**id))) {
             // only a bake is kept under its own sum
             let bake = shelf.record(id).filter(|r| Sum::of(r).0 == *id);
-            let Some(bake) = bake.and_then(|r| read_bake(&r)) else { continue };
+            let Some(bake) = bake.and_then(|r| read_bake(&r)) else {
+                continue;
+            };
             keep.push((*id, vec![]));
             for key in bake.keys.iter().filter(|key| seen.insert(**key)) {
                 let record = shelf.record(key.bytes());
@@ -326,7 +335,11 @@ impl Frame {
             data: {
                 let mut all = take_named(from, store)?;
                 OUTPUTS
-                    .map(|name| all.iter_mut().find(|(n, _)| **n == *name).map(|(_, d)| std::mem::replace(d, Data::Nothing)))
+                    .map(|name| {
+                        all.iter_mut()
+                            .find(|(n, _)| **n == *name)
+                            .map(|(_, d)| std::mem::replace(d, Data::Nothing))
+                    })
                     .map(|data| data.unwrap_or(Data::Nothing))
                     .into()
             },
@@ -463,7 +476,11 @@ pub(crate) fn states(folder: &Path) -> Vec<(PathBuf, i64, usize, String)> {
 
 pub(crate) fn is_key(short: &str, key: &Key) -> bool {
     let bytes = &key.bytes()[..16];
-    short.len() == 32 && bytes.iter().enumerate().all(|(i, b)| short[2 * i..2 * i + 2] == format!("{b:02x}"))
+    short.len() == 32
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| short[2 * i..2 * i + 2] == format!("{b:02x}"))
 }
 
 /// Deletes states that are of little use: of this run it leaves the newest two, and before them fewer the older they are. `of_run`

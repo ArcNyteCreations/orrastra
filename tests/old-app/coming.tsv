@@ -1057,7 +1057,7 @@ node	particle_collide	5	Particles, flocks and forces
 node	particle_follow_gas	5	Particles, flocks and forces
 node	particle_kill	5	Particles, flocks and forces
 node	particle_source	5	Particles, flocks and forces
-node	particle_step	5	Particles, flocks and forces
+node	particle_step	2	Particles, flocks and forces
 node	particle_streaks	5	Particles, flocks and forces
 node	photo_match	3	Cameras and Camera Match
 node	plant	5	Plants and scatter

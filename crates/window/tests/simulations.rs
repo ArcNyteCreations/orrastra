@@ -38,7 +38,10 @@ fn scene() -> Scene {
             ("step", "particle_step", vec![("gravity", [0.0, 0.0, -0.5].into())]),
             ("end", "sim_end", vec![]),
         ] {
-            let settings: Map = settings.into_iter().map(|(n, v): (&str, Value)| (n.into(), v)).collect();
+            let settings: Map = settings
+                .into_iter()
+                .map(|(n, v): (&str, Value)| (n.into(), v))
+                .collect();
             scene.set_node(&id(part), Node::new(kind, settings, [0.0; 2]));
             if let Some(before) = before.replace(id(part)) {
                 scene.add_wire(Wire::new(&before, "geometry", &id(part), "geometry"));
@@ -55,7 +58,11 @@ fn height(s: &Stage, frame: i64) -> Option<f32> {
     let engine = s.window.desk().engine();
     let results = engine.results("view");
     let is_it = results.done && results.version == s.now().version && results.time.frame == frame as f64;
-    let (_, outcome) = results.all.iter().find(|(want, _)| *want.node == *"a end").filter(|_| is_it)?;
+    let (_, outcome) = results
+        .all
+        .iter()
+        .find(|(want, _)| *want.node == *"a end")
+        .filter(|_| is_it)?;
     match (&outcome.wrong, outcome.data.as_deref()?) {
         (None, [Data::Geometry(shape), ..]) => Some(shape.points.get("P")?.all::<f32>().unwrap()[2]),
         _ => None,
@@ -68,7 +75,11 @@ fn wait(s: &mut Stage, what: &str, is: impl Fn(&Stage) -> bool) {
     while !is(s) {
         s.step(vec![]);
         let said = || (s.window.desk().notice().map(|n| n.text), said(s));
-        assert!(began.elapsed() < Duration::from_secs(60), "{what} never came: {:?}", said());
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "{what} never came: {:?}",
+            said()
+        );
         std::thread::sleep(Duration::from_millis(4));
     }
 }
@@ -106,7 +117,10 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         let now = shown(&s);
         assert!(now >= before, "it went from {before} to {now}");
         let there = frames(&s);
-        assert!(now <= 2 || there.first().is_some_and(|[_, to]| now <= to + 1), "{now} is far from {there:?}");
+        assert!(
+            now <= 2 || there.first().is_some_and(|[_, to]| now <= to + 1),
+            "{now} is far from {there:?}"
+        );
         if before < LAST / 3 && now >= LAST / 3 {
             camera.save(&mut s, "simulation-plays");
         }
@@ -124,7 +138,11 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
 
     // another setting never shows what was, and undo finds that again without simulating
     let gravity = |s: &Stage, by: f64| {
-        let args = [("node", "a step".into()), ("param", "gravity".into()), ("value", [0.0, 0.0, by].into())];
+        let args = [
+            ("node", "a step".into()),
+            ("param", "gravity".into()),
+            ("value", [0.0, 0.0, by].into()),
+        ];
         s.window.desk().run("set_node_param", args);
     };
     let version = s.now().version;
@@ -168,7 +186,9 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
     let there = home.path().join("elsewhere");
     std::fs::create_dir(&there).unwrap();
     let there = there.join("shot.orrastra");
-    s.window.desk().run("save_scene", [("path", there.to_str().unwrap().into())]);
+    s.window
+        .desk()
+        .run("save_scene", [("path", there.to_str().unwrap().into())]);
     s.until(|now| now.file.as_ref() == Some(&there));
     s.window.look().time = Some(1.0);
     s.until(|_| true);
@@ -177,6 +197,8 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
     wait(&mut s, "the bake elsewhere", |s| last(s) == third_way);
 
     s.click_on("Free Bake");
-    wait(&mut s, "the newest way", |s| last(s).is_some_and(|now| Some(now) != third_way));
+    wait(&mut s, "the newest way", |s| {
+        last(s).is_some_and(|now| Some(now) != third_way)
+    });
     s.window.desk().close();
 }

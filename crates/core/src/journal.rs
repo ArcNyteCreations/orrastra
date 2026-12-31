@@ -226,7 +226,10 @@ impl Journal {
 
     /// The same for this opened scene. None until the journal has begun with it.
     pub fn folder_of(&self, opened: u64) -> Option<PathBuf> {
-        lock(&self.folder).as_ref().filter(|(of, _)| *of == opened).map(|(_, folder)| folder.clone())
+        lock(&self.folder)
+            .as_ref()
+            .filter(|(of, _)| *of == opened)
+            .map(|(_, folder)| folder.clone())
     }
 
     /// Waits until everything so far is on the disk itself, but no longer than this. False when it is not.

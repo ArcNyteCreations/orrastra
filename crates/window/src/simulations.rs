@@ -85,10 +85,20 @@ impl Simulation {
 }
 
 fn frames(all: &[[i64; 2]]) -> String {
-    let one = |[from, to]: &[i64; 2]| if from == to { format!("{from}") } else { format!("{from} to {to}") };
+    let one = |[from, to]: &[i64; 2]| {
+        if from == to {
+            format!("{from}")
+        } else {
+            format!("{from} to {to}")
+        }
+    };
     let more = if all.len() > 3 { " and more" } else { "" };
     let all: Vec<String> = all.iter().take(3).map(one).collect();
-    let word = if all.len() == 1 && !all[0].contains(' ') { "frame" } else { "frames" };
+    let word = if all.len() == 1 && !all[0].contains(' ') {
+        "frame"
+    } else {
+        "frames"
+    };
     format!("{word} {}{more}", all.join(", "))
 }
 
@@ -131,7 +141,13 @@ impl Inside {
                 self.tool_button(ui, left.left(28.0).center(26.0, 26.0), "stop_simulating", "cancel");
             }
             None if going.stopped && self.told.get().waits_for_frames => {
-                ui.label(left.left(130.0), "Simulating is stopped", Face::Plain, t::SMALL, t::TEXT_SOFT);
+                ui.label(
+                    left.left(130.0),
+                    "Simulating is stopped",
+                    Face::Plain,
+                    t::SMALL,
+                    t::TEXT_SOFT,
+                );
                 self.tool_button(ui, left.left(28.0).center(26.0, 26.0), "simulate", "play");
             }
             _ => return false,
@@ -143,11 +159,15 @@ impl Inside {
 
 /// Simulating Balls  frame 34 of 240  12 s
 fn said(now: &Going) -> String {
-    let at = now.frame.map_or(String::new(), |frame| format!("  frame {frame} of {}", now.run.last()));
+    let at = now
+        .frame
+        .map_or(String::new(), |frame| format!("  frame {frame} of {}", now.run.last()));
     format!("{}{at}  {}", name(now), time(now.since.elapsed()))
 }
 
 pub(crate) fn name(now: &Going) -> String {
     let does = if now.bakes { "Baking" } else { "Simulating" };
-    now.title.as_ref().map_or(does.to_owned(), |title| format!("{does} {title}"))
+    now.title
+        .as_ref()
+        .map_or(does.to_owned(), |title| format!("{does} {title}"))
 }

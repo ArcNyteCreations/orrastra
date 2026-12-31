@@ -262,7 +262,9 @@ fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, h
                     Some(Wrong::NotYet(kind)) => format!("{name} needs {kind}, which Orrastra can't work out yet"),
                     Some(Wrong::Waits(node)) => format!("{name} could not be worked out, because of {node}"),
                     Some(why @ Wrong::NotMade(_)) => {
-                        format!("{name}: {why}. app.simulate() has it made, and app.simulated_frames(wait=True) waits for it")
+                        format!(
+                            "{name}: {why}. app.simulate() has it made, and app.simulated_frames(wait=True) waits for it"
+                        )
                     }
                     None => format!("{name} has nothing to read"),
                 });

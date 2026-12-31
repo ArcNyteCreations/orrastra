@@ -89,7 +89,10 @@ impl Stepper {
             }
         }
         let one = |world: World| {
-            let plans = world.parts.iter().map(|_| [0, 1].map(|_| Plan::new(engine.codes(), within.clone())));
+            let plans = world
+                .parts
+                .iter()
+                .map(|_| [0, 1].map(|_| Plan::new(engine.codes(), within.clone())));
             let plain = Within {
                 plain: true,
                 ..within.clone()
@@ -163,7 +166,9 @@ impl Stepper {
         for before in (self.chain.world.first()..=frame).rev() {
             while let Some((path, _, passes, short)) = states.next_if(|s| s.1 == before) {
                 let key = passes.checked_sub(1).and_then(|i| self.keys(before).get(i).copied());
-                let Some(key) = key.filter(|key| runs::is_key(&short, key)) else { continue };
+                let Some(key) = key.filter(|key| runs::is_key(&short, key)) else {
+                    continue;
+                };
                 let place = Place {
                     frame: before,
                     passes,
@@ -275,10 +280,13 @@ impl Stepper {
                     carried: Arc::new(was.carried.clone()),
                     key: at.key,
                 });
-                (steps, Part {
-                    data,
-                    carried: BTreeMap::new(),
-                })
+                (
+                    steps,
+                    Part {
+                        data,
+                        carried: BTreeMap::new(),
+                    },
+                )
             }
         };
         plan.turn_to(plan.time().at(when));
@@ -291,7 +299,9 @@ impl Stepper {
         }
         new.data.iter().try_for_each(can_keep)?;
         if let (Act::Steps(_), Data::Geometry(geometry)) = (act, &mut new.data[0]) {
-            let Data::Geometry(was) = &self.state.parts[i].data[0] else { bail!("it was no geometry") };
+            let Data::Geometry(was) = &self.state.parts[i].data[0] else {
+                bail!("it was no geometry")
+            };
             let number = (at.frame - self.chain.world.first()) as u64 * 64 + at.passes as u64;
             *geometry = lasting(bench, was, geometry, number)?.into();
         }
@@ -333,7 +343,9 @@ impl Stepper {
             let record = frame.write();
             for run in [run, plain] {
                 let key = run.frame_key(part, at.frame).expect("it has keys that far");
-                bench.store.shelve(key.bytes(), &record, crate::kept::blocks(&frame.data))?;
+                bench
+                    .store
+                    .shelve(key.bytes(), &record, crate::kept::blocks(&frame.data))?;
             }
         }
         Ok(())
@@ -352,7 +364,10 @@ impl Stepper {
                 }
             }
             runs::thin(shelf.folder(), |frame, passes, short| {
-                let key = known.get(&frame).zip(passes.checked_sub(1)).and_then(|(all, i)| all.get(i));
+                let key = known
+                    .get(&frame)
+                    .zip(passes.checked_sub(1))
+                    .and_then(|(all, i)| all.get(i));
                 key.is_some_and(|key| runs::is_key(short, key))
             });
             self.fresh = false;
@@ -407,10 +422,13 @@ fn lasting(bench: &Bench, was: &Geometry, now: &Geometry, pass: u64) -> Result<G
         };
         let mut seen = HashSet::with_capacity(own.len());
         // of copies of one row the first is still it
-        let ids = own.iter().zip(was).map(|(own, was)| match was != 0 && seen.insert(was) {
-            true => !was,
-            false => mixed_id(*own, (1 << 32) + pass),
-        });
+        let ids = own
+            .iter()
+            .zip(was)
+            .map(|(own, was)| match was != 0 && seen.insert(was) {
+                true => !was,
+                false => mixed_id(*own, (1 << 32) + pass),
+            });
         let ids: Vec<i64> = ids.collect();
         rows.ids = Ids::Kept(Column::from_vec(bench, &rows.cuts, 1, ids)?);
     }

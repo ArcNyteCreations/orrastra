@@ -16,7 +16,10 @@ const LAST: i64 = 30;
 /// Two layers of points in each other, each a simulation of its own, that push each other apart.
 fn write_scene(file: &Path, gravity: f64) {
     let mut scene = Scene::new();
-    scene.set_top("settings", Value::read(&format!(r#"{{"frame_start": 1, "frame_end": {LAST}}}"#)).unwrap());
+    scene.set_top(
+        "settings",
+        Value::read(&format!(r#"{{"frame_start": 1, "frame_end": {LAST}}}"#)).unwrap(),
+    );
     for (name, x) in [("a", 0.0), ("b", 0.05)] {
         let mut add = |part: &str, kind: &str, settings: Vec<(&str, Value)>| {
             let settings: Map = settings.into_iter().map(|(n, v)| (n.into(), v)).collect();
@@ -104,9 +107,14 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
     other.run("simulate", []);
     let runs = shot.with_file_name("shot.orrastra.data").join("runs");
     let began = Instant::now();
-    let mut chance = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let mut chance = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
     let mut wait = || {
-        chance = chance.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        chance = chance
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         Duration::from_millis((chance >> 32) % 900)
     };
     // the program that was started is killed: what it started ends too, once it saved what it had

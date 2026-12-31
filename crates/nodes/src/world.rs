@@ -337,7 +337,8 @@ impl Chain {
             let mut key = KeyMaker::new("pass");
             key.key(&last).number(when.to_bits()).number(self.fps.to_bits());
             for (i, act) in acts {
-                key.number(i as u64).key(&self.plans[i].at(&self.world.parts[i], when, act)?);
+                key.number(i as u64)
+                    .key(&self.plans[i].at(&self.world.parts[i], when, act)?);
             }
             last = key.done();
             all.push((when, last));
@@ -466,7 +467,11 @@ impl Plan {
         }
         let body = self.upstream(end, &[&start]);
         let feels = |node: &Name| {
-            let code = scene.nodes().get(node).filter(|n| !n.muted()).and_then(|n| self.codes.get(&*n.kind));
+            let code = scene
+                .nodes()
+                .get(node)
+                .filter(|n| !n.muted())
+                .and_then(|n| self.codes.get(&*n.kind));
             code.is_some_and(|code| code.reads.contains(&Reads::World))
         };
         let feelers: Vec<&Name> = body.iter().filter(|node| feels(node)).collect();
@@ -483,10 +488,20 @@ impl Plan {
             let in_loop = |node: &&&Name| inside.contains(**node) && self.upstream(node, &[]).contains(&begin);
             if let Some(node) = feelers.iter().find(in_loop) {
                 let title = scene.title(node);
-                return failed(&format!("{title} feels the whole simulation, so it can't be in a For Each or a Repeat"));
+                return failed(&format!(
+                    "{title} feels the whole simulation, so it can't be in a For Each or a Repeat"
+                ));
             }
         }
-        let first = number(scene, &start, "start", Time { frame: scene.frames()[0], ..self.within.time });
+        let first = number(
+            scene,
+            &start,
+            "start",
+            Time {
+                frame: scene.frames()[0],
+                ..self.within.time
+            },
+        );
         let part = Part {
             first: first.floor() as i64,
             start,
@@ -508,14 +523,18 @@ impl Plan {
     fn find_world(&self, end: &Name) -> Result<World, Wrong> {
         if self.within.inside.contains(end) {
             return Err(Wrong::Failed(
-                "Its wires lead into a simulation that it takes part in. What touches each other needs no wire between".into(),
+                "Its wires lead into a simulation that it takes part in. What touches each other needs no wire between"
+                    .into(),
             ));
         }
         let (part, feels) = self.part(end)?;
         let mut parts = vec![part];
         if feels {
             let scene = self.within.scene();
-            let others = scene.nodes().iter().filter(|(id, n)| *n.kind == *END && *id != end && !n.muted());
+            let others = scene
+                .nodes()
+                .iter()
+                .filter(|(id, n)| *n.kind == *END && *id != end && !n.muted());
             for (id, _) in others.filter(|(_, node)| node.all().get(BAKED).is_none()) {
                 // one that can't run says so itself, and is missing here
                 parts.extend(self.part(id).ok().filter(|(_, feels)| *feels).map(|(part, _)| part));
@@ -563,7 +582,12 @@ impl Plan {
         // one that was deleted or baked since is still known, for undo
         let nodes = self.within.scene().nodes();
         let is_there = |end: &Name| nodes.get(end).is_some_and(|node| node.all().get(BAKED).is_none());
-        self.chains.values().map(|chain| &chain.run).filter(|run| run.parts.iter().all(is_there)).cloned().collect()
+        self.chains
+            .values()
+            .map(|chain| &chain.run)
+            .filter(|run| run.parts.iter().all(is_there))
+            .cloned()
+            .collect()
     }
 }
 
@@ -572,12 +596,20 @@ impl Engine {
     /// can't run there is the reason. Those that are baked are left out. Goes through all frames, so not for the window's thread.
     pub fn simulations(&self, scene: &Scene, nodes: Option<&[Name]>) -> Vec<Result<Wish, (Name, Wrong)>> {
         let mut plan = Plan::new(self.codes(), Within::new(scene.clone(), Time::first(scene)));
-        let ends = plan.within.scene().nodes().iter().filter(|(_, node)| *node.kind == *END && !node.muted());
-        let ends = ends.filter(|(_, node)| node.all().get(BAKED).is_none()).map(|(id, _)| id.clone());
+        let ends = plan
+            .within
+            .scene()
+            .nodes()
+            .iter()
+            .filter(|(_, node)| *node.kind == *END && !node.muted());
+        let ends = ends
+            .filter(|(_, node)| node.all().get(BAKED).is_none())
+            .map(|(id, _)| id.clone());
         let mut all: Vec<Result<Wish, (Name, Wrong)>> = vec![];
         for end in ends.collect::<Vec<_>>() {
             // one inside an asset goes by the card a person sees
-            let is_in = |id: &Name, at: &Name| *id == *at || at.strip_prefix(&**id).is_some_and(|rest| rest.starts_with('/'));
+            let is_in =
+                |id: &Name, at: &Name| *id == *at || at.strip_prefix(&**id).is_some_and(|rest| rest.starts_with('/'));
             let is_meant = |id: &Name| is_in(id, &end) || plan.start_of(&end).is_some_and(|start| is_in(id, &start));
             if nodes.is_some_and(|nodes| !nodes.iter().any(is_meant)) {
                 continue;

@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -161,13 +161,18 @@ impl Desk {
     /// another drive they are copied.
     pub(crate) fn hand_frames(&self, opened: u64, file: &Path) {
         let place = lock(&self.shared.simulations.place).clone();
-        let Some((_, shelf)) = place.filter(|(of, _)| *of == opened) else { return };
+        let Some((_, shelf)) = place.filter(|(of, _)| *of == opened) else {
+            return;
+        };
         let to = runs_of(file);
         if to != shelf.folder()
             && let Err(e) = shelf.hand_to(&to, || Ok(()))
         {
             self.tell(
-                &format!("{} is saved, but its simulated frames could not be put beside it: {e:#}", crate::desk::file_name(file)),
+                &format!(
+                    "{} is saved, but its simulated frames could not be put beside it: {e:#}",
+                    crate::desk::file_name(file)
+                ),
                 true,
             );
         }
@@ -190,7 +195,9 @@ impl Simulations {
         };
         let begin = move |desk: Desk| {
             let wished = desk.clone();
-            desk.engine().runs().when_wished(move || wished.shared.simulations.look());
+            desk.engine()
+                .runs()
+                .when_wished(move || wished.shared.simulations.look());
             let manager = Manager {
                 desk,
                 to,
@@ -307,7 +314,10 @@ impl Manager {
                 runs.forget_failures();
                 let all = self.desk.engine().simulations(&scene, nodes.as_deref());
                 if all.is_empty() {
-                    self.desk.tell("There is nothing to simulate: no simulation here, or all are baked", true);
+                    self.desk.tell(
+                        "There is nothing to simulate: no simulation here, or all are baked",
+                        true,
+                    );
                 }
                 for one in all {
                     match one {
@@ -337,7 +347,9 @@ impl Manager {
                 self.delete = true;
             }
             Message::Told(number, told) => {
-                let Some(at) = self.at.as_mut().filter(|at| at.number == number) else { return false };
+                let Some(at) = self.at.as_mut().filter(|at| at.number == number) else {
+                    return false;
+                };
                 match told {
                     Some(Told::Frame(run, frame)) => {
                         if run == *at.wanted.wish.run.id()
@@ -408,7 +420,9 @@ impl Manager {
         if known.is_some_and(|known| known.asked) {
             return;
         }
-        let since = known.filter(|known| known.wish.run.same_way(&wish.run)).map(|known| known.since);
+        let since = known
+            .filter(|known| known.wish.run.same_way(&wish.run))
+            .map(|known| known.since);
         let wanted = Wanted {
             since: since.unwrap_or_else(Instant::now),
             asked: false,
@@ -428,7 +442,10 @@ impl Manager {
     /// The process is gone without a word. Its frames and its last state are on the disk, so another goes on from there.
     fn ended(&mut self, wanted: Wanted) {
         let run = wanted.wish.run.clone();
-        let before = self.ends.take().filter(|(of, _)| of.id() == run.id() && of.same_way(&run));
+        let before = self
+            .ends
+            .take()
+            .filter(|(of, _)| of.id() == run.id() && of.same_way(&run));
         let times = before.map_or(1, |(_, times)| times + 1);
         if times >= TRIES {
             self.fail(&wanted.wish, "Its process ended without a word, three times in a row");
@@ -445,8 +462,14 @@ impl Manager {
         self.ends = None;
         self.show_frames();
         let there = self.desk.frames_of(&wish.run).there;
-        let next = there.first().filter(|[from, _]| *from == wish.run.first).map_or(wish.run.first, |[_, to]| to + 1);
-        self.desk.engine().runs().fail(&wish.run, next.min(wish.run.last()), why);
+        let next = there
+            .first()
+            .filter(|[from, _]| *from == wish.run.first)
+            .map_or(wish.run.first, |[_, to]| to + 1);
+        self.desk
+            .engine()
+            .runs()
+            .fail(&wish.run, next.min(wish.run.last()), why);
         self.desk.engine().try_again();
         self.desk.tell(&format!("The simulation can't go on. {why}"), true);
     }
@@ -487,10 +510,16 @@ impl Manager {
             None if self.desk.journal().is_none() => {
                 Some(self.passing.get_or_insert_with(memory::passing_folder).clone())
             }
-            None => self.desk.journal().and_then(|j| j.folder_of(state.opened)).map(|session| session.join(RUNS)),
+            None => self
+                .desk
+                .journal()
+                .and_then(|j| j.folder_of(state.opened))
+                .map(|session| session.join(RUNS)),
         };
         self.desk.used(state);
-        let Some(folder) = folder.filter(|folder| self.folder.as_ref() != Some(folder)) else { return };
+        let Some(folder) = folder.filter(|folder| self.folder.as_ref() != Some(folder)) else {
+            return;
+        };
         if self.at.is_some() {
             self.stop();
             return;
@@ -500,11 +529,16 @@ impl Manager {
         }
         let opened = self.opened.expect("just set");
         let shelf = self.desk.store().shelf().filter(|_| self.folder.is_some());
-        let Some(shelf) = shelf else { return self.use_folder(opened, folder) };
+        let Some(shelf) = shelf else {
+            return self.use_folder(opened, folder);
+        };
         // The save took along what was there; this is what came since.
         self.busy = true;
         let to = self.to.clone();
-        let from_session = self.desk.session().is_some_and(|session| shelf.folder().starts_with(session));
+        let from_session = self
+            .desk
+            .session()
+            .is_some_and(|session| shelf.folder().starts_with(session));
         let (desk, there) = (self.desk.clone(), folder.clone());
         self.desk.jobs().must(
             "Moving simulated frames",
@@ -517,7 +551,10 @@ impl Manager {
             },
             move |did| {
                 if let Err(e) = did {
-                    desk.tell(&format!("Simulated frames could not be put beside the scene: {e:#}"), true);
+                    desk.tell(
+                        &format!("Simulated frames could not be put beside the scene: {e:#}"),
+                        true,
+                    );
                 }
                 let _ = to.send(Message::Moved(opened, folder));
             },
@@ -542,13 +579,20 @@ impl Manager {
             return false;
         }
         let run = &now.wish.run;
-        let seen = ["view", "picked", "cards"].into_iter().flat_map(|who| self.desk.engine().runs_of(who));
+        let seen = ["view", "picked", "cards"]
+            .into_iter()
+            .flat_map(|who| self.desk.engine().runs_of(who));
         let seen: Vec<Run> = seen.filter(|other| other.id() == run.id()).collect();
         if !seen.is_empty() {
             return !seen.iter().any(|other| other.same_way(run));
         }
         let own = run.id().split('/').next().unwrap_or_default();
-        self.desk.now().scene.nodes().get(own).is_none_or(|node| node.all().get(BAKED).is_some())
+        self.desk
+            .now()
+            .scene
+            .nodes()
+            .get(own)
+            .is_none_or(|node| node.all().get(BAKED).is_some())
     }
 
     fn go_on(&mut self) {
@@ -583,8 +627,14 @@ impl Manager {
             return;
         }
         let ready = |w: &Wanted| w.asked || w.since.elapsed() >= REST;
-        let next = self.wanted.iter().filter(|(_, w)| ready(w)).min_by_key(|(_, w)| (!w.asked, w.since));
-        let Some(next) = next.map(|(id, _)| id.clone()) else { return };
+        let next = self
+            .wanted
+            .iter()
+            .filter(|(_, w)| ready(w))
+            .min_by_key(|(_, w)| (!w.asked, w.since));
+        let Some(next) = next.map(|(id, _)| id.clone()) else {
+            return;
+        };
         let wanted = self.wanted.remove(&next).expect("just seen");
         let (run, there) = (&wanted.wish.run, self.desk.frames_of(&wanted.wish.run).there);
         if there == [[run.first, run.last()]] {
@@ -598,7 +648,10 @@ impl Manager {
             Ok((worker, number)) => {
                 let state = self.desk.now();
                 let node = state.scene.nodes().get(wanted.wish.run.id());
-                let title = node.and_then(|n| n.all().text("label")).filter(|label| !label.is_empty()).cloned();
+                let title = node
+                    .and_then(|n| n.all().text("label"))
+                    .filter(|label| !label.is_empty())
+                    .cloned();
                 lock(&self.desk.shared.simulations.shown).now = Some(Going {
                     title,
                     run: wanted.wish.run.clone(),
@@ -624,7 +677,9 @@ impl Manager {
         let [most, disk] = memory::limits(&desk.preferences());
         // A quarter of all there may be, and less when others have it.
         let tries = [most / 4, most / 8, most / 16];
-        let share = tries.iter().find_map(|bytes| desk.store().budget().take(*bytes).ok().map(|share| (*bytes, share)));
+        let share = tries
+            .iter()
+            .find_map(|bytes| desk.store().budget().take(*bytes).ok().map(|share| (*bytes, share)));
         let (memory, share) = share.map_or((tries[2], None), |(bytes, share)| (bytes, Some(share)));
         let shelf = desk.store().shelf().context("There is no place for its frames")?;
         let request = Request {
@@ -638,11 +693,18 @@ impl Manager {
             disk,
             memory: memory.max(256 << 20),
             threads: std::thread::available_parallelism().map_or(4, |n| n.get()).max(2) - 1,
-            servers: desk.preferences().text("servers").split(',').map(|s| s.trim().into()).collect(),
+            servers: desk
+                .preferences()
+                .text("servers")
+                .split(',')
+                .map(|s| s.trim().into())
+                .collect(),
         };
         self.number += 1;
         let (number, to) = (self.number, self.to.clone());
-        let worker = Worker::start(&program, &request, share, move |told| drop(to.send(Message::Told(number, told))))?;
+        let worker = Worker::start(&program, &request, share, move |told| {
+            drop(to.send(Message::Told(number, told)))
+        })?;
         Ok((worker, number))
     }
 

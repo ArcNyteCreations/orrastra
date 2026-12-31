@@ -219,7 +219,12 @@ pub fn texts(path: &Path) -> Result<Vec<String>> {
         let file = entry?.path();
         if file.is_file() && is_name(&own_name(&file), &own) {
             let text = fs::read_to_string(&file);
-            let failed = || format!("{} can't be read, so nothing was cleaned up", crate::files::shown(&file));
+            let failed = || {
+                format!(
+                    "{} can't be read, so nothing was cleaned up",
+                    crate::files::shown(&file)
+                )
+            };
             all.push(text.with_context(failed)?);
         }
     }

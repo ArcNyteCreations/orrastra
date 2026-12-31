@@ -67,7 +67,9 @@ pub(super) fn list() -> Vec<Command> {
                     let ends: Vec<Name> = baked(&e.state.scene).cloned().collect();
                     let start = |end: &Name| e.state.scene.wires_in(end).next().map(|wire| wire.from.clone());
                     let is_meant = |end: &Name| {
-                        let named = named.as_ref().is_none_or(|n| n.contains(end) || start(end).is_some_and(|s| n.contains(&s)));
+                        let named = named
+                            .as_ref()
+                            .is_none_or(|n| n.contains(end) || start(end).is_some_and(|s| n.contains(&s)));
                         named.then(|| end.clone())
                     };
                     let ends: Vec<Name> = ends.iter().filter_map(is_meant).collect();
@@ -103,8 +105,17 @@ pub(super) fn list() -> Vec<Command> {
                 menu(8),
                 "Has simulations show a bake that was made of them",
                 Run::Change(|e, a| {
-                    for (end, bake) in a.0.get("bakes").and_then(Value::map).map(Map::iter).into_iter().flatten() {
-                        ensure!(!end.contains('/'), "A simulation inside an asset can't be baked yet. Make its nodes a group");
+                    for (end, bake) in
+                        a.0.get("bakes")
+                            .and_then(Value::map)
+                            .map(Map::iter)
+                            .into_iter()
+                            .flatten()
+                    {
+                        ensure!(
+                            !end.contains('/'),
+                            "A simulation inside an asset can't be baked yet. Make its nodes a group"
+                        );
                         let mut node = e.node(end)?;
                         node.keep(BAKED, Some(bake.clone()));
                         e.put_node(end, node);
@@ -129,11 +140,17 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn baked(scene: &Scene) -> impl Iterator<Item = &Name> {
-    scene.nodes().iter().filter(|(_, node)| node.all().get(BAKED).is_some()).map(|(id, _)| id)
+    scene
+        .nodes()
+        .iter()
+        .filter(|(_, node)| node.all().get(BAKED).is_some())
+        .map(|(id, _)| id)
 }
 
 fn simulate(desk: &Desk, state: &State, args: &Args, bake: bool) -> Result<()> {
-    desk.shared.simulations.simulate(state.scene.clone(), args.given("nodes")?, bake);
+    desk.shared
+        .simulations
+        .simulate(state.scene.clone(), args.given("nodes")?, bake);
     Ok(())
 }
 
@@ -146,10 +163,17 @@ fn frames(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value>
         let wish = one.map_err(|(end, why)| anyhow::anyhow!("{}: {why}", scene.title(&end)))?;
         let runs = desk.engine().runs();
         if let Some((frame, why)) = runs.failure(&wish.run) {
-            bail!("{} comes no further than frame {}: {why}", scene.title(&wish.part), frame - 1);
+            bail!(
+                "{} comes no further than frame {}: {why}",
+                scene.title(&wish.part),
+                frame - 1
+            );
         }
         let there = desk.frames_of(&wish.run).there;
-        let there: Vec<Value> = there.iter().map(|[from, to]| Value::List([*from, *to].map(Value::from).to_vec().into())).collect();
+        let there: Vec<Value> = there
+            .iter()
+            .map(|[from, to]| Value::List([*from, *to].map(Value::from).to_vec().into()))
+            .collect();
         for end in wish.run.parts.iter() {
             all.set(end, Value::List(there.clone().into()));
         }

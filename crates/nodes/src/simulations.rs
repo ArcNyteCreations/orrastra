@@ -59,7 +59,10 @@ fn step_particles(call: &Call) -> Result<Vec<Data>> {
     let place = Formula::place() + speed.clone() * seconds;
     let mut all = vec![("P", place), ("v", speed)];
     if geometry.points.get("age").is_some() {
-        all.push(("age", Formula::attribute("age", ValueKind::Number, [0.0; 3]) + Formula::number(seconds)));
+        all.push((
+            "age",
+            Formula::attribute("age", ValueKind::Number, [0.0; 3]) + Formula::number(seconds),
+        ));
     }
     Ok(vec![geometry.set(call.bench, Domain::Point, &all, None)?.into()])
 }
@@ -100,7 +103,14 @@ fn push_apart(call: &Call) -> Result<Vec<Data>> {
     let mut kept: HashMap<i64, [f64; 3]> = HashMap::new();
     if let Some(before) = call.carried() {
         let rows = before.points.many();
-        kept.extend(before.points.ids.all(rows)?.into_iter().zip(read(bench, before, "push")?));
+        kept.extend(
+            before
+                .points
+                .ids
+                .all(rows)?
+                .into_iter()
+                .zip(read(bench, before, "push")?),
+        );
     }
     let stop = || bench.job.check();
     let near = Arc::new(Points::new(others, &stop)?);
@@ -131,7 +141,10 @@ fn push_apart(call: &Call) -> Result<Vec<Data>> {
         Ok(all)
     })?;
     // what is kept: the push of each row, under its id
-    let mut keeps = Geometry::points(geometry.points.get("P").expect("points have a place").clone(), geometry.points.cuts.clone());
+    let mut keeps = Geometry::points(
+        geometry.points.get("P").expect("points have a place").clone(),
+        geometry.points.cuts.clone(),
+    );
     keeps.points.ids = Ids::Kept(Column::from_vec(bench, &geometry.points.cuts, 1, ids.to_vec())?);
     keeps.points.set("push", push.clone());
     let mut new = Geometry::clone(geometry);

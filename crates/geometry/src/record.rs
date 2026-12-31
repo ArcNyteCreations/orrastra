@@ -2,7 +2,8 @@
 //! A geometry in a few bytes: what it is made of, with the sums of its blocks in place of what is in them. So it can be kept, and
 //! found again when its blocks are there.
 //!
-//! Whoever changes what is written here raises [`FORM`]: a record of another form is no record.
+//! Whoever changes what is written here raises [`FORM`] and goes on reading form 2 and all after it: the frames of simulations are
+//! kept in them for years (`nodes/tests/runs` has one of each).
 
 use std::sync::Arc;
 

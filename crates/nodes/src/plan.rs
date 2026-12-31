@@ -455,7 +455,12 @@ impl Plan {
     fn before_simulated(&mut self, end: &Name, at: Option<f64>) -> Before {
         self.timed.insert(end.clone(), Frames::NONE);
         let frame = self.time_at(at).frame.floor();
-        let baked = self.within.scene().nodes().get(end).is_some_and(|n| n.all().get(BAKED).is_some());
+        let baked = self
+            .within
+            .scene()
+            .nodes()
+            .get(end)
+            .is_some_and(|n| n.all().get(BAKED).is_some());
         let first = if baked { None } else { self.first_of(end) };
         let all = match first {
             Some((start, first)) if frame <= first as f64 => vec![(0, start.clone(), 0), (1, start, 1)],
@@ -473,7 +478,11 @@ impl Plan {
         let node = self.within.scene().nodes().get(end).expect("it is worked out");
         let kept = if let Some(baked) = node.all().get(BAKED) {
             let Some(id) = baked.text().and_then(orrastra_store::Sum::read) else {
-                return cannot(end, title, Wrong::Failed("What it says of its bake can't be read. Free the bake".into()));
+                return cannot(
+                    end,
+                    title,
+                    Wrong::Failed("What it says of its bake can't be read. Free the bake".into()),
+                );
             };
             Kept::Baked { id, frame }
         } else {
@@ -614,7 +623,11 @@ impl Plan {
                 frames,
             };
         }
-        if self.codes.get(&*kind.id).is_some_and(|code| matches!(code.sort, Sort::Simulated)) {
+        if self
+            .codes
+            .get(&*kind.id)
+            .is_some_and(|code| matches!(code.sort, Sort::Simulated))
+        {
             if before.all.is_empty() {
                 return self.simulated(name, title, now.frame);
             }
@@ -663,12 +676,7 @@ impl Plan {
                     let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
                     time = Some(now.at(frame.unwrap_or(now.frame)));
                 }
-                Reads::Id
-                | Reads::TimeUnless0(_)
-                | Reads::File(_)
-                | Reads::Camera
-                | Reads::Step
-                | Reads::World => {}
+                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera | Reads::Step | Reads::World => {}
             }
         }
         let sees = !muted && code.reads.contains(&Reads::Camera);

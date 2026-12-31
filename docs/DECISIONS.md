@@ -103,6 +103,12 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
 - **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
+- **What a simulation made is kept until the person deletes it** (stage 2), because a night's work is no cache. Only the frames of a scene that was never saved go, with its closed session.
+- **A simulation that is stopped stays stopped** (stage 2) until the person simulates again or opens another scene. It would begin anew at every change otherwise.
+- **Playing waits at the first frame that is not simulated yet** (stage 2), so nothing is shown that didn't happen. When simulating is stopped it plays on past it.
+- **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
+- **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
+- **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
 
 ## Open
 

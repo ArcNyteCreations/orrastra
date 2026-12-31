@@ -83,7 +83,8 @@ impl Shelf {
             Err(e) => return Err(e.into()),
         };
         let own = lock(&self.0.writer).name.clone();
-        let is_own = |path: &Path| !own.is_empty() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&own));
+        let is_own =
+            |path: &Path| !own.is_empty() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&own));
         let with = |ending: &'static str| {
             let ends = move |p: &&PathBuf| p.extension().is_some_and(|e| e == ending);
             let mut all: Vec<_> = all.iter().filter(ends).filter(|p| !is_own(p)).cloned().collect();
@@ -96,7 +97,9 @@ impl Shelf {
         for log in with(LOG) {
             let from = index.logs.get(&log).copied().unwrap_or(0);
             let (entries, end) = read_log(&log, from);
-            index.keys.extend(entries.into_iter().map(|(key, record, long)| (key, (record, long))));
+            index
+                .keys
+                .extend(entries.into_iter().map(|(key, record, long)| (key, (record, long))));
             index.logs.insert(log, end);
         }
         for pack in with("pack") {
@@ -143,7 +146,10 @@ impl Shelf {
     /// Whether something is kept under this key. Takes no time.
     pub fn has(&self, key: &[u8; 32]) -> bool {
         let index = lock(&self.0.index);
-        index.keys.get(key).is_some_and(|(record, _)| index.places.contains_key(record))
+        index
+            .keys
+            .get(key)
+            .is_some_and(|(record, _)| index.places.contains_key(record))
     }
 
     pub fn keys(&self) -> Vec<[u8; 32]> {
@@ -170,7 +176,11 @@ impl Shelf {
         }
         let stored = pack_file::squeezed(bytes);
         let mut writer = lock(&self.0.writer);
-        if writer.now.as_ref().is_some_and(|(_, end)| end + stored.len() as u64 > FULL && *end > FIRST) {
+        if writer
+            .now
+            .as_ref()
+            .is_some_and(|(_, end)| end + stored.len() as u64 > FULL && *end > FIRST)
+        {
             writer.finish()?;
         }
         if writer.now.is_none() {
@@ -231,7 +241,8 @@ impl Shelf {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>()?,
         };
-        let (logs, mut all): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| f.extension().is_some_and(|e| e == LOG));
+        let (logs, mut all): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|f| f.extension().is_some_and(|e| e == LOG));
         all.extend(logs); // last: what they name is there then
         all.retain(|f| f.extension().is_some_and(|e| e != "part"));
         if all.is_empty() {
@@ -266,12 +277,19 @@ impl Shelf {
         let new = Shelf::new(&self.0.folder);
         for (key, blocks) in keep {
             for sum in blocks {
-                let at = self.find(sum).context("A kept frame is damaged, so nothing was deleted")?;
+                let at = self
+                    .find(sum)
+                    .context("A kept frame is damaged, so nothing was deleted")?;
                 let mut bytes = vec![0; at.place.long as usize];
                 self.read(sum, &at, &mut bytes)?;
                 new.write(sum, &bytes)?;
             }
-            new.note(key, &self.record(key).context("A kept frame is damaged, so nothing was deleted")?)?;
+            new.note(
+                key,
+                &self
+                    .record(key)
+                    .context("A kept frame is damaged, so nothing was deleted")?,
+            )?;
         }
         new.settle()?;
         lock(&new.0.writer).finish()?;
@@ -302,7 +320,9 @@ impl Writer {
     }
 
     fn finish(&mut self) -> Result<()> {
-        let Some((file, end)) = self.now.take() else { return Ok(()) };
+        let Some((file, end)) = self.now.take() else {
+            return Ok(());
+        };
         pack_file::write_list(&file, end, &std::mem::take(&mut self.blocks))?;
         Ok(file.sync_all()?)
     }
@@ -311,7 +331,8 @@ impl Writer {
 impl Index {
     fn read_more(&mut self, pack: &Path) -> Result<()> {
         if !self.packs.contains_key(pack) {
-            self.packs.insert(pack.into(), (Arc::new(File::open(pack)?), Some(FIRST)));
+            self.packs
+                .insert(pack.into(), (Arc::new(File::open(pack)?), Some(FIRST)));
         }
         let (file, seen) = self.packs.get_mut(pack).expect("just put there");
         let Some(from) = *seen else { return Ok(()) };
@@ -347,7 +368,9 @@ mod tests {
     use super::*;
 
     fn put(shelf: &Shelf, i: u8) -> ([u8; 32], Sum, Vec<u8>) {
-        let bytes: Vec<u8> = (0..5000u32).flat_map(|x| (x * 7919 + u32::from(i)).to_le_bytes()).collect();
+        let bytes: Vec<u8> = (0..5000u32)
+            .flat_map(|x| (x * 7919 + u32::from(i)).to_le_bytes())
+            .collect();
         let sum = Sum::of(&bytes);
         shelf.write(&sum, &bytes).unwrap();
         let key = [i; 32];
@@ -400,7 +423,10 @@ mod tests {
         assert!(other.has(&all[4].0) && !other.has(&all[1].0));
         let last = Shelf::new(&there);
         last.look().unwrap();
-        assert_eq!((last.keys(), read(&last, &all[4].1)), (vec![all[4].0], Some(all[4].2.clone())));
+        assert_eq!(
+            (last.keys(), read(&last, &all[4].1)),
+            (vec![all[4].0], Some(all[4].2.clone()))
+        );
         reader.look().unwrap();
         assert!(read(&reader, &all[0].1).is_some(), "the other folder has its own");
     }
