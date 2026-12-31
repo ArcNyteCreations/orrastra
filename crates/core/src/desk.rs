@@ -204,6 +204,29 @@ pub struct Ask {
     pub drag: Option<u64>,
 }
 
+impl Ask {
+    /// The scene as this command leaves it, when nothing else happens.
+    pub fn on(&self, state: &State) -> Result<Scene> {
+        let command = command(&self.id).ok_or_else(|| unknown(&self.id))?;
+        let args = command.inputs(state, &command.ready(&self.args))?;
+        let mut edit = Edit::new(state.clone());
+        run_change(&mut edit, command, &args)?;
+        Ok(edit.state.scene)
+    }
+}
+
+/// What a hand drags now. The scene follows it a moment later.
+pub struct Dragged {
+    /// The same number for the whole drag.
+    pub number: u64,
+    /// The newest of its commands, and which one it is of all that was ever asked for.
+    pub ask: Ask,
+    pub asked: u64,
+    /// What it began with, and each of its commands works on. None before the scene's thread has come to the first of them, and
+    /// when the scene was changed by something else since.
+    pub from: Option<Arc<State>>,
+}
+
 pub(crate) enum Message {
     Ask(Ask),
     /// Takes back this drag, if it is the last step.
@@ -454,8 +477,10 @@ pub struct Copied {
 
 pub(crate) struct Shared {
     now: Mutex<Arc<State>>,
-    frame: AtomicU64,                  // the one the person is at, as bits
-    behind: AtomicU64,                 // what was asked for and is not done
+    frame: AtomicU64,  // the one the person is at, as bits
+    behind: AtomicU64, // what was asked for and is not done
+    asked: AtomicU64,  // how much ever was
+    dragged: Mutex<Option<Arc<Dragged>>>,
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
     drawer: Mutex<Option<Drawer>>,         // where those are on disk
@@ -539,6 +564,8 @@ impl Desk {
                 now: Mutex::new(Arc::new(first)),
                 frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
+                asked: AtomicU64::new(0),
+                dragged: Mutex::default(),
                 messages: Mutex::default(),
                 card_memory: CardMemory::new(crate::memory::card_limit(&preferences)),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -790,7 +817,68 @@ impl Desk {
     /// Runs a command, from a button, a key or a menu. Inputs that are left out get their defaults.
     pub fn ask(&self, mut ask: Ask) {
         ask.args = ask.args.at(self.frame());
-        self.tell_scene(Message::Ask(ask));
+        let Some(number) = ask.drag else {
+            return self.tell_scene(Message::Ask(ask));
+        };
+        let mut dragged = lock(&self.shared.dragged);
+        let goes_on = dragged.as_ref().filter(|d| d.number == number);
+        let from = goes_on.and_then(|d| d.from.clone());
+        self.tell_scene(Message::Ask(ask.clone()));
+        let asked = self.asked();
+        let new = Dragged {
+            number,
+            ask,
+            asked,
+            from,
+        };
+        let old = dragged.replace(Arc::new(new));
+        drop(dragged);
+        self.used(old);
+    }
+
+    /// The last drag, also after its end.
+    pub fn dragged(&self) -> Option<Arc<Dragged>> {
+        lock(&self.shared.dragged).clone()
+    }
+
+    /// The scene's thread has come to its first command, which works on this.
+    fn drag_begins(&self, number: u64, from: &Arc<State>) {
+        let mut dragged = lock(&self.shared.dragged);
+        if let Some(d) = dragged.as_mut().filter(|d| d.number == number) {
+            *d = Arc::new(Dragged {
+                number,
+                ask: d.ask.clone(),
+                asked: d.asked,
+                from: Some(from.clone()),
+            });
+        }
+    }
+
+    /// From now on its commands say nothing about the scene as it is.
+    fn drag_is_over(&self) {
+        let mut dragged = lock(&self.shared.dragged);
+        let old = dragged.take_if(|d| d.from.is_some());
+        *dragged = match &old {
+            Some(old) => Some(Arc::new(Dragged {
+                number: old.number,
+                ask: old.ask.clone(),
+                asked: old.asked,
+                from: None,
+            })),
+            None => dragged.take(),
+        };
+        drop(dragged);
+        self.used(old);
+    }
+
+    /// How many commands were asked for since the start, and how many of them [`Desk::now`] has at least.
+    pub fn asked(&self) -> u64 {
+        self.shared.asked.load(Ordering::Acquire)
+    }
+
+    pub fn done(&self) -> u64 {
+        let asked = self.asked(); // first, so what is asked for meanwhile counts as not done
+        asked.saturating_sub(self.shared.behind.load(Ordering::Acquire))
     }
 
     /// The moment the person is at, in this scene.
@@ -814,6 +902,7 @@ impl Desk {
 
     /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
     pub fn take_back(&self, drag: u64) {
+        self.drag_is_over();
         self.tell_scene(Message::TakeBack(drag));
     }
 
@@ -824,6 +913,7 @@ impl Desk {
 
     pub(crate) fn tell_scene(&self, what: Message) {
         self.shared.behind.fetch_add(1, Ordering::AcqRel);
+        self.shared.asked.fetch_add(1, Ordering::AcqRel);
         let _ = self.to.send(what); // fails only while closing
     }
 
@@ -1552,6 +1642,8 @@ struct Now {
     /// What was picked before, and after going back there.
     earlier: VecDeque<Picked>,
     later: Vec<Picked>,
+    /// Which step's picks were picked again last, counted back from the newest, and at which version of the scene.
+    used: Option<(u64, usize)>,
     repeat: Option<Arc<Last>>,
     spare: Option<Spare>,
     marks: Vec<(Name, Arc<State>)>,
@@ -1576,6 +1668,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         drag: None,
         earlier: VecDeque::new(),
         later: vec![],
+        used: None,
         repeat: None,
         spare: None,
         marks: vec![],
@@ -1585,6 +1678,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         journal.scene(Origin::New, now.moment(), None);
     }
     let mut line = VecDeque::new();
+    let mut left_out = 0;
     loop {
         if line.is_empty() {
             let Ok(message) = from.recv() else { return };
@@ -1598,11 +1692,13 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             && a.drag == b.drag
             && a.id == b.id
         {
-            desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
+            left_out += 1; // done with the one that takes its place
             continue;
         }
         let began = Instant::now();
         let last = now.state.clone();
+        let drags = matches!(&message, Message::Ask(ask) if ask.drag.is_some());
+        let gives_up = matches!(message, Message::TakeBack(_));
         let (mut tell, mut told) = (None, None);
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
@@ -1790,8 +1886,12 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             desk.shared.simulations.look();
             desk.wake();
         }
+        if gives_up || !drags && now.state.version != last.version {
+            desk.drag_is_over();
+        }
         if asked {
-            desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
+            let done = 1 + std::mem::take(&mut left_out);
+            desk.shared.behind.fetch_sub(done, Ordering::AcqRel);
         }
         // Only now, so that whoever hears it also sees it.
         if let Some(event) = happened {
@@ -1823,7 +1923,13 @@ impl Now {
                 "select_previous" => self.pick_back(true)?,
                 "select_next" => self.pick_back(false)?,
                 "adjust_last" => return self.adjust(desk, args.0.get("inputs")),
-                "repeat_last" => return self.repeat(desk),
+                "repeat_last" => return self.repeat(desk, None),
+                "repeat_step" => {
+                    let step = args.0.get("step").and_then(Value::number).unwrap_or(0.0) as usize;
+                    return self.repeat(desk, Some(step).filter(|s| *s > 0));
+                }
+                "select_used" => self.pick_used(desk, true)?,
+                "select_used_later" => self.pick_used(desk, false)?,
                 "restore_undone" => self.restore_undone(desk)?,
                 "hold" => self.hold(desk, args.text("mark")),
                 "delete_simulated_frames" => {
@@ -1850,6 +1956,7 @@ impl Now {
             Some(d) if d.number == number && d.over => return Ok(()),
             Some(d) if d.number == number => {}
             _ => {
+                desk.drag_begins(number, &self.state);
                 self.drag = Some(Going {
                     number,
                     before: self.state.clone(),
@@ -2098,6 +2205,7 @@ impl Now {
             drag: None,
             earlier: VecDeque::new(),
             later: vec![],
+            used: None,
             repeat: None,
             spare: None,
             marks: back.marks.into_iter().map(|(name, then)| (name, state(then))).collect(),
@@ -2195,9 +2303,19 @@ impl Now {
         Ok(())
     }
 
-    /// Does the last command again, with what is picked now.
-    fn repeat(&mut self, desk: &Desk) -> Result<()> {
-        let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
+    /// Does the last thing again, or a step of the history, counted from 1.
+    fn repeat(&mut self, desk: &Desk, step: Option<usize>) -> Result<()> {
+        let last = match step {
+            None => self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?,
+            Some(step) => {
+                let step = self
+                    .undo
+                    .get(step - 1)
+                    .ok_or_else(|| anyhow!("There is no step {step}"))?;
+                let several = || anyhow!("{} was more than one command, so it can't be repeated", step.name);
+                step.did.clone().ok_or_else(several)?
+            }
+        };
         let mut args = last.args.clone();
         for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);
@@ -2324,6 +2442,48 @@ impl Now {
         let state = Arc::make_mut(&mut self.state);
         state.pick_again(&next);
         state.last = None;
+        Ok(())
+    }
+
+    /// Picks what was picked when a step was done, from the newest back.
+    fn pick_used(&mut self, desk: &Desk, back: bool) -> Result<()> {
+        let version = self.state.version;
+        let at = self.used.filter(|u| u.0 == version).map(|u| u.1);
+        let of = |i: usize| Some(self.undo.iter().rev().nth(i)?.before.all_picked());
+        let some = |p: &Picked| !(p.objects.is_empty() && p.nodes.is_empty() && p.parts.is_empty());
+        let now = self.state.all_picked();
+        let found = match (back, at) {
+            (true, at) => (at.map_or(0, |at| at + 1)..self.undo.len()).find_map(|i| Some((i, of(i).filter(some)?))),
+            (false, at) => (0..at.unwrap_or(0)).rev().find_map(|i| Some((i, of(i).filter(some)?))),
+        };
+        let Some((at, used)) = found else {
+            bail!(
+                "No {} step used something that was picked",
+                if back { "earlier" } else { "later" }
+            );
+        };
+        self.used = Some((version, at));
+        let state = Arc::make_mut(&mut self.state);
+        state.pick_again(&used);
+        state.last = None;
+        let count = |p: &Picked| {
+            if used.objects.is_empty() {
+                p.nodes.len()
+            } else {
+                p.objects.len()
+            }
+        };
+        let gone = count(&used).saturating_sub(count(&state.all_picked()));
+        if gone > 0 {
+            desk.note(&format!("{gone} of what it used is gone by now"));
+        }
+        if now != state.all_picked() {
+            self.later.clear();
+            self.earlier.push_back(now);
+            if self.earlier.len() > PICKS {
+                self.earlier.pop_front();
+            }
+        }
         Ok(())
     }
 

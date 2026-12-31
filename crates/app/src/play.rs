@@ -80,6 +80,14 @@ impl Player {
                 let by = self.held.map_or(0.0, |_| (t * 4.0 * TAU).sin() * 60.0);
                 self.hold(hands, Button::Left, [x + by, y]);
             }
+            Part::Move if window.desk().now().picked.is_empty() && !self.asked => {} // not there yet
+            Part::Move => {
+                let at = round(view);
+                hands.go(at);
+                if !std::mem::replace(&mut self.asked, true) {
+                    key(hands, "G");
+                }
+            }
             Part::Type => {
                 if !std::mem::replace(&mut self.asked, true) {
                     hands.go(number.middle());
@@ -104,6 +112,9 @@ impl Player {
 
     fn begin(&mut self, part: Part, window: &mut Window, hands: &mut Hands) {
         self.let_go(hands);
+        if self.part == Some(Part::Move) {
+            key(hands, "Return"); // to take it back would change the scene while the next one opens
+        }
         if self.part == Some(Part::Type) {
             key(hands, "Escape"); // the field. While a scene opens, it would stop that
         }
@@ -128,6 +139,13 @@ impl Player {
                 if let Some(node) = node {
                     desk.run("select_none", []);
                     desk.run("select_nodes", [("nodes", node.as_ref().into())]);
+                }
+            }
+            Part::Move => {
+                let now = desk.now();
+                let object = now.scene.objects().iter().find(|(_, o)| o.node().is_some());
+                if let Some((object, _)) = object {
+                    desk.run("select", [("objects", object.as_ref().into())]);
                 }
             }
             Part::Script => {

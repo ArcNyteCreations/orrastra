@@ -187,6 +187,8 @@ pub struct Parts {
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
+    /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
+    pub ahead: Option<u64>,
 }
 
 /// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
@@ -227,6 +229,7 @@ impl Parts {
         let since = old.waits.unwrap_or_else(Instant::now);
         let held = || Parts {
             waits: Some(since),
+            ahead: None,
             movers: LazyCell::get(&movers).cloned().flatten().or(old.movers.clone()),
             ..old.clone()
         };
@@ -456,7 +459,56 @@ impl Parts {
             behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
+            ahead: None,
         })
+    }
+
+    /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
+    /// can't be drawn at once; then it comes with [`Parts::of`].
+    pub fn ahead(&self, node: &Name, makes: &[Data], number: u64, surfaces: &Surfaces, bench: &Bench) -> Option<Parts> {
+        let from = makes.iter().find_map(source_of)?;
+        let mut all = self.all.to_vec();
+        let mut new: Option<Arc<Bodies>> = None;
+        for part in all.iter_mut().filter(|p| p.node == *node) {
+            let shape = match &new {
+                Some(shape) => shape.clone(),
+                None => {
+                    let known = part.shape.bodies.iter().filter_map(|b| match &b.look {
+                        Look::Recipe(body, _) => Some(body.clone()),
+                        Look::Levels(..) => None,
+                    });
+                    let made = Bodies::of(&from, &mut known.collect(), surfaces, bench).ok()?;
+                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                        return None;
+                    }
+                    new.insert(Arc::new(made)).clone()
+                }
+            };
+            *part = Arc::new(Part {
+                shape,
+                ..Part::clone(part)
+            });
+        }
+        new?;
+        Some(Parts {
+            all: all.into(),
+            from: [u64::MAX; 2],
+            settled: false,
+            waits: None,
+            ahead: Some(number),
+            ..self.clone()
+        })
+    }
+
+    /// Whether there is a last word on this node for this version, so [`Parts::of`] shows it as it is there.
+    pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
+        let outcome = results.all.get(&want(node));
+        results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether everything in it is as its scene says.
+    pub fn is_settled(&self) -> bool {
+        self.settled
     }
 
     /// Whether it shows this moment, with a mesh of each shape that is drawn as one.
@@ -535,7 +587,7 @@ impl Parts {
 /// Where a ray comes into the box of something.
 pub(crate) struct Near<'a> {
     /// How far that is, in meters.
-    enter: f64,
+    pub enter: f64,
     part: &'a Arc<Part>,
     placed: &'a Placed,
     /// Where it starts and which way it goes in the space of the shape.

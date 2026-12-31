@@ -47,13 +47,13 @@ pub use canvas::{
     CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
-pub use clocks::{Clocks, Speeds, WindowMeter};
+pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
     custom_values, help, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts};
 pub use folders::Folders;

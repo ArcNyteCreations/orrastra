@@ -393,7 +393,7 @@ Handles by asking the recipe, seams at zero under a bevel, on every copy and mir
 
 A second way for the drag: the tool hands the numbers of the step it holds to the view, and the scene follows; both give the same picture.
 
-**Built:** all but the second way for the drag, the third clock and test 1b. How it works: DESIGN.md, *Picking and tools*. Not in yet, and the next part of this piece: a box or a lasso over points, edges and faces; repeating a step from the list of steps; picking again what the last step used.
+**Built:** all but test 1b, which needs piece 4 of stage 3 and a real card. How it works: DESIGN.md, *Picking and tools* and *Measuring the window*. A box over points, edges and faces is piece 9's (M-012, M-013).
 
 *Passes if* tests 1 and 3 hold in the app; on thousands of chance parts what lights up, what a click takes and what the panel names are the same; a pick survives undo, saving and opening; one side of a plate is pulled, and what hangs on its other faces stays where it was; a tool made only of its command and its numbers has strip, typing, cancel and undo without a line of its own; everything can also be done with keys alone.
 

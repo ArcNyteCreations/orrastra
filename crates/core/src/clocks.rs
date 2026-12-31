@@ -82,12 +82,23 @@ impl WindowMeter {
     }
 }
 
+/// What a picture has to do with a drag, by the numbers of [`crate::Desk::asked`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Answers {
+    /// What the hand did for this picture asked for this change of a shape.
+    pub asks: Option<u64>,
+    /// The shapes in it have every change up to this one.
+    pub has: u64,
+}
+
 /// Belongs to the window's thread.
 pub struct Clocks {
     pulse: Pulse,
     meter: WindowMeter,
     next: Option<Asked>,
     drawing: VecDeque<Asked>,
+    /// Changes of a shape that no picture had yet, and when the hand made them.
+    waiting: VecDeque<(u64, Instant)>,
     last: Option<Instant>,
     worst: Speeds,
 }
@@ -104,6 +115,7 @@ impl Clocks {
             pulse,
             next: None,
             drawing: VecDeque::new(),
+            waiting: VecDeque::new(),
             last: None,
             worst: Speeds::default(),
         }
@@ -126,11 +138,20 @@ impl Clocks {
         }
     }
 
-    /// A picture of everything so far goes to be drawn. Every one of these is shown in the end.
-    pub fn sent(&mut self) {
+    /// A picture of everything so far goes to be drawn. Every one of these is shown in the end. What a hand did is answered by it,
+    /// but for a change of a shape: that is answered by the first picture whose shapes have it.
+    pub fn sent(&mut self, answers: Answers) {
         let now = Instant::now();
-        self.drawing
-            .push_back(self.next.take().unwrap_or(Asked { why: now, hand: None }));
+        let mut sent = self.next.take().unwrap_or(Asked { why: now, hand: None });
+        if let Some(asks) = answers.asks
+            && let Some(hand) = sent.hand.take()
+        {
+            self.waiting.push_back((asks, hand));
+        }
+        while let Some((_, hand)) = self.waiting.pop_front_if(|w| w.0 <= answers.has) {
+            sent.hand = Some(sent.hand.map_or(hand, |h| h.min(hand)));
+        }
+        self.drawing.push_back(sent);
     }
 
     /// The card finished the oldest picture that was sent, at `at`. The screen adds up to one refresh to that, which no window
@@ -151,6 +172,7 @@ impl Clocks {
         drop(logged);
         if self.last.is_none() {
             // The window has only now appeared: nobody waited for an answer in it before.
+            self.waiting.clear();
             self.drawing
                 .iter_mut()
                 .chain(&mut self.next)
@@ -176,5 +198,33 @@ impl Clocks {
 impl Drop for Clocks {
     fn drop(&mut self) {
         self.pulse.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clock ends with the picture that has the new shape, not with the first one after the hand.
+    #[test]
+    fn a_dragged_shape_is_waited_for() {
+        let mut clocks = Clocks::start(|| {});
+        clocks.sent(Answers::default());
+        clocks.shown(Instant::now());
+        clocks.take();
+        let began = Instant::now();
+        let after = |ms| began + Duration::from_millis(ms);
+        clocks.happened(true);
+        clocks.sent(Answers { asks: Some(7), has: 6 });
+        clocks.shown(after(1000));
+        assert_eq!(clocks.take().lag, Duration::ZERO, "nothing of it is there yet");
+        clocks.sent(Answers { asks: None, has: 7 });
+        clocks.shown(after(3000));
+        assert!(clocks.take().lag > Duration::from_millis(2900));
+        // what changes no shape is answered by the next picture
+        clocks.happened(true);
+        clocks.sent(Answers { asks: None, has: 7 });
+        clocks.shown(after(4000));
+        assert!(clocks.take().lag > Duration::from_millis(3900));
     }
 }
