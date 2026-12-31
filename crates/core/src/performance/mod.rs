@@ -303,6 +303,14 @@ impl Second {
                 all.push(format!("{kind} {took:.3} s"));
             }
         }
+        let mut parts = self.window.parts.clone();
+        parts.sort_by_key(|p| std::cmp::Reverse(p.2));
+        for (part, times, took, most) in parts.iter().take(4) {
+            let [each, most] = [*took / (*times).max(1), *most].map(|d| d.as_secs_f64() * 1000.0);
+            if most >= 0.1 {
+                all.push(format!("window: {part} {each:.1} ms each (at most {most:.1})"));
+            }
+        }
         let mut card = self.window.card.clone();
         card.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (part, took) in card.iter().take(4).filter(|c| c.1 >= 0.1) {

@@ -71,7 +71,8 @@ impl Scene {
 
     /// The first and the last frame it plays.
     pub fn frames(&self) -> [f64; 2] {
-        let given = |name| self.general(name).unwrap_or(0.0);
+        // as far as one can type: the time line went through all of them, and a broken file with 1e308 took all the memory
+        let given = |name| self.general(name).unwrap_or(0.0).clamp(-1e6, 1e6);
         match [given("frame_start"), given("frame_end")] {
             // files say "not set yet" this way
             [0.0, 0.0] => [0.0, 240.0],
@@ -80,6 +81,6 @@ impl Scene {
     }
 
     pub fn fps(&self) -> f64 {
-        self.general("fps").unwrap_or(24.0)
+        self.general("fps").unwrap_or(24.0).clamp(0.1, 1000.0)
     }
 }

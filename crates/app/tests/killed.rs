@@ -96,7 +96,8 @@ fn kill_once(wait: Duration) {
     println!("killed after {wait:?} of dragging: version {kept} was kept, {lost} ms are lost");
     assert!(lost <= 1000, "{lost} ms are lost");
 
-    // and it opens
+    // and it opens. That makes a session of its own, so the program's is read first
+    let whole = journals(home.path());
     let folders = Folders {
         person: home.path().join("person"),
         local: home.path().join("local"),
@@ -110,7 +111,7 @@ fn kill_once(wait: Duration) {
     let one = one.or_else(|| all.iter().find(|s| s.folder.join("closed").exists()));
     let Some(one) = one else {
         // the drag swings: killed just when it was back at its start, the scene is the same as its file and there is nothing to offer
-        if journals(home.path()).contains(&format!("\"saved\": {kept},")) {
+        if whole.contains(&format!("\"saved\": {kept},")) {
             desk.open_now(&shot).unwrap();
             assert_eq!(desk.now().scene.objects().len(), 2);
             desk.close();

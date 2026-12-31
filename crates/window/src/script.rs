@@ -103,7 +103,7 @@ impl Inside {
             (Beside::Help, "Tool Help"),
         ] {
             let wide = ui.width(name, Face::Plain, t::BODY) + 24.0;
-            if ui.button(
+            if ui.state_button(
                 Id::of(("beside", name)),
                 right.left(wide),
                 name,
@@ -431,7 +431,7 @@ impl Inside {
         }
         bar.cut_right(4.0);
         let bad = self.scripting.only_bad;
-        if ui.button(Id::of("only errors"), bar.cut_right(56.0), "Errors", bad) {
+        if ui.state_button(Id::of("only errors"), bar.cut_right(56.0), "Errors", bad) {
             self.scripting.only_bad = !bad;
             self.scripting.printed = u64::MAX;
             ui.again(0.0);

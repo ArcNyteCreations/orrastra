@@ -267,6 +267,7 @@ A simulation is a start, an end, and nodes between them that take what it was an
 
 ## The node editor
 
+- **Only cards that changed are drawn anew.** `Ui::kept` keeps what a card drew, and `Ui::draw_kept` puts it there again while nobody does anything on it. All that a card shows is in `Shows` (window/nodes/cards.rs): what a card newly shows goes in there too, or it is seen late. Cards with keys, expressions or names of objects are drawn for each picture, and so is every card while a screen reader listens. What lies wholly under another card is left out: old scenes have hundreds of cards in one heap. The wires are kept as one drawing.
 - **Everything about a node is on its card:** its settings, to change there with the same fields as in the sidebar (`Inside::setting`), then what it made, what it added or changed, how long it took, and a small picture for those that have it switched on. Long ones fold their less used settings away. The sidebar shows the same once more.
 - **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. When only settings are others, as in a drag, only their nodes are looked at. `window/nodes` draws it and takes the hand.
 - **One look at every zoom.** A card is its body and its colored head, near and far. Below 45% its words are lines, below 25% fields go, and below 15%, or with more than 1,500 cards on screen, all is drawn from a `Sheet` that a job made once, so moving costs the same for ten cards as for 50,000. Below 3% wires that lie on each other are one.
@@ -438,11 +439,11 @@ disk. Until the first one is there, the journal starts from the person's file, a
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
-left out, and the person is told. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
+left out, and the person is told. The same goes for the end of a journal that a power cut kept from the disk while the next one is there. When no journal can be read, the newest copy alone is offered. Old journals go only when what the disk is known to have does without them. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
 back without its undo history.
 
 **On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says
-so. While the disk takes nothing the window says it, the work goes on, and it is tried again every two seconds.
+so. While the disk takes nothing the window says it, the work goes on, and it is tried again, every two seconds at last. What it refuses for a moment only, as Windows does while a virus scanner looks at a new file, is tried again at once; new steps never wait for a whole copy that is refused. Windows also lets nobody write to a file while it is being forced to the disk, which takes seconds on a busy one: what is done meanwhile goes into the next journal.
 
 **Someone else's changes.** A scene remembers size, date and sum of its file (`scene::Stamp`). When Save finds another one there, it asks; *Save Over* keeps theirs as `shot (theirs).orrastra`, with the data and the simulated frames beside it.
 
@@ -464,7 +465,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. So is one that finishes nothing for a minute, whatever its driver says. The painter drops all of it, waits up to 5 minutes for
   a card (a driver update takes a while), at first only for the same one, and draws the newest picture there. No wait on the driver is without a limit: one that takes over 10 seconds to let go of a card or to open one is left behind on a thread of its own. When the drawing itself is stuck in a call of the driver for a minute, no other card can have the window, so Orrastra closes as after three losses. Time the PC or the program slept does not count. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
   three losses in a minute, each after a picture was shown, it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
-  after 1, to try it out; nothing happens to the driver or to other programs.
+  after 1, to try it out, and a file's path in place of a number waits for that file; nothing happens to the driver or to other programs.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
@@ -532,7 +533,7 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 Once a second Orrastra writes down how busy the PC was and what it was doing itself (`core/performance`), so a slow moment can be explained afterwards. The old app used a tenth of the processor in a render, and nobody could see why.
 
 - **What is in a line:** processor and card, of all programs and of Orrastra alone; memory on both; disk; pictures and the three clocks above; how many workers had something to do, and at which kinds of work; the commands that ran, those of scripts too;
-  what the card worked at; and, when there is work for a whole second and neither processor nor card is busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
+  what the card worked at; what each panel took the window's thread, for a picture and at most; and, when there is work for a whole second and neither processor nor card is busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
 - **New work gets in by itself.** Whatever runs as a job or as a part of a `gpu::Work` in the window is in the log. Whoever adds long work of another sort has to see to it that it is.
 - **No names of the person's.** A job has a `JobName`: the kind of work, which is a text of the program, and what people see besides, such as a file. Only the kind can get into the log; tools of add-ons are only "add-on tool".
 - **Where:** `performance` in the folder of this PC (`core::Folders`), a `.csv` file for each run of the window, and for each of `orrastra-run` that takes 5 seconds or more. Of both sorts the last 100 are kept, 25 MB at most. Nothing is sent. *Copy Report* has the last minute, the slow moments of the last hour and, after a crash, the last minute before

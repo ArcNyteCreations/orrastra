@@ -36,8 +36,13 @@ fn far_too_much_is_said_in_words() {
     node(&mut scene, "fillet", "field_filter", settings);
     wire(&mut scene, "lattice.field", "mesh.field");
     wire(&mut scene, "lattice.field", "fillet.field");
+    // a curve carried along itself
+    node(&mut scene, "curve", "line", [("points", 100_000.into())]);
+    node(&mut scene, "tube", "curve_tube", []);
+    wire(&mut scene, "curve.geometry", "tube.geometry");
+    wire(&mut scene, "curve.geometry", "tube.outline");
 
-    let all = ["offset", "bevel", "shear", "size", "mesh", "fillet"];
+    let all = ["offset", "bevel", "shear", "size", "mesh", "fillet", "tube"];
     let results = works.work(&scene, all);
     for (name, words) in all.into_iter().zip([
         "Offset is far too big",
@@ -46,6 +51,7 @@ fn far_too_much_is_said_in_words() {
         "needs one above 0",
         "of memory at once",
         "of memory at once",
+        "10000000000 points",
     ]) {
         let wrong = &results.all[&want(name)].wrong;
         assert!(

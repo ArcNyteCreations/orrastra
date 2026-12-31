@@ -43,7 +43,8 @@ const FIRST: Duration = Duration::from_millis(500);
 
 pub struct Trial {
     at: usize,
-    began: Instant,
+    /// When this part began. The first begins with the first picture, however long the program took until then.
+    began: Option<Instant>,
     counts: bool,
     pictures: u32,
     report: String,
@@ -55,7 +56,7 @@ impl Trial {
     pub fn new() -> Trial {
         Trial {
             at: 0,
-            began: Instant::now(),
+            began: None,
             counts: false,
             pictures: 0,
             report: "longest in ms:                               stop   gap between pictures   hand to picture   pictures/s\n".into(),
@@ -67,7 +68,8 @@ impl Trial {
     /// takes longer than planned, and goes beyond 1.
     pub fn now(&mut self, clocks: &mut Clocks, goes_on: bool, log: &PerformanceLog) -> Option<(Part, f32)> {
         let (part, name, seconds) = *PARTS.get(self.at)?;
-        let gone = self.began.elapsed();
+        let began = *self.began.get_or_insert_with(Instant::now);
+        let gone = began.elapsed();
         // while the hall opens, the first moment is what matters
         if !self.counts && (gone > FIRST || part == Part::Open) {
             clocks.take();
@@ -89,9 +91,9 @@ impl Trial {
             writeln!(self.report, "{name:42} {stop:7.1}   no picture came")
         };
         // the first second that ended in this part began before it
-        let load = log.between(self.began + Duration::from_secs(1), Instant::now());
+        let load = log.between(began + Duration::from_secs(1), Instant::now());
         self.loads += &load.map_or(format!("{name:42}   not known\n"), |load| line(name, &load));
-        (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
+        (self.at, self.began, self.counts) = (self.at + 1, None, false);
         self.now(clocks, false, log)
     }
 

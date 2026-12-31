@@ -116,6 +116,13 @@ fn frames(all: &[[i64; 2]]) -> String {
 }
 
 impl Inside {
+    /// Whether what is told is of the scene that is open now. Until then nobody knows if anything in it has to be simulated, so
+    /// playing does not begin. An undo can go back to before the first version that was here.
+    pub(crate) fn knows_simulations(&self) -> bool {
+        let version = self.told.get().version;
+        version >= self.clock.since || version == self.now.version
+    }
+
     /// Playing goes no further than to the first frame that is not simulated yet, which asks for that one, and on as they come. When a
     /// person stopped simulating or it failed, none come.
     pub(crate) fn as_far_as_simulated(&self, frame: f64) -> f64 {

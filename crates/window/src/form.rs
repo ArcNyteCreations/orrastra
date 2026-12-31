@@ -8,6 +8,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
+use crate::messages::wrapped;
 use crate::side::shown_unit;
 
 pub struct Form {
@@ -175,7 +176,6 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        let mut area = middle(whole, 460.0, 112.0 + asked.len() as f32 * 36.0);
         let mut help = form.command.help.to_owned();
         if form.command.id == "select_pattern"
             && let Some(pattern) = form.values.text("pattern").filter(|p| !p.trim().is_empty())
@@ -188,6 +188,12 @@ impl Inside {
                 .keep_up(&self.desk, "Counting", (self.now.version, number, 0), work);
             help = format!("{} found", self.counted.get());
         }
+        const WIDE: f32 = 460.0;
+        const LINE: f32 = 18.0;
+        let help = wrapped(ui, &help, WIDE - 28.0);
+        let high = 94.0 + help.len() as f32 * LINE + asked.len() as f32 * 36.0;
+        let mut area = middle(whole, WIDE, high);
+        let does = (ui.width(name, Face::Plain, t::BODY) + 28.0).clamp(110.0, WIDE - 126.0);
         if form.done {
             // beside what it changes, not over it
             (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
@@ -198,8 +204,10 @@ impl Inside {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
             ui.label(inner.top(22.0), name, Face::Strong, t::TITLE, t::TEXT);
-            ui.label(inner.top(24.0), &help, Face::Plain, t::SMALL, t::TEXT_FAINT);
-            inner.top(4.0);
+            for line in &help {
+                ui.label(inner.top(LINE), line, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            }
+            inner.top(10.0);
             for input in asked {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
@@ -228,7 +236,7 @@ impl Inside {
                     }
                     let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
                     for c in &all {
-                        if ui.button(me.and(&**c), row.left(w), c, now == **c) {
+                        if ui.state_button(me.and(&**c), row.left(w), c, now == **c) {
                             form.values.set(&input.id, Value::Text(c.clone()));
                         }
                         row.left(4.0);
@@ -309,7 +317,7 @@ impl Inside {
                     .then_some(false);
                 return;
             }
-            if ui.button(id.and("do"), row.cut_right(110.0), name, true) {
+            if ui.button(id.and("do"), row.cut_right(does), name, true) {
                 over = Some(true);
             }
             row.cut_right(8.0);

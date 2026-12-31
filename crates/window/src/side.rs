@@ -419,7 +419,7 @@ impl Inside {
                 self.object_part(&mut lines, id, o, part, all);
             }
         }
-        let group = node.as_ref().and_then(|n| scene.group(n)).filter(|_| object.is_none());
+        let group = node.as_ref().filter(|n| object.is_none() && scene.group(n).is_some());
         let promoted = group.map_or(vec![], |g| promoted(&scene, g));
         let inner: Vec<Arc<Node>> = promoted
             .iter()
@@ -1730,7 +1730,7 @@ impl Inside {
             add(Do::Jump, "Jump to Target", "Picks the object it names", "", none, true);
         }
         let group = match of {
-            Of::Node(node, ..) => self.now.scene.group_of(node).and_then(|g| self.now.scene.group(g)),
+            Of::Node(node, ..) => self.now.scene.group_of(node),
             _ => None,
         };
         if let Some(group) = group {
@@ -1960,14 +1960,14 @@ impl<'a> Lines<'a> {
 }
 
 /// The settings of nodes inside that a group shows, called as it calls them.
-pub(crate) fn promoted(scene: &Scene, group: &Map) -> Vec<(Name, Setting)> {
+pub(crate) fn promoted(scene: &Scene, group: &Name) -> Vec<(Name, Setting)> {
     let one = |(node, setting, label): (Name, Name, Option<Name>)| {
         let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n))?;
         let mut setting = kind.setting(&setting)?.clone();
         setting.name = label.filter(|l| !l.is_empty()).unwrap_or(setting.name);
         Some((node, setting))
     };
-    shown_settings(group).into_iter().filter_map(one).collect()
+    shown_settings(scene, group).into_iter().filter_map(one).collect()
 }
 
 /// What a person calls one number of several.

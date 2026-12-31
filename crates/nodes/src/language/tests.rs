@@ -13,6 +13,7 @@ use crate::Time;
 /// A debug build is about ten times slower.
 /// The most letters of code; an expression has a tenth.
 const LETTERS: usize = 20_000;
+const WORK: u32 = 1_350;
 
 /// Words that both languages know, and some that none does.
 const WORDS: &[&str] = &[
@@ -248,19 +249,35 @@ fn whatever_is_typed_ends_soon_with_an_answer_or_a_reason() {
     assert!(count.iter().all(|c| *c > many / 50), "too one-sided: {count:?}");
 }
 
-/// A busy machine can hold up a quick one, so a slow one is tried again.
+/// A busy machine can hold up a quick one, so a slow one is tried again, beside work that never changes and shows how slow the machine
+/// is at that moment.
 fn soon(text: &str, longest: Duration, work: impl Fn() -> bool) -> bool {
-    let mut took = Duration::MAX;
-    for _ in 0..5 {
+    let time = |work: &dyn Fn() -> bool| {
         let start = Instant::now();
         let answer = work();
-        took = took.min(start.elapsed());
-        if took <= longest {
+        (start.elapsed(), answer)
+    };
+    let (mut took, mut usual) = (Duration::MAX, None);
+    for _ in 0..40 {
+        let (now, answer) = time(&work);
+        took = took.min(now);
+        let slower = usual.map_or(1.0, |ms: Duration| ms.as_secs_f64() * 1000.0);
+        if took <= longest.mul_f64(slower.max(1.0)) {
             return answer;
         }
+        let ms = time(&a_millisecond).0;
+        usual = Some(usual.map_or(ms, |usual| usual.min(ms)));
     }
     let start: String = text.chars().take(200).collect();
-    panic!("{took:?} for {} letters: {start}", text.chars().count());
+    let letters = text.chars().count();
+    panic!("{took:?} for {letters} letters, when a millisecond of work took {usual:?}: {start}");
+}
+
+/// Work that takes about a millisecond on a machine that does nothing else.
+fn a_millisecond() -> bool {
+    let words = (0..WORK).map(|i: u32| (i.wrapping_mul(2_654_435_761), i.to_string()));
+    let words: std::collections::BTreeMap<u32, String> = words.collect();
+    std::hint::black_box(words).len() == WORK as usize
 }
 
 fn expression(text: &str) -> bool {

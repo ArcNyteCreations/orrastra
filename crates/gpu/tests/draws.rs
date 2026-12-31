@@ -219,11 +219,10 @@ fn programs_are_kept_for_the_next_start() {
     for damaged in [&turned[..], &good[..good.len() / 2], &good[..3]] {
         std::fs::write(file, damaged).unwrap();
         assert_eq!(start(), first);
-        assert_eq!(
-            std::fs::read(file).unwrap().len(),
-            good.len(),
-            "a whole one took its place"
-        );
+        assert_ne!(std::fs::read(file).unwrap(), damaged, "another took its place");
+        let then = written(); // how long it is, the driver decides anew each time
+        assert_eq!(start(), first);
+        assert_eq!(written(), then, "and a whole one: the next start takes it as it is");
     }
     assert_eq!(files().len(), 1);
     std::fs::remove_dir_all(&folder).unwrap();
