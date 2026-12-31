@@ -79,6 +79,8 @@ pub struct Results {
     pub time: Time,
     /// Nothing more will come for this version.
     pub done: bool,
+    /// All that is shown has every change up to this version of the scene, though it may still be older than `version`.
+    pub has: u64,
     /// The same number means that `all` and `wrong` are the same, though they may be for another frame.
     pub changes: u64,
     pub all: Arc<HashMap<Want, Outcome>>,
@@ -241,6 +243,15 @@ struct Task {
     until: Option<Instant>,
 }
 
+/// The last good result of something.
+struct Good {
+    /// The newest round it is right for, and the version of that.
+    round: u64,
+    version: u64,
+    key: Key,
+    data: Arc<[Data]>,
+}
+
 /// Someone who wants something.
 #[derive(Default)]
 struct Who {
@@ -250,8 +261,7 @@ struct Who {
     runs: Vec<Run>,
     /// The newest version, and before it an older one that is almost done.
     rounds: VecDeque<Round>,
-    /// The last good result, and the round it is from.
-    shown: HashMap<Want, (u64, Key, Arc<[Data]>)>,
+    shown: HashMap<Want, Good>,
     /// Counts what there is to tell.
     number: u64,
     /// The last of that which can have changed a result.
@@ -1243,7 +1253,7 @@ impl State {
                 for (name, who) in &mut self.whos {
                     let shown = who.shown.len();
                     let lost = |data: &[Data]| blocks(data).any(|b| b.sum() == sum || b.is_lost());
-                    who.shown.retain(|_, (.., data)| !lost(data));
+                    who.shown.retain(|_, good| !lost(&good.data));
                     if who.shown.len() < shown {
                         whos.push(name.clone());
                     }
@@ -1429,12 +1439,14 @@ impl State {
         }
         if let Some(round) = who.rounds.back().filter(|_| who.results.changes == who.changes) {
             let (all, wrong) = (who.results.all.clone(), who.results.wrong.clone());
+            let of = Results::of(round);
             who.results = Arc::new(Results {
                 number: who.number,
                 changes: who.changes,
+                has: if of.done { of.version } else { who.results.has },
                 all,
                 wrong,
-                ..Results::of(round)
+                ..of
             });
             return who.results.clone();
         }
@@ -1442,13 +1454,17 @@ impl State {
         let Some(round) = who.rounds.back() else {
             return who.results.clone();
         };
-        let mut wrong = HashMap::new();
+        let (mut wrong, mut has) = (HashMap::new(), round.version);
         let all = round.wants.iter().map(|(want, spec)| {
             let shown = who.shown.get(want);
             let broke = matches!(self.made.get(&spec.key), Some(Made { data: Err(_), .. }));
+            let old = shown.is_some_and(|good| good.key != spec.key);
+            if !broke && (old || shown.is_none()) {
+                has = has.min(shown.map_or(0, |good| good.version));
+            }
             let outcome = Outcome {
-                data: shown.map(|(.., data)| data.clone()),
-                old: shown.is_some_and(|(_, key, _)| *key != spec.key),
+                data: shown.map(|good| good.data.clone()),
+                old,
                 frames: spec.frames,
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
                 took: took(&self.made, spec),
@@ -1460,6 +1476,7 @@ impl State {
         who.results = Arc::new(Results {
             number: who.number,
             changes: who.changes,
+            has,
             all: Arc::new(all),
             wrong: Arc::new(wrong),
             ..Results::of(round)
@@ -1500,11 +1517,20 @@ impl Who {
                 let Some(Made { data: Ok(data), .. }) = made.get(&spec.key) else {
                     continue;
                 };
-                let is_shown = |(number, key, shown): &(u64, Key, Arc<[Data]>)| {
-                    *number > round.number || *key == spec.key && Arc::ptr_eq(shown, data)
-                };
-                if !self.shown.get(want).is_some_and(is_shown) {
-                    self.shown.insert(want.clone(), (round.number, spec.key, data.clone()));
+                match self.shown.get_mut(want) {
+                    Some(good) if good.round > round.number => {}
+                    Some(good) if good.key == spec.key && Arc::ptr_eq(&good.data, data) => {
+                        (good.round, good.version) = (round.number, round.version);
+                    }
+                    _ => {
+                        let good = Good {
+                            round: round.number,
+                            version: round.version,
+                            key: spec.key,
+                            data: data.clone(),
+                        };
+                        self.shown.insert(want.clone(), good);
+                    }
                 }
             }
         }

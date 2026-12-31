@@ -16,6 +16,7 @@ use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, th
 use orrastra_view::{Empty, Part, Parts};
 
 use crate::Inside;
+use crate::cameras::camera_of;
 use crate::overlays::{X, Y, Z, lines_of, shows_empty};
 use crate::view::pointer;
 
@@ -479,23 +480,7 @@ impl Inside {
                     before,
                 });
             }
-            Task::Through => {
-                let used = self.camera_in_use(self.time());
-                let look = &mut self.look.views[i];
-                if let Some(through) = look.through.take() {
-                    look.go(through.before);
-                } else if let Some(object) = active.or(used.clone()) {
-                    look.through = Some(Through {
-                        cuts: used.as_ref() == Some(&object),
-                        object,
-                        before: look.camera,
-                        moves: false,
-                    });
-                    look.glide = None;
-                } else {
-                    self.desk.tell("Pick an object to look through, or add a camera", true);
-                }
-            }
+            Task::Through => self.look_through(i, active),
             Task::Follow => {
                 let time = self.time();
                 let look = &mut self.look.views[i];
@@ -735,12 +720,44 @@ impl Inside {
             self.tool_button(ui, r, command, icon);
         }
         let Some(r) = next(ui) else { return };
+        let on = self.look.views[view].through.is_some();
+        let help = if on {
+            "Leave the Camera\nBack to where you looked from before"
+        } else {
+            "Look Through the Camera\nThe one that is picked, or else the one in use"
+        };
+        if ui.tool(Id::of(("camera view", view)), r, "view_camera", help, on, None) {
+            let picked = self.now.active.clone();
+            let picked = picked.filter(|a| camera_of(&self.now.scene, a).is_some());
+            self.look_through(view, picked);
+            ui.again(0.0);
+        }
+        let Some(r) = next(ui) else { return };
         let list = Id::of(("saved views", view));
         let help = "Saved Views\nPlaces to look from that are kept with the scene";
-        if ui.tool(list.and("button"), r, "view_camera", help, ui.is_open(list), None) {
+        if ui.tool(list.and("button"), r, "pinned", help, ui.is_open(list), None) {
             ui.open(list, r);
         }
         self.saved_list(ui, list);
+    }
+
+    /// Goes to what an object sees, or without one the camera in use, and back.
+    fn look_through(&mut self, view: usize, object: Option<Name>) {
+        let used = self.camera_in_use(self.time());
+        let look = &mut self.look.views[view];
+        if let Some(through) = look.through.take() {
+            look.go(through.before);
+        } else if let Some(object) = object.or(used.clone()) {
+            look.through = Some(Through {
+                cuts: used.as_ref() == Some(&object),
+                object,
+                before: look.camera,
+                moves: false,
+            });
+            look.glide = None;
+        } else {
+            self.desk.tell("Pick an object to look through, or add a camera", true);
+        }
     }
 
     // What moves a view
@@ -906,7 +923,10 @@ impl Inside {
             let (way, held) = (grip.way, grip.held);
             let holds = ui.held(grip.button);
             if !holds && !grip.began && grip.button == Button::Left {
-                self.list_under(ui, view, parts);
+                match self.rule_of_click(ui) {
+                    Some((rule, how)) => self.ask_rule(ui, view, rule, how, parts),
+                    None => self.list_under(ui, view, parts),
+                }
             }
             if !holds
                 && !grip.began
@@ -942,6 +962,10 @@ impl Inside {
         if wheel != [0.0; 2]
             && let Some(mouse) = ui.mouse()
         {
+            if self.has_brush() {
+                self.size_brush(ui, wheel[1]);
+                return true;
+            }
             if ui.input.time - self.hand.step.1 > 0.5 {
                 ui.drag += 1;
                 self.hand.step.0 = (1 << 62) + ui.drag;

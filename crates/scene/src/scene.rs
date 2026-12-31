@@ -797,13 +797,7 @@ impl Scene {
         if steps.any(|n| !scene.driven(n.all()).is_empty()) {
             return None;
         }
-        let own = object.transform();
-        let turn = own.from_shape().turn;
-        let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
-        Some(std::array::from_fn(|i| {
-            let along: f64 = (0..3).map(|k| (turn[i][k] * half[k]).abs()).sum();
-            crate::neat(2.0 * along * (own.scale[i] * own.delta.scale[i]).abs())
-        }))
+        Some(object.size_of((low, high)))
     }
 
     /// Every wire. For jobs.
@@ -1129,6 +1123,10 @@ impl Scene {
     pub fn set_top(&mut self, name: &str, value: Value) {
         debug_assert!(name != "graph" && name != "format");
         self.top.set(name, value);
+    }
+
+    pub fn take_top(&mut self, name: &str) -> Option<Value> {
+        self.top.take(name)
     }
 
     /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.

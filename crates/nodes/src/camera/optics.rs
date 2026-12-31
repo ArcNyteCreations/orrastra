@@ -142,6 +142,12 @@ impl Lens {
         }
     }
 
+    /// The angle it sees across the side the sensor fits, in degrees, whichever way it is set.
+    pub fn spread(&self, aspect: f64) -> f64 {
+        let half = 0.5 * self.across(aspect).0 / self.focal(aspect);
+        (2.0 * half.atan()).to_degrees()
+    }
+
     /// From the bottom to the top of the picture, in degrees. `aspect` is its width over its height as seen. The distance it is
     /// focused at, in meters, matters only to a lens that breathes.
     pub fn angle(&self, aspect: f64, focus: Option<f64>) -> f64 {

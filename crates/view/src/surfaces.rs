@@ -14,7 +14,7 @@ use orrastra_scene::{Name, V3};
 use orrastra_store::Lost;
 
 use crate::Parts;
-use crate::parts::Source;
+use crate::parts::{Bodies, Source, Stood};
 
 /// How many cells of a mesh lie along the longest side of its shape, first and last.
 const ROUGH: u32 = 32;
@@ -42,11 +42,23 @@ pub struct Surfaces {
     all: HashMap<usize, Arc<Surface>>,
     /// The same of geometry. `None`: it can't be read.
     levels: HashMap<usize, (Source, Option<Arc<Levels>>)>,
-    /// By node: the last geometry of it that was made ready here.
-    last: HashMap<Name, Source>,
+    /// By node: what was last made ready here for it.
+    last: HashMap<Name, Ready>,
+    /// The same of what has some of its meshes, but not all.
+    begun: HashMap<Name, Ready>,
     maker: Arc<Maker>,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
+}
+
+/// What a node made at some version of the scene, for a view that goes on with it while the next is on its way.
+#[derive(Clone)]
+pub(crate) struct Ready {
+    pub bodies: Arc<Bodies>,
+    /// That version.
+    pub of: u64,
+    /// Where the objects stood around that time.
+    pub stood: Arc<HashMap<Name, Stood>>,
 }
 
 /// The mesh of one shape, and the shape itself, to know where it really is.
@@ -97,45 +109,86 @@ impl Surfaces {
     /// don't need goes.
     pub fn more(&self, parts: &Parts, bench: &Bench) -> Result<Surfaces> {
         let began = Instant::now();
+        // what is begun goes on, though a hand may be at another shape by now: with a new one in each round none would ever be done
+        let waiting = parts.waiting().map(|(node, bodies)| {
+            let old = self
+                .begun
+                .get(node)
+                .filter(|old| old.bodies.needs().any(|n| self.has(&n)));
+            let new = || Ready {
+                bodies: bodies.clone(),
+                of: parts.comes,
+                stood: parts.stood.clone(),
+            };
+            (node.clone(), old.cloned().unwrap_or_else(new))
+        });
+        let waiting: Vec<(Name, Ready)> = waiting.collect();
         let shapes = || {
             parts.needs.iter().filter_map(|need| match need {
                 Source::Shape(shape) => Some(shape),
                 Source::Geometry(_) => None,
             })
         };
-        let known = shapes().filter_map(|shape| Some((key(shape), self.get(shape)?.clone())));
-        let mut all: HashMap<_, Arc<Surface>> = known.collect();
-        let known = parts.needs.iter().filter_map(|need| Some((need, self.levels(need)?)));
-        let known = known.map(|(need, made)| (need.key(), (need.clone(), made)));
-        let mut levels: HashMap<_, _> = known.collect();
-        let is_new = shapes().any(|shape| !all.contains_key(&key(shape)));
-        for shape in shapes() {
-            let cells = match all.get(&key(shape)) {
-                None => ROUGH,
-                Some(made) if !is_new && made.cells < made.most => made.most.min(2 * made.cells),
-                Some(_) => continue,
-            };
-            all.insert(key(shape), Surface::new(shape, cells, bench)?);
-            if began.elapsed() > AT_ONCE {
+        let is_new = shapes().any(|shape| self.get(shape).is_none());
+        let (mut all, mut levels) = (HashMap::new(), HashMap::new());
+        let begun = waiting.iter().flat_map(|(_, ready)| ready.bodies.needs());
+        for need in parts.needs.iter().cloned().chain(begun) {
+            match &need {
+                Source::Shape(shape) => drop(self.get(shape).map(|made| all.insert(key(shape), made.clone()))),
+                Source::Geometry(_) => drop(self.levels(&need).map(|made| levels.insert(need.key(), (need, made)))),
+            }
+        }
+        let mut lacks: Vec<(&Name, &Ready, Vec<Source>)> = waiting
+            .iter()
+            .map(|(node, ready)| (node, ready, ready.bodies.needs().filter(|n| !self.has(n)).collect()))
+            .collect();
+        lacks.sort_by_key(|(.., lacks)| lacks.len()); // what is soon there doesn't wait for a node with hundreds
+        let begun = lacks.into_iter().flat_map(|(.., lacks)| lacks);
+        let mut made = 0;
+        for need in begun.chain(parts.needs.iter().cloned()) {
+            if made > 0 && began.elapsed() > AT_ONCE {
                 break;
             }
-        }
-        for need in parts.needs.iter() {
-            if let Source::Geometry(geometry) = need
-                && began.elapsed() < AT_ONCE
-                && !levels.contains_key(&need.key())
-            {
-                levels.insert(need.key(), (need.clone(), self.make(geometry, bench)?));
+            match &need {
+                Source::Shape(shape) => {
+                    let cells = match all.get(&key(shape)) {
+                        None => ROUGH,
+                        Some(made) if !is_new && made.cells < made.most => made.most.min(2 * made.cells),
+                        Some(_) => continue,
+                    };
+                    all.insert(key(shape), Surface::new(shape, cells, bench)?);
+                }
+                Source::Geometry(_) if levels.contains_key(&need.key()) => continue,
+                Source::Geometry(geometry) => {
+                    let new = self.make(geometry, bench)?;
+                    levels.insert(need.key(), (need, new));
+                }
             }
+            made += 1;
         }
-        let ready = parts.waiting().filter(|(_, need)| levels.contains_key(&need.key()));
+        let is_there = |need: Source| match &need {
+            Source::Shape(shape) => all.contains_key(&key(shape)),
+            Source::Geometry(_) => levels.contains_key(&need.key()),
+        };
+        let (last, begun) = waiting
+            .into_iter()
+            .partition(|(_, ready)| ready.bodies.needs().all(is_there));
         Ok(Surfaces {
             all,
-            last: ready.map(|(node, need)| (node.clone(), need.clone())).collect(),
+            last,
+            begun,
             levels,
             maker: self.maker.clone(),
             number: self.number + 1,
         })
+    }
+
+    /// Whether this has what is drawn of it, however rough.
+    fn has(&self, need: &Source) -> bool {
+        match need {
+            Source::Shape(shape) => self.get(shape).is_some(),
+            Source::Geometry(_) => self.levels(need).is_some(),
+        }
     }
 
     /// Whether a geometry is ready so soon that a picture can wait for it.
@@ -163,8 +216,8 @@ impl Surfaces {
         (from.same(of) && !is_lost).then(|| made.clone())
     }
 
-    /// The last geometry of a node that is ready, if that was not there yet at this number.
-    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&Source> {
+    /// What was last made ready for a node, if that was not there yet at this number.
+    pub(crate) fn since(&self, number: u64, node: &Name) -> Option<&Ready> {
         self.last.get(node).filter(|_| self.number > number)
     }
 

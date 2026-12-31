@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
-use orrastra_core::{Camera, Kinds};
+use orrastra_core::{Camera, Kinds, command};
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
 use orrastra_ui::{Button, Color, Face, Quad, Rect, Ui, rect, theme as t};
@@ -91,6 +91,13 @@ impl Inside {
         }
         if let Some(node) = self.canvases.previewed() {
             lines.push(format!("Preview: {}", self.now.scene.title(node)));
+        }
+        if i == self.look.at && self.grabs().is_some() {
+            let hidden = self.grab.away.1.len();
+            let key = command("show_all").map_or("", |c| self.chosen.key(c));
+            if hidden > 0 {
+                lines.push(format!("Hidden points, edges, faces: {hidden}   {key}: show"));
+            }
         }
         // the bar at the bottom says it too, but in the main window only
         if i == self.look.at && self.window != 0 && self.chosen.is("mouse_hints") {

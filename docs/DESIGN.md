@@ -73,7 +73,7 @@ those the window has read, are sent to a worker to be dropped.
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
   Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
-- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. *Repeat Step*, or the arrow beside a step in the list, does an older one again. *What the Last Step Used* picks what was picked when a step was done. It knows whether a person or a script made it.
+- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. *Repeat Step*, or the arrow beside a step in the list, does an older one again, about the middle of what is picked now. *What the Last Step Used* picks what was picked when a step was done. It knows whether a person or a script made it.
 - Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
 
 ## Scene files
@@ -665,9 +665,17 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A tool is data** (`tools::Tool`, all of them in `TOOLS`): a command, which of its numbers the hand moves and how (`Follows`), keys and what is remembered. Axis and plane locks, own axes, steps, fine moves, arrows,
   typed numbers, the lines in the view, the strip and the words in the bar below come with the rule. The window knows no tool by name, except which three keys lead from one to another (G, R, S).
 - **When the view moves under a tool** the window says so: `Input::Pointer` with the camera from before, for how far it came, then `Input::Here` with the new one.
-- **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click, the next one behind and *Alt+click* need nothing of their own.
+- **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click and the next one behind need nothing of their own. *Alt+click* and *Ctrl+Alt+click* pick a loop and a ring there.
   They are named by `field::Twin`; a twin is made in a job, one for each shape, and the last 16 are kept. How a pick is drawn is worked out in a job too (`Mark`), in the space of the shape, so it stays on the shape while the view turns:
   the whole edge, also where something hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+- **Many parts at once** (`core/picks.rs`, `window/many.rs`). `field::Net` is all points, edges and faces of a shape with their neighbors. It is worked out in a job the first time something asks for it (about a second for 2,070 pockets in a plate),
+  and the last ones are kept, up to 32 shapes and 400,000 parts (`core::Nets`). A rule is a function over them (`picks::Rule`): it gets what is picked and gives what is to be picked, on several objects at once. A command that is a rule (`Run::Picks`) makes no step to undo.
+  By hand it runs in a job, a script waits for it. Rules by hand go one after the other, so a key pressed twice counts twice, and one that was overtaken by another pick, an undo or another scene changes nothing, nor does what was to go on from it. A click takes the place of a rule at once, unless Hide or another step waits for that rule: then it waits after them. Its settings stay in the strip until something else is picked or done, and each change begins again with what was picked before the rule.
+- **A box, a lasso and the brush over parts** ask the net what lies in the region, then cast a ray to each place that could be hidden (`field::Sight`). What only a round or an offset covers counts as seen. What was found goes from the job straight to the scene (`Desk::pick`),
+  never through the window: 50,000 parts written as values took five times as long as finding them.
+- **Hidden parts** are names in the scene (`hidden_parts`), so they are saved and undone. They only can't be picked by hand or by a rule; nothing of the shape goes away. A saved selection keeps parts as well as objects.
+  Entries that a newer build wrote and this one can't read stay as they are.
+- **The halves of an edge that was cut apart have one name.** Where that matters, `Known::which` tells them apart by where they are; so whatever compares picks asks the shape, not the name alone.
 - **Tapped, the key switches; held, it lends** the tool until it is let go of (`tools::Held`). Whether it is still down is asked of `Input::down`. 1, 2 and 3 leave only points, edges or faces.
 - **By keys alone:** the arrows go to the next handle that way, Enter picks it. It stays lit until the mouse moves.
 - **The strip** (`window/strip.rs`) lies at the lower left of the view and is made anew for each picture from `tools::Strip`: of the tool that runs, else with a part picked of the step that made it, else of the last thing done (F9 brings that to the mouse).
@@ -703,7 +711,8 @@ Three clocks, because a window whose thread always answers can still stand still
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
 2. **Longest gap between two pictures** reaching the screen while something changes. Counted when the card has finished one.
 3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in. An input that drags something is answered only by a picture whose shapes have that change (`core::Answers`): commands are counted
-   (`Desk::asked`), and what the view shows knows up to which one it goes. While anything in the view still waits for a result or a mesh, only the short way for drags counts as there.
+   (`Desk::asked`), and what the view shows knows up to which one it goes (`Parts::has`), also while newer results
+   or meshes are on their way: under a hand that goes on they always are.
 
 What they do not say: the panels follow a changed scene a moment later, and so does the view after a change that is no drag. And a finished picture still waits for the screen's next refresh.
 

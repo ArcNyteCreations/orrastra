@@ -296,6 +296,9 @@ impl Inside {
         });
         let broken = self.desk.take_broken().map(Boxed::Broken);
         if let Some(what) = asked.or(offer).or(broken) {
+            if matches!(what, Boxed::Broken(_)) {
+                self.message_is_old(); // the box says the same
+            }
             self.open_box(ui, what);
         }
         let Some(what) = self.files.open.clone() else { return };
