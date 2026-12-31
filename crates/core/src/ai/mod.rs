@@ -15,11 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Map, Name, Opened, Scene, Time, Value};
+use orrastra_scene::{Map, Name, Scene, Time, Value};
 
 pub use changes::Changes;
 pub use door::{Window, ask as ask_window, stay, windows};
-use paths::Paths;
+use paths::{Looked, Paths};
 
 use crate::commands::{Args, Command, Does};
 use crate::python::{Host, Running, Work, contents};
@@ -640,8 +640,7 @@ impl Ai {
     /// Does all of it, on a thread of its own.
     fn work(&self, desk: &Desk, call: &Arc<Call>, planned: Option<Arc<State>>) -> Result<()> {
         let turn = self.0.host.take("AI").context("Another script is at work")?;
-        let mut looked = Opened::default();
-        looked.go_to(desk.now().scene.clone());
+        let looked = Looked::default().at(&desk.now().scene);
         let watch = Watch {
             ai: self.clone(),
             call: call.clone(),
@@ -802,7 +801,7 @@ pub(crate) struct Watch {
     call: Arc<Call>,
     paths: Paths,
     /// The scene as it was when it was last looked at for paths.
-    looked: Opened,
+    looked: Looked,
     /// Files the person said yes to, for this script.
     allowed: HashSet<Name>,
 }
@@ -847,9 +846,8 @@ impl Watch {
 
     /// Looks for files that came into the scene since it last looked, before any of them can be read.
     pub fn look(&mut self, desk: &Desk, scene: &Scene) -> Result<()> {
-        let mut now = self.looked.clone();
-        now.go_to(scene.clone());
-        if let Some(node) = paths::shut(&self.looked, &now) {
+        let now = self.looked.at(scene);
+        if let Some(node) = paths::shut(&self.looked.scene, &now.scene) {
             bail!(
                 "{} is an asset that can't be opened, so what it reads can't be looked at. An AI can't add or change one like that",
                 scene.title(&node)
@@ -859,10 +857,10 @@ impl Watch {
             bail!(
                 "{} reads a file whose name comes in by a wire, and an AI can't choose a file that way. Put the whole path into \
                  the setting",
-                now.all().title(&node)
+                now.scene.all().title(&node)
             );
         }
-        let names = self.paths.new_ones(&self.looked, &now);
+        let names = self.paths.new_ones(&self.looked.scene, &now.scene);
         self.ask(desk, "name these files in the scene, which reads or writes them", names)?;
         self.looked = now;
         Ok(())

@@ -404,6 +404,35 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         let (good, said) = home.script(&code);
         assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
     }
+    // nor by what an expression of the person reads
+    let (good, said) =
+        home.script("a = app.add_node(type='value_number')\nb = app.add_node(type='value_number')\nc = app.add_cube()\nprint(a, b, c)");
+    assert!(good, "{said}");
+    let others: Vec<_> = {
+        let scene = &desk.now().scene;
+        let all = scene.nodes().iter().filter(|(_, n)| *n.kind == *"value_number");
+        all.map(|(id, _)| id.clone()).collect()
+    };
+    let cube = desk.now().scene.objects().iter().next().unwrap().0.clone();
+    let say = |node: &str, text: String| {
+        let said = [("node", node), ("param", "value"), ("text", &*text)];
+        desk.run("set_expression", said.map(|(n, v)| (n, v.into())));
+        home.settled();
+        let scene = &desk.now().scene;
+        assert!(scene.nodes().get(node).unwrap().all().map("expr").is_some(), "{text}");
+    };
+    say(
+        &number,
+        format!("ch(\"{}.number\") + ch(\"{cube}.location.x\") + FPS", others[0]),
+    );
+    for code in [
+        format!("app.set_node_param(node='{}', param='number', value=5)", others[0]),
+        format!("app.set_object_param(object='{cube}', param='location', value=[3, 0, 0])"),
+        "app.set_frames(fps=12)".into(),
+    ] {
+        let (good, said) = home.script(&code);
+        assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
+    }
 
     // nor in or out of a node made of nodes
     let reader = asset(
@@ -427,7 +456,11 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         "app.connect(source=j, output='text', target='{reader}', input='name')"
     )));
     assert!(!good && said.contains("comes in by a wire"), "{said}");
-    for (source, target, input) in [(&number, &reader, "name"), (&teller, &file, "file")] {
+    let far = (&others[0], "number"); // the number reads it
+    for (source, target, input, (changed, param)) in [
+        (&number, &reader, "name", far),
+        (&teller, &file, "file", (&teller, "value")),
+    ] {
         let ends = [
             ("source", &**source),
             ("output", "text"),
@@ -438,10 +471,20 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         home.settled();
         let wired = desk.now().scene.wires_in(target).any(|w| w.from == *source);
         assert!(wired, "{source} into {target}");
-        let code = format!("app.set_node_param(node='{source}', param='value', value=8)");
+        let code = format!("app.set_node_param(node='{changed}', param='{param}', value=8)");
         let (good, said) = home.script(&code);
         assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
     }
+    say(&teller, format!("ch(\"{}.number\")", others[1]));
+    let (good, said) = home.script(&format!(
+        "app.set_node_param(node='{}', param='number', value=5)",
+        others[1]
+    ));
+    assert!(!good && said.contains("comes in by a wire"), "{said}");
+    // what has nothing to do with it goes on
+    let harmless = asset("other", "", r#""nodes": {"n": {"type": "value_number"}}"#, "");
+    let (good, said) = home.script(&format!("{}\napp.add_cube()", paste(&harmless, "")));
+    assert!(good, "{said}");
     // nor in one that nobody can look into
     let (good, said) = home.script(&paste(r#""nodes": {"b": {"type": "asset.lost", "version": 1}}"#, ""));
     assert!(!good && said.contains("can't be opened"), "{said}");

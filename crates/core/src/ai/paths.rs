@@ -3,11 +3,12 @@
 //! a scene is looked at: not only settings we know to be paths, because then a new one would be a hole until somebody
 //! remembered this list.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use orrastra_nodes::Reads;
-use orrastra_scene::{ASSET, Map, Name, Opened, Scene, Value};
+use orrastra_scene::{ASSET, Map, Name, Opened, Scene, User, Value, Wire};
 
 /// Settings that are no path whatever stands in them: what people call things, and programs in small languages that know no files. What stands in
 /// them is never taken for a path the scene names already either.
@@ -247,34 +248,106 @@ fn named(scene: &Scene, tops: &BTreeSet<Name>) -> HashSet<Place> {
     all
 }
 
-fn reads_file(kind: &str, input: &str) -> bool {
-    let mut all = orrastra_nodes::codes().filter(|c| *c.of == *kind).flat_map(|c| c.reads);
-    all.any(|r| matches!(r, Reads::File(setting) if *setting == input))
+/// The settings of a type that name a file to read.
+fn read_from(kind: &str) -> impl Iterator<Item = &'static str> {
+    let all = orrastra_nodes::codes().filter(move |c| *c.of == *kind);
+    all.flat_map(|c| c.reads).filter_map(|r| match r {
+        Reads::File(setting) => Some(*setting),
+        _ => None,
+    })
 }
 
-/// A node that reads a file whose name comes in by a wire, when that wire is new or something before it is another. Which file that
-/// is shows only when it is worked out, so nobody could be asked about it. Assets are opened up, so those inside count too.
-pub fn by_wire(before: &Opened, now: &Opened) -> Option<Name> {
-    let (before, now) = (before.all(), now.all());
-    let changed = now.differs(before);
-    let mut reached: BTreeSet<Name> = changed.clone();
-    let mut next: Vec<Name> = changed.iter().cloned().collect();
-    while let Some(id) = next.pop() {
-        // an asset gives on what a node inside it makes, without a wire
-        let around = id.rsplit_once('/').map(|(asset, _)| Name::from(asset));
-        for to in now.wires_out(&id).map(|w| w.to.clone()).chain(around) {
-            if reached.insert(to.clone()) {
-                next.push(to);
+/// A scene as it was when it was looked at, with its assets opened up.
+#[derive(Clone, Default)]
+pub struct Looked {
+    pub scene: Opened,
+    /// The nodes that read a file whose name comes in by a wire, with where it comes from.
+    wired: BTreeMap<Name, Vec<Arc<Wire>>>,
+}
+
+impl Looked {
+    pub fn at(&self, scene: &Scene) -> Looked {
+        let mut now = self.clone();
+        now.scene.go_to(scene.clone());
+        let scene = now.scene.all();
+        for id in scene.differs(self.scene.all()) {
+            let node = scene.nodes().get(&id);
+            let names = |w: &&Arc<Wire>| node.is_some_and(|n| read_from(&n.kind).any(|s| *s == *w.into));
+            let wires: Vec<_> = scene.wires_in(&id).filter(names).cloned().collect();
+            if wires.is_empty() {
+                now.wired.remove(&id);
+            } else {
+                now.wired.insert(id, wires);
             }
         }
+        now
     }
-    let is_new = |id: &Name| {
-        let Some(node) = now.nodes().get(id) else { return false };
-        now.wires_in(id).any(|w| {
-            reads_file(&node.kind, &w.into) && (reached.contains(&w.from) || !before.wires_in(id).any(|o| o == w))
-        })
+}
+
+/// A node that reads a file whose name comes in by a wire, when that wire is new or anything that the name is made of is another. Which
+/// file that is shows only when it is worked out, so nobody could be asked about it. The name is made of all nodes before the wire, also
+/// inside assets, and of what their expressions read.
+pub fn by_wire(before: &Looked, now: &Looked) -> Option<Name> {
+    if now.wired.is_empty() {
+        return None;
+    }
+    let (old, scene) = (before.scene.all(), now.scene.all());
+    let nodes = scene.differs(old);
+    let [objects, _, tops, _] = scene.differs_beside(old);
+    // What differs may be the same made anew, as all assets are when one of them changes.
+    let is_another = |id: &Name| {
+        let of = |s: &Scene| -> Option<_> {
+            let node = s.nodes().get(id)?;
+            let keys = node.action().and_then(|a| s.actions().get(a)).map(|a| a.all().clone());
+            let wires: Vec<_> = s.wires_in(id).cloned().collect();
+            Some((node.all().clone(), keys, wires, s.asset(node).map(std::ptr::from_ref)))
+        };
+        nodes.contains(id) && of(old) != of(scene)
     };
-    reached.iter().find(|id| is_new(id)).cloned()
+    let is_other = |id: &Name| {
+        let Some(node) = scene.nodes().get(id) else {
+            return is_another(id);
+        };
+        // the camera of the render, and how many frames a second has
+        let beside = || {
+            let mut codes = orrastra_nodes::codes().filter(|c| *c.of == *node.kind);
+            node.all().map("expr").is_some()
+                || codes.any(|c| c.reads.iter().any(|r| !matches!(r, Reads::Id | Reads::File(_))))
+        };
+        is_another(id)
+            || ["render", "settings"].iter().any(|t| tops.contains(*t)) && beside()
+            || orrastra_nodes::read_by(scene, id, node).iter().any(|read| match read {
+                User::Node(id) => is_another(id),
+                User::Object(id) => objects.contains(id),
+                User::Part(name) => tops.contains(name),
+            })
+    };
+    let made_of_other = |wire: &Arc<Wire>| {
+        let mut seen = BTreeSet::from([wire.from.clone()]);
+        let mut next = vec![wire.from.clone()];
+        while let Some(id) = next.pop() {
+            if is_other(&id) {
+                return true;
+            }
+            // an asset gives on what nodes inside it make, without a wire
+            let asset = scene.nodes().get(&id).and_then(|n| scene.asset(n));
+            let inside = asset.into_iter().flat_map(|a| &a.outputs);
+            let inside = inside.map(|(inner, _)| Name::from(format!("{id}/{inner}")));
+            for from in scene.wires_in(&id).map(|w| w.from.clone()).chain(inside) {
+                if seen.insert(from.clone()) {
+                    next.push(from);
+                }
+            }
+        }
+        false
+    };
+    let is_new = |(id, wires): &(&Name, &Vec<Arc<Wire>>)| {
+        let known = before.wired.get(*id);
+        wires
+            .iter()
+            .any(|w| !known.is_some_and(|k| k.contains(w)) || made_of_other(w))
+    };
+    now.wired.iter().find(is_new).map(|(id, _)| id.clone())
 }
 
 /// An asset that is new or another and stays shut. What it would read can't be seen, and it may open later.
