@@ -129,6 +129,263 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
             ),
         },
         Preference {
+            part: "Navigation",
+            words: "keymap preset orbit pan middle button alt",
+            setting: Setting {
+                kind: Kind::Choice(vec![
+                    "Blender".into(),
+                    "Maya".into(),
+                    "3ds Max".into(),
+                    "Houdini".into(),
+                ]),
+                default: "Blender".into(),
+                ..switch(
+                    "navigation_ways",
+                    "Mouse As In",
+                    "Which buttons turn, slide and zoom a view, as people know it from another program",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "cursor wheel",
+            setting: switch(
+                "zoom_to_mouse",
+                "Zoom to Mouse",
+                "Zoom to what is under the mouse, not to the middle",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit selection pivot",
+            setting: switch(
+                "turn_about_picked",
+                "Turn About Selected",
+                "Turn about what is picked, not about what is under the mouse",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "trackball free turntable orbit",
+            setting: switch(
+                "turn_as_ball",
+                "Turn Without Horizon",
+                "The view rolls like a ball under the mouse",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit sensitivity",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.1,
+                    max: 10.0,
+                    usual: None,
+                    step: 0.1,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch(
+                    "turn_speed",
+                    "Turning Speed",
+                    "How far a view turns when it is dragged",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit rotation angle numpad",
+            setting: Setting {
+                unit: "°".into(),
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 90.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 1,
+                    whole: false,
+                }),
+                default: 15.0.into(),
+                ..switch(
+                    "turn_step",
+                    "Turning Step",
+                    "How far the keys that turn or roll a view go each time",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "auto perspective orthographic",
+            setting: switch(
+                "flat_from_sides",
+                "Flat from the Sides",
+                "Looking straight from a side takes the perspective away, and turning on brings it back",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "axis dolly vertical horizontal",
+            setting: Setting {
+                kind: Kind::Choice(vec!["Up and Down".into(), "To the Side".into()]),
+                default: "Up and Down".into(),
+                ..switch("zoom_drag", "Zoom Drag", "Which way to drag to zoom", true)
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "invert dolly",
+            setting: switch(
+                "zoom_reversed",
+                "Zoom Drag Reversed",
+                "Dragging the other way goes nearer. The wheel stays as it is",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "smooth animate transition",
+            setting: switch(
+                "glides",
+                "Gliding Views",
+                "A view glides to a new place in a fifth of a second",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "click distance tablet",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 50.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 0,
+                    whole: true,
+                }),
+                default: Value::Int(3),
+                ..switch(
+                    "drag_threshold",
+                    "Drag Threshold",
+                    "How far the mouse goes with a button down before it is a drag and no click. More helps an unsteady hand or a pen",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "gizmo navigate axis",
+            setting: switch(
+                "navigation_ball",
+                "Ball and Buttons in the View",
+                "Show the ball with the axes, and the buttons under it",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "emulate numpad laptop",
+            setting: switch(
+                "digits_are_pad",
+                "Digits as Number Pad",
+                "In the view, the digits above the letters look from the sides",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "touchpad trackpad laptop",
+            setting: switch(
+                "two_fingers_turn",
+                "Two Fingers Turn",
+                "Two fingers on a touchpad turn the view; with Shift they slide, with Ctrl or a pinch they zoom",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "load ui camera layout",
+            setting: switch(
+                "scene_views",
+                "Open Scenes with Their Views",
+                "A scene shows what it showed when it was saved: its views and what was open beside them",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.1,
+                    max: 10.0,
+                    usual: None,
+                    step: 0.1,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch("puck_speed", "3D Mouse Speed", "How fast a 3D mouse moves a view", true)
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.0,
+                    max: 0.5,
+                    usual: None,
+                    step: 0.01,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 0.04.into(),
+                ..switch(
+                    "puck_rests",
+                    "3D Mouse Dead Zone",
+                    "So much of its way the cap can be off the middle before the view moves",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof invert axis",
+            setting: Setting {
+                kind: Kind::Switches,
+                default: Value::List([false.into(), false.into(), false.into()].into()),
+                ..switch(
+                    "puck_slides_reversed",
+                    "3D Mouse Slides Reversed",
+                    "Turned round: X to the side, Y up and down, Z nearer and further",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof invert axis",
+            setting: Setting {
+                kind: Kind::Switches,
+                default: Value::List([false.into(), false.into()].into()),
+                ..switch(
+                    "puck_turns_reversed",
+                    "3D Mouse Turns Reversed",
+                    "Turned round: X tipping it, Y turning it",
+                    true,
+                )
+            },
+        },
+        Preference {
             part: "System",
             words: "gpu video driver device nvidia amd intel",
             setting: Setting {

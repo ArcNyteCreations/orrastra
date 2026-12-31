@@ -280,7 +280,7 @@ impl Inside {
         let Some(start) = self.start else { return };
         let low = [start[0].min(mouse[0]), start[1].min(mouse[1])];
         let area = rect(low[0], low[1], (start[0] - mouse[0]).abs(), (start[1] - mouse[1]).abs());
-        let boxed = area.w.max(area.h) > 4.0;
+        let boxed = area.w.max(area.h) > self.look.navigation.drags;
         if boxed {
             ui.framed(area, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
         }

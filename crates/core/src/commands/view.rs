@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Map, Matrix, Value, lengths};
 
 use super::{Args, Command, Run, Where, maybe, plain, text};
-use crate::look::{Look, Panel, Seen, Shading, Task, View, Ways, Workspace};
+use crate::look::{Look, Panel, Seen, Shading, Task, Ways, Workspace};
 use crate::{Camera, Edit, SIDES};
 
 pub(super) fn list() -> Vec<Command> {
@@ -165,12 +165,12 @@ fn sides() -> Vec<Command> {
         &["Ctrl+Num 7"],
     ];
     let runs: [fn(&mut Look, &Args); 6] = [
-        |l, _| l.view_mut().look_from(0, false),
-        |l, _| l.view_mut().look_from(1, false),
-        |l, _| l.view_mut().look_from(2, false),
-        |l, _| l.view_mut().look_from(3, false),
-        |l, _| l.view_mut().look_from(4, false),
-        |l, _| l.view_mut().look_from(5, false),
+        |l, _| l.look_from(0, false),
+        |l, _| l.look_from(1, false),
+        |l, _| l.look_from(2, false),
+        |l, _| l.look_from(3, false),
+        |l, _| l.look_from(4, false),
+        |l, _| l.look_from(5, false),
     ];
     let help = [
         "Look from the right, without perspective",
@@ -372,8 +372,8 @@ fn moves() -> Vec<Command> {
             &["Num 4"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(1.0, 0.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(1.0, 0.0),
         ),
         (
             "turn_right",
@@ -381,8 +381,8 @@ fn moves() -> Vec<Command> {
             &["Num 6"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(-1.0, 0.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(-1.0, 0.0),
         ),
         (
             "turn_up",
@@ -390,8 +390,8 @@ fn moves() -> Vec<Command> {
             &["Num 8"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(0.0, 1.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(0.0, 1.0),
         ),
         (
             "turn_down",
@@ -399,8 +399,8 @@ fn moves() -> Vec<Command> {
             &["Num 2"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(0.0, -1.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(0.0, -1.0),
         ),
         (
             "roll_left",
@@ -408,8 +408,8 @@ fn moves() -> Vec<Command> {
             &["Shift+Num 4", "Ctrl+Alt+Num 4"],
             "tilt canvas",
             1,
-            "Tip the view by 15 degrees, like a sheet of paper",
-            |l, _| roll(l.view_mut(), -1.0),
+            "Tip the view by a step, like a sheet of paper",
+            |l, _| l.roll(-1.0),
         ),
         (
             "roll_right",
@@ -417,8 +417,8 @@ fn moves() -> Vec<Command> {
             &["Shift+Num 6", "Ctrl+Alt+Num 6"],
             "tilt canvas",
             1,
-            "Tip the view by 15 degrees, like a sheet of paper",
-            |l, _| roll(l.view_mut(), 1.0),
+            "Tip the view by a step, like a sheet of paper",
+            |l, _| l.roll(1.0),
         ),
         (
             "level_view",
@@ -583,12 +583,6 @@ fn moves() -> Vec<Command> {
         ),
     ];
     rows("View", view).chain(rows("Navigate", steps)).collect()
-}
-
-fn roll(view: &mut View, side: f64) {
-    let mut to = view.camera;
-    to.roll(side * 15f64.to_radians());
-    view.go(to);
 }
 
 fn slide(look: &mut Look, by: [f64; 2]) {
