@@ -369,8 +369,12 @@ impl Edit {
     }
 }
 
-/// One node that makes the one from the other, of those that are here.
+/// One node that makes the one from the other, of those that are here. None that makes a solid of points and faces: what does so
+/// takes only curves, which the sockets don't tell.
 pub(crate) fn between(from: &str, to: &str) -> Option<&'static NodeKind> {
+    if (from, to) == ("geometry", "field") {
+        return None;
+    }
     let turns = |k: &&NodeKind| {
         let (first, gives) = (k.inputs.first(), k.outputs.first());
         // one that takes many of them makes something of its own

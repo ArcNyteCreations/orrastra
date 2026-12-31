@@ -192,6 +192,15 @@ fn groups_and_assets_open_like_folders() {
     s.until(|_| true);
     let inside = s.window.canvas();
     assert!(inside.group.is_some() && inside.card(&id(&s, 0)).is_some());
+    // what is searched for in there stays in there
+    s.key("F3");
+    s.write("add sphere");
+    s.key("Return");
+    s.until(|n| n.scene.nodes().len() == 4);
+    let now = s.now();
+    assert_eq!(now.scene.group_of(now.nodes.last().unwrap()), inside.group.as_ref());
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 3);
     s.click_on("Go to Scene");
     s.until(|_| true);
     assert!(s.window.canvas().group.is_none());

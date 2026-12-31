@@ -109,6 +109,10 @@ impl Inside {
     fn find(&mut self) -> Vec<Found> {
         let query = half_width(&self.search);
         let mut all = search(&query, &self.chosen);
+        if self.search_in_nodes {
+            // Sphere is a node there, in the group that is open, and no new object
+            all.retain(|(_, f)| !matches!(f.what, FoundKind::Command(c) if c.menu == Some(("Add", 0))));
+        }
         let search = Search::new(&query);
         if search.is_empty() {
             return all.into_iter().map(|(_, f)| f).collect();
@@ -245,15 +249,17 @@ impl Inside {
         self.look.preferences = false;
         let how = if in_nodes { Adding::Loose } else { adding(&self.now, of) };
         let kind = ("type", Value::Text(of.clone()));
+        // what is loose goes where the person looks, also inside a group
+        let group = ("group", self.group_shown());
         let active = || self.now.active.clone().map_or(Value::Null, Value::Text);
         match (how, zone_of(of)) {
             (Adding::Step, Some((zone, _))) => self
                 .desk
                 .run("create_zone", [("kind", zone.into()), ("object", active())]),
-            (_, Some((zone, _))) => self.desk.run("create_zone", [("kind", zone.into())]),
+            (_, Some((zone, _))) => self.desk.run("create_zone", [("kind", zone.into()), group]),
             (Adding::Step, None) => self.desk.run("add_step", [kind, ("object", active())]),
             (Adding::Object, None) => self.desk.run("add_object", [kind]),
-            (Adding::Loose, None) => self.desk.run("add_node", [kind]),
+            (Adding::Loose, None) => self.desk.run("add_node", [kind, group]),
         }
         if how == Adding::Loose && !in_nodes {
             let scene = &self.now.scene;

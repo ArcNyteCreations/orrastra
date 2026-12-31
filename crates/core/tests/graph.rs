@@ -451,4 +451,19 @@ fn a_step_goes_between_an_object_and_its_shape() {
     ] {
         assert!(all.iter().any(|w| w == wire), "{wire} is not in {all:?}");
     }
+
+    // of a zone an object shows points and faces, so objects would be gone without a word
+    go(&mut edit, "add_object", of("grid"));
+    let object = Value::Text(edit.state.active.clone().unwrap());
+    let why = refused(&edit, "add_step", of("field_edge_bevel"));
+    assert!(
+        why.ends_with("is points and faces, and Bevel Edges takes a solid"),
+        "{why}"
+    );
+    go(&mut edit, "add_step", of("copy_to_points"));
+    for zone in ["each", "repeat", "simulation"] {
+        let args = args([("kind", zone.into()), ("object", object.clone())]);
+        let why = refused(&edit, "create_zone", args);
+        assert!(why.contains("is objects, and what an object shows of"), "{why}");
+    }
 }

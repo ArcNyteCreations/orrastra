@@ -120,9 +120,11 @@ fn into_simulation(scene: &Scene, shape: &Name) -> Option<Wire> {
         if !seen.insert(at.clone()) {
             continue;
         }
-        if scene.nodes().get(&at).is_some_and(|n| *n.kind == *"sim_end") {
-            let last = scene.wires_in(&at).find(|w| *w.into == *"geometry" && !w.muted());
-            return last.map(|w| Wire::clone(w));
+        // one that nothing goes through is passed by
+        if scene.nodes().get(&at).is_some_and(|n| *n.kind == *"sim_end")
+            && let Some(last) = scene.wires_in(&at).find(|w| *w.into == *"geometry" && !w.muted())
+        {
+            return Some(Wire::clone(last));
         }
         next.extend(scene.wires_in(&at).map(|w| w.from.clone()));
     }
@@ -149,8 +151,16 @@ pub(super) fn put_on(edit: &mut Edit, object: &Name, first: &Name, last: &Name) 
     };
     let into = into.id.clone();
     let gives = edit.state.scene.kind(&edit.node(last)?);
-    let gives = gives.and_then(|k| k.outputs.first()).is_some_and(is_shape);
-    ensure!(gives, "{} makes no shape", edit.state.scene.title(last));
+    let gives = gives.and_then(|k| k.outputs.first()).filter(|o| is_shape(o));
+    let gives = gives.ok_or_else(|| anyhow!("{} makes no shape", edit.state.scene.title(last)))?;
+    // An object shows the first output. Of a zone that is points and faces, and objects would come out of another one.
+    if first != last && gives.carries != carries {
+        let [has, shows] = [&carries, &gives.carries].map(|c| in_words(c));
+        let help = between(&carries, &gives.carries).map_or(String::new(), |k| format!(". Add {} first", k.name));
+        return Err(anyhow!(
+            "{label} is {has}, and what an object shows of {title} is {shows}{help}"
+        ));
+    }
 
     let group = graph::group_of(&edit.state.scene, &shape);
     for node in [first, last] {

@@ -33,16 +33,39 @@ pub enum Tag {
 pub struct Tags {
     version: u64,
     all: HashMap<Name, Option<Tag>>,
+    /// The groups that are in a group themselves, for each. Found when the first card of a group asks.
+    inside: Option<Inner>,
 }
 
-fn tag_of(scene: &Scene, card: &NodeCard) -> Option<Tag> {
+type Inner = HashMap<Name, Vec<Name>>;
+
+/// In one go through the groups: asking the scene for each card goes through all of them again.
+fn inner(scene: &Scene) -> Inner {
+    let mut all = Inner::new();
+    for (id, _) in scene.groups() {
+        if let Some(around) = scene.group_of(id) {
+            all.entry(around.clone()).or_default().push(id.clone());
+        }
+    }
+    all
+}
+
+fn tag_of(scene: &Scene, card: &NodeCard, inside: &mut Option<Inner>) -> Option<Tag> {
     let shown = |node: &Name| scene.objects_of(node).cloned().collect::<Vec<_>>();
     let own = match card.kind {
         CardKind::Node => shown(&card.id),
         CardKind::Group | CardKind::Frame => {
-            let groups = scene.groups_within(&card.id);
-            let inside = groups.into_iter().flat_map(|g| scene.nodes_of(g));
-            let all: BTreeSet<Name> = inside.take(MOST).flat_map(shown).collect();
+            let inside = inside.get_or_insert_with(|| inner(scene));
+            let (mut groups, mut at) = (vec![&card.id], 0);
+            while let Some(group) = groups.get(at) {
+                // a broken file may go round in a circle
+                let more = inside.get(*group).into_iter().flatten();
+                let new: Vec<_> = more.filter(|g| !groups.contains(g)).collect();
+                groups.extend(new);
+                at += 1;
+            }
+            let nodes = groups.into_iter().flat_map(|g| scene.nodes_of(g));
+            let all: BTreeSet<Name> = nodes.take(MOST).flat_map(shown).collect();
             all.into_iter().collect()
         }
         CardKind::Inputs | CardKind::Outputs => return None,
@@ -77,12 +100,15 @@ impl Inside {
         if tags.version != self.now.version {
             tags = Tags {
                 version: self.now.version,
-                all: HashMap::new(),
+                ..Tags::default()
             };
         }
         for card in cards {
             let scene = &self.now.scene;
-            let tag = tags.all.entry(card.id.clone()).or_insert_with(|| tag_of(scene, card));
+            let (all, inside) = (&mut tags.all, &mut tags.inside);
+            let tag = all
+                .entry(card.id.clone())
+                .or_insert_with(|| tag_of(scene, card, inside));
             let Some(tag) = tag else { continue };
             let (Tag::Shown(objects) | Tag::NotYet(objects)) = &*tag;
             let label = scene.label(&objects[0]);
