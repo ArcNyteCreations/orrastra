@@ -23,7 +23,7 @@ mod places;
 mod scripts;
 mod select;
 mod settings;
-mod simulations;
+pub(crate) mod simulations;
 mod tools;
 mod view;
 

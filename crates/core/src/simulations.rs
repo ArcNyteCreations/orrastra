@@ -327,6 +327,10 @@ impl Manager {
                 for one in all {
                     match one {
                         Err((end, why)) => self.desk.tell(&format!("{}: {why}", scene.title(&end)), true),
+                        // said now, and not after all of it was made
+                        Ok(wish) if bake && wish.run.parts.iter().any(|end| end.contains('/')) => {
+                            self.desk.tell(crate::commands::simulations::IN_ASSET, true);
+                        }
                         Ok(wish) => {
                             let wanted = Wanted {
                                 wish,

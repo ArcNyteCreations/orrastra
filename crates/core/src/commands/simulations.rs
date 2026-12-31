@@ -113,10 +113,7 @@ pub(super) fn list() -> Vec<Command> {
                             .into_iter()
                             .flatten()
                     {
-                        ensure!(
-                            !end.contains('/'),
-                            "A simulation inside an asset can't be baked yet. Make its nodes a group"
-                        );
+                        ensure!(!end.contains('/'), "{IN_ASSET}");
                         let mut node = e.node(end)?;
                         node.keep(BAKED, Some(bake.clone()));
                         e.put_node(end, node);
@@ -139,6 +136,8 @@ pub(super) fn list() -> Vec<Command> {
         },
     ]
 }
+
+pub(crate) const IN_ASSET: &str = "A simulation inside an asset can't be baked yet. Make its nodes a group";
 
 fn baked(scene: &Scene) -> impl Iterator<Item = &Name> {
     scene

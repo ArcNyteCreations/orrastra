@@ -22,12 +22,14 @@ pub(crate) struct Simulation {
     /// An older Orrastra made some of them, whose simulations went another way.
     pub older: bool,
     pub baked: bool,
+    /// It can't be simulated from this frame on.
+    failed: Option<i64>,
     args: Args,
 }
 
 /// The simulations that the view shows. Goes through their frames, so it is for a job.
 pub(crate) fn simulations(scene: &Scene, desk: &Desk) -> Vec<Simulation> {
-    let one = |ends: &[Name], first, there, older, baked| {
+    let one = |ends: &[Name], first, there, older, baked, failed| {
         let starts = ends.iter().flat_map(|end| scene.wires_in(end)).map(|wire| &wire.from);
         let starts = starts.filter(|node| scene.nodes().get(node).is_some_and(|n| *n.kind == *"sim_begin"));
         let mut nodes: Vec<Name> = ends.iter().chain(starts).cloned().collect();
@@ -40,24 +42,35 @@ pub(crate) fn simulations(scene: &Scene, desk: &Desk) -> Vec<Simulation> {
             there,
             older,
             baked,
+            failed,
             args: [("nodes".into(), named)].into_iter().collect(),
         }
     };
     let runs = desk.engine().runs_of("view").into_iter().map(|run| {
         let frames = desk.frames_of(&run);
-        one(&run.parts, run.first, frames.there, frames.older, false)
+        let failed = desk.engine().runs().failure(&run).map(|(frame, _)| frame);
+        one(&run.parts, run.first, frames.there, frames.older, false, failed)
     });
     let ends = scene.nodes().iter().filter(|(_, node)| node.all().get(BAKED).is_some());
     let baked = ends.filter_map(|(end, node)| {
         let [first, last] = desk.frames_of_bake(node)?;
-        Some(one(std::slice::from_ref(end), first, vec![[first, last]], false, true))
+        Some(one(
+            std::slice::from_ref(end),
+            first,
+            vec![[first, last]],
+            false,
+            true,
+            None,
+        ))
     });
     runs.chain(baked).collect()
 }
 
 impl Simulation {
     fn has(&self, frame: i64) -> bool {
-        frame <= self.first || self.there.iter().any(|[from, to]| (*from..=*to).contains(&frame))
+        frame <= self.first
+            || self.failed.is_some_and(|failed| frame >= failed)
+            || self.there.iter().any(|[from, to]| (*from..=*to).contains(&frame))
     }
 
     fn color(&self) -> Color {
@@ -104,7 +117,7 @@ fn frames(all: &[[i64; 2]]) -> String {
 
 impl Inside {
     /// Playing goes no further than to the first frame that is not simulated yet, which asks for that one, and on as they come. When a
-    /// person stopped simulating, none come.
+    /// person stopped simulating or it failed, none come.
     pub(crate) fn as_far_as_simulated(&self, frame: f64) -> f64 {
         if self.desk.simulating().stopped {
             return frame;

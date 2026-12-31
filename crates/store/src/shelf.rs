@@ -4,12 +4,13 @@
 //! programs may write into one folder, each into files of its own, and all read those of all.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::disk::{append, read_log};
 use crate::pack_file::{self, FIRST, Place};
@@ -18,6 +19,8 @@ use crate::{Sum, lock};
 /// A pack that has this much gets no more. They are few, for all of them stay open.
 const FULL: u64 = 1 << 30;
 const LOG: &str = "kept";
+/// Whoever reads or writes here holds this file, together with the others. Whoever deletes holds it alone.
+const HELD: &str = "held";
 
 /// A folder with its blocks. Copies are the same one.
 #[derive(Clone)]
@@ -27,6 +30,7 @@ struct Inner {
     folder: PathBuf,
     writer: Mutex<Writer>,
     index: Mutex<Index>,
+    held: Mutex<Option<File>>,
 }
 
 #[derive(Default)]
@@ -68,6 +72,7 @@ impl Shelf {
             folder: folder.into(),
             writer: Mutex::default(),
             index: Mutex::default(),
+            held: Mutex::default(),
         }))
     }
 
@@ -75,8 +80,26 @@ impl Shelf {
         &self.0.folder
     }
 
+    /// From now on nobody else can delete here. Waits while somebody does. Where the drive knows no locks it goes on without.
+    fn hold(&self) {
+        let mut held = lock(&self.0.held);
+        if held.is_none() && self.0.folder.is_dir() {
+            *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
+        }
+    }
+
+    fn lock_file(&self) -> io::Result<File> {
+        let path = self.0.folder.join(HELD);
+        OpenOptions::new().write(true).create(true).truncate(false).open(path)
+    }
+
     /// Takes in what is there and was not seen yet. Says whether that was anything. Reads files, so for jobs.
     pub fn look(&self) -> Result<bool> {
+        self.hold();
+        self.take_in()
+    }
+
+    fn take_in(&self) -> Result<bool> {
         let all = match fs::read_dir(&self.0.folder) {
             Ok(all) => all.map(|e| Ok(e?.path())).collect::<io::Result<Vec<_>>>()?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
@@ -159,8 +182,10 @@ impl Shelf {
     /// What is told under a key.
     pub fn record(&self, key: &[u8; 32]) -> Option<Vec<u8>> {
         let (sum, long) = *lock(&self.0.index).keys.get(key)?;
+        // the log may say anything, and there is room only for what is there
+        let at = self.find(&sum).filter(|at| at.place.long == long)?;
         let mut record = vec![0; usize::try_from(long).ok()?];
-        self.read(&sum, &self.find(&sum)?, &mut record).ok()?;
+        self.read(&sum, &at, &mut record).ok()?;
         Some(record)
     }
 
@@ -184,6 +209,8 @@ impl Shelf {
             writer.finish()?;
         }
         if writer.now.is_none() {
+            fs::create_dir_all(&self.0.folder)?;
+            self.hold();
             writer.begin(&self.0.folder)?;
         }
         let (file, end) = writer.now.as_mut().expect("just begun");
@@ -205,8 +232,10 @@ impl Shelf {
     pub(crate) fn note(&self, key: &[u8; 32], record: &[u8]) -> Result<()> {
         let sum = Sum::of(record);
         self.write(&sum, record)?;
-        let writer = lock(&self.0.writer);
-        let log = self.0.folder.join(format!("{}.{LOG}", writer.name));
+        let mut writer = lock(&self.0.writer);
+        // the block may have been here while its line was lost, so nothing of ours is begun yet
+        let log = self.0.folder.join(format!("{}.{LOG}", writer.name()));
+        writer.fresh = true;
         append(&log, &[(*key, sum, record.len() as u64)])?;
         lock(&self.0.index).keys.insert(*key, (sum, record.len() as u64));
         Ok(())
@@ -221,8 +250,8 @@ impl Shelf {
         if let Some((file, _)) = &writer.now {
             file.sync_all()?;
         }
-        let log = self.0.folder.join(format!("{}.{LOG}", writer.name));
-        OpenOptions::new().append(true).open(log)?.sync_all()?;
+        let log = self.0.folder.join(format!("{}.{LOG}", writer.name()));
+        OpenOptions::new().append(true).create(true).open(log)?.sync_all()?;
         writer.fresh = false;
         Ok(())
     }
@@ -266,15 +295,44 @@ impl Shelf {
         Ok(())
     }
 
-    /// Deletes everything but these keys, each with the blocks its record names. Nobody may write here meanwhile.
+    /// Deletes everything but these keys, each with the blocks its record names. Refused while another Orrastra has them open.
     pub fn clear_but(&self, keep: &[([u8; 32], Vec<Sum>)]) -> Result<()> {
+        let mut held = lock(&self.0.held);
+        if !self.0.folder.is_dir() {
+            return Ok(());
+        }
+        drop(held.take());
+        let alone = self.lock_file()?;
+        // a process that simulated for us may need a moment to end
+        let until = Instant::now() + Duration::from_secs(1);
+        let is_held = loop {
+            match alone.try_lock() {
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                did => break matches!(did, Err(TryLockError::WouldBlock)),
+            }
+        };
+        if is_held {
+            drop(alone);
+            *held = self.lock_file().ok().filter(|file| file.try_lock_shared().is_ok());
+            bail!("Another Orrastra has this scene open. Close it there first");
+        }
+        let did = self.clear(keep);
+        drop(alone);
+        *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
+        did
+    }
+
+    fn clear(&self, keep: &[([u8; 32], Vec<Sum>)]) -> Result<()> {
         lock(&self.0.writer).finish()?;
-        self.look()?;
+        self.take_in()?;
         let old: Vec<PathBuf> = match fs::read_dir(&self.0.folder) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?.map(|e| Ok(e?.path())).collect::<io::Result<_>>()?,
         };
         let new = Shelf::new(&self.0.folder);
+        *lock(&new.0.held) = Some(self.lock_file()?); // ours, and not to be waited for
         for (key, blocks) in keep {
             for sum in blocks {
                 let at = self
@@ -293,7 +351,10 @@ impl Shelf {
         }
         new.settle()?;
         lock(&new.0.writer).finish()?;
-        for file in old.iter().filter(|f| f.is_file()) {
+        for file in old
+            .iter()
+            .filter(|f| f.is_file() && f.file_name() != Some(HELD.as_ref()))
+        {
             fs::remove_file(file)?;
         }
         let new = std::mem::take(&mut *lock(&new.0.index));
@@ -304,15 +365,19 @@ impl Shelf {
 }
 
 impl Writer {
-    fn begin(&mut self, folder: &Path) -> Result<()> {
-        fs::create_dir_all(folder)?;
+    fn name(&mut self) -> &str {
         if self.name.is_empty() {
             let mut chance = [0; 8];
             getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
             self.name = format!("{:016x}", u64::from_le_bytes(chance));
         }
+        &self.name
+    }
+
+    fn begin(&mut self, folder: &Path) -> Result<()> {
         self.packs += 1;
-        let path = folder.join(format!("{}-{}.pack", self.name, self.packs));
+        let number = self.packs;
+        let path = folder.join(format!("{}-{number}.pack", self.name()));
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
         let end = pack_file::begin(&file)?;
         self.now = Some((Arc::new(file), end));
@@ -378,6 +443,30 @@ mod tests {
         (key, sum, bytes)
     }
 
+    /// A power cut can take the line of a frame whose blocks are there, and a stranger's file may say anything.
+    #[test]
+    fn a_line_that_is_lost_or_wrong_costs_nothing_for_good() {
+        let folder = tempfile::tempdir().unwrap();
+        let (key, ..) = put(&Shelf::new(folder.path()), 1);
+        for f in fs::read_dir(folder.path()).unwrap().map(|f| f.unwrap().path()) {
+            if f.extension().is_some_and(|e| e == LOG) {
+                fs::write(f, b"").unwrap();
+            }
+        }
+        let next = |there: bool| {
+            let shelf = Shelf::new(folder.path());
+            shelf.look().unwrap();
+            assert_eq!(shelf.has(&key), there);
+            shelf
+        };
+        let again = next(false);
+        put(&again, 1);
+        again.settle().unwrap();
+        let record = Sum::of(&next(true).record(&key).unwrap());
+        append(&folder.path().join("zz.kept"), &[([7; 32], record, 1 << 46)]).unwrap();
+        assert!(next(true).record(&[7; 32]).is_none());
+    }
+
     fn read(shelf: &Shelf, sum: &Sum) -> Option<Vec<u8>> {
         let at = shelf.find(sum)?;
         let mut bytes = vec![0; at.place.long as usize];
@@ -419,7 +508,10 @@ mod tests {
         again.look().unwrap();
         // whichever of the two it finds first
         assert!(read(&again, &all[2].1).or_else(|| read(&again, &all[2].1)).is_some());
-        other.clear_but(&[(all[4].0, vec![all[4].1])]).unwrap();
+        let clear = || other.clear_but(&[(all[4].0, vec![all[4].1])]);
+        assert!(clear().unwrap_err().to_string().contains("Another Orrastra"));
+        drop(again);
+        clear().unwrap();
         assert!(other.has(&all[4].0) && !other.has(&all[1].0));
         let last = Shelf::new(&there);
         last.look().unwrap();

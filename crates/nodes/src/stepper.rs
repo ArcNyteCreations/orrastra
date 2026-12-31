@@ -165,7 +165,10 @@ impl Stepper {
         let mut states = states.into_iter().peekable();
         for before in (self.chain.world.first()..=frame).rev() {
             while let Some((path, _, passes, short)) = states.next_if(|s| s.1 == before) {
-                let key = passes.checked_sub(1).and_then(|i| self.keys(before).get(i).copied());
+                let keys = self.keys(before);
+                // after its last pass the frame would be done, and it is the one to be made
+                let key = passes.checked_sub(1).filter(|_| before < frame || passes < keys.len());
+                let key = key.and_then(|i| keys.get(i).copied());
                 let Some(key) = key.filter(|key| runs::is_key(&short, key)) else {
                     continue;
                 };

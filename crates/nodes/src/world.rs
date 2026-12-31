@@ -316,7 +316,7 @@ impl Chain {
 
     /// Has keys up to this frame, if it may go so far.
     pub fn to(&mut self, frame: i64) -> Result<(), Wrong> {
-        let many = frame - self.world.first();
+        let many = frame.saturating_sub(self.world.first());
         if many > MOST {
             return Err(Wrong::Failed(
                 format!("It would run for {many} frames, and {MOST} is the most. Let it start later").into(),

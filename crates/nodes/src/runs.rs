@@ -369,6 +369,7 @@ fn read_bake(mut from: &[u8]) -> Option<Bake> {
     }
     let (part, first) = (take_text(from)?, take(from)? as i64);
     let keys = (0..take(from)?).map(|_| take_key(from)).collect::<Option<Vec<Key>>>()?;
+    first.checked_add(i64::try_from(keys.len()).ok()?)?;
     (!keys.is_empty()).then_some(Bake { part, first, keys })
 }
 
@@ -554,6 +555,13 @@ pub(crate) fn can_keep(data: &Data) -> Result<()> {
         kept::can_be_kept(std::slice::from_ref(data)),
         "What comes out of it holds more than points, faces and copies, and that can't be kept"
     );
+    if let Data::Geometry(geometry) | Data::Objects(geometry) = data {
+        ensure!(
+            geometry.can_be_read(),
+            "It has copies of copies more than {} deep, and that can't be kept",
+            orrastra_geometry::MOST_LEVELS
+        );
+    }
     Ok(())
 }
 

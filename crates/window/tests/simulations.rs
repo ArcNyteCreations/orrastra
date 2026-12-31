@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         return simulate_here();
     }
     a_simulation_is_played_changed_stopped_and_kept();
+    playing_goes_on_when_a_simulation_fails();
     ExitCode::SUCCESS
 }
 
@@ -67,6 +68,33 @@ fn height(s: &Stage, frame: i64) -> Option<f32> {
         (None, [Data::Geometry(shape), ..]) => Some(shape.points.get("P")?.all::<f32>().unwrap()[2]),
         _ => None,
     }
+}
+
+/// "b" takes in what "a" is at every moment, only "b" is shown, and "a" flies apart after a few frames.
+fn playing_goes_on_when_a_simulation_fails() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("shot.orrastra");
+    let mut scene = scene();
+    for (push, by) in [("a push", 1e9), ("b push", 1.0)] {
+        let grows = [("scale".into(), [by; 3].into())].into_iter().collect();
+        scene.set_node(push, Node::new("transform_geometry", grows, [0.0; 2]));
+    }
+    scene.set_node("all", Node::new("merge_geometry", Map::default(), [0.0; 2]));
+    scene.add_wire(Wire::new("b push", "geometry", "all", "geometry"));
+    scene.add_wire(Wire::new("a end", "geometry", "all", "geometry"));
+    scene.set_wires_in("b step", vec![Wire::new("all", "geometry", "b step", "geometry")]);
+    scene.remove_object("a");
+    std::fs::write(&file, scene.write()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&file).unwrap();
+    s.until(|_| true);
+    s.window.look().plays = true;
+    wait(&mut s, "the last frame", |s| {
+        s.window.desk().engine().results("view").time.frame as i64 >= LAST
+    });
+    let why = s.window.desk().notice().unwrap().text;
+    assert!(why.contains("can't go on"), "{why}");
+    s.window.desk().close();
 }
 
 #[track_caller]

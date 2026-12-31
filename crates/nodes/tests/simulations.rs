@@ -336,6 +336,47 @@ fn a_run_that_was_stopped_goes_on_as_if_it_never_was() {
     assert!(healed == right);
 }
 
+/// A power cut can take the last frame and leave the state right behind it.
+#[test]
+fn a_lost_last_frame_is_made_anew() {
+    let mut scene = Scene::new();
+    falling(&mut scene, "a", 0.0, 0, 2, true);
+    let folder = tempfile::tempdir().unwrap();
+    let open = || Works::in_folder(folder.path(), true, 2, 1 << 30, &[]);
+    let works = open();
+    works.simulate(&scene, "a end", 8).unwrap();
+    let right = film(&works, &scene, "a end", 1..=8);
+    drop(works);
+    let is_log = |f: &std::path::PathBuf| f.extension().is_some_and(|e| e == "kept");
+    let files = || {
+        std::fs::read_dir(folder.path().join("runs"))
+            .unwrap()
+            .map(|f| f.unwrap().path())
+    };
+    assert!(files().any(|f| f.file_name().unwrap().to_string_lossy().starts_with("8-2-")));
+    for log in files().filter(is_log) {
+        let bytes = std::fs::read(&log).unwrap();
+        std::fs::write(&log, &bytes[..bytes.len() - 2 * 80]).unwrap(); // it stands there under two keys
+    }
+    let works = open();
+    assert!(frame(&works, &scene, "a end", 7.0).is_ok() && frame(&works, &scene, "a end", 8.0).is_err());
+    works.simulate(&scene, "a end", 8).unwrap();
+    works.engine.try_again();
+    assert_eq!(film(&works, &scene, "a end", 1..=8), right);
+}
+
+/// The files of a stranger's scene are read as soon as it opens.
+#[test]
+fn a_made_up_file_does_not_end_the_program() {
+    let works = Works::new(2, 1 << 28, &[]);
+    let mut one = vec![];
+    Geometry::empty().write(&mut one);
+    let with_a_thing = [&one[..one.len() - 8], &1u64.to_le_bytes()[..]].concat();
+    let nested = |levels: usize| [with_a_thing.repeat(levels), one.clone()].concat();
+    assert!(Geometry::read(&mut &nested(20)[..], &works.store).is_some());
+    assert!(Geometry::read(&mut &nested(100_000)[..], &works.store).is_none());
+}
+
 /// What the solvers to come write down, made up: from which thing a particle came and its seed, a joint of some kind between two
 /// lasting ids that can break, and a layer that wear adds to, apart from the paint a person put on.
 const TO_COME: &[NodeCode] = &[NodeCode {
@@ -410,6 +451,10 @@ fn what_can_not_run_says_why() {
     };
     let mut scene = Scene::new();
     falling(&mut scene, "a", 0.0, 0, 1, false);
+    // before 0 it begins, and a frame is asked for that no number of frames reaches
+    let mut early = Scene::new();
+    falling(&mut early, "a", 0.0, -1, 1, false);
+    assert!(matches!(frame(&works, &early, "a end", 1e19), Err(Wrong::Failed(why)) if why.contains("is the most")));
     // it flies apart
     let mut wild = scene.clone();
     node(
@@ -533,7 +578,7 @@ fn a_bake_stays_whatever_changes() {
     let before = shelf.bytes();
     runs.delete(&works.store, |_| true).unwrap();
     assert!(shelf.bytes() < before);
-    drop(works);
+    drop((works, shelf));
     let works = Works::in_folder(folder.path(), true, 4, 1 << 30, LATER);
     works.store.clear().unwrap();
     assert_eq!(ends(9.0, &works, &baked), right);
