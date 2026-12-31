@@ -169,13 +169,12 @@ impl Bevel {
     }
 
     /// How fast its value changes with the place, at most. Where one end is a corner in all three walls and the other isn't, both ends
-    /// add to the value of the edge alone.
+    /// add to the value of the edge alone. Past the walls it is up to 5/3 ([`over_round`]), and more where the ends are not alike.
     pub(crate) fn slope(&self) -> f64 {
-        let differ = |ends: [BevelEnd; 2]| ends[0].corner.is_in_all() != ends[1].corner.is_in_all();
-        if self.ends.is_some_and(differ) {
-            3.0
-        } else {
-            std::f64::consts::SQRT_2
+        match self.ends.map(|ends| ends.map(|end| end.corner)) {
+            Some([a, b]) if a.is_in_all() != b.is_in_all() => 3.0,
+            Some([a, b]) if a != b && !a.is_in_all() => 2.0,
+            _ => 5.0 / 3.0,
         }
     }
 

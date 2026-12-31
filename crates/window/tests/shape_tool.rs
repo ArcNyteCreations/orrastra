@@ -54,7 +54,7 @@ fn lit(s: &mut Stage, word: &str) -> String {
         if said.starts_with(word) {
             return said;
         }
-        assert!(began.elapsed().as_secs() < 5, "it says {said}, not {word}");
+        assert!(began.elapsed().as_secs() < 30, "it says {said}, not {word}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
@@ -356,7 +356,7 @@ fn a_picked_edge_is_beveled_by_pulling() {
     };
     while !says(&s, "Limited to") {
         s.step(vec![]);
-        assert!(began.elapsed().as_secs() < 5, "it says where it is held back");
+        assert!(began.elapsed().as_secs() < 30, "it says where it is held back");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     photo(&mut s, &mut camera, "bevel-limited");

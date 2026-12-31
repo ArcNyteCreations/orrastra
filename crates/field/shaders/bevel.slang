@@ -173,7 +173,7 @@ public float bevel(float4* rows, float3 p, float deep)
     float beside = sqrt(near) - second.x * size - second.y;
     if (size <= 0.0) return max(beside, 1.0e-6);
     // not closer than this, or what is only the reach of it would be taken for a surface
-    if (beside > max(deep, 0.1 * size)) return beside;
+    if (beside > deep + 0.25 * size) return beside;
     bool round_ = rows[3].w != 0.0 || rows[5].w != 0.0;
     float3 middle = p;
     Seen a, b;

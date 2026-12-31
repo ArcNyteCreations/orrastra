@@ -1096,7 +1096,8 @@ impl Writer<'_> {
                 cost += 6 + bevel.of.stops.len() as u32 / 4;
                 let rows = bevel.of.rows(middle, k);
                 let first = self.data(rows.into_iter().map(|row| row.map(|x| x as f32)).collect());
-                (Kind::Bevel, vec![first, bevel.of.slope()])
+                // farther away than the seam looks, a bevel is not worked out
+                (Kind::Bevel, vec![first, bevel.of.slope(), joint.deep_in().min(1e6)])
             }
         };
         self.push(step(kind as u32 | bits, &at, &numbers, joint.size, joint.deep), cost)

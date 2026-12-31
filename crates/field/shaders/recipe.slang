@@ -309,7 +309,7 @@ public float solid<let LONG : bool>(Recipe* r, Step* s, float3 p)
         case SWEEP: if (LONG) return sweep(r, s, l); else return FAR;
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
-        case BEVEL: if (LONG) return bevel(r.data + uint(s.a), l, s.deep); else return FAR;
+        case BEVEL: if (LONG) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
         default: return lattice(s, kind, l);
     }
 }
