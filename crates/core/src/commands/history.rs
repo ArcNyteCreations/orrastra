@@ -69,18 +69,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "history back jump",
-            inputs: vec![Setting {
-                kind: Kind::Number(Range {
-                    min: 0.0,
-                    max: 1e9,
-                    usual: None,
-                    step: 1.0,
-                    decimals: 0,
-                    whole: true,
-                }),
-                default: Value::Int(0),
-                ..text("step", "Step", "How many steps of the undo history are done then")
-            }],
+            inputs: vec![step("How many steps of the undo history are done then")],
             ..plain(
                 "go_to_step",
                 "Go to Step...",
@@ -111,6 +100,42 @@ pub(super) fn list() -> Vec<Command> {
                 "Repeat Last",
                 ("Edit", 1),
                 "Do the last thing again, with what is picked now",
+                desk,
+            )
+        },
+        Command {
+            words: "again same history list",
+            inputs: vec![step(
+                "Which step of the undo history, counted from 1; the last one is 0",
+            )],
+            refuses: |s| s.repeat.is_none().then_some("Nothing was done yet"),
+            ..plain(
+                "repeat_step",
+                "Repeat Step...",
+                ("Edit", 1),
+                "Do a step of the undo history again, with what is picked now",
+                desk,
+            )
+        },
+        Command {
+            keys: &["Ctrl+T"],
+            words: "again inputs last operation pick",
+            ..plain(
+                "select_used",
+                "What the Last Step Used",
+                ("Select", 2),
+                "Pick again what was picked when the last step was done; again: the step before it",
+                desk,
+            )
+        },
+        Command {
+            keys: &["Ctrl+Shift+T"],
+            words: "again inputs forward operation pick",
+            ..plain(
+                "select_used_later",
+                "What a Later Step Used",
+                ("Select", 2),
+                "Go forward again after What the Last Step Used",
                 desk,
             )
         },
@@ -158,4 +183,19 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ]
+}
+
+fn step(help: &str) -> Setting {
+    Setting {
+        kind: Kind::Number(Range {
+            min: 0.0,
+            max: 1e9,
+            usual: None,
+            step: 1.0,
+            decimals: 0,
+            whole: true,
+        }),
+        default: Value::Int(0),
+        ..text("step", "Step", help)
+    }
 }

@@ -32,6 +32,8 @@ use crate::same::{Named, Same};
 
 /// At the end of a row, for the mark that says whether it has keys.
 const MARK: f32 = 16.0;
+/// The type of the steps that change one copy of many.
+const CHANGE_COPY: &str = "change_copy";
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
@@ -465,6 +467,14 @@ impl Inside {
             // what it weighs is told with its material
             object_settings().filter(move |(part, _)| first_ones.contains(part) == first && *part != "Weight")
         };
+        let nothing = Args::default();
+        if object.is_some_and(|(_, o)| o.unloaded().is_some()) && lines.all() {
+            lines.all.push(Line::Note(
+                "The views leave its shape out. It is all still there. The box is how large it was then".into(),
+            ));
+            lines.all.extend(command("load").map(|load| Line::Tool(load, &nothing)));
+            lines.all.push(Line::Gap);
+        }
         if let Some((id, o)) = object {
             for (part, all) in parts(true) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -484,7 +494,14 @@ impl Inside {
             lines.all.push(Line::Note(text.into()));
         }
         let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
-        let titles: Vec<String> = steps.iter().map(|step| scene.title(step)).collect();
+        let title = |step: &Name| {
+            let copy = scene.nodes().get(step).filter(|n| *n.kind == *CHANGE_COPY);
+            let copy = copy
+                .and_then(|n| n.setting("copy")?.text())
+                .map(|copy| format!(" {copy}"));
+            scene.title(step) + &copy.unwrap_or_default()
+        };
+        let titles: Vec<String> = steps.iter().map(title).collect();
         let whole = steps
             .iter()
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
@@ -790,7 +807,7 @@ impl Inside {
             ..Item::default()
         };
         let mirror = "Of the other side: X, and the rotation with it, the other way round";
-        let items = [
+        let mut items = vec![
             line("Copy All of These", "Every setting of this part, as text", None, false),
             line("Paste", "Those that this part has too", None, false),
             line(
@@ -807,6 +824,18 @@ impl Inside {
             ),
             line("Reset All of These", "Back to the defaults", None, true),
         ];
+        let change = match of {
+            Of::Node(id, node, _) if *node.kind == *CHANGE_COPY => Some(id),
+            _ => None,
+        };
+        if change.is_some() {
+            items.push(line(
+                "Remove This Change",
+                "The copy is as all the others again",
+                None,
+                false,
+            ));
+        }
         let written = all.iter().filter_map(|s| Some((s.id.clone(), self.value(of, s)?)));
         match ui.menu(menu, &items) {
             Some(0) => ui.asks.copy = Some(Value::Map(written.collect()).write_short()),
@@ -821,6 +850,10 @@ impl Inside {
             Some(4) => {
                 let ids: Vec<Name> = all.iter().map(|s| s.id.clone()).collect();
                 self.set(of, &ids, Value::Null, "default", None, !ui.input.alt);
+            }
+            Some(5) => {
+                let node = change.map_or(Value::Null, |id| Value::Text(id.clone()));
+                self.desk.run("dissolve_nodes", [("nodes", node)]);
             }
             _ => {}
         }

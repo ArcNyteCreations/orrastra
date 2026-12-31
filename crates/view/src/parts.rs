@@ -144,10 +144,13 @@ impl Placed {
     }
 }
 
+/// The display of an object whose shape is not loaded: the box around that.
+pub const UNLOADED: &str = "UNLOADED";
+
 /// How far the lines of a camera go, in meters.
 const CAMERA_SIZE: f64 = 0.4;
 
-/// An object without a shape. A few lines stand for it.
+/// An object without a shape, or with one that is not loaded. A few lines stand for it.
 #[derive(Clone)]
 pub struct Empty {
     pub object: Name,
@@ -187,8 +190,10 @@ pub struct Parts {
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
-    /// For a render, where other objects can be hidden than in the view.
+    /// For a render, where other objects can be hidden than in the view and none are unloaded.
     renders: bool,
+    /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
+    pub ahead: Option<u64>,
 }
 
 /// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
@@ -212,6 +217,7 @@ impl Parts {
     /// The same for what comes of this one next.
     pub fn all_wanted(&self, scene: &Scene, time: Time) -> Vec<Want> {
         let nodes: Vec<&Name> = seen(scene, time, self.renders)
+            .filter(|(_, object)| self.renders || object.unloaded().is_none())
             .filter_map(|(_, object)| shape_node(scene, object))
             .collect();
         let mut known = HashSet::new();
@@ -242,6 +248,7 @@ impl Parts {
         let since = old.waits.unwrap_or_else(Instant::now);
         let held = || Parts {
             waits: Some(since),
+            ahead: None,
             movers: LazyCell::get(&movers).cloned().flatten().or(old.movers.clone()),
             ..old.clone()
         };
@@ -281,7 +288,7 @@ impl Parts {
         let seen: Vec<_> = seen.collect();
         let others = seen.iter().filter(|(.., stand)| stand.is_none());
         let others = others.map(|(id, ..)| (*id).clone()).collect();
-        let mut stands = Stand::all(scene, time, others, &bench.job)?.into_iter();
+        let mut stands = Stand::all(scene, time, others, old.renders, &bench.job)?.into_iter();
         // then an object has the shape it had
         let same_results = goes_on && nothing_new;
         for (i, (id, object, before, stand)) in seen.into_iter().enumerate() {
@@ -472,7 +479,56 @@ impl Parts {
             unmeshed,
             waits: waits.then_some(since),
             renders: old.renders,
+            ahead: None,
         })
+    }
+
+    /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
+    /// can't be drawn at once; then it comes with [`Parts::of`].
+    pub fn ahead(&self, node: &Name, makes: &[Data], number: u64, surfaces: &Surfaces, bench: &Bench) -> Option<Parts> {
+        let from = makes.iter().find_map(source_of)?;
+        let mut all = self.all.to_vec();
+        let mut new: Option<Arc<Bodies>> = None;
+        for part in all.iter_mut().filter(|p| p.node == *node) {
+            let shape = match &new {
+                Some(shape) => shape.clone(),
+                None => {
+                    let known = part.shape.bodies.iter().filter_map(|b| match &b.look {
+                        Look::Recipe(body, _) => Some(body.clone()),
+                        Look::Levels(..) => None,
+                    });
+                    let made = Bodies::of(&from, &mut known.collect(), surfaces, bench).ok()?;
+                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                        return None;
+                    }
+                    new.insert(Arc::new(made)).clone()
+                }
+            };
+            *part = Arc::new(Part {
+                shape,
+                ..Part::clone(part)
+            });
+        }
+        new?;
+        Some(Parts {
+            all: all.into(),
+            from: [u64::MAX; 2],
+            settled: false,
+            waits: None,
+            ahead: Some(number),
+            ..self.clone()
+        })
+    }
+
+    /// Whether there is a last word on this node for this version, so [`Parts::of`] shows it as it is there.
+    pub fn is_worked_out(results: &Results, version: u64, node: &Name) -> bool {
+        let outcome = results.all.get(&want(node));
+        results.version == version && outcome.is_some_and(|o| o.wrong.is_some() || !o.old && o.data.is_some())
+    }
+
+    /// Whether everything in it is as its scene says.
+    pub fn is_settled(&self) -> bool {
+        self.settled
     }
 
     /// Whether it shows this moment, with a mesh of each shape that is drawn as one.
@@ -532,6 +588,39 @@ impl Parts {
         best
     }
 
+    /// Whether there may be copies in what an object shows.
+    pub fn has_copies(&self, object: &str) -> bool {
+        let part = self.places.get(object).map(|at| &self.all[*at as usize]);
+        part.is_some_and(|part| matches!(&part.shape.from, Source::Geometry(g) if g.may_have_copies()))
+    }
+
+    /// Which copy of an object's geometry a ray meets first, however deep it is in copies of copies: the ids of the copies it is in,
+    /// from the outside in, and its own. None where there is no copy.
+    pub fn copy_at(&self, object: &str, from: V3, way: V3, slack: [f64; 2], bench: &Bench) -> Result<Option<Vec<i64>>> {
+        let Some(part) = self.places.get(object).map(|at| &self.all[*at as usize]) else {
+            return Ok(None);
+        };
+        let Source::Geometry(geometry) = &part.shape.from else {
+            return Ok(None);
+        };
+        let met = part.near(from, way, slack).filter_map(|near| match &near.placed.look {
+            Look::Levels(levels, _) => crate::meet::hit(levels, near.from, near.way, near.slack),
+            Look::Recipe(..) => None,
+        });
+        let Some(met) = met.min_by(|a, b| a.far.total_cmp(&b.far)) else {
+            return Ok(None);
+        };
+        let (mut here, mut ids) = (geometry, vec![]);
+        for (thing, stands) in met.copies {
+            let Some(id) = here.copy_near(bench, thing, stands.at, &stands.turn)? else {
+                return Ok(None);
+            };
+            ids.push(id);
+            here = &here.things[thing];
+        }
+        Ok((!ids.is_empty()).then_some(ids))
+    }
+
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
         let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
@@ -551,7 +640,7 @@ impl Parts {
 /// Where a ray comes into the box of something.
 pub(crate) struct Near<'a> {
     /// How far that is, in meters.
-    enter: f64,
+    pub enter: f64,
     part: &'a Arc<Part>,
     placed: &'a Placed,
     /// Where it starts and which way it goes in the space of the shape.
@@ -581,7 +670,7 @@ impl Near<'_> {
                 };
                 body.hit(ray).map(|far| enter + f64::from(far) / MM)
             }
-            (Look::Levels(levels, _), _) => crate::meet::hit(levels, from, way, slack),
+            (Look::Levels(levels, _), _) => crate::meet::hit(levels, from, way, slack).map(|met| met.far),
         };
         Some(far? / self.long)
     }
@@ -635,24 +724,42 @@ enum Stand {
 
 impl Stand {
     /// How these are at a moment. In a scene where everything moves this is most of the work of a frame, so it is shared out.
-    fn all(scene: &Scene, time: Time, ids: Vec<Name>, job: &Arc<Job>) -> Result<Vec<Stand>> {
+    fn all(scene: &Scene, time: Time, ids: Vec<Name>, renders: bool, job: &Arc<Job>) -> Result<Vec<Stand>> {
         const AT_ONCE: usize = 256;
         if ids.len() <= AT_ONCE {
-            return Ok(Stand::some(scene, time, &ids));
+            return Ok(Stand::some(scene, time, &ids, renders));
         }
         let (scene, many) = (scene.clone(), ids.len());
         let some = move |i: usize| {
             let ids = ids.chunks(AT_ONCE).nth(i).unwrap_or_default();
-            Ok(Stand::some(&scene, time, ids))
+            Ok(Stand::some(&scene, time, ids, renders))
         };
         Ok(job.share(many.div_ceil(AT_ONCE), some)?.into_iter().flatten().collect())
     }
 
-    fn some(scene: &Scene, time: Time, ids: &[Name]) -> Vec<Stand> {
+    fn some(scene: &Scene, time: Time, ids: &[Name], renders: bool) -> Vec<Stand> {
         let (mut stand, selectable) = (places(scene, time), scene.all_shown("selectable"));
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
+            if let Some(around) = object
+                .unloaded()
+                .filter(|_| !renders && shape_node(scene, &object).is_some())
+            {
+                let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
+                let half = |k: usize| (high[k] - low[k]) / 2.0;
+                let inner = Matrix {
+                    turn: std::array::from_fn(|r| std::array::from_fn(|c| if r == c { half(r) } else { 0.0 })),
+                    at: std::array::from_fn(|k| (low[k] + high[k]) / 2.0),
+                };
+                return Stand::Empty(Empty {
+                    object: id.clone(),
+                    frame: place.of(&inner),
+                    display: UNLOADED.into(),
+                    size: 1.0,
+                    selectable: selectable(&object),
+                });
+            }
             let camera = object.node().is_some();
             if shape_node(scene, &object).is_some() {
                 return Stand::Shape(place, origin);

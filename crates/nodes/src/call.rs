@@ -36,6 +36,8 @@ pub enum Reads {
     TimeUnless0(&'static str),
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
+    /// The scene file that this setting names, with all that it reads and links itself.
+    Scene(&'static str),
     /// The camera that the scene is rendered with.
     Camera,
     /// How long the pass of the simulation it is in is, or one frame.

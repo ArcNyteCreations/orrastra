@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 use anyhow::Result;
 use orrastra_store::Sum;
 
-use crate::{Map, Name, Scene, User, Value};
+use crate::{Map, Name, Node, Object, Scene, User, Value};
 
 /// Entries whose text is for people, or says where something will be written.
 const NO_PATHS: [&str; 9] = [
@@ -345,7 +345,8 @@ impl Scene {
         }
     }
 
-    /// A scene of the old app names the scenes it is made of by the way from its folder. In memory every path is full.
+    /// A scene of the old app names the scenes it is made of by the way from its folder. In memory every path is full. Those that
+    /// stand in it as one thing become linked scenes. One that moves with the time stays as it was: it has no keys here yet.
     pub(crate) fn beside(&self, folder: &str) -> Scene {
         let Some(Value::Map(parts)) = self.top("compose") else {
             return self.clone();
@@ -367,12 +368,59 @@ impl Scene {
                 all.set("asset", path);
                 Some(Value::Map(all))
             };
-            let all = Value::List(all.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect());
-            parts.set("references", all);
+            let mut scene = self.clone();
+            let mut all: Vec<Value> = all.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect();
+            // a file written down in full, as the old app's own saves are, has what it links in it already
+            if parts.get("flat") != Some(&Value::Bool(true)) {
+                all.retain(|v| !v.map().is_some_and(|link| scene.link(link)));
+            }
+            parts.set("references", Value::List(all.into()));
+            scene.set_top("compose", Value::Map(parts));
+            return scene;
         }
         let mut scene = self.clone();
         scene.set_top("compose", Value::Map(parts));
         scene
+    }
+
+    /// Adds an object that shows another scene, as the old app wrote it down. False when it can't be one.
+    fn link(&mut self, link: &Map) -> bool {
+        // each value has frames before it: [[0, [1, 2, 3]]]
+        let still = |name: &str| match link.get(name) {
+            None => Some(None),
+            Some(value) => match value.list() {
+                Some([Value::List(one)]) if one.len() == 2 => Some(Some(one[1].clone())),
+                Some(all) if all.iter().all(|v| v.number().is_some()) => Some(Some(value.clone())),
+                None => Some(Some(value.clone())),
+                _ => None,
+            },
+        };
+        let (Some(name), Some(asset)) = (link.text("name"), link.text("asset")) else {
+            return false;
+        };
+        let (Some(place), Some(size)) = (still("translate"), still("scale")) else {
+            return false;
+        };
+        let node = format!("{name}:link");
+        if self.objects().get(name).is_some() || self.nodes().get(&node).is_some() {
+            return false;
+        }
+        let settings = [("path".into(), Value::Text(asset.clone()))].into_iter().collect();
+        self.set_node(&node, Node::new("linked_scene", settings, [0.0; 2]));
+        let mut object = Object::new(name, Some(&node));
+        if let Some(place) = place.and_then(|v| v.numbers::<3>()) {
+            object.set("location", place.into());
+        }
+        if let Some(size) = size.and_then(|v| v.number()) {
+            object.set("scale", [size; 3].into());
+        }
+        let from = [("reference".into(), Value::Map(link.clone()))];
+        object.set("from", Value::Map(from.into_iter().collect()));
+        if link.get("loaded") == Some(&Value::Bool(false)) {
+            object.unload(None);
+        }
+        self.set_object(name, object);
+        true
     }
 
     /// For a scene just read from a file in this folder: goes from the way beside the scene to where that is now.

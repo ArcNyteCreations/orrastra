@@ -19,7 +19,7 @@ use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
 use crate::strip::line_beside;
-use crate::view::{eye_of, pointer};
+use crate::view::pointer;
 
 /// A point or an edge lights up from this far, in points.
 const REACH: f64 = 8.0;
@@ -102,7 +102,7 @@ impl Twins {
 #[derive(Default)]
 pub(crate) struct Grab {
     pub twins: Arc<Twins>,
-    /// Its key is down, which one it is, and the tool from before.
+    /// Its key is down, where on the keyboard that is, and the tool from before.
     key: Option<(Held, String, Option<&'static str>)>,
     /// What lit up when the button went down.
     pub under_hand: Option<Found>,
@@ -257,14 +257,7 @@ impl Spot {
         let hits = self.parts.hits(from, to, slack, |p| self.counts(p));
         let mut near: Vec<&Arc<Part>> = hits.iter().map(|(_, part)| *part).take(OBJECTS).collect();
         // an edge against what lies behind is also met from just beside the shape
-        let (view, reach) = (eye_of(&self.camera), REACH * self.point);
-        let beside = self.parts.all.iter().filter(|part| {
-            let is_near = |[low, high]: [[f64; 2]; 2]| {
-                (0..2).all(|i| low[i] - reach < self.at[i] && self.at[i] < high[i] + reach)
-            };
-            self.counts(part) && view.bounds(part).is_some_and(is_near)
-        });
-        for part in beside.take(4 * OBJECTS) {
+        for part in self.parts.near(from, to, slack, |p| self.counts(p)) {
             if near.len() < 2 * OBJECTS && !near.iter().any(|n| Arc::ptr_eq(n, part)) {
                 near.push(part);
             }
@@ -362,10 +355,7 @@ impl Inside {
     /// The key of the Shape tool. Tapped it switches there or back, held it lends the tool until it is let go of.
     pub(crate) fn shape_key(&mut self, ui: &mut Ui, view: bool) {
         if let Some((held, key, before)) = self.grab.key.take() {
-            let last = key.rsplit('+').next().unwrap_or(&key);
-            let down = ui.input.down.iter();
-            let is_down = down.map(|k| k.strip_prefix("Digit").unwrap_or(k)).any(|k| k == last);
-            if is_down && !ui.away {
+            if ui.input.down.contains(&key) && !ui.away {
                 self.grab.key = Some((held, key, before));
             } else if held.let_go(ui.input.time) == Let::Lent && self.look.tool == Some(SHAPE) {
                 self.look.tool = before;
@@ -377,13 +367,15 @@ impl Inside {
         }
         let Some(command) = command("tool_shape") else { return };
         let chosen = self.chosen.clone();
-        if let Some(key) = chosen.keys(command).iter().find(|k| !k.is_empty() && ui.key(k)) {
+        if chosen.keys(command).iter().any(|k| !k.is_empty() && ui.key(k)) {
             let before = self.look.tool;
             if before == Some(SHAPE) {
                 self.look.tool = None;
             } else {
                 self.go(ui, command.id);
-                self.grab.key = Some((Held::down(ui.input.time), key.to_string(), before));
+                // the newest that is down, whatever letter it types
+                let key = ui.input.down.last().cloned().unwrap_or_default();
+                self.grab.key = Some((Held::down(ui.input.time), key, before));
             }
             ui.again(0.0);
         }

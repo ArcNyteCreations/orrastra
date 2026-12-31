@@ -30,3 +30,5 @@ New-Item -Path $drivers -Force | Out-Null
 New-ItemProperty -Path $drivers -Name "$to\lvp_icd.x86_64.json" -Value 0 -PropertyType DWord -Force | Out-Null
 $to >> $env:GITHUB_PATH
 Get-ChildItem $to | Format-Table Name, Length
+# the slowest of these machines take several times as long as the others: so a log says which it was
+(Get-CimInstance Win32_Processor).Name

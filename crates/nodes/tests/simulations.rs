@@ -786,3 +786,26 @@ fn particles_step_as_in_the_old_app() {
     let place = made.points.get("P").unwrap().all::<f32>().unwrap();
     assert!((place[2] + 0.5170313).abs() < 1e-6); // node-results.jsonl
 }
+
+/// Its frames lie beside the other scene. What it begins with is shown, and then a box, which starts nothing here.
+#[test]
+fn a_simulation_in_a_linked_scene_stands_as_a_box() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("fall.orrastra");
+    let mut fall = two(true);
+    fall.set_object("a", orrastra_scene::Object::new("a", Some("a end")));
+    orrastra_scene::save(&fall, &path, orrastra_scene::How::default()).unwrap();
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "link",
+        "linked_scene",
+        [("path", path.to_str().unwrap().into())],
+    );
+    let works = Works::new(4, 1 << 30, &[]);
+    for (at, lost) in [(12.0, true), (0.0, false), (5.0, true)] {
+        let here = frame(&works, &scene, "link", at).unwrap();
+        assert_eq!(here.things[0].whole.get("lost").is_some(), lost, "{at}");
+    }
+    assert!(works.engine.runs().wishes().is_empty());
+}

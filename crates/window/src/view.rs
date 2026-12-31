@@ -40,6 +40,7 @@ impl Inside {
     /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         let parts = self.parts.get();
+        self.sooner.drawn(&parts);
         let gives_up = self.is_picking() || self.hand.boxes.is_some() && ui.pressed(Button::Right);
         if self.hand.boxes.is_some() && (ui.key("Escape") || ui.pressed(Button::Right)) {
             (self.hand.boxes, self.picking.start) = (None, None);

@@ -12,6 +12,7 @@ mod make;
 mod scatter;
 
 pub(crate) use close::close;
+pub(crate) use copies::lost;
 pub(crate) use curves::{directions, sides};
 
 use std::sync::Arc;

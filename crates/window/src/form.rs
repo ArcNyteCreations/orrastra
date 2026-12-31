@@ -332,7 +332,7 @@ impl Inside {
             let at = done as f32 * t::ROW;
             ui.scroll_to(id, rect(0.0, 0.0, 0.0, area.h - 66.0), at, at + t::ROW);
         }
-        let mut chosen = None;
+        let (mut chosen, mut again) = (None, None);
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
@@ -362,6 +362,13 @@ impl Inside {
                         ui.fill(r, if now { t::ROW_PICKED } else { t::ROW_HOVER }, t::RADIUS);
                     }
                     let mut line = r.shrink(8.0, 0.0);
+                    let did = step.checked_sub(1).and_then(|i| history.did.get(i)?.as_ref());
+                    if did.is_some() && ui.over(r) {
+                        let tip = "Do this again, with what is picked now";
+                        if ui.tool(me.and("again"), line.cut_right(24.0), "loop_forwards", tip, false, None) {
+                            again = Some(step);
+                        }
+                    }
                     let by = match who {
                         Who::Person => "",
                         Who::Script => "Script",
@@ -381,12 +388,15 @@ impl Inside {
                     };
                     ui.label(line, name, Face::Plain, t::BODY, color);
                     ui.say(me, Role::MenuItem, name, r, |n| n.set_selected(now));
-                    if touch.clicked && !now {
+                    if touch.clicked && !now && again.is_none() {
                         chosen = Some(step);
                     }
                 }
             });
         });
+        if let Some(step) = again {
+            self.desk.run("repeat_step", [("step", Value::Int(step as i64))]);
+        }
         match chosen.map(|step| step.checked_sub(all + 1).ok_or(step)) {
             Some(Ok(mark)) => {
                 let name = Value::Text(history.marks[mark].clone());

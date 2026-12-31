@@ -38,6 +38,7 @@ mod search;
 mod sessions;
 mod simulations;
 mod tools;
+mod town;
 mod trial;
 mod view_settings;
 mod worker;
@@ -48,13 +49,13 @@ pub use canvas::{
     CARD_WIDTH, CARD_WIDTHS, Canvas, CanvasNote, CardKind, CardRow, CardWire, LINE, NodeCard, NodeFrame, Plug, ROW,
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
-pub use clocks::{Clocks, Speeds, WindowMeter};
+pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
     custom_values, help, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
@@ -83,6 +84,7 @@ pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use tools::{Handling, Pivot, Pointer, SHAPE, round_to};
+pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};

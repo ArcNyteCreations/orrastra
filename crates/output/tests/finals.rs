@@ -397,6 +397,21 @@ fn cameras(home: &Path) {
         }
         assert_eq!(at(&around, x + 8, y + 5), whole, "{x} {y} with more around");
     }
+
+    // what the view leaves out to save memory is in the picture all the same
+    desk.run("unload", [("objects", "object ball".into())]);
+    until(home, "the ball to be unloaded", || {
+        desk.now()
+            .scene
+            .objects()
+            .get("object ball")
+            .unwrap()
+            .unloaded()
+            .is_some()
+    });
+    desk.run("render_still", still("e.png"));
+    done(1);
+    assert!(pixels(home.join("e.png")) == around);
     desk.close();
 }
 

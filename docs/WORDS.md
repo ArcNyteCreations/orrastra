@@ -59,7 +59,9 @@ wrong way costs a reader more than no name at all.
 | guide, `tools::Guide` | A line that a tool shows over the view | |
 | grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
 | mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
-| ahead, `nodes::Ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
+| dragged, `core::Dragged` | The newest command of the drag that goes on, and the state it began with | |
+| answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
+| ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
@@ -107,6 +109,8 @@ wrong way costs a reader more than no name at all.
 | says, `ui::Says` | What an expression on a number says it is, and why it can't if it is broken | |
 | thing, `nodes::Thing` | What has settings an expression can be on or read: a node or an object | |
 | link | An expression that only reads one other setting, `=ch("Ball.radius")` | A wire between nodes |
+| linked scene | Another scene file used as one object, the node type `linked_scene` | A link: that is an expression |
+| unloaded, `Object::unloaded` | Left out of the views to save memory, with a box in its place. Still in the scene | Hidden; deleted |
 | Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |

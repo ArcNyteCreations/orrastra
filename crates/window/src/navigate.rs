@@ -16,7 +16,7 @@ use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, th
 use orrastra_view::{Empty, Part, Parts};
 
 use crate::Inside;
-use crate::overlays::{X, Y, Z, lines_of};
+use crate::overlays::{X, Y, Z, lines_of, shows_empty};
 use crate::view::pointer;
 
 /// How long the window waits to hear what is under the mouse. In nearly every scene it takes a fraction of that; when it
@@ -323,7 +323,10 @@ impl Inside {
         let finite = |b: &(V3, V3)| b.0.iter().chain(&b.1).all(|x| x.is_finite());
         let all = parts.all.iter().filter(|p| look.shows.shapes && counts(&p.object));
         let all = all.filter(|p| Parts::bounds(std::iter::once(*p)).is_some_and(|b| finite(&b)));
-        let empties = parts.empties.iter().filter(|e| look.shows.empties && counts(&e.object));
+        let empties = parts
+            .empties
+            .iter()
+            .filter(|e| shows_empty(look.shows, e) && counts(&e.object));
         with_empties(Parts::bounds(all), empties)
     }
 

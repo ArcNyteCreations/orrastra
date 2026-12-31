@@ -303,6 +303,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("join", args([])),
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
+        ("set_unloaded", objects("Sphere")),
+        ("load", objects("Sphere")),
+        ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
+        (
+            "change_copy",
+            args([("object", "district".into()), ("copy", "5/7".into())]),
+        ),
         ("select_nodes", args([("nodes", "Cube".into())])),
         (
             "set_node_param",
@@ -1265,6 +1272,24 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
 
 /// What makes no difference leaves no step, and what was undone can still be redone.
 #[test]
+fn a_drag_knows_what_it_began_with_when_the_scene_was_behind() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    desk.ask(dragged([1.0, 0.0, 0.0], 1)); // the cube is not there yet
+    until(&desk, |_| !desk.behind());
+    desk.ask(dragged([2.0, 0.0, 0.0], 1));
+    let drag = desk.dragged().unwrap();
+    let from = drag.from.clone().expect("the scene before the drag");
+    assert_eq!(from.scene.objects().len(), 1);
+    until(&desk, |_| !desk.behind());
+    assert_eq!(drag.ask.on(&from).unwrap().write(), desk.now().scene.write());
+    // and nothing once it is given up
+    desk.take_back(1);
+    until(&desk, |_| !desk.behind());
+    assert!(desk.dragged().unwrap().from.is_none());
+}
+
+#[test]
 fn nothing_changed_is_no_step() {
     let desk = Desk::open(|| {});
     let done = || {
@@ -1352,6 +1377,57 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.run("select", [("objects", "Cube.001".into())]);
     desk.run("repeat_last", []);
     until(&desk, |s| center(s, "Cube.001")[0] == 7.0);
+    // a step from further back in the list, on what is picked now
+    let step = desk
+        .history()
+        .done
+        .iter()
+        .position(|(name, _)| name.starts_with("Move"))
+        .unwrap()
+        + 1;
+    let before = center(&desk.now(), "Cube")[1..].to_vec();
+    desk.run("select", [("objects", "Cube".into())]);
+    desk.run("repeat_step", [("step", (step as i64).into())]);
+    let there = until(&desk, |s| center(s, "Cube")[0] == 10.0);
+    assert_eq!(center(&there, "Cube")[1..], before);
+    desk.close();
+}
+
+/// Each time a step further back, and forward again. What is gone is said.
+#[test]
+fn what_steps_used_is_picked_again() {
+    let desk = Desk::open(|| {});
+    for name in ["Cube", "Cube.001", "Cube.002"] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+    }
+    let by = || [("by", [0.0, 0.0, 1.0].into())];
+    desk.run(
+        "select",
+        [("objects", Value::List(["Cube", "Cube.001"].map(Value::from).into()))],
+    );
+    desk.run("move", by());
+    desk.run("select", [("objects", "Cube.002".into())]);
+    desk.run("move", by());
+    desk.run("select_none", []);
+    let steps = desk.now().version;
+    desk.run("select_used", []);
+    until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
+    desk.run("select_used", []);
+    until(&desk, |s| *s.picked == [id(s, "Cube"), id(s, "Cube.001")]);
+    desk.run("select_used_later", []);
+    let there = until(&desk, |s| *s.picked == [id(s, "Cube.002")]);
+    assert!(
+        there.version >= steps && desk.history().done.len() == 5,
+        "to pick is no step"
+    );
+    desk.run("select", [("objects", "Cube".into())]);
+    desk.run("delete", []);
+    desk.run("select_used", []);
+    until(&desk, |_| {
+        desk.notice()
+            .is_some_and(|n| n.text.contains("1 of what it used is gone"))
+    });
     desk.close();
 }
 
@@ -1414,10 +1490,19 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; and how
-            // every type of node is added, which are found as nodes. Scripts of the old app say render_final: Render Animation.
+            // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
+            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
+            // the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
-                || ["keep_bakes", "select_parts", "add_step", "add_object", "render_final"].contains(&c.id),
+                || [
+                    "keep_bakes",
+                    "select_parts",
+                    "set_unloaded",
+                    "add_step",
+                    "add_object",
+                    "render_final"
+                ]
+                .contains(&c.id),
             "{} has no place on screen",
             c.id
         );
