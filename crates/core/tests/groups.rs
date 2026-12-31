@@ -309,6 +309,39 @@ fn what_an_object_shows_of_an_opened_asset_is_what_it_gives() {
     assert_eq!(shapes(&without.state.scene)["O"], was);
 }
 
+/// What was worked out for a scene with assets goes by the stamp of the opened scene. Playing asks for the same scene at every
+/// frame, and each time everything began anew.
+#[test]
+fn an_opened_scene_stays_the_same_while_only_the_frame_moves() {
+    let ball = r#""ball": {"type": "field_sphere", "params": {"radius": 1}, "pos": [0, 0]}"#;
+    let text = format!(
+        r#"{{"format": "orrun", "version": 69, "graph": {{"nodes": {{{ball}}}, "links": [], "objects": {{"O": {{"node": "ball"}}}}}}}}"#
+    );
+    let mut edit = Edit::new(State {
+        scene: Scene::read(&text).unwrap(),
+        ..State::default()
+    });
+    go(&mut edit, "group_nodes", &[("nodes", "ball".into())]).unwrap();
+    go(&mut edit, "create_asset", &[("name", "Part".into())]).unwrap();
+    let mut opened = Opened::default();
+    opened.go_to(edit.state.scene.clone());
+    let first = opened.all().stamp();
+    assert!(opened.go_to(edit.state.scene.clone()).is_empty());
+    assert_eq!(opened.all().stamp(), first, "the same scene once more");
+    go(
+        &mut edit,
+        "move",
+        &[("objects", "O".into()), ("by", [1.0, 0.0, 0.0].into())],
+    )
+    .unwrap();
+    opened.go_to(edit.state.scene.clone());
+    assert_ne!(
+        opened.all().stamp(),
+        first,
+        "an object moved, and expressions may read that"
+    );
+}
+
 /// The keys are on a setting of an asset; what moves by them is the sphere inside, also when the asset is opened up.
 #[test]
 fn keys_on_an_asset_move_what_is_inside() {
