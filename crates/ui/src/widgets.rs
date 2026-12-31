@@ -7,7 +7,7 @@ use accesskit::{Action, Role, Toggled};
 use crate::draw::{Quad, Rect, rect};
 use crate::theme as t;
 use crate::ui::{Button, Cursor, Id, Ui};
-use crate::{Face, TextField, Typed};
+use crate::{Event, Face, TextField, Typed};
 
 /// One line of a menu.
 #[derive(Clone, Debug, Default)]
@@ -67,8 +67,10 @@ impl Ui {
             () => t::TEXT_SOFT,
         };
         self.icon(r, icon, 18.0, color);
-        let tip = off.map_or(help.to_owned(), |why| format!("{help}\n{why}"));
-        self.tip(id, r, touch.hover, &tip);
+        match off {
+            Some(why) => self.why(id, r, touch.hover, help, why),
+            None => self.tip(id, r, touch.hover, help),
+        }
         self.say_button(id, help.lines().next().unwrap_or_default(), r, on.then_some(true));
         touch.clicked && off.is_none()
     }
@@ -130,14 +132,24 @@ impl Ui {
         if !self.is_open(id) {
             return None;
         }
-        if all.len() <= LONG {
-            return self.lines(id, all, false);
+        if self.query().is_empty() && all.len() <= LONG {
+            // letters look for a line in a short one too
+            let letters = |e: &Event| matches!(e, Event::Text(t) if !t.trim().is_empty());
+            let typed = self.typed.iter().position(letters).map(|i| self.typed.remove(i));
+            let (Some(Event::Text(text)), Some(popup)) = (typed, &mut self.popup) else {
+                return self.lines(id, all, false);
+            };
+            popup.query = text;
         }
         let query = crate::half_width(self.query()).to_lowercase();
         let fits = |i: &usize| all[*i].text.to_lowercase().contains(&query);
         let some: Vec<usize> = (0..all.len()).filter(fits).collect();
         let shown: Vec<Item> = some.iter().map(|i| all[*i].clone()).collect();
-        self.lines(id, &shown, true).map(|i| some[i])
+        let chosen = self.lines(id, &shown, true).map(|i| some[i]);
+        if let Some(popup) = &mut self.popup {
+            popup.over = popup.over.and_then(|i| some.get(i).copied());
+        }
+        chosen
     }
 
     /// The same for lines that were found by [`Ui::query`] already.
@@ -147,7 +159,7 @@ impl Ui {
 
     fn lines(&mut self, id: Id, all: &[Item], find: bool) -> Option<usize> {
         let popup = self.popup.as_ref().filter(|p| p.id == id)?;
-        let (by, mut row) = (popup.by, popup.row);
+        let (by, mut row, by_hold) = (popup.by, popup.row, popup.by_hold);
         let width = |ui: &mut Ui, i: &Item| {
             let keys = ui.width(i.keys, Face::Plain, t::SMALL);
             ui.width(i.text, Face::Plain, t::BODY) + if keys > 0.0 { keys + 32.0 } else { 0.0 }
@@ -181,6 +193,10 @@ impl Ui {
                     }
                 }
                 row = Some(at);
+                let lines = all[..=at].iter().filter(|i| i.line).count() as f32;
+                let y = at as f32 * t::ROW + lines * 9.0;
+                let seen = rect(0.0, 0.0, 0.0, area.h - 2.0 - head);
+                self.scroll_to(id.and("menu"), seen, y, y + t::ROW + 6.0);
             }
         }
         let mut chosen = row
@@ -189,6 +205,13 @@ impl Ui {
         if self.moved() != [0.0; 2] {
             row = None;
         }
+        // pressed on what opens it, dragged to a line and let go there
+        let mut let_go = false;
+        if by_hold.is_some_and(|b| self.released[b as usize]) {
+            let ([x, y], [from_x, from_y]) = (self.mouse().unwrap_or(self.start), self.start);
+            let_go = (x - from_x).hypot(y - from_y) > 8.0;
+        }
+        let mut under = None;
         self.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(1.0);
@@ -210,7 +233,11 @@ impl Ui {
                         y += t::ROW;
                         let me = id.and(i);
                         let touch = ui.touch(me, r);
-                        let lit = (touch.hover || row == Some(i)) && item.off.is_none();
+                        let over = ui.over(r);
+                        if over {
+                            under = Some(i);
+                        }
+                        let lit = (over || row == Some(i)) && item.off.is_none();
                         if lit {
                             ui.fill(r, t::ROW_PICKED, t::RADIUS);
                         }
@@ -226,19 +253,18 @@ impl Ui {
                         ui.label(inner, item.text, Face::Plain, t::BODY, color);
                         let keys = ui.width(item.keys, Face::Plain, t::SMALL);
                         ui.label(inner.cut_right(keys), item.keys, Face::Plain, t::SMALL, t::TEXT_FAINT);
-                        let tip = match item.off {
-                            Some(why) if !item.help.is_empty() => format!("{}\n{why}", item.help),
-                            Some(why) => why.to_owned(),
-                            None => item.help.to_owned(),
-                        };
-                        ui.tip(me, r, touch.hover, &tip);
+                        match item.off {
+                            Some(why) if item.help.is_empty() => ui.why(me, r, touch.hover, item.text, why),
+                            Some(why) => ui.why(me, r, touch.hover, item.help, why),
+                            None => ui.tip(me, r, touch.hover, item.help),
+                        }
                         ui.say(me, Role::MenuItem, item.text, r, |n| {
                             n.add_action(Action::Click);
                             if item.off.is_some() {
                                 n.set_disabled();
                             }
                         });
-                        if touch.clicked && item.off.is_none() {
+                        if (touch.clicked || let_go && over) && item.off.is_none() {
                             chosen = Some(i);
                         }
                     }
@@ -246,7 +272,8 @@ impl Ui {
             });
         });
         if let Some(popup) = &mut self.popup {
-            popup.row = row;
+            (popup.row, popup.over, popup.is_menu) = (row, under, true);
+            popup.by_hold = by_hold.filter(|b| !self.released[*b as usize]);
         }
         if chosen.is_some() {
             self.shut();
@@ -257,7 +284,7 @@ impl Ui {
     fn find_line(&mut self, id: Id, r: Rect) {
         if !self.typing(id) {
             let query = self.query().to_owned();
-            self.begin_typing(id, &query, true);
+            self.begin_typing(id, &query, false);
         }
         let how = TextField {
             label: "Type to find",

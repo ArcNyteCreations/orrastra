@@ -125,7 +125,11 @@ impl Hands {
     pub fn input(&mut self, size: [u32; 2], scale: f32, time: f64) -> Input {
         let (mut events, mut mouse, mut keys) = (vec![], self.mouse, self.keys);
         while let Some((event, _, _)) = self.events.front() {
-            if !events.is_empty() && matches!(event, Event::Press(..) | Event::Release(_) | Event::Key(_)) {
+            let alone = matches!(
+                event,
+                Event::Press(..) | Event::Release(_) | Event::Key(_) | Event::KeyUp
+            );
+            if !events.is_empty() && alone {
                 break;
             }
             let (event, at, held) = self.events.pop_front().expect("it is there");
@@ -190,6 +194,7 @@ impl Hands {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 let place = place(&event);
                 self.down.retain(|k| Some(k) != place.as_ref());
+                self.add(Event::KeyUp);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(place) = place(&event).filter(|p| !self.down.contains(p)) {

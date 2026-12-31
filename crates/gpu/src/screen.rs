@@ -114,8 +114,8 @@ impl Screen {
     }
 
     /// Opens a card for a window whose last one was lost.
-    pub(crate) fn reopen(place: Place, checker: Checker) -> Result<Screen> {
-        let card = Card::open_after(Some(place.display), checker)?;
+    pub(crate) fn reopen(place: Place, checker: Checker, name: &str) -> Result<Screen> {
+        let card = Card::open_after(Some(place.display), checker, name)?;
         Screen::at(&Arc::new(card), place)
     }
 
