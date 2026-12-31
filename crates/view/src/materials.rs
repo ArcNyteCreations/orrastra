@@ -6,14 +6,16 @@ use std::collections::HashMap;
 use orrastra_geometry::{Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Results, Shader, Want, Wrong};
 use orrastra_render::{Lobe, Look, Material, Mixture, NITS, OpenPbr, Part, Principled, Slot};
-use orrastra_scene::{DISPLACEMENT, MODELS, Material as Kept, Name, SURFACE, Value, material_setting};
+use orrastra_scene::{
+    DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
+};
 
 // What the nodes let pass, the engine takes.
 const _: () = assert!(Shader::PARTS_MOST == Mixture::PARTS_MOST);
 
 /// Where a material comes from.
 #[derive(PartialEq, Eq, Hash)]
-pub(crate) enum Of {
+enum Of {
     /// The scene, by its id. None is the usual one.
     Scene(Option<Name>),
     /// What a shape says it is made of.
@@ -39,7 +41,20 @@ impl<'a> Materials<'a> {
         }
     }
 
-    pub fn index(&mut self, of: Of, make: impl FnOnce() -> Kept) -> u32 {
+    /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
+    pub fn of(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> u32 {
+        let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
+        match said.and_then(matter) {
+            Some(of) => self.index(Of::Matter(of.id), || Kept::new(of.name, of)),
+            None => {
+                let usual = || (None, Kept::usual());
+                let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
+                self.index(Of::Scene(id.cloned()), || material.clone())
+            }
+        }
+    }
+
+    fn index(&mut self, of: Of, make: impl FnOnce() -> Kept) -> u32 {
         if let Some(at) = self.known.get(&of) {
             return *at;
         }

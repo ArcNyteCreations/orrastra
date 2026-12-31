@@ -4,26 +4,30 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use anyhow::Result;
+use orrastra_field::Written;
+use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::{Results, Time, Want};
-use orrastra_render::{Form, Kind, Object, Rows, Subject, Thing};
-use orrastra_scene::{Material, Matrix, Name, Scene, matter};
+use orrastra_render::{Form, Kind, Object, Point, Rows, Subject, Thing};
+use orrastra_scene::{Matrix, Name, Scene};
 
-use crate::materials::{Materials, Of};
-use crate::parts::{Bodies, Parts, Source};
+use crate::materials::Materials;
+use crate::meet::copy_place;
+use crate::parts::{self, Bodies, MM, Parts, Source};
+use crate::surfaces::Surface;
 
 impl Parts {
-    /// All shapes, as the engine knows them, by the light of an even sky, each made of what `scene` says. A thing's id is its place in
-    /// [`Parts::all`]. What the engine has no steps for, such as a smooth surface, is not in it yet, and neither is geometry, which has levels.
+    /// All that is drawn of a scene, as the engine knows it, by the light of an even sky, each made of what `scene` says. A thing's id
+    /// is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
+    /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
-    pub fn subject(&self, scene: &Scene, results: &Results) -> (Subject, Vec<String>) {
-        let (mut forms, mut things) = (vec![], vec![]);
-        // objects of the same shape share its forms
-        let mut known = HashMap::<*const Bodies, u32>::new();
+    pub fn subject(&self, scene: &Scene, results: &Results) -> Result<(Subject, Vec<String>)> {
+        let mut all = Gathered::default();
         let (mut objects, mut materials) = (vec![], Materials::new(results));
         for (id, part) in self.all.iter().enumerate() {
-            let object = scene.objects().get(&part.object);
-            let named = object.is_some_and(|o| scene.has_material(o));
+            let object = scene.objects().get(&part.object).map(|o| &**o);
+            let id = id as u32;
             let boxes = part.shape.bodies.iter().map(|b| b.bounds);
             let around = boxes.reduce(|[a, b], [c, d]| {
                 [
@@ -42,41 +46,38 @@ impl Parts {
                 random: chance(&part.object),
                 ..Object::default()
             });
-            let own = part.shape.forms();
-            let first = *known.entry(Arc::as_ptr(&part.shape)).or_insert_with(|| {
-                forms.extend(own.iter().map(|(form, _)| form.clone()));
-                (forms.len() - own.len()) as u32
-            });
-            for (form, (what, places)) in (first..).zip(own) {
-                let Kind::Recipe(written) = &what.kind;
-                // where the object names none, its shape may say what its parts are of
-                let said = written.made_of.as_ref().filter(|_| !named);
-                let material = match said.and_then(|said| matter(said)) {
-                    Some(of) => materials.index(Of::Matter(of.id), || Material::new(of.name, of)),
-                    None => {
-                        let usual = || (None, Material::usual());
-                        let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-                        materials.index(Of::Scene(id.cloned()), || material.clone())
-                    }
-                };
-                things.extend(places.iter().map(|own| Thing {
+            let own = part.shape.drawn();
+            let first = all.recipes(&part.shape, &own.recipes);
+            for (form, (what, places)) in (first..).zip(&own.recipes) {
+                let Kind::Recipe(written) = &what.kind else { continue };
+                let material = materials.of(scene, object, written.made_of.as_deref());
+                all.things.extend(places.iter().map(|own| Thing {
                     form,
                     place: rows(&part.place, own),
                     material,
-                    id: id as u32,
-                    object: id as u32,
+                    id,
+                    object: id,
                 }));
+            }
+            for i in &own.meshes {
+                let placed = &part.shape.bodies[*i];
+                let parts::Look::Levels(levels, inner) = &placed.look else {
+                    continue;
+                };
+                let material = materials.of(scene, object, placed.made_of.as_deref());
+                let place = inner.as_ref().map_or(part.place, |inner| part.place.of(inner));
+                all.levels(levels, &place, What { material, id })?;
             }
         }
         let subject = Subject {
-            forms,
-            things,
+            forms: all.forms,
+            things: all.things,
             objects,
             materials: materials.all,
             sun: None,
             sky: [1.0; 3],
         };
-        (subject, materials.wrong)
+        Ok((subject, materials.wrong))
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::wants`]. Only the picture engine asks for it.
@@ -94,15 +95,151 @@ impl Parts {
     }
 }
 
+/// What the engine draws of a shape or a geometry.
+pub(crate) struct Drawn {
+    /// Each with where it stands in the shape's space.
+    recipes: Vec<(Arc<Form>, Vec<Rows>)>,
+    /// Which of [`Bodies::bodies`] it draws as the mesh that the view has: geometry, and what of a shape it has no steps for.
+    meshes: Vec<usize>,
+}
+
 impl Bodies {
-    /// What the engine draws of it, and where each part stands in the shape's space.
-    fn forms(&self) -> &[(Arc<Form>, Vec<Rows>)] {
-        self.forms.get_or_init(|| {
+    fn drawn(&self) -> &Drawn {
+        self.drawn.get_or_init(|| {
+            let meshes = self.bodies.iter().enumerate();
             let Source::Shape(shape) = &self.from else {
-                return vec![];
+                return Drawn {
+                    recipes: vec![],
+                    meshes: meshes.map(|(i, _)| i).collect(),
+                };
             };
-            Form::all_of(shape)
+            let needed = |surface: &Surface| !Written::all(&surface.gauge).1.is_empty();
+            let needed: Vec<(usize, &Surface)> = meshes
+                .filter_map(|(i, placed)| Some((i, placed.surface()?)))
+                .filter(|(_, surface)| needed(surface))
+                .collect();
+            // one mesh can stand for all of it: then no part of it is there a second time
+            let all = needed.iter().any(|(_, surface)| Arc::ptr_eq(&surface.shape, shape));
+            Drawn {
+                recipes: if all { vec![] } else { Form::all_of(shape) },
+                meshes: needed.into_iter().map(|(i, _)| i).collect(),
+            }
         })
+    }
+}
+
+/// From the millimeters of a form to meters.
+const METERS: Rows = [
+    [1.0 / MM, 0.0, 0.0, 0.0],
+    [0.0, 1.0 / MM, 0.0, 0.0],
+    [0.0, 0.0, 1.0 / MM, 0.0],
+];
+
+/// Each form is there once, however often it is seen.
+#[derive(Default)]
+struct Gathered {
+    forms: Vec<Arc<Form>>,
+    things: Vec<Thing>,
+    recipes: HashMap<*const Bodies, u32>,
+    geometries: HashMap<*const Levels, Arc<Geometry>>,
+}
+
+/// What is said of a part: what it is made of, and its number.
+#[derive(Clone, Copy)]
+struct What {
+    material: u32,
+    id: u32,
+}
+
+/// What a geometry is for the engine.
+struct Geometry {
+    /// Its own triangles, lines and dots.
+    forms: Vec<u32>,
+    /// Its copies: of which of its things, and where that stands in it.
+    copies: Vec<(usize, Matrix)>,
+}
+
+impl Gathered {
+    fn form(&mut self, form: Form) -> u32 {
+        self.forms.push(Arc::new(form));
+        self.forms.len() as u32 - 1
+    }
+
+    /// The number of the first of a shape's recipes. Objects of the same shape share them.
+    fn recipes(&mut self, shape: &Arc<Bodies>, recipes: &[(Arc<Form>, Vec<Rows>)]) -> u32 {
+        *self.recipes.entry(Arc::as_ptr(shape)).or_insert_with(|| {
+            self.forms.extend(recipes.iter().map(|(form, _)| form.clone()));
+            (self.forms.len() - recipes.len()) as u32
+        })
+    }
+
+    fn thing(&mut self, form: u32, place: &Matrix, what: What) {
+        self.things.push(Thing {
+            form,
+            place: rows(place, &METERS),
+            material: what.material,
+            id: what.id,
+            object: what.id,
+        });
+    }
+
+    fn levels(&mut self, levels: &Arc<Levels>, place: &Matrix, what: What) -> Result<()> {
+        // of one that is flat there is nothing to see, as in the view
+        if levels.patches.is_empty() || place.back().is_none() {
+            return Ok(());
+        }
+        let geometry = match self.geometries.get(&Arc::as_ptr(levels)) {
+            Some(geometry) => geometry.clone(),
+            None => {
+                let geometry = Arc::new(self.geometry(levels)?);
+                self.geometries.insert(Arc::as_ptr(levels), geometry.clone());
+                geometry
+            }
+        };
+        let own = place.of(&Matrix::moved(levels.patches[0].middle));
+        for form in &geometry.forms {
+            self.thing(*form, &own, what);
+        }
+        for (thing, at) in &geometry.copies {
+            self.levels(&levels.things[*thing], &place.of(at), what)?;
+        }
+        Ok(())
+    }
+
+    fn geometry(&mut self, levels: &Levels) -> Result<Geometry> {
+        let mut forms = vec![];
+        for whole in levels.whole()? {
+            // in millimeters, as recipes are
+            let mut points: Vec<Point> = bytemuck::allocation::cast_vec(whole.points);
+            points.iter_mut().for_each(|p| p.at = p.at.map(|x| x * MM as f32));
+            let corners = &whole.corners;
+            let form = match whole.kind {
+                MeshKind::Triangles => Form::plain(Kind::Triangles, &points, corners.as_chunks::<3>().0),
+                MeshKind::Lines => Form::plain(Kind::Lines, &points, corners.as_chunks::<2>().0),
+                MeshKind::Dots => Form::plain(Kind::Dots, &points, corners.as_chunks::<1>().0),
+            };
+            forms.extend(form?.map(|form| self.form(form)));
+        }
+        let mut copies = vec![];
+        for (i, patch) in levels.patches.iter().enumerate() {
+            if patch.copies == 0 || !patch.finer().is_empty() {
+                continue;
+            }
+            let held = levels.read(i)?;
+            for group in held.groups() {
+                let thing = &levels.things[group.thing as usize];
+                if thing.patches.is_empty() {
+                    continue;
+                }
+                let spots = &held.spots()[group.first as usize..][..group.many as usize];
+                copies.extend(
+                    spots
+                        .iter()
+                        .map(|spot| (group.thing as usize, copy_place(patch, spot, thing))),
+                );
+            }
+        }
+        Ok(Geometry { forms, copies })
     }
 }
 

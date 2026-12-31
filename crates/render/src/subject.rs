@@ -13,6 +13,7 @@ use std::sync::Arc;
 use orrastra_field::{Gauge, Shape, Spot, V3, Written};
 
 use crate::material::Material;
+use crate::plain::Plain;
 
 /// A place: three rows that bring a point of a form's own space to the world, in meters.
 pub type Rows = [[f64; 4]; 3];
@@ -30,6 +31,10 @@ pub struct Form {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Recipe(Arc<Written>),
+    /// These three come from [`Form::plain`].
+    Triangles(Plain),
+    Lines(Plain),
+    Dots(Plain),
 }
 
 impl Form {

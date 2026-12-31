@@ -57,7 +57,7 @@ fn subject(desk: &Desk, scene: &Scene) -> (Parts, Subject) {
         }
         std::thread::sleep(Duration::from_millis(1));
     };
-    let (subject, wrong) = parts.subject(scene, &results);
+    let (subject, wrong) = parts.subject(scene, &results).unwrap();
     assert_eq!(wrong, [""; 0]);
     (parts, subject)
 }

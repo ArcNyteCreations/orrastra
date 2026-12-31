@@ -31,7 +31,7 @@ pub use card::{Card, Checker};
 pub use first::go_first;
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
-pub use rays::{BoxTree, Placed, PlacedTree};
+pub use rays::{BoxTree, Placed, PlacedTree, TriangleTree, Triangles};
 pub use screen::{Place, Screen};
 pub use things::{Buffer, Format, Image, Memory};
 pub use work::{Painting, Turns, Work};

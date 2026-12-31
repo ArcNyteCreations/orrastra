@@ -5,13 +5,15 @@ pub mod looks;
 
 use std::sync::Arc;
 
+use anyhow::{Context, Result};
 use orrastra_field::{
-    Bend, Contour, Ends, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, cross, dot, scale, sub, unit,
+    Bend, Contour, Ends, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, V3, cross, dot, scale, sub, unit,
 };
 
 use crate::View;
 use crate::material::Material;
-use crate::subject::{Form, Rows, Subject, Sun, Thing};
+use crate::plain::{Plain, Point};
+use crate::subject::{Form, Kind, Rows, Subject, Sun, Thing};
 
 fn shape(kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, &"trial".into())
@@ -107,6 +109,54 @@ pub fn within(place: &Rows, of: &Rows) -> Rows {
             (0..3).map(|k| place[r][k] * of[k][c]).sum::<f64>() + if c == 3 { place[r][3] } else { 0.0 }
         })
     })
+}
+
+/// Triangles, lines or dots, by the points of each. A point has a facing or none.
+pub fn plain<const EACH: usize>(
+    kind: fn(Plain) -> Kind,
+    points: &[(V3, Option<V3>)],
+    corners: &[[u32; EACH]],
+) -> Result<Form> {
+    let points: Vec<Point> = points.iter().map(|(at, up)| Point::new(*at, *up)).collect();
+    Form::plain(kind, &points, corners)?.context("nothing of it")
+}
+
+/// A ball of triangles, `around` of them from one side to the other.
+pub fn ball(radius: f32, around: u32, smooth: bool) -> Result<Form> {
+    let (wide, high) = (2 * around, around);
+    let mut points = vec![];
+    for i in 0..=high {
+        for k in 0..wide {
+            let (up, turn) = (
+                std::f32::consts::PI * i as f32 / high as f32,
+                std::f32::consts::TAU * k as f32 / wide as f32,
+            );
+            let way = [up.sin() * turn.cos(), up.sin() * turn.sin(), up.cos()];
+            points.push((way.map(|x| x * radius), smooth.then_some(way)));
+        }
+    }
+    let mut corners = vec![];
+    for i in 0..high {
+        for k in 0..wide {
+            let at = |i: u32, k: u32| i * wide + k % wide;
+            // at its two ends there is only one point
+            if i > 0 {
+                corners.push([at(i, k), at(i + 1, k), at(i, k + 1)]);
+            }
+            if i + 1 < high {
+                corners.push([at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)]);
+            }
+        }
+    }
+    // all points at an end are the same one
+    corners.iter_mut().flatten().for_each(|c| {
+        if *c < wide {
+            *c = 0;
+        } else if *c >= high * wide {
+            *c = high * wide;
+        }
+    });
+    plain(Kind::Triangles, &points, &corners)
 }
 
 /// Not turned, with so many meters for each unit of the form.
@@ -212,6 +262,91 @@ pub fn low_sun() -> (Subject, View) {
     (subject(&[floor, plate], &things, sun), view)
 }
 
+/// A line wound up in so many pieces, each a sixteenth of a turn long. With many, hundreds lie in the thickness of one.
+pub fn coil(many: u32) -> Result<Form> {
+    let at = |i: u32| {
+        let turn = i as f32 * 0.4;
+        let up = 500.0 * i as f32 / many as f32 - 250.0;
+        [250.0 * turn.cos(), 250.0 * turn.sin(), up]
+    };
+    let line: Vec<_> = (0..many).map(|i| (at(i), None)).collect();
+    let ends: Vec<_> = (0..many - 1).map(|i| [i, i + 1]).collect();
+    plain(Kind::Lines, &line, &ends)
+}
+
+/// Fur on a ball: so many strands of 50 short pieces.
+pub fn strands(many: u32) -> Result<Form> {
+    let (mut points, mut ends) = (vec![], vec![]);
+    for i in 0..many {
+        let up = 2.0 * some(3 * i) as f32 - 1.0;
+        let (turn, wide) = (some(3 * i + 1) as f32 * std::f32::consts::TAU, (1.0 - up * up).sqrt());
+        let way = [wide * turn.cos(), wide * turn.sin(), up];
+        for k in 0..=50 {
+            let (far, bend) = (200.0 + 2.0 * k as f32, 0.02 * (k * k) as f32);
+            let mut at = way.map(|x| x * far);
+            at[0] += 6.0 * (0.3 * k as f32 + turn).sin();
+            at[2] -= bend;
+            if k > 0 {
+                ends.push([points.len() as u32 - 1, points.len() as u32]);
+            }
+            points.push((at, None));
+        }
+    }
+    plain(Kind::Lines, &points, &ends)
+}
+
+/// So many dots in a block.
+pub fn cloud(many: u32) -> Result<Form> {
+    let at = |i| std::array::from_fn(|k| 500.0 * some(3 * i + k as u32) as f32 - 250.0);
+    let points: Vec<_> = (0..many).map(|i| (at(i), None)).collect();
+    plain(Kind::Dots, &points, &(0..many).map(|i| [i]).collect::<Vec<_>>())
+}
+
+/// These forms in turn, thirty in all, on a floor: turned, stretched and mirrored a little more each time.
+pub fn rows(forms: Vec<Form>) -> (Subject, View) {
+    let floor = block([500.0, 500.0, 5.0]);
+    let mut things = vec![(0, upright([0.0, 0.0, -0.1], 0.02))];
+    for i in 0..30 {
+        let at = [f64::from(i % 6) * 1.4 - 3.5, f64::from(i / 6) * 1.5 - 3.0, 0.3];
+        let mut place = upright(at, 0.001);
+        let (sin, cos) = (f64::from(i) * 0.7).sin_cos();
+        let size = 0.001 * (1.0 + 0.02 * f64::from(i)) * if i % 4 == 3 { -1.0 } else { 1.0 };
+        (place[0][0], place[0][1]) = (cos * size, -sin * 0.001);
+        (place[1][0], place[1][1]) = (sin * size, cos * 0.001);
+        things.push((0, place));
+    }
+    let view = look([5.0, -7.5, 3.0], [0.0, 0.0, 0.2], 0.4);
+    let mut subject = subject(&[floor], &things, NOON);
+    let many = forms.len() as u32;
+    for form in forms {
+        subject.forms.push(Arc::new(form));
+        subject.materials.push(Material::plain([0.7, 0.4, 0.3]));
+    }
+    for (i, thing) in subject.things[1..].iter_mut().enumerate() {
+        thing.form = 1 + i as u32 % many;
+        thing.material = thing.form;
+    }
+    (subject, view)
+}
+
+/// Triangles, lines and dots beside recipes.
+pub fn mixed() -> Result<(Subject, View)> {
+    let (brick, _) = Form::all_of(&block([300.0, 200.0, 300.0])).remove(0);
+    Ok(rows(vec![
+        Form::clone(&brick),
+        ball(300.0, 9, true)?,
+        ball(300.0, 9, false)?,
+        coil(150)?,
+        cloud(150)?,
+    ]))
+}
+
+/// Comes from chance, and is always the same: from 0 to 1.
+pub fn some(i: u32) -> f64 {
+    let x = i.wrapping_mul(0x9E37_79B9);
+    f64::from((x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B) >> 8) / f64::from(1 << 24)
+}
+
 /// So many plates one behind the other, each with a slot, and the eye looks through all the slots: rays through many boxes that hit
 /// nothing.
 pub fn slots(many: u32) -> (Subject, View) {
@@ -237,11 +372,6 @@ pub fn leaves(many: u32) -> (Subject, View) {
         put(block([500.0, 100.0, 5.0]), at, [0.0, 0.0, 1.0], [0.8, -0.6 * side, 0.0])
     };
     let leaf = cut(block([400.0, 150.0, 1.0]), vec![off(-1.0), off(1.0)]);
-    // comes from chance, and is always the same
-    let some = |i: u32| {
-        let x = i.wrapping_mul(0x9E37_79B9);
-        f64::from((x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B) >> 8) / f64::from(1 << 24)
-    };
     let things = (0..many).map(|i| {
         let at: [f64; 3] = std::array::from_fn(|k| (some(6 * i + k as u32) - 0.5) * [3.0, 3.0, 2.0][k]);
         let (a, b) = (some(6 * i + 3) * std::f64::consts::TAU, some(6 * i + 4) * 1.2);

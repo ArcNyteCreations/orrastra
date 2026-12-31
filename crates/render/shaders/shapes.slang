@@ -7,6 +7,10 @@ import paths;
 // The kinds of form. One entry a line. Each has a file of its own that says what its record is and how a ray meets it, and a line in
 // forms.slang.
 public static const uint RECIPE = 0;
+public static const uint TRIANGLES = 1;              // these three are not marched, and all in plain.slang
+public static const uint LINES = 2;
+public static const uint DOTS = 3;
+public static const float DOT = 1.5;                 // so much thicker than a line a dot is
 
 public struct Form
 {
@@ -52,6 +56,9 @@ public struct Shapes
     public Node* nodes;
     public Page* pages;
     public uint pages_many, nodes_many;          // there is always a node, and a page
+    public float3 eye;                           // of the picture
+    public float wire_wide, wire_grows;          // half of how thick lines are, and how much more with each meter from the eye
+    public uint spare;
 };
 
 public static const float ENDLESS = 1.0e30;
@@ -70,6 +77,13 @@ public struct Asked
 public struct Met { public float far; public uint page, thing, box, step; };
 
 public Met nothing(float far) { return { far, 0, NONE, 0, 0 }; }
+
+// The nearer one is met, and of two at the same place the first: then the order they are found in changes nothing.
+public bool is_nearer(float far, uint thing, Met than) { return far < than.far || (far == than.far && thing < than.thing); }
+
+// A shadow's way: it ends at the first solid thing that is found. Where there is none, the nearest of those that let light through is met.
+// So how far a walk looks doesn't get less with what is met, as it does for other rays.
+public float looks_to(Asked a, Met met) { return a.any ? a.far : met.far; }
 
 // Where a walk stands that stopped before its end, in our own tree: see walk.slang. `reached` is how far the march in the box at `at` came: 0 when it has not begun, and below 0 when
 // it began inside of the thing and looks for the way out. That is kept and never asked again: a march along a wall can stand on either side of it.

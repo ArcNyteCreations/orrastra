@@ -246,7 +246,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     desk.jobs()
         .start("picture", "Making a picture", Urgency::View, work, after);
     let parts = made.recv()??;
-    let (subject, wrong) = parts.subject(&scene, &results);
+    let (subject, wrong) = parts.subject(&scene, &results)?;
     wrong.iter().for_each(|why| println!("{why}"));
     let subject = Subject {
         sun: Some(SUN),

@@ -14,7 +14,7 @@ use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
-use stage::{in_a_job, made, made_at, meshed, of, pixels, seen, shape, wired};
+use stage::{PLACES, crowd, in_a_job, made, made_at, meshed, of, pixels, scene, seen, shape, wired};
 
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
@@ -224,59 +224,6 @@ fn a_tiny_part_far_away_is_drawn_as_well() {
     }
     assert_eq!(card.mistakes(), 0);
 }
-
-/// Objects by their settings, as a file has them, all of them showing one shape.
-fn scene(shape: Node, objects: &[&str]) -> Scene {
-    let mut scene = Scene::new();
-    scene.set_node("shape", shape);
-    for (i, settings) in objects.iter().enumerate() {
-        let mut object = Object::new(&format!("thing {i}"), Some("shape"));
-        let Value::Map(all) = Value::read(settings).unwrap() else {
-            panic!("no settings")
-        };
-        all.iter().for_each(|(name, value)| object.set(name, value.clone()));
-        scene.set_object(&format!("thing{i}"), object);
-    }
-    scene
-}
-
-/// Copies of copies, turned, stretched and mirrored, beside points that stand for nothing.
-fn crowd() -> Scene {
-    let wires = [
-        "small.geometry few.points",
-        "box.geometry few.things",
-        "ground.geometry many.points",
-        "few.geometry many.things",
-    ];
-    wired(
-        &[
-            ("small", "grid", r#"{"size": [0.5, 0.5, 0], "rows": 2, "columns": 2}"#),
-            ("box", "box_mesh", r#"{"size": [0.2, 0.3, 0.4]}"#),
-            (
-                "few",
-                "instance_on_points",
-                r#"{"rotation": [20, 30, 0], "scale": [1, -1, 0.5]}"#,
-            ),
-            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#),
-            (
-                "many",
-                "instance_on_points",
-                r#"{"random_turn": 180, "random_size": 0.5}"#,
-            ),
-        ],
-        &wires,
-    )
-}
-
-/// Turned, stretched unevenly, mirrored, about an origin of their own, beside a stretched parent, and far too flat.
-const PLACES: [&str; 6] = [
-    r#"{"location": [-3, 0, 0], "rotation": [30, 40, 50], "scale": [2, 0.5, 1]}"#,
-    r#"{"location": [0, 0, 0], "rotation": [10, 0, 80], "scale": [-1, 1.5, 0.7]}"#,
-    r#"{"location": [3, 0, 0], "rotation": [0, 60, 0], "origin": [0.5, 0.5, 0.5], "origin_rotation": [0, 0, 30], "scale": [1, 1, 2]}"#,
-    r#"{"location": [0.5, 2, 1], "rotation": [0, 0, 45], "parent": "thing0", "scale": [0.5, 1, 1]}"#,
-    r#"{"location": [0, -3, 0], "scale": [1, 0.002, 1]}"#,
-    r#"{"location": [0, 0, 3], "scale": [1, 0, 1]}"#,
-];
 
 #[test]
 fn a_click_picks_what_is_seen() {
@@ -1470,12 +1417,38 @@ fn things_go_to_the_engine_with_their_materials() {
     add("right", "field_box", &[("center", [5.0, 0.0, 0.0].into())]);
     add("steel", "field_material", &[("material", "steel".into())]);
     add("both", "field_boolean", &[("mode", "union".into())]);
+    // a cut or a bend of a steel box and what the engine has no steps for is one mesh, and the box is not there a second time
+    add("smooth", "field_nurbs_surface", &[]);
+    add("mixed", "field_boolean", &[("mode", "union".into())]);
+    add(
+        "cutter",
+        "field_box",
+        &[("center", [2.0, 1.0, 0.0].into()), ("size", [20.0, 0.3, 0.3].into())],
+    );
+    add("cut", "field_boolean", &[("mode", "subtract".into())]);
+    add("far", "field_box", &[("center", [15.0, 0.0, 0.0].into())]);
+    add("bend", "field_simple_deform", &[]);
+    for all in ["cut_all", "bent_all"] {
+        add(all, "field_boolean", &[("mode", "union".into())]);
+    }
     for (from, to, into) in [
         ("left", "steel", "field"),
         ("steel", "both", "a"),
         ("right", "both", "b"),
+        ("smooth", "mixed", "a"),
+        ("steel", "mixed", "b"),
+        ("mixed", "cut", "a"),
+        ("cutter", "cut", "b"),
+        ("cut", "cut_all", "a"),
+        ("far", "cut_all", "b"),
+        ("mixed", "bend", "field"),
+        ("bend", "bent_all", "a"),
+        ("far", "bent_all", "b"),
     ] {
         scene.add_wire(Wire::new(from, "field", to, into));
+    }
+    for all in ["cut_all", "bent_all"] {
+        scene.set_object(all, Object::new(all, Some(all)));
     }
     scene.set_material("gold", Some(Material::new("Gold", matter("gold").unwrap())));
     scene.set_material("oak", Some(Material::new("Oak", matter("oak").unwrap())));
@@ -1485,8 +1458,13 @@ fn things_go_to_the_engine_with_their_materials() {
         object.set("material", material.map_or(Value::Null, Value::from));
         scene.set_object(id, object);
     }
+    // what comes as triangles too
+    scene.set_node("mesh", Node::new("box_mesh", Default::default(), [0.0; 2]));
+    let mut object = Object::new("mesh", Some("mesh"));
+    object.set("material", "gold".into());
+    scene.set_object("mesh", object);
     let (parts, _) = made(&desk, &scene, &Parts::default());
-    let (subject, wrong) = parts.subject(&scene, &desk.engine().results("view"));
+    let (subject, wrong) = parts.subject(&scene, &desk.engine().results("view")).unwrap();
     assert_eq!(wrong, [""; 0]);
     let of = |object: &str| {
         let mut all: Vec<(f64, [f32; 3])> = vec![];
@@ -1505,6 +1483,10 @@ fn things_go_to_the_engine_with_their_materials() {
     let tagged = [color("steel"), color("oak")];
     assert_eq!(of("plain"), tagged);
     assert_eq!(of("golden"), [color("gold"); 2]);
+    assert_eq!(of("mesh"), [color("gold")]);
+    for all in ["cut_all", "bent_all"] {
+        assert_eq!(of(all), [color("oak"); 2], "{all}: the mesh, and the box beside it");
+    }
     assert_eq!(of("lost"), tagged, "one that is gone counts as none");
     assert_eq!(subject.materials.len(), 3, "each once");
 }
@@ -1579,7 +1561,7 @@ fn nodes_say_how_a_material_looks() {
         }
         std::thread::sleep(Duration::from_millis(1));
     };
-    let (subject, wrong) = parts.subject(&scene, &results);
+    let (subject, wrong) = parts.subject(&scene, &results).unwrap();
     let of = |id: &str| {
         let thing = subject.things.iter().find(|t| *parts.all[t.id as usize].object == *id);
         subject.materials[thing.unwrap().material as usize].clone()
