@@ -51,8 +51,6 @@ public struct Told
     public uint most;                // paths that take a bounce in this work
     public uint most_slow;           // rays that go on
     public uint64_t until;           // no sample begins from this number on
-    public uint into;                // `screen`: the image it writes
-    public float bright;             // and what light is multiplied by for it
     public uint2 rows;               // `glance`: from here on, so many
     public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; and the slow rays too
     public uint at_once;             // bounces of one path in one work

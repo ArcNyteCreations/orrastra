@@ -4,16 +4,19 @@
 
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use orrastra_color::{Check, Colors, Grade, Output, views};
 use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_render::trials::look;
-use orrastra_render::{Done, Heard, Lay, Load, OnCard, Order, Renderer, Shown, Subject};
+use orrastra_render::{Done, Heard, Lay, Load, OnCard, Order, Pixel, Renderer, Shown, Subject};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::Key;
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::window::{Window, WindowId};
 
@@ -87,6 +90,10 @@ struct Open {
 struct App {
     asked: Asked,
     subject: Arc<Subject>,
+    grade: Grade,
+    output: Output,
+    /// Whether the window may use an HDR screen.
+    bright: Arc<AtomicBool>,
     news: EventLoopProxy<Told>,
     open: Option<Open>,
     failed: Option<anyhow::Error>,
@@ -94,24 +101,45 @@ struct App {
     eye: [f64; 3],
     hand: Option<[f64; 2]>,
     drags: bool,
+    /// The title says what a click read.
+    read: bool,
     ordered: (u64, Instant),
     now: (Now, Instant),
     tally: Tally,
     report: String,
 }
 
+/// What is at a pixel, in words.
+pub fn said(at: [u32; 2], pixel: &Pixel, colors: &Colors, subject: &Subject) -> String {
+    let [r, g, b] = pixel.light;
+    let seen = colors.bytes(pixel.light, at);
+    let there = match subject.things.iter().find(|t| t.id == pixel.given.thing) {
+        Some(thing) => format!("thing {}, {:.3} m away", thing.id, pixel.given.depth),
+        None => "nothing".into(),
+    };
+    format!(
+        "{}, {}: light {r:.4} {g:.4} {b:.4}, shown as {} {} {}, {there}",
+        at[0], at[1], seen[0], seen[1], seen[2]
+    )
+}
+
 pub fn run(asked: Asked) -> Result<()> {
-    let subject = Arc::new(subject_of(asked.scene.as_ref())?);
+    let (subject, grade) = subject_of(asked.scene.as_ref())?;
+    let subject = Arc::new(subject);
     let events = EventLoop::with_user_event().build()?;
     let mut app = App {
         asked,
         subject,
+        grade,
+        output: Output::Srgb,
+        bright: Arc::default(),
         news: events.create_proxy(),
         open: None,
         failed: None,
         eye: [0.0, 0.0, 1.0],
         hand: None,
         drags: false,
+        read: false,
         ordered: (0, Instant::now()),
         now: (Now::Renders, Instant::now()),
         tally: Tally::default(),
@@ -133,6 +161,8 @@ impl App {
         watch(&card, &self.asked);
         writeln!(self.report, "{}, {}", card.name(), card.driver())?;
         let screen = Screen::new(&card, window.clone(), false)?;
+        self.bright = screen.may_be_bright();
+        self.bright.store(true, Ordering::Relaxed);
         drop(card);
         let news = self.news.clone();
         let tell = move |h| drop(news.send_event(Told::Engine(h))); // fails only when the window is gone
@@ -163,6 +193,7 @@ impl App {
             renderer,
             window,
         });
+        self.shows();
         self.order();
         self.now.1 = Instant::now();
         Ok(())
@@ -172,6 +203,37 @@ impl App {
         if let Some(open) = &self.open {
             open.painter.show((), open.window.inner_size().into());
         }
+    }
+
+    /// Hands the renderer how light is to be shown.
+    fn shows(&self) {
+        if let Some(open) = &self.open {
+            open.renderer
+                .colors(Arc::new(self.asked.colors(self.grade.clone(), self.output)));
+        }
+    }
+
+    /// What the letters do.
+    fn key(&mut self, key: &str) {
+        let grade = self.asked.colors(self.grade.clone(), self.output).grade().clone();
+        let toggled = |check| if self.asked.check == check { Check::None } else { check };
+        match key {
+            "v" => {
+                let at = views().iter().position(|v| v == grade.view).map_or(0, |i| i + 1);
+                self.asked.view = Some(&views()[at % views().len()]);
+                println!("{}", views()[at % views().len()].name);
+            }
+            "e" => self.asked.exposure = Some(grade.exposure + 0.5),
+            "d" => self.asked.exposure = Some(grade.exposure - 0.5),
+            "h" => {
+                self.bright.fetch_not(Ordering::Relaxed);
+                return;
+            }
+            "f" => self.asked.check = toggled(Check::FalseColor),
+            "c" => self.asked.check = toggled(Check::Clipping),
+            _ => return,
+        }
+        self.shows();
     }
 
     fn order(&mut self) {
@@ -194,8 +256,8 @@ impl App {
             view: look(eye, to, 0.45),
             size,
             quality: self.asked.quality,
-            bright: self.asked.bright,
         };
+        self.read = false;
         self.ordered = (open.renderer.render(order), Instant::now());
     }
 
@@ -206,7 +268,7 @@ impl App {
                 let newest = self.open.as_ref().and_then(|o| o.renderer.newest());
                 if let Some(shown) = newest.filter(|s| s.order == self.ordered.0) {
                     self.tally.first.get_or_insert(self.ordered.1.elapsed().as_secs_f32());
-                    if let (None, Some(open)) = (&self.asked.measure, &self.open) {
+                    if let (None, false, Some(open)) = (&self.asked.measure, self.read, &self.open) {
                         let title = format!("Orrastra - picture engine - {:.0} samples", shown.samples);
                         open.window.set_title(&title);
                     }
@@ -224,6 +286,14 @@ impl App {
                 t.load.waited += load.waited;
                 t.seconds += seconds;
             }
+            Heard::Read(at, _, order, pixels) if order == self.ordered.0 => {
+                let newest = self.open.as_ref().and_then(|o| o.renderer.newest());
+                if let (Some(open), Some(shown), Some(pixel)) = (&self.open, newest, pixels.first()) {
+                    self.read = true;
+                    open.window.set_title(&said(at, pixel, &shown.colors, &self.subject));
+                }
+            }
+            Heard::Read(..) => {}
             Heard::Failed(why) => self.failed = Some(why),
         }
     }
@@ -296,6 +366,19 @@ impl ApplicationHandler<Told> for App {
 
     fn user_event(&mut self, events: &ActiveEventLoop, told: Told) {
         match told {
+            Told::Window(News::Bright(bright)) => {
+                self.output = bright.map_or(Output::Srgb, |b| Output::Bright(b.peak));
+                let says = match bright {
+                    Some(b) => format!(
+                        "HDR screen: white {:.0} cd/m2, the brightest {:.1} times that",
+                        b.white, b.peak
+                    ),
+                    None => "ordinary screen".into(),
+                };
+                println!("{says}");
+                let _ = writeln!(self.report, "{says}"); // into a String: can't fail
+                self.shows();
+            }
             Told::Window(News::Broke(e)) => self.failed = Some(e),
             Told::Window(News::Ready) => {
                 if self.asked.measure.is_some()
@@ -327,6 +410,22 @@ impl ApplicationHandler<Told> for App {
             WindowEvent::CloseRequested => return events.exit(),
             WindowEvent::RedrawRequested => return self.show(),
             WindowEvent::Resized(_) => {}
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let (ElementState::Pressed, Key::Character(key)) = (event.state, &event.logical_key) {
+                    self.key(key);
+                }
+                return;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                if let (Some(open), Some(hand)) = (&self.open, self.hand) {
+                    open.renderer.read(hand.map(|x| x.max(0.0) as u32), [1, 1]);
+                }
+                return;
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,

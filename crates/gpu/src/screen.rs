@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::ffi::c_char;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -9,8 +10,9 @@ use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 use crate::awake::Awake;
+use crate::bright::{Bright, Watch};
 use crate::card::{Checker, STUCK, turn};
-use crate::{Card, Format, Image, Work};
+use crate::{Card, Compute, Format, Image, Work};
 
 /// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
 const PATIENCE: u64 = 500_000_000;
@@ -25,11 +27,23 @@ pub struct Screen {
     waits: Option<khr::present_wait::Device>,
     surface: vk::SurfaceKHR,
     format: vk::SurfaceFormatKHR,
+    hdr: Hdr,
     mode: vk::PresentModeKHR,
     taken: Vec<(vk::Semaphore, u64)>, // says the window gave an image, and the number of the work that waited for it
     chain: Chain,
     old: Vec<Chain>, // the window may still be showing one of their images
     place: Place,    // last, so the window outlives its surface
+}
+
+/// What a window on an HDR screen needs.
+struct Hdr {
+    /// How the window takes 8 bits, and plain light where it can.
+    usual: vk::SurfaceFormatKHR,
+    light: Option<vk::SurfaceFormatKHR>,
+    watch: Watch,
+    now: Option<Bright>,
+    /// Turns the picture into plain light, in here.
+    program: Option<(Compute, Image)>,
 }
 
 /// A window to draw into, for as long as someone does, and how it is drawn into.
@@ -38,6 +52,7 @@ pub struct Place {
     display: RawDisplayHandle,
     window: RawWindowHandle,
     at_once: bool,
+    hdr: Arc<AtomicBool>,
     _alive: Arc<dyn Send + Sync>,
 }
 
@@ -52,6 +67,7 @@ impl Place {
             display: window.display_handle()?.as_raw(),
             window: window.window_handle()?.as_raw(),
             at_once,
+            hdr: Arc::default(),
             _alive: window,
         })
     }
@@ -154,6 +170,13 @@ impl Screen {
             waits,
             surface,
             format: vk::SurfaceFormatKHR::default(),
+            hdr: Hdr {
+                usual: vk::SurfaceFormatKHR::default(),
+                light: None,
+                watch: Watch::new(place.window),
+                now: None,
+                program: None,
+            },
             mode: vk::PresentModeKHR::FIFO,
             taken: vec![],
             chain: Chain {
@@ -178,11 +201,41 @@ impl Screen {
                 .iter()
                 .find(|f| plain.contains(&f.format) && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR)
                 .context("the window takes no ordinary 8-bit colors")?;
+            screen.hdr.usual = screen.format;
+            screen.hdr.light = formats.into_iter().find(|f| {
+                let light = vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT;
+                // the window of the tests has only 8 bits: any other of its formats stands in
+                f.format == vk::Format::R16G16B16A16_SFLOAT && f.color_space == light
+                    || cfg!(test) && *f != screen.format
+            });
             if at_once && modes.contains(&vk::PresentModeKHR::IMMEDIATE) {
                 screen.mode = vk::PresentModeKHR::IMMEDIATE;
             }
         }
         Ok(screen)
+    }
+
+    /// Whether this window may use an HDR screen when it is on one, to switch at any time. At first it may not, and looks there as on any
+    /// other. It stays with the window when the card is lost.
+    pub fn may_be_bright(&self) -> Arc<AtomicBool> {
+        self.place.hdr.clone()
+    }
+
+    /// The HDR screen the window is on now, if it may use one and the card can. A picture for it goes on past 1, which is the white of
+    /// everything else there; only a [`Format::Light`] holds that. To be asked before each picture: what it says goes for [`Screen::show`].
+    pub fn bright(&mut self) -> Option<Bright> {
+        let may = self.hdr.light.is_some() && self.place.hdr.load(Ordering::Relaxed);
+        self.hdr.now = self.hdr.watch.now().filter(|_| may);
+        let format = self
+            .hdr
+            .light
+            .filter(|_| self.hdr.now.is_some())
+            .unwrap_or(self.hdr.usual);
+        if format != self.format {
+            self.format = format;
+            self.chain.stale = true;
+        }
+        self.hdr.now
     }
 
     /// Hands `work` to the card and shows `picture`, which it draws, in a window that is `size` pixels inside. The work is
@@ -225,6 +278,10 @@ impl Screen {
             Err(e) => return Err(e).context("the window gave nothing to draw into"),
         };
         let to = self.chain.images[index as usize];
+        let from = match self.hdr.now {
+            Some(bright) => self.light(&mut work, picture, bright)?,
+            None => picture.image,
+        };
         // SAFETY: the image is ours until it is presented, and its last trip through the window is over, which
         // `let_go` tells where the card can.
         unsafe {
@@ -237,7 +294,7 @@ impl Screen {
                 }
                 self.card.device.reset_fences(&[to.let_go])?;
             }
-            self.record(&work, picture, to.image);
+            self.record(&work, from, picture.size(), to.image);
             self.taken[taken].1 = work.number();
             work.submit(&[self.taken[taken].0], &[to.drawn])?;
             let (chains, indices, drawn, let_go) = ([self.chain.chain], [index], [to.drawn], [to.let_go]);
@@ -284,11 +341,29 @@ impl Screen {
         self.waits.is_some() || self.mode == vk::PresentModeKHR::IMMEDIATE
     }
 
+    /// The picture as plain light, which 1 is 80 cd/m² of.
+    fn light(&mut self, work: &mut Work, picture: &Image, bright: Bright) -> Result<vk::Image> {
+        let size = picture.size();
+        if self.hdr.program.as_ref().is_none_or(|(_, i)| i.size() != size) {
+            let into = Image::new(&self.card, size, Format::Light)?;
+            let program = match self.hdr.program.take() {
+                Some((program, _)) => program,
+                None => Compute::new(&self.card, crate::code!("bright"), "bright")?,
+            };
+            self.hdr.program = Some((program, into));
+        }
+        let (program, into) = self.hdr.program.as_ref().expect("just made");
+        let white = (bright.white / 80.0).to_bits();
+        let told = [picture.number(), into.number(), size[0], size[1], white];
+        work.compute(program, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+        Ok(into.image)
+    }
+
     /// Copies the picture into the window's image, stretched if the sizes differ for a moment.
     ///
     /// # Safety
     /// The image was just taken from the window.
-    unsafe fn record(&self, work: &Work, picture: &Image, to: vk::Image) {
+    unsafe fn record(&self, work: &Work, picture: vk::Image, whole: [u32; 2], to: vk::Image) {
         let corner = |[x, y]: [u32; 2]| vk::Offset3D {
             x: x as i32,
             y: y as i32,
@@ -301,7 +376,7 @@ impl Screen {
         let size = [self.chain.size.width, self.chain.size.height];
         let what = [vk::ImageBlit::default()
             .src_subresource(all)
-            .src_offsets([zero, corner(picture.size())])
+            .src_offsets([zero, corner(whole)])
             .dst_subresource(all)
             .dst_offsets([zero, corner(size)])];
         let (from, into) = (vk::ImageLayout::GENERAL, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
@@ -311,7 +386,7 @@ impl Screen {
         // SAFETY: `commands` is being recorded, and both images live until it is done.
         unsafe {
             d.cmd_pipeline_barrier2(c, &vk::DependencyInfo::default().image_memory_barriers(&before));
-            d.cmd_blit_image(c, picture.image, from, to, into, &what, vk::Filter::NEAREST);
+            d.cmd_blit_image(c, picture, from, to, into, &what, vk::Filter::NEAREST);
             d.cmd_pipeline_barrier2(c, &vk::DependencyInfo::default().image_memory_barriers(&after));
         }
     }

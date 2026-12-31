@@ -30,6 +30,9 @@ debug = "line-tables-only" # the build keeps orrastra.pdb beside the program, to
 opt-level = 1 # checking the Slang compiler's sum takes seconds without
 
 # These go number by number through shapes and millions of points: without this their tests take a minute.
+[profile.dev.package.orrastra-color]
+opt-level = 2
+
 [profile.dev.package.orrastra-field]
 opt-level = 2
 

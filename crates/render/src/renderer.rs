@@ -11,11 +11,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use orrastra_gpu::{Card, Format, Image};
+use orrastra_color::{Check, Colors, Grade, Output};
+use orrastra_gpu::{Card, Image};
 
 use crate::programs::Rest;
+use crate::screen::ToScreen;
 use crate::subject::{Subject, View};
-use crate::tracer::{Done, Limits, Load, Quality, Saved, Tracer};
+use crate::tracer::{Done, Limits, Load, Pixel, Quality, Saved, Tracer};
 
 /// The sums come down to main memory this often: so much a lost card costs.
 const SAVES: Duration = Duration::from_secs(10);
@@ -32,17 +34,16 @@ pub struct Order {
     pub view: View,
     pub size: [u32; 2],
     pub quality: Quality,
-    /// What light is multiplied by for the screen.
-    pub bright: f32,
 }
 
 /// A picture as far as it is. Nothing writes into the image while someone holds it. Work begun after this was handed out finds it there.
 #[derive(Clone)]
 pub struct Shown {
-    /// [`Format::Color`].
+    /// Of the format [`ToScreen::format`] says for its colors.
     pub image: Arc<Image>,
     /// Which order it is of: what [`Renderer::render`] gave.
     pub order: u64,
+    pub colors: Arc<Colors>,
     /// Of each pixel. 0 is a first look without shadows.
     pub samples: f32,
     pub finished: bool,
@@ -57,11 +58,12 @@ pub enum Heard {
     Ready(f32),
     /// What it did since the last time, about once a second while it works, and in how many seconds. For the performance log.
     Did(Done, Load, f32),
+    /// What [`Renderer::read`] asked for: from which pixel on, how many each way, and of which picture.
+    Read([u32; 2], [u32; 2], u64, Vec<Pixel>),
     /// This order can't be made, for example because the card has no room. The next one is tried again.
     Failed(anyhow::Error),
 }
 
-#[derive(Default)]
 struct State {
     card: Option<Arc<Card>>,
     /// How many cards there were.
@@ -70,8 +72,27 @@ struct State {
     holds: bool,
     order: Option<Order>,
     orders: u64,
+    colors: Arc<Colors>,
+    /// Pixels someone wants to know of.
+    read: Option<([u32; 2], [u32; 2])>,
     newest: Option<Shown>,
     over: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            card: None,
+            cards: 0,
+            holds: false,
+            order: None,
+            orders: 0,
+            colors: Arc::new(Colors::new(&Grade::default(), Output::Srgb, Check::None, None)),
+            read: None,
+            newest: None,
+            over: false,
+        }
+    }
 }
 
 type Shared = (Mutex<State>, Condvar);
@@ -125,6 +146,19 @@ impl Renderer {
         state.orders += 1;
         self.shared.1.notify_all();
         state.orders
+    }
+
+    /// How light is shown from now on. The picture goes on as it is, and one that is finished is shown anew.
+    pub fn colors(&self, colors: Arc<Colors>) {
+        lock(&self.shared).colors = colors;
+        self.shared.1.notify_all();
+    }
+
+    /// Asks for the pixels from this one on, so many each way, of the newest picture: [`Heard::Read`] brings them. What was asked before
+    /// and has not come yet is forgotten.
+    pub fn read(&self, at: [u32; 2], size: [u32; 2]) {
+        lock(&self.shared).read = Some((at, size));
+        self.shared.1.notify_all();
     }
 
     /// Wants nothing more. The newest picture stays.
@@ -231,6 +265,7 @@ fn on_card(
             began,
             order: None,
             images: vec![],
+            colors: lock(shared).colors.clone(),
             shown: None,
             saved: Instant::now(),
             told: (Instant::now(), Done::default()),
@@ -251,6 +286,7 @@ struct Making<'a> {
     began: Instant,
     order: Option<(u64, Order)>,
     images: Vec<Arc<Image>>,
+    colors: Arc<Colors>,
     /// When a picture was shown last, how many samples were in it, and whether it was the last one.
     shown: Option<(Instant, u64, bool)>,
     saved: Instant,
@@ -265,7 +301,8 @@ impl Making<'_> {
         let mut state = lock(self.shared);
         let mine = self.order.as_ref().map(|o| o.0);
         let same = |s: &State| {
-            !s.over && s.cards == cards && s.card.is_some() && (s.order.is_none() || Some(s.orders) == mine)
+            let wants = mine.is_some() && (s.read.is_some() || !Arc::ptr_eq(&s.colors, &self.colors));
+            !s.over && s.cards == cards && s.card.is_some() && !wants && (s.order.is_none() || Some(s.orders) == mine)
         };
         if idle && same(&state) {
             let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
@@ -287,6 +324,9 @@ impl Making<'_> {
         if state.order.is_none() {
             self.order = None;
         }
+        let read = state.read.take();
+        let others = !Arc::ptr_eq(&state.colors, &self.colors);
+        self.colors = state.colors.clone();
         drop(state);
 
         if let Some(rest) = &self.rest {
@@ -306,9 +346,18 @@ impl Making<'_> {
             self.begins(tracer, number, order, kept)?;
             return Ok(true);
         }
+        if let (true, Some(before)) = (others && self.order.is_some(), self.shown) {
+            self.hand_out(tracer, before.1, before.2)?;
+            self.shown = Some(before); // the light in it is as old as it was
+        }
         let Some((number, order)) = &self.order else {
             return Ok(true);
         };
+        if let Some((at, size)) = read
+            && (0..2).all(|k| size[k] > 0 && at[k] < order.size[k] && size[k] <= order.size[k] - at[k])
+        {
+            (self.tell)(Heard::Read(at, size, *number, tracer.read(at, size)?));
+        }
         if self.rest.is_some() || done {
             return Ok(true);
         }
@@ -330,7 +379,7 @@ impl Making<'_> {
         // no pixel is newly complete before a good part of them had another sample
         if finished || (at.elapsed() > often && samples > before && samples > pixels / 8) {
             tracer.show()?;
-            self.hand_out(tracer, finished)?;
+            self.hand_out(tracer, samples, finished)?;
         }
         if self.told.0.elapsed() > Duration::from_secs(1) || finished {
             self.tells(tracer);
@@ -353,7 +402,7 @@ impl Making<'_> {
         self.order = Some((number, order));
         self.told = (Instant::now(), tracer.done());
         (self.began, self.saved) = (Instant::now(), Instant::now());
-        self.hand_out(tracer, false)
+        self.hand_out(tracer, tracer.done().samples, false)
     }
 
     fn tells(&mut self, tracer: &mut Tracer) {
@@ -366,25 +415,26 @@ impl Making<'_> {
     }
 
     /// Makes what the tracer shows the newest picture.
-    fn hand_out(&mut self, tracer: &mut Tracer, finished: bool) -> Result<()> {
+    fn hand_out(&mut self, tracer: &mut Tracer, samples: u64, finished: bool) -> Result<()> {
         let (number, order) = self.order.as_ref().expect("one is being made");
         // into one that nobody holds: the newest is held in `State`, and one or two by whoever draws
-        self.images.retain(|i| i.size() == order.size);
+        let format = ToScreen::format(&self.colors);
+        self.images.retain(|i| i.size() == order.size && i.format() == format);
         let free = self.images.iter().position(|i| Arc::strong_count(i) == 1);
         let image = match free {
             Some(i) => self.images[i].clone(),
             None => {
-                let new = Arc::new(Image::new(self.card, order.size, Format::Color)?);
+                let new = Arc::new(Image::new(self.card, order.size, format)?);
                 self.images.push(new.clone());
                 new
             }
         };
-        tracer.to_screen(&image, order.bright)?;
+        tracer.to_screen(&image, &self.colors)?;
         let pixels = order.size.iter().map(|s| *s as f32).product::<f32>();
-        let samples = tracer.done().samples;
         let shown = Shown {
             image,
             order: *number,
+            colors: self.colors.clone(),
             samples: samples as f32 / pixels,
             finished,
         };

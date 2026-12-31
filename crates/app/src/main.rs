@@ -348,7 +348,8 @@ impl ApplicationHandler<What> for App {
                 // the window was closed meanwhile
                 (None, painter) => self.stopping.push(std::thread::spawn(move || drop(painter))),
             },
-            What::Painter(_, News::Ready) => {} // about_to_wait makes the next one
+            What::Painter(_, News::Bright(_)) => {} // it doesn't ask for an HDR screen yet
+            What::Painter(_, News::Ready) => {}     // about_to_wait makes the next one
             What::Painter(0, News::Shown(at)) => {
                 if self.trial.is_some()
                     && !all.clocks.started()

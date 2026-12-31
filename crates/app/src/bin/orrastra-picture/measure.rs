@@ -103,7 +103,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
         card.asks_rays()
     ))?;
 
-    let open = subject_of(asked.scene.as_ref())?;
+    let (open, _) = subject_of(asked.scene.as_ref())?;
     let view = look(asked.from, asked.to, 0.45);
     let quality = Quality {
         samples: (1 << 18) - 1,

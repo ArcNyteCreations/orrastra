@@ -13,12 +13,13 @@ mod paths;
 mod placed;
 mod programs;
 mod renderer;
+mod screen;
 mod subject;
 mod tracer;
 mod tree;
 pub mod trials;
 
-pub use programs::Lay;
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
+pub use screen::{Lay, ToScreen};
 pub use subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
-pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};
+pub use tracer::{Done, Given, Limits, Load, Pixel, Quality, Saved, Tracer};

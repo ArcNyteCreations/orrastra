@@ -800,3 +800,28 @@ fn the_colors_of_old_groups_are_seen() {
         [Some("Blue".into()), None, None]
     );
 }
+
+/// Old scenes keep the view they were made with, also those that an earlier Orrastra already saved anew, and nothing said means Standard.
+#[test]
+fn an_old_scene_keeps_its_view() {
+    let old = r#"{"render": {"view": "ACES 2.0", "options": {"look": "medium high contrast", "gamma": 1.1,
+        "white_balance": true, "temperature": 4000.0}}, "graph": {"nodes": {}, "links": []}}"#;
+    let mut scene = Scene::read(old).unwrap();
+    for _ in 0..2 {
+        let grade = scene.grade();
+        assert_eq!((grade.view.name, grade.look.name), ("ACES 2.0", "Medium High Contrast"));
+        assert_eq!(
+            (grade.exposure, grade.gamma, grade.white),
+            (0.0, 1.1, Some([4000.0, 10.0]))
+        );
+        scene = Scene::read(&scene.write()).unwrap();
+    }
+    scene.set_own_setting("view_transform", "Orrastra".into());
+    assert_eq!(Scene::read(&scene.write()).unwrap().grade().view.name, "Orrastra");
+    assert_eq!(Scene::default().grade(), Default::default());
+    // one that only a later Orrastra has: said, and not lost
+    scene.set_own_setting("view_transform", "Orrastra 7".into());
+    let again = Scene::read(&scene.write()).unwrap();
+    assert_eq!(again.unknown_view().as_deref(), Some("Orrastra 7"));
+    assert_eq!(again.grade().view.name, "Standard");
+}

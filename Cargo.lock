@@ -2635,6 +2635,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "bytemuck",
+ "orrastra-color",
  "orrastra-core",
  "orrastra-field",
  "orrastra-gpu",
@@ -2650,6 +2651,13 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "orrastra-color"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]
@@ -2721,6 +2729,7 @@ dependencies = [
  "gpu-allocator",
  "orrastra-slang",
  "raw-window-handle",
+ "windows",
 ]
 
 [[package]]
@@ -2780,6 +2789,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "orrastra-color",
  "orrastra-field",
  "orrastra-gpu",
  "orrastra-slang",
@@ -2792,6 +2802,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "immutable-chunkmap",
+ "orrastra-color",
  "orrastra-store",
  "tempfile",
  "zip",
