@@ -202,7 +202,7 @@ pub(super) fn list() -> Vec<Command> {
                     let frame = a.frame().unwrap_or(first.frame);
                     let mut places = orrastra_nodes::places(&s.scene, Time { frame, ..first });
                     let ids: Vec<Name> = match a.given("names")? {
-                        Some(names) => names.iter().map(|n| super::object(s, n)).collect::<Result<_>>()?,
+                        Some(names) => names.iter().map(|n| super::find_object(s, n)).collect::<Result<_>>()?,
                         None => s.scene.objects().iter().map(|(id, _)| id.clone()).collect(),
                     };
                     let mut all = vec![];
@@ -619,7 +619,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
     match param {
         "parent" => match value.text().filter(|t| !t.trim().is_empty()) {
             Some(parent) => {
-                let parent = super::object(&edit.state, &parent.trim().into())?;
+                let parent = super::find_object(&edit.state, &parent.trim().into())?;
                 return parents::attach(edit, id, &parent);
             }
             None => return parents::let_go(edit, id),

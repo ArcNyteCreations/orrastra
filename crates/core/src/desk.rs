@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
-use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_scene::{Map, Name, Scene, Time, Value};
 use orrastra_store::Store;
 
+use crate::ai::Ai;
 use crate::commands::{Args, Command, Run, command, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
@@ -82,6 +83,17 @@ pub enum Who {
     Person,
     Script,
     Addon,
+    /// An AI, with this one of its scripts.
+    Ai(u64),
+}
+
+impl Who {
+    pub fn call(self) -> Option<u64> {
+        match self {
+            Who::Ai(call) => Some(call),
+            _ => None,
+        }
+    }
 }
 
 /// The steps done, oldest first, and those undone, the next one first.
@@ -132,6 +144,8 @@ enum Message {
     Ask(Ask),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
+    /// Takes back these scripts of an AI, if they are the last steps. The answer: what the steps were called.
+    TakeBackCalls(Vec<u64>, Option<Sender<Result<Vec<Name>, String>>>),
     /// Another scene, its file, the version it was asked for in place of, and whether it is in its file as it is.
     Put(Scene, Option<PathBuf>, u64, bool),
     /// A version is on disk.
@@ -250,6 +264,9 @@ struct Shared {
     store: Store,
     jobs: Jobs,
     engine: Engine,
+    /// The person has something in hand, and nobody else may change the scene under it.
+    held: AtomicBool,
+    ai: Ai,
     python: Python,
     scripts: Scripts,
     addons: Addons,
@@ -314,6 +331,8 @@ impl Desk {
                 store,
                 jobs,
                 engine,
+                held: AtomicBool::new(false),
+                ai: Ai::new(folders.as_ref().map(|f| f.local.join("ai")), rights.clone()),
                 python: Python::new(of_gb(rights.memory())),
                 scripts: Scripts::open(folders.as_ref().map(|f| f.person.join("scripts")), failed),
                 addons: Addons::new(addons, rights.clone()),
@@ -431,6 +450,15 @@ impl Desk {
         &self.shared.python
     }
 
+    pub fn ai(&self) -> &Ai {
+        &self.shared.ai
+    }
+
+    /// Whether the person is in the middle of a drag. What an AI did waits for its end.
+    pub fn hold(&self, held: bool) {
+        self.shared.held.store(held, Ordering::Release);
+    }
+
     pub fn scripts(&self) -> &Scripts {
         &self.shared.scripts
     }
@@ -460,6 +488,12 @@ impl Desk {
         match self.folders() {
             Some(folders) => events::start(self, folders, open),
             None => open(self),
+        }
+        if !self.safe()
+            && self.ai().was_on()
+            && let Err(e) = self.ai().set(self, true)
+        {
+            self.tell(&format!("AI programs can't connect: {e:#}"), true);
         }
         self.wake();
     }
@@ -518,6 +552,15 @@ impl Desk {
         self.tell_scene(Message::Ask(ask));
     }
 
+    /// The moment the person is at, in this scene.
+    pub fn time(&self, scene: &Scene) -> Time {
+        let first = Time::first(scene);
+        Time {
+            frame: self.frame().unwrap_or(first.frame),
+            ..first
+        }
+    }
+
     /// The frame the person is at now. Commands work on the scene as it is then.
     pub fn go_to(&self, frame: f64) {
         self.shared.frame.store(frame.to_bits(), Ordering::Release);
@@ -531,6 +574,11 @@ impl Desk {
     /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
     pub fn take_back(&self, drag: u64) {
         self.tell_scene(Message::TakeBack(drag));
+    }
+
+    /// Without someone who waits for the answer the person is told.
+    pub(crate) fn take_back_calls(&self, calls: Vec<u64>, answer: Option<Sender<Result<Vec<Name>, String>>>) {
+        self.tell_scene(Message::TakeBackCalls(calls, answer));
     }
 
     fn tell_scene(&self, what: Message) {
@@ -607,6 +655,7 @@ impl Desk {
             let _ = done.recv(); // a save that was just asked for is a job by now
         }
         self.shared.over.store(true, Ordering::Release);
+        self.ai().end();
         self.python().host().end();
         self.jobs().end();
         self.addons().end();
@@ -788,7 +837,16 @@ impl Desk {
         who: Who,
     ) -> Result<()> {
         let saved = made.saved.clone();
+        let ai = who.call().is_some();
+        let began = Instant::now();
         for round in 1.. {
+            while ai && self.shared.held.load(Ordering::Acquire) {
+                ensure!(
+                    began.elapsed() < Duration::from_secs(60),
+                    "The person has something in hand and does not let go. Try again later"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let (answer, put) = channel();
             let _ = self.to.send(Message::Script {
                 from,
@@ -796,7 +854,7 @@ impl Desk {
                 asked: asked.clone(),
                 name: name.into(),
                 who,
-                last: round == 5, // someone keeps dragging: the scene's thread does it, and they wait a moment
+                last: round >= 5, // someone keeps dragging: the scene's thread does it, and they wait a moment
                 answer,
             });
             let Some(newer) = put.recv()?.map_err(|e| anyhow!(e))? else {
@@ -1009,9 +1067,12 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         let began = Instant::now();
         let last = now.state.clone();
-        let mut tell = None;
+        let (mut tell, mut told) = (None, None);
         let mut happened = None;
-        let asked = matches!(message, Message::Ask(_) | Message::TakeBack(_));
+        let asked = matches!(
+            message,
+            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
+        );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
             Message::Here(done) => {
@@ -1031,6 +1092,16 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
                 ("undo".into(), Ok(()))
+            }
+            Message::TakeBackCalls(calls, answer) => {
+                let did = now.take_back_calls(desk, &calls);
+                match answer {
+                    Some(answer) => {
+                        told = Some((answer, did.map_err(|e| format!("{e:#}"))));
+                        ("undo".into(), Ok(()))
+                    }
+                    None => ("undo".into(), did.map(|_| ())),
+                }
             }
             Message::Put(_, file, over, _) if now.state.changed() && now.state.version != over => {
                 let name = file.map_or("The other scene".into(), |f| file_name(&f));
@@ -1075,13 +1146,20 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             } => {
                 let saved = made.saved.clone();
                 let fits = Arc::ptr_eq(&from, &now.state);
+                let held = who.call().is_some() && desk.shared.held.load(Ordering::Acquire);
                 let made = match (fits, last) {
+                    _ if held => Ok(None),
                     (true, _) => Ok(Some(*made)),
                     (_, true) => again(desk, &now.state, &asked).map(Some),
                     _ => Ok(None),
                 };
                 let said = match made {
-                    Ok(Some(edit)) => {
+                    Ok(Some(mut edit)) => {
+                        if who.call().is_some() {
+                            // what an AI picks is for its script alone
+                            edit.state.collections = now.state.collections.clone();
+                            edit.state.pick_again(&now.state.all_picked());
+                        }
                         // one tool is said as that tool, not as a script nobody can see into
                         let did = match &asked.commands[..] {
                             [(id, args)] => command(id).map(|c| Last::new(c, args.clone(), &now.state, &edit)),
@@ -1138,6 +1216,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         if let Some((answer, said)) = tell {
             let _ = answer.send(said); // the script may be gone
+        }
+        if let Some((answer, said)) = told {
+            let _ = answer.send(said);
         }
         desk.used(last);
     }
@@ -1372,6 +1453,32 @@ impl Now {
         self.undo.pop_back();
         self.redo = going.redo;
         desk.used(std::mem::replace(&mut self.state, going.before));
+    }
+
+    /// Takes back scripts of an AI, only when nobody did anything since the first of them.
+    fn take_back_calls(&mut self, desk: &Desk, calls: &[u64]) -> Result<Vec<Name>> {
+        let ours = |s: &Step| s.who.call().is_some_and(|c| calls.contains(&c));
+        let first = self.undo.iter().position(ours);
+        let first = first.ok_or_else(|| anyhow!("That is taken back already, or too long ago"))?;
+        let since: Vec<&str> = self
+            .undo
+            .range(first..)
+            .filter(|s| !ours(s))
+            .map(|s| &*s.name)
+            .collect();
+        ensure!(
+            since.is_empty(),
+            "Something else was done since, so it is not taken back: {}{}. Undo goes back step by step",
+            since[..since.len().min(3)].join(", "),
+            if since.len() > 3 { " and more" } else { "" }
+        );
+        ensure!(
+            !desk.shared.held.load(Ordering::Acquire),
+            "The person has something in hand. Try again in a moment"
+        );
+        let names = self.undo.range(first..).map(|s| s.name.clone()).collect();
+        self.back(desk, self.undo.len() - first, true);
+        Ok(names)
     }
 
     fn back(&mut self, desk: &Desk, steps: usize, undo: bool) {

@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Which files a script of an AI may name. A node that reads a file would let an AI read any file, so every text it puts into
+//! a scene is looked at: not only settings we know to be paths, because then a new one would be a hole until somebody
+//! remembered this list.
+
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
+
+use orrastra_scene::{Map, Name, Scene, Value};
+
+/// Settings that are no path whatever stands in them: what people call things, and programs in small languages that know no files. What stands in
+/// them is never taken for a path the scene names already either.
+const NO_PATHS: [&str; 2] = ["label", "code"];
+/// Settings that say where files are written, as type and setting. There only something new may be named.
+const WRITTEN: [(&str, &str); 1] = [("bake", "folder")];
+/// What keys are for here, in place of a type.
+const KEYED: &str = "keys";
+/// Names that are devices on Windows, in every folder.
+const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
+/// Longer than any path.
+const LONGEST: usize = 4096;
+
+pub struct Paths {
+    /// The scene's folder, without links in it. None: the scene has none, or one that holds more than a scene's things.
+    folder: Option<PathBuf>,
+}
+
+impl Paths {
+    /// `file` is the scene's.
+    pub fn new(file: Option<&Path>) -> Paths {
+        let folder = file.and_then(Path::parent).and_then(|f| f.canonicalize().ok());
+        let home = std::env::home_dir().and_then(|h| h.canonicalize().ok());
+        let wide = |f: &PathBuf| f.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(f));
+        Paths {
+            folder: folder.filter(|f| !wide(f)),
+        }
+    }
+
+    /// What `now` has that `before` had not and that would reach a file an AI may not name.
+    pub fn new_ones(&self, before: &Scene, now: &Scene) -> Vec<Name> {
+        let mut found: Vec<Name> = vec![];
+        let mut seen = HashSet::new();
+        let [objects, collections, tops, actions] = now.differs_beside(before);
+        let mut each = |kind: &str, all: Option<&Map>, old: Option<&Map>| {
+            let Some(all) = all else { return };
+            for (name, value) in all.iter().filter(|(n, v)| old.and_then(|o| o.get(n)) != Some(*v)) {
+                texts(name, value, &mut |setting, text| {
+                    let written = kind == KEYED || WRITTEN.contains(&(kind, setting));
+                    if seen.insert((Name::from(text), written)) && self.reaches_out(text, written) {
+                        found.push(text.into());
+                    }
+                });
+            }
+        };
+        for id in now.differs(before) {
+            let old = before.nodes().get(&id).map(|n| n.all());
+            if let Some(node) = now.nodes().get(&id) {
+                each(&node.kind, Some(node.all()), old);
+            }
+        }
+        for id in objects {
+            let old = before.objects().get(&id).map(|o| o.all());
+            each("", now.objects().get(&id).map(|o| o.all()), old);
+        }
+        for id in collections {
+            let old = before.collections().get(&id).map(|c| c.all());
+            each("", now.collections().get(&id).map(|c| c.all()), old);
+        }
+        for id in actions {
+            // a key can hold a text too, and is one of a setting that nothing here names: so the stricter rule for all
+            let old = before.actions().get(&id).map(|a| a.all());
+            each(KEYED, now.actions().get(&id).map(|a| a.all()), old);
+        }
+        for name in tops {
+            let all: Map = now.top(&name).map(|v| (name.clone(), v.clone())).into_iter().collect();
+            let old: Map = before
+                .top(&name)
+                .map(|v| (name.clone(), v.clone()))
+                .into_iter()
+                .collect();
+            each("", Some(&all), Some(&old));
+        }
+        if !found.is_empty() {
+            let named = named(before);
+            found.retain(|text| !named.contains(text));
+        }
+        found
+    }
+
+    /// The same for what an add-on is told.
+    pub fn in_inputs(&self, inputs: &Map) -> Vec<Name> {
+        let mut found = vec![];
+        for (name, value) in inputs.iter() {
+            texts(name, value, &mut |_, text| {
+                if self.reaches_out(text, true) {
+                    found.push(text.into());
+                }
+            });
+        }
+        found
+    }
+
+    fn reaches_out(&self, text: &str, written: bool) -> bool {
+        let text = text.trim();
+        if text.is_empty() || text.len() > LONGEST || text.contains(['\n', '\0']) {
+            return false;
+        }
+        // From here on by its letters alone: only looking at \\server\share would sign in there.
+        let parts = || text.split(['/', '\\']);
+        let drive = text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic();
+        let up = |p: &str| p.contains("..") && p.trim_matches(['.', ' ']).is_empty();
+        let device = |p: &str| {
+            let name = p.split(['.', ':']).next().unwrap_or_default().trim().to_lowercase();
+            let port = name.strip_prefix("com").or(name.strip_prefix("lpt"));
+            DEVICES.contains(&&*name)
+                || port.is_some_and(|n| {
+                    matches!(
+                        n,
+                        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+        };
+        if text.starts_with(['/', '\\']) || drive || text.contains("://") || parts().any(up) || parts().any(device) {
+            return !self.inside(text, written);
+        }
+        !self.within(Path::new(&text.replace('\\', "/")), written)
+    }
+
+    /// Whether a whole path lies in the scene's folder.
+    fn inside(&self, text: &str, written: bool) -> bool {
+        let Some(folder) = &self.folder else { return false };
+        // `canonicalize` gives \\?\C:\ on Windows, where people write C:\
+        let plain = |t: &str| PathBuf::from(t.strip_prefix(r"\\?\").unwrap_or(t));
+        let (path, whole) = (plain(text), plain(&folder.to_string_lossy()));
+        let same = |a: Component, b: Component| {
+            let of = |c: Component| c.as_os_str().to_string_lossy().to_lowercase();
+            a == b || cfg!(windows) && of(a) == of(b)
+        };
+        let mut rest = path.components();
+        whole.components().all(|c| rest.next().is_some_and(|r| same(r, c))) && self.within(rest.as_path(), written)
+    }
+
+    /// Whether a path from the scene's folder on stays there, also through links, and is none of what belongs to a scene.
+    fn within(&self, rest: &Path, written: bool) -> bool {
+        let Some(folder) = &self.folder else {
+            // A scene without a folder can't have a file beside it. A word that is no file here is no path.
+            return !rest.exists();
+        };
+        if rest
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return false;
+        }
+        let text = rest.to_string_lossy();
+        if let Some((file, _)) = text.split_once(':')
+            && folder.join(file).is_file()
+        {
+            return false; // on Windows another way to write that file's name
+        }
+        let whole = folder.join(rest);
+        if whole.symlink_metadata().is_err() && !written {
+            // Not there. What is above it can still be a link: name_####.png in a folder that is one.
+            let there = whole.ancestors().skip(1).find(|p| p.symlink_metadata().is_ok());
+            return there.is_none_or(|p| p.canonicalize().is_ok_and(|p| p.starts_with(folder)));
+        }
+        if written && whole.symlink_metadata().is_ok() {
+            return false;
+        }
+        let there = whole.ancestors().find(|p| p.symlink_metadata().is_ok());
+        let Some(real) = there.and_then(|p| p.canonicalize().ok()) else {
+            return false;
+        };
+        let Ok(rest) = real.strip_prefix(folder) else {
+            return false;
+        };
+        // hidden folders hold keys and histories, and a scene and what belongs to it is for Orrastra alone
+        rest.components().all(|c| {
+            let name = c.as_os_str().to_string_lossy().to_lowercase();
+            !name.starts_with('.') && !name.contains(".orrastra") && !name.ends_with(".orrun")
+        })
+    }
+}
+
+/// Every text in a value, with the setting it stands in. Settings can hold lists of things written as JSON: those too.
+fn texts(setting: &str, value: &Value, each: &mut dyn FnMut(&str, &str)) {
+    if NO_PATHS.contains(&setting) {
+        return;
+    }
+    match value {
+        Value::Text(text) => {
+            let read = || {
+                Value::read(text)
+                    .ok()
+                    .filter(|v| matches!(v, Value::List(_) | Value::Map(_)))
+            };
+            match text.trim_start().starts_with(['[', '{']).then(read).flatten() {
+                Some(inner) => texts(setting, &inner, each),
+                None => each(setting, text),
+            }
+        }
+        Value::List(all) => all.iter().for_each(|v| texts(setting, v, each)),
+        Value::Map(all) => all.iter().for_each(|(name, v)| texts(name, v, each)),
+        _ => {}
+    }
+}
+
+/// Every text the scene has already.
+fn named(scene: &Scene) -> HashSet<Name> {
+    let mut all = HashSet::new();
+    let mut add = |map: &Map| {
+        for (name, value) in map.iter() {
+            texts(name, value, &mut |_, text| {
+                all.insert(text.into());
+            });
+        }
+    };
+    scene.nodes().iter().for_each(|(_, n)| add(n.all()));
+    scene.objects().iter().for_each(|(_, o)| add(o.all()));
+    scene.collections().iter().for_each(|(_, c)| add(c.all()));
+    scene.actions().iter().for_each(|(_, a)| add(a.all()));
+    all
+}
+
+#[test]
+fn only_what_lies_beside_the_scene_can_be_named() {
+    let home = std::env::temp_dir().join(format!("orrastra-paths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let folder = home.join("film");
+    for made in ["film/maps", "film/.keys", "film/shot.orrastra.data", "secret"] {
+        std::fs::create_dir_all(home.join(made)).unwrap();
+    }
+    for made in [
+        "film/shot.orrastra",
+        "film/maps/rust.png",
+        "film/.keys/one",
+        "film/old.orrastra1",
+        "secret/plan.txt",
+    ] {
+        std::fs::write(home.join(made), "x").unwrap();
+    }
+    let paths = Paths::new(Some(&folder.join("shot.orrastra")));
+    let out = |text: &str| paths.reaches_out(text, false);
+    let whole = |rest: &str| folder.canonicalize().unwrap().join(rest).to_string_lossy().into_owned();
+    for fine in [
+        "maps/rust.png",
+        "maps/new_####.png",
+        "",
+        "Cd",
+        "0-9 20 40-60:2",
+        "a, b",
+        "0:0 0.5:1",
+        "comb",
+        "not rim",
+        &whole("maps/rust.png"),
+    ] {
+        assert!(!out(fine), "{fine}");
+    }
+    for bad in [
+        "../secret/plan.txt",
+        "maps/../../secret/plan.txt",
+        "maps\\..\\..\\secret",
+        "maps/.. /x",
+        "/etc/passwd",
+        "C:\\Users",
+        "c:notes.txt",
+        "\\\\server\\share\\x.png",
+        "//server/share/x.png",
+        "\\\\.\\pipe\\x",
+        "https://example.org/x.png",
+        "file:///etc/passwd",
+        "NUL",
+        "maps/con.png",
+        "com1",
+        "maps/rust.png::$DATA",
+        ".keys/one",
+        "shot.orrastra",
+        "shot.orrastra.data",
+        "old.orrastra1",
+        &whole("../secret/plan.txt"),
+        &whole(".keys/one"),
+        &format!("{}2/x.png", whole("").trim_end_matches(['/', '\\'])),
+    ] {
+        assert!(out(bad), "{bad}");
+    }
+    assert!(
+        paths.reaches_out("maps", true) && !paths.reaches_out("frames", true),
+        "only a new folder is written to"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(home.join("secret"), folder.join("way")).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/plan.txt"), folder.join("plan")).unwrap();
+        for bad in ["way/plan.txt", "way/####.png", "way", "plan"] {
+            assert!(out(bad), "{bad}");
+        }
+    }
+    let none = Paths::new(None);
+    assert!(none.reaches_out("/etc/passwd", false) && !none.reaches_out("Cd", false));
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -3,10 +3,10 @@
 //! host.py is the other end.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -33,6 +33,8 @@ struct Inner {
     family: Mutex<Option<Family>>,
     going: Mutex<Option<Going>>,
     number: Mutex<u64>,
+    /// Seconds a script of an AI may think. Its Python is walled in, and starts anew for each.
+    walled: Option<f64>,
     handed: Mutex<Option<Arc<Shared>>>, // what the script got last, until it surely has it open
 }
 
@@ -82,7 +84,17 @@ struct Process {
 impl Host {
     /// `memory` in bytes is all it may have; `addon` is what host.py has to know of one.
     pub fn new(who: &str, memory: u64, addon: Value) -> Host {
+        Host::of(who, memory, addon, None)
+    }
+
+    /// One for scripts of an AI, which can reach nothing but the tools (`orrastra-wall`).
+    pub fn walled(memory: u64, seconds: f64) -> Host {
+        Host::of("ai", memory, Value::Null, Some(seconds))
+    }
+
+    fn of(who: &str, memory: u64, addon: Value, walled: Option<f64>) -> Host {
         Host(Arc::new(Inner {
+            walled,
             who: format!("script {who}").into(),
             addon: Mutex::new(addon),
             memory: AtomicU64::new(memory),
@@ -98,6 +110,10 @@ impl Host {
     pub fn change(&self, memory: u64, addon: Value) {
         self.0.memory.store(memory, Ordering::Relaxed);
         *lock(&self.0.addon) = addon;
+    }
+
+    pub fn is_walled(&self) -> bool {
+        self.0.walled.is_some()
     }
 
     pub fn who(&self) -> &str {
@@ -180,14 +196,22 @@ impl Host {
         let how = [
             ("memory".into(), (memory as i64).into()),
             ("addon".into(), lock(&self.0.addon).clone()),
+            ("seconds".into(), self.0.walled.map_or(Value::Null, Value::from)),
         ];
         Value::Map(how.into_iter().collect()).write_short()
     }
 
     fn start(&self) -> Result<Process> {
-        let mut command = Command::new(program()?);
-        // -I: nothing from the folder or the settings of the person's own Python gets in the way.
-        command.args(["-I", "-u", "-X", "utf8", "-c", CODE]);
+        let walled = self.is_walled();
+        let mut command = Command::new(if walled { wall()? } else { program()? });
+        if walled {
+            // nothing of the person's settings, which can hold keys; Windows starts nothing without its own folder
+            let windows = std::env::var_os("SystemRoot");
+            command.env_clear().envs(windows.map(|w| ("SystemRoot", w)));
+        } else {
+            // -I: nothing from the folder or the settings of the person's own Python gets in the way.
+            command.args(["-I", "-u", "-X", "utf8", "-c", CODE]);
+        }
         let how = self.how();
         command.arg(&how);
         command
@@ -202,8 +226,8 @@ impl Host {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let child = command.spawn().context("Python, which runs scripts, would not start")?;
-        let mut child =
-            family::Whole::of(child, self.0.memory.load(Ordering::Relaxed)).context("Python can't be kept in hand")?;
+        let mut child = family::Whole::of(child, self.0.memory.load(Ordering::Relaxed), walled)
+            .context("Python can't be kept in hand")?;
         let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             bail!("Python can't be talked to");
         };
@@ -266,6 +290,10 @@ impl Turn {
                 bail!(Broken("The script handed over more than 64 MB at once"));
             }
             if !line.ends_with('\n') {
+                let ended = lock(&shared.family).as_mut().and_then(|f| f.child.try_wait().ok()?);
+                if self.0.is_walled() && ended.and_then(|e| e.code()) == Some(65) {
+                    bail!("It needed more memory than an AI's script may have"); // `OOM_EXIT_CODE` of monty
+                }
                 bail!(Broken("Python ended by itself"));
             }
             let said = match Value::read(&line) {
@@ -281,7 +309,9 @@ impl Turn {
                 lock(&shared.handed).take(); // host.py has opened it before it asks for more
             }
             if let Some(failed) = said.get("done") {
-                *lock(&shared.process) = Some(process);
+                if !self.0.is_walled() {
+                    *lock(&shared.process) = Some(process);
+                }
                 return Ok(match failed {
                     Value::Map(failed) => Some(failed.clone()),
                     _ => None,
@@ -320,6 +350,28 @@ fn send(to: &Mutex<ChildStdin>, what: Value) -> Result<()> {
     let line = what.write_short() + "\n";
     let sent = lock(to).write_all(line.as_bytes());
     sent.map_err(|_| Broken("Python ended by itself").into())
+}
+
+/// What runs the scripts of an AI. It lies beside the app; a test says where it is.
+fn wall() -> Result<PathBuf> {
+    if let Some(wall) = WALL.get() {
+        return Ok(wall.clone());
+    }
+    let name = format!("orrastra-wall{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe()?.with_file_name(name);
+    anyhow::ensure!(
+        beside.is_file(),
+        "{} is missing. Without it no script of an AI runs",
+        beside.display()
+    );
+    Ok(beside)
+}
+
+static WALL: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where `orrastra-wall` is when it is not beside the program.
+pub fn wall_is_at(path: &Path) {
+    let _ = WALL.set(path.into()); // the first word counts
 }
 
 /// The Python beside the app; for work on Orrastra itself, the one of `ORRASTRA_PYTHON` or Linux's own.

@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Draws pictures of the scene for AI programs. They have a way to the graphics card of their own, for as long as one takes, so
+//! the window draws on meanwhile, and an AI can look from where the person doesn't.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use orrastra_core::ai::{Shot, Shown as AiPicture};
+use orrastra_core::{Desk, Urgency};
+use orrastra_gpu::{Card, Turns};
+use orrastra_nodes::{Engine, Wrong};
+use orrastra_scene::{Map, Name, Value};
+use orrastra_view::{Parts, Shown, Viewer};
+
+use crate::view::eye_of;
+
+/// How long shapes may take that are not worked out yet. After that the picture says what is missing.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// Rows and columns of the rays that tell what is where in the picture, and how many shapes all of them may be tried on.
+const RAYS: [usize; 2] = [16, 24];
+const TRIES: usize = 40_000_000;
+/// Objects that are named.
+const NAMED: usize = 40;
+/// The picture comes in so many parts, so the window's own have not long to wait.
+const STRIPS: u32 = 8;
+
+/// Gives AI programs eyes. `card` is the name of the one the window draws on.
+pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
+    let (engine, card, one) = (desk.engine().clone(), card.clone(), Mutex::new(()));
+    desk.ai().eyes(move |shot| {
+        let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
+        let card = card.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        look(&engine, &card, shot)
+    });
+}
+
+fn look(engine: &Engine, card: &str, shot: &Shot) -> Result<AiPicture> {
+    static VERSION: AtomicU64 = AtomicU64::new(1);
+    let (scene, time) = (&shot.state.scene, shot.time);
+    let ask = |many: bool| {
+        let version = VERSION.fetch_add(1, Ordering::Relaxed);
+        let wants = move |scene: &_| if many { Parts::wants(scene, time) } else { vec![] };
+        engine.want("AI", version, scene, time, Urgency::Panel, wants);
+        version
+    };
+    let (version, began) = (ask(true), Instant::now());
+    let results = loop {
+        let results = engine.results("AI");
+        if results.version == version && (results.done || began.elapsed() > PATIENCE) {
+            break results;
+        }
+        ensure!(
+            began.elapsed() < 2 * PATIENCE,
+            "Orrastra has too much to do to draw a picture now"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let parts = Parts::of(scene, time, &results, &Parts::default(), || Ok(()));
+    ask(false); // nobody needs to hold them any longer
+    let parts = parts?;
+
+    let size = shot.size;
+    let wide = f64::from(size[0]) / f64::from(size[1]);
+    let mut camera = shot.camera;
+    let on = |object: &Name| shot.on.is_empty() || shot.on.contains(object);
+    if shot.framed {
+        let room = [[0.0; 2], [0.9 * wide, 0.9]];
+        if let Some((low, high)) = Parts::bounds(parts.all.iter().filter(|p| on(&p.object))) {
+            camera.frame(low, high, room);
+        } else if let Some(empty) = parts.empties.iter().find(|e| on(&e.object)) {
+            camera.frame(empty.frame.at, empty.frame.at, room);
+        }
+    }
+
+    let called = |id: &Name| match scene.objects().get(id).and_then(|o| o.label().cloned()) {
+        Some(label) if label != *id => format!("{label} ({id})"),
+        _ => id.to_string(),
+    };
+    let mut hits: HashMap<&Name, (usize, [f64; 2])> = HashMap::new();
+    let less = ((RAYS[0] * RAYS[1] * parts.all.len()) as f64 / TRIES as f64)
+        .sqrt()
+        .max(1.0);
+    let [rows, columns] = RAYS.map(|n| ((n as f64 / less) as usize).max(3));
+    for (row, column) in (0..rows).flat_map(|r| (0..columns).map(move |c| (r, c))) {
+        let [x, y] = [(column, columns), (row, rows)].map(|(i, n)| (i as f64 + 0.5) / n as f64);
+        let [from, way] = camera.ray([(x * 2.0 - 1.0) * wide, 1.0 - y * 2.0]);
+        if let Some((_, part)) = parts.hit_of(from, way, |_| true) {
+            let (many, at) = hits.entry(&part.object).or_default();
+            *many += 1;
+            *at = [at[0] + x, at[1] + y];
+        }
+    }
+    let all = (rows * columns) as f64;
+    let mut seen: Vec<_> = hits.iter().collect();
+    seen.sort_by_key(|(id, (many, _))| (std::cmp::Reverse(*many), Name::clone(id)));
+    let round = |x: f64| (x * 100.0).round() / 100.0;
+    let seen = seen.into_iter().take(NAMED).map(|(id, (many, at))| {
+        let at = at.map(|x| Value::from(round(x / *many as f64)));
+        let part = ("part_of_picture", round(*many as f64 / all).into());
+        let one = [
+            ("object", called(id).as_str().into()),
+            part,
+            ("at", Value::List(at.into())),
+        ];
+        Value::Map(one.into_iter().map(|(n, v)| (n.into(), v)).collect())
+    });
+    let mut about = Map::default();
+    about.set("seen", Value::List(seen.collect()));
+    // what was asked for and is not there says why, or an AI believes the picture
+    let why = |id: &Name| {
+        let Some(part) = parts.places.get(id).map(|i| &parts.all[*i as usize]) else {
+            return match parts.empties.iter().any(|e| e.object == *id) {
+                true => "has no shape",
+                false if scene.objects().get(id).is_some_and(|o| o.node().is_some()) => "hidden, or not worked out",
+                false => "hidden",
+            };
+        };
+        let middle = Parts::bounds([part].into_iter());
+        let middle = middle.map(|(low, high)| std::array::from_fn(|i| (low[i] + high[i]) / 2.0));
+        let [x, y, far] = camera.place(middle.unwrap_or_default());
+        match far > 0.0 && x.abs() < wide && y.abs() < 1.0 {
+            true => "covered by others, or too small to tell",
+            false => "outside the picture",
+        }
+    };
+    let missing: Map = shot
+        .on
+        .iter()
+        .take(NAMED)
+        .filter(|id| !hits.contains_key(id))
+        .map(|id| (called(id).as_str().into(), why(id).into()))
+        .collect();
+    if !missing.is_empty() {
+        about.set("not_seen", Value::Map(missing));
+    }
+    if !results.done {
+        about.set(
+            "unfinished",
+            "Some shapes are still worked out and missing here. Look again later".into(),
+        );
+    }
+    let failed = results.wrong.iter().filter_map(|(node, wrong)| match wrong {
+        Wrong::Failed(why) | Wrong::NotYet(why) => Some((node.clone(), Value::Text(why.clone()))),
+        Wrong::Waits(_) => None,
+    });
+    let failed: Map = failed.take(NAMED).collect();
+    if !failed.is_empty() {
+        about.set("nodes_that_fail", Value::Map(failed));
+    }
+
+    let shown = Shown {
+        parts: parts.clone(),
+        picked: [].into(),
+        active: None,
+        eye: eye_of(&camera),
+        colors: shot.colors,
+        grid: true,
+        axes: true,
+        xray: None,
+        hidden: Arc::default(),
+        hover: None,
+    };
+    let card = Arc::new(Card::open_named(None, card)?);
+    let (mut turns, mut viewer) = (Turns::new(&card)?, Viewer::new(&card)?);
+    for strip in 0..STRIPS {
+        let mut work = turns.begin(PATIENCE)?.context("The graphics card is too busy")?;
+        viewer.draw_part(&mut work, 0, &shown, size, strip, STRIPS)?;
+        work.send()?;
+    }
+    let pixels = viewer.picture(0).context("Nothing was drawn")?.read(&mut turns)?;
+    let pixels: Vec<u8> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    let mut png = vec![];
+    let mut writer = png::Encoder::new(&mut png, size[0], size[1]);
+    writer.set_color(png::ColorType::Rgb);
+    writer.set_depth(png::BitDepth::Eight);
+    writer.write_header()?.write_image_data(&pixels)?;
+    Ok(AiPicture { png, about })
+}

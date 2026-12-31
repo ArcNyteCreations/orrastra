@@ -3,6 +3,8 @@
 //! just as the program does.
 
 mod addons;
+mod ai;
+mod ai_eyes;
 mod bars;
 mod dragging;
 mod form;
@@ -214,6 +216,7 @@ struct Inside {
     listing: bool,
     memory: Memory,
     scripting: script::Scripting,
+    ai: ai::Page,
     /// The add-on that is shown.
     addon: Option<Name>,
     /// What waits because it would take away a scene that may not be saved.
@@ -453,6 +456,7 @@ impl Window {
                 listing: false,
                 memory: Memory::default(),
                 scripting: Default::default(),
+                ai: ai::Page::new(&desk),
                 addon: None,
                 leaving: None,
                 closed: false,
@@ -633,6 +637,7 @@ impl Window {
 
     /// Which cards there are, and which one draws.
     pub fn draws_on(&mut self, cards: Cards) {
+        self.inside.ai.draws_on(&cards.name);
         self.inside.cards = cards;
     }
 
@@ -744,6 +749,7 @@ impl Inside {
         if std::mem::take(&mut self.look.run_selection) {
             self.run_page(true);
         }
+        self.ai_goes_on(ui);
         let reading = self.desk.reading();
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
@@ -822,6 +828,7 @@ impl Inside {
             self.bottom_bar(ui, rest.cut_bottom(42.0));
             rest.top(3.0);
             rest.cut_bottom(3.0);
+            self.ai_asks(ui, &mut rest);
             if !self.on_page() {
                 self.trust_bar(ui, &mut rest);
             }
@@ -837,6 +844,9 @@ impl Inside {
         }
         if self.window == self.front {
             self.message_clicked(ui);
+        }
+        if self.window != 0 && self.window == self.front {
+            self.ai_asks(ui, &mut rest);
         }
         if self.on_page() {
             self.placed.remove(&self.window);

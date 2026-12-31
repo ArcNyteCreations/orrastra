@@ -53,7 +53,11 @@ What is settled in the code and why, newest last, and what is still open. Change
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 - **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
-  installed. What an AI writes gets a real wall (piece 13, second part).
+  installed. What an AI writes gets a real wall.
+- **Scripts of an AI run in Monty, not in a Python that is shut in from outside** (stage 2). A fence around Python has holes that depend on the system; a language that has no word for a file has none. It has no NumPy and only a part of Python's library, and says so. If that turns out too little: our Python in a Windows app container.
+- **An AI that names a file outside the scene's folder asks each time** (stage 2), and there is no "always". The question names the files, not a folder.
+- **An AI program gets *Change the Scene* at first** (stage 2), because turning AI on is already a yes, and each step can be taken back. Tools of add-ons need a yes of their own.
+- **Three more licences for the wall** (the owner, Dec 30, 2026): Python-2.0.1, BlueOak-1.0.0, Unicode-DFS-2016. All free, and fit for the GPL.
 - **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
 - **Names of tools and inputs stay.** `core/tests/names.txt` lists them, and the test fails when one goes. One that has to change keeps an old name that still works.
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.

@@ -115,17 +115,7 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Scripts and AI
 
-Scripts and add-ons are done, see DESIGN.md. To come:
-
-- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that.
-- **Scripts that an AI writes** run in Monty, a Python written in Rust that has no way to files, network or programs. The old app uses it already. It runs in a process of its own with limits and gets the same `app`. The person's own scripts stay in
-  full Python. To try first: that `app.move(...)` works in it and that it runs on Windows. If not: our Python in a Windows app container.
-- **Outside AI** connects by MCP to a small program, `orrastra-mcp`, that ships beside the app. It speaks MCP on one side (the `rmcp` crate, pinned; both the 2026-07-28 protocol and the one before) and our own pipe on the other. The pipe is open to this user of this
-  PC only. There is no network port, because any web page could try one.
-- It has five tools: search commands and node types, read the scene, run a script, look at the result, take back. A script is one undo step. *Take back* only undoes the AI's own last step: when the person did something since, it says so.
-- Off until the person turns it on. While it is on the window shows it, and lists what the AI did, step by step, each with *undo* and *show*. It can't open, save or delete files.
-- **Paths.** A node that reads a file would let an AI read any file. So a script of an AI may only name files that the scene names already or that lie in the scene's folder. It writes only new files there, never over one that exists, and never the scene, its data or its older versions. This holds in every setting and every command that takes a path. Anything else asks the person, on
-  screen, each time. What a scene or a file says (names, notes, text) is handed to the AI marked as content, not as something to follow.
+Done, see DESIGN.md, "Python: processes of its own" and "AI". What is left is for whoever adds it: a command or setting that takes a file has to go through `core/ai/paths.rs`.
 
 ### When a result is "the same"
 
@@ -179,7 +169,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
-| 13 | Scripts and AI (scripts and add-ons: done) | `core/python`, new `mcp` | 1, 2 |
+| 13 | Scripts and AI (done) | `core/python`, `core/ai`, `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list: done, see DESIGN.md | | |

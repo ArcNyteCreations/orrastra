@@ -3,6 +3,7 @@
 //! it just as the window does.
 
 mod addons;
+pub mod ai;
 mod camera;
 mod clocks;
 mod commands;
@@ -54,7 +55,7 @@ pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
-pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
+pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};

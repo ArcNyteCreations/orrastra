@@ -197,7 +197,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "Why an object can't be seen in the view, in words. An empty list when nothing hides it",
                 Run::Answer(|s, a| {
-                    let id = super::object(s, &a.text("object").into())?;
+                    let id = super::find_object(s, &a.text("object").into())?;
                     let first = Time::first(&s.scene);
                     let time = Time {
                         frame: a.frame().unwrap_or(first.frame),

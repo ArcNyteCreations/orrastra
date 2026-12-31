@@ -637,6 +637,29 @@ impl Scene {
         all
     }
 
+    /// The same for objects, collections, the scene's own settings by the names of the file, and actions. An object whose keys
+    /// are others is another one too.
+    pub fn differs_beside(&self, other: &Scene) -> [BTreeSet<Name>; 4] {
+        let mut all = [const { BTreeSet::new() }; 4];
+        apart(self.objects.iter(), other.objects.iter(), |id| {
+            all[0].insert(id.clone());
+        });
+        apart(self.collections.iter(), other.collections.iter(), |id| {
+            all[1].insert(id.clone());
+        });
+        apart(self.actions.iter(), other.actions.iter(), |action| {
+            all[0].extend(self.objects_acting(action).cloned());
+            all[3].insert(action.clone());
+        });
+        let names = self.top.iter().chain(other.top.iter()).map(|(name, _)| name);
+        all[2].extend(
+            names
+                .filter(|n| ***n != *"graph" && self.top(n) != other.top(n))
+                .cloned(),
+        );
+        all
+    }
+
     // What follows changes this copy.
 
     pub fn set_node(&mut self, name: &str, node: Node) {

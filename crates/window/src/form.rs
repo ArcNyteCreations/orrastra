@@ -386,6 +386,7 @@ impl Inside {
                         Who::Person => "",
                         Who::Script => "Script",
                         Who::Addon => "Add-on",
+                        Who::Ai(_) => "AI",
                     };
                     let w = ui.width(by, Face::Plain, t::SMALL);
                     ui.label(line.cut_right(w), by, Face::Plain, t::SMALL, t::CYAN);

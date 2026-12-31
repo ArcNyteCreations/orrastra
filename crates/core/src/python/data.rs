@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Ids};
-use orrastra_nodes::{Data, Time, Want, Wrong};
+use orrastra_nodes::{Data, Time, Want, Wrong, at, places};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Block;
 
@@ -17,6 +17,11 @@ use super::Host;
 use super::shared::Shared;
 use crate::commands::Args;
 use crate::{Desk, Urgency};
+
+/// Objects whose distances to each other are measured: every one to every other.
+const PAIRS: usize = 30;
+/// Numbers an AI's script gets at once.
+const MOST_WRITTEN: i64 = 200_000;
 
 const DOMAINS: [(&str, Domain); 4] = [
     ("point", Domain::Point),
@@ -46,6 +51,9 @@ pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> 
     };
     let blocks = column.blocks();
     let rows = shape.rows(kind(domain)).many() as i64;
+    if host.is_walled() {
+        return written_out(column, rows, size);
+    }
     let mut sides = vec![Value::Int(rows)];
     sides.extend((size > 1).then_some(Value::Int(size as i64)));
     let mut name = String::new();
@@ -60,6 +68,33 @@ pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> 
         ("shape", Value::List(sides.into())),
     ];
     Ok(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()))
+}
+
+/// The same for a script of an AI, whose Python can't look into shared memory.
+fn written_out(column: &Column, rows: i64, size: usize) -> Result<Value> {
+    ensure!(
+        rows * size as i64 <= MOST_WRITTEN,
+        "It has {rows} rows. A script of an AI gets {MOST_WRITTEN} numbers at once at most; app.measure tells sizes and places"
+    );
+    let mut all = vec![];
+    for block in column.blocks() {
+        let bytes = block.read()?;
+        match column.kind {
+            ColumnKind::Real(_) => {
+                let all_of = bytes.as_chunks().0.iter();
+                all.extend(all_of.map(|b| Value::from(f64::from(f32::from_ne_bytes(*b)))));
+            }
+            ColumnKind::Whole => {
+                let all_of = bytes.as_chunks().0.iter();
+                all.extend(all_of.map(|b| Value::Int(i64::from_ne_bytes(*b))));
+            }
+            ColumnKind::Yes => all.extend(bytes.iter().map(|b| Value::Bool(*b != 0))),
+        }
+    }
+    if size > 1 {
+        all = all.chunks(size).map(|row| Value::List(row.into())).collect();
+    }
+    Ok(Value::List(all.into()))
 }
 
 /// The answer to `list_data`: how many points, corners and faces there are, and what each of them has.
@@ -106,14 +141,108 @@ fn columns(shape: &Geometry, domain: &str) -> Vec<(Name, Column)> {
 
 /// The shape of an object, or what a node gives, worked out now. In its own space: nothing of the object's place is in it.
 fn shape(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Arc<Geometry>> {
-    static ROUND: AtomicU64 = AtomicU64::new(1);
     let (node, name) = shown(scene, args)?;
-    let want = Want {
-        node: node.clone(),
-        facts: false,
-    };
+    match worked_out(desk, scene, time(scene, args), Want { node, facts: false }, &name, host)? {
+        Data::Geometry(shape) => Ok(shape),
+        Data::Field(_) => bail!("{name} is a solid without points"),
+        _ => bail!("{name} has no points"),
+    }
+}
+
+/// The boxes of objects in the scene, and how every two of them lie to each other.
+pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
+    let objects = measured(args)?;
+    let time = time(scene, args);
+    let mut places = places(scene, time);
+    let mut boxes: Vec<(Name, [f64; 3], [f64; 3])> = vec![];
+    let (mut all, mut each) = (vec![], vec![]);
+    let rounded = |x: [f64; 3]| Value::from(x.map(|x| (x * 1e6).round() / 1e6));
+    for id in objects {
+        let (object, label) = (scene.objects().get(&id), scene.label(&id).clone());
+        let object = object.ok_or_else(|| anyhow!("There is no object {id}"))?;
+        let own = match object.node() {
+            None => None,
+            Some(node) => match still(scene, node, time).bounds(node) {
+                Some((low, high)) => Some([low, high]),
+                None => match worked_out(
+                    desk,
+                    scene,
+                    time,
+                    Want {
+                        node: node.clone(),
+                        facts: true,
+                    },
+                    &label,
+                    host,
+                )? {
+                    Data::Facts(facts) => facts.bounds.map(|b| b.map(|p| p.map(f64::from))),
+                    _ => None,
+                },
+            },
+        };
+        let mut said = vec![("id", Value::Text(id.clone())), ("label", Value::Text(label))];
+        if let Some((own, place)) = own.zip(places.world(&id)) {
+            let corner = |i: usize| place.point(std::array::from_fn(|k| own[i >> k & 1][k]));
+            let (mut low, mut high) = (corner(0), corner(0));
+            for i in 1..8 {
+                let c = corner(i);
+                low = std::array::from_fn(|k| low[k].min(c[k]));
+                high = std::array::from_fn(|k| high[k].max(c[k]));
+            }
+            said.extend([
+                ("low", rounded(low)),
+                ("high", rounded(high)),
+                ("size", rounded(std::array::from_fn(|k| high[k] - low[k]))),
+            ]);
+            boxes.push((id, low, high));
+        }
+        all.push(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()));
+    }
+    for (i, (a, low, high)) in boxes.iter().enumerate().take(PAIRS) {
+        for (b, other_low, other_high) in boxes.iter().take(PAIRS).skip(i + 1) {
+            let gap: [f64; 3] = std::array::from_fn(|k| (other_low[k] - high[k]).max(low[k] - other_high[k]));
+            let far = gap.map(|g| g.max(0.0).powi(2)).iter().sum::<f64>().sqrt();
+            let said = [
+                ("a", Value::Text(a.clone())),
+                ("b", Value::Text(b.clone())),
+                ("gap", rounded(gap)), // less than nothing: so far into each other
+                ("apart", ((far * 1e6).round() / 1e6).into()),
+                ("overlap", gap.iter().all(|g| *g < -1e-6).into()),
+            ];
+            each.push(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()));
+        }
+    }
+    let said = [("objects", all), ("pairs", each)];
+    Ok(Value::Map(
+        said.into_iter()
+            .map(|(n, v)| (n.into(), Value::List(v.into())))
+            .collect(),
+    ))
+}
+
+/// The scene with the steps of a shape as they are at this moment.
+fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
+    let mut still = scene.clone();
+    for id in scene.steps(node, 1000) {
+        let step = scene.nodes().get(&id).filter(|n| !scene.driven(n.all()).is_empty());
+        if let Some(step) = step {
+            still.set_node(&id, (at(time).node)(scene, &id, step, time).into_owned());
+        }
+    }
+    still
+}
+
+fn measured(args: &Args) -> Result<Vec<Name>> {
+    let all = args.0.get("objects").and_then(Value::list).unwrap_or_default();
+    ensure!(!all.is_empty(), "Which objects? Give them as objects=[...]");
+    Ok(all.iter().filter_map(|v| Some(v.text()?.into())).collect())
+}
+
+/// What a node gives at this moment.
+fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, name: &Name, host: &Host) -> Result<Data> {
+    static ROUND: AtomicU64 = AtomicU64::new(1);
     let who = host.who();
-    let (round, engine, time) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine(), time(scene, args));
+    let (round, engine) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine());
     let wants = vec![want.clone()];
     engine.want(who, round, scene, time, Urgency::Hand, move |_| wants);
     let _over = Over(desk, who, scene, time);
@@ -130,11 +259,7 @@ fn shape(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Arc<Geo
                     None => format!("{name} has nothing to read"),
                 });
             };
-            return match data.first() {
-                Some(Data::Geometry(shape)) => Ok(shape.clone()),
-                Some(Data::Field(_)) => bail!("{name} is a solid without points"),
-                _ => bail!("{name} has no points"),
-            };
+            return Ok(data.first().cloned().unwrap_or(Data::Nothing));
         }
         std::thread::sleep(Duration::from_micros(200));
     }
@@ -166,8 +291,19 @@ fn shown(scene: &Scene, args: &Args) -> Result<(Name, Name)> {
 /// Stands for all that the numbers of a shape come from. The same sum: the same numbers.
 pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
     let mut hash = DefaultHasher::new();
-    let node = shown(scene, args)?.0;
-    desk.engine().key(scene, time(scene, args), &node).hash(&mut hash);
+    let time = time(scene, args);
+    if args.0.get("objects").is_some() {
+        let mut places = places(scene, time);
+        for id in measured(args)? {
+            let place = places.world(&id).map(|w| w.value().write_short());
+            (&id, scene.label(&id), place).hash(&mut hash);
+            let node = scene.objects().get(&id).and_then(|o| o.node().cloned());
+            node.map(|node| desk.engine().key(scene, time, &node)).hash(&mut hash);
+        }
+    } else {
+        let node = shown(scene, args)?.0;
+        desk.engine().key(scene, time, &node).hash(&mut hash);
+    }
     Ok(hash.finish())
 }
 
