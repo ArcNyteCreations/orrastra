@@ -78,12 +78,8 @@ jobs:
           key: cargo-about-0.9.3
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
-      - name: Build
+      - name: Build, and gather the licences of everything inside beside it
         id: build
-        run: cargo build --release --locked
-      - name: Open the window and look at it
-        run: ci/see-window.ps1 target/release/orrastra.exe pictures
-      - name: Pack, with the licences of everything inside
         shell: bash
         run: |
           cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -94,6 +90,13 @@ jobs:
           licences app dist/THIRD_PARTY_LICENCES.txt & app=$!
           licences mcp dist/THIRD_PARTY_LICENCES_AI.txt & mcp=$!
           licences cutting cutting/THIRD_PARTY_LICENCES.txt & cutting=$!
+          cargo build --release --locked
+          wait $app; wait $mcp; wait $cutting  # each stops the build when it failed
+      - name: Open the window and look at it
+        run: ci/see-window.ps1 target/release/orrastra.exe pictures
+      - name: Pack
+        shell: bash
+        run: |
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
           cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
@@ -110,7 +113,6 @@ jobs:
           printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
           echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
           cp dist/README.txt cutting/
-          wait $app; wait $mcp; wait $cutting  # each stops the build when it failed
       - name: Play the speed trial with what is packed (the software driver draws, so only the stops mean something)
         run: |
           $app = Start-Process dist/orrastra.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt
