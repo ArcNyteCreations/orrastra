@@ -22,6 +22,8 @@ pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
+    /// What a person knows it by.
+    pub title: Name,
     pub key: Key,
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
@@ -78,6 +80,7 @@ impl Spec {
         };
         Arc::new(Spec {
             node: self.node.clone(),
+            title: self.title.clone(),
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
@@ -224,7 +227,8 @@ impl Plan {
             let Some((here, at, before, _)) = path.pop() else { break };
             on_path.remove(&key(&here, at));
             let spec = if circle.contains(&key(&here, at)) {
-                cannot(&here, Wrong::Failed(CIRCLE.into()))
+                let title = self.within.scene.title(&here);
+                cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
                 self.make(&here, at, before)
             };
@@ -301,7 +305,7 @@ impl Plan {
             let out = match out {
                 Some(None) => continue,
                 Some(Some(out)) => out,
-                None if scene.nodes().get(&wire.from).is_none() => continue,
+                None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
@@ -312,10 +316,12 @@ impl Plan {
     }
 
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
+        let title = self.within.scene.title(name);
         let now = self.time_at(at);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
                 node: name.clone(),
+                title,
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
@@ -324,15 +330,17 @@ impl Plan {
         }
         let scene = &self.within.scene;
         let Some(node) = scene.nodes().get(name) else {
-            return cannot(name, Wrong::Failed("It is not in the scene".into()));
+            // only its wires are left
+            let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
+            return cannot(name, title, Wrong::Failed("It is not in the scene".into()));
         };
         let Some(kind) = kind(&node.kind) else {
-            return cannot(name, Wrong::NotYet(node.kind.clone()));
+            return cannot(name, title, Wrong::NotYet(node.kind.clone()));
         };
         let code = match self.codes.get(&*kind.id) {
             Some(code) => *code,
             None if skips(kind) => &SKIPPED,
-            None => return cannot(name, Wrong::NotYet(kind.name.clone())),
+            None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind
@@ -342,18 +350,25 @@ impl Plan {
         let settings: Vec<Value> = settings.collect();
         let muted = is_muted(node);
         let changes = moves(scene, node);
-        let reads_time = |how| !muted && code.reads.contains(&how);
-        let mut time = reads_time(Reads::Time).then_some(now);
-        let mut frames = if time.is_some() { Frames::NONE } else { Frames::ALL };
-        if reads_time(Reads::Motion) {
-            let get = |id: &str| -> &Value {
-                let at = kind.settings.iter().position(|s| *s.id == *id);
-                &settings[at.expect("a setting of this type")]
-            };
-            frames = still_frames(&get, now);
-            // one frame stands for all at which it is still, so they share a key
-            let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
-            time = Some(now.at(frame.unwrap_or(now.frame)));
+        let setting = |id: &str| -> &Value {
+            let at = kind.settings.iter().position(|s| *s.id == *id);
+            &settings[at.expect("a setting of this type")]
+        };
+        let (mut time, mut frames) = (None, Frames::ALL);
+        for reads in code.reads.iter().filter(|_| !muted) {
+            match reads {
+                Reads::Time => (time, frames) = (Some(now), Frames::NONE),
+                Reads::TimeUnless0(id) if setting(id).number() != Some(0.0) => {
+                    (time, frames) = (Some(now), Frames::NONE);
+                }
+                Reads::Motion => {
+                    frames = still_frames(&setting, now);
+                    // one frame stands for all at which it is still, so they share a key
+                    let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
+                    time = Some(now.at(frame.unwrap_or(now.frame)));
+                }
+                Reads::TimeUnless0(_) | Reads::File(_) => {}
+            }
         }
         let mut files = vec![];
         let (mut by_wire, mut by_frame) = (false, false);
@@ -442,6 +457,7 @@ impl Plan {
         }
         Spec {
             node: name.clone(),
+            title,
             key: key.done(),
             how,
             inputs,
@@ -463,14 +479,16 @@ fn is_muted(node: &Node) -> bool {
 
 const CIRCLE: &str = "Its wires go in a circle";
 
-fn cannot(node: &Name, why: Wrong) -> Spec {
+fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
     let mut key = KeyMaker::new("cannot");
     match &why {
         Wrong::Failed(text) => key.number(0).text(text),
         Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
     };
+    key.text(&title);
     Spec {
         node: node.clone(),
+        title,
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],

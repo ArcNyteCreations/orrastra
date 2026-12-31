@@ -107,7 +107,7 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
-- **Triangles** (`view/mesh.rs`) are a second sort of body: the faces of a geometry, today flat and without colors of their own. The card draws one mesh in all its places with one call, and a tree of boxes finds the triangle under a ray.
+- **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
@@ -172,6 +172,19 @@ can show one node, each with its own place and origin.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
+
+## Points, curves and copies
+
+- **A geometry** (`geometry::Geometry`) has points, corners, faces and itself as rows of columns. A face is closed; a curve is the same but open. Named groups are columns of yes and no, and names are columns of text.
+- **Copies are points.** A geometry has a list of things, and the attribute `instance` of a point says for which of them it stands, `axes_x`, `axes_y`, `axes_z` how it is turned and sized: the old app's names. So what moves, sorts or deletes points does it to copies, a million copies cost a million points, and copies of copies work. A node that
+  asks for its input with `Call::geometry` gets them as points and faces of their own; one that knows copies asks with `Call::with_copies`.
+- **Ids of copies.** A scattered point's id comes from the seed and its number, a copy keeps the id of its point, and it stays through deleting, sorting and moving. A change made to one copy by hand is to hang on that id. The old Scatter deals all places anew when its count changes; so does ours, to give the same answers.
+- **Chance** is NumPy's generator (`geometry/random.rs`), number for number, checked against what the old app drew. For many rows each block jumps to its own place in the row of numbers.
+- **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
+  stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
+- **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
+  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
+- **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
 
 ## Memory and disk
 

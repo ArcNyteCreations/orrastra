@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
 
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, MeshKind, Ray};
 
 /// A recipe is searched cell by cell only from here on: for fewer steps, looking at all of them is quicker.
 const FEW: usize = 5;
@@ -16,7 +16,7 @@ pub struct Body {
     shape: Shape,
     /// The steps, their points, and what [`Recipe::speed_up`] adds.
     packed: Vec<Packed>,
-    /// Steps, or corners of triangles.
+    /// Steps, or the corners that are drawn.
     pub(crate) many: u32,
     /// What it is looked up by.
     word: u64,
@@ -118,13 +118,13 @@ impl Body {
         Body::new(Shape::Round(round), packed, 1, unit, reach.map(|r| -r), reach, cells)
     }
 
-    /// From triangles in millimeters.
+    /// From triangles, lines or dots in millimeters.
     pub fn mesh(mut mesh: Mesh) -> Option<Body> {
         let (low, high) = mesh.bounds()?;
         let unit = unit(low, high);
         mesh.points.iter_mut().flat_map(|p| &mut p.at).for_each(|x| *x /= unit);
         let (low, high) = mesh.bounds()?;
-        let many = mesh.triangles.len() * 3;
+        let many = mesh.drawn();
         let cells = Cells {
             low: [0.0; 3],
             size: 1.0,
@@ -162,7 +162,7 @@ impl Body {
         Ok(())
     }
 
-    /// What the card gets: the steps, or the points and corners of triangles.
+    /// What the card gets: the steps, or the points and corners of a mesh.
     pub(crate) fn data(&self) -> [&[u8]; 2] {
         match &self.shape {
             Shape::Mesh(mesh) => mesh.data(),
@@ -170,8 +170,11 @@ impl Body {
         }
     }
 
-    pub(crate) fn is_mesh(&self) -> bool {
-        matches!(self.shape, Shape::Mesh(_))
+    pub(crate) fn mesh_kind(&self) -> Option<MeshKind> {
+        match &self.shape {
+            Shape::Mesh(mesh) => Some(mesh.kind),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_round(&self) -> bool {
@@ -183,11 +186,26 @@ impl Body {
         matches!(&self.shape, Shape::Recipe(r) if much(r) > FEW || r.steps.iter().any(|s| s.seam.size > 0.0))
     }
 
-    /// Where a ray meets it, all in its units.
-    pub fn hit(&self, from: V3, way: V3) -> Option<f32> {
+    /// Where a ray meets it, all in millimeters.
+    pub(crate) fn hit(&self, ray: Ray) -> Option<f32> {
+        let ray = Ray {
+            from: scale(ray.from, 1.0 / self.unit),
+            near: ray.near / self.unit,
+            ..ray
+        };
+        let enter = ray.enter(self.low, self.high)?;
+        // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+        let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
+        let far = self.meets(ray.after(enter))?;
+        Some((enter + far) * self.unit)
+    }
+
+    /// The same in its own unit.
+    fn meets(&self, ray: Ray) -> Option<f32> {
+        let Ray { from, way, .. } = ray;
         match &self.shape {
             Shape::Recipe(r) => r.hit(from, way).map(|h| h.far),
-            Shape::Mesh(mesh) => mesh.hit(from, way),
+            Shape::Mesh(mesh) => mesh.hit(ray),
             Shape::Round(r) => {
                 let mut far = 0.0;
                 let most = dot(from, from).sqrt() + 2.0 * dot(self.high, self.high).sqrt();

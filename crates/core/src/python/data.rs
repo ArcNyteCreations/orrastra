@@ -43,6 +43,7 @@ pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> 
         ColumnKind::Real(n) => ("f", n),
         ColumnKind::Whole => ("q", 1),
         ColumnKind::Yes => ("?", 1),
+        ColumnKind::Text => bail!("{name} holds text, and a script can only read numbers so far"),
     };
     let blocks = column.blocks();
     let rows = shape.rows(kind(domain)).many() as i64;
@@ -71,6 +72,7 @@ pub(crate) fn list_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) ->
             ColumnKind::Real(_) => "vector",
             ColumnKind::Whole => "whole number",
             ColumnKind::Yes => "yes or no",
+            ColumnKind::Text => "text",
         };
         let has = columns(&shape, name).into_iter().map(|(n, c)| (n, size(&c).into()));
         let said = [

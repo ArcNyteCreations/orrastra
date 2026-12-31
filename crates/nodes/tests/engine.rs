@@ -177,7 +177,7 @@ fn what_fails_says_why() {
         wire(&mut scene, &format!("{before}.geometry"), &format!("{name}.geometry"));
     }
     node(&mut scene, "breaks", "attribute_promote", []);
-    node(&mut scene, "later", "scatter", []);
+    node(&mut scene, "later", "lightning", []);
     node(&mut scene, "alone", "value_position_set", []);
     node(&mut scene, "ring", "field_transform", []);
     node(&mut scene, "ring2", "field_transform", []);
@@ -190,7 +190,7 @@ fn what_fails_says_why() {
     assert_eq!(why("next"), Some(Wrong::Waits("fails".into())));
     assert_eq!(why("last"), Some(Wrong::Waits("fails".into())));
     assert_eq!(why("breaks"), failed("Something in it broke"));
-    assert_eq!(why("later"), Some(Wrong::NotYet("Distribute Points on Faces".into())));
+    assert_eq!(why("later"), Some(Wrong::NotYet("Lightning".into())));
     assert_eq!(why("alone"), failed("Nothing is wired into geometry"));
     assert_eq!(why("ring"), failed("Its wires go in a circle"));
     assert_eq!(why("grid"), None);
@@ -624,7 +624,9 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
             "whether the view waits for it while playing"
         );
         match (&outcome.wrong, outcome.data.as_deref()) {
-            (None, Some([Data::Value(long)])) => Ok(Evaluator::new(std::slice::from_ref(long)).run(0, 1, &[])[0][0]),
+            (None, Some([Data::Value(long)])) => {
+                Ok(Evaluator::new(std::slice::from_ref(long), |_| false).run(0, 1, 1, &[])[0][0])
+            }
             _ => Err(format!("{:?}", results.wrong)),
         }
     };

@@ -7,6 +7,11 @@ use crate::Name;
 const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const MARK: char = '~';
 
+/// Whether it was drawn by chance, and so says nothing to a person.
+pub fn is_id(name: &str) -> bool {
+    name.starts_with(MARK)
+}
+
 /// An id of its own for each 128 bits of chance.
 pub fn new_id(chance: u128) -> Name {
     let digits = (0..26).rev().map(|i| DIGITS[(chance >> (5 * i)) as usize & 31] as char);
