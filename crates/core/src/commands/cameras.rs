@@ -296,7 +296,7 @@ fn put_render(edit: &mut Edit, name: &str, value: Value) {
 }
 
 /// The camera that is meant: by its node, its object or its name. The picked one when none is named, else the one in use.
-fn find(state: &State, name: &str, frame: f64) -> Result<Name> {
+pub(crate) fn find(state: &State, name: &str, frame: f64) -> Result<Name> {
     let scene = &state.scene;
     let known = camera::cameras(scene);
     if name.is_empty() {
