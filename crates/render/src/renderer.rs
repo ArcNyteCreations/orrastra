@@ -30,15 +30,13 @@ const TELLS: Duration = Duration::from_millis(200);
 /// or two, since a driver can't be stopped in that; only one that does not answer takes as long as this.
 const LETS_GO: Duration = Duration::from_secs(5);
 
-/// One picture that moves has all of its pixels before the next begins, unless that takes longer than this.
-const HOLDS: Duration = Duration::from_millis(100);
-
 /// How an order stands to those before and after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follows {
     /// To none: it begins with a first look at once, without shadows.
     None,
-    /// One of many while something moves. It is shown once every pixel has a sample, and the next one waits for that.
+    /// One of many while something moves. It is shown once every pixel has a sample, and the next one waits for that however long it takes:
+    /// else nothing would be shown at all when orders come quicker than pictures.
     Moving,
     /// The one after those, at rest. It is shown once every pixel has a sample too, but the next one waits for nothing.
     Resting,
@@ -81,8 +79,8 @@ pub enum Heard {
     Did(Done, Load, f32),
     /// What [`Renderer::read`] asked for: from which pixel on, how many each way, and of which picture.
     Read([u32; 2], [u32; 2], u64, Vec<Pixel>),
-    /// This order can't be made, for example because the card has no room. The next one is tried again.
-    Failed(anyhow::Error),
+    /// The order of this number can't be made, for example because the card has no room. The next one is tried again.
+    Failed(u64, anyhow::Error),
 }
 
 struct State {
@@ -260,11 +258,14 @@ fn run(shared: &Arc<Shared>, limits: Limits, tell: &dyn Fn(Heard)) {
         let Err(why) = did else { continue };
         if !lost {
             drop(state);
-            tell(Heard::Failed(why));
+            tell(Heard::Failed(tried, why));
             state = lock(shared);
         }
         // a lost card is replaced by whoever owns it; after anything else the next order may be easier
-        let same = |s: &mut State| !s.over && s.cards == cards && s.card.is_some() && (lost || s.orders == tried);
+        let same = |s: &mut State| {
+            let waits = lost || s.orders == tried || s.order.is_none();
+            !s.over && s.cards == cards && s.card.is_some() && waits
+        };
         drop(shared.1.wait_while(state, same));
     }
 }
@@ -354,7 +355,7 @@ impl Making<'_> {
             return Ok(false);
         }
         // whoever moves something would see only first looks, or nothing at all
-        let first = self.shown.is_some_and(|s| s.1 == 0) && self.rest.is_none() && self.began.elapsed() < HOLDS;
+        let first = self.shown.is_some_and(|s| s.1 == 0) && self.rest.is_none();
         let holds = first && matches!(&self.order, Some((_, o)) if o.follows == Follows::Moving);
         let newer = state
             .order
@@ -454,6 +455,7 @@ impl Making<'_> {
         let saved = kept.as_ref().map(|k| &k.1);
         self.tells(tracer);
         self.order = None; // what is there for the old one goes
+        tracer.moves(order.follows == Follows::Moving);
         tracer.begin(&order.subject, same, &order.view, order.size, order.quality, saved)?;
         self.subject = Some(order.subject.clone());
         self.order = Some((number, order));

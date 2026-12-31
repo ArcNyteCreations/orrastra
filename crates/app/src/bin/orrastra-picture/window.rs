@@ -341,7 +341,7 @@ impl App {
                 }
             }
             Heard::Read(..) => {}
-            Heard::Failed(why) => self.failed = Some(why),
+            Heard::Failed(_, why) => self.failed = Some(why),
         }
     }
 

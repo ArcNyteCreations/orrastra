@@ -19,6 +19,8 @@ use crate::subject::{Form, Kind};
 /// So many triangles, and so many trees of them, are built in one work. A tree of more takes a work of its own, which can't be cut up.
 const TRIANGLES: u32 = 1 << 19;
 const TREES: usize = 1 << 10;
+/// So many bytes of small forms come together, and what is larger comes alone.
+const TOGETHER: usize = 1 << 20;
 
 /// A point of it, as the card reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -206,7 +208,7 @@ pub(crate) struct PlainThere {
     pub at: u64,
     /// If it is triangles that the ray hardware knows.
     pub tree: Option<Arc<TriangleTree>>,
-    /// Those that came with it share these.
+    /// Small ones that came with it share these.
     _held: Arc<[Buffer; 4]>,
 }
 
@@ -237,10 +239,22 @@ impl Plains {
             }
         }
         drop(old); // first, or the card has to hold both
-        if !new.is_empty() {
-            let there = sent_there(card, turns, &new)?;
-            let new = new.into_iter().zip(there);
-            self.known.extend(new.map(|(f, there)| (key(f), (f.clone(), there))));
+        // What came together goes together: a large one comes alone, or a small one beside it would keep it on the card.
+        let (large, small): (Vec<_>, Vec<_>) = new.into_iter().partition(|f| bytes(f) >= TOGETHER);
+        let mut loads: Vec<Vec<&Arc<Form>>> = large.into_iter().map(|f| vec![f]).collect();
+        let mut room = 0;
+        for form in small {
+            if room < bytes(form) {
+                loads.push(vec![]);
+                room = TOGETHER;
+            }
+            room -= bytes(form);
+            loads.last_mut().expect("the first had no room").push(form);
+        }
+        for load in loads {
+            let there = sent_there(card, turns, &load)?;
+            let load = load.into_iter().zip(there);
+            self.known.extend(load.map(|(f, there)| (key(f), (f.clone(), there))));
         }
         let there = |form| self.known.get(&key(form)).map(|(_, there)| there.clone());
         Ok(forms.iter().map(there).collect())
@@ -256,6 +270,11 @@ impl Plains {
 
 fn key(form: &Arc<Form>) -> usize {
     Arc::as_ptr(form).addr()
+}
+
+fn bytes(form: &Form) -> usize {
+    let of = |p: &Plain| size_of_val(&*p.points) + size_of_val(&*p.corners) + size_of_val(&*p.boxes);
+    form.kind.plain().map_or(0, of)
 }
 
 /// Puts plain forms on the card together.

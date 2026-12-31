@@ -391,6 +391,7 @@ pub struct Tracer {
     /// No path begins any more, and none is under way, as far as the newest counts go.
     stopped: bool,
     still: bool,
+    moves: bool,
     /// What the last picture that was shown took on the card, in milliseconds.
     show_took: f32,
 }
@@ -443,6 +444,7 @@ impl Tracer {
             saving: None,
             saved: None,
             stopped: false,
+            moves: false,
             still: false,
             show_took: 0.0,
             card: card.clone(),
@@ -457,6 +459,12 @@ impl Tracer {
             self.rest = Some(Arc::new(Rest::new(&self.card, self.limits.own_walk)?));
         }
         Ok(())
+    }
+
+    /// Whether the pictures that begin from now on are of something that moves. Those may count from where the eye was before, so a few of
+    /// their pixels depend on the way it came. All others are the same to the bit however it came.
+    pub fn moves(&mut self, moves: bool) {
+        self.moves = moves;
     }
 
     /// Begins a picture: from nothing, or from where `saved` ends, and with a first look at what every pixel sees, without shadows. With
@@ -483,7 +491,14 @@ impl Tracer {
         (self.stopped, self.still) = (false, false);
         self.picture += 1;
         let (mut known, wires) = (same, Wires::of(view, size));
-        let fits = |s: &SubjectThere| view.counts_from(s.middle) && s.holds(&wires);
+        let counts = |middle| {
+            if self.moves {
+                view.counts_from(middle)
+            } else {
+                middle == view.middle()
+            }
+        };
+        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two

@@ -143,3 +143,96 @@ fn a_rendered_view_is_what_a_render_is() {
     camera.lose(&s, &picture, s.size);
     came(&mut camera, &mut s);
 }
+
+/// Runs something in the view whose middle this is.
+fn does(s: &mut Stage, middle: [f32; 2], command: &str) {
+    s.go([middle[0], middle[1] + 100.0]);
+    s.key("F3");
+    s.write(command);
+    s.key("Return");
+    s.go([5.0, 5.0]);
+    s.until(|_| true);
+}
+
+/// Several views share one engine: each follows what changes before any of them gets cleaner. A view that is rendered once more never shows
+/// what it had before, and an engine that nobody needs keeps nobody awake.
+#[test]
+fn rendered_views_share_the_engine() {
+    let mut s = Stage::new();
+    s.size = [1100.0, 560.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go([5.0, 5.0]);
+    let mut camera = Camera::new(&s);
+    let wide = s.size[0] as usize;
+    let middle = view(&s).middle();
+    // how far the middle of a view is from the sky beside it
+    let there = |pixels: &[u8], [x, y]: [f32; 2]| {
+        let all = blocks(pixels, wide, [x as usize, y as usize]);
+        (all[0][1] - all[210][1]).abs()
+    };
+    let sky = blocks(&camera.take(&mut s), wide, middle.map(|x| x as usize))[0][1] + 20.0;
+    let rendered = |pixels: &[u8]| blocks(pixels, wide, middle.map(|x| x as usize))[0][1] > sky;
+
+    // needed and at once not any more, while its programs are made: that is waited for without drawing all the time
+    does(&mut s, middle, "shade rendered");
+    s.until(|_| true);
+    camera.take(&mut s);
+    does(&mut s, middle, "shade solid");
+    let picture = s.step(vec![]);
+    let (began, mut at_once) = (Instant::now(), 0);
+    while let Some(wait) = camera.once(&picture, s.size) {
+        assert!(began.elapsed() < PATIENCE, "it never lets go");
+        at_once += usize::from(began.elapsed() > Duration::from_secs(9) && wait.is_zero());
+        assert!(at_once < 3, "it is drawn again and again");
+        std::thread::sleep(wait);
+    }
+
+    does(&mut s, middle, "shade rendered");
+    let began = Instant::now();
+    loop {
+        let now = camera.take(&mut s);
+        if rendered(&now) && there(&now, middle) > 20.0 {
+            break;
+        }
+        assert!(began.elapsed() < PATIENCE, "no rendered picture comes");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    does(&mut s, middle, "shade solid");
+    s.window.desk().run("move", [("by", [900.0, 0.0, 0.0].into())]);
+    s.until(|_| true);
+    camera.take(&mut s);
+    does(&mut s, middle, "shade rendered");
+    let began = Instant::now();
+    loop {
+        let now = camera.take(&mut s);
+        let far = there(&now, middle);
+        assert!(far < 15.0, "{far}: it shows what was there before");
+        if rendered(&now) {
+            break;
+        }
+        assert!(began.elapsed() < PATIENCE, "no rendered picture comes");
+    }
+
+    does(&mut s, middle, "split side by side");
+    let area = view(&s);
+    let both = [area.middle(), [2.0 * middle[0] - area.middle()[0], middle[1]]];
+    camera.save(&mut s, "two-before");
+    for i in 0..12 {
+        let by = if i < 11 { 0.01 } else { -900.11 };
+        s.window.desk().run("move", [("by", [by, 0.0, 0.0].into())]);
+        s.until(|_| true);
+        camera.take(&mut s);
+    }
+    let began = Instant::now();
+    loop {
+        let far = both.map(|m| there(&camera.take(&mut s), m));
+        if far.iter().all(|f| *f > 20.0) {
+            break;
+        }
+        // all samples of one view take minutes
+        assert!(began.elapsed() < Duration::from_secs(20), "{far:?}: one stays behind");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    camera.save(&mut s, "two-after");
+}
