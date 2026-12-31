@@ -317,6 +317,8 @@ An object has one material: what it is made of, how that looks, and what lies on
   along the longest side, 128 when the hand lets go, up to 320 when something small is in it. **A detail smaller than a 320th of such a shape can be missing in the picture**, never in a click, which asks the shape itself. Of a shape without an end 50 m to each side are shown.
 - **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.
 - **Filters** (fillet, chamfer, smooth and the like of a finished shape) keep distances in tiles, only near the surface, because no formula describes them.
+- **What a brush left** is kept in such tiles too (`Within::Blend`). Each corner has a value and a weight, and the shape becomes `(1 - weight) * shape + value`: at weight 0 the value is a difference to the recipe, which stays exact below it, and at 1 the whole distance, for places where an edge of
+  the recipe passes through what was sculpted. Several lists have cells of unlike sizes, never two in one place. A copy of `Tiles` shares all of them, a changed copy those that stayed, so undo and the card need only the few that are new.
 
 ## Groups, assets and zones
 
@@ -729,7 +731,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. A point knows how far the next one was to be, as dabs lie no closer than a quarter of a pixel. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
 - **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
 - **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
-- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
+- **In a file** a stroke is a map: `made` (the version of the code that makes its dabs, which it keeps; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
 - `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window

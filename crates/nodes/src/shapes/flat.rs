@@ -340,7 +340,7 @@ pub(super) fn bevels(work: &Work, grid: Grid, width: f64, angle: f64) -> Result<
             Some((*tile, all, ends))
         })?;
         let made: Vec<_> = made.into_iter().flatten().collect();
-        let free = |[layer, _]: &[Tiles; 2]| !made.iter().any(|(tile, ..)| layer.has(*tile));
+        let free = |[layer, _]: &[Tiles; 2]| !made.iter().any(|(tile, ..)| layer.get(*tile).is_some());
         let i = layers.iter().position(free).unwrap_or_else(|| {
             if layers.len() < LAYERS {
                 layers.push([Tiles::new(fine), Tiles::new(fine)]);
@@ -349,7 +349,7 @@ pub(super) fn bevels(work: &Work, grid: Grid, width: f64, angle: f64) -> Result<
         });
         let [layer, stops] = &mut layers[i];
         for (tile, mut all, ends) in made {
-            if let Some(old) = layer.corners(tile) {
+            if let Some(old) = layer.get(tile).map(|t| t.corners()) {
                 for (i, d) in all.iter_mut().enumerate() {
                     let end = ends.as_ref().map_or(f64::INFINITY, |ends| ends[i]);
                     *d = d.min(end).max(work.sign * f64::from(old[i]));
