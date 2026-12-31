@@ -429,6 +429,29 @@ fn a_hand_finds_the_points_and_edges_that_are_there_and_no_others() {
     assert!(missed * 100 < tried, "{missed} of {tried} missed\n{said}");
 }
 
+#[test]
+fn a_wall_inside_the_material_makes_no_edge() {
+    // the bar's side goes on inside the plate, and meets the cut there at 5 degrees
+    let plate = block("plate", [0.0; 3], [0.2, 0.13, 0.04]);
+    let bar = block("bar", [-0.05, 0.0, 0.04], [0.05, 0.05, 0.01]);
+    let slot = pulled(Contour::Box, [0.02, 0.0, 0.04], 5.0, [0.02, 0.05], 0.03);
+    let all = cut(
+        &join(&plate, bar, Operation::Union, Seam::SHARP, "put"),
+        shape(ShapeKind::Pulled(slot), "slot"),
+        "cut",
+    );
+    let twin = Twin::new(&all);
+    let eye = eye([0.3, 0.1, 0.4], [0.0, 0.0, 0.02]);
+    let away = 0.02 * (1.0 - 5f64.to_radians().cos()) / 5f64.to_radians().sin();
+    let buried = [0.0, -away, 0.03];
+    let found = twin.under(&eye, eye.sees(buried), 12.0, Kinds::ALL);
+    assert_eq!(
+        found.iter().map(|r| r.handle.kind).collect::<Vec<_>>(),
+        [HandleKind::Face],
+        "{found:?}"
+    );
+}
+
 /// What is under a place, as it is seen from above.
 fn grab(twin: &Twin, kind: HandleKind, p: P3) -> Reached {
     let eye = from_above();

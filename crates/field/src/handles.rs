@@ -609,7 +609,8 @@ impl<'a> Finder<'a> {
         let back = self.of.back(&s.route, p);
         let step = 0.1 * self.fine;
         let own = back.by * self.of.leaf(&s.route).value(back.at) + back.plus;
-        if !back.here || own.abs() > step {
+        // and nothing else in front of it, however close
+        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.01 * step {
             return None;
         }
         let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));
