@@ -19,17 +19,21 @@ use orrastra_view::{Parts, Surfaces};
 
 mod materials;
 mod measure;
+mod reference;
 mod window;
 
 const HELP: &str = "\
 Makes a picture of a scene, without a window. Without a scene it is a storage hall.
 
   orrastra-picture [scene.orrastra] [options] picture.png
+  orrastra-picture [scene.orrastra] [options] --reference picture.exr     so long that others can be held to it (orrastra-judge)
   orrastra-picture --measure report.txt     how fast this PC's card is
   orrastra-picture --materials --measure report.txt     what costly materials cost on it
   orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer,
                                             V: next view, E and D: brighter, darker, F: false color, C: clipping, H: HDR on or off, right click: what is there
   orrastra-picture --window --measure report.txt --minutes 60     and whether the window keeps its pace meanwhile
+
+  picture.exr instead of picture.png holds the light itself, as a reference does
 
   --size 1920x1080   --samples 64   --bounces 12   --seed 0
   --view AgX  --exposure 1    how light becomes color, and how many stops brighter, whatever the scene says
@@ -45,12 +49,14 @@ struct Asked {
     scene: Option<PathBuf>,
     out: Option<PathBuf>,
     measure: Option<PathBuf>,
+    reference: Option<PathBuf>,
     size: [u32; 2],
     quality: Quality,
     view: Option<&'static View>,
     exposure: Option<f32>,
     check: Check,
     pixel: Option<[u32; 2]>,
+    samples: Option<u32>,
     from: [f64; 3],
     to: [f64; 3],
     card: String,
@@ -69,7 +75,10 @@ fn main() -> ExitCode {
         Some(asked) => match &asked.measure {
             Some(to) if asked.materials => materials::measure(&asked, to),
             Some(to) => measure::measure(&asked, to),
-            None => picture(&asked),
+            None => match &asked.reference {
+                Some(to) => reference::render(&asked, to),
+                None => picture(&asked),
+            },
         },
     });
     if let Err(e) = did {
@@ -89,6 +98,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         scene: None,
         out: None,
         measure: None,
+        reference: None,
         size: [1920, 1080],
         quality: Quality {
             samples: 64,
@@ -98,6 +108,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         exposure: None,
         check: Check::None,
         pixel: None,
+        samples: None,
         from: [-28.0, 1.5, 2.6],
         to: [4.0, -1.5, 1.4],
         card: String::new(),
@@ -121,7 +132,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
                 return Ok(None);
             }
             "--size" => a.size = numbers(&next()?, 'x').with_context(wrong)?,
-            "--samples" => a.quality.samples = next()?.parse().with_context(wrong)?,
+            "--samples" => a.samples = Some(next()?.parse().with_context(wrong)?),
             "--bounces" => a.quality.bounces = next()?.parse().with_context(wrong)?,
             "--seed" => a.quality.seed = next()?.parse().with_context(wrong)?,
             "--view" => a.view = Some(color_view(&next()?)?),
@@ -133,6 +144,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--to" => a.to = numbers(&next()?, ',').with_context(wrong)?,
             "--card" => a.card = next()?,
             "--measure" => a.measure = Some(next()?.into()),
+            "--reference" => a.reference = Some(next()?.into()),
             "--own-walk" => a.limits.own_walk = true,
             "--longest" => a.longest = Some(next()?.parse().with_context(wrong)?),
             "--window" => a.window = true,
@@ -140,14 +152,15 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--minutes" => a.minutes = next()?.parse().with_context(wrong)?,
             "--quick" => a.quick = true,
             word if word.starts_with('-') => bail!("There is no option {word}. --help lists them"),
-            word if word.ends_with(".png") => a.out = Some(word.into()),
+            word if word.ends_with(".png") || word.ends_with(".exr") => a.out = Some(word.into()),
             word => a.scene = Some(word.into()),
         }
     }
     ensure!(
-        a.out.is_some() || a.measure.is_some() || a.window,
+        a.out.is_some() || a.reference.is_some() || a.measure.is_some() || a.window,
         "Which picture? For example hall.png\n\n{HELP}"
     );
+    a.quality.samples = a.samples.unwrap_or(a.quality.samples);
     Ok(Some(a))
 }
 
@@ -269,10 +282,14 @@ fn picture(asked: &Asked) -> Result<()> {
         let pixel = tracer.read(at, [1, 1])?[0];
         println!("{}", window::said(at, &pixel, &colors, &subject));
     }
-    let image = Image::new(&card, asked.size, Format::Color)?;
-    tracer.to_screen(&image, &colors)?;
-    let pixels = image.read(&mut Turns::new(&card)?)?;
-    save(out, asked.size, &pixels)?;
+    if out.extension().is_some_and(|e| e == "exr") {
+        tracer.light()?.write(out)?;
+    } else {
+        let image = Image::new(&card, asked.size, Format::Color)?;
+        tracer.to_screen(&image, &colors)?;
+        let pixels = image.read(&mut Turns::new(&card)?)?;
+        save(out, asked.size, &pixels)?;
+    }
     println!(
         "{} after {:.1} s. {:?}",
         out.display(),

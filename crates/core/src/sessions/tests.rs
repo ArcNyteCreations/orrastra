@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What is left of a session when Orrastra ends in the middle of writing it, made by hand from the files of a whole one.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
@@ -34,11 +35,15 @@ fn go<const N: usize>(desk: &Desk, id: &str, args: [(&str, Value); N]) {
 }
 
 fn open(home: &Path) -> Desk {
+    open_with(home, || {})
+}
+
+fn open_with(home: &Path, wake: impl Fn() + Send + Sync + 'static) -> Desk {
     let folders = Folders {
         person: home.join("person"),
         local: home.join("local"),
     };
-    Desk::open_in(Some(folders), Start::default(), || {})
+    Desk::open_in(Some(folders), Start::default(), wake)
 }
 
 /// The scene, and the names of the steps to undo and to redo.
@@ -451,6 +456,41 @@ fn a_session_can_be_read_from_its_first_moment() {
         }
         assert_eq!(now("saved", 2).0, desk.now().scene.write());
     }
+    desk.close();
+}
+
+/// A scene was seen before the journal had heard of it. A script that saved it in that moment was told of the session before, and
+/// took the file away that the new one was about to begin from.
+#[test]
+fn a_scene_can_be_saved_as_soon_as_it_is_seen() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("shot.orrastra");
+    fs::write(&path, Scene::default().write()).unwrap();
+    let seen = Arc::new(OnceLock::<Desk>::new());
+    let (tell, told) = std::sync::mpsc::channel();
+    let wake = {
+        let seen = seen.clone();
+        move || {
+            // the scene's thread wakes the window as soon as there is something new to see
+            let Some(desk) = seen.get().filter(|_| std::thread::current().name() == Some("scene")) else {
+                return;
+            };
+            let now = desk.now();
+            if now.file.is_some() {
+                let journal = desk.journal().unwrap();
+                journal.whole();
+                let session = journal.folder_of(now.opened);
+                let _ = tell.send(session.is_some_and(|folder| !numbered(&folder, "copy-").is_empty()));
+            }
+        }
+    };
+    let desk = open_with(home.path(), wake);
+    assert!(seen.set(desk.clone()).is_ok());
+    desk.open_now(&path).unwrap();
+    assert!(
+        told.recv_timeout(LONGEST).unwrap(),
+        "a save was let through with no whole copy there"
+    );
     desk.close();
 }
 
