@@ -1059,6 +1059,10 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
             Value::Map(map([
                 ("id", Value::Text(id.clone())),
                 ("node", Value::Map(node.all().clone())),
+                (
+                    "nodes",
+                    graph::list_of(asset.nodes.iter().map(|(inner, _)| renamed(inner))),
+                ),
             ])),
         ),
     ]);
@@ -1171,6 +1175,16 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
         name: &name,
         help: &help,
     };
+    if let (true, Some(came)) = (back, of.map("asset").filter(|a| a.get("nodes").is_some())) {
+        let came = names(came, "nodes");
+        let added = scene.nodes_within(&group).iter().filter(|n| !came.contains(n)).count();
+        if added > 0 {
+            let went = if added == 1 { "A node" } else { "Nodes" };
+            edit.say(format!(
+                "{went} put into {name} while it was open went too ({added}). Undo brings that back"
+            ));
+        }
+    }
     close(edit, &group, saved, &id, !back)?;
     // what the group didn't know of the node: its name, color and comment, and its settings when it goes back
     let mut node = edit.node(&id)?;
