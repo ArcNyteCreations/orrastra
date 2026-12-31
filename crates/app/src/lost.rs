@@ -29,7 +29,11 @@ pub fn rescue(state: &State) -> Result<PathBuf> {
         };
         let free = (1..).map(|i| folder.join(name(i))).find(|p| !p.exists());
         let path = free.expect("one is free");
-        did = orrastra_scene::save(&state.scene, &path, state.file.as_deref()).map(|()| path);
+        let how = orrastra_scene::How {
+            from: state.source(),
+            older: 0,
+        };
+        did = orrastra_scene::save(&state.scene, &path, how).map(|_| path);
         if did.is_ok() {
             break;
         }

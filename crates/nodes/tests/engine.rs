@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
-use orrastra_geometry::{Domain, Formula, Ids, ValueKind};
+use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Sort, Time, Want, Wrong};
-use orrastra_scene::Scene;
+use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
+use orrastra_scene::{Scene, outside};
 
-use works::{Works, bytes, geometry, node, wire};
+use works::{Works, bytes, geometry, node, want, wire};
 
 /// Types that have no code of their own yet, put to use as things that take long, fail, or go round.
 const MORE: &[NodeCode] = &[
@@ -51,6 +51,16 @@ const MORE: &[NodeCode] = &[
         reads: &[],
         sort: Sort::Rows,
         work: |_| bail!("only inside three times"),
+    },
+    NodeCode {
+        of: "text_file",
+        version: 1,
+        reads: &[Reads::File("file")],
+        sort: Sort::Quick,
+        work: |call| {
+            let long = std::fs::read(call.file("file")?)?.len();
+            Ok(vec![Data::Value(Formula::number(long as f64))])
+        },
     },
 ];
 
@@ -577,4 +587,39 @@ fn a_formula_reads_what_other_parts_have() {
         faces.faces.get("up").unwrap().all::<f32>().unwrap()[..3],
         [0.0, 0.0, 1.0]
     );
+}
+
+/// A picture that was painted over, or a numbered one at another frame, must never show the result of the one before.
+#[test]
+fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    let works = Works::new(2, 1 << 20, MORE);
+    let ask = |file: &str, frame: f64| {
+        let mut scene = Scene::new();
+        node(&mut scene, "a", "text_file", [("file", path(file).as_str().into())]);
+        let time = Time { frame, fps: 24.0 };
+        let results = works.ask_at(&scene, time, vec![want("a")], Urgency::View);
+        let outcome = &results.all[&want("a")];
+        match (&outcome.wrong, outcome.data.as_deref()) {
+            (None, Some([Data::Value(long)])) => Ok(Evaluator::new(std::slice::from_ref(long)).run(0, 1, &[])[0][0]),
+            _ => Err(format!("{:?}", results.wrong)),
+        }
+    };
+    std::fs::write(path("a.txt"), "one").unwrap();
+    assert_eq!(ask("a.txt", 0.0), Ok(3.0));
+    std::fs::write(path("a.txt"), "three").unwrap();
+    assert_eq!(ask("a.txt", 0.0), Ok(5.0));
+    std::fs::write(path("b.0002.txt"), "at two").unwrap();
+    assert_eq!(ask("b.####.txt", 2.0), Ok(6.0));
+    let gone = ask("b.####.txt", 3.0).unwrap_err();
+    assert!(gone.contains("b.0003.txt is missing"), "{gone}");
+    if cfg!(target_os = "linux") {
+        // here a path like a server's leads to an own folder, so it would be read
+        let there = format!("/{}", path("a.txt"));
+        let waits = ask(&there, 0.0).unwrap_err();
+        assert!(waits.contains("not looked at yet"), "{waits}");
+        outside::trust(&there);
+        assert_eq!(ask(&there, 0.0), Ok(5.0), "worked out again once it may be");
+    }
 }

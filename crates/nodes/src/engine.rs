@@ -549,6 +549,8 @@ impl Engine {
                 settings,
                 muted: is_muted,
                 time,
+                frame,
+                files,
                 within,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
@@ -565,6 +567,8 @@ impl Engine {
                     settings,
                     inputs: &come,
                     time: *time,
+                    frame: *frame,
+                    files,
                     upstream,
                 };
                 let needs = match code.sort {

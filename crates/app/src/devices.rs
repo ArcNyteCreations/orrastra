@@ -153,19 +153,25 @@ fn raw(message: isize) -> Vec<Vec<u8>> {
     reports.chunks_exact(long.max(1)).map(<[u8]>::to_vec).collect()
 }
 
+/// What Windows calls our window.
+#[cfg(windows)]
+pub fn handle(window: &winit::window::Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as _),
+        _ => None,
+    }
+}
+
 /// Has Windows treat the pen and the fingers as quick as a mouse in this window, and bring what a 3D mouse says to it.
 #[cfg(windows)]
 pub fn open(window: &winit::window::Window) {
     use windows_sys::Win32::UI::Input::Touch::UnregisterTouchWindow;
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
     use windows_sys::Win32::UI::WindowsAndMessaging::SetPropW;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     /// No wait for a press that is held, no rings around the tip, and no flicks.
     const PLAIN_PEN: usize = 0x1 | 0x8 | 0x10 | 0x10000;
-    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
-        return;
-    };
-    let window = handle.hwnd.get() as _;
+    let Some(window) = handle(window) else { return };
     let puck = RAWINPUTDEVICE {
         usUsagePage: 1, // things on a desk
         usUsage: 8,     // that have many axes

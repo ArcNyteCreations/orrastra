@@ -28,7 +28,7 @@ fn heavy() -> Scene {
 fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("heavy.orrastra");
-    orrastra_scene::save(&heavy(), &file, None).unwrap();
+    orrastra_scene::save(&heavy(), &file, orrastra_scene::How::default()).unwrap();
     let folders = Folders {
         person: folder.path().join("person"),
         local: folder.path().join("local"),

@@ -447,6 +447,10 @@ impl Inside {
         if left.w > 110.0 {
             let mark = left.cut_right(90.0);
             let w = ui.label(left, &self.now.name(), Face::Strong, t::BODY, t::TEXT);
+            let named = rect(left.x, left.y, w.min(left.w), left.h);
+            let file = self.now.place();
+            let path = file.map_or("It has no file yet".into(), |f| f.to_string_lossy());
+            ui.tip(Id::of("scene file"), named, ui.over(named), &path);
             let (color, state) = if self.now.changed() {
                 (t::WARNING, "not saved")
             } else {
