@@ -133,7 +133,7 @@ pub(super) fn list() -> Vec<Command> {
                 "measure",
                 "Measure",
                 ("", 0),
-                "The box around each object in the scene, in meters, and for every two of them the gap or the overlap",
+                "The box around each object in the scene, in meters. For the boxes of every two: how far apart, whether they touch or overlap, and the gap along x, y and z, below 0 where they reach past each other",
                 Run::Data(measure),
             )
         },
@@ -534,7 +534,8 @@ pub fn help(command: &Command) -> String {
             .map(|s| format!("{}={} {}", s.id, python(&s.default), s.unit))
             .collect();
         lines.push(format!(
-            "It begins with {}, and stands on the ground. These are settings of its node, a {}.",
+            "It begins with {}, and stands on the ground. These are settings of its node, a {}: \
+             app.get_objects(names=[it])[it]['node'], where it is the id this gives.",
             sizes.join(", "),
             kind.id
         ));

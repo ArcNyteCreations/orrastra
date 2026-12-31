@@ -482,17 +482,17 @@ fn maybe(input: Setting) -> Setting {
 }
 
 fn objects() -> Setting {
-    let help = "Names or ids with commas between; what is picked when left out";
+    let help = "Names or ids, as a list or with commas between; what is picked when left out";
     maybe(text("objects", "Objects", help))
 }
 
 fn nodes() -> Setting {
-    let help = "Ids with commas between; what is picked in the node editor when left out";
+    let help = "Ids, as a list or with commas between; what is picked in the node editor when left out";
     maybe(text("nodes", "Nodes", help))
 }
 
 fn collections() -> Setting {
-    let help = "Names or ids with commas between; what is picked in the scene list when left out";
+    let help = "Names or ids, as a list or with commas between; what is picked in the scene list when left out";
     maybe(text("collections", "Collections", help))
 }
 

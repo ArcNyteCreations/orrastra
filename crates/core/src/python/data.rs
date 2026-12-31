@@ -205,12 +205,14 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
         for (b, other_low, other_high) in boxes.iter().take(PAIRS).skip(i + 1) {
             let gap: [f64; 3] = std::array::from_fn(|k| (other_low[k] - high[k]).max(low[k] - other_high[k]));
             let far = gap.map(|g| g.max(0.0).powi(2)).iter().sum::<f64>().sqrt();
+            let overlap = gap.iter().all(|g| *g < -1e-6);
             let said = [
                 ("a", Value::Text(a.clone())),
                 ("b", Value::Text(b.clone())),
                 ("gap", rounded(gap)), // less than nothing: so far into each other
                 ("apart", ((far * 1e6).round() / 1e6).into()),
-                ("overlap", gap.iter().all(|g| *g < -1e-6).into()),
+                ("overlap", overlap.into()),
+                ("touching", (far < 1e-6 && !overlap).into()),
             ];
             each.push(Value::Map(said.into_iter().map(|(n, v)| (n.into(), v)).collect()));
         }

@@ -491,6 +491,8 @@ fn search_tools(args: &Map) -> Said {
         }
     }
     found.sort();
+    let best = found.first().map_or(0, |((less, _), _)| *less);
+    found.retain(|((less, _), _)| *less == best);
     let Some(((less, _), _)) = found.first() else {
         let near = meant(
             &query,

@@ -41,7 +41,7 @@ pub(super) fn list() -> Vec<Command> {
         own.into_iter().chain(more).collect()
     };
     let alike = || Setting {
-        help: "The same step in the shapes of these changes too".into(),
+        help: "Other objects whose shapes have the same step: it changes in them too".into(),
         ..objects()
     };
     let locks = |of: Setting, more: Vec<Setting>| {
@@ -67,7 +67,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "node value",
-            inputs: which(text("node", "Node", ""), vec![alike()]),
+            inputs: which(text("node", "Node", "The node, by its id"), vec![alike()]),
             ..plain(
                 "set_node_param",
                 "Set a Setting...",
@@ -102,7 +102,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "unlock protect freeze",
-            inputs: locks(text("node", "Node", ""), vec![alike()]),
+            inputs: locks(text("node", "Node", "The node, by its id"), vec![alike()]),
             ..plain(
                 "lock_node_param",
                 "Lock a Setting...",

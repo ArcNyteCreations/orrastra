@@ -867,7 +867,7 @@ impl Watch {
         let list = first.join(", ");
         self.ai
             .ask(desk, &self.call, what, names.clone())
-            .with_context(|| format!("Without asking, an AI can only name files the scene names already, or that lie in its folder. {list} is none of them"))?;
+            .with_context(|| format!("Without asking, an AI can only name files in the scene's folder, or what the same setting names in the scene already. This is neither: {list}"))?;
         self.allowed.extend(names);
         Ok(())
     }
