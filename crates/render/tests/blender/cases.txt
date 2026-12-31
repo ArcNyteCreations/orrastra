@@ -1,0 +1,37 @@
+# What each picture shows: name | the side it is seen from | sockets of Blender's Principled BSDF that are not as they come
+as it comes | front |
+base color | front | Base Color=0.7,0.2,0.05
+metallic | front | Base Color=0.9,0.5,0.2; Metallic=1; Roughness=0.35
+half metallic | front | Base Color=0.9,0.5,0.2; Metallic=0.5
+rough metal | front | Base Color=0.9,0.5,0.2; Metallic=1; Roughness=1
+mirror | front | Base Color=0.9,0.5,0.2; Metallic=1; Roughness=0
+edge tint of metal | front | Base Color=0.9,0.5,0.2; Metallic=1; Roughness=0.2; Specular Tint=0.2,0.6,1
+roughness | front | Base Color=0.1,0.1,0.1; Roughness=0.15
+ior | front | Base Color=0.1,0.1,0.1; IOR=2.5; Roughness=0.3
+low ior | front | Base Color=0.1,0.1,0.1; IOR=0.7; Roughness=0.3
+alpha | front | Base Color=0.8,0.2,0.1; Alpha=0.4
+diffuse roughness | front | Base Color=0.8,0.4,0.2; Diffuse Roughness=1; Specular IOR Level=0
+specular ior level | front | Base Color=0.1,0.1,0.1; Specular IOR Level=1; Roughness=0.3
+no specular | front | Specular IOR Level=0
+specular tint | front | Base Color=0.1,0.1,0.1; Specular Tint=1,0.3,0.1; Roughness=0.3; Specular IOR Level=1
+anisotropic | front | Base Color=0.8,0.8,0.8; Metallic=1; Roughness=0.4; Anisotropic=0.8
+anisotropic rotation | front | Base Color=0.8,0.8,0.8; Metallic=1; Roughness=0.4; Anisotropic=0.8; Anisotropic Rotation=0.15
+glass | front | Base Color=0.9,0.95,0.8; Transmission Weight=1; Roughness=0
+rough glass | front | Base Color=0.9,0.95,0.8; Transmission Weight=1; Roughness=0.4
+rough glass from inside | back | Base Color=0.9,0.95,0.8; Transmission Weight=1; Roughness=0.4
+glass from inside | back | Base Color=0.9,0.95,0.8; Transmission Weight=1; Roughness=0
+half glass | front | Base Color=0.9,0.5,0.8; Transmission Weight=0.5; Roughness=0.3
+coat | front | Base Color=0.6,0.1,0.05; Coat Weight=1; Roughness=0.6
+rough coat | front | Base Color=0.6,0.1,0.05; Coat Weight=0.7; Coat Roughness=0.4; Coat IOR=2; Roughness=0.6
+coat tint | front | Base Color=0.8,0.8,0.8; Coat Weight=1; Coat Roughness=0.2; Coat Tint=0.9,0.5,0.1
+sheen | front | Base Color=0.05,0.02,0.1; Sheen Weight=1; Sheen Roughness=0.3; Specular IOR Level=0
+dust | front | Base Color=0.05,0.02,0.1; Sheen Weight=0.8; Sheen Roughness=1; Sheen Tint=1,0.7,0.4
+emission | front | Emission Color=1,0.5,0.1; Emission Strength=2; Coat Weight=1; Coat Tint=0.5,0.8,1
+thin film on metal | front | Base Color=0.9,0.8,0.7; Metallic=1; Roughness=0.2; Thin Film Thickness=350; Thin Film IOR=1.6
+thin film on plastic | front | Base Color=0.1,0.1,0.1; Roughness=0.2; Thin Film Thickness=500; Thin Film IOR=2
+thin film on glass | front | Transmission Weight=1; Roughness=0.2; Thin Film Thickness=300; Thin Film IOR=1.8
+soap | front | Base Color=1,1,1; Thin Wall=1; Transmission Weight=1; Roughness=0; Thin Film Thickness=400; Thin Film IOR=1.4
+pane | front | Base Color=0.6,0.9,0.7; Thin Wall=1; Transmission Weight=1; Roughness=0
+frosted pane | front | Base Color=0.6,0.9,0.7; Thin Wall=1; Transmission Weight=1; Roughness=0.5
+leaf | front | Base Color=0.2,0.6,0.1; Thin Wall=1; Subsurface Weight=1; Subsurface Anisotropy=0.3; Specular IOR Level=0
+everything | front | Base Color=0.8,0.5,0.3; Metallic=0.3; Roughness=0.4; Transmission Weight=0.4; Coat Weight=0.5; Coat Roughness=0.2; Sheen Weight=0.3; Anisotropic=0.5; Diffuse Roughness=0.5; Alpha=0.8

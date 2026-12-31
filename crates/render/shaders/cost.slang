@@ -10,4 +10,7 @@ public static const uint MARCH_SOLIDS = 512;
 
 // What this path cost by now. All a ray does counts, places where nothing is as well: a work must end in time whatever it meets. So
 // whoever adds a loop adds to `looks` with each turn.
-public uint spent() { return solids + looks; }
+public uint spent() { return solids + looks + worked; }
+
+// What a material's instructions cost, in the same measure.
+public static uint worked = 0;
