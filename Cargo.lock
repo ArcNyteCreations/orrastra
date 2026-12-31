@@ -2679,6 +2679,7 @@ dependencies = [
  "orrastra-core",
  "orrastra-gpu",
  "orrastra-scene",
+ "orrastra-store",
  "orrastra-ui",
  "orrastra-window",
  "rfd",

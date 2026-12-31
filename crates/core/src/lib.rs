@@ -35,8 +35,10 @@ mod rights;
 mod scripts;
 mod search;
 mod sessions;
+mod simulations;
 mod tools;
 mod trial;
+mod worker;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use camera::{Camera, SIDES};
@@ -73,8 +75,10 @@ pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};
 pub use sessions::Session;
+pub use simulations::{Going, Simulating};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
+pub use worker::{SIMULATE, simulate_here};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.
 pub(crate) fn lock<T>(what: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -178,7 +178,7 @@ pub(crate) fn blocks(data: &[Data]) -> impl Iterator<Item = &Block> {
 }
 
 /// What is made again quicker than it is read is not: formulas, shapes, and what a zone hands on.
-fn can_be_kept(data: &[Data]) -> bool {
+pub(crate) fn can_be_kept(data: &[Data]) -> bool {
     data.iter().all(|one| match one {
         Data::Nothing | Data::Geometry(_) | Data::Objects(_) | Data::Facts(_) => true,
         Data::Bundle(all) => all.iter().all(|(_, one)| can_be_kept(std::slice::from_ref(one))),
@@ -193,7 +193,7 @@ const BUNDLE: u8 = 3;
 const FACTS: u8 = 5; // 4 were facts without attributes
 
 /// Only what can be kept.
-fn write(to: &mut Vec<u8>, data: &[Data]) {
+pub(crate) fn write(to: &mut Vec<u8>, data: &[Data]) {
     for one in data {
         match one {
             Data::Geometry(geometry) => {
@@ -257,7 +257,7 @@ pub(crate) fn read(store: &Store, key: &Key) -> Result<Arc<[Data]>> {
     read().context("it is not kept any more")
 }
 
-fn read_one(from: &mut &[u8], store: &Store) -> Option<Data> {
+pub(crate) fn read_one(from: &mut &[u8], store: &Store) -> Option<Data> {
     Some(match *from.split_off_first()? {
         NOTHING => Data::Nothing,
         GEOMETRY => Geometry::read(from, store)?.into(),

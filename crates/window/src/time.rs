@@ -33,9 +33,10 @@ pub(crate) struct Clock {
     marks: Vec<f64>,
     of: Option<Picks>,
     /// Where a drag of the frame's number began.
-    dragged: f64,
     /// The opened scene the frame belongs to.
     opened: u64,
+    /// The first version of it that was here.
+    pub since: u64,
 }
 
 impl Default for Clock {
@@ -47,8 +48,8 @@ impl Default for Clock {
             asked: Instant::now(),
             marks: vec![],
             of: None,
-            dragged: 0.0,
             opened: 0,
+            since: 0,
         }
     }
 }
@@ -59,6 +60,17 @@ type Picks = (u64, Arc<[Name]>, Arc<[Name]>);
 /// Keys of more objects than these are not looked for: that many marks say nothing.
 const MOST: usize = 2000;
 const SIDE: f32 = 10.0;
+
+/// How a setting stands with its keys.
+pub(crate) struct Keys {
+    /// What commands call whoever has the setting: "object" or "node".
+    owner: &'static str,
+    id: Name,
+    param: Name,
+    /// It has keys, and one at this frame.
+    pub keyed: bool,
+    pub here: bool,
+}
 
 impl Inside {
     /// The moment that is shown.
@@ -103,6 +115,7 @@ impl Inside {
         if self.clock.opened != self.now.opened {
             self.clock = Clock {
                 opened: self.now.opened,
+                since: self.now.version,
                 ..Clock::default()
             };
             let look = self.desk.kept(&self.now, "look");
@@ -147,7 +160,20 @@ impl Inside {
             (true, Some((since, from))) => {
                 let gone = ((ui.input.time - since) * fps + 1e-6).floor();
                 let all = last.floor() - first + 1.0;
-                let to = first + (from - first + gone).rem_euclid(all.max(1.0));
+                let next = first + (from - first + gone).rem_euclid(all.max(1.0));
+                let mut to = if self.knows_simulations() {
+                    self.as_far_as_simulated(next)
+                } else {
+                    was
+                };
+                // after a long picture it can be past the end, but it begins again only once all is simulated
+                if to < was && next < was {
+                    let on = self.as_far_as_simulated(last.floor() + 1.0);
+                    to = if on <= last.floor() { on } else { to };
+                }
+                if to != next {
+                    self.clock.plays = Some((ui.input.time, to));
+                }
                 if to != was {
                     self.look.time = Some(to);
                 }
@@ -253,13 +279,7 @@ impl Inside {
             time.frame,
             &how(if time.frame.fract() == 0.0 { 0 } else { 2 }, false),
         ) {
-            if let What::Slide { to, by } = change.what {
-                self.clock.dragged = to - by;
-            }
-            self.show_frame(match change.what {
-                What::Back => self.clock.dragged,
-                _ => after(time.frame, first, change),
-            });
+            self.show_frame(after(time.frame, first, change));
         }
         left.left(10.0);
         // from the right: how fast, and the range
@@ -286,7 +306,7 @@ impl Inside {
             let r = left.cut_right(66.0).center(62.0, 26.0);
             if let Some(change) = ui.number(Id::of(("range", name)), r, label, value, &how(0, true)) {
                 let drag = change.drag;
-                if change.what == What::Back {
+                if matches!(change.what, What::Back(_)) {
                     drag.into_iter().for_each(|d| self.desk.take_back(d));
                     continue;
                 }
@@ -354,6 +374,7 @@ impl Inside {
                     t::TEXT_FAINT,
                 );
             }
+            self.simulated_frames(ui, r, x);
             // marks that would lie on each other are one
             let mut before = f32::MIN;
             for frame in &self.clock.marks {
@@ -395,27 +416,12 @@ impl Inside {
     /// The mark beside a setting: whether it has keys, and one at this frame. A click sets that or takes it away, as I and Alt+I do
     /// while the mouse is over the setting.
     pub(crate) fn key_mark(&mut self, ui: &mut Ui, row: Rect, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
-        let Some((owner, id, all)) = self.keyable(of, s) else {
+        let Some(Keys { keyed, here, .. }) = self.keys_of(of, s, n) else {
             return;
         };
-        let (part, path) = (n.and_then(|n| PARTS.get(n)), of.path(&s.id));
-        // as the keys have it, and as scripts say it
-        let channel = part.map_or(path.to_string(), |part| format!("{path}.{part}"));
-        let param = n.map_or(path.clone(), |n| of.path(&s.channel(n)));
-        let action = all
-            .and_then(|a| self.now.scene.actions().get(&a))
-            .map(|a| Action::clone(a));
-        let frame = self.time().frame;
-        let channels = action.iter().flat_map(|a| a.every_channel());
-        let own = channels.filter(|(p, _)| [&*channel, &*path].contains(&&***p) || setting_of(p) == channel);
-        let (mut keyed, mut here) = (false, false);
-        for (_, channel) in own {
-            keyed = true;
-            here |= Channel::read(channel)
-                .keys()
-                .any(|k| (k.frame - frame).abs() < SAME_FRAME);
-        }
-        let me = Id::of(("key", &*id, &*param));
+        let path = of.path(&n.map_or(s.id.clone(), |n| s.channel(n)));
+        // in old scenes an object has the same name as its node
+        let me = Id::of(("key", std::mem::discriminant(&of), &**of.id(), &*path));
         let touch = ui.touch(me, r);
         let over = ui.over(row);
         let color = match () {
@@ -434,26 +440,66 @@ impl Inside {
         let axis = n.map_or(String::new(), |n| format!(" {}", axis(s, n)));
         let label = format!("{what} {}{axis}", s.name);
         let chosen = self.chosen.clone();
-        let keys = |id| command(id).map_or(&[][..], |c| chosen.keys(c));
+        let keys = |id| command(id).filter(|_| over).map_or(&[][..], |c| chosen.keys(c));
         let (sets, takes) = (keys("insert_key"), keys("delete_key"));
         let named = |all: &[Name]| all.iter().find(|k| !k.is_empty()).cloned();
-        let mut tip = label.clone();
-        for (key, does) in [(named(sets), "sets a key"), (named(takes), "takes it away")] {
-            if let Some(key) = key {
-                tip += &format!("\n{key} {does} while the mouse is over the setting");
+        if touch.hover {
+            let mut tip = label.clone();
+            for (key, does) in [(named(sets), "sets a key"), (named(takes), "takes it away")] {
+                if let Some(key) = key {
+                    tip += &format!("\n{key} {does} while the mouse is over the setting");
+                }
             }
+            ui.tip(me, r, true, &tip);
         }
-        ui.tip(me, r, touch.hover, &tip);
         ui.say(me, Role::Button, &label, r, |n| n.add_action(Does::Click));
+        let keys = over && !ui.is_typing();
         let mut hit = |all: &[Name]| all.iter().any(|k| !k.is_empty() && ui.key(k));
-        let (set, unset) = (over && hit(sets), over && hit(takes));
-        let does = match () {
-            () if touch.clicked && here || unset => "delete_setting_key",
-            () if touch.clicked || set => "set_key",
-            () => return,
+        let (set, unset) = (keys && hit(sets), keys && hit(takes));
+        match () {
+            () if touch.clicked && here || unset => self.key(of, s, n, false),
+            () if touch.clicked || set => self.key(of, s, n, true),
+            () => {}
+        }
+    }
+
+    /// Sets a key on a setting at this frame, or takes it away.
+    pub(crate) fn key(&self, of: Of, s: &Setting, n: Option<usize>, on: bool) {
+        let Some(Keys { owner, id, param, .. }) = self.keys_of(of, s, n) else {
+            return;
         };
+        let does = if on { "set_key" } else { "delete_setting_key" };
         self.desk
             .run(does, [(owner, Value::Text(id)), ("param", Value::Text(param))]);
+    }
+
+    /// The keys of a setting, or of one number of it. None where a key makes no sense.
+    pub(crate) fn keys_of(&self, of: Of, s: &Setting, n: Option<usize>) -> Option<Keys> {
+        let (owner, id, all) = self.keyable(of, s)?;
+        let (part, path) = (n.and_then(|n| PARTS.get(n)), of.path(&s.id));
+        // as the keys have it, and as scripts say it
+        let channel = part.map_or(path.to_string(), |part| format!("{path}.{part}"));
+        let param = n.map_or(path.clone(), |n| of.path(&s.channel(n)));
+        let action = all
+            .and_then(|a| self.now.scene.actions().get(&a))
+            .map(|a| Action::clone(a));
+        let frame = self.time().frame;
+        let channels = action.iter().flat_map(|a| a.every_channel());
+        let own = channels.filter(|(p, _)| [&*channel, &*path].contains(&&***p) || setting_of(p) == channel);
+        let (mut keyed, mut here) = (false, false);
+        for (_, channel) in own {
+            keyed = true;
+            here |= Channel::read(channel)
+                .keys()
+                .any(|k| (k.frame - frame).abs() < SAME_FRAME);
+        }
+        Some(Keys {
+            owner,
+            id,
+            param,
+            keyed,
+            here,
+        })
     }
 
     /// What a setting belongs to, and the action in use. None where a key makes no sense.

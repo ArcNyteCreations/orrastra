@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! How much memory and disk Orrastra may use, and what it uses now.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ pub(crate) fn usual_memory() -> f64 {
 }
 
 /// How many bytes results may take in memory and on the disk. No more than the PC has: the preferences may come from another.
-fn limits(of: &Preferences) -> [u64; 2] {
+pub(crate) fn limits(of: &Preferences) -> [u64; 2] {
     let [hold, disk] = ["memory_limit", "disk_limit"].map(|id| (of.number(id) * GB) as u64);
     [hold.min(memory()), disk]
 }
@@ -34,13 +35,21 @@ pub(crate) fn card_limit(of: &Preferences) -> u64 {
     (of.number("card_limit") * GB) as u64
 }
 
+/// Where results stay for the next time.
+pub(crate) fn results(folders: &Folders) -> PathBuf {
+    folders.local.join("results")
+}
+
+/// A name for a folder that nobody has. Whoever makes it takes it away.
+pub(crate) fn passing_folder() -> PathBuf {
+    let mut chance = [0; 8];
+    getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
+    std::env::temp_dir().join(format!("orrastra-{:016x}", u64::from_le_bytes(chance)))
+}
+
 /// Where results go. With folders they stay there for the next time. Without, they go when Orrastra ends.
 pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences) -> Store {
-    let results = folders.map(|f| f.local.join("results")).unwrap_or_else(|| {
-        let mut chance = [0; 8];
-        getrandom::fill(&mut chance).expect("every system we run on has a source of chance");
-        std::env::temp_dir().join(format!("orrastra-{:016x}", u64::from_le_bytes(chance)))
-    });
+    let results = folders.map(results).unwrap_or_else(passing_folder);
     let [hold, disk] = limits(preferences);
     Store::new(results, folders.is_some(), &Budget::new(hold), disk, drive)
 }

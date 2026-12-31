@@ -189,11 +189,32 @@ struct Points {
 }
 
 /// Something Tab reaches.
+#[derive(Clone, Copy)]
 struct Stop {
     id: Id,
     r: Rect,
     /// The part it scrolls with, and where that is.
     scroll: Option<(Id, Rect)>,
+}
+
+/// What a part of the window drew, to draw it again where nothing about it changed. See [`Ui::kept`].
+pub struct Kept {
+    around: Around,
+    quads: Vec<Quad>,
+    stops: Vec<Stop>,
+}
+
+/// What a part looks like depends on this too, beside what it shows.
+#[derive(PartialEq)]
+struct Around {
+    scale: f32,
+    shift: [f32; 2],
+    clip: Option<Rect>,
+    letters: u64,
+    focus: Option<(Id, bool)>,
+    /// Numbers that go along with the one that is dragged or typed in.
+    lit: Vec<Id>,
+    typing: bool,
 }
 
 const LAYERS: usize = 3; // the window, what is open over it, the tooltip
@@ -211,7 +232,7 @@ pub struct Ui {
     pub(crate) scrub: Option<Scrub>,
     pub(crate) nudge: Option<Nudge>,
     /// The number whose digits are stepped while it is typed in, and the gesture that makes.
-    pub(crate) rolls: Option<(Id, u64)>,
+    pub(crate) rolls: Option<(Id, u64, f64)>,
     /// Numbers beside the one that is typed in, which get the same.
     pub(crate) along: Vec<Id>,
     /// The number that waits for what is on the clipboard.
@@ -356,7 +377,10 @@ impl Ui {
                     self.pressed[b as usize] = times;
                     self.held[b as usize] = true;
                     self.start = input.mouse.unwrap_or_default();
-                    self.focus_shown = false;
+                    // the hand goes on elsewhere than at the button that Tab went to
+                    if std::mem::take(&mut self.focus_shown) && !self.is_typing() {
+                        self.focus = None;
+                    }
                     self.drag += 1;
                     self.nudge = None;
                     self.remark = None;
@@ -477,7 +501,9 @@ impl Ui {
             ..Frame::default()
         };
         let mut from = 0;
-        frame.quads = std::mem::take(&mut self.layers[0]);
+        // the next picture will have about as many: growing to them step by step takes longer than writing them
+        let room = Vec::with_capacity(self.layers[0].len() * 9 / 8);
+        frame.quads = std::mem::replace(&mut self.layers[0], room);
         for (at, sheet) in self.sheets.drain(..) {
             frame.draws.push(Draw::Quads(from..at as u32));
             frame.draws.push(sheet);
@@ -529,10 +555,21 @@ impl Ui {
         self.held[b as usize]
     }
 
-    /// Whether this key was pressed, "Ctrl+Z". The first to ask gets it.
+    /// Whether this key was pressed, "Ctrl+Z". The first to ask gets it, and the letter that came with it is typed nowhere: the A
+    /// of Shift+A is not for the field that opens. While a field is typed in, all letters are for that one.
     pub fn key(&mut self, name: &str) -> bool {
-        let at = self.keys.iter().position(|k| k.name() == name);
-        at.map(|i| self.keys.remove(i)).is_some()
+        let Some(at) = self.keys.iter().position(|k| k.name() == name) else {
+            return false;
+        };
+        let key = self.keys.remove(at);
+        let mut typed = self.typed.iter();
+        if !self.is_typing()
+            && let Some(at) = typed.position(|e| matches!(e, Event::Key(k) if *k == key))
+            && let Some(Event::Text(_)) = typed.next()
+        {
+            self.typed.remove(at + 1);
+        }
+        true
     }
 
     /// The letters that were typed, when no field takes them.
@@ -677,7 +714,9 @@ impl Ui {
             .actions
             .iter()
             .position(|a| a.target_node.0 == id.0 && a.action == what);
-        at.map(|i| self.actions.remove(i))
+        let action = self.actions.remove(at?);
+        self.again(0.0); // no hand moves after it, and what it changes may be drawn already
+        Some(action)
     }
 
     // Drawing, in points
@@ -720,6 +759,78 @@ impl Ui {
             self.swap(&mut points);
         }
         did
+    }
+
+    /// Draws `r` as it was kept, if it would look the same now. Whether what it shows is still the same is for the caller to know.
+    pub fn draw_kept(&mut self, kept: &Kept, r: Rect) -> bool {
+        if !self.rests(r) || self.around() != kept.around {
+            return false;
+        }
+        self.layers[self.layer].extend_from_slice(&kept.quads);
+        self.stops.extend_from_slice(&kept.stops);
+        true
+    }
+
+    /// Does `inside`, which draws `r`, and gives what it drew, to be drawn again by [`Ui::draw_kept`]. None while something goes on
+    /// there: then it has to be asked anew for each picture. What lies wholly under one of `covers` is left out.
+    pub fn kept(&mut self, r: Rect, covers: &[Rect], inside: impl FnOnce(&mut Ui)) -> Option<Kept> {
+        let many = |ui: &Ui| ([0, 1, 2].map(|i| ui.layers[i].len()), ui.sheets.len(), ui.stops.len());
+        let (rests, before, again) = (self.rests(r), many(self), self.asks.again);
+        inside(self);
+        if !covers.is_empty() {
+            let covers: Vec<Rect> = covers.iter().map(|c| self.px(*c)).collect();
+            let quads = &mut self.layers[self.layer];
+            let mut left = before.0[self.layer];
+            for i in before.0[self.layer]..quads.len() {
+                let ([x, y, w, h], soft) = (quads[i].rect, quads[i].edge); // a shadow goes on around it
+                let has = |c: &Rect, x: f32, y: f32| x >= c.x && y >= c.y && x <= c.right() && y <= c.bottom();
+                let under = |c: &Rect| has(c, x - soft, y - soft) && has(c, x + w + soft, y + h + soft);
+                let is_line = [w, h] == [0.0; 2];
+                if is_line || !covers.iter().any(under) {
+                    quads.swap(left, i);
+                    left += 1;
+                }
+            }
+            quads.truncate(left);
+        }
+        let after = many(self);
+        let only_quads = (1..LAYERS).all(|i| before.0[i] == after.0[i]) && before.1 == after.1;
+        let stops = &self.stops[before.2..];
+        let has_keys = stops.iter().any(|s| Some(s.id) == self.focus);
+        if !rests || !only_quads || has_keys || self.asks.again != again || self.text.full() || !self.rests(r) {
+            return None;
+        }
+        Some(Kept {
+            around: self.around(),
+            quads: self.layers[0][before.0[0]..].to_vec(),
+            stops: stops.to_vec(),
+        })
+    }
+
+    /// Nobody does anything in this part, by mouse, by keys or with a screen reader.
+    fn rests(&self, r: Rect) -> bool {
+        let busy = self.access_on
+            || !self.actions.is_empty()
+            || self.layer != 0
+            || self.popup.is_some()
+            || self.remark.is_some()
+            || self.opens.is_some()
+            || self.pastes.is_some();
+        let holds = self.held.iter().chain(&self.released).any(|h| *h) && r.has(self.start);
+        !busy && !holds && !self.input.mouse.is_some_and(|m| r.has(m))
+    }
+
+    fn around(&self) -> Around {
+        let dragged = self.scrub.iter().flat_map(|s| s.lit());
+        Around {
+            scale: self.input.scale,
+            shift: self.shift,
+            clip: self.clip.last().copied(),
+            letters: self.text.round(),
+            focus: self.focus.map(|f| (f, self.focus_shown)),
+            lit: dragged.chain(&self.along).copied().collect(),
+            typing: self.is_typing(),
+        }
     }
 
     /// Nothing `inside` sees the mouse, because something else lies over it.

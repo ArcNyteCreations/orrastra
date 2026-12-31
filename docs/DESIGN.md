@@ -37,6 +37,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
 | Journal | Writes down what changed, and forces it to the disk | Holding up the scene |
+| Simulations | Decides what is simulated, starts the process that does it, moves frames with the scene | Simulating |
 | Python | Processes of their own (below) | |
 
 **One way in, one way out.** Whoever wants a change sends a command to the scene thread. Whoever wants to know reads the newest
@@ -162,7 +163,7 @@ can show one node, each with its own place and origin.
   A number that goes into a vector or the other way round is changed on the way.
 - **A type's function** (`nodes::NodeCode`) has a version and says what it reads besides settings and wires, and how much it holds: *quick* ones make formulas and shapes and touch no rows, *row by row* ones go block by block and work at any size, *whole* ones say beforehand how many bytes they
   need, and one that needs too many says so in words and doesn't begin. *Upstream* ones have what comes before them worked out themselves, as often as they want and with something given in
-  place of a node: loops, groups and simulations. The function gets what it declared and nothing else.
+  place of a node: loops and groups. *Simulated* ones are only looked up here. The function gets what it declared and nothing else.
 - **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
   reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
 - So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
@@ -261,10 +262,29 @@ can show one node, each with its own place and origin.
 - **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. 100,000 runs at most for *For Each*. What each run made is kept like any result, for as long as there is room; its size counts with what a small geometry takes beside its blocks. A node in between that is looked at by itself shows the first run.
 - **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
 
+## Simulations
+
+A simulation is a start, an end, and nodes between them that take what it was and give what it is a moment later. Solvers come in stage 5, through the same door: a node that reads `Reads::World`. For now there are *Step Particles* and *Push Apart*, small ones to try it all with.
+
+- **Those that feel each other are one world** (`nodes/world.rs`). A world has one clock, and in each pass everyone goes by where everyone was a pass before, so no order counts and no wire makes a loop. A simulation without a node that feels others is a world of its own: what it does never hangs on another.
+- **The window's process never steps one.** The end is of the sort *simulated*: its key is worked out here, and its frame is looked up. When the frame is not there, the engine writes a *wish* and the node says it waits.
+- **Each frame has a key of its own,** made from the key of the one before and all that came in since: settings, wires, the versions of the code. So a key set at frame 100 leaves 1 to 99, undo finds the old frames again, and another setting never shows an old frame. What comes in is read at the moments of the passes and at no other.
+  A second key without the versions of the code finds what an older Orrastra made: it still plays, and is marked as such.
+- **One thread decides what is simulated** (`core/simulations.rs`). What somebody looks at starts by itself once the scene has rested for a quarter of a second. *Simulate* and *Bake* do the whole range, come first, and go on when the scene changes. *Stop* means that nothing starts by itself until the next *Simulate*. A process that ends three times in a row without a new frame is given up, in words.
+- **The worker** (`core/worker.rs`) is this same program, started with `--simulate`, behind the others in line at the processor, with a quarter of the memory limit handed to it as a share. It gets one request, tells of each frame in a line, and when the line to it closes it saves how to go on and ends. So it does that too when the app is killed, and takes 20 seconds at most.
+- **Two records** (`nodes/runs.rs`). A *frame* is what is seen, and names its run, its take, whose it is, and the version that made it. A *state* is all that is needed to go on, hidden values too; one is written every 4 seconds, between two passes as well, and only the last few stay. The next worker goes on from the newest of either that can be read whole, and makes the same bytes.
+  `app/tests/simulated.rs` kills worker and program at ten moments and compares every frame. The same bytes are promised on one PC and one build.
+- **These records outlive the program that wrote them.** Whoever changes one gives it another number and keeps reading the old. `nodes/tests/runs` holds a small run of each form.
+- **Frames are kept, not cached** (`store/shelf.rs`): in `shot.orrastra.data/runs` beside the scene, in the session's folder until it is saved. Nothing there goes by itself but the frames of a closed session that was never saved. *Delete Simulated Frames* asks first and leaves bakes that the scene, its file, an older version or a step of undo names; while another Orrastra has the scene open it is refused (all who read there hold the file `held`). Save As hands the files on without copying where the drive can.
+- **A bake** is a list of frames under its own sum, and the end names it (`baked`). It plays whatever changes in the scene, until *Free Bake*. *Free Bake* and undo delete nothing.
+- **Rows have ids for life,** also those born in a step (`Step::ids_before`), so what hangs on a particle stays with it.
+- **Left on the drive** is 1 GB at least: then a simulation stops and says so.
+
 ## The node editor
 
+- **Only cards that changed are drawn anew.** `Ui::kept` keeps what a card drew, and `Ui::draw_kept` puts it there again while nobody does anything on it. All that a card shows is in `Shows` (window/nodes/cards.rs): what a card newly shows goes in there too, or it is seen late. Cards with keys, expressions or names of objects are drawn for each picture, and so is every card while a screen reader listens. What lies wholly under another card is left out: old scenes have hundreds of cards in one heap. The wires are kept as one drawing.
 - **Everything about a node is on its card:** its settings, to change there with the same fields as in the sidebar (`Inside::setting`), then what it made, what it added or changed, how long it took, and a small picture for those that have it switched on. Long ones fold their less used settings away. The sidebar shows the same once more.
-- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. `window/nodes` draws it and takes the hand.
+- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. When only settings are others, as in a drag, only their nodes are looked at. `window/nodes` draws it and takes the hand.
 - **One look at every zoom.** A card is its body and its colored head, near and far. Below 45% its words are lines, below 25% fields go, and below 15%, or with more than 1,500 cards on screen, all is drawn from a `Sheet` that a job made once, so moving costs the same for ten cards as for 50,000. Below 3% wires that lie on each other are one.
 - **What cards tell comes from the engine** (`window/nodes/info.rs`), asked for under the name "cards" and only for those on screen, 200 at most. A value that differs from point to point is worked out on the first 4,096 points of the geometry it ends up on; one that has to look at more than its own point only says that it varies. Small pictures are drawn by a job without the graphics card (`view/small.rs`).
 - **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
@@ -434,11 +454,11 @@ disk. Until the first one is there, the journal starts from the person's file, a
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
-left out, and the person is told. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
+left out, and the person is told. The same goes for the end of a journal that a power cut kept from the disk while the next one is there. When no journal can be read, the newest copy alone is offered. Old journals go only when what the disk is known to have does without them. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
 back without its undo history.
 
 **On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says
-so. While the disk takes nothing the window says it, the work goes on, and it is tried again every two seconds.
+so. While the disk takes nothing the window says it, the work goes on, and it is tried again, every two seconds at last. What it refuses for a moment only, as Windows does while a virus scanner looks at a new file, is tried again at once; new steps never wait for a whole copy that is refused. Windows also lets nobody write to a file while it is being forced to the disk, which takes seconds on a busy one: what is done meanwhile goes into the next journal.
 
 **Someone else's changes.** A scene remembers size, date and sum of its file (`scene::Stamp`). When Save finds another one there, it asks; *Save Over* keeps theirs as `shot (theirs).orrastra`.
 
@@ -460,7 +480,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. So is one that finishes nothing for a minute, whatever its driver says. The painter drops all of it, waits up to 5 minutes for
   a card (a driver update takes a while), at first only for the same one, and draws the newest picture there. No wait on the driver is without a limit: one that takes over 10 seconds to let go of a card or to open one is left behind on a thread of its own. When the drawing itself is stuck in a call of the driver for a minute, no other card can have the window, so Orrastra closes as after three losses. Time the PC or the program slept does not count. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
   three losses in a minute, each after a picture was shown, it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
-  after 1, to try it out; nothing happens to the driver or to other programs.
+  after 1, to try it out, and a file's path in place of a number waits for that file; nothing happens to the driver or to other programs.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
@@ -528,13 +548,9 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 Once a second Orrastra writes down how busy the PC was and what it was doing itself (`core/performance`), so a slow moment can be explained afterwards. The old app used a tenth of the processor in a render, and nobody could see why.
 
 - **What is in a line:** processor and card, of all programs and of Orrastra alone; memory on both; disk; pictures and the three clocks above; how many workers had something to do, and at which kinds of work; the commands that ran, those of scripts too;
-  what the card worked at; and, when there is work for a whole second and neither processor nor card is busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
+  what the card worked at; what each panel took the window's thread, for a picture and at most; and, when there is work for a whole second and neither processor nor card is busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
 - **New work gets in by itself.** Whatever runs as a job or as a part of a `gpu::Work` in the window is in the log. Whoever adds long work of another sort has to see to it that it is.
 - **No names of the person's.** A job has a `JobName`: the kind of work, which is a text of the program, and what people see besides, such as a file. Only the kind can get into the log; tools of add-ons are only "add-on tool".
 - **Where:** `performance` in the folder of this PC (`core::Folders`), a `.csv` file for each run of the window, and for each of `orrastra-run` that takes 5 seconds or more. Of both sorts the last 100 are kept, 25 MB at most. Nothing is sent. *Copy Report* has the last minute, the slow moments of the last hour and, after a crash, the last minute before
   it. *Window > Speed* shows the load too. *Performance Log* in the preferences turns the file off. While nothing happens there is one line a minute. The speed trial adds a table of it.
 - **The load comes from the system:** on Windows from the counters its Task Manager shows, whoever made the card. On Linux the card's load is not known. The column `log ms` says what the log itself took.
-
-## Not in this stage
-
-Loading in chunks, sandboxing, AI connection: later in stage 2. How they are built is in [STAGE2.md](STAGE2.md).

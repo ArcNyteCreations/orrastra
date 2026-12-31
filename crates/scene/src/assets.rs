@@ -301,6 +301,28 @@ impl Scene {
     pub fn kind_of(&self, id: &str) -> Option<&'static NodeKind> {
         kind(id).or_else(|| self.assets.get(id)?.last().map(|a| &a.kind))
     }
+
+    /// The scene with its assets opened up. None when it has none.
+    pub fn with_assets_opened(&self) -> Option<Scene> {
+        (!self.assets.is_empty()).then(|| opened(self))
+    }
+
+    /// The node that gives what comes out of this one, by its first output if none is named: where an asset is opened up, one
+    /// inside it.
+    pub(crate) fn giver<'a>(&'a self, mut node: &'a Name, mut out: Option<&'a Name>) -> &'a Name {
+        while let Some(asset) = self
+            .nodes()
+            .get(node)
+            .and_then(|n| self.asset(n).filter(|_| !n.muted()))
+        {
+            let place = |out: &Name| asset.kind.outputs.iter().position(|o| o.id == *out);
+            let inside = out.map_or(Some(0), place).and_then(|i| asset.outputs.get(i));
+            let inside = inside.and_then(|(id, out)| Some((self.nodes().full(&format!("{node}/{id}"))?.0, out)));
+            let Some((inner, from)) = inside else { break };
+            (node, out) = (inner, Some(from));
+        }
+        node
+    }
 }
 
 /// A scene with every asset opened up. The nodes inside have the id of their asset in front: `shelf/board`. The asset's own node
@@ -399,17 +421,26 @@ impl Opened {
 pub(crate) fn opened(scene: &Scene) -> Scene {
     const MANY: usize = 2; // what the window shows, and what is worked out behind it
     static KEPT: Mutex<Vec<Opened>> = Mutex::new(vec![]);
-    let mut all = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    let there = all.iter().position(|one| one.own.stamp() == scene.stamp());
-    let mut one = match there {
-        Some(i) => all.remove(i),
-        None if all.len() < MANY => Opened::default(),
-        None => all.remove(0),
+    let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut one = {
+        let mut all = kept();
+        if let Some(i) = all.iter().position(|one| one.own.stamp() == scene.stamp()) {
+            let one = all.remove(i);
+            let opened = one.all.clone();
+            all.push(one);
+            return opened;
+        }
+        match all.len() {
+            MANY => all.remove(0),
+            _ => all.last().cloned().unwrap_or_default(),
+        }
     };
-    if there.is_none() {
-        one.go_to(scene.clone());
-    }
+    one.go_to(scene.clone()); // nobody else waits for this
     let opened = one.all.clone();
+    let mut all = kept();
+    if all.len() == MANY {
+        all.remove(0);
+    }
     all.push(one);
     opened
 }

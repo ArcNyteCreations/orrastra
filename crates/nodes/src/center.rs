@@ -34,7 +34,7 @@ impl Center {
             Data::Field(shape) => {
                 let gauge = Arc::new(Gauge::new(shape));
                 ensure!(!gauge.is_endless(), "it goes on without an end");
-                let [low, high] = gauge.bounds();
+                let [low, high] = gauge.whole();
                 ensure!((0..3).all(|k| low[k] <= high[k]), "there is nothing in it");
                 let size = sub(high, low).into_iter().fold(0.0, f64::max) / f64::from(CELLS);
                 let mesher = Mesher::new([low.map(|x| x - 1.7 * size), high.map(|x| x + 2.0 * size)], CELLS)?;

@@ -600,10 +600,10 @@ fn lives(alive: &Path) -> bool {
     File::open(alive).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
-type Known = ([u8; 32], Sum, u64);
+pub(crate) type Known = ([u8; 32], Sum, u64);
 
 /// Writes entries behind the last whole one of a log.
-fn append(log: &Path, entries: &[Known]) -> io::Result<()> {
+pub(crate) fn append(log: &Path, entries: &[Known]) -> io::Result<()> {
     let file = OpenOptions::new().write(true).create(true).truncate(false).open(log)?;
     let mut bytes = Vec::with_capacity(entries.len() * ENTRY);
     for (key, record, long) in entries {
@@ -619,7 +619,7 @@ fn append(log: &Path, entries: &[Known]) -> io::Result<()> {
 }
 
 /// The entries from this place on, and where they end. A damaged one is passed over.
-fn read_log(log: &Path, from: u64) -> (Vec<Known>, u64) {
+pub(crate) fn read_log(log: &Path, from: u64) -> (Vec<Known>, u64) {
     let read = || -> io::Result<Vec<u8>> {
         let file = File::open(log)?;
         let more = file.metadata()?.len().saturating_sub(from) / ENTRY as u64 * ENTRY as u64;

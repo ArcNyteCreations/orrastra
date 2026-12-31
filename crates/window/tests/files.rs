@@ -59,6 +59,28 @@ fn with_files(files: &[PathBuf]) -> Scene {
     Scene::read(&text).unwrap()
 }
 
+/// Old scenes call an object as its node. Broken ones have a last frame that no film reaches: that took all the memory.
+#[test]
+fn odd_scenes_open_and_show() {
+    let folder = Folder::new("odd");
+    let file = folder.file("odd.orrastra");
+    let text = r#"{"settings": {"frame_end": 1e308},
+        "graph": {"nodes": {"post": {"type": "field_box"}}, "objects": {"post": {"node": "post"}}}}"#;
+    std::fs::write(&file, text).unwrap();
+    let mut s = Stage::new();
+    s.size = [1900.0, 1400.0]; // so all of its settings show
+    s.window
+        .desk()
+        .run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.window.desk().run("select_all", []);
+    s.until(|n| n.picked.len() == 1);
+    let tree = s.tree.as_ref().unwrap();
+    let named = |label| tree.nodes.iter().filter(|(_, n)| n.label() == Some(label)).count();
+    assert_eq!(named("Last Frame of the Scene"), 1);
+    assert_eq!(named("Key Rotation"), 2, "the object's and its node's are two");
+}
+
 #[test]
 fn a_scene_is_found_again_by_hand_and_as_it_was() {
     let folder = Folder::new("recent");
@@ -326,4 +348,23 @@ fn a_server_is_looked_at_once_the_person_says_so() {
     s.step(vec![]);
     assert!(s.find("oak.png").is_some());
     assert_eq!(&*s.window.desk().preferences().text("servers"), server);
+}
+
+/// What is not saved is asked about before the person looks for a file, and only once.
+#[test]
+fn open_asks_before_a_file_is_chosen() {
+    let folder = Folder::new("asks");
+    let mut s = at_home(&folder);
+    let other = folder.file("other.orrastra");
+    orrastra_scene::save(&s.now().scene, &other, How::default()).unwrap();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.key("Ctrl+O");
+    s.step(vec![]);
+    assert_eq!(s.window.wants_file(), None);
+    s.click_on("Don't Save");
+    assert_eq!(s.window.wants_file(), Some(File::Open));
+    s.window.chosen(File::Open, Some(&other));
+    s.until(|n| n.file.as_ref() == Some(&other));
+    assert!(s.now().scene.objects().is_empty());
 }

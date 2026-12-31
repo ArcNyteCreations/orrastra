@@ -24,7 +24,7 @@ const PLACE: usize = 200;
 const CREASED: usize = 1000;
 
 pub(super) fn needs(call: &Call) -> Result<u64> {
-    let [low, high] = Gauge::new(&call.shape("field")?).bounds();
+    let [low, high] = Gauge::new(&call.shape("field")?).whole();
     let cell = cell(call, [low, high]);
     let sides = (0..3).map(|k| ((high[k] - low[k] + 2.0 * room(call, cell)) / cell).min(MOST));
     Ok(match call.word("filter") {
@@ -54,7 +54,7 @@ pub(super) fn filter(call: &Call) -> Result<Vec<Data>> {
     if gauge.is_empty() {
         return Ok(all);
     }
-    let bounds = gauge.bounds();
+    let bounds = gauge.whole();
     let (radius, angle, cell) = (call.number("radius"), call.number("angle"), cell(call, bounds));
     let around = room(call, cell);
     let first: [i64; 3] = bounds[0].map(|x| ((x - around) / cell).floor() as i64);

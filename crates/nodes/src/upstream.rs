@@ -14,7 +14,7 @@ use crate::plan::{Plan, Spec, Within};
 use crate::{Data, Engine, Key, Wrong};
 
 /// What was worked out, or what could not be, and why.
-type Made = HashMap<Key, Result<Arc<[Data]>, (Name, Wrong)>>;
+pub(crate) type Made = HashMap<Key, Result<Arc<[Data]>, (Name, Wrong)>>;
 
 /// What comes out of a node, given from outside instead of worked out: the turn of a loop, one piece, the frame before.
 #[derive(Clone)]
@@ -112,63 +112,66 @@ impl Upstream<'_> {
         };
         let mut made = HashMap::new();
         let here = spec.inputs.iter().filter(|(to, ..)| *to == input);
-        here.map(|(_, from, out)| self.data(from, *out, &mut made)).collect()
+        here.map(|(_, from, out)| data(self.engine, self.bench, from, *out, &mut made))
+            .collect()
     }
+}
 
-    /// Works out one result and all it needs, unless they are there.
-    fn data(&self, spec: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
-        let mut path = vec![spec.clone()];
-        while let Some(here) = path.last().cloned() {
-            self.bench.job.check()?;
-            if made.contains_key(&here.key) {
-                path.pop();
-                continue;
-            }
-            if let Some(known) = self.engine.known(&here.key) {
-                made.insert(here.key, Ok(known));
-                continue;
-            }
-            let needs = here.inputs.iter().filter(|_| here.waits());
-            let missing: Vec<_> = needs
-                .map(|(_, s, _)| s)
-                .filter(|s| !made.contains_key(&s.key))
-                .cloned()
-                .collect();
-            if !missing.is_empty() {
-                path.extend(missing);
-                continue;
-            }
-            let inputs: Vec<Arc<[Data]>> = match here.waits() {
-                true => {
-                    let one = |(into, from, out): &(usize, Arc<Spec>, usize)| match &made[&from.key] {
-                        Ok(data) => Ok(data.clone()),
-                        Err(_) if here.keeps_places(*into) => Ok(from.lost(*out)),
-                        Err(why) => Err(why.clone()),
-                    };
-                    match here.inputs.iter().map(one).collect() {
-                        Ok(all) => all,
-                        Err(why) => {
-                            made.insert(here.key, Err(why));
-                            continue;
-                        }
+/// Works out one result and all it needs, unless they are there.
+pub(crate) fn data(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
+    let mut path = vec![spec.clone()];
+    while let Some(here) = path.last().cloned() {
+        bench.job.check()?;
+        if made.contains_key(&here.key) {
+            path.pop();
+            continue;
+        }
+        if let Some(known) = engine.known(&here.key) {
+            made.insert(here.key, Ok(known));
+            continue;
+        }
+        let needs = here.inputs.iter().filter(|_| here.waits());
+        let missing: Vec<_> = needs
+            .map(|(_, s, _)| s)
+            .filter(|s| !made.contains_key(&s.key))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            path.extend(missing);
+            continue;
+        }
+        let inputs: Vec<Arc<[Data]>> = match here.waits() {
+            true => {
+                let one = |(into, from, out): &(usize, Arc<Spec>, usize)| match &made[&from.key] {
+                    Ok(data) => Ok(data.clone()),
+                    Err(_) if here.keeps_places(*into) => Ok(from.lost(*out)),
+                    Err(why) => Err(why.clone()),
+                };
+                match here.inputs.iter().map(one).collect() {
+                    Ok(all) => all,
+                    Err(why) => {
+                        made.insert(here.key, Err(why));
+                        continue;
                     }
                 }
-                false => vec![],
-            };
-            let began = Instant::now();
-            match self.engine.work_out(&here, &inputs, self.bench) {
-                Ok(did) => {
-                    self.engine.keep(here.key, &did, began.elapsed());
-                    made.insert(here.key, Ok(did));
-                }
-                Err(Broke::Here(why)) => drop(made.insert(here.key, Err((here.title.clone(), why)))),
-                // to be tried again, all of it
-                Err(why) => return Err(anyhow!(why).context(here.title.to_string())),
             }
+            false => vec![],
+        };
+        let began = Instant::now();
+        match engine.work_out(&here, &inputs, bench) {
+            Ok(did) => {
+                if !here.passing {
+                    engine.keep(here.key, &did, began.elapsed());
+                }
+                made.insert(here.key, Ok(did));
+            }
+            Err(Broke::Here(why)) => drop(made.insert(here.key, Err((here.title.clone(), why)))),
+            // to be tried again, all of it
+            Err(why) => return Err(anyhow!(why).context(here.title.to_string())),
         }
-        match &made[&spec.key] {
-            Ok(data) => Ok(data.get(out).cloned().unwrap_or(Data::Nothing)),
-            Err((title, why)) => Err(anyhow!(Broke::Here(why.clone())).context(title.to_string())),
-        }
+    }
+    match &made[&spec.key] {
+        Ok(data) => Ok(data.get(out).cloned().unwrap_or(Data::Nothing)),
+        Err((title, why)) => Err(anyhow!(Broke::Here(why.clone())).context(title.to_string())),
     }
 }

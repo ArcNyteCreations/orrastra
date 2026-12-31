@@ -8,6 +8,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
+use crate::messages::wrapped;
 use crate::side::shown_unit;
 
 pub struct Form {
@@ -175,7 +176,6 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        let mut area = middle(whole, 460.0, 112.0 + asked.len() as f32 * 36.0);
         let mut help = form.command.help.to_owned();
         if form.command.id == "select_pattern"
             && let Some(pattern) = form.values.text("pattern").filter(|p| !p.trim().is_empty())
@@ -188,6 +188,12 @@ impl Inside {
                 .keep_up(&self.desk, "Counting", (self.now.version, number, 0), work);
             help = format!("{} found", self.counted.get());
         }
+        const WIDE: f32 = 460.0;
+        const LINE: f32 = 18.0;
+        let help = wrapped(ui, &help, WIDE - 28.0);
+        let high = 94.0 + help.len() as f32 * LINE + asked.len() as f32 * 36.0;
+        let mut area = middle(whole, WIDE, high);
+        let does = (ui.width(name, Face::Plain, t::BODY) + 28.0).clamp(110.0, WIDE - 126.0);
         if form.done {
             // beside what it changes, not over it
             (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
@@ -198,8 +204,10 @@ impl Inside {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
             ui.label(inner.top(22.0), name, Face::Strong, t::TITLE, t::TEXT);
-            ui.label(inner.top(24.0), &help, Face::Plain, t::SMALL, t::TEXT_FAINT);
-            inner.top(4.0);
+            for line in &help {
+                ui.label(inner.top(LINE), line, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            }
+            inner.top(10.0);
             for input in asked {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
@@ -228,7 +236,7 @@ impl Inside {
                     }
                     let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
                     for c in &all {
-                        if ui.button(me.and(&**c), row.left(w), c, now == **c) {
+                        if ui.state_button(me.and(&**c), row.left(w), c, now == **c) {
                             form.values.set(&input.id, Value::Text(c.clone()));
                         }
                         row.left(4.0);
@@ -309,7 +317,7 @@ impl Inside {
                     .then_some(false);
                 return;
             }
-            if ui.button(id.and("do"), row.cut_right(110.0), name, true) {
+            if ui.button(id.and("do"), row.cut_right(does), name, true) {
                 over = Some(true);
             }
             row.cut_right(8.0);
@@ -467,26 +475,45 @@ impl Inside {
         }
     }
 
-    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str) -> Option<Answer> {
+    /// Asks before something is lost: what is not saved, and with `running` what would stop.
+    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, running: &[String]) -> Option<Answer> {
         let id = Id::of("leave");
         if !ui.is_open(id) {
             return Some(Answer::Cancel);
         }
-        let area = middle(whole, 440.0, 122.0);
+        let changed = self.now.changed();
+        if !changed && running.is_empty() {
+            ui.shut();
+            return Some(Answer::DontSave); // it was saved meanwhile
+        }
+        let stops = match running {
+            [] => None,
+            [one] => Some(format!("{one} is still running, and stops.")),
+            [one, more @ ..] => Some(format!("{one} and {} more are still running, and stop.", more.len())),
+        };
+        let area = middle(whole, 440.0, if changed && stops.is_some() { 146.0 } else { 122.0 });
         let mut answer = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
-            let ask = format!("Save {} {first}?", self.now.name());
+            let ask = match changed {
+                true => format!("Save {} {first}?", self.now.name()),
+                false => "Close Orrastra?".into(),
+            };
             ui.label(inner.top(24.0), &ask, Face::Strong, t::TITLE, t::TEXT);
-            let more = "What changed since the last save is lost otherwise.";
-            ui.label(inner.top(24.0), more, Face::Plain, t::BODY, t::TEXT_FAINT);
-            let mut row = inner.cut_bottom(30.0);
-            if ui.button(id.and("save"), row.cut_right(100.0), "Save", true) || ui.key("Return") {
-                answer = Some(Answer::Save);
+            let lost = changed.then(|| "What changed since the last save is lost otherwise.".to_owned());
+            for more in lost.into_iter().chain(stops) {
+                ui.label(inner.top(24.0), &more, Face::Plain, t::BODY, t::TEXT_FAINT);
             }
-            row.cut_right(8.0);
-            if ui.button(id.and("no"), row.cut_right(110.0), "Don't Save", false) {
+            let mut row = inner.cut_bottom(30.0);
+            if changed {
+                if ui.button(id.and("save"), row.cut_right(100.0), "Save", true) || ui.key("Return") {
+                    answer = Some(Answer::Save);
+                }
+                row.cut_right(8.0);
+            }
+            let no = if changed { "Don't Save" } else { "Close" };
+            if ui.button(id.and("no"), row.cut_right(110.0), no, !changed) || !changed && ui.key("Return") {
                 answer = Some(Answer::DontSave);
             }
             row.cut_right(8.0);
@@ -501,15 +528,15 @@ impl Inside {
     }
 }
 
-/// What a number of a form is after the person did something to it. A form has nothing to take back but the number itself.
+/// What a number of a form is after the person did something to it.
 pub fn after(x: f64, default: f64, change: Change) -> f64 {
     match change.what {
         What::To(to) | What::Slide { to, .. } => to,
         What::Add(by) => x + by,
         What::Times(by) => x * by,
         What::Default => default,
-        What::Row(all) => all.first().copied().unwrap_or(x),
-        What::Back | What::Says(_) => x,
+        What::Row(all) | What::Back(all) => all.first().copied().unwrap_or(x),
+        What::Says(_) => x,
     }
 }
 

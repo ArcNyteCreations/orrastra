@@ -297,12 +297,8 @@ fn moves() -> Vec<Command> {
             &["Ctrl+Alt+Q"],
             "quad split top front side",
             3,
-            "From above, the front and the right beside your own. Again: one view",
-            |l, _| {
-                let panel = l.view().panel;
-                let many = l.views_of(panel).len();
-                l.split(if many == 4 { 1 } else { 4 });
-            },
+            "From above, the front and the right beside your own. Again: only your own",
+            |l, _| l.four_views(),
         ),
         (
             "lock_turning",

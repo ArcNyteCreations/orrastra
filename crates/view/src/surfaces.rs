@@ -206,7 +206,7 @@ impl Surface {
     fn made(shape: &Arc<Shape>, cells: u32, bench: &Bench) -> Result<Surface> {
         let mut made = Surface::nothing(shape, cells);
         let gauge = made.gauge.clone();
-        let [low, high] = gauge.bounds();
+        let [low, high] = gauge.whole();
         if (0..3).any(|k| high[k] < low[k]) {
             return Ok(made);
         }

@@ -78,6 +78,7 @@ pub struct Nodes {
     sheet: Worked<Drawn>,
     infos: Worked<Infos>,
     pictures: Worked<Pictures>,
+    drew: cards::Drew,
     /// The group that is open.
     pub group: Option<Name>,
     /// How this one was looked at when that was last noted.
@@ -119,6 +120,7 @@ impl Default for Nodes {
             area: Rect::default(),
             at: [0.0; 2],
             zoom: 1.0,
+            drew: cards::Drew::default(),
             canvas: Worked::default(),
             sheet: Worked::default(),
             infos: Worked::default(),
@@ -641,7 +643,7 @@ impl Inside {
         };
         let far = zoom < FAR || cards.len() > MANY;
         if far || self.nodes.map {
-            let (version, of) = ((canvas.version, version_of(&canvas.group), 0), canvas.clone());
+            let (version, of) = ((canvas.same_since, version_of(&canvas.group), 0), canvas.clone());
             let work = move |_: &Drawn, job: &Arc<orrastra_core::Job>| sheet::draw(&of, job);
             self.nodes.sheet.keep_up(&self.desk, "Nodes", version, work);
         }

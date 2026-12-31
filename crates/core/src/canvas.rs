@@ -29,6 +29,8 @@ const CELL: f32 = 1024.0; // of the grid that finds what is near
 #[derive(Clone, Default)]
 pub struct Canvas {
     pub version: u64,
+    /// The version since which it looks the same from far away, where cards are only boxes in their colors.
+    pub same_since: u64,
     /// The group that is open. None is the top of the scene.
     pub group: Option<Name>,
     /// The groups around it, the outermost first and itself last: their ids and names.
@@ -40,6 +42,8 @@ pub struct Canvas {
     pub frames: Vec<NodeFrame>,
     pub notes: Vec<CanvasNote>,
     near: Grid,
+    /// What it was made of. None before the first.
+    scene: Option<Scene>,
 }
 
 /// What a card stands for.
@@ -357,13 +361,20 @@ pub fn in_file(at: [f32; 2]) -> [f64; 2] {
     std::array::from_fn(|i| f64::from(at[i] / SPREAD[i]))
 }
 
-/// The settings of nodes inside that a group shows on its card: node, setting, and what it is called there.
-pub fn shown_settings(group: &Map) -> Vec<(Name, Name, Option<Name>)> {
-    let all = group.get("params").and_then(Value::list).unwrap_or_default();
+/// The settings of nodes inside that a group shows on its card: node, setting, and what it is called there. Each once, and none
+/// of a node that has left the group, though the file may say so: it shows again when the node comes back.
+pub fn shown_settings(scene: &Scene, group: &Name) -> Vec<(Name, Name, Option<Name>)> {
+    let all = scene
+        .group(group)
+        .and_then(|g| g.get("params")?.list())
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
     let read = |one: &Value| {
         let Value::Map(one) = one else { return None };
-        let (node, setting) = one.text("target")?.split_once('.')?;
-        Some((node.into(), setting.into(), one.text("label").cloned()))
+        let target = one.text("target").filter(|t| seen.insert(Name::clone(t)))?;
+        let (node, setting) = target.split_once('.')?;
+        let within = scene.groups_around(scene.group_of(node)).contains(&group);
+        within.then(|| (node.into(), setting.into(), one.text("label").cloned()))
     };
     all.iter().filter_map(read).collect()
 }
@@ -429,14 +440,71 @@ impl Canvas {
         at
     }
 
-    /// Works out the canvas for a version of a scene. `group` that is gone is the top.
+    /// The canvas for another version of its scene in which only settings of nodes are others, as at each step of a drag. That
+    /// needs a look at those nodes alone. None when more is.
+    fn with_settings(&self, scene: &Scene, version: u64, group: Option<&Name>) -> Option<Canvas> {
+        let was = self.scene.as_ref().filter(|_| self.group.as_ref() == group)?;
+        let parts = ["assets", "nets", "boxes", "notes", "numbers"];
+        if parts.iter().any(|part| scene.graph(part) != was.graph(part)) {
+            return None;
+        }
+        let (mut cards, mut same_since) = (None, self.same_since);
+        for id in scene.differs(was) {
+            let (now, old) = (scene.nodes().get(&id)?, was.nodes().get(&id)?);
+            let alike = scene.kind(now).map(|k| &*k.id) == was.kind(old).map(|k| &*k.id)
+                && now.kind == old.kind
+                && now.version() == old.version()
+                && now.at() == old.at()
+                && now.muted() == old.muted()
+                && now.all().text(GROUP) == old.all().text(GROUP)
+                && scene.title(&id) == was.title(&id)
+                && wired(scene, &id) == wired(was, &id);
+            if !alike {
+                return None;
+            }
+            // on the card of a group is nothing of a node inside but what was looked at above
+            let Some(place) = self.places.get(&id).map(|i| *i as usize) else {
+                continue;
+            };
+            let card = &self.cards[place];
+            if card.kind != CardKind::Node {
+                continue;
+            }
+            let new = NodeCard::of_node(scene, &card.id, now);
+            let fits = [new.width, new.height] == [card.width, card.height]
+                && new.inputs == card.inputs
+                && new.outputs == card.outputs;
+            if !fits {
+                return None;
+            }
+            if (&new.color, new.folded) != (&card.color, card.folded) {
+                same_since = version;
+            }
+            cards.get_or_insert_with(|| self.cards.to_vec())[place] = new.into();
+        }
+        Some(Canvas {
+            version,
+            same_since,
+            cards: cards.map_or_else(|| self.cards.clone(), Arc::from),
+            scene: Some(scene.clone()),
+            ..self.clone()
+        })
+    }
+
+    /// Works out the canvas for a version of a scene. `group` that is gone is the top. What this comes to read of another part of
+    /// the graph has to be looked at in `with_settings` too.
     pub fn of(scene: &Scene, version: u64, group: Option<&Name>, old: &Canvas, job: &Job) -> Result<Canvas> {
         let group = group
             .and_then(|g| scene.groups().find(|(id, _)| *id == g))
             .map(|(id, _)| id);
+        if let Some(new) = old.with_settings(scene, version, group) {
+            return Ok(new);
+        }
         let path = scene.groups_around(group).into_iter().rev();
         let mut new = Canvas {
             version,
+            same_since: version,
+            scene: Some(scene.clone()),
             group: group.cloned(),
             path: path.map(|g| (g.clone(), scene.title(g))).collect(),
             ..Canvas::default()
@@ -518,7 +586,7 @@ impl Canvas {
                 let within = inside.get(id).map_or(&[][..], |all| all);
                 let is_muted = |id: &&Name| scene.nodes().get(id).is_some_and(|n| n.muted());
                 card.muted = !within.is_empty() && within.iter().all(is_muted);
-                for (node, setting, label) in shown_settings(all) {
+                for (node, setting, label) in shown_settings(scene, id) {
                     let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n));
                     let setting = kind.and_then(|k| k.setting(&setting));
                     card.rows.extend(rows(&node, setting, label.as_ref()));
@@ -883,7 +951,7 @@ fn found(grid: &HashMap<[i32; 2], Vec<u32>>, area: [f32; 4]) -> Vec<u32> {
     } else {
         cells(area).filter_map(|c| grid.get(&c)).flatten().copied().collect()
     };
-    all.sort_unstable();
+    all.sort(); // each cell is in order already, which this kind of sorting makes use of
     all.dedup();
     all
 }

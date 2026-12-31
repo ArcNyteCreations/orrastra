@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::command;
 use orrastra_nodes::Time;
 use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
-use orrastra_ui::accesskit::Role;
+use orrastra_ui::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
 use stage::{Camera, Stage};
@@ -1204,4 +1204,71 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
         }
         std::thread::sleep(Duration::from_millis(4));
     }
+}
+
+/// No hand moves after a screen reader set something, so nothing else would have the view drawn anew.
+#[test]
+fn a_frame_set_by_a_screen_reader_is_shown() {
+    let mut s = Stage::new();
+    s.until(|_| true);
+    let all = s.tree.iter().flat_map(|tree| &tree.nodes);
+    let field = all.filter(|(_, n)| n.label() == Some("Frame") && n.supports_action(Action::SetValue));
+    let target_node = field.map(|(id, _)| *id).next().unwrap();
+    s.step(vec![Event::Access(ActionRequest {
+        action: Action::SetValue,
+        target_tree: TreeId::ROOT,
+        target_node,
+        data: Some(ActionData::NumericValue(12.0)),
+    })]);
+    assert_eq!(s.window.look().time, Some(12.0));
+    assert_eq!(s.window.ui_of(0).asks.again, Some(0.0));
+}
+
+/// The mouse stays on the number while it is typed in: a letter that is a shortcut there is a letter all the same.
+#[test]
+fn letters_go_to_the_field_that_is_typed_in() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.click_on("Location Y");
+    s.key("Ctrl+A");
+    s.write("=s");
+    s.key("I");
+    s.write("n(1)");
+    assert_eq!(shown(&s, "Location Y"), "=sin(1)");
+    s.until(|_| true);
+    assert_eq!(s.now().scene.actions().iter().count(), 0, "no key was set");
+}
+
+/// A key from the menu of a setting, and the line of a script that gives it the same again.
+#[test]
+fn the_menu_of_a_setting_sets_a_key_and_gives_a_script() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    typed(&mut s, "Location Y", "3");
+    s.right_click(s.place("Location Y"));
+    s.click_on("Set Key Here");
+    s.until(|n| n.scene.actions().iter().count() == 1);
+    s.right_click(s.place("Location Y"));
+    s.click_on("Delete Key Here");
+    s.until(|n| n.scene.actions().iter().count() == 0);
+    let line = copy_part(&mut s, "Location Y", "Copy as Script");
+    typed(&mut s, "Location Y", "7");
+    s.window.desk().run("run_script", [("code", line.as_str().into())]);
+    s.until(|n| {
+        let object = n.scene.objects().get(n.active.as_ref().unwrap()).unwrap();
+        object.setting("location").unwrap().numbers::<3>().unwrap()[1] == 3.0
+    });
+    s.right_click(s.place("Location Y"));
+    s.click_on("Help on This");
+    s.step(vec![]);
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let help: Vec<_> = nodes
+        .iter()
+        .filter_map(|(_, n)| n.label()?.strip_prefix("Help: "))
+        .collect();
+    assert_eq!(help, ["Location"]);
 }

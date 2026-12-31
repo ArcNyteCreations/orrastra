@@ -50,7 +50,7 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
         [low, high]
     } else {
         let gauge = Gauge::new(&of);
-        let [low, high] = gauge.bounds();
+        let [low, high] = gauge.whole();
         let long = (0..3).map(|k| high[k] - low[k]).fold(f64::NEG_INFINITY, f64::max);
         if long < 0.0 {
             return Ok(vec![built(call.bench, &[], &[[0usize; 4]; 0], true)?.into()]);

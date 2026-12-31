@@ -236,6 +236,37 @@ fn views_side_by_side_are_drawn() {
     assert_eq!(s.window.look().views.len(), 1);
 }
 
+/// The three views from the sides only slide. One of them that was left alone could not be turned any more.
+#[test]
+fn one_view_after_four_can_be_turned() {
+    let mut s = Stage::new();
+    s.hall();
+    s.go(middle(&s));
+    rest(&mut s);
+    let own = s.window.look().view().camera;
+    let [x, y] = middle(&s);
+    let over_top = [x - 200.0, y - 100.0];
+    // by its key: one's own view comes back, wherever the mouse is
+    s.key("Ctrl+Alt+Q");
+    s.go(over_top);
+    assert!(s.window.look().view().camera.flat);
+    s.key("Ctrl+Alt+Q");
+    assert_eq!(s.window.look().view().camera, own);
+    // the menu keeps the view the mouse was in, and it turns
+    s.key("Ctrl+Alt+Q");
+    s.go(over_top);
+    let orrastra_core::Run::Window(run) = orrastra_core::command("one_view").unwrap().run else {
+        panic!("it is about the window");
+    };
+    run(s.window.look(), &Args::default());
+    s.go([x, y]);
+    let top = s.window.look().view().camera;
+    assert!(top.flat);
+    drag(&mut s, Button::Middle, [x, y], [80.0, 40.0]);
+    rest(&mut s);
+    assert_ne!(s.window.look().view().camera.turn, top.turn);
+}
+
 /// One thing left far away by mistake used to make all the others too small to see.
 #[test]
 fn framing_all_leaves_out_what_is_far_away() {
@@ -405,4 +436,53 @@ fn a_view_moves_as_the_person_prefers() {
     desk.prefer([Preferences::set("turn_step", 90.0.into())]);
     let mut next = Window::new(desk);
     assert_eq!(next.look().navigation.turn_step, 90.0, "from the start");
+}
+
+/// What is made or undone where the person doesn't look is told. What they see needs no word.
+#[test]
+fn what_happens_out_of_sight_is_told() {
+    let mut s = Stage::new();
+    let said = |s: &Stage| s.window.desk().notice().map_or(String::new(), |n| n.text.to_string());
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    assert_eq!(said(&s), "");
+    s.window.desk().run("move", [("by", [1.0, 0.0, 0.0].into())]);
+    s.until(|_| true);
+    s.key("Ctrl+Z");
+    s.until(|n| n.redo.is_some());
+    assert!(said(&s).starts_with("Undid"), "{}", said(&s));
+
+    s.window.look().view_mut().camera.target = [500.0, 0.0, 0.0];
+    s.key("Ctrl+Shift+Z");
+    s.until(|n| n.redo.is_none());
+    assert_eq!(said(&s), "Cube is outside the view. Num . goes there");
+    s.window.desk().run("add_cone", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    assert_eq!(said(&s), "Cone is outside the view. Num . goes there");
+}
+
+/// Four views become one while a shape that never comes is still looked for.
+#[test]
+fn views_can_go_while_something_is_looked_for() {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"a": {"type": "bevel"}, "b": {"type": "field_box"}},
+        "objects": {"Far": {"node": "b", "location": [900, 700, 500]}, "Thing": {"node": "a"}}}}"#;
+    let path = std::env::temp_dir().join(format!("orrastra-sight-{}.orrastra", std::process::id()));
+    orrastra_scene::save(&orrastra_scene::Scene::read(text).unwrap(), &path, Default::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    s.until(|n| n.scene.objects().len() == 2);
+    s.key("Ctrl+Alt+Q");
+    for view in &mut s.window.look().views {
+        view.camera.target = [-9000.0, 0.0, 0.0];
+    }
+    let args = [("objects", "Far,Thing".into()), ("by", [1.0, 0.0, 0.0].into())];
+    s.window.desk().run("move", args);
+    s.until(|n| n.undo.is_some());
+    s.key("Ctrl+Z");
+    s.until(|n| n.redo.is_some());
+    s.click_on("View");
+    s.click_on("One View");
+    assert_eq!(s.window.look().views.len(), 1);
 }

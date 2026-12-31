@@ -22,7 +22,7 @@ pub const MOST: usize = 200;
 pub const PICTURE: f32 = 1.0;
 
 /// What is told about one node.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Info {
     /// For its card, no more than two lines.
     pub lines: Vec<String>,
@@ -37,7 +37,7 @@ pub struct Info {
 
 #[derive(Default)]
 pub struct Infos {
-    pub all: HashMap<Name, Info>,
+    pub all: HashMap<Name, Arc<Info>>,
     pub wrong: HashMap<Name, (Wrong, String)>,
     /// A node that took longer than this took much of the time.
     pub slow: Duration,
@@ -145,7 +145,7 @@ impl Infos {
                     info.old = outcome.old;
                 }
                 info.took = took;
-                new.all.insert(card.id.clone(), info);
+                new.all.insert(card.id.clone(), info.into());
                 continue;
             }
             let Some(Outcome {
@@ -191,7 +191,7 @@ impl Infos {
             if let Some(took) = took {
                 info.all += &format!("\nTook {}", time(*took));
             }
-            new.all.insert(card.id.clone(), info);
+            new.all.insert(card.id.clone(), info.into());
         }
         Ok(new)
     }

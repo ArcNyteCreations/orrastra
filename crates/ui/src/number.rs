@@ -81,8 +81,8 @@ pub enum What {
     /// An expression was typed, here without its =.
     Says(String),
     Default,
-    /// The gesture was given up. Everything is as before it.
-    Back,
+    /// The gesture was given up, and everything is as before it. Then it was this, a color as three numbers.
+    Back(Vec<f64>),
 }
 
 /// A number that is being dragged. Numbers here are as they are shown.
@@ -107,6 +107,13 @@ pub(crate) struct Scrub {
     column: Option<(Id, f32)>,
     under: Vec<Id>,
     ladder: Option<Ladder>,
+}
+
+impl Scrub {
+    /// Every number that shows it is dragged.
+    pub(crate) fn lit(&self) -> impl Iterator<Item = &Id> {
+        [&self.id].into_iter().chain(&self.along).chain(&self.under)
+    }
 }
 
 /// A column of steps: up and down chooses one, sideways changes the number by it.
@@ -395,7 +402,8 @@ impl Ui {
                 }
             }
         }
-        let gesture = self.rolls.filter(|r| r.0 == id).map(|r| r.1);
+        let rolls = self.rolls.filter(|r| r.0 == id);
+        let gesture = rolls.map(|r| r.1);
         let field = TextField {
             label,
             face: Face::Mono,
@@ -409,14 +417,14 @@ impl Ui {
             Some(Typed::Back(_)) => {
                 self.rolls = None;
                 self.along.clear();
-                return gesture.map(|g| change(What::Back, Some(g)));
+                return rolls.map(|(_, g, was)| change(What::Back(vec![was]), Some(g)));
             }
             Some(Typed::Now(_)) | None => {
                 if let Some(text) = rolled
                     && let Ok(What::To(to)) = how.read(&text)
                 {
                     let number = gesture.unwrap_or_else(|| self.gesture());
-                    self.rolls = Some((id, number));
+                    self.rolls = Some((id, number, rolls.map_or(x, |r| r.2)));
                     return Some(change(What::To(how.limit(to).0), Some(number)));
                 }
                 self.show_remark(id, r);
@@ -706,10 +714,10 @@ impl Ui {
             (s.over, s.ladder) = (true, None);
             let sent = s.went && s.sent != s.was;
             s.sent = s.was;
-            let number = s.number;
+            let (number, was) = (s.number, s.was);
             self.scrub = Some(s);
             return sent.then_some(Change {
-                what: What::Back,
+                what: What::Back(vec![was]),
                 drag: Some(number),
                 also: vec![],
             });
@@ -879,20 +887,20 @@ impl Ui {
         } else {
             [text.replace(' ', ""), bare]
         };
-        let fits = |ui: &mut Ui, text: &str| ui.width(text, Face::Mono, t::SMALL) <= inner.w;
+        // all letters of this face are as wide, so nothing is shaped only to be measured
+        let letter = self.width("0", Face::Mono, t::SMALL);
+        let fits = |text: &str| text.chars().count() as f32 * letter <= inner.w;
         let seen = match () {
-            () if fits(self, &text) => text.clone(),
-            () if how.unit.split && fits(self, &shorter[0]) => shorter[0].clone(),
+            () if fits(&text) => text.clone(),
+            () if how.unit.split && fits(&shorter[0]) => shorter[0].clone(),
             () => {
                 // then fewer places, as many as there is room for
                 let places = shorter[1].split_once('.').map_or(0, |(_, all)| all.len());
                 let rounded = shorter[1].parse::<f64>().ok().and_then(|x| {
                     let mut all = (0..places).rev().map(|places| format!("{x:.places$}"));
-                    all.find(|text| fits(self, text))
+                    all.find(|text| fits(text))
                 });
-                rounded
-                    .filter(|_| !fits(self, &shorter[1]))
-                    .unwrap_or(shorter[1].clone())
+                rounded.filter(|_| !fits(&shorter[1])).unwrap_or(shorter[1].clone())
             }
         };
         let w = self.width(&seen, Face::Mono, t::SMALL).min(inner.w);

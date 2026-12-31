@@ -26,6 +26,8 @@ mod same;
 mod script;
 mod search;
 mod side;
+mod sight;
+mod simulations;
 mod thumbnail;
 mod time;
 mod view;
@@ -41,13 +43,14 @@ use orrastra_core::{
     Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency, Ways,
     Where, command, commands, plain_name,
 };
-use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
+use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown, Surfaces};
 
 use crate::nodes::in_words;
+use crate::simulations::Simulation;
 
 use files::Files;
 use form::Form;
@@ -96,6 +99,11 @@ impl Picture {
     /// What the first 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
         self.views.first().map(|(shown, _)| shown)
+    }
+
+    /// What is drawn around the 3D views, for tests.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
     }
 }
 
@@ -194,6 +202,8 @@ struct Inside {
     /// The keys and buttons that were down last, and when.
     pressed: (String, f64),
     view_area: Rect,
+    /// What each part of the last picture took to make, for the performance log.
+    took: Vec<(&'static str, std::time::Duration)>,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
@@ -244,6 +254,11 @@ struct Inside {
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
+    sight: sight::Sight,
+    /// The 3D views this window has drawn in this picture: from where, and in which part of it.
+    seen: Vec<(orrastra_core::Camera, Rect)>,
+    /// This version of the scene may go: the person said so before choosing what to open instead.
+    given_up: Option<u64>,
     closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
@@ -265,7 +280,8 @@ struct Leaving {
 
 /// What comes once nothing can be lost.
 enum Then {
-    Close,
+    /// These scripts and add-ons stop.
+    Close(Vec<String>),
     Do(&'static str),
     Open(std::path::PathBuf),
     /// A session, by its folder.
@@ -300,16 +316,22 @@ struct Worked<T> {
 /// What came of nodes, for the panels.
 #[derive(Default)]
 struct Told {
+    /// The version of the scene whose simulations these are, or an older one than that.
+    version: u64,
     /// Those without a result, and why, in words.
     wrong: HashMap<Name, (Wrong, String)>,
     /// What the nodes made whose settings are shown.
     facts: HashMap<Name, Arc<Facts>>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    /// That is only because frames are not simulated yet.
+    waits_for_frames: bool,
+    simulations: Vec<Simulation>,
 }
 
 impl Told {
-    fn of(scene: &Scene, engine: &Engine) -> Told {
+    fn of(scene: &Scene, desk: &Desk) -> Told {
+        let engine = desk.engine();
         let (view, picked) = (engine.results("view"), engine.results("picked"));
         let facts = picked.all.iter().filter_map(|(want, outcome)| {
             let facts = outcome
@@ -336,7 +358,15 @@ impl Told {
                 .filter_map(|node| short.get(node))
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
-        Told { wrong, facts, objects }
+        let waits = |wrong: &Wrong| matches!(wrong, Wrong::NotMade(_) | Wrong::Waits(_));
+        Told {
+            version: view.version,
+            wrong,
+            facts,
+            objects,
+            waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
+            simulations: simulations::simulations(scene, desk),
+        }
     }
 }
 
@@ -475,6 +505,7 @@ impl Window {
                 view_area: Rect::default(),
                 drawn: vec![],
                 number_area: Rect::default(),
+                took: vec![],
                 report: None,
                 form: None,
                 file: None,
@@ -508,6 +539,9 @@ impl Window {
                 ai: ai::Page::new(&desk),
                 addon: None,
                 leaving: None,
+                sight: sight::Sight::default(),
+                seen: vec![],
+                given_up: None,
                 recover: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
@@ -680,6 +714,9 @@ impl Window {
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
         let (ui, inside) = self.parts(self.inside.front);
         match (file, path) {
+            (File::Open, Some(path)) if inside.given_up == Some(inside.desk.now().version) => {
+                inside.with_file("load_scene", path);
+            }
             (File::Open, Some(path)) => inside.leave_for(ui, Then::Open(path.into())),
             (File::Older, Some(path)) => inside.leave_for(ui, Then::Older(path.into())),
             (File::Save, Some(path)) => inside.with_file("save_scene", path),
@@ -733,6 +770,11 @@ impl Window {
         let all = &self.inside;
         let shown = all.panels_of(Editor::Nodes).first().and_then(|id| all.kept.get(id));
         shown.map(|kept| kept.nodes.canvas.get()).unwrap_or_default()
+    }
+
+    /// What each panel of the last picture took to make, and all of it.
+    pub fn took(&self) -> &[(&'static str, std::time::Duration)] {
+        &self.inside.took
     }
 
     /// What moves now, for the performance log.
@@ -790,8 +832,9 @@ impl Window {
 
     /// The same for one of the [`Window::windows`].
     pub fn picture_in(&mut self, window: u32, input: Input) -> (Picture, Option<TreeUpdate>) {
-        let theme = self.theme();
+        let (began, theme) = (std::time::Instant::now(), self.theme());
         let (ui, inside) = self.parts(window);
+        inside.took.clear();
         ui.theme = theme;
         ui.begin(input);
         if window == 0 {
@@ -809,6 +852,7 @@ impl Window {
             thumbnails,
             wanted,
         };
+        self.inside.took.push(("a picture", began.elapsed()));
         (picture, access)
     }
 }
@@ -827,6 +871,12 @@ impl Inside {
             None => self.now.version,
             Some(node) => version_of((self.now.version, node)),
         }
+    }
+
+    /// Another one when there is something new in the results or in the frames of simulations.
+    fn results_number(&self) -> u64 {
+        let engine = self.desk.engine();
+        engine.number() + engine.runs().number()
     }
 
     fn title(&self, window: u32) -> String {
@@ -858,6 +908,8 @@ impl Inside {
         for (command, args) in self.desk.for_window() {
             match command.run {
                 Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                // a script that closes Orrastra knows that it runs
+                Run::Window(_) if command.id == "quit" => self.leave_for(ui, Then::Close(vec![])),
                 Run::Window(run) => run(&mut self.look, &args),
                 _ => {}
             }
@@ -893,8 +945,8 @@ impl Inside {
             });
             self.wanted = wanted;
         }
-        let version = (number, engine.number(), time.frame.to_bits());
-        let of = (scene.clone(), engine.clone());
+        let version = (number, self.results_number(), time.frame.to_bits());
+        let of = (scene.clone(), self.desk.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
             ui.again(left.as_secs_f64());
@@ -956,6 +1008,7 @@ impl Inside {
         self.look.still = self.chosen.is("reduce_motion") || self.system.still;
         self.views_go();
         self.drawn.clear();
+        self.seen.clear();
 
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
@@ -1001,6 +1054,7 @@ impl Inside {
             self.panels(ui, rest);
         }
         if self.window == self.front {
+            self.look_for_new(ui);
             self.messages(ui, rest);
             self.say_trouble(ui, rest);
             self.over_everything(ui, whole);
@@ -1084,7 +1138,7 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
-            ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
+            ("new_scene" | "open_practice" | "run_trial" | "load_scene", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
         }
     }
@@ -1261,7 +1315,13 @@ impl Inside {
     /// Takes the next step of what waits in `leaving`.
     fn leave(&mut self, ui: &mut Ui, whole: Rect) {
         if std::mem::take(&mut self.look.quit) {
-            self.leave_for(ui, Then::Close);
+            let running = self.running().into_iter().map(|(whose, one)| match whose {
+                messages::Whose::Person => format!("The script {}", one.name),
+                messages::Whose::Addon(_) => format!("The add-on {}", one.name),
+                messages::Whose::Ai => "The AI's work".into(),
+            });
+            let running = running.collect();
+            self.leave_for(ui, Then::Close(running));
         }
         match self.ask_about_conflict(ui, whole) {
             Some(recover::Conflicted::Over) => self.desk.run("save", [("replace", true.into())]),
@@ -1272,21 +1332,24 @@ impl Inside {
         let Some(leaving) = &mut self.leaving else { return };
         match leaving.at {
             At::Looks if self.desk.behind() => ui.again(0.0),
-            At::Looks if self.desk.now().changed() => {
+            At::Looks if self.desk.now().changed() || matches!(&leaving.then, Then::Close(all) if !all.is_empty()) => {
                 leaving.at = At::Asks;
                 ui.open(Id::of("leave"), whole);
             }
             At::Looks => self.left(ui),
             At::Asks => {
-                let first = match leaving.then {
-                    Then::Close => "before closing",
-                    _ => "first",
+                let (first, running) = match &leaving.then {
+                    Then::Close(running) => ("before closing", running.clone()),
+                    _ => ("first", vec![]),
                 };
-                let answer = self.ask_to_save(ui, whole, first);
+                let answer = self.ask_to_save(ui, whole, first, &running);
                 let Some(leaving) = &mut self.leaving else { return };
                 match answer {
                     Some(form::Answer::Save) => {
                         leaving.at = At::Saves(Instant::now(), self.now.saved);
+                        if let Then::Close(running) = &mut leaving.then {
+                            running.clear(); // that they stop was on screen too
+                        }
                         self.go(ui, "save");
                     }
                     Some(form::Answer::DontSave) => self.left(ui),
@@ -1307,11 +1370,14 @@ impl Inside {
 
     fn left(&mut self, ui: &mut Ui) {
         match self.leaving.take().map(|l| l.then) {
-            Some(Then::Close) => {
+            Some(Then::Close(_)) => {
                 self.closed = true;
                 ui.again(0.0);
             }
-            Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
+            Some(Then::Do(id)) => {
+                self.given_up = Some(self.desk.now().version);
+                command(id).into_iter().for_each(|c| self.go_now(ui, c));
+            }
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
             Some(Then::Recover(folder)) => self.desk.recover(&folder, self.desk.now().version),
             Some(Then::Older(path)) => self.with_file("open_older", &path),

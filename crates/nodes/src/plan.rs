@@ -13,6 +13,8 @@ use orrastra_scene::{Frames, Map, Name, NodeKind, Opened, Scene, User, Value, st
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
+use crate::runs::Kept;
+use crate::world::{self, BAKED, Chain, Step, Wish, World};
 use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
 
 /// Finds the code for a type.
@@ -30,6 +32,8 @@ pub(crate) struct Spec {
     pub inputs: Vec<(usize, Arc<Spec>, usize)>,
     /// At these frames of the same scene it is the same result.
     pub frames: Frames,
+    /// It hangs on what a simulation was a pass before, so nobody asks for it again.
+    pub passing: bool,
 }
 
 pub(crate) enum How {
@@ -47,7 +51,10 @@ pub(crate) enum How {
         names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
+        step: Option<Step>,
     },
+    /// A frame that another process made, and that is only looked up.
+    Kept(Kept),
     /// There already.
     There(Vec<Data>),
     /// The facts about each thing that comes in.
@@ -63,6 +70,12 @@ pub(crate) struct Within {
     pub opened: Arc<Opened>,
     pub time: Time,
     pub given: Arc<HashMap<Name, Given>>,
+    /// The pass of a simulation that it is worked out for.
+    pub step: Option<Step>,
+    /// The simulations whose keys are being made: none of them can hang on itself.
+    pub inside: Vec<Name>,
+    /// Leaves the versions of the code out of the keys.
+    pub plain: bool,
 }
 
 impl Within {
@@ -73,6 +86,9 @@ impl Within {
             opened: opened.into(),
             time,
             given: Arc::default(),
+            step: None,
+            inside: vec![],
+            plain: false,
         }
     }
 
@@ -101,11 +117,25 @@ impl Spec {
         vec![Data::Lost((&*self.title).into()); out + 1].into()
     }
 
+    /// The first node before it, or itself, that can't be worked out at all, and why. Goes through all of them.
+    pub fn cannot(self: &Arc<Spec>) -> Option<(Name, Wrong)> {
+        let (mut left, mut seen) = (vec![self], HashSet::new());
+        while let Some(spec) = left.pop() {
+            if let How::Cannot(why) = &spec.how {
+                return Some((spec.title.clone(), why.clone()));
+            }
+            let before = spec.inputs.iter().filter(|(into, ..)| !spec.keeps_places(*into));
+            left.extend(before.map(|(_, from, _)| from).filter(|from| seen.insert(from.key)));
+        }
+        None
+    }
+
     pub fn quick(&self) -> bool {
         match &self.how {
             How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick | Sort::Held(_)),
             How::Code { muted: true, .. } | How::Facts => false, // joining and measuring go through all rows
             How::There(_) | How::Cannot(_) | How::Through => true,
+            How::Kept(_) => false, // from the disk
         }
     }
 
@@ -113,6 +143,7 @@ impl Spec {
         let outputs = match &self.how {
             How::Code { kind, .. } => kind.outputs.len(),
             How::Through => self.inputs.len(),
+            How::Kept(_) => 2,
             _ => 0,
         };
         Arc::new(Spec {
@@ -122,6 +153,7 @@ impl Spec {
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
             frames: self.frames,
+            passing: self.passing,
         })
     }
 }
@@ -141,8 +173,8 @@ impl Drop for Spec {
 /// The nodes of a scene that were asked for so far, and all before them. Kept from version to version, so only what changed is
 /// looked at again.
 pub(crate) struct Plan {
-    codes: Codes,
-    within: Within,
+    pub codes: Codes,
+    pub within: Within,
     found: HashMap<Name, Arc<Spec>>,
     /// The same at other frames, where a node holds what comes before it. Only as long as the frame is the same.
     held: HashMap<Name, Vec<(u64, Arc<Spec>)>>,
@@ -151,9 +183,15 @@ pub(crate) struct Plan {
     /// Those that see through the camera.
     viewers: HashSet<Name>,
     /// Those that get the name of a file by a wire.
-    named: HashSet<Name>,
+    pub named: HashSet<Name>,
+    /// Those that hang on the pass of a simulation, and which of them feel the others.
+    steppers: HashMap<Name, bool>,
     /// By node or object: whose expressions read its settings, or looked for it in vain.
     read_by: HashMap<User, HashSet<Name>>,
+    /// The world of each simulation that was looked at in this version, by its end.
+    pub worlds: HashMap<Name, Result<World, Wrong>>,
+    /// The keys of their frames.
+    pub chains: HashMap<Name, Chain>,
 }
 
 impl Plan {
@@ -167,6 +205,9 @@ impl Plan {
             viewers: HashSet::new(),
             named: HashSet::new(),
             read_by: HashMap::new(),
+            steppers: HashMap::new(),
+            worlds: HashMap::new(),
+            chains: HashMap::new(),
         }
     }
 
@@ -184,15 +225,61 @@ impl Plan {
 
     pub fn go_to(&mut self, scene: Scene, time: Time) {
         let before = self.within.scene().clone();
-        let mut changed = Arc::make_mut(&mut self.within.opened).go_to(scene);
-        if self.within.time != time {
-            let same_pace = self.within.time.fps == time.fps;
-            let others = self.timed.extract_if(|_, frames| !same_pace || !frames.has(time.frame));
-            changed.extend(others.map(|(name, _)| name));
-            self.held.clear();
+        let changed = Arc::make_mut(&mut self.within.opened).go_to(scene);
+        self.differs(&before, changed);
+        self.turn_to(time);
+    }
+
+    /// The same for a scene that another plan opened, and where it differs. Says whether anything found here counts no more.
+    pub fn follow(&mut self, opened: Arc<Opened>, changed: Vec<Name>) -> bool {
+        let before = std::mem::replace(&mut self.within.opened, opened);
+        self.differs(before.all(), changed)
+    }
+
+    /// Goes to another moment.
+    pub fn turn_to(&mut self, time: Time) {
+        if self.within.time == time {
+            return;
         }
-        let scene = self.within.scene();
-        if camera(&before) != camera(scene) {
+        let same_pace = self.within.time.fps == time.fps;
+        let others = self.timed.extract_if(|_, frames| !same_pace || !frames.has(time.frame));
+        let changed = others.map(|(name, _)| name).collect();
+        self.held.clear();
+        self.within.time = time;
+        self.forget(changed);
+    }
+
+    /// Goes to another pass of a simulation.
+    pub fn step(&mut self, step: Step) {
+        let before = self.within.step.replace(step);
+        let now = self.within.step.as_ref().expect("just put there");
+        let [other_key, other_pace] = match before {
+            Some(before) => [before.key != now.key, before.seconds != now.seconds],
+            None => [true; 2],
+        };
+        let changed = self.steppers.extract_if(|_, feels| other_pace || *feels && other_key);
+        let changed = changed.map(|(name, _)| name).collect();
+        self.forget(changed);
+    }
+
+    /// The nodes of this plan that feel others in a simulation.
+    pub fn feelers(&self) -> impl Iterator<Item = &Name> {
+        self.steppers.iter().filter(|(_, feels)| **feels).map(|(name, _)| name)
+    }
+
+    /// The simulations found here. What comes before one is in plans of its own, so nothing here tells that it changed.
+    fn ends(&self) -> Vec<Name> {
+        let nodes = self.within.scene().nodes();
+        let is_end = |name: &&Name| nodes.get(name).is_some_and(|n| *n.kind == *world::END);
+        self.timed.keys().filter(is_end).cloned().collect()
+    }
+
+    fn differs(&mut self, before: &Scene, mut changed: Vec<Name>) -> bool {
+        self.worlds.clear();
+        let opened = self.within.opened.clone();
+        self.chains.retain(|_, chain| chain.follow(&opened, &changed).is_ok());
+        let scene = opened.all();
+        if camera(before) != camera(scene) {
             changed.extend(self.viewers.drain());
         }
         if before.home() != scene.home() {
@@ -200,20 +287,20 @@ impl Plan {
         }
         // a wire of a node that is new or of another type now may have led nowhere before
         let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| (n.kind.clone(), n.version()));
-        let other = changed.iter().filter(|name| kind(scene, name) != kind(&before, name));
+        let other = changed.iter().filter(|name| kind(scene, name) != kind(before, name));
         let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
         let after: Vec<Name> = after.collect();
         changed.extend(after);
         let others = self.read_by.keys().filter(|read| match read {
-            User::Object(id) => object(&before, id) != object(scene, id),
+            User::Object(id) => object(before, id) != object(scene, id),
             _ => false, // nodes are among those that differ
         });
         let others: Vec<User> = others.cloned().collect();
         for object in others {
             changed.extend(self.read_by.remove(&object).into_iter().flatten());
         }
-        self.within.time = time;
-        self.forget(changed);
+        changed.extend(self.ends());
+        self.forget(changed)
     }
 
     /// Other things are given from outside now.
@@ -221,22 +308,30 @@ impl Plan {
         let old = std::mem::replace(&mut self.within.given, Arc::new(given));
         let new = self.within.given.clone();
         let differs = |name: &&Name| old.get(*name).map(|g| g.key) != new.get(*name).map(|g| g.key);
-        let changed = old.keys().chain(new.keys()).filter(differs).cloned().collect();
+        let mut changed: Vec<Name> = old.keys().chain(new.keys()).filter(differs).cloned().collect();
+        if !changed.is_empty() {
+            self.worlds.clear();
+            self.chains.clear();
+            changed.extend(self.ends());
+        }
         self.forget(changed);
     }
 
-    /// Looks at these and all that hangs on them anew, the next time somebody asks.
-    fn forget(&mut self, mut changed: Vec<Name>) {
+    /// Looks at these and all that hangs on them anew, the next time somebody asks. Says whether any was known.
+    fn forget(&mut self, mut changed: Vec<Name>) -> bool {
+        let mut any = false;
         while let Some(name) = changed.pop() {
             let readers = self.read_by.remove(&User::Node(name.clone())).into_iter().flatten();
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
             if self.found.remove(&name).is_some() || held {
+                any = true;
                 changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
                 changed.extend(self.gives_through(&name));
             }
         }
+        any
     }
 
     /// The asset that has this node inside and gives on what it makes, without a wire.
@@ -319,6 +414,12 @@ impl Plan {
 
     /// What comes into a node, and the frame that is from.
     fn before(&mut self, name: &Name, at: Option<f64>) -> Before {
+        let node = self.within.scene().nodes().get(name);
+        let code = node.and_then(|n| self.codes.get(&*n.kind));
+        let given = self.within.given.contains_key(name);
+        if code.is_some_and(|code| matches!(code.sort, Sort::Simulated)) && !given {
+            return self.before_simulated(name, at);
+        }
         let all = self.wired(name);
         let node = self.within.scene().nodes().get(name);
         let code = node.and_then(|n| self.codes.get(&*n.kind));
@@ -350,9 +451,78 @@ impl Plan {
         }
     }
 
+    /// Until a simulation begins, its end gives what its start gives. After that nothing comes before it that has to be there.
+    fn before_simulated(&mut self, end: &Name, at: Option<f64>) -> Before {
+        self.timed.insert(end.clone(), Frames::NONE);
+        let frame = self.time_at(at).frame.floor();
+        let baked = self
+            .within
+            .scene()
+            .nodes()
+            .get(end)
+            .is_some_and(|n| n.all().get(BAKED).is_some());
+        let first = if baked { None } else { self.first_of(end) };
+        let all = match first {
+            Some((start, first)) if frame <= first as f64 => {
+                // it is not needed yet, but whoever plays from here has to know of it. What is wrong with it is said behind this frame
+                let _ = self.run_of(end);
+                vec![(0, start.clone(), 0), (1, start, 1)]
+            }
+            _ => vec![],
+        };
+        Before {
+            all,
+            at: (frame != self.within.time.frame).then_some(frame),
+        }
+    }
+
+    /// A frame of a simulation behind its first.
+    fn simulated(&mut self, end: &Name, title: Name, frame: f64) -> Spec {
+        let frame = frame.floor() as i64;
+        let node = self.within.scene().nodes().get(end).expect("it is worked out");
+        let kept = if let Some(baked) = node.all().get(BAKED) {
+            let Some(id) = baked.text().and_then(orrastra_store::Sum::read) else {
+                return cannot(
+                    end,
+                    title,
+                    Wrong::Failed("What it says of its bake can't be read. Free the bake".into()),
+                );
+            };
+            Kept::Baked { id, frame }
+        } else {
+            let time = Time {
+                frame: self.within.time.frame.max(frame as f64),
+                ..self.within.time
+            };
+            let now = std::mem::replace(&mut self.within.time, time);
+            let run = self.run_of(end);
+            self.within.time = now;
+            match run {
+                Err(why) => return cannot(end, title, why),
+                Ok(run) => Kept::Run(Box::new(Wish {
+                    scene: self.scene().clone(),
+                    fps: self.within.time.fps,
+                    part: end.clone(),
+                    frame,
+                    run,
+                    codes: self.codes.clone(),
+                })),
+            }
+        };
+        Spec {
+            node: end.clone(),
+            title,
+            key: kept.key(),
+            how: How::Kept(kept),
+            inputs: vec![],
+            frames: Frames::NONE,
+            passing: false,
+        }
+    }
+
     /// The inputs of a node that count: which one, the node its wire comes from, and by which output. The first wire of an input
     /// that takes one.
-    fn wired(&self, name: &Name) -> Vec<(usize, Name, usize)> {
+    pub fn wired(&self, name: &Name) -> Vec<(usize, Name, usize)> {
         let scene = self.within.scene();
         let Some((node, to)) = scene.nodes().get(name).and_then(|n| Some((n, scene.kind(n)?))) else {
             return vec![];
@@ -391,7 +561,7 @@ impl Plan {
     }
 
     /// The same for an asset: what comes into it is what its outputs give, from the nodes inside.
-    fn opened_asset(&self, name: &Name) -> Option<Vec<(usize, Name, usize)>> {
+    pub fn opened_asset(&self, name: &Name) -> Option<Vec<(usize, Name, usize)>> {
         let scene = self.within.scene();
         let node = scene.nodes().get(name).filter(|n| !n.muted())?;
         let asset = scene.asset(node)?;
@@ -417,9 +587,11 @@ impl Plan {
                 how: How::There(given.data.clone()),
                 inputs: vec![],
                 frames: Frames::ALL,
+                passing: self.within.step.is_some(),
             };
         }
-        let scene = self.within.scene();
+        let opened = self.within.opened.clone();
+        let scene = opened.all();
         let Some(node) = scene.nodes().get(name) else {
             // only its wires are left
             let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
@@ -450,8 +622,32 @@ impl Plan {
                 title,
                 key: key.done(),
                 how: How::Through,
+                passing: inputs.iter().any(|(_, from, _)| from.passing),
                 inputs,
                 frames,
+            };
+        }
+        if self
+            .codes
+            .get(&*kind.id)
+            .is_some_and(|code| matches!(code.sort, Sort::Simulated))
+        {
+            if before.all.is_empty() {
+                return self.simulated(name, title, now.frame);
+            }
+            let known = |(i, from, out)| {
+                let spec = self.known(&from, before.at).expect("worked out before").clone();
+                (i, spec, out)
+            };
+            let inputs: Vec<_> = before.all.into_iter().map(known).collect();
+            return Spec {
+                node: name.clone(),
+                title,
+                key: inputs[0].1.key.beside("not begun"),
+                how: How::Through,
+                passing: inputs[0].1.passing,
+                inputs,
+                frames: Frames::NONE,
             };
         }
         let code = match self.codes.get(&*kind.id) {
@@ -484,7 +680,7 @@ impl Plan {
                     let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
                     time = Some(now.at(frame.unwrap_or(now.frame)));
                 }
-                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera => {}
+                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera | Reads::Step | Reads::World => {}
             }
         }
         let sees = !muted && code.reads.contains(&Reads::Camera);
@@ -492,6 +688,9 @@ impl Plan {
         if sees {
             self.viewers.insert(name.clone());
         }
+        let feels = !muted && code.reads.contains(&Reads::World);
+        let steps = feels || !muted && code.reads.contains(&Reads::Step);
+        let step = steps.then(|| self.within.step.clone().unwrap_or_else(|| Step::alone(now)));
         let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
         let (mut by_wire, mut by_frame) = (false, false);
@@ -515,7 +714,8 @@ impl Plan {
         let inputs: Vec<_> = before.all.into_iter().map(known).collect();
 
         let mut key = KeyMaker::new(&kind.id);
-        key.number(u64::from(code.version)).number(u64::from(muted));
+        let version = if self.within.plain { 0 } else { code.version };
+        key.number(u64::from(version)).number(u64::from(muted));
         if !muted {
             // what a node holds is known by what comes in, and the same for as long as that is
             if !matches!(code.sort, Sort::Held(_)) {
@@ -532,6 +732,14 @@ impl Plan {
         }
         if let Some(id) = &id {
             key.text(id);
+        }
+        if let Some(step) = &step {
+            key.number(step.seconds.to_bits());
+            if feels {
+                key.key(&step.key).text(name); // what it kept for itself is under its name
+            }
+            self.steppers.insert(name.clone(), feels);
+            self.timed.entry(name.clone()).or_insert(Frames::ALL); // it is another one at another frame rate
         }
         if by_wire {
             self.named.insert(name.clone());
@@ -557,7 +765,9 @@ impl Plan {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
         let within = matches!(code.sort, Sort::Upstream) && !muted;
+        let passing = self.within.step.is_some() && (feels || inputs.iter().any(|(_, from, _)| from.passing));
         let how = How::Code {
+            step,
             code,
             kind,
             settings,
@@ -595,6 +805,7 @@ impl Plan {
             how,
             inputs,
             frames,
+            passing,
         }
     }
 }
@@ -632,7 +843,7 @@ fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
     let mut key = KeyMaker::new("cannot");
     match &why {
         Wrong::Failed(text) => key.number(0).text(text),
-        Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
+        Wrong::NotYet(name) | Wrong::Waits(name) | Wrong::NotMade(name) => key.number(1).text(name),
     };
     key.text(&title);
     Spec {
@@ -642,5 +853,6 @@ fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
         how: How::Cannot(why),
         inputs: vec![],
         frames: Frames::ALL,
+        passing: false,
     }
 }

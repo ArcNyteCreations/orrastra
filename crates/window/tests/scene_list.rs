@@ -368,3 +368,47 @@ fn a_huge_list_is_scrolled_without_waiting() {
     eprintln!("a picture takes {:?}, the slowest {:?}", took[30], took[59]);
     assert!(took[30].as_millis() < 5 * slow, "a picture takes {:?}", took[30]);
 }
+
+/// What the menu of a row has for the object it is about, and what it leaves on it.
+#[test]
+fn the_menu_of_a_row_copies_locks_and_writes_a_note() {
+    let mut s = bench();
+    s.right_click(s.place("Leg B"));
+    s.click_on("Copy");
+    s.until(|_| true);
+    let copied = s.window.desk().take_copied().expect("it is on the clipboard").piece;
+    s.right_click(s.place("Leg B"));
+    s.click_on("Paste");
+    assert!(s.window.wants_objects());
+    s.window.paste(&copied);
+    s.until(|n| n.scene.objects().len() == 6);
+
+    s.right_click(s.place("Leg B"));
+    s.click_on("Lock");
+    s.until(|n| !object(n, "Leg B").is("selectable"));
+    s.right_click(s.place("Leg B"));
+    s.click_on("Unlock");
+    s.until(|n| object(n, "Leg B").is("selectable"));
+    s.right_click(s.place("Leg B"));
+    s.click_on("Note...");
+    s.write("Sand this one");
+    s.click_on("Done");
+    let note = |n: &State| {
+        object(n, "Leg B")
+            .all()
+            .get("note")
+            .and_then(|v| v.text())
+            .map(str::to_owned)
+    };
+    s.until(|n| note(n).as_deref() == Some("Sand this one"));
+
+    s.right_click(s.place("Kitchen"));
+    s.click_on("Lock");
+    let kitchen = |n: &State| n.scene.collections().get(&id(n, "Kitchen")).unwrap().clone();
+    s.until(|n| !kitchen(n).is("selectable"));
+    s.right_click(s.place("Kitchen"));
+    s.click_on("Note...");
+    s.write("Not here yet");
+    s.click_on("Done");
+    s.until(|n| kitchen(n).all().get("note").and_then(|v| v.text()) == Some("Not here yet"));
+}

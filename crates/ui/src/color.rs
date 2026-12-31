@@ -176,7 +176,7 @@ impl Ui {
         if !self.is_typing() && self.scrub.is_none() && self.key("Escape") {
             self.shut();
             return Some(Change {
-                what: What::Back,
+                what: What::Back(m.old.to_vec()),
                 drag: Some(m.number),
                 also: vec![],
             });

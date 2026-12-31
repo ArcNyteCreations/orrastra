@@ -136,8 +136,10 @@ jobs:
             crates: -p orrastra-field -p orrastra-cutting
           - part: window
             crates: -p orrastra-window -p orrastra-view
+          - part: program  # started, used from outside, and killed
+            crates: -p orrastra -p orrastra-mcp
           - part: rest
-            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view
+            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code

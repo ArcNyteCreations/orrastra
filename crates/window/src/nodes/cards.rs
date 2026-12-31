@@ -2,12 +2,13 @@
 //! The cards of the node editor, with every setting of their nodes and what they made, and the wires, frames and notes around
 //! them. All here is drawn in the canvas's own points ([`Ui::zoomed`]).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{Canvas, CanvasNote, CardKind, LINE, NodeCard, NodeFrame, Plug, ROW, TITLE};
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Kind, Name, Node, Units, Value, Wire};
 use orrastra_ui::accesskit::{Action, Role};
-use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, TextField, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Button, Color, Cursor, Face, Id, Kept, Quad, Rect, TextField, Typed, Ui, rect, theme as t};
 
 use super::hands::{Grab, Hit};
 use super::info::{Info, time};
@@ -16,6 +17,52 @@ use super::{BARS, WORDS, wire_of};
 use crate::nodes::shade;
 use crate::side::{Of, fitted};
 use crate::{Inside, names};
+
+/// The cards as they were drawn last, so that only those that changed are drawn anew.
+#[derive(Default)]
+pub struct Drew {
+    /// In the order of the cards on screen: when that changes, nearly all are drawn anew in any case.
+    all: Vec<Option<(Shows, Kept)>>,
+    /// How lengths and angles were written.
+    units: Option<Units>,
+    /// Where the cards were, and for each those that lie on it.
+    places: Arc<HashMap<Name, u32>>,
+    covers: HashMap<Name, Vec<Rect>>,
+    wires: Option<(Lit, Kept)>,
+}
+
+/// The wires that look otherwise than most.
+#[derive(PartialEq)]
+struct Lit {
+    under_mouse: Option<Hit>,
+    picked: Option<Arc<Wire>>,
+    lands: Option<Arc<Wire>>,
+    nodes: Vec<Name>,
+}
+
+/// All that a card shows.
+#[derive(PartialEq)]
+struct Shows {
+    card: ByAddress<NodeCard>,
+    /// The nodes its settings are of, and what is wired into them.
+    nodes: Vec<(ByAddress<Node>, Vec<ByAddress<Wire>>)>,
+    info: Option<Arc<Info>>,
+    slow: bool,
+    wrong: Option<(Color, String)>,
+    /// Whether it is picked, and picked last.
+    picked: [bool; 2],
+    on_show: bool,
+    words: bool,
+}
+
+/// The same thing, not one that is alike.
+struct ByAddress<T>(Arc<T>);
+
+impl<T> PartialEq for ByAddress<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// Half as wide as a plug is.
 pub const PLUG: f32 = 5.0;
@@ -36,12 +83,69 @@ impl Inside {
             self.note(ui, id, note, words);
         }
 
-        let fine = (zoom * 20.0).clamp(6.0, 40.0) as usize;
         let hit = self.nodes.hit.clone();
+        if !Arc::ptr_eq(&canvas.places, &self.nodes.drew.places) {
+            self.nodes.drew = Drew {
+                places: canvas.places.clone(),
+                ..Drew::default()
+            };
+        }
+        let lit = Lit {
+            under_mouse: hit.clone().filter(|h| matches!(h, Hit::Wire(_) | Hit::Dot(..))),
+            picked: self.nodes.wire.clone(),
+            lands: self.nodes.lands.clone(),
+            nodes: self.now.nodes.to_vec(),
+        };
+        let wires = self.nodes.drew.wires.take().filter(|(was, _)| *was == lit);
+        // nothing on a wire takes the mouse by itself, so it is over none of this
+        let nowhere = Rect::default();
+        self.nodes.drew.wires = match wires.filter(|(_, kept)| ui.draw_kept(kept, nowhere)) {
+            Some(wires) => Some(wires),
+            None => {
+                let kept = ui.kept(nowhere, &[], |ui| self.wires(ui, canvas, area, &hit));
+                kept.map(|kept| (lit, kept))
+            }
+        };
+        // of cards on top of each other only the first one can be used
+        let top = ui.mouse().and_then(|m| cards.iter().rposition(|c| place(c).has(m)));
+        let free = !ui.held(Button::Left) || ui.pressed(Button::Left);
+        let same = self.nodes.drew.units.as_ref() == Some(&self.units);
+        let mut old = std::mem::take(&mut self.nodes.drew.all);
+        if !same {
+            old.clear();
+            self.nodes.drew.units = Some(self.units.clone());
+        }
+        for (i, card) in cards.iter().enumerate() {
+            let r = place(card);
+            let mut draw = |ui: &mut Ui| {
+                let wrong = self.wrong_on(canvas, card);
+                let shows = self.on_card(card, wrong.as_ref(), words);
+                let kept = old
+                    .get_mut(i)
+                    .and_then(Option::take)
+                    .filter(|(s, _)| shows.as_ref() == Some(s));
+                if let Some(kept) = kept.filter(|(_, kept)| ui.draw_kept(kept, r)) {
+                    self.nodes.drew.all.push(Some(kept));
+                    return;
+                }
+                let covers = self.covers(canvas, card);
+                let kept = ui.kept(r, &covers, |ui| self.card(ui, id, card, wrong.as_ref(), words));
+                self.nodes.drew.all.push(shows.zip(kept));
+            };
+            if free && top != Some(i) {
+                ui.without_mouse(draw);
+            } else {
+                draw(ui);
+            }
+        }
+    }
+
+    fn wires(&self, ui: &mut Ui, canvas: &Canvas, area: [f32; 4], hit: &Option<Hit>) {
+        let fine = (self.nodes.zoom * 20.0).clamp(6.0, 40.0) as usize;
         for wire in canvas.wires_in(area) {
             let points = curve(&canvas.way(wire), fine);
             let is = |w: &Option<_>| w.as_ref() == Some(&wire.wire);
-            let over = matches!(&hit, Some(Hit::Wire(w) | Hit::Dot(w, _)) if *w == wire.wire);
+            let over = matches!(hit, Some(Hit::Wire(w) | Hit::Dot(w, _)) if *w == wire.wire);
             let ends = [&wire.wire.from, &wire.wire.to];
             let mine = ends.iter().any(|n| self.nodes_picked.contains(*n));
             let color = color_of(canvas, wire);
@@ -62,16 +166,94 @@ impl Inside {
                 ui.fill(rect(x - 5.0, y - 5.0, 10.0, 10.0), color, 5.0);
             }
         }
-        // of cards on top of each other only the first one can be used
-        let top = ui.mouse().and_then(|m| cards.iter().rposition(|c| place(c).has(m)));
-        let free = !ui.held(Button::Left) || ui.pressed(Button::Left);
-        for (i, card) in cards.iter().enumerate() {
-            if free && top != Some(i) {
-                ui.without_mouse(|ui| self.card(ui, id, canvas, card, words));
-            } else {
-                self.card(ui, id, canvas, card, words);
-            }
+    }
+
+    /// The parts of the canvas where nothing of a card is seen, because others lie on it. In scenes of the old app hundreds of cards
+    /// can lie in one heap. Of many the four that hide the most will do.
+    fn covers(&mut self, canvas: &Canvas, card: &Arc<NodeCard>) -> Vec<Rect> {
+        let r = place(card);
+        let find = || {
+            let near = canvas.cards_in([r.x, r.y, r.w, r.h]);
+            let on_it = near.into_iter().skip_while(|c| !Arc::ptr_eq(c, card)).skip(1);
+            // without its round corners
+            let mut all: Vec<Rect> = on_it.map(|c| place(c).inside(t::PANEL_RADIUS * 0.3)).collect();
+            let hides = |c: &Rect| {
+                let both = c.both(&r);
+                both.w * both.h
+            };
+            all.sort_by(|a, b| hides(b).total_cmp(&hides(a)));
+            all.truncate(4);
+            all
+        };
+        self.nodes
+            .drew
+            .covers
+            .entry(card.id.clone())
+            .or_insert_with(find)
+            .clone()
+    }
+
+    /// What a card shows. None for one that can look otherwise though none of this changed.
+    fn on_card(&self, card: &Arc<NodeCard>, wrong: Option<&(Color, String)>, words: bool) -> Option<Shows> {
+        let nodes = &self.nodes;
+        let own = |p: &Plug| card.inputs.contains(p) || card.outputs.contains(p);
+        let held = nodes.grab.is_some() || matches!(&nodes.hit, Some(Hit::Plug(p, _)) if own(p));
+        if held || card.picture || nodes.renames.as_ref() == Some(&card.id) {
+            return None;
         }
+        let scene = &self.now.scene;
+        let mut of: Vec<(ByAddress<Node>, Vec<ByAddress<Wire>>)> = vec![];
+        let mut last = None;
+        for row in &card.rows {
+            // the names of objects, keys and expressions come from elsewhere in the scene
+            if matches!(row.setting.kind, Kind::Object) {
+                return None;
+            }
+            if last.replace(&row.node) == Some(&row.node) {
+                continue;
+            }
+            let node = scene.nodes().get(&row.node)?;
+            if node.action().is_some() || node.all().get("expr").is_some() {
+                return None;
+            }
+            // a node that is wired otherwise gets another card, but not the group it is in
+            let inside = card.kind != CardKind::Node;
+            let wires = inside.then(|| scene.wires_in(&row.node)).into_iter().flatten();
+            of.push((ByAddress(node.clone()), wires.map(|w| ByAddress(w.clone())).collect()));
+        }
+        let infos = nodes.infos.get();
+        let info = infos.all.get(&card.id).cloned();
+        Some(Shows {
+            card: ByAddress(card.clone()),
+            nodes: of,
+            slow: info.as_ref().is_some_and(|i| i.took.is_some_and(|t| t >= infos.slow)),
+            info,
+            wrong: wrong.cloned(),
+            picked: [
+                self.nodes_picked.contains(&card.id),
+                self.now.nodes.last() == Some(&card.id),
+            ],
+            on_show: self.canvases.preview.as_ref() == Some(&card.id),
+            words,
+        })
+    }
+
+    /// The color of what is wrong on a card, and why it is.
+    fn wrong_on(&self, canvas: &Canvas, card: &Arc<NodeCard>) -> Option<(Color, String)> {
+        let (told, infos) = (self.told.get(), self.nodes.infos.get());
+        let wrong = match card.kind {
+            CardKind::Node => told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id)),
+            // a problem inside shows outside too
+            CardKind::Group | CardKind::Frame => {
+                let inside = told.wrong.iter().find(|(n, (w, _))| {
+                    let failed = matches!(w, orrastra_nodes::Wrong::Failed(_));
+                    failed && canvas.card(n).is_some_and(|c| Arc::ptr_eq(c, card))
+                });
+                inside.map(|(_, wrong)| wrong)
+            }
+            _ => None,
+        };
+        wrong.map(|(wrong, why)| (shade(wrong), why.clone()))
     }
 
     fn frame(&mut self, ui: &mut Ui, id: Id, frame: &NodeFrame, words: bool) {
@@ -177,23 +359,11 @@ impl Inside {
         r.w
     }
 
-    fn card(&mut self, ui: &mut Ui, id: Id, canvas: &Canvas, card: &Arc<NodeCard>, words: bool) {
+    /// Whatever else this comes to read goes into [`Shows`] too.
+    fn card(&mut self, ui: &mut Ui, id: Id, card: &NodeCard, wrong: Option<&(Color, String)>, words: bool) {
         let (r, me) = (place(card), id.and(&*card.id));
-        let told = self.told.get();
         let infos = self.nodes.infos.get();
-        let info = infos.all.get(&card.id);
-        let wrong = match card.kind {
-            CardKind::Node => told.wrong.get(&card.id).or_else(|| infos.wrong.get(&card.id)),
-            // a problem inside shows outside too
-            CardKind::Group | CardKind::Frame => {
-                let inside = told.wrong.iter().find(|(n, (w, _))| {
-                    let failed = matches!(w, orrastra_nodes::Wrong::Failed(_));
-                    failed && canvas.card(n).is_some_and(|c| Arc::ptr_eq(c, card))
-                });
-                inside.map(|(_, wrong)| wrong)
-            }
-            _ => None,
-        };
+        let info = infos.all.get(&card.id).map(|i| &**i);
         let dim = |c: Color| if card.muted { c.thin(0.45) } else { c };
         ui.quad(Quad::shadow(ui.px(r), t::SHADOW, ui.at(t::PANEL_RADIUS), ui.at(6.0)));
         let [(whole, ground), (head, shade_of)] = body(card);
@@ -203,7 +373,7 @@ impl Inside {
         let edge = match () {
             () if picked && self.now.nodes.last() == Some(&card.id) => Some((t::VALUE, 2.0)),
             () if picked => Some((t::AMBER, 2.0)),
-            () => wrong.map(|(wrong, _)| (shade(wrong), 1.5)),
+            () => wrong.map(|(color, _)| (*color, 1.5)),
         };
         // seen from far away too
         let least = |w: f32| ui.at(w).max(1.5);
@@ -293,13 +463,13 @@ impl Inside {
             }
         }
 
-        if let Some((wrong, why)) = wrong
+        if let Some((color, why)) = wrong
             && words
         {
             let lines = fitted(ui, why, r.w);
             for (i, line) in lines.iter().take(4).enumerate() {
                 let at = rect(r.x + 4.0, r.bottom() + 3.0 + i as f32 * 15.0, r.w, 15.0);
-                ui.label(at, line, Face::Plain, t::SMALL, shade(wrong));
+                ui.label(at, line, Face::Plain, t::SMALL, *color);
             }
         }
         if words {

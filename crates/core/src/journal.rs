@@ -4,7 +4,7 @@
 //! read again, is in `sessions.rs`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -31,8 +31,12 @@ const RESTS: Duration = Duration::from_millis(300);
 /// The whole scene is written this often, and when the journal has grown longer than it, but not for less than [`LEAST`].
 const COPY: Duration = Duration::from_secs(300);
 const LEAST: u64 = 64 << 10;
-/// When the disk refused something, it is asked again after this.
+/// When the disk refused something, it is asked again after this, and then after twice as long each time, up to [`AGAIN`]. Windows
+/// often refuses for a moment only, while a virus scanner looks at a file that was just written.
+const SOON: Duration = Duration::from_millis(20);
 const AGAIN: Duration = Duration::from_secs(2);
+/// What is refused for longer than this is not over in a moment.
+const LASTS: Duration = Duration::from_secs(1);
 /// A scene that was brought back and is still there after this did not end Orrastra.
 const TRIED: Duration = Duration::from_secs(10);
 
@@ -156,7 +160,7 @@ type Copied = io::Result<(u64, u64, u64)>;
 pub(crate) struct Journal {
     line: Shared,
     trouble: Arc<Mutex<Option<String>>>,
-    folder: Arc<Mutex<Option<PathBuf>>>,
+    folder: Arc<Mutex<Option<(u64, PathBuf)>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -176,6 +180,7 @@ impl Journal {
             looked: None,
             spoke: None,
             again: None,
+            copies: None,
         };
         let thread = std::thread::Builder::new()
             .name("journal".into())
@@ -221,7 +226,15 @@ impl Journal {
 
     /// The folder of the session that is open.
     pub fn folder(&self) -> Option<PathBuf> {
-        lock(&self.folder).clone()
+        lock(&self.folder).as_ref().map(|(_, folder)| folder.clone())
+    }
+
+    /// The same for this opened scene. None until the journal has begun with it.
+    pub fn folder_of(&self, opened: u64) -> Option<PathBuf> {
+        lock(&self.folder)
+            .as_ref()
+            .filter(|(of, _)| *of == opened)
+            .map(|(_, folder)| folder.clone())
     }
 
     /// Waits until everything so far is on the disk itself, but no longer than this. False when it is not.
@@ -273,7 +286,10 @@ struct Open {
     /// Since when something is with the system and not on the disk itself.
     waits: bool,
     synced: Option<Instant>,
-    syncing: bool,
+    /// Up to which journal that is being done.
+    syncing: Option<u64>,
+    /// The version the disk has when that is done.
+    forced: u64,
     /// What nobody needs any more can go once this journal is on the disk.
     drops: Option<u64>,
     /// What the journal says now.
@@ -300,18 +316,47 @@ struct Open {
     much: u64,
 }
 
+/// What the disk does not take.
+struct Refused {
+    why: String,
+    since: Instant,
+    next: Instant,
+    wait: Duration,
+}
+
+impl Refused {
+    /// Once more, or for the first time.
+    fn again(last: Option<Refused>, why: &io::Error) -> Refused {
+        let now = Instant::now();
+        let (since, wait) = last.map_or((now, SOON), |r| (r.since, (r.wait * 2).min(AGAIN)));
+        Refused {
+            why: why.to_string(),
+            since,
+            next: now + wait,
+            wait,
+        }
+    }
+
+    fn lasts(&self) -> bool {
+        self.since.elapsed() > LASTS
+    }
+}
+
 struct Writer {
     root: PathBuf,
     line: Shared,
     trouble: Arc<Mutex<Option<String>>>,
-    place: Arc<Mutex<Option<PathBuf>>>,
+    place: Arc<Mutex<Option<(u64, PathBuf)>>>,
     wake: Box<dyn Fn() + Send>,
     open: Option<Open>,
     view: Option<Value>, // that the journal has
     looked: Option<Instant>,
     /// When the last entry of a drag was written, or of picking.
     spoke: Option<Instant>,
-    again: Option<Instant>,
+    /// It takes no more lines: they stay in line until it does.
+    again: Option<Refused>,
+    /// It takes no whole copy, or lost what it had. What is done meanwhile is still written.
+    copies: Option<Refused>,
 }
 
 impl Writer {
@@ -328,23 +373,29 @@ impl Writer {
 
             if let Some(copied) = line.copied.pop() {
                 drop(line);
-                let did = self.copied(copied);
-                line = self.tell(&shared, did);
+                self.copied(copied);
+                line = self.tell(&shared);
                 continue;
             }
             if let Some((folder, number, did)) = line.synced.pop() {
                 drop(line);
                 let open = self.open.as_mut().filter(|o| o.session.folder == folder);
-                let did = open.map_or(Ok(()), |open| open.synced(number, did));
-                line = self.tell(&shared, did);
+                if let Some(Err(e)) = open.map(|open| open.synced(number, did)) {
+                    self.copies = Some(Refused::again(self.copies.take(), &e));
+                }
+                line = self.tell(&shared);
                 continue;
             }
-            // while the disk refuses, everything stays in line, but for one try before the end
-            if let Some(again) = self.again.filter(|t| *t > now && !eager) {
-                line = wait(&shared, line, Some(again));
-                if line.over.is_none() && Instant::now() < again {
-                    continue;
-                }
+            // while the disk refuses, everything stays in line, but for one try when someone asks and before the end
+            let at_once = |r: &Refused| !line.flush.is_empty() || over && r.lasts();
+            if let Some(next) = self
+                .again
+                .as_ref()
+                .filter(|r| r.next > now && !at_once(r))
+                .map(|r| r.next)
+            {
+                line = wait(&shared, line, Some(next));
+                continue;
             }
             if let Some((news, since)) = line.news.front() {
                 let due = if eager || line.news.len() > 1 || !news.goes_on() {
@@ -363,13 +414,13 @@ impl Writer {
                         self.spoke = Some(Instant::now());
                     }
                     let failed = did.is_err();
-                    line = self.tell(&shared, did);
+                    line = self.wrote(&shared, did);
                     if failed {
                         // it stays the first, unless a newer one of the same drag came meanwhile
                         if line.news.front().is_none_or(|(newer, _)| !newer.replaces(&news)) {
                             line.news.push_front((news, since));
                         }
-                        if line.over.is_some() {
+                        if line.over.is_some() && self.again.as_ref().is_some_and(Refused::lasts) {
                             break;
                         }
                     }
@@ -384,7 +435,7 @@ impl Writer {
                 if hurry || due <= now {
                     drop(line);
                     let did = self.look(view);
-                    line = self.tell(&shared, did);
+                    line = self.wrote(&shared, did);
                     if self.again.is_none() || line.over.is_none() {
                         continue;
                     }
@@ -394,10 +445,11 @@ impl Writer {
             }
             // also with nothing changed yet: what is changed while it is saved needs that copy too
             let bare = |o: &Open| o.session.copies.is_empty();
-            if self.again.is_some() || !self.open.as_ref().is_some_and(bare) {
+            let mut refused = self.again.iter().chain(&self.copies);
+            if refused.any(Refused::lasts) || !self.open.as_ref().is_some_and(bare) {
                 line.whole.clear(); // who waits hears that
             }
-            if let Some(open) = self.open.as_mut().filter(|o| o.waits && !o.syncing) {
+            if let Some(open) = self.open.as_mut().filter(|o| o.waits && o.syncing.is_none()) {
                 let due = open.synced.map_or(now, |t| t + SYNC);
                 if hurry || due <= now {
                     open.sync(&shared);
@@ -413,8 +465,11 @@ impl Writer {
                 open.tried.iter().for_each(|t| wait_for(*t + TRIED));
                 let grown = open.written > open.copy.max(LEAST);
                 let long = open.dirty && now >= open.since + COPY;
-                let bare = hurry && line.over != Some(true) && open.is_bare() && self.again.is_none();
-                if !open.copying && (bare || !over && (grown || long || open.fresh)) {
+                let takes = self.again.is_none() && self.copies.is_none();
+                let bare = hurry && line.over != Some(true) && open.is_bare() && takes;
+                let next = self.copies.as_ref().map(|r| r.next).filter(|next| *next > now);
+                next.iter().for_each(|next| wait_for(*next));
+                if !open.copying && next.is_none() && (bare || !over && (grown || long || open.fresh)) {
                     drop(line);
                     self.make_copy();
                     line = lock(&shared.0);
@@ -428,13 +483,13 @@ impl Writer {
                     wait_for(open.since + COPY);
                 }
             }
-            if hurry && self.open.as_ref().is_some_and(|o| o.syncing) {
+            if hurry && self.open.as_ref().is_some_and(|o| o.syncing.is_some()) {
                 line = wait(&shared, line, None); // the disk is at it
                 continue;
             }
             line.flush
                 .drain(..)
-                .for_each(|f| f.send(self.again.is_none()).unwrap_or(()));
+                .for_each(|f| f.send(self.again.is_none() && self.copies.is_none()).unwrap_or(()));
             if over {
                 break;
             }
@@ -445,10 +500,16 @@ impl Writer {
         self.leave(done);
     }
 
-    /// Remembers whether the disk takes what it is given, and lets the person know.
-    fn tell<'a>(&mut self, shared: &'a Shared, did: io::Result<()>) -> MutexGuard<'a, Line> {
-        let text = did.err().map(|e| e.to_string());
-        self.again = text.as_ref().map(|_| Instant::now() + AGAIN);
+    /// Remembers whether the disk takes the lines it is given.
+    fn wrote<'a>(&mut self, shared: &'a Shared, did: io::Result<()>) -> MutexGuard<'a, Line> {
+        self.again = did.err().map(|e| Refused::again(self.again.take(), &e));
+        self.tell(shared)
+    }
+
+    /// Lets the person and those who wait know what the disk does not take.
+    fn tell<'a>(&self, shared: &'a Shared) -> MutexGuard<'a, Line> {
+        let refused = self.again.as_ref().or(self.copies.as_ref());
+        let text = refused.map(|r| r.why.clone());
         let mut trouble = lock(&self.trouble);
         if *trouble != text {
             *trouble = text;
@@ -458,7 +519,7 @@ impl Writer {
             drop(trouble);
         }
         let mut line = lock(&shared.0);
-        if self.again.is_some() {
+        if refused.is_some() {
             line.flush.drain(..).for_each(|f| f.send(false).unwrap_or(()));
         }
         line
@@ -474,6 +535,7 @@ impl Writer {
                     self.open = None; // someone deleted it
                     return self.begin(&Origin::New, moment, stamp);
                 }
+                open.step_aside(self.view.as_ref());
                 open.now(moment, stamp)
             }
             News::Scene(origin, moment, stamp) => {
@@ -543,7 +605,8 @@ impl Writer {
             torn: false,
             waits: false,
             synced: None,
-            syncing: false,
+            syncing: None,
+            forced: 0,
             drops: None,
             state,
             tip: moment.tip,
@@ -586,8 +649,8 @@ impl Writer {
         if back {
             let _ = fs::remove_file(folder.join("closed"));
         }
-        *lock(&self.place) = Some(folder);
-        self.open = Some(open);
+        *lock(&self.place) = Some((moment.state.opened, folder));
+        (self.open, self.copies) = (Some(open), None);
         (self.wake)();
         Ok(())
     }
@@ -595,6 +658,7 @@ impl Writer {
     fn look(&mut self, view: Value) -> io::Result<()> {
         let Some(open) = &mut self.open else { return Ok(()) };
         self.looked = Some(Instant::now());
+        open.step_aside(self.view.as_ref());
         open.put([("view".into(), view.clone())].into_iter().collect())?;
         self.view = Some(view);
         Ok(())
@@ -609,9 +673,7 @@ impl Writer {
         let (number, state, line) = (open.session.last, open.state.clone(), self.line.clone());
         let (folder, version) = (open.session.folder.clone(), open.own(state.version));
         std::thread::spawn(move || {
-            // tests ask for a slow disk
-            let slow = std::env::var("ORRASTRA_SLOW_COPY").ok().and_then(|ms| ms.parse().ok());
-            std::thread::sleep(Duration::from_millis(slow.unwrap_or(if cfg!(test) { 50 } else { 0 })));
+            pretend_slow(50);
             let write = || {
                 let text = copy_text(&state.scene, version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
@@ -625,40 +687,58 @@ impl Writer {
     }
 
     /// A copy is whole on the disk. From here on a new journal, and what nobody needs any more goes.
-    fn copied(&mut self, (folder, did): (PathBuf, Copied)) -> io::Result<()> {
-        let view = self.view.clone();
+    fn copied(&mut self, (folder, did): (PathBuf, Copied)) {
         let Some(open) = self.open.as_mut().filter(|o| o.session.folder == folder) else {
-            return Ok(());
+            return;
         };
         open.copying = false;
-        let (number, version, bytes) = did.inspect_err(|_| open.fresh = true)?;
-        open.copy = bytes;
-        open.session.copies.push((number, version));
-        if open.torn {
-            open.file.set_len(open.good)?;
-            open.torn = false;
-        }
-        let next = open.session.last + 1;
-        let path = open.session.folder.join(format!("journal-{next}"));
-        let text = line(open.header(view.as_ref()));
-        // Not forced to the disk here: that can take long, and what is done meanwhile has to be written. Until it is, the old
-        // journals stay.
-        let fresh = path.with_extension("part");
-        fs::write(&fresh, &text)?;
-        fs::rename(&fresh, &path)?;
-        let mut file = OpenOptions::new().write(true).open(&path)?;
-        file.seek(SeekFrom::End(0))?;
-        let file = Arc::new(file);
-        let old = std::mem::replace(&mut open.file, file);
-        open.before.push(old);
-        (open.number, open.session.last) = (next, next);
-        (open.good, open.torn) = (text.len() as u64, false);
-        (open.waits, open.drops) = (true, Some(next));
-        Ok(())
+        let did = did.and_then(|copy| open.go_on_from(copy, self.view.as_ref()));
+        open.fresh |= did.is_err();
+        self.copies = did.err().map(|e| Refused::again(self.copies.take(), &e));
     }
 }
 
 impl Open {
+    /// Begins the journal that follows a whole copy. When that fails, the one before goes on.
+    fn go_on_from(&mut self, (number, version, bytes): (u64, u64, u64), view: Option<&Value>) -> io::Result<()> {
+        self.copy = bytes;
+        self.session.copies.push((number, version));
+        self.next_journal(view)?;
+        self.drops = Some(self.number);
+        Ok(())
+    }
+
+    /// Windows lets nobody write to a file while it is being forced to the disk, and that takes seconds when the disk is busy. What is
+    /// done meanwhile goes into a journal of its own.
+    fn step_aside(&mut self, view: Option<&Value>) {
+        if self.syncing == Some(self.number) {
+            let _ = self.next_journal(view); // the one that is there does it too, only later
+        }
+    }
+
+    /// Goes on in a new journal, which says first how things stand.
+    fn next_journal(&mut self, view: Option<&Value>) -> io::Result<()> {
+        if self.torn {
+            self.file.set_len(self.good)?;
+        }
+        let next = self.session.last + 1;
+        let path = self.session.folder.join(format!("journal-{next}"));
+        let text = line(self.header(view));
+        // Not forced to the disk here: that can take long, and what is done meanwhile has to be written. Until it is, the old
+        // journals stay.
+        let fresh = path.with_extension("part");
+        let mut file = File::create(&fresh)?;
+        file.write_all(text.as_bytes())?;
+        fs::rename(&fresh, &path)?; // the last thing that can fail: once it is there, it is the one that counts
+        let old = std::mem::replace(&mut self.file, Arc::new(file));
+        self.before.push(old);
+        (self.number, self.session.last) = (next, next);
+        (self.good, self.torn) = (text.len() as u64, false);
+        self.written += text.len() as u64;
+        self.waits = true;
+        Ok(())
+    }
+
     /// How the session numbers this version.
     fn own(&self, version: u64) -> u64 {
         version.saturating_sub(self.session.shift)
@@ -815,11 +895,13 @@ impl Open {
     /// Has everything so far forced to the disk, by a thread of its own: a busy disk takes seconds for that.
     fn sync(&mut self, shared: &Shared) {
         self.synced = Some(Instant::now());
-        (self.waits, self.syncing) = (false, true);
+        (self.waits, self.syncing) = (false, Some(self.number));
+        self.forced = self.own(self.state.version);
         let mut files = std::mem::take(&mut self.before);
         files.push(self.file.clone());
         let (folder, number, shared) = (self.session.folder.clone(), self.number, shared.clone());
         std::thread::spawn(move || {
+            pretend_slow(20);
             let did = files
                 .iter()
                 .try_for_each(|f| f.sync_data())
@@ -830,18 +912,21 @@ impl Open {
     }
 
     fn synced(&mut self, number: u64, did: io::Result<()>) -> io::Result<()> {
-        self.syncing = false;
+        self.syncing = None;
         if did.is_err() {
             self.fresh = true; // nobody knows what the disk has now, so it gets all of it again
         } else if self.drops.take_if(|d| *d <= number).is_some() {
-            self.drop_old();
+            self.drop_old(number);
+            #[cfg(test)]
+            sessions::tests::without_what_came_after(&self.session.folder, number, self.forced);
         }
         did
     }
 
     /// Deletes journals and copies that no version anyone can still ask for hangs on. The last two copies stay: when one is
-    /// damaged, the other and the journals between them give the same.
-    fn drop_old(&mut self) {
+    /// damaged, the other and the journals between them give the same. What comes after the journal `forced` may not be on the disk yet,
+    /// so what the disk has must be enough without it.
+    fn drop_old(&mut self, forced: u64) {
         let keep = self
             .session
             .copies
@@ -855,8 +940,10 @@ impl Open {
         let at = self.own(self.state.version);
         let marks = self.marks.iter().map(|(_, v)| *v).chain(self.spare);
         let ends = marks.chain([self.tip, self.oldest]).map(|v| self.own(v));
-        let ends = ends.chain(self.session.copies.iter().map(|(_, v)| *v));
-        let mut needed = HashSet::from([self.number]);
+        let ends = ends
+            .chain(self.session.copies.iter().map(|(_, v)| *v))
+            .chain([self.forced]);
+        let mut needed = HashSet::new();
         for end in ends {
             let Some((down, up)) = way(at, end, |v| steps.get(&v).map(|s| s.0)) else {
                 continue;
@@ -864,11 +951,13 @@ impl Open {
             needed.extend(down.iter().chain(&up).filter_map(|v| Some(steps.get(v)?.1)));
         }
         for n in sessions::numbered(folder, "journal-") {
-            if n < self.number && !needed.contains(&n) {
+            if n < forced && !needed.contains(&n) {
                 let _ = fs::remove_file(folder.join(format!("journal-{n}")));
             }
         }
-        self.session.steps.retain(|_, (_, journal)| needed.contains(journal));
+        self.session
+            .steps
+            .retain(|_, (_, journal)| *journal >= forced || needed.contains(journal));
     }
 }
 
@@ -911,6 +1000,12 @@ fn write_whole(path: &Path, what: &[u8]) -> io::Result<()> {
     drop(file);
     fs::rename(&fresh, path)?;
     path.parent().map_or(Ok(()), settle)
+}
+
+/// Tests ask for a disk that takes so many milliseconds; those in here get this one.
+fn pretend_slow(here: u64) {
+    let slow = std::env::var("ORRASTRA_SLOW_DISK").ok().and_then(|ms| ms.parse().ok());
+    std::thread::sleep(Duration::from_millis(slow.unwrap_or(if cfg!(test) { here } else { 0 })));
 }
 
 /// Forces the names of the files in a folder to the disk, where that is needed.

@@ -92,6 +92,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
 - **Settings change picked objects that are hidden too** (stage 2), as the scene list does, and the panel says how many those are. Tools in the view leave them alone.
 - **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
+- **A text with a backslash before a letter other than n or t is a piece of a Windows path** (test on a second PC after stage 2), and is taken as it is; the old app did so only from the drive on. In a
+  piece like `\new` alone nobody can tell, and it stays a new line: `/` or `\\new` says the folder.
 - **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
 - **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
 - **A preview of a node is no part of the scene** (stage 2) and no undo step, as Blender's viewer would be. So nobody saves or renders one by mistake. *Make It the Object's Shape* is the step that changes what an object shows.
@@ -107,6 +109,12 @@ What is settled in the code and why, newest last, and what is still open. Change
   once to be made, and its order hangs on every triangle. A tree over space is made from a few patches at a time, so a geometry may be larger than the memory. The picture engine may choose anew: it asks for patches and doesn't care how they came to be.
 - **Meshes are made plainer by `meshopt`** (stage 2; MIT). It keeps normals in mind, is quick, and is used everywhere.
 - **The card's memory for shapes is a limit, not a wish** (stage 2): less detail, never a crash. What could be drawn with more memory is said in Memory and Disk, not over the picture.
+- **What a simulation made is kept until the person deletes it** (stage 2), because a night's work is no cache. Only the frames of a scene that was never saved go, with its closed session.
+- **A simulation that is stopped stays stopped** (stage 2) until the person simulates again or opens another scene. It would begin anew at every change otherwise.
+- **Playing waits at the first frame that is not simulated yet** (stage 2), so nothing is shown that didn't happen. When simulating is stopped or has failed it plays on past it.
+- **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
+- **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
+- **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
 
 ## Open
 
