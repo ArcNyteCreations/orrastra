@@ -47,7 +47,7 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         if (!outside && is_plain(s.forms[thing_at(s, node.thing, a.time).form].kind))
         {
             // where it stands in there is a number of a box, kept as the bits of a plain number above 0
-            uint at = stand.reached < 0.0 ? 0 : asuint(stand.reached) - LEAST_NUMBER;
+            uint at = stand.reached == 0.0 ? 0 : asuint(stand.reached) - LEAST_NUMBER;
             bool done = meet_plain(subject, page_of(s, node.thing), node.thing, a, met, at, PLAIN_BOXES);
             if (ends_at(subject, a, met)) return true;
             if (!done) { stand.reached = asfloat(at + LEAST_NUMBER); continue; }
@@ -62,14 +62,9 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
                 if (ends || is_nearer(m.far, node.thing, met)) met = now;
                 if (ends) return true;
             }
-            if (m.how == PAUSED && m.far < looks_to(a, met))
-            {
-                // far away from its start a ray's numbers are too rough to tell the least steps apart
-                stand.reached = max(m.far, asfloat(asuint(max(stand.reached, 1.0e-9)) + 1));
-                continue;
-            }
+            if (m.how == PAUSED && m.far < looks_to(a, met)) continue;
         }
-        stand = { node.past, -1.0 };
+        stand = { node.past, 0.0 };
     }
     return stand.at >= s.nodes_many;
 }

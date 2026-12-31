@@ -182,9 +182,14 @@ impl Placed {
         Placed::of(rows, number, mask, &what.0)
     }
 
-    /// The same for triangles, which `rows` brings from their own space to where they are.
-    pub fn triangles(rows: [[f32; 4]; 3], number: u32, mask: u8, what: &TriangleTree) -> Placed {
-        Placed::of(rows, number, mask, &what.0)
+    /// The same for triangles, which `rows` brings from their own space to where they are. Those that are not `solid` a program can look at
+    /// one by one.
+    pub fn triangles(rows: [[f32; 4]; 3], number: u32, mask: u8, solid: bool, what: &TriangleTree) -> Placed {
+        let flag = vk::GeometryInstanceFlagsKHR::FORCE_NO_OPAQUE.as_raw() << 24;
+        Placed {
+            offset_flags: if solid { 0 } else { flag },
+            ..Placed::of(rows, number, mask, &what.0)
+        }
     }
 
     fn of(rows: [[f32; 4]; 3], number: u32, mask: u8, what: &Tree) -> Placed {

@@ -86,9 +86,10 @@ public bool is_nearer(float far, uint thing, Met than) { return far < than.far |
 // So how far a walk looks doesn't get less with what is met, as it does for other rays.
 public float looks_to(Asked a, Met met) { return a.any ? a.far : met.far; }
 
-// Where a walk stands that stopped before its end, in our own tree: see walk.slang. `reached` is how far the march in the box at `at` came, below 0 when it has not begun.
+// Where a walk stands that stopped before its end, in our own tree: see walk.slang. `reached` is how far the march in the box at `at` came: 0 when it has not begun, and below 0 when
+// it began inside of the thing and looks for the way out. That is kept and never asked again: a march along a wall can stand on either side of it.
 public struct Stand { public uint at; public float reached; };
-public static const Stand START = { 0, -1.0 };
+public static const Stand START = { 0, 0.0 };
 
 // Where a thing is at a moment of the shutter. Everything that asks for a place goes through here.
 public Thing thing_at(Shapes* s, uint thing, float time) { return s.things[thing]; }

@@ -18,7 +18,7 @@ static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 public struct Hardware : IWalk
 {
     // The hardware goes through triangles by itself. True when the nearest it knows of is one, and nearer than all else: then it is in `met`.
-    // It takes them all as solid. Triangles with a material that is not must be told to it as such, and come as candidates of their own.
+    // A shadow ends at the first that is solid. Those that let light through come as candidates then, and none of them is taken for the end.
     static bool triangle(Subject* subject, Asked a, RayQuery<RAY_FLAG_NONE> query, uint page, inout Met met)
     {
         if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
@@ -61,16 +61,22 @@ public struct Hardware : IWalk
             uint first = s.pages[page].first_thing;
             RayQuery<RAY_FLAG_NONE> query;
             RayDesc ray = { a.from, a.near, a.way, looks_to(a, met) };
-            query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, 0xff, ray);
+            query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
             while (query.Proceed())
             {
-                if (query.CandidateType() != CANDIDATE_PROCEDURAL_PRIMITIVE) continue;
                 uint thing = first + query.CandidateInstanceID();
                 if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
                     query.Abort();
                     met = nothing(a.far);
                     return false;
+                }
+                if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+                {
+                    uint number = query.CandidatePrimitiveIndex();
+                    float far = triangle_far(s, thing, number, a, query.CandidateTriangleRayT());
+                    if (is_nearer(far, thing, met)) met = { far, page, thing, number, 0 };
+                    continue;
                 }
                 if (triangle(subject, a, query, page, met)) unsure = false;
                 if (is_plain(s.forms[thing_at(s, thing, a.time).form].kind))
@@ -84,7 +90,8 @@ public struct Hardware : IWalk
                     query.CommitProceduralPrimitiveHit(met.far);
                     continue;
                 }
-                Marched m = meet_thing(s, thing, a, looks_to(a, met), -1.0, MARCH_LOOKS, MARCH_SOLIDS);
+                float reached = 0.0;
+                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, MARCH_SOLIDS);
                 if (m.how == PASSED) continue;
                 Met now = { m.far, page, thing, 0, m.step };
                 if (a.any)

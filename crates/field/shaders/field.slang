@@ -24,7 +24,7 @@ static const float SPILL = 0.2;  // what a cell says holds a little outside it t
 public struct Cell
 {
     uint steps[WORDS];           // a bit for each; none where the cube holds no surface
-    float start;                 // the value before the first of them; with none, how far around its middle there is nothing
+    float start;                 // the value before the first of them; with none, how far around its middle there is nothing, below 0 inside
     float grows;                 // how much faster than the distance the value grows here, at most
 }
 
@@ -243,7 +243,7 @@ public void sort_cell(Field f, uint3 at)
     }
     bool none = least > 0.0 || most < 0.0;
     for (uint w = 0; w < WORDS; w++) cell.steps[w] = none ? 0 : steps[w];
-    cell.start = none ? clear.y : start;
+    cell.start = !none ? start : most < 0.0 ? min(clear.y, -1.0e-3) : max(clear.y, 0.0);
     cell.grows = grows;
 }
 
@@ -301,7 +301,7 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
         Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
         float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
         float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
-        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
+        if (!holds_surface(cell))
         {
             far = max(end, far + (cell.start - length(p - corner - 0.5 * f.size) - wide * far) / (1.0 + wide));
             continue;
@@ -378,7 +378,7 @@ public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, flo
         Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
         float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
         float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
-        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
+        if (!holds_surface(cell))
         {
             far = max(end, far + cell.start - length(p - corner - 0.5 * f.size));
             i++;
@@ -431,3 +431,50 @@ public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, flo
     }
     return { far < leave ? PAUSED : PASSED, far, 0 };
 }
+
+public float behind(float most, float wide, float cone) { return most + 0.01 + 0.1 * (wide + cone * most); }
+
+bool holds_surface(Cell* cell) { return any(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) != 0); }
+
+// How deep a place lies inside: not more than 0 outside, and endlessly deep where no surface is near.
+public float depth_at(Field f, float3 p)
+{
+    Cell* cell = cell_at(f, p);
+    uint owner;
+    return holds_surface(cell) ? -value(f, cell, p, owner).x : cell.start < 0.0 ? FAR : 0.0;
+}
+
+// The same as march_some for a ray that starts inside: to where it comes out. Between two solids that touch, the value says that a surface
+// is there, but there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
+// No solid reaches the edge of its cells (`Recipe::cells`), so nothing is asked outside them.
+public Marched march_out(Field f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
+{
+    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
+    uint before = solids, owner = 0;
+    float3 over = 1.0 / way;
+    float far = 0.0;
+    most = behind(most, wide, cone);
+    for (uint i = 0; i < looks_most && solids - before < solids_most && far < most; i++)
+    {
+        float3 p = from + way * far;
+        int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
+        Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
+        // what a cell says holds only inside it
+        float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
+        float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
+        if (!holds_surface(cell))
+        {
+            if (cell.start >= 0.0) return { MET, far, owner };
+            looks++;
+            far = end;
+            continue;
+        }
+        float v = value(f, cell, p, owner).x;
+        if (v > OUTSIDE) return { MET, far, owner };
+        far += max(min(-v / cell.grows, end - far), 0.5 * max(5.0e-4, 0.1 * (wide + cone * far)));
+    }
+    return { far < most ? PAUSED : PASSED, far, owner };
+}
+
+// Less than this is as exact as the numbers are.
+public static const float OUTSIDE = 1.0e-4;

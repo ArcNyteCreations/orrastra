@@ -1,0 +1,39 @@
+# What each picture shows: name | the side it is seen from | inputs of OpenPBR 1.1 that are not as they come | how far off it may be, in %,
+# on the mean and at the worst pixel, where it is not the usual. Both leave open how light goes back and forth between a shine and what is
+# below it. More apart are:
+# - a tinted pane: theirs doesn't tint what comes back from its far side
+# - a frosted pane: theirs blurs what is behind it as much as what it mirrors, ours less, as a thin pane does (Blender's picture of it agrees)
+# - a rough coat: theirs roughens what is below it by less than OpenPBR 1.1 says
+# - what glows or is clear below a coat: theirs also darkens a glow, and takes clear glass for white when it darkens
+# - a thin film: theirs asks three wavelengths, ours the whole of the light (Blender's pictures of it agree)
+as it comes | front |
+base weight | front | base_weight=0.4; base_color=0.7,0.2,0.05
+metalness | front | base_color=0.9,0.5,0.2; base_metalness=1
+half metalness | front | base_color=0.9,0.5,0.2; base_metalness=0.5
+weak metal | front | base_color=0.9,0.5,0.2; base_metalness=1; specular_weight=0.5
+edge tint of metal | front | base_color=0.9,0.5,0.2; base_metalness=1; specular_color=0.2,0.6,1; specular_roughness=0.2
+diffuse roughness | front | base_color=0.8,0.4,0.2; base_diffuse_roughness=1; specular_weight=0
+specular weight | front | base_color=0.1,0.1,0.1; specular_weight=0.5
+specular color | front | base_color=0.1,0.1,0.1; specular_color=1,0.3,0.1
+specular roughness | front | base_color=0.1,0.1,0.1; specular_roughness=0.8
+specular ior | front | base_color=0.1,0.1,0.1; specular_ior=2.5
+anisotropy | front | base_color=0.8,0.8,0.8; base_metalness=1; specular_roughness=0.4; specular_roughness_anisotropy=0.7
+glass | front | transmission_weight=1; transmission_color=0.9,0.95,0.8; specular_roughness=0
+rough glass | front | transmission_weight=1; transmission_color=0.9,0.95,0.8; specular_roughness=0.4
+half glass | front | transmission_weight=0.5; transmission_color=0.9,0.5,0.8
+subsurface of a leaf | front | subsurface_weight=1; subsurface_color=0.2,0.6,0.1; subsurface_scatter_anisotropy=0.3; geometry_thin_walled=1; specular_weight=0
+pane | front | transmission_weight=1; transmission_color=0.6,0.9,0.7; specular_roughness=0; geometry_thin_walled=1 | 6, 45
+frosted pane | front | transmission_weight=1; transmission_color=0.6,0.9,0.7; specular_roughness=0.5; geometry_thin_walled=1 | 25, 140
+coat | front | base_color=0.6,0.1,0.05; coat_weight=1; specular_roughness=0.6 | 3, 18
+coat without darkening | front | base_color=0.6,0.1,0.05; coat_weight=1; coat_darkening=0; specular_roughness=0.6
+rough coat | front | base_color=0.6,0.1,0.05; coat_weight=0.7; coat_roughness=0.4; coat_ior=2; specular_roughness=0.6 | 6, 15
+coat color | front | coat_weight=1; coat_roughness=0.2; coat_color=0.9,0.5,0.1
+brushed coat | front | base_color=0.05,0.05,0.05; coat_weight=1; coat_roughness=0.4; coat_roughness_anisotropy=0.7; specular_weight=0
+coat on glass | front | transmission_weight=1; coat_weight=1; specular_roughness=0.1 | 5, 25
+coat on metal | front | base_color=0.9,0.5,0.2; base_metalness=1; coat_weight=1
+fuzz | front | base_color=0.05,0.02,0.1; fuzz_weight=1; fuzz_roughness=0.3; specular_weight=0
+dust | front | base_color=0.05,0.02,0.1; fuzz_weight=0.8; fuzz_roughness=1; fuzz_color=1,0.7,0.4
+thin film on metal | front | base_color=0.9,0.8,0.7; base_metalness=1; specular_roughness=0.2; thin_film_weight=1; thin_film_thickness=0.35; thin_film_ior=1.6 | 14, 95
+half a thin film | front | base_color=0.1,0.1,0.1; specular_roughness=0.2; thin_film_weight=0.5; thin_film_ior=2 | 8, 60
+emission | front | emission_luminance=2000; emission_color=1,0.5,0.1; coat_weight=1; coat_color=0.5,0.8,1 | 9, 15
+everything | front | base_color=0.8,0.5,0.3; base_metalness=0.3; specular_roughness=0.4; transmission_weight=0.4; coat_weight=0.5; coat_roughness=0.2; fuzz_weight=0.3; specular_roughness_anisotropy=0.5; base_diffuse_roughness=0.5 | 3, 12

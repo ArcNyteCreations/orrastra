@@ -31,7 +31,7 @@ impl Parts {
         Ok(Subject {
             forms: all.forms,
             things: all.things,
-            materials: self.all.iter().map(|p| Material { color: p.color }).collect(),
+            materials: self.all.iter().map(|p| Material::plain(p.color)).collect(),
             sun: None,
             sky: [1.0; 3],
         })

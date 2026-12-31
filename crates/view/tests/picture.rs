@@ -3,6 +3,7 @@
 
 mod stage;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -736,6 +737,95 @@ fn a_played_frame_is_the_same_as_one_jumped_to() {
                 }
             }
         }
+    }
+}
+
+/// After a change only what it touches is worked out. That must be the same as working out the whole new scene, whatever is changed
+/// and whatever goes along with it.
+#[test]
+fn a_changed_scene_is_the_same_as_one_just_opened() {
+    let desk = Desk::open(|| {});
+    let mut scene = everything_moves(true);
+    let names: Vec<Name> = scene.objects().iter().map(|(id, _)| id.clone()).collect();
+    let nodes = ["box", "grows", "goes", "leans", "ring"];
+    // numbers that look like chance and are the same each time
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut roll = |sides: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % sides as u64) as usize
+    };
+    let mut time = Time { frame: 0.0, fps: 24.0 };
+    let (mut shown, meshes) = (Parts::default(), RefCell::new(Arc::<Surfaces>::default()));
+    let mut before = vec![scene.clone()];
+    for step in 1..=300u64 {
+        let id = &names[roll(names.len())];
+        let mut object = scene
+            .objects()
+            .get(id)
+            .map_or(Object::new(id, Some("box")), |o| (**o).clone());
+        let what = roll(12);
+        match what {
+            0..=2 => object.set("location", [roll(9) as f64, roll(9) as f64, 1.0].into()),
+            3 => object.set("node", nodes[roll(nodes.len())].into()),
+            4 => object.set("view", (roll(2) == 0).into()),
+            5 => object.set("selectable", (roll(2) == 0).into()),
+            6 => object.set("scale", [1.0, roll(3) as f64, 1.0].into()),
+            _ => {}
+        }
+        match what {
+            0..=6 => scene.set_object(id, object),
+            7 => scene.remove_object(id),
+            8 => {
+                let mut all = (**scene.nodes().get("box").unwrap()).clone();
+                all.set("size", [1.0 + roll(4) as f64, 1.0, 1.0].into());
+                scene.set_node("box", all);
+            }
+            9 => {
+                // what hangs on the shape goes along, though no object is another one
+                let mut goes = (**scene.nodes().get("goes").unwrap()).clone();
+                goes.set("end", [roll(5) as f64, 0.0, 0.0].into());
+                scene.set_node("goes", goes);
+            }
+            10 => time.frame = roll(11) as f64,
+            _ => scene = before[roll(before.len())].clone(), // undone
+        }
+        before.push(scene.clone());
+        // as in the window: once when the scene is there, and again when its results are
+        let results = desk.engine().results("view");
+        let half = of(&desk, &scene, step, time, &results, &meshes.take(), &shown);
+        desk.engine()
+            .want("view", step, &scene, time, Urgency::View, move |scene| {
+                Parts::wants(scene, time)
+            });
+        let results = loop {
+            let results = desk.engine().results("view");
+            if results.done && results.version == step {
+                break results;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        shown = meshed(&desk, false, |surfaces| {
+            of(&desk, &scene, step, time, &results, surfaces, &half)
+        });
+        let anew = meshed(&desk, false, |surfaces| {
+            meshes.replace(surfaces.clone());
+            of(&desk, &scene, step, time, &results, surfaces, &Parts::default())
+        });
+        assert!(shown.waits.is_none() && shown.shows(step, time));
+        let all = |parts: &Parts| -> Vec<String> {
+            let one = |p: &Arc<orrastra_view::Part>| {
+                let bodies: Vec<_> = p.shape.bodies.iter().map(|b| b.bounds).collect();
+                let at = (p.place, p.origin, p.selectable);
+                format!("{} {} {at:?} {bodies:?}", p.object, p.node)
+            };
+            let empties = parts.empties.iter().map(|e| (e.object.clone(), e.frame, e.selectable));
+            let empties = empties.map(|e| format!("{e:?}"));
+            parts.all.iter().map(one).chain(empties).collect()
+        };
+        assert_eq!(all(&shown), all(&anew), "change {step}, of kind {what}, to {id}");
+        assert_eq!(shown.less, anew.less, "change {step}, of kind {what}, to {id}");
     }
 }
 

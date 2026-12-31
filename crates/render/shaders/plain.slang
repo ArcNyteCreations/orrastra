@@ -286,7 +286,9 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     flat_ = t.back[0] * flat_.x + t.back[1] * flat_.y + t.back[2] * flat_.z;
     float long_ = length(flat_);
     flat_ = long_ > 0.0 && long_ < 1.0e30 ? flat_ / long_ : -a.way;
-    if (dot(flat_, a.way) > 0.0) flat_ = -flat_;
+    // from here on the side the ray came from, and at the end the one the shape itself faces
+    float outer = dot(flat_, a.way) > 0.0 ? -1.0 : 1.0;
+    flat_ *= outer;
     up = flat_;
     float lift = 0.0;
     if (p[0].up != NO_UP && p[1].up != NO_UP && p[2].up != NO_UP)
@@ -314,4 +316,5 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
         }
     }
     off = (4.0e-3 / t.least + rough) / max(dot(up, flat_), 0.1) + max(lift, 0.0);
+    up *= outer;
 }
