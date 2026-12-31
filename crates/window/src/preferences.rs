@@ -779,7 +779,6 @@ impl Inside {
 /// What a key did in Blender, for those that do nothing here yet: where it is now, or when it comes.
 pub fn blender_key(key: &str) -> Option<&'static str> {
     Some(match key {
-        "Tab" => "Edit Mode is not here yet. It comes with editing points and faces",
         "E" | "K" | "Ctrl+B" | "Ctrl+R" => "Editing faces and edges is not here yet",
         "Z" => "The shading is in the Overlays menu, and at the right above the view",
         "P" => "There is no separating yet",

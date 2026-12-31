@@ -10,6 +10,7 @@ use std::time::Duration;
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
 use orrastra_scene::{Matrix, Name, V3, Value};
+use orrastra_tools::Input;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts};
@@ -826,7 +827,7 @@ impl Inside {
         let time = before.map_or(0.0, |b| (ui.input.time - b).clamp(0.0, 0.1));
         let way = |i: usize| how.speed * time * if how.reversed[i] { -1.0 } else { 1.0 };
         let [side, up, near, tilt, turn] = std::array::from_fn(|i| push[i] * way(i));
-        self.for_the_tool(ui, i, area, ui.moved());
+        self.for_the_tool(ui, i, area);
         let about = self.look.views[i].camera.target;
         self.slide(i, about, [side, -up]);
         self.zoom(i, about, near * 10.0);
@@ -895,7 +896,7 @@ impl Inside {
             }
             self.hand.grip = holds.then_some(grip);
             if by != [0.0; 2] {
-                self.for_the_tool(ui, i, view, by);
+                self.for_the_tool(ui, i, view);
                 let by = by.map(|m| f64::from(m) / tall);
                 match way {
                     Way::Turn => self.turn(i, held, by),
@@ -925,7 +926,7 @@ impl Inside {
                 self.hand.step.0 = (1 << 62) + ui.drag;
             }
             self.hand.step.1 = ui.input.time;
-            self.for_the_tool(ui, i, view, ui.moved());
+            self.for_the_tool(ui, i, view);
             // two fingers bring steps of any size, 40 points each
             let by = wheel.map(|w| f64::from(w) * 40.0 / tall);
             if self.look.navigation.touchpad && !ui.input.ctrl {
@@ -945,13 +946,12 @@ impl Inside {
     }
 
     /// A tool that is being dragged goes on from where it is when the view moves under it.
-    fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect, by: [f32; 2]) {
+    fn for_the_tool(&mut self, ui: &Ui, i: usize, view: Rect) {
         if let Some(run) = self.drag.as_mut().filter(|r| r.inside)
             && let Some(mouse) = ui.mouse()
         {
-            let from = pointer(ui, view, [mouse[0] - by[0], mouse[1] - by[1]]);
-            run.drag
-                .view_moves(&self.look.views[i].camera, from, pointer(ui, view, mouse));
+            let here = Input::Here(pointer(ui, view, mouse));
+            run.drag.take(here, &self.look.views[i].camera);
         }
     }
 

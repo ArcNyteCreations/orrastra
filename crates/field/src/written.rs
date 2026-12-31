@@ -41,6 +41,8 @@ pub struct Written {
     /// Where its 0 is in the shape's space, and how long its unit is, in meters.
     pub middle: P3,
     pub unit: f64,
+    /// What the shape says this is made of.
+    pub made_of: Option<String>,
 }
 
 /// More steps than this and one cell alone would be too much work at once.
@@ -237,30 +239,36 @@ impl Written {
             return (vec![], vec![]);
         }
         // what is written once: some nodes beside each other, with all their places, in the order they are met
-        let mut all = Vec::<(Vec<usize>, Vec<Spot>)>::new();
+        let mut all = Vec::<(Vec<usize>, Vec<Spot>, Option<u32>)>::new();
         let mut known = HashMap::new();
-        let mut left = vec![(of.root, Spot::HERE)];
+        let mut left = vec![(of.root, Spot::HERE, None)];
         let mut many = 0;
-        while let Some((node, spot)) = left.pop() {
+        while let Some((node, spot, said)) = left.pop() {
             many += 1;
             if many > COPIES {
                 return (vec![], vec![anyhow!("it has more than a million copies")]);
             }
             let nodes = match &of.nodes[node] {
                 Node::Placed(at, a) => {
-                    left.push((*a, spot.then(at)));
+                    left.push((*a, spot.then(at), said));
                     continue;
                 }
-                Node::Material(a, _) | Node::Inside(a, _) => {
-                    left.push((*a, spot));
+                Node::Material(a, said) => {
+                    left.push((*a, spot, Some(*said)));
+                    continue;
+                }
+                Node::Inside(a, _) => {
+                    left.push((*a, spot, said));
                     continue;
                 }
                 Node::Least(group) => {
+                    // only what is made of the same is written together
+                    let same = |i: usize| of.made_of(i).or(said) == said;
                     let mut beside = vec![];
                     for item in group.items.iter().rev() {
                         match &item.spot {
-                            Some(copy) => left.push((item.node, spot.then(&copy.at))),
-                            None if of.has_copies(item.node) => left.push((item.node, spot)),
+                            Some(copy) => left.push((item.node, spot.then(&copy.at), said)),
+                            None if of.has_copies(item.node) || !same(item.node) => left.push((item.node, spot, said)),
                             None => beside.push(item.node),
                         }
                     }
@@ -272,22 +280,31 @@ impl Written {
             if nodes.is_empty() {
                 continue;
             }
-            let i = *known.entry(nodes).or_insert_with_key(|nodes| {
-                all.push((nodes.clone(), vec![]));
+            let said = nodes.first().and_then(|node| of.made_of(*node)).or(said);
+            let i = *known.entry((nodes, said)).or_insert_with_key(|(nodes, said)| {
+                all.push((nodes.clone(), vec![], *said));
                 all.len() - 1
             });
             all[i].1.push(spot);
         }
         let needs = needs(of);
         let (mut written, mut left_out) = (vec![], vec![]);
-        for (nodes, spots) in all {
-            match Written::of(of, &needs, &nodes) {
+        for (nodes, spots, said) in all {
+            let made_of = said.map(|id| of.materials()[id as usize].name.clone());
+            let of = |nodes: &[usize]| {
+                let made = Written::of(of, &needs, nodes)?;
+                Ok(Written {
+                    made_of: made_of.clone(),
+                    ..made
+                })
+            };
+            match of(&nodes) {
                 Ok(made) => written.push((made, spots)),
                 Err(e) if nodes.len() == 1 => left_out.push(e),
                 // then each by itself, so that only those are missing that can't be there
                 Err(_) => {
                     for node in nodes {
-                        match Written::of(of, &needs, &[node]) {
+                        match of(&[node]) {
                             Ok(made) => written.push((made, spots.clone())),
                             Err(e) => left_out.push(e),
                         }
@@ -374,6 +391,7 @@ impl Written {
             cost: writer.cost,
             middle,
             unit,
+            made_of: None,
         })
     }
 
@@ -389,6 +407,33 @@ impl Written {
 }
 
 impl Gauge {
+    /// Which material a node says it is made of: with several inside each other the innermost, and what was joined or cut is of what the first
+    /// of it is.
+    fn made_of(&self, mut node: usize) -> Option<u32> {
+        let mut said = None;
+        loop {
+            node = match &self.nodes[node] {
+                Node::Material(a, id) => {
+                    said = Some(*id);
+                    *a
+                }
+                Node::Placed(_, a)
+                | Node::Inside(a, _)
+                | Node::Without(a, _)
+                | Node::Chain(a, _)
+                | Node::Between(a, ..)
+                | Node::Shell(a, _)
+                | Node::Offset(a, _)
+                | Node::Mirror(a, ..)
+                | Node::Relief(a, ..)
+                | Node::Deform(a, ..)
+                | Node::Matrix(a, ..)
+                | Node::Tiles(a, _) => *a,
+                Node::Nothing | Node::Leaf(..) | Node::Least(_) => return said,
+            };
+        }
+    }
+
     /// Whether it stands for several copies, not for one thing.
     fn has_copies(&self, mut node: usize) -> bool {
         loop {

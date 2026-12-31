@@ -3,7 +3,9 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Collection, Ids, Kind, Map, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds};
+use orrastra_scene::{
+    Collection, Ids, Kind, Map, Material, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds,
+};
 
 use crate::desk::OnDisk;
 use crate::near::meant;
@@ -75,7 +77,8 @@ impl Edit {
         let scene = &self.state.scene;
         let taken = scene.objects().get(&id).is_some()
             || scene.nodes().get(&id).is_some()
-            || scene.collections().get(&id).is_some();
+            || scene.collections().get(&id).is_some()
+            || scene.materials().get(&id).is_some();
         ensure!(!taken, "{id} is there already");
         self.made.push(id.clone());
         Ok(id)
@@ -276,6 +279,23 @@ impl Edit {
         let old = old.map(|o| Value::Map(o.all().clone()));
         self.bytes += Value::Map(collection.all().clone()).added(old.as_ref());
         self.scene().set_collection(id, Some(collection));
+    }
+
+    pub(crate) fn put_material(&mut self, id: &str, material: Material) {
+        let old = self.state.scene.materials().get(id);
+        if old.is_some_and(|old| **old == material) {
+            return;
+        }
+        let old = old.map(|m| Value::Map(m.all().clone()));
+        self.bytes += Value::Map(material.all().clone()).added(old.as_ref());
+        self.scene().set_material(id, Some(material));
+    }
+
+    pub(crate) fn remove_material(&mut self, id: &str) {
+        if let Some(old) = self.state.scene.materials().get(id) {
+            self.bytes += Value::Map(old.all().clone()).added(None);
+            self.scene().set_material(id, None);
+        }
     }
 
     pub(crate) fn remove_node(&mut self, id: &str) {

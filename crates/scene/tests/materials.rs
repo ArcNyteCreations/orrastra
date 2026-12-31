@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Materials in scene files: nothing of one is lost, old scenes keep their looks, and copies share what is the same.
+
+use orrastra_scene::{Material, Scene, Value, matter};
+
+/// One with all four parts, among them what this version doesn't know.
+const ALL_FOUR: &str = r#"{"label": "Cup, blue", "made_of": {"stuff": "ceramic", "density": 2410.0, "grain": [0.1, 2]},
+    "look": {"model": "of_tomorrow", "of_tomorrow": {"glow": 1e-7}, "principled": {"base_color": [0.1, 0.2, 0.7], "roughness": 0.05, "later": {}},
+        "openpbr": {"coat_weight": 1.0}},
+    "finishes": [{"id": "f1", "label": "Glaze", "look": {"model": "principled", "principled": {"coat_weight": 1.0}}, "where": {"faces": ["top"]}}],
+    "layers": [{"id": "l1", "material": "paint", "thickness": 0.00012, "coverage": 0.8, "by": "hand"}],
+    "priority": 3, "keep": true, "note": "é", "wish": null}"#;
+
+#[test]
+fn a_material_comes_back_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("cup.orrastra");
+    let paint =
+        r#"{"label": "Paint", "made_of": {"stuff": "plastic", "density": 1300.0}, "look": {"model": "openpbr"}}"#;
+    let text = format!(
+        r#"{{"format": {{"name": "orrastra-scene", "version": 3}}, "graph": {{
+            "nodes": {{"n": {{"type": "field_material", "params": {{"material": "glass"}}}}}}, "links": [],
+            "objects": {{"cup": {{"node": "n", "material": "cup_blue", "weigh": "HOLLOW", "wall": 0.004}}}},
+            "materials": {{"cup_blue": {ALL_FOUR}, "paint": {paint}}}, "default_material": "paint"}}}}"#
+    );
+    std::fs::write(&path, &text).unwrap();
+    let mut scene = orrastra_scene::open(&path, |_| Ok(())).unwrap();
+    let save = |scene: &Scene| {
+        orrastra_scene::save(
+            scene,
+            &path,
+            orrastra_scene::How {
+                from: Some(&path),
+                older: 1,
+            },
+        )
+        .unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    };
+    let first = save(&scene);
+    let graph = |text: &str| match Value::read(text).unwrap() {
+        Value::Map(all) => all.map("graph").unwrap().clone(),
+        _ => panic!(),
+    };
+    let (was, is) = (graph(&text), graph(&first));
+    for part in ["materials", "default_material", "nodes"] {
+        assert_eq!(
+            is.get(part).unwrap().write_short(),
+            was.get(part).unwrap().write_short()
+        );
+    }
+    // a change beside it, and one of the material itself, leave all the rest
+    let mut cup = scene.objects().get("cup").unwrap().as_ref().clone();
+    cup.set("location", [1.0, 0.0, 0.0].into());
+    scene.set_object("cup", cup);
+    let mut blue = Material::clone(scene.materials().get("cup_blue").unwrap());
+    blue.set("principled.roughness", 0.25.into());
+    scene.set_material("cup_blue", Some(blue));
+    let expected = ALL_FOUR.replace("0.05", "0.25");
+    let is = graph(&save(&scene))
+        .map("materials")
+        .unwrap()
+        .get("cup_blue")
+        .unwrap()
+        .write_short();
+    assert_eq!(is, Value::read(&expected).unwrap().write_short());
+    assert_eq!(scene.unused_materials(), Vec::<orrastra_scene::Name>::new());
+}
+
+#[test]
+fn old_scenes_keep_their_looks() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"slab": {"type": "field_box"}, "tag": {"type": "field_material", "params": {"material": "oak"}}, "faces": {"type": "box_mesh"}},
+        "links": [{"from": "slab", "out": "field", "to": "tag", "in": "field"}],
+        "objects": {
+            "plain": {"node": "slab"}, "mesh": {"node": "faces"},
+            "red": {"node": "slab", "look": {"material": "steel", "colour": [1, 0, 0], "roughness": 0.1}},
+            "red_too": {"node": "slab", "look": {"material": "steel", "colour": [1, 0, 0], "roughness": 0.1}},
+            "tagged": {"node": "tag", "look": {"roughness": 0.2}},
+            "strange": {"node": "slab", "look": {"material": "of_tomorrow", "shine": 2}}}}}"#;
+    let scene = Scene::read(old).unwrap();
+    let of = |id: &str| {
+        let (id, material) = scene.material_of(scene.objects().get(id).unwrap());
+        (id.unwrap().to_string(), material.clone())
+    };
+    let number = |m: &Material, name: &str| m.setting(&format!("principled.{name}")).unwrap().number().unwrap();
+    let stuff = |m: &Material| m.stuff().unwrap().id;
+    // what had no look was drawn as clay, and what has faces as plastic
+    assert_eq!(
+        (stuff(&of("plain").1), number(&of("plain").1, "roughness")),
+        ("clay", 0.6)
+    );
+    assert_eq!(
+        (stuff(&of("mesh").1), number(&of("mesh").1, "roughness")),
+        ("plastic", 0.35)
+    );
+    let (id, red) = of("red");
+    assert_eq!(red.setting("principled.base_color"), Some(&[1.0, 0.0, 0.0].into()));
+    assert_eq!(
+        (stuff(&red), number(&red, "metallic"), number(&red, "roughness")),
+        ("steel", 1.0, 0.1)
+    );
+    assert_eq!(of("red_too").0, id, "the same look is one material");
+    // the shape says what it is made of, and the look stays the one it had
+    let tagged = of("tagged").1;
+    assert_eq!(
+        (stuff(&tagged), tagged.density()),
+        ("oak", matter("oak").unwrap().density)
+    );
+    assert_eq!(
+        tagged.setting("principled.base_color"),
+        of("plain").1.setting("principled.base_color")
+    );
+    let object = |id: &str| scene.objects().get(id).unwrap().all().clone();
+    assert!(object("red").get("look").is_none());
+    assert!(object("strange").get("look").is_some(), "what can't be read stays");
+    let node = scene.nodes().get("tag").unwrap();
+    assert_eq!(node.setting("material"), Some(&"oak".into()));
+}
+
+/// Copies from one scene to another. What is the same is shared, what only has the same id is not mixed up, and nothing changes how
+/// it looks because the other scene has another default.
+#[test]
+fn what_is_brought_in_keeps_its_material() {
+    let scene = |default: &str, blue: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}}, "links": [],
+            "objects": {"a": {"node": "n1", "material": "m"}, "b": {"node": "n2"}},
+            "materials": {"m": {"label": "M", "look": {"principled": {"base_color": BLUE}}},
+                "d": {"label": "D", "made_of": {"stuff": "DEFAULT"}}}, "default_material": "d"}}"#;
+        Scene::read(&text.replace("BLUE", blue).replace("DEFAULT", default)).unwrap()
+    };
+    let one = scene("steel", "[0, 0, 1]");
+    let ids = |all: &[&str]| all.iter().map(|id| (*id).into()).collect::<Vec<_>>();
+    let piece = one.piece(&ids(&["a", "b"]), &ids(&["n1", "n2"]), &[]);
+    for (default, blue, same_default, same_blue) in
+        [("steel", "[0, 0, 1]", true, true), ("oak", "[0, 1, 1]", false, false)]
+    {
+        let mut other = scene(default, blue);
+        let new = piece
+            .ids()
+            .into_iter()
+            .map(|id| (id.clone(), format!("{id}_new").as_str().into()))
+            .collect();
+        let came = other.take_in(&piece.with_ids(&new));
+        for (id, object) in came.objects().iter() {
+            other.set_object(id, object.as_ref().clone());
+        }
+        for id in ["a", "b"] {
+            let was = one.material_of(one.objects().get(id).unwrap()).1;
+            let is = other.material_of(other.objects().get(&format!("{id}_new")).unwrap()).1;
+            assert_eq!(
+                (is.setting("principled.base_color"), is.stuff().map(|s| s.id)),
+                (was.setting("principled.base_color"), was.stuff().map(|s| s.id)),
+                "{id} in {default}"
+            );
+        }
+        let more = usize::from(!same_default) + usize::from(!same_blue);
+        assert_eq!(other.materials().iter().count(), 2 + more, "{default}");
+    }
+}
+
+/// A made-up scene can say anything. It opens, and gives numbers that can be worked with.
+#[test]
+fn a_broken_material_does_no_harm() {
+    for broken in [
+        r#"{"made_of": 3, "look": [], "layers": {"a": 1}}"#,
+        r#"{"made_of": {"density": "heavy"}, "look": {"principled": {"roughness": "x", "base_color": [1]}}, "layers": [1, {"material": "m"}]}"#,
+        r#"{"made_of": {"density": -5}}"#,
+    ] {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {"nodes": {}, "links": [], "objects": {"a": {"material": "m"}},
+            "materials": {"m": BROKEN}, "default_material": "m"}}"#;
+        let scene = Scene::read(&text.replace("BROKEN", broken)).unwrap();
+        let (_, material) = scene.material_of(scene.objects().get("a").unwrap());
+        assert!(material.density() >= 0.0);
+        assert!(scene.unused_materials().is_empty());
+        assert!(scene.write().contains("\"m\""));
+    }
+}
+
+/// A file leaves out what is as usual, so what is usual never changes for the scenes there are. When this fails, a step has to write
+/// the old numbers down in them, and then the list changes. Blender 5.3 and OpenPBR 1.1.
+#[test]
+fn what_files_leave_out_stays_the_same() {
+    let mut all = String::new();
+    for model in orrastra_scene::MODELS {
+        for (_, settings) in orrastra_scene::material_settings(model).filter(|(part, _)| *part != "Made Of") {
+            for s in settings
+                .iter()
+                .filter(|s| s.id.contains('.') && !s.id.starts_with("look."))
+            {
+                all += &format!("{} {}\n", s.id, s.default.write_short());
+            }
+        }
+    }
+    assert_eq!(all, include_str!("look-defaults.txt"));
+}
+
+/// Paint on steel, brought in three times into a scene with another paint of the same id: one more paint, one more steel.
+#[test]
+fn layers_come_along_once() {
+    let scene = |color: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"n": {"type": "field_box"}}, "links": [], "objects": {"a": {"node": "n", "material": "m"}},
+            "materials": {"m": {"label": "M", "layers": [{"id": "l", "material": "paint", "thickness": 0.0001}]},
+                "paint": {"label": "Paint", "look": {"principled": {"base_color": COLOR}}}}}}"#;
+        Scene::read(&text.replace("COLOR", color)).unwrap()
+    };
+    let piece = scene("[1.0, 0.0, 0.0]").piece(&["a".into()], &["n".into()], &[]);
+    let mut other = scene("[0, 1, 0]");
+    for i in 0..3 {
+        let new = piece
+            .ids()
+            .into_iter()
+            .map(|id| (id.clone(), format!("{id}_{i}").as_str().into()));
+        let came = other.take_in(&piece.with_ids(&new.collect()));
+        let object = came.objects().iter().next().unwrap().1.as_ref().clone();
+        let of = other.materials().get(object.material().unwrap()).unwrap();
+        let paint = other.materials().get(of.layers().next().unwrap()).unwrap();
+        assert_eq!(paint.setting("principled.base_color"), Some(&[1.0, 0.0, 0.0].into()));
+        other.set_object(&format!("a{i}"), object);
+    }
+    assert_eq!(other.materials().len(), 4);
+}
+
+/// The journal of a session from before there were materials has five lists of numbers.
+#[test]
+fn an_older_journal_opens() {
+    let scene = Scene::read(r#"{"graph": {"nodes": {"n": {"type": "field_box"}}}}"#).unwrap();
+    let Value::List(all) = scene.numbers() else { panic!() };
+    let older = Value::List(all[..5].to_vec().into());
+    assert_eq!(scene.clone().with_numbers(&older).unwrap().numbers(), scene.numbers());
+}
+
+/// The plain look that is given to what had none takes no id from a material that is there.
+#[test]
+fn the_usual_material_replaces_no_other() {
+    let from = Scene::read(
+        r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+        "nodes": {"n1": {"type": "field_box"}, "n2": {"type": "field_box"}}, "links": [],
+        "objects": {"a": {"node": "n1", "material": "material_default"}, "b": {"node": "n2"}},
+        "materials": {"material_default": {"label": "Red", "made_of": {"stuff": "steel"}}}}}"#,
+    )
+    .unwrap();
+    let mut into = Scene::read(
+        r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {"materials": {"d": {"made_of": {"stuff": "oak"}}}, "default_material": "d"}}"#,
+    )
+    .unwrap();
+    let came = into.take_in(&from.piece(&["a".into(), "b".into()], &["n1".into(), "n2".into()], &[]));
+    let stuff = |id: &str| into.material_of(came.objects().get(id).unwrap()).1.stuff().unwrap().id;
+    assert_eq!([stuff("a"), stuff("b")], ["steel", "plastic"]);
+}
+
+/// A scene's default can also lie on another material, and one with the same words can have another below it.
+#[test]
+fn a_default_brings_its_layers() {
+    let scene = |default: &str, paint: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"n": {"type": "field_box"}, "p": {"type": "field_box"}}, "links": [],
+            "objects": {"named": {"node": "n", "material": "m"}, "plain": {"node": "p"}},
+            "materials": {"m": {"layers": [{"material": "paint"}]}, "paint": {"made_of": {"stuff": "PAINT"}}},
+            "default_material": "DEFAULT"}}"#;
+        Scene::read(&text.replace("PAINT", paint).replace("DEFAULT", default)).unwrap()
+    };
+    for (default, object, node) in [("paint", "named", "n"), ("m", "plain", "p")] {
+        let mut into = scene("m", "oak");
+        let came = into.take_in(&scene(default, "steel").piece(&[object.into()], &[node.into()], &[]));
+        let (_, m) = into.material_of(came.objects().get(object).unwrap());
+        let paint = into.materials().get(m.layers().next().unwrap()).unwrap();
+        assert_eq!(paint.stuff().unwrap().id, "steel", "{object}");
+    }
+}

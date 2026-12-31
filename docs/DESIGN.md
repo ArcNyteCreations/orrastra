@@ -16,7 +16,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `levels` | Geometry in levels of detail, for whoever looks at it from somewhere | nodes, scenes, the card |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
-| `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
+| `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
@@ -119,6 +119,36 @@ can show one node, each with its own place and origin.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
 - **Whatever the card can't draw as a recipe is drawn from *levels*,** see [Levels of detail](#levels-of-detail): triangles, lines and dots, without colors of their own today.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Points, edges and faces (`State::parts`) are picked with their object and let go with it. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
+
+## Materials of objects
+
+An object has one material: what it is made of, how that looks, and what lies on it. It is a record of the scene that objects name by its id, so many can share it and a new name changes nothing
+(`scene/materials.rs`). The file has them in the graph, beside the nodes:
+
+```json
+"materials": {
+  "~m1": {
+    "label": "Painted Steel",
+    "made_of": { "stuff": "steel", "density": 7850.0 },
+    "look": { "model": "principled", "principled": { "base_color": [0.27, 0.28, 0.3], "metallic": 1.0, "roughness": 0.3 } },
+    "finishes": [{ "id": "~f1", "label": "Worn", "look": { "principled": { "roughness": 0.55 } }, "where": {} }],
+    "layers": [{ "id": "~l1", "material": "~m2", "thickness": 0.00008, "coverage": 1.0 }]
+  }
+},
+"default_material": "~m1"
+```
+
+- **Made of:** `stuff` is a row of our own table of matter (`scene/matter.rs`), `density` is in kg/m³. The density is always written, so a better table never changes the weight in an old scene, and a person can type another. Strength, friction and the like come with stage 4 and are found by `stuff`; what a person types over them is written beside the density.
+- **The look:** `model` says which model counts, and each model has its numbers in a group of its own, under its own names and in its own units: `principled` as the Principled BSDF of Blender 5.3, `openpbr` as OpenPBR 1.1. Neither is ever turned into the other, and going to the other and back loses nothing. Only a look that nobody has changed gets that of its stuff in the other model. Colors are linear. In a material's own look only what differs from the model's defaults is written, so **those defaults never change without a step** that writes the old ones down (`scene/tests/look-defaults.txt` holds them). A model that isn't known here stays in the file, is drawn with the usual look, and the panel says so. Nodes (piece 6) will name the node that gives a number beside it; the simple panel and the nodes write the same record. Numbers of a material have no keys or expressions yet; when they do, a key names the group too (`look.principled.roughness`) and so stays with its model.
+- **Finishes** change the surface and never the weight or the strength. `look` has a group for each model as a material has, and only the one of the model that counts acts; when a finish has nothing for that model the panel has to say so. There a missing number means that it isn't changed, so **a finish also writes what is as the default**. `where` says where it lies, and an empty one means everywhere; what goes into it comes with the piece that draws it (17). The later one in the list is on top. These belong to the stuff and are shared; what has happened to one thing alone goes into a list of the same form on the object, which piece 17 lays on top.
+- **Layers** are matter with a thickness, from below to above. Each names another material, whose made of, look and finishes count (its own layers don't), and that may use another model than what lies below. `thickness` is in meters. `coverage` is how much of the surface it covers, from 0 to 1, and never stands for thickness. A material used only as a layer is used. One whose material is gone is left out, and the panel has to say so. What is painted by hand belongs to the object and not to the material, because others share the material. Layers are kept and not drawn until piece 17; from then on they weigh too: area times thickness times coverage times their density.
+- **More on a material:** `priority`, a whole number (which one wins where clear things reach into each other), `backface_culling`, `backface_culling_shadow`, `transparent_shadow` as in Blender, `keep`, `note`.
+- **On an object:** `material`, an id. Without one, or when it is gone, the object has the scene's `default_material`, and without that the one of the program: plastic, with the look Blender gives a new material. `weigh` says how it is weighed: `SOLID` all through, `HOLLOW` with walls as thick as `wall` (meters), or `TYPED`, which is `weight` (kg). Only what is not as usual is written.
+- **Parts.** `field_material` still tags parts of a shape, by stuff. A tagged part always weighs what its tag says, and the object's material weighs the rest: what a part is made of is what the shape knows. It looks like its tag where the object names no material; one that is given a material looks like that all over, and the panel says which parts weigh otherwise. One mesh is of one thing: where a seam makes two parts into one body, that has the look of the first. Models of faces, once the picture engine draws them, say it by a text column on faces, which wins as tags do; ids in it then go along with copies, and count as used.
+- **Weight** is volume times density, with the object's scale in it, and is never written down. `nodes::Measure` measures a shape with straight lines through it along three axes, so a sheet a tenth of a millimeter thin weighs right; the error is under half a percent for what we know the answer of. A shape that takes too many questions, such as thousands of thin walls in a row, is measured less exactly, and its weight then says "about". Faces that don't close have no inside, and say so. *Origin to Center of Mass (Volume)* uses the same densities.
+- **Old scenes.** The step from form 2 makes a material of each different `look` of an object (a base material, with a color, a roughness and a metal of its own), and objects that looked the same share it. Its id comes from what it says, so a linked old scene has the same ones at every opening. Their colors were as seen on screen, in the sRGB curve, and become linear. A `look` that says something else stays as it is, on the object. If the shape says with *Physical Material* what it is made of, and says only one thing, the material is made of that. Without a look the old app drew shapes as clay and geometry as plastic, so clay is the `default_material` of a scene from the old app, and its geometry names plastic. Nodes stay as they are.
+- **Copy and paste** bring materials along. The scene that takes them in goes on using its own where it has the very same one, layers compared by what they are made of, so pasting ten times makes no ten steels. What named no material gets one by name when the other scene's default is different, so it looks as it did.
+- What isn't known in any of these groups stays and is written back.
 
 ## Keys, time and constraints
 
@@ -330,7 +360,7 @@ As the old app's, for data and nodes. For pictures it is still open.
 - A command also has search words, one line of help, keys, where it applies, its place in the menus, and a check that says **why not** in words.
 - Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
-- **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
+- **Tools that are dragged** (moving, turning, the cutter) are in `tools`. One use of a tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
@@ -374,7 +404,7 @@ What belongs to the person and not to a scene (`core/preferences.rs`): how Orras
 **The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
 Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
 
-**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one. The ring (`tools::Ring`, *Add Ring*) is a pie with a row below it of what was used last.
 
 **What a person is told** goes through `Desk::tell`, with a green check mark for what was done, or `Desk::note` for what only is to be known. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
 mouse as a box, so whoever writes a good tooltip has written the help.
@@ -466,7 +496,7 @@ once a second, by a thread of its own, because a busy disk can take seconds for 
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
-disk. Until the first one is there, the journal starts from the person's file, and Save waits for that copy, 10 seconds at most (a crash right after a longer wait leaves only the file just saved); opening waits for the saves asked for before it, so the file isn't written again once it was read; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
+disk. Until the first one is there, the journal starts from the person's file, and Save waits for that copy, 10 seconds at most (a crash right after a longer wait leaves only the file just saved); opening waits for the saves asked for before it, so the file isn't written again once it was read; the journal hears of a scene before anyone sees it, so no save can come between; a scene without a file is written beside the first line at once. The last two copies stay, and every journal that undo, redo or a mark still reaches into. So a damaged copy costs nothing: the one before and the journals give the same. The person's own file is never
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
@@ -545,6 +575,18 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
 
+## Judging pictures
+
+`render::judge`, and the program `orrastra-judge` around it (without words it says what it can do). [DECISIONS.md](DECISIONS.md) says how "the same" as a picture of the old app is judged.
+
+- **How different two pictures look** is FLIP in three numbers: the mean, the 99th of 100 pixels, and the worst tile of 16 x 16, because a lost scratch hardly moves a mean. Light has numbers of its own (`light_error`), with the worst pixels named apart, and so has the flicker of a clip.
+- **A shortcut may differ from a long reference by `Limits::SHORTCUT`:** 0.02, 0.08 and 0.04 of those three. That is where a shortcut may be shown to a person in blind pairs, not where it has passed.
+- **A reference is one command:** `orrastra-picture [scene] --reference picture.exr`. It renders everything twice with different grain, in rounds, writes the mean of both after each, and ends when the two differ by at most half of what a shortcut may. So the file says of itself how far it can be trusted. After the first minutes a round takes no more samples than the one before, so at most about one round is lost when the PC goes off;
+  the picture so far stays, but a render does not go on from it. An ordinary picture written as `.exr` holds its light too, so `orrastra-judge compare` can hold it to a reference.
+- **The picture checks of the automatic build** are in `render/tests/checks`: five small scenes, each held to a reference beside it by how it looks and by its red, green and blue as a whole, where 1 in 200 is too much. They see 1 % more sun, 2 % less light from other things, a lost scratch, lost varnish; not varnish that shines a fifth less. The exact numbers of a surface are held by its own tests. When a picture is meant to change, one command makes the references anew (it stands at the top of `mod.rs`), and the pull request says why.
+- **What the view drew in the cutting trial** (`view/tests/cutting`) is kept until something else draws the view: all 57 cases at 640 x 360, in the middle of the hand's move and at rest. The test asks that no moving picture is further from the same one at rest than it was, by the worst tile too, so a thin cut stays whole in a drag. Whoever changes how the view draws runs all of them (`ORRASTRA_ALL_CASES`).
+  Where a cut is a line along a box, four thin bars stand for it there, because the view has no recipe for such a line and would draw a mesh.
+
 ## Looking around
 
 - **A camera is a point it looks at, a distance, and three angles** (`core::Camera`), all in doubles. Turning, sliding and zooming take the
@@ -554,7 +596,7 @@ So far `orrastra-picture` alone uses this step, and only its window goes to an H
   most; an answer that comes later is taken up in mid-drag. Zooming goes a share of that distance with each notch, through a surface once it
   is right before the eye, and on by the size of the scene where nothing is.
 - **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
-  middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
+  middle of a drag. A running tool counts anew from where it is when the view moves (`Input::Here`). None of it is a step to undo. It
   goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
 - **Looking through a camera** (`window/cameras.rs`): the engine works out the camera's whole path once (`Data::CameraPath`), and each frame reads its `Shot` from it. The view stands there
@@ -573,12 +615,21 @@ So far `orrastra-picture` alone uses this step, and only its window goes to an H
 
 ## Picking and tools
 
-- **One rule for every tool that runs in the view** (`core::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
-  it gives its whole command anew each time, all under one gesture number. A click or Enter keeps it (letting go, when it began with a button held down). Escape, the right button or going to
-  another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only *Duplicate* leaves its copy, as in Blender, and says so.
-- **What a tool says about itself** is its command, its unit, its number at rest and how the hand moves it. Axis and plane locks, own axes, steps, fine moves, arrows,
-  typed numbers, the lines in the view and the words in the bar below come with the rule. *Handling* (own axes, pivot) counts for all tools and is kept with the look.
-- **The active tool** is one value, `Look::tool`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **One rule for every tool that runs in the view** (`tools::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
+  it gives its whole command anew each time, all under one gesture number. A click goes on to its next number, and after the last one keeps it, as Enter does at once (letting go, when it began with a button held down).
+  Escape, the right button or going to another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only what copies leaves its copy, as in Blender, and says so.
+- **A tool is data** (`tools::Tool`, all of them in `TOOLS`): a command, which of its numbers the hand moves and how (`Follows`), keys and what is remembered. Axis and plane locks, own axes, steps, fine moves, arrows,
+  typed numbers, the lines in the view, the strip and the words in the bar below come with the rule. The window knows no tool by name, except which three keys lead from one to another (G, R, S).
+- **When the view moves under a tool** the window says so: `Input::Pointer` with the camera from before, for how far it came, then `Input::Here` with the new one.
+- **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click, the next one behind and *Alt+click* need nothing of their own.
+  They are named by `field::Twin`; a twin is made in a job, one for each shape, and the last 16 are kept. How a pick is drawn is worked out in a job too (`Mark`), in the space of the shape, so it stays on the shape while the view turns:
+  the whole edge, also where something hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+- **Tapped, the key switches; held, it lends** the tool until it is let go of (`tools::Held`). Whether it is still down is asked of `Input::down`. 1, 2 and 3 leave only points, edges or faces.
+- **By keys alone:** the arrows go to the next handle that way, Enter picks it. It stays lit until the mouse moves.
+- **The strip** (`window/strip.rs`) lies at the lower left of the view and is made anew for each picture from `tools::Strip`: of the tool that runs, else with a part picked of the step that made it, else of the last thing done (F9 brings that to the mouse).
+  So it can't show what is no longer there. Lines over the view leave it free (`line_beside`).
+- *Handling* (own axes, pivot) counts for all tools and is kept with the look.
+- **The active tool** is one value, `Look::tool`, the id of its command or `SHAPE`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
 - **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
   numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
 - **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and

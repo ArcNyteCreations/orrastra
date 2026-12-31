@@ -21,6 +21,7 @@ orrastra-store = { path = "../store" }
 
 [dev-dependencies]
 orrastra-core = { path = "../core" }
+orrastra-cutting = { path = "../cutting" }
 
 [build-dependencies]
 orrastra-slang = { path = "../slang" }

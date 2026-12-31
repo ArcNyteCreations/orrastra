@@ -9,14 +9,12 @@ use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, U
 
 use crate::Inside;
 use crate::messages::wrapped;
-use crate::side::shown_unit;
+use crate::strip::turned;
 
 pub struct Form {
     command: &'static Command,
     values: Map,
     fresh: bool,
-    /// It was done already: every change does it over.
-    done: bool,
     /// What whoever opened it knows already, so it doesn't ask.
     given: Vec<&'static str>,
     /// What there is to choose from, for a name that has to be there already.
@@ -47,6 +45,15 @@ impl Form {
             && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
         let names: Vec<Name> = if saved {
             saved_selections(&now.scene).into_iter().map(|s| s.0).collect()
+        } else if command.inputs.iter().any(|i| *i.id == *"material") {
+            let mut all: Vec<Name> = now
+                .scene
+                .materials()
+                .iter()
+                .filter_map(|(_, m)| m.label().cloned())
+                .collect();
+            all.sort();
+            all
         } else {
             vec![]
         };
@@ -66,7 +73,6 @@ impl Form {
             command,
             values,
             fresh: true,
-            done: false,
             given: vec![],
         }
     }
@@ -85,40 +91,23 @@ impl Form {
         form
     }
 
-    /// The inputs of the last thing done, to change them.
-    pub fn of_last(now: &State) -> Option<Form> {
-        let last = now.last.as_ref()?;
-        Some(Form {
-            command: last.command,
-            values: last.args.0.clone(),
-            fresh: true,
-            done: true,
-            given: vec![],
-            names: vec![],
-        })
-    }
-
     /// The few things an input can be.
     fn choices(&self, input: &Setting) -> Option<Vec<Name>> {
         match &input.kind {
             Kind::Choice(all) => Some(all.to_vec()),
-            _ if *input.id == *"name" && !self.names.is_empty() => Some(self.names.clone()),
+            _ if ["name", "material"].contains(&&*input.id) && !self.names.is_empty() => Some(self.names.clone()),
             _ => None,
         }
     }
 
-    /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened, and what was
-    /// done stays done to the same things.
+    /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
             // a place on the canvas is for scripts and the hand
             "new" | "among" | "at" => false,
             id if self.given.contains(&id) => false,
-            "objects" | "nodes" => !self.done && self.command.id != "rename",
-            "object" | "to" | "node" | "source" | "target" | "collections" | "collection" | "inside" | "from"
-            | "before" | "above" => !self.done,
-            // numbers that were left out: there is nothing to go on from
-            id => !(self.done && matches!(self.values.get(id), None | Some(Value::Null))),
+            "objects" | "nodes" => self.command.id != "rename",
+            _ => true,
         };
         self.command.inputs.iter().filter(asks).collect()
     }
@@ -139,6 +128,7 @@ impl Inside {
     pub fn over_everything(&mut self, ui: &mut Ui, whole: Rect) {
         self.search_box(ui, whole);
         self.form_box(ui, whole);
+        self.strip_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
         self.files_box(ui, whole);
@@ -159,13 +149,12 @@ impl Inside {
         let hidden = self.drawn_in(self.look.at, &self.parts.get()).1;
         let Some(form) = &mut self.form else { return };
         let asked = form.asked();
-        let before = form.values.clone();
         if form.fresh {
             form.fresh = false;
             ui.open(id, whole);
             let text = asked
                 .iter()
-                .find(|i| matches!(i.kind, Kind::Text) && !form.done && form.choices(i).is_none());
+                .find(|i| matches!(i.kind, Kind::Text) && form.choices(i).is_none());
             if let Some(first) = text {
                 let value = form
                     .values
@@ -196,12 +185,8 @@ impl Inside {
         const LINE: f32 = 18.0;
         let help = wrapped(ui, &help, WIDE - 28.0);
         let high = 94.0 + help.len() as f32 * LINE + asked.len() as f32 * 36.0;
-        let mut area = middle(whole, WIDE, high);
+        let area = middle(whole, WIDE, high);
         let does = (ui.width(name, Face::Plain, t::BODY) + 28.0).clamp(110.0, WIDE - 126.0);
-        if form.done {
-            // beside what it changes, not over it
-            (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
-        }
         let mut over = None;
         let units = self.units.clone();
         ui.above(area, |ui| {
@@ -228,7 +213,7 @@ impl Inside {
                         let items: Vec<Item> = all
                             .iter()
                             .map(|c| Item {
-                                text: c,
+                                text: crate::material::shown_choice(&input.id, c),
                                 ..Item::default()
                             })
                             .collect();
@@ -248,44 +233,9 @@ impl Inside {
                     continue;
                 }
                 match &input.kind {
-                    Kind::Switch => {
-                        let on = form.values.get(&input.id) == Some(&Value::Bool(true));
-                        if ui.check(me, row, &input.name, on) {
-                            form.values.set(&input.id, (!on).into());
-                        }
-                        ui.tip(me, row, ui.over(row), &format!("{}\n{}", input.name, input.help));
-                    }
-                    Kind::Number(r) => {
-                        let x = form.values.get(&input.id).and_then(Value::number).unwrap_or_default();
-                        let how = numeric(r, shown_unit(&units, &input.unit));
-                        let default = input.default.number().unwrap_or_default();
-                        if let Some(change) = ui.number(me, row, &input.name, x, &how) {
-                            let x = after(x, default, change);
-                            form.values
-                                .set(&input.id, if r.whole { Value::Int(x as i64) } else { x.into() });
-                        }
-                    }
-                    Kind::Numbers(r) => {
-                        let mut all: Vec<f64> = match form.values.get(&input.id).and_then(Value::list) {
-                            Some(l) => l.iter().filter_map(Value::number).collect(),
-                            None => vec![0.0; 3],
-                        };
-                        let how = numeric(r, shown_unit(&units, &input.unit));
-                        let w = (row.w - 8.0) / all.len().max(1) as f32;
-                        for i in 0..all.len() {
-                            let axis = ["X", "Y", "Z", "W"][i.min(3)];
-                            if let Some(change) = ui.number(me.and(i), row.left(w), axis, all[i], &how) {
-                                match change.what {
-                                    What::Row(new) if new.len() == all.len() => all = new,
-                                    _ => {
-                                        let default = input.default.list().and_then(|l| l.get(i)?.number());
-                                        all[i] = after(all[i], default.unwrap_or_default(), change);
-                                    }
-                                }
-                                form.values
-                                    .set(&input.id, Value::List(all.iter().map(|x| (*x).into()).collect()));
-                            }
-                            row.left(4.0);
+                    Kind::Switch | Kind::Number(_) | Kind::Numbers(_) => {
+                        if let Some(turn) = turned(ui, me, row, input, form.values.get(&input.id), &units) {
+                            form.values.set(&input.id, turn.value);
                         }
                     }
                     _ => {
@@ -315,12 +265,6 @@ impl Inside {
                 }
             }
             let mut row = inner.cut_bottom(30.0);
-            if form.done {
-                over = ui
-                    .button(id.and("done"), row.cut_right(110.0), "Done", true)
-                    .then_some(false);
-                return;
-            }
             if ui.button(id.and("do"), row.cut_right(does), name, true) {
                 over = Some(true);
             }
@@ -329,11 +273,6 @@ impl Inside {
                 over = Some(false);
             }
         });
-        if form.done && form.values != before {
-            let new = form.values.iter().filter(|(n, v)| before.get(n) != Some(v));
-            let inputs: Map = new.map(|(n, v)| (n.clone(), v.clone())).collect();
-            self.desk.run("adjust_last", [("inputs", Value::Map(inputs))]);
-        }
         if let Some(yes) = over
             && let Some(form) = self.form.take()
         {

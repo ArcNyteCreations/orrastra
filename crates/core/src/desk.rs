@@ -1772,12 +1772,8 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let home = home.map(Path::to_owned);
                 Arc::make_mut(&mut now.state).scene.set_home(home.as_deref());
             }
-            now.tell_history(desk);
-            let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
-            desk.used(old);
-            desk.shared.simulations.look();
-            desk.wake();
         }
+        // Before anyone sees it: whoever saves what they see asks the journal first whether it can do without the file.
         if let Some(journal) = desk.journal()
             && (moved || origin.is_some())
         {
@@ -1786,6 +1782,13 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 Some(origin) => journal.scene(origin, moment, stamp),
                 None => desk.used(journal.now(moment, stamp)),
             }
+        }
+        if moved {
+            now.tell_history(desk);
+            let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
+            desk.used(old);
+            desk.shared.simulations.look();
+            desk.wake();
         }
         if asked {
             desk.shared.behind.fetch_sub(1, Ordering::AcqRel);
@@ -2291,7 +2294,10 @@ impl Now {
             false,
         );
         let (old, new) = (&before.scene, &self.state.scene);
-        let [mut objects, ..] = new.differs_beside(old);
+        let [mut objects, .., materials] = new.differs_beside(old);
+        for material in &materials {
+            objects.extend(new.objects_made_of(material).cloned());
+        }
         let nodes = new.differs(old);
         if !nodes.is_empty() {
             let theirs = new.objects().iter();

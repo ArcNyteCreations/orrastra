@@ -6,7 +6,7 @@
 //!   as many of them to their next surface as fit its time.
 //! - A [`Renderer`] keeps a thread that gives a [`Tracer`] all it needs, for whoever draws a window on the same card.
 //!
-//! [`judge`] compares pictures.
+//! [`judge`] compares pictures. A [`reference()`] is what others are held to.
 //!
 //! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
@@ -18,6 +18,7 @@ mod paths;
 mod placed;
 mod programs;
 mod recipes;
+mod reference;
 mod renderer;
 mod screen;
 mod subject;
@@ -29,6 +30,7 @@ pub mod trials;
 
 pub use camera::{Bend, Projection, Ray, View};
 pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
+pub use reference::{Reference, reference};
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use screen::{Lay, ToScreen};
 pub use subject::{Form, Kind, Rows, Subject, Sun, Thing};

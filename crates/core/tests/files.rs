@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Copied, Desk, Folders, NodeCard, Start, State};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{FORMAT, Name, Scene, Value};
 
 fn until<T>(desk: &Desk, what: impl Fn(&State) -> Option<T>) -> T {
     let began = Instant::now();
@@ -170,7 +170,7 @@ fn what_is_no_piece_is_refused_in_words() {
     let newer = Scene::read(TO)
         .unwrap()
         .write()
-        .replacen("\"version\": 2", "\"version\": 9", 1);
+        .replacen(&format!("\"version\": {FORMAT}"), "\"version\": 9", 1);
     paste(&desk, &newer);
     assert!(desk.notice().unwrap().text.contains("newer Orrastra"));
 }

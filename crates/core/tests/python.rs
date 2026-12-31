@@ -44,6 +44,25 @@ fn speaks(desk: &Desk) {
     }
 }
 
+/// What is made of steel weighs as steel, in the size it has in the scene, and what can't be weighed says why.
+#[test]
+fn a_script_weighs_things() {
+    let desk = Desk::open(|| {});
+    let said = run(
+        &desk,
+        "cube, other, empty = app.add_cube(), app.add_cube(), app.add_empty()\n\
+         steel = app.new_material(objects=[cube], stuff='steel')\n\
+         app.set_object_param(object=cube, param='scale', value=[0.5, 1, -1])\n\
+         app.set_material_param(material=steel, param=['principled.roughness', 'note'], value=[0.1, 'cold'])\n\
+         w = app.weigh(objects=[cube, other, empty])\n\
+         size = app.measure(objects=[other])['objects'][0]['size']\n\
+         room = size[0] * size[1] * size[2]\n\
+         print([round(o.get('kg', -1) / room) for o in w['objects']], w['objects'][2]['why'], round(w['kg'] / room))\n\
+         print(app.list_materials()[steel]['look']['principled']['roughness'], app.list_materials()[steel]['objects'])",
+    );
+    assert_eq!(said, "[3925, 1050, -1] It has no shape 4975\n0.1 1");
+}
+
 #[test]
 fn a_script_is_one_step_and_a_broken_one_none() {
     let desk = Desk::open(|| {});

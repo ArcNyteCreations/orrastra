@@ -14,7 +14,7 @@ pub(crate) const Y: Color = Color::hex(0x8bdc00);
 pub(crate) const Z: Color = Color::hex(0x2890ff);
 
 /// Around what a click would pick, as the picture has it.
-const HOVER: Color = Color::hex(0x73bfff);
+pub(crate) const HOVER: Color = Color::hex(0x73bfff);
 
 impl Inside {
     /// The keys and buttons that are down, for who watches. Not while text is typed.
@@ -171,7 +171,7 @@ impl Inside {
                     t::VALUE
                 }
                 () if self.is_picked.contains(&empty.object) => t::AMBER,
-                () if self.picking.hover.as_ref() == Some(&empty.object) => HOVER,
+                () if self.picking.lit() == Some(&empty.object) => HOVER,
                 () => t::TEXT_FAINT,
             };
             for ends in lines_of(empty) {

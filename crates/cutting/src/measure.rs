@@ -243,6 +243,48 @@ fn move_a_cut(tool: &mut Tool, which: usize) -> Option<impl FnMut(&mut Tool, usi
     })
 }
 
+/// What the hand does for one picture, whose number, counted from 0, it gets.
+pub type Step = Box<dyn FnMut(&mut Tool, usize)>;
+
+/// A part with a tool in front of it, and what the hand does there.
+pub struct Case {
+    pub name: String,
+    pub tool: Tool,
+    pub step: Step,
+}
+
+/// Everything that is measured, in pictures of this size.
+pub fn cases(size: [f32; 2]) -> Result<Vec<Case>> {
+    let mut all = vec![];
+    for view in ["whole", "close", "flat"] {
+        let parts = [0, 10, 25, 50].map(|many| (format!("{many:>2} cuts"), example(many)));
+        for (name, cuts) in parts.into_iter().chain([("50 stacked".into(), stacked())]) {
+            let tool = || ready(size, cuts.clone(), view);
+            let mut add = |what: &str, tool: Tool, step: Step| {
+                let name = format!("{name}, {view}, {what}");
+                all.push(Case { name, tool, step });
+            };
+            let from = tool()
+                .camera
+                .seen([20.0, -60.0, 40.0])
+                .context("the block is in view")?;
+            let from = if view == "close" { size.map(|s| 0.4 * s) } else { from };
+            add("draw a new cut", tool(), Box::new(draw_a_cut(from, [60.0, 45.0])));
+            add(
+                "draw a big one",
+                tool(),
+                Box::new(draw_a_cut(from, size.map(|s| 0.15 * s))),
+            );
+            add("turn the view", tool(), Box::new(turn));
+            let mut old = tool();
+            if let Some(step) = move_a_cut(&mut old, cuts.len() / 2) {
+                add("move an old one", old, Box::new(step));
+            }
+        }
+    }
+    Ok(all)
+}
+
 /// Adds to the report in this folder.
 pub fn report(folder: &Path, said: &str) -> Result<()> {
     let file = std::fs::File::options()
@@ -302,41 +344,13 @@ pub fn measure(folder: &Path, sizes: &[[u32; 2]]) -> Result<()> {
                     .join(", "),
             )
         };
-        for view in ["whole", "close", "flat"] {
-            let parts = [0, 10, 25, 50].map(|many| (format!("{many:>2} cuts"), example(many)));
-            for (name, cuts) in parts.into_iter().chain([("50 stacked".into(), stacked())]) {
-                let mut tool = ready(size, cuts.clone(), view);
-                let from = tool.camera.seen([20.0, -60.0, 40.0]).context("the block is in view")?;
-                let from = if view == "close" { size.map(|s| 0.4 * s) } else { from };
-                line(
-                    &format!("{name}, {view}, draw a new cut"),
-                    run(&card, &mut look, &letters, &mut tool, draw_a_cut(from, [60.0, 45.0]))?,
-                )?;
-                let mut tool = ready(size, cuts.clone(), view);
-                line(
-                    &format!("{name}, {view}, draw a big one"),
-                    run(
-                        &card,
-                        &mut look,
-                        &letters,
-                        &mut tool,
-                        draw_a_cut(from, size.map(|s| 0.15 * s)),
-                    )?,
-                )?;
-                let mut tool = ready(size, cuts.clone(), view);
-                line(
-                    &format!("{name}, {view}, turn the view"),
-                    run(&card, &mut look, &letters, &mut tool, turn)?,
-                )?;
-                let which = cuts.len() / 2;
-                let mut tool = ready(size, cuts, view);
-                if let Some(step) = move_a_cut(&mut tool, which) {
-                    line(
-                        &format!("{name}, {view}, move an old one"),
-                        run(&card, &mut look, &letters, &mut tool, step)?,
-                    )?;
-                }
-            }
+        for Case {
+            name,
+            mut tool,
+            mut step,
+        } in cases(size)?
+        {
+            line(&name, run(&card, &mut look, &letters, &mut tool, &mut step)?)?;
         }
         writeln!(said)?;
     }

@@ -52,13 +52,15 @@ wrong way costs a reader more than no name at all.
 | person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
-| tool, `core::Tool`, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag`. The ones in `core` go over to `tools` | A command, which people also find among the tools |
+| tool, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag` | A command, which people also find among the tools |
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
 | ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
-| guide, `tools::Guide` | A line or a number that a tool shows over the view | |
+| guide, `tools::Guide` | A line that a tool shows over the view | |
+| grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
+| mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
 | ahead, `nodes::Ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
-| hold, `core::Hold`, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
@@ -107,6 +109,11 @@ wrong way costs a reader more than no name at all.
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| material, `scene::Material` | What an object is made of and how it looks, a record of the scene that objects share | The stuff alone; a tag of a shape |
+| matter, stuff, `scene::Matter` | A row of our table: steel, oak, with its density and usual look. A material is made of one | |
+| tag | What a shape says a part of it is made of, with the node *Physical Material* | |
+| measure, `nodes::Measure` | How much space and skin a shape has in the world, by what it is made of; one of those is a `Portion` | `view`'s size of things on screen |
+| weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
 | handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
@@ -198,6 +205,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
 | `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `judge::Picture`, `Map`, `Score`, `Limits` | A picture as light; how different two look, pixel by pixel; that in three numbers; the most that still counts as the same |
+| `render::Reference` | A render so long that others are held to it, made of two halves with different grain, and how much those differ |
 | `judge::Flicker`, `LightError`, `Stray` | How much a clip changes that its reference does not; how far the light is off; one of the worst pixels |
 | `judge::blind` | Pairs of pictures for a person, who isn't told which is which. The key says it, once all are answered |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |

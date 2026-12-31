@@ -146,7 +146,7 @@ impl Eye {
     }
 
     /// How wide a pixel is at a place, across the wider way.
-    fn pixel(&self, p: P3) -> f64 {
+    pub fn pixel(&self, p: P3) -> f64 {
         self.deep(p).abs() / long(self.right).min(long(self.up))
     }
 
@@ -452,6 +452,49 @@ impl Twin {
         let (mut all, _) = find.follow([a, b], edge.at, scale(along, -1.0), fine);
         all.reverse();
         all.extend(&ahead[1..]);
+        all
+    }
+
+    /// Where a face is seen along a straight line over the view, looked at every `apart` pixels: places on the shape as it is
+    /// drawn, piece by piece.
+    pub fn stripe(&self, eye: &Eye, [a, b]: [P2; 2], apart: f64, face: &Face) -> Vec<Vec<P3>> {
+        let mut real = self.real.probe();
+        let mut seen = |part: f64| {
+            let [from, way] = eye.ray([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part]);
+            let p = add(from, scale(way, walk(&mut real, eye, from, way, 0.05, f64::INFINITY)?));
+            (real.face(p).as_ref() == Some(face)).then_some(p)
+        };
+        let many = ((b[0] - a[0]).hypot(b[1] - a[1]) / apart).ceil().max(1.0);
+        let (mut all, mut piece) = (vec![], vec![]);
+        let mut last = None;
+        for i in 0..=many as usize {
+            let part = i as f64 / many;
+            let now = seen(part);
+            if i > 0 && now.is_some() != last.is_some() {
+                // its end lies between these two
+                let (mut on, mut off) = (part, part - 1.0 / many);
+                if last.is_some() {
+                    std::mem::swap(&mut on, &mut off);
+                }
+                let mut end = now.or(last);
+                for _ in 0..5 {
+                    let middle = 0.5 * (on + off);
+                    match seen(middle) {
+                        Some(p) => (on, end) = (middle, Some(p)),
+                        None => off = middle,
+                    }
+                }
+                piece.extend(end);
+            }
+            piece.extend(now);
+            if now.is_none() && !piece.is_empty() {
+                all.push(std::mem::take(&mut piece));
+            }
+            last = now;
+        }
+        if !piece.is_empty() {
+            all.push(piece);
+        }
         all
     }
 }
@@ -767,6 +810,19 @@ impl<'a> Finder<'a> {
                 && let Some(found) = self.edge(q, near, two)
                 && seen(&mut self.probe, q)
             {
+                // a hair past its end it would not be found again by its name
+                let bit = 3.0 * self.fine;
+                let on = |find: &mut Finder, by: f64| {
+                    let p = find.meet(&two, add(q, scale(u, by)), wide)?;
+                    (find.probe.value(p).abs() <= 0.1 * find.fine).then_some(p)
+                };
+                for by in [0.0, bit, -bit] {
+                    if let Some(p) = on(self, by)
+                        && [bit, -bit].iter().all(|more| on(self, by + more).is_some())
+                    {
+                        return self.edge(p, near, two).or(Some(found));
+                    }
+                }
                 return Some(found);
             }
         }

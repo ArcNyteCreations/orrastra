@@ -7,13 +7,15 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use anyhow::Result;
-use orrastra_core::{Camera, Job, Outline, Urgency, command};
+use orrastra_core::{Camera, Job, Outline, SHAPE, Urgency, command};
+use orrastra_field::Kinds;
 use orrastra_scene::Name;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
 use crate::Inside;
 use crate::cameras::camera_of;
+use crate::grab::{Found, Twins};
 use crate::overlays::lines_of;
 use crate::view::{eye_of, pointer};
 
@@ -37,14 +39,22 @@ pub(crate) struct Picking {
     /// What was asked, in this order. The first is worked out, or about to be.
     asked: VecDeque<Asked>,
     /// What is under the pointer, as it was found last, and what is being found.
-    under: Option<(Spot, Arc<[Name]>)>,
-    finds: Option<(Spot, Receiver<Vec<Name>>)>,
+    under: Option<(Spot, Arc<[Found]>)>,
+    finds: Option<(Spot, Receiver<Vec<Found>>)>,
     /// The last plain click, and how many things it went behind the first.
     deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
-    list: Arc<[Name]>,
+    list: Arc<[Found]>,
     /// What a click would pick now.
-    pub hover: Option<Name>,
+    pub hover: Option<Found>,
+}
+
+impl Picking {
+    /// The object a click would pick as a whole.
+    pub fn lit(&self) -> Option<&Name> {
+        let found = self.hover.as_ref().filter(|f| f.grip.is_none());
+        found.map(|f| &f.object)
+    }
 }
 
 struct Asked {
@@ -53,7 +63,7 @@ struct Asked {
     window: u32,
     spot: Spot,
     how: &'static str,
-    answer: Option<Receiver<Vec<Name>>>,
+    answer: Option<Receiver<Vec<Found>>>,
 }
 
 enum What {
@@ -68,15 +78,18 @@ enum What {
 
 /// A view and all that decides what can be picked in it, at one moment, with the pointer in it.
 #[derive(Clone)]
-struct Spot {
-    parts: Parts,
+pub(crate) struct Spot {
+    pub parts: Parts,
     hidden: Arc<HashSet<Name>>,
     shapes: bool,
     empties: bool,
-    camera: Camera,
+    /// With the Shape tool also these of its points, edges and faces.
+    pub kinds: Option<Kinds>,
+    pub twins: Arc<Twins>,
+    pub camera: Camera,
     /// The pointer as [`Camera::place`] counts, and how long a point is by that measure.
-    at: [f64; 2],
-    point: f64,
+    pub at: [f64; 2],
+    pub point: f64,
 }
 
 impl Spot {
@@ -89,10 +102,10 @@ impl Spot {
             && Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
             && Arc::ptr_eq(&self.hidden, &o.hidden)
-            && (self.shapes, self.empties) == (o.shapes, o.empties)
+            && (self.shapes, self.empties, self.kinds) == (o.shapes, o.empties, o.kinds)
     }
 
-    fn counts(&self, part: &Part) -> bool {
+    pub fn counts(&self, part: &Part) -> bool {
         self.shapes && part.selectable && !self.hidden.contains(&part.object)
     }
 
@@ -102,7 +115,13 @@ impl Spot {
 
     /// All that a click could mean, the likeliest first: the lines of empties, which lie over everything, then shapes from the
     /// nearest to the farthest. Something very small in front needn't be met exactly.
-    fn under(&self) -> Vec<Name> {
+    fn under(&self) -> Vec<Found> {
+        let handles = self.kinds.map_or(vec![], |kinds| self.handles(kinds));
+        let objects = self.objects().into_iter().map(Found::whole);
+        handles.into_iter().chain(objects).collect()
+    }
+
+    fn objects(&self) -> Vec<Name> {
         let eye = eye_of(&self.camera);
         let near = f64::from(NEAR) * self.point;
         let empties = self
@@ -147,7 +166,7 @@ impl Spot {
     }
 
     /// All in a part of the view, in the order of the scene's shapes, then its empties.
-    fn within(self, region: Region, wholly: bool, job: &Arc<Job>) -> Result<Vec<Name>> {
+    fn within(self, region: Region, wholly: bool, job: &Arc<Job>) -> Result<Vec<Found>> {
         // many small pieces, because some shapes take much longer than others
         const MANY: usize = 500;
         let eye = eye_of(&self.camera);
@@ -163,7 +182,7 @@ impl Spot {
             let empties = empties.filter(|e| self.counts_empty(e) && region.takes_lines(&eye, lines_of(e), wholly));
             Ok(empties.map(|e| e.object.clone()).collect())
         })?;
-        Ok(found.into_iter().flatten().collect())
+        Ok(found.into_iter().flatten().map(Found::whole).collect())
     }
 }
 
@@ -176,7 +195,7 @@ fn beside(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 impl Inside {
-    fn spot(&self, ui: &Ui, view: Rect, mouse: [f32; 2], parts: &Parts) -> Spot {
+    pub(crate) fn spot(&self, ui: &Ui, view: Rect, mouse: [f32; 2], parts: &Parts) -> Spot {
         let look = self.look.view();
         Spot {
             parts: parts.clone(),
@@ -185,6 +204,8 @@ impl Inside {
             empties: look.picks.empties && look.shows.empties,
             camera: look.camera,
             at: pointer(ui, view, mouse).at,
+            kinds: self.grabs(),
+            twins: self.grab.twins.clone(),
             point: 2.0 / f64::from(view.h.max(1.0)),
         }
     }
@@ -218,7 +239,10 @@ impl Inside {
         self.picking.start.is_some()
     }
 
-    fn work_out<T: Send + 'static>(&self, work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static) -> Receiver<T> {
+    pub(crate) fn work_out<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
+    ) -> Receiver<T> {
         let (to, from) = channel();
         let desk = self.desk.clone();
         let after = move |found: Result<T>| {
@@ -303,7 +327,7 @@ impl Inside {
                 What::Click => self.click(asked.spot, found, asked.how),
                 // what is not picked yet is picked first; with nothing there, nothing stays picked
                 What::Menu => {
-                    if !found.first().is_some_and(|object| self.is_picked.contains(object)) {
+                    if !found.first().is_some_and(|f| self.is_picked.contains(&f.object)) {
                         self.pick_all(found.get(..1).unwrap_or_default(), "new");
                     }
                     self.front = self.window; // it is shown there
@@ -319,15 +343,15 @@ impl Inside {
         }
     }
 
-    fn pick_all(&mut self, found: &[Name], how: &str) {
+    pub(crate) fn pick_all(&mut self, found: &[Found], how: &str) {
         // nothing in a box adds nothing, takes nothing away, and picks nothing when nothing was
         let nothing = found.is_empty() && how != "both" && (how != "new" || self.now.picked.is_empty());
         if !nothing {
-            self.select(found, how);
+            self.pick_found(found, how);
         }
     }
 
-    fn click(&mut self, spot: Spot, found: Arc<[Name]>, how: &str) {
+    fn click(&mut self, spot: Spot, found: Arc<[Found]>, how: &str) {
         let mut at = 0;
         if how == "new" {
             let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
@@ -348,6 +372,9 @@ impl Inside {
             self.picking.hover = None;
             return;
         };
+        if self.walks_handles(mouse) {
+            return;
+        }
         let spot = self.spot(ui, view, mouse, parts);
         match &self.picking.under {
             Some((known, found)) if known.same(&spot) => {
@@ -401,7 +428,11 @@ impl Inside {
             return;
         }
         let Some(mouse) = ui.mouse() else { return };
+        if free && touch.hover && self.picking.start.is_none() {
+            self.walk_handles(ui, view, mouse, parts);
+        }
         if touch.pressed && ui.held(Button::Left) {
+            self.grab.under_hand = self.picking.hover.clone();
             self.picking.start = Some(mouse);
             self.picking.line = vec![mouse];
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
@@ -420,14 +451,18 @@ impl Inside {
             Some(outline) => outline == Outline::Lasso,
             None => self.picking.by_ctrl && !self.hand.zooms,
         };
+        if went && self.look.outline.is_none() && !self.hand.zooms && self.pulls() {
+            self.picking.start = None;
+            return;
+        }
         if went
             && !self.hand.zooms
             && self.look.outline.is_none()
-            && let Some(tool) = self.look.tool
+            && let Some(tool) = self.look.tool.filter(|t| *t != SHAPE)
         {
             self.picking.start = None;
             // what isn't seen stays where it is
-            let objects = command(tool.command()).map(|c| self.not_hidden(c));
+            let objects = command(tool).map(|c| self.not_hidden(c));
             let Some(Ok(objects)) = objects else { return };
             self.on = objects;
             return self.begin_tool(ui, tool, Some(start));
@@ -491,10 +526,12 @@ impl Inside {
         let list = self.picking.list.clone();
         let scene = self.now.scene.clone();
         let more = format!("{} more", list.len().saturating_sub(LINES));
-        let lines = list.iter().take(LINES).map(|object| Item {
-            text: scene.label(object),
-            icon: Some(match scene.objects().get(object).and_then(|o| o.node()) {
-                Some(_) if camera_of(&scene, object).is_some() => "view_camera",
+        let names: Vec<String> = list.iter().take(LINES).map(|f| self.words_of(f)).collect();
+        let lines = list.iter().zip(&names).map(|(found, text)| Item {
+            text,
+            icon: Some(match scene.objects().get(&found.object).and_then(|o| o.node()) {
+                _ if let Some(grip) = &found.grip => grip.icon(),
+                Some(_) if camera_of(&scene, &found.object).is_some() => "view_camera",
                 Some(_) => "outliner_ob_mesh",
                 None => "outliner_ob_empty",
             }),
@@ -511,8 +548,8 @@ impl Inside {
         let how = if ui.input.shift { "click" } else { "new" };
         let chosen = ui.menu(id, &items);
         self.picking.hover = ui.lit_line().and_then(|i| list.get(i)).cloned();
-        if let Some(object) = chosen.and_then(|i| list.get(i)) {
-            self.select(std::slice::from_ref(object), how);
+        if let Some(found) = chosen.and_then(|i| list.get(i)) {
+            self.pick_found(std::slice::from_ref(found), how);
         }
         true
     }

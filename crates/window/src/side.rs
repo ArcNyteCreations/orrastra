@@ -11,8 +11,8 @@ use orrastra_core::{
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
-    color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User,
+    Value, color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -23,6 +23,7 @@ use orrastra_ui::{
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::form::numeric;
+use crate::material::{is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -46,13 +47,14 @@ pub enum Of<'a> {
     /// Values the person added, to an object or to the scene.
     Custom(Option<&'a Name>, &'a [(Setting, Value)]),
     Addon(&'a Addon),
+    Material(&'a Name, &'a Material),
 }
 
 impl<'a> Of<'a> {
     pub(crate) fn id(self) -> &'a Name {
         static NONE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| "".into());
         match self {
-            Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) => id,
+            Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) | Of::Material(id, _) => id,
             Of::Custom(object, _) => object.unwrap_or(&NONE),
             Of::Addon(addon) => &addon.id,
             Of::Scene(_) | Of::Viewing(_) => &NONE,
@@ -77,7 +79,7 @@ impl<'a> Of<'a> {
         match self {
             Of::Node(_, node, _) => node.locked(setting),
             Of::Object(_, o) => o.locked(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
-            Of::Rule(..) | Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => false,
+            Of::Rule(..) | Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => false,
         }
     }
 
@@ -90,7 +92,7 @@ impl<'a> Of<'a> {
             Of::Node(_, node, _) => node.has_expression(setting),
             Of::Object(_, o) => o.has_expression(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
             Of::Rule(_, o, _) => o.has_expression(&self.path(setting)),
-            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => false,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => false,
         }
     }
 
@@ -108,7 +110,7 @@ impl<'a> Of<'a> {
         let all = match self {
             Of::Node(_, node, _) => node.all(),
             Of::Object(_, object) | Of::Rule(_, object, _) => object.all(),
-            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => return None,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => return None,
         };
         all.map("expr")?.text(channel)
     }
@@ -169,6 +171,8 @@ pub(crate) enum Line<'a> {
     Tool(&'static Command, &'a Args),
     /// One line of why a node has no result.
     Wrong(String, Color),
+    /// Which material an object has.
+    Material(&'a Name, &'a Arc<Object>),
     Gap,
 }
 
@@ -176,7 +180,7 @@ impl Line<'_> {
     fn height(&self) -> f32 {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
-            Line::Set(..) | Line::More(..) => 28.0,
+            Line::Set(..) | Line::More(..) | Line::Material(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -234,7 +238,7 @@ pub(crate) fn lengths_of([low, high]: [[f64; 3]; 2], unit: &Unit) -> String {
 }
 
 /// What people know a choice as, where a file calls it otherwise.
-fn choice_name<'a>(all: &[Name], choice: &'a str) -> &'a str {
+pub(crate) fn choice_name<'a>(all: &[Name], choice: &'a str) -> &'a str {
     let joins = |c: &&str| all.iter().any(|a| **a == **c);
     match choice {
         // of shapes; layers of colors are subtracted
@@ -317,7 +321,7 @@ impl Inside {
 
     /// Whether the settings show for all that is picked, and change for all of it. With Alt only the active one does, and with a
     /// pin only that one.
-    fn many(&self) -> bool {
+    pub(crate) fn many(&self) -> bool {
         self.pin.is_none()
             && self.now.picked.len() > 1
             && self.now.active.as_ref().is_some_and(|a| self.is_picked.contains(a))
@@ -442,7 +446,8 @@ impl Inside {
         // Where it is comes first, then its shape, then what is changed less often.
         let parts = |first: bool| {
             let first_ones = ["Transform", "Origin", "Empty"];
-            object_settings().filter(move |(part, _)| first_ones.contains(part) == first)
+            // what it weighs is told with its material
+            object_settings().filter(move |(part, _)| first_ones.contains(part) == first && *part != "Weight")
         };
         if let Some((id, o)) = object {
             for (part, all) in parts(true) {
@@ -520,6 +525,7 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
+            self.material_part(ui, &mut lines, id, o, &scene, side.w - 36.0);
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -587,7 +593,7 @@ impl Inside {
         let tabs = ui.keys.iter().any(|k| k.key == "Tab");
         ui.scroll(me, side, height, |ui, mut y| {
             let seen = ui.clipped();
-            for line in &lines {
+            for (i, line) in lines.iter().enumerate() {
                 let r = rect(side.x + 8.0, y, side.w - 20.0, line.height());
                 y += line.height();
                 if !tabs && (r.bottom() < seen.y - 60.0 || r.y > seen.bottom() + 60.0) {
@@ -645,7 +651,9 @@ impl Inside {
                     }
                     Line::Wrong(text, color) => {
                         ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, *color);
+                        ui.say(Id::of(("line", i)), Role::Label, text, r, |_| {});
                     }
+                    Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
                     Line::Gap => {}
                 }
             }
@@ -888,7 +896,14 @@ impl Inside {
     }
 
     /// The lines of one part. Whether it is open.
-    fn part<'a>(&self, lines: &mut Lines<'a>, of: Of<'a>, title: &'a str, all: Vec<&'a Setting>, open: bool) -> bool {
+    pub(crate) fn part<'a>(
+        &self,
+        lines: &mut Lines<'a>,
+        of: Of<'a>,
+        title: &'a str,
+        all: Vec<&'a Setting>,
+        open: bool,
+    ) -> bool {
         // folded by type, so that every Box is as the last one was left
         let id = match of {
             Of::Node(id, node, _) => Id::of(("open", &*node.kind)).and(lines.again(of, id)),
@@ -1007,6 +1022,7 @@ impl Inside {
             Of::Viewing(all) => all.get(&s.id),
             Of::Custom(_, all) => all.iter().find(|(own, _)| own.id == s.id).map(|(_, value)| value),
             Of::Addon(addon) => addon.set.get(&s.id),
+            Of::Material(_, material) => material.setting(&s.id),
         };
         Some(now.unwrap_or(&s.default).clone())
     }
@@ -1087,6 +1103,7 @@ impl Inside {
                 vec![("node", one(id)), ("objects", names(&self.now.picked))],
             ),
             Of::Node(id, ..) => ("set_node_param", vec![("node", one(id))]),
+            Of::Material(id, _) => ("set_material_param", vec![("material", one(id))]),
         };
         let args = whose
             .into_iter()
@@ -1202,7 +1219,7 @@ impl Inside {
         let one = |n: &Name| Value::Text(n.clone());
         let many = all && self.many();
         let whose = match of {
-            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => return,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => return,
             Of::Object(..) if many => vec![("object", names(&self.now.picked))],
             Of::Object(id, _) | Of::Rule(id, ..) => vec![("object", one(id))],
             Of::Node(id, _, Some(_)) if many => vec![("node", one(id)), ("objects", names(&self.now.picked))],
@@ -1489,18 +1506,22 @@ impl Inside {
                     row.left(4.0);
                 }
             }
-            Kind::Choice(names) => {
+            Kind::Choice(all_names) => {
+                let names: Vec<&Name> = all_names
+                    .iter()
+                    .filter(|c| is_offered(&s.id, c) || Some(&***c) == now.text())
+                    .collect();
                 let items: Vec<Item> = names
                     .iter()
                     .map(|c| Item {
-                        text: choice_name(names, c),
+                        text: choice_name(all_names, shown_choice(&s.id, c)),
                         ..Item::default()
                     })
                     .collect();
-                let at = names.iter().position(|c| Some(&**c) == now.text());
+                let at = names.iter().position(|c| Some(&***c) == now.text());
                 let at = at.filter(|_| !differs(0)).unwrap_or(names.len());
                 if let Some(i) = ui.choice(id, row, label, &items, at) {
-                    self.set(of, mine, Value::Text(names[i].clone()), "set", None, all);
+                    self.set(of, mine, Value::Text((*names[i]).clone()), "set", None, all);
                 }
                 if differs(0) {
                     ui.label(row.shrink(8.0, 0.0), "differs", Face::Plain, t::BODY, t::TEXT_OFF);
@@ -1910,7 +1931,7 @@ impl Inside {
         let what = [("param", one(setting)), ("on", on.into())];
         let many = all && self.many();
         let (id, whose) = match of {
-            Of::Scene(_) | Of::Viewing(_) | Of::Rule(..) | Of::Custom(..) | Of::Addon(_) => return,
+            Of::Scene(_) | Of::Viewing(_) | Of::Rule(..) | Of::Custom(..) | Of::Addon(_) | Of::Material(..) => return,
             Of::Object(..) if many => ("lock_object_param", vec![("object", names(&self.now.picked))]),
             Of::Object(id, _) => ("lock_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
@@ -1964,6 +1985,7 @@ fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
         Of::Addon(_) => return None,
         Of::Object(..) | Of::Rule(..) => ("set_object_param", set("object")),
         Of::Node(..) => ("set_node_param", set("node")),
+        Of::Material(..) => ("set_material_param", set("material")),
         Of::Scene(_) => {
             let args = [(s.id.clone(), now.clone())].into_iter().collect();
             return Some(line(command(sets_own(&s.id))?, &args));
@@ -1993,12 +2015,12 @@ pub struct Dropper {
 }
 
 /// What the settings panel shows, from top to bottom.
-struct Lines<'a> {
+pub(crate) struct Lines<'a> {
     wanted: String,
     changed: bool,
     /// How many settings the filter leaves out.
     hidden: usize,
-    all: Vec<Line<'a>>,
+    pub(crate) all: Vec<Line<'a>>,
 }
 
 impl<'a> Lines<'a> {
@@ -2013,7 +2035,7 @@ impl<'a> Lines<'a> {
     }
 
     /// Nothing is filtered.
-    fn all(&self) -> bool {
+    pub(crate) fn all(&self) -> bool {
         self.wanted.is_empty() && !self.changed
     }
 
@@ -2154,7 +2176,7 @@ fn mirror(all: &mut Map) {
 }
 
 /// Whether a setting says something about this object: of the three ways to write a rotation only one is in use.
-fn of_use(object: &Object, s: &Setting) -> bool {
+pub(crate) fn of_use(object: &Object, s: &Setting) -> bool {
     let mode = object
         .setting("rotation_mode")
         .and_then(Value::text)
@@ -2164,6 +2186,8 @@ fn of_use(object: &Object, s: &Setting) -> bool {
         "rotation_axis_angle" => mode == "AXIS_ANGLE",
         "rotation" => !matches!(mode, "QUATERNION" | "AXIS_ANGLE"),
         "parent_takes" => object.parent().is_some(),
+        "wall" => object.setting("weigh").and_then(Value::text) == Some("HOLLOW"),
+        "weight" => object.setting("weigh").and_then(Value::text) == Some("TYPED"),
         _ => true,
     }
 }

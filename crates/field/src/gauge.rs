@@ -392,6 +392,11 @@ impl Gauge {
         found
     }
 
+    /// The same without the room: for whoever measures it, for a plain box then ends where the shape does.
+    pub fn tight(&self) -> Box3 {
+        round_both(self.size(), self.seams)
+    }
+
     /// A box that surely holds all of it. Of what is bent it can be far too large.
     pub fn hold(&self) -> Box3 {
         self.hold
@@ -406,6 +411,8 @@ impl Gauge {
                 false => vec![],
             },
             looked: 0,
+            asked: 0,
+            rough: false,
             deep: 0,
             lost: false,
         }
@@ -985,6 +992,10 @@ pub struct Probe<'a> {
     /// The last answer of each node, for those with more than one user. Empty when there are none.
     memo: Vec<Option<(P3, f64, Seen)>>,
     looked: u32,
+    /// Questions since a line began.
+    asked: usize,
+    /// The last line went on in even steps, so it can have missed something thin.
+    pub rough: bool,
     deep: u32,
     lost: bool,
 }
@@ -996,6 +1007,7 @@ impl<'a> Probe<'a> {
 
     fn ask(&mut self, p: P3, d: f64) -> Seen {
         self.looked = 0;
+        self.asked += 1;
         self.node(self.of.root, p, d)
     }
 
@@ -1112,6 +1124,52 @@ impl<'a> Probe<'a> {
             far += self.far(at, v).max(1e-15 * far);
         }
         found(self, far)
+    }
+
+    /// Every place where a line goes through the surface, from outside to inside and back, as far as `most`. It starts outside.
+    /// Each is right to within `near`, and what is thinner than that along the line can be missed. Beside a surface, or where the
+    /// value is as good as 0 all along, a line would take a step for each bit of the gap. So after many questions without a crossing
+    /// that stands well apart from the last, it goes on in even steps and is `rough`: what is thinner than one of those can be missed.
+    pub fn crossings(&mut self, from: P3, way: P3, most: f64, near: f64) -> Vec<f64> {
+        const QUESTIONS: usize = 1000;
+        const ALL: usize = 40_000; // some hundreds of walls
+        const STEPS: f64 = 500.0;
+        let mut all = vec![];
+        let (mut far, mut before) = (0.0, 0.0);
+        let (mut met, mut total) = (0.0, 0);
+        (self.asked, self.rough) = (0, false);
+        while far <= most {
+            let at = add(from, scale(way, far));
+            let v = self.value(at);
+            let even = self.asked > QUESTIONS;
+            self.rough |= even;
+            let least = if even { near.max(most / STEPS) } else { near };
+            if (v < 0.0) != (all.len() % 2 == 1) {
+                let (mut a, mut b) = (before, far);
+                while b - a > least * 0.1 {
+                    let middle = 0.5 * (a + b);
+                    if (self.value(add(from, scale(way, middle))) < 0.0) == (v < 0.0) {
+                        b = middle;
+                    } else {
+                        a = middle;
+                    }
+                }
+                all.push(0.5 * (a + b));
+                if !even && far - met > 1000.0 * near && total < ALL {
+                    total += std::mem::take(&mut self.asked);
+                }
+                met = far;
+            }
+            before = far;
+            far += if even { least } else { self.far(at, v).abs().max(near) };
+            if self.lost {
+                break;
+            }
+        }
+        if all.len() % 2 == 1 {
+            all.push(most);
+        }
+        all
     }
 
     /// Which way the surface faces, from four places this far away.
