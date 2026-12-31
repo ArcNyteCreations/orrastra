@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use orrastra_geometry::{Bits, Column, Cuts, Domain, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Data, NodeCode, Reads, Sort, Time, Wrong};
+use orrastra_nodes::{Data, NodeCode, Reads, Sort, Time, Want, Wrong};
 use orrastra_scene::{Action, Scene, Value};
 
-use works::{Works, bytes, node, want, wire};
+use works::{Works, asset, bytes, node, want, wire, with_assets};
 
 /// Points that fall and push each other, more of them at every pass.
 fn falling(scene: &mut Scene, name: &str, x: f64, first: i64, substeps: i64, push: bool) {
@@ -141,6 +141,72 @@ fn two_that_touch_share_one_world() {
 }
 
 /// Playing goes no further than the frames that are there, so for no moment may it look as if there were no simulation.
+/// What stands behind one output hangs on nothing else in the asset: not on another simulation, nor on what is wrong or not made
+/// there.
+#[test]
+fn each_output_of_an_asset_goes_by_itself() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut flat = Scene::new();
+    falling(&mut flat, "a", 0.0, 0, 2, true);
+    falling(&mut flat, "b", 0.3, 0, 3, false);
+    falling(&mut flat, "c", 0.6, 0, 1, false);
+    let mut inner = Scene::new();
+    falling(&mut inner, "c", 0.6, 0, 1, false);
+    unwire(&mut inner, "c aside", "geometry");
+    inner.remove_node("c grid");
+    let mut outer = flat.clone();
+    for id in ["a step", "b step"] {
+        inner.set_node(id, (**flat.nodes().get(id).unwrap()).clone());
+        outer.remove_node(id);
+    }
+    node(&mut inner, "bad", "transform_geometry", []);
+    let ins = ["a step.geometry", "b step.geometry", "c aside.geometry"];
+    let outs = [
+        "c aside.geometry",
+        "a step.geometry",
+        "b step.geometry",
+        "bad.geometry",
+        "c end.geometry",
+    ];
+    let parts = asset("parts", &inner, &ins, &outs, "a step.gravity");
+    let mut scene = with_assets(outer, &[("parts", parts)]);
+    node(&mut scene, "it", "asset.parts", []);
+    unwire(&mut scene, "a end", "geometry");
+    unwire(&mut scene, "b end", "geometry");
+    for (from, to) in [
+        ("a push.geometry", "it.geometry"),
+        ("b push.geometry", "it.geometry 2"),
+        ("c grid.geometry", "it.geometry 3"),
+        ("it.geometry 2", "a end.geometry"),
+        ("it.geometry 3", "b end.geometry"),
+    ] {
+        wire(&mut scene, from, to);
+    }
+    // what an object shows of it is there before anything is simulated
+    assert!(film(&works, &scene, "it", 5..=5) == film(&works, &flat, "c aside", 5..=5));
+    for end in ["a end", "b end"] {
+        for scene in [&flat, &scene] {
+            works.simulate(scene, end, 5).unwrap();
+        }
+        works.engine.try_again();
+        assert!(
+            film(&works, &scene, end, 0..=5) == film(&works, &flat, end, 0..=5),
+            "{end}"
+        );
+    }
+    // and what the asset itself gives there comes once it is made
+    let made = |works: &Works| {
+        let time = Time { frame: 5.0, fps: 24.0 };
+        let wants = [false, true].map(|facts| Want { facts, ..want("it") });
+        let results = works.ask_at(&scene, time, wants.to_vec(), Urgency::View);
+        wants.map(|want| !matches!(results.all[&want].data.as_deref(), Some([.., Data::Lost(_)])))
+    };
+    assert_eq!(made(&works), [false; 2]);
+    works.simulate(&scene, "it/c end", 5).unwrap();
+    works.engine.try_again();
+    assert_eq!(made(&works), [true; 2]);
+}
+
 #[test]
 fn which_simulations_there_are_is_known_at_any_moment() {
     let works = Works::new(2, 1 << 28, &[]);

@@ -236,6 +236,14 @@ fn bytes(many: u64) -> String {
 fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Option<[V3; 2]>, units: &Units) -> Info {
     let unit = shown_unit(units, "m");
     match data {
+        Data::Camera(chain) => brief(match chain.len() {
+            1 => "A camera".into(),
+            many => format!("A camera of {many} steps"),
+        }),
+        Data::CameraPath(path) => brief(match path.notes.is_empty() {
+            true => "A camera".into(),
+            false => path.notes.join("\n"),
+        }),
         Data::Facts(facts) => {
             let much = made_of(facts);
             let size = facts.bounds.map(|b| lengths_of(b.map(|p| p.map(f64::from)), &unit));

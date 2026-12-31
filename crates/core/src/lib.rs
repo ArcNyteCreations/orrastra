@@ -79,7 +79,7 @@ pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
-pub use view_settings::{ViewSetting, view_settings};
+pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.

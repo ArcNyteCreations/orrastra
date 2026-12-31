@@ -66,11 +66,12 @@ pub(super) fn list() -> Vec<Command> {
                 Run::Change(|e, a| {
                     let named = a.given("nodes")?;
                     let ends: Vec<Name> = baked(&e.state.scene).cloned().collect();
-                    let start = |end: &Name| e.state.scene.wires_in(end).next().map(|wire| wire.from.clone());
+                    let starts = |end: &Name, named: &[Name]| {
+                        let mut zones = e.state.scene.wires_in(end).filter(|wire| *wire.into == *"zone");
+                        zones.any(|wire| named.contains(&wire.from))
+                    };
                     let is_meant = |end: &Name| {
-                        let named = named
-                            .as_ref()
-                            .is_none_or(|n| n.contains(end) || start(end).is_some_and(|s| n.contains(&s)));
+                        let named = named.as_ref().is_none_or(|n| n.contains(end) || starts(end, n));
                         named.then(|| end.clone())
                     };
                     let ends: Vec<Name> = ends.iter().filter_map(is_meant).collect();
@@ -103,13 +104,15 @@ pub(super) fn list() -> Vec<Command> {
                 menu(8),
                 "Has simulations show a bake that was made of them",
                 Run::Change(|e, a| {
-                    for (end, bake) in
-                        a.0.get("bakes")
-                            .and_then(Value::map)
-                            .map(Map::iter)
-                            .into_iter()
-                            .flatten()
-                    {
+                    let bakes = a.0.get("bakes").and_then(Value::map).into_iter().flat_map(Map::iter);
+                    // one can be deleted while the frames are made
+                    let bakes = bakes.filter(|(end, _)| e.state.scene.nodes().get(end).is_some());
+                    let bakes: Vec<(Name, Value)> = bakes.map(|(end, bake)| (end.clone(), bake.clone())).collect();
+                    ensure!(
+                        !bakes.is_empty(),
+                        "There is nothing to bake any more: the simulation was deleted"
+                    );
+                    for (end, bake) in &bakes {
                         ensure!(!end.contains('/'), "{IN_ASSET}");
                         let mut node = e.node(end)?;
                         node.keep(BAKED, Some(bake.clone()));

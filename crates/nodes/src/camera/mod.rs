@@ -7,6 +7,7 @@ mod path;
 mod rigs;
 mod shots;
 
+use std::cell::LazyCell;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -274,14 +275,8 @@ pub struct Camera<'a> {
 /// The cameras of a scene that have something wired in, by their names.
 pub fn cameras(scene: &Scene) -> Vec<Camera<'_>> {
     let mut all = vec![];
-    for (id, node) in scene
-        .nodes()
-        .iter()
-        .filter(|(_, node)| *node.kind == *CAMERA && !node.muted())
-    {
-        if scene.wires_in(id).all(|wire| wire.muted()) {
-            continue;
-        }
+    let ends = scene.nodes().iter().filter(|(_, node)| *node.kind == *CAMERA);
+    for (id, node) in ends.filter(|(id, _)| is_camera(scene, id).is_some()) {
         let object = scene.objects_of(id).next();
         let label = object.and_then(|object| scene.objects().get(object)?.label());
         let own = match node.setting("name") {
@@ -298,23 +293,26 @@ pub fn cameras(scene: &Scene) -> Vec<Camera<'_>> {
 /// The camera that is looked through at a frame: the one that the last marker before it cuts to, and before the first cut the one of
 /// the render settings. None when that is the settings' own camera.
 pub fn in_use(scene: &Scene, frame: f64) -> Option<Name> {
-    let known = cameras(scene);
+    let known = LazyCell::new(|| cameras(scene)); // that looks at all nodes, and most scenes name their cameras by id
     let render = scene.top("render").and_then(Value::map)?;
-    let active = render
-        .text("active_camera")
-        .and_then(|id| known.iter().find(|c| c.id == id));
+    let active = render.text("active_camera").and_then(|id| is_camera(scene, id));
     let has_own = render.map("camera").is_some_and(|camera| !camera.is_empty());
-    let active = match &known[..] {
-        [only] if active.is_none() && !has_own => only, // nothing else to look through
-        _ => active?,
+    let active = match active {
+        Some(active) => active,
+        None if has_own => return None,
+        None => match &known[..] {
+            [only] => only.id, // nothing else to look through
+            _ => return None,
+        },
     };
-    let cuts = markers(scene).filter_map(|marker| Some((marker.get("frame")?.number()?, cut(&known, marker)?)));
+    let cut = |marker| cut(scene, &known, marker);
+    let cuts = markers(scene).filter_map(|marker| Some((marker.get("frame")?.number()?, cut(marker)?)));
     let past = cuts.filter(|(at, _)| *at <= frame);
     let last = past.fold(None, |last: Option<(f64, &Name)>, next| match last {
         Some(last) if last.0 >= next.0 => Some(last),
         _ => Some(next),
     });
-    Some(last.map_or(active.id, |(_, id)| id).clone())
+    Some(last.map_or(active, |(_, id)| id).clone())
 }
 
 fn markers(scene: &Scene) -> impl Iterator<Item = &Map> {
@@ -323,13 +321,24 @@ fn markers(scene: &Scene) -> impl Iterator<Item = &Map> {
 }
 
 /// The camera that a marker cuts to: the one it was made for, else one of its name.
-fn cut<'a>(known: &[Camera<'a>], marker: &Map) -> Option<&'a Name> {
-    let find = |by: &dyn Fn(&Camera) -> bool| known.iter().find(|camera| by(camera)).map(|camera| camera.id);
-    let by_id = marker.text("camera").and_then(|id| find(&|camera| camera.id == id));
-    let name = marker.text("name")?;
-    by_id
-        .or_else(|| find(&|camera| camera.id == name))
-        .or_else(|| find(&|camera| camera.name == name))
+fn cut<'a>(
+    scene: &'a Scene,
+    known: &LazyCell<Vec<Camera<'a>>, impl FnOnce() -> Vec<Camera<'a>>>,
+    marker: &Map,
+) -> Option<&'a Name> {
+    let by_id = marker.text("camera").and_then(|id| is_camera(scene, id));
+    let name = marker.text("name");
+    by_id.or_else(|| is_camera(scene, name?)).or_else(|| {
+        let mut called = known.iter().filter(|camera| Some(camera.name) == name);
+        called.next().map(|camera| camera.id)
+    })
+}
+
+/// The id as the scene has it, when a camera with something wired in has it.
+pub fn is_camera<'a>(scene: &'a Scene, id: &str) -> Option<&'a Name> {
+    let (id, node) = scene.nodes().full(id)?;
+    let is = *node.kind == *CAMERA && !node.muted() && !scene.wires_in(id).all(|wire| wire.muted());
+    is.then_some(id)
 }
 
 /// The first frame after each cut from one camera to another.

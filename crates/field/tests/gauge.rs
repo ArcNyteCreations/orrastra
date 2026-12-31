@@ -472,3 +472,63 @@ fn ten_thousand_steps_are_worked_out() {
     }
     probe.check().unwrap();
 }
+
+/// The least value just outside of the box in which the view and meshes look for a shape. Under 0 something is cut off.
+fn least_outside(shape: &Arc<Shape>) -> f64 {
+    let gauge = Gauge::new(shape);
+    let ([low, high], mut probe) = (gauge.whole(), gauge.probe());
+    let values = (0..6 * 400usize).map(|i| {
+        let (side, u, v) = (i / 400, i % 20, i / 20 % 20);
+        let part = |k: usize| if k == (side / 2 + 1) % 3 { u } else { v };
+        let mut p: P3 = std::array::from_fn(|k| low[k] + part(k) as f64 / 19.0 * (high[k] - low[k]));
+        p[side / 2] = [low[side / 2] - 1e-6, high[side / 2] + 1e-6][side % 2];
+        probe.value(p)
+    });
+    values.fold(f64::INFINITY, f64::min)
+}
+
+fn changed(of: Arc<Shape>, change: Change) -> Arc<Shape> {
+    shape(ShapeKind::Changed { of, change })
+}
+
+/// Close corners of a curve stuck out when what lies along it was bent before.
+#[test]
+fn what_is_bent_and_then_laid_along_a_zigzag_is_not_cut_off() {
+    let mut dice = Dice(5);
+    for i in 0..40 {
+        let half = [dice.roll(0.1, 0.5), dice.roll(0.1, 0.5), dice.roll(0.3, 0.8)];
+        let (axis, radius) = (dice.of(3) as usize, dice.roll(0.6, 4.0));
+        let toward = (axis + 1) % 3;
+        let bend = Deform::Bend { axis, toward, radius };
+        let mut at = [0.0; 3];
+        let zigzag = (0..3 + dice.of(8)).map(|_| {
+            at = add(at, scale(unit(dice.place(1.0)), 0.3));
+            at
+        });
+        let points = zigzag.collect();
+        let bent = changed(shape(ShapeKind::Pulled(block(half))), Change::Deform(bend));
+        let value = least_outside(&changed(bent, Change::Deform(Deform::Curve { axis, points })));
+        assert!(value > -1e-4, "shape {i}: {value}");
+    }
+}
+
+/// After an uneven scale and a turn nobody knows how far the surface moves in between the axes.
+#[test]
+fn what_is_scaled_and_turned_again_and_again_and_then_thicker_is_not_cut_off() {
+    let mut dice = Dice(5);
+    for i in 0..300 {
+        let mut made = shape(ShapeKind::Cone {
+            at: [0.0; 3],
+            degrees: [0.0; 3],
+            size: [0.4, 0.2, 0.5],
+        });
+        for _ in 0..3 {
+            let [x, y, z] = Spot::new([0.0; 3], dice.place(180.0), 1.0).axes;
+            let [a, b, c] = [0; 3].map(|_| dice.roll(0.15, 2.0));
+            let matrix = [scale(x, a), scale(y, b), scale(z, c), [0.0; 3]];
+            made = changed(made, Change::Matrix(matrix));
+        }
+        let value = least_outside(&changed(made, Change::Offset(dice.roll(0.02, 0.2))));
+        assert!(value > -1e-4, "shape {i}: {value}");
+    }
+}

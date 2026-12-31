@@ -11,7 +11,7 @@ use crate::panels::LEAD;
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
 fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
-    let ([mx, my], half) = (view.middle(), f64::from(view.h) / 2.0);
+    let ([mx, my], half) = (view.middle(), f64::from(view.h.max(1.0)) / 2.0); // a small window can leave it no height
     [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half]
 }
 
@@ -54,6 +54,9 @@ impl Inside {
         let over = mouse.and_then(|m| areas.iter().position(|a| a.has(m)));
         if let Some(over) = over {
             self.look.at = views[over];
+        }
+        for (view, area) in views.iter().zip(&areas) {
+            self.fit_camera(*view, *area);
         }
         if let Some(n) = views.iter().position(|v| *v == self.look.at) {
             self.view_area = areas[n];
@@ -134,6 +137,7 @@ impl Inside {
             let c = &camera;
             let eye = eye_of(c);
             ui.within(*area, |ui| {
+                self.camera_frame(ui, i, *area);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));

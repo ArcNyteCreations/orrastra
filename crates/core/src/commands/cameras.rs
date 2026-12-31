@@ -489,7 +489,7 @@ fn stand(edit: &mut Edit, camera: &Name) -> Result<()> {
     }
     let shot = camera::body(&edit.node(&body)?)?;
     let was = edit.object(&object)?.transform().origin_rotation;
-    let axes = degrees(&shot.turn(), was);
+    let axes = degrees(&shot.frame().turn, was);
     set_origin(edit, &object, shot.eye.map(orrastra_scene::neat), axes, true)
 }
 

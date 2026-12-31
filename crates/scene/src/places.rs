@@ -409,12 +409,13 @@ impl<'a> Places<'a> {
         let object = self.object_at(at, one);
         let rules: Vec<Constraint> = object.constraints().filter(|c| !c.muted()).collect();
         let targets: Vec<&'a str> = rules.iter().filter_map(|c| self.by(one, c.target()?)).collect();
-        let mut frames = vec![at];
-        for c in rules.iter().filter(|c| c.trails()) {
-            let (first, last) = self.trail_from(c, at);
-            frames.extend((first..=last).map(|f| f as f64).filter(|f| *f != at));
-        }
-        for at in frames {
+        let last = (at + 1e-9).floor() as i64;
+        let before = self
+            .trails_from(at, one, &object)
+            .into_iter()
+            .flat_map(|first| first..=last);
+        let before = before.map(|f| f as f64).filter(|f| *f != at);
+        for at in std::iter::once(at).chain(before) {
             let stage = stage(&object, at);
             let parent = stage.parent().filter(|_| !on_a_part(&stage));
             let parent = parent.and_then(|p| self.by(one, p));
@@ -424,6 +425,29 @@ impl<'a> Places<'a> {
                 }
             }
         }
+    }
+
+    /// The first whole frame that counts for where an object is at a frame, when something of it trails. A rule that trails goes by
+    /// where those before it had put the object at each frame of its trail, and those of them that trail count from farther back.
+    fn trails_from(&mut self, at: f64, one: &'a str, object: &Object) -> Option<i64> {
+        let first = |all: &Self, c: &Constraint, at: f64| (!c.muted() && c.trails()).then(|| all.trail_from(c, at).0);
+        let rules: Vec<Constraint> = object.constraints().collect();
+        let last = (at + 1e-9).floor() as i64;
+        // their settings can have keys
+        let mut then: HashMap<i64, Vec<Constraint>> = HashMap::new();
+        let mut from: Option<i64> = None;
+        for (i, rule) in rules.iter().enumerate().rev().filter(|(_, c)| c.can_trail()) {
+            let mut earliest = first(self, rule, at);
+            for frame in from.into_iter().flat_map(|from| from..=last) {
+                let rules = then
+                    .entry(frame)
+                    .or_insert_with(|| self.object_at(frame as f64, one).constraints().collect());
+                let earlier = rules.get(i).and_then(|c| first(self, c, frame as f64));
+                earliest = earliest.into_iter().chain(earlier).min();
+            }
+            from = from.into_iter().chain(earliest).min();
+        }
+        from
     }
 
     fn work(&mut self, at: f64, one: &'a str) -> Stand {

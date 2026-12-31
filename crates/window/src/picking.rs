@@ -13,6 +13,7 @@ use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
 use crate::Inside;
+use crate::cameras::camera_of;
 use crate::overlays::lines_of;
 use crate::view::{eye_of, pointer};
 
@@ -200,7 +201,15 @@ impl Inside {
         }
         let shows = self.shows(self.look.at);
         let all = self.now.scene.objects().iter();
-        let all = all.filter(|(id, o)| shows(id) && if o.node().is_some() { shapes } else { empties });
+        let shape = |id: &Name| camera_of(&self.now.scene, id).is_none();
+        let all = all.filter(|(id, o)| {
+            shows(id)
+                && if o.node().is_some() && shape(id) {
+                    shapes
+                } else {
+                    empties
+                }
+        });
         Some(all.map(|(id, _)| id.clone()).collect())
     }
 
@@ -485,6 +494,7 @@ impl Inside {
         let lines = list.iter().take(LINES).map(|object| Item {
             text: scene.label(object),
             icon: Some(match scene.objects().get(object).and_then(|o| o.node()) {
+                Some(_) if camera_of(&scene, object).is_some() => "view_camera",
                 Some(_) => "outliner_ob_mesh",
                 None => "outliner_ob_empty",
             }),

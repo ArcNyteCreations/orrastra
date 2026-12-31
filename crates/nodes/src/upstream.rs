@@ -71,11 +71,12 @@ pub struct Upstream<'a> {
 }
 
 impl Upstream<'_> {
-    /// The node that is wired into an input, the first one.
+    /// The node that is wired into an input, the first one. Of an asset the one inside that gives it.
     pub fn from(&self, input: &str) -> Option<Name> {
-        let scene = self.within.scene();
-        let mut wires = scene.wires_in(self.node).filter(|w| *w.into == *input && !w.muted());
-        wires.find_map(|w| scene.nodes().name(&w.from).cloned())
+        let input = self.kind.inputs.iter().position(|i| *i.id == *input)?;
+        let plan = self.plan.borrow();
+        let (_, from, out) = plan.wired(self.node).into_iter().find(|(into, ..)| *into == input)?;
+        Some(plan.source(from, out).0)
     }
 
     /// The scene it is in, with its assets opened up.

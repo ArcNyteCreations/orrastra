@@ -371,11 +371,7 @@ pub(crate) static SKIPPED: NodeCode = NodeCode {
             Some(of) => ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), of),
             None => ShapeKind::Unknown,
         };
-        let shape = Data::Field(Arc::new(Shape {
-            kind,
-            by: call.id().clone(),
-            partly: true,
-        }));
+        let shape = Data::Field(Shape::partly(kind, call.id()));
         Ok(vec![shape; call.kind.outputs.len()])
     },
 };

@@ -1180,6 +1180,39 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
     }
 }
 
+/// It went on from where it would be, had it played so from the start.
+#[test]
+fn playing_goes_on_from_where_it_is_when_the_pace_changes() {
+    let mut s = Stage::new();
+    s.until(|_| true);
+    for (what, value) in [("end", Value::from(100)), ("fps", 30.0.into()), ("end", 90.into())] {
+        s.window.look().plays = true;
+        for _ in 0..10 {
+            s.step(vec![]);
+        }
+        s.began -= Duration::from_millis(13_750); // some rounds later
+        s.step(vec![]);
+        let was = s.window.look().time.unwrap();
+        let (version, began) = (s.now().version, Instant::now());
+        s.window.desk().run("set_frames", [(what, value)]);
+        while s.now().version == version {
+            assert!(began.elapsed() < Duration::from_secs(20), "{what} never came");
+            s.step(vec![]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        s.step(vec![]);
+        s.step(vec![]);
+        let now = s.window.look().time.unwrap();
+        // a slow machine plays on meanwhile, maybe past the end
+        let scene = &s.now().scene;
+        let ([first, last], most) = (scene.frames(), began.elapsed().as_secs_f64() * 30.0 + 2.0);
+        assert!(
+            (now - was).rem_euclid(last - first + 1.0) <= most,
+            "{what}: from {was} to {now}"
+        );
+    }
+}
+
 /// No hand moves after a screen reader set something, so nothing else would have the view drawn anew.
 #[test]
 fn a_frame_set_by_a_screen_reader_is_shown() {

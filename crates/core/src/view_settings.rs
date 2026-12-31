@@ -5,7 +5,7 @@
 use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow};
-use orrastra_scene::{Kind, Map, Range, Scene, Setting};
+use orrastra_scene::{Kind, Map, Range, Scene, Setting, Value};
 
 use crate::edit::checked;
 use crate::near::meant;
@@ -76,8 +76,6 @@ static ALL: LazyLock<Vec<ViewSetting>> = LazyLock::new(|| {
             0.88,
             [0.1, 4.0],
         ),
-        share(FRAME, "offset_x", "Offset X", "", 0.0, [-4.0, 4.0]),
-        share(FRAME, "offset_y", "Offset Y", "", 0.0, [-4.0, 4.0]),
         share(
             FRAME,
             "surround",
@@ -186,4 +184,89 @@ pub(crate) fn with(scene: &Scene, new: &Map) -> Result<Map> {
         }
     }
     Ok(all)
+}
+
+/// How a scene wants its cameras' views.
+pub struct Viewing(Map);
+
+/// Left, top, right and bottom of the picture as 0 and 1.
+pub type Part = [f64; 4];
+
+impl Viewing {
+    pub fn of(scene: &Scene) -> Viewing {
+        Viewing(of(scene))
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Value> {
+        self.0.get(id)
+    }
+
+    pub fn number(&self, id: &str) -> f64 {
+        self.get(id).and_then(Value::number).unwrap_or_default()
+    }
+
+    pub fn is(&self, id: &str) -> bool {
+        self.get(id) == Some(&true.into())
+    }
+
+    /// The guides to compose by, each from its first point to its second. `aspect` is the picture's width over its height.
+    pub fn guides(&self, aspect: f64) -> Vec<Part> {
+        let mut all = vec![];
+        let golden = (5f64.sqrt() - 1.0) / 2.0;
+        for (id, at) in [
+            ("thirds", &[1.0 / 3.0, 2.0 / 3.0][..]),
+            ("centre", &[0.5]),
+            ("golden", &[1.0 - golden, golden]),
+        ] {
+            for a in at.iter().filter(|_| self.is(id)) {
+                all.extend([[*a, 0.0, *a, 1.0], [0.0, *a, 1.0, *a]]);
+            }
+        }
+        let across = [0.0, 0.0, 1.0, 1.0];
+        let turned = |[a, b, c, d]: Part| [a, 1.0 - b, c, 1.0 - d];
+        if self.is("diagonals") {
+            all.extend([across, turned(across)]);
+        }
+        // a diagonal, and from the other corners the lines that meet it at a right angle on the screen
+        let far = 1.0 - 1.0 / (1.0 + aspect * aspect);
+        let triangles = [across, [1.0, 0.0, far, far], [0.0, 1.0, 1.0 - far, 1.0 - far]];
+        // a diagonal, and from the other corners lines to the long sides where a square on the short side ends
+        let short = aspect.min(1.0 / aspect);
+        let harmony = match aspect >= 1.0 {
+            true => [across, [0.0, 1.0, short, 0.0], [1.0, 0.0, 1.0 - short, 1.0]],
+            false => [across, [0.0, 1.0, 1.0, 1.0 - short], [1.0, 0.0, 0.0, short]],
+        };
+        for (a, b, lines) in [("golden_a", "golden_b", triangles), ("harmony_a", "harmony_b", harmony)] {
+            all.extend(lines.iter().filter(|_| self.is(a)));
+            all.extend(lines.iter().filter(|_| self.is(b)).map(|line| turned(*line)));
+        }
+        all
+    }
+
+    /// Where every screen is sure to show words and what happens. Margins are shares of half the picture, as Blender counts them.
+    pub fn safe(&self) -> Vec<Part> {
+        let mut all = vec![];
+        for of in ["safe", "safe_centre"] {
+            for what in ["title", "action"].iter().filter(|_| self.is("safe") && self.is(of)) {
+                let [x, y] = ["x", "y"].map(|side| 0.5 * self.number(&format!("{of}_{what}_{side}")));
+                all.push([x, y, 1.0 - x, 1.0 - y]);
+            }
+        }
+        all
+    }
+
+    /// The second shape inside the picture.
+    pub fn crop(&self, aspect: f64) -> Option<Part> {
+        let ratio = match self.get("crop")?.text()?.as_ref() {
+            "own" => self.number("crop_own"),
+            name => SHAPES.iter().find(|s| s.0 == name)?.1,
+        };
+        let (w, h) = if ratio >= aspect {
+            (1.0, aspect / ratio)
+        } else {
+            (ratio / aspect, 1.0)
+        };
+        let [x, y] = [0.5 * (1.0 - w), 0.5 * (1.0 - h) * (1.0 - self.number("crop_y"))];
+        Some([x, y, x + w, y + h])
+    }
 }
