@@ -23,6 +23,7 @@ mod pen;
 mod picking;
 mod preferences;
 mod recover;
+mod renders;
 mod rules;
 mod same;
 mod script;
@@ -1164,6 +1165,7 @@ impl Inside {
         match (command.id, command.run) {
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
+            ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
             ("new_scene" | "open_practice" | "run_trial" | "load_scene", _) => self.leave_for(ui, Then::Do(command.id)),
@@ -1372,8 +1374,13 @@ impl Inside {
                 messages::Whose::Addon(_) => format!("The add-on {}", one.name),
                 messages::Whose::Ai => "The AI's work".into(),
             });
-            let running = running.collect();
-            self.leave_for(ui, Then::Close(running));
+            let stops = match running.collect::<Vec<String>>().as_slice() {
+                [] => None,
+                [one] => Some(format!("{one} is still running, and stops.")),
+                [one, more @ ..] => Some(format!("{one} and {} more are still running, and stop.", more.len())),
+            };
+            let told = stops.into_iter().chain(self.renders_go_on()).collect();
+            self.leave_for(ui, Then::Close(told));
         }
         match self.ask_about_conflict(ui, whole) {
             Some(recover::Conflicted::Over) => self.desk.run("save", [("replace", true.into())]),

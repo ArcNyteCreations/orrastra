@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Finals: pictures that are rendered into files by a process of their own (`crates/output`), one after the other, whatever becomes of the
+//! window. Here is the window's side: what is asked for is looked at, put on the disk and begun, and how far it is gets known.
+
+mod names;
+mod record;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use orrastra_nodes::camera::{self, Camera};
+use orrastra_scene::{Kind, Map, Name, Scene, Value, outside::Looker, render_settings};
+use orrastra_store::{Share, drive, size};
+
+use crate::commands::cameras::find as find_camera;
+use crate::desk::file_name;
+use crate::edit::checked;
+use crate::{Desk, State, lock, memory};
+
+pub use names::{Format, file_of, frames_in};
+pub use record::{Eye, Final, Finals, Progress, Stage, Wanted};
+
+/// The word a program is started with to render. Whoever has a `main` looks for it before anything else.
+pub const RENDER: &str = "--render";
+/// In the folder of what belongs to this PC.
+const FOLDER: &str = "renders";
+/// How often it looks how far the processes are while one goes.
+const LOOK: Duration = Duration::from_millis(200);
+/// After a hand moved, whoever renders makes room for so long.
+pub const HAND_RESTS: Duration = Duration::from_millis(400);
+/// So many finals that are over stay in the list.
+const OLD: usize = 50;
+
+/// What somebody asks to have rendered. What is left out goes by the scene.
+#[derive(Clone, Debug, Default)]
+pub struct Wish {
+    pub still: bool,
+    /// Of a still.
+    pub frame: Option<f64>,
+    /// Of an animation, as a person writes them.
+    pub frames: Option<String>,
+    pub eye: Option<Eye>,
+    /// By its name or id, in place of the ones the scene cuts to.
+    pub camera: Option<Name>,
+    /// One of several renders of the same frames: its files carry this, the name of its camera.
+    pub take: Option<Name>,
+    /// In place of what the scene says.
+    pub settings: Map,
+    /// Also when files are missing that the scene uses.
+    pub anyway: bool,
+    /// Nothing but what is picked is seen.
+    pub picked: bool,
+}
+
+impl Wish {
+    /// Sets a render setting for this once, from what somebody typed.
+    pub fn set(&mut self, id: &str, typed: &str) -> Result<()> {
+        let setting = render_settings().iter().find(|(_, s)| *s.id == *id);
+        let (_, setting) = setting.with_context(|| {
+            let all: Vec<&str> = render_settings().iter().map(|(_, s)| &*s.id).collect();
+            format!("There is no render setting {id}. There are {}", all.join(", "))
+        })?;
+        let value = match setting.kind {
+            Kind::Text => typed.into(),
+            _ => Value::read(typed).unwrap_or_else(|_| typed.into()),
+        };
+        self.settings.set(
+            id,
+            checked(setting, value).with_context(|| format!("{} can't be {typed}", setting.name))?,
+        );
+        Ok(())
+    }
+}
+
+/// A final and how far it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FinalNow {
+    pub of: Arc<Final>,
+    pub now: Progress,
+    pub wanted: Wanted,
+}
+
+/// What a person does with a final that is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Pause,
+    GoOn,
+    Stop,
+    /// Before the one it comes after now.
+    Sooner,
+    Remove,
+}
+
+enum Message {
+    Look,
+    /// It is on the disk, and begins when its turn comes.
+    Added(Name),
+    Do(Name, Act),
+}
+
+/// What the window knows of all finals.
+pub(crate) struct FinalsShown {
+    to: Sender<Message>,
+    /// None without a place on the disk.
+    finals: Option<Finals>,
+    shown: Mutex<Arc<[FinalNow]>>,
+    /// When a hand moved last, in milliseconds since this began.
+    hand: AtomicU64,
+    began: Instant,
+    /// So many were asked for and are not in the list yet.
+    coming: AtomicUsize,
+}
+
+struct Manager {
+    desk: Desk,
+    finals: Finals,
+    /// What the process may take of our memory while it lives.
+    share: Option<Share>,
+    /// Finals this window saw at work, whose end it tells.
+    seen: Vec<Name>,
+    /// Finals that a person here had go on, or begin.
+    begun: Vec<Name>,
+    /// Those that were there before this window. Only until they were looked at.
+    old: Vec<Name>,
+    hand: u64,
+    looked: bool,
+    tries: usize,
+}
+
+impl Desk {
+    /// All finals that are there, in the order they get their turn. Takes no time.
+    pub fn finals(&self) -> Arc<[FinalNow]> {
+        lock(&self.shared.finals.shown).clone()
+    }
+
+    /// A hand moves something in the window, so everybody else is to make room for a moment.
+    pub fn hand_moves(&self) {
+        let finals = &self.shared.finals;
+        finals
+            .hand
+            .store(finals.began.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
+    }
+
+    /// Has pictures rendered, all of these or none. Looks first whether they can be, in a job.
+    pub(crate) fn render(&self, state: &State, wishes: Vec<Wish>) {
+        let state = state.clone();
+        self.shared.finals.coming.fetch_add(wishes.len(), Ordering::AcqRel);
+        self.quietly(move |desk| {
+            let shown = &desk.shared.finals;
+            let mut added = 0;
+            let mut add = || {
+                let finals = shown
+                    .finals
+                    .as_ref()
+                    .context("Renders need a place on the disk, and this Orrastra has none")?;
+                let all = wishes.iter().map(|wish| desk.final_of(&state, wish));
+                for (one, scene) in all.collect::<Result<Vec<_>>>()? {
+                    finals.add(&one, &scene)?;
+                    if state.place().is_none() {
+                        desk.hand_frames(state.opened, &finals.scene_file(&one.id)); // what was simulated so far goes along
+                    }
+                    let _ = shown.to.send(Message::Added(one.id));
+                    added += 1;
+                }
+                Ok(())
+            };
+            let did: Result<()> = add();
+            shown.coming.fetch_sub(wishes.len() - added, Ordering::AcqRel); // the others are counted off where they arrive
+            did
+        });
+    }
+
+    /// The same with an answer, for a program without a window: what is to be rendered, and the scene it is of.
+    pub fn final_of(&self, state: &State, wish: &Wish) -> Result<(Final, Scene)> {
+        let mut scene = state.scene.clone();
+        for (id, value) in wish.settings.iter() {
+            scene.set_render(id, value.clone());
+        }
+        if wish.picked {
+            ensure!(!state.picked.is_empty(), "Nothing is picked");
+            scene.render_only(state.picked.iter());
+        }
+        let said = |id| scene.render_setting(id).text().unwrap_or_default().to_owned();
+        let is = |id| *scene.render_setting(id) == true.into();
+        let frames = match wish.still {
+            true => vec![wish.frame.or(self.frame()).unwrap_or(scene.frames()[0]).round() as i64],
+            false => frames_of(&scene, wish.frames.as_deref().unwrap_or(&said("frame_list")))?,
+        };
+        ensure!(!frames.is_empty(), "There are no frames to render");
+        let first = frames[0] as f64;
+        let camera = match (&wish.eye, &wish.camera) {
+            (Some(_), _) => None,
+            (None, Some(named)) => Some(find_camera(state, named, first)?),
+            (None, None) => Some(camera::in_use(&scene, first).with_context(|| {
+                if !camera::cameras(&scene).is_empty() {
+                    "None of the cameras here is chosen. Take Camera > Use Camera"
+                } else {
+                    "Rendering needs a camera, and this scene has none. Take Add > Camera, or Render > Render View"
+                }
+            })?),
+        };
+        let known = camera::cameras(&scene);
+        let seen = known.iter().find(|c| Some(c.id) == camera.as_ref());
+        let words = words(state.place(), wish.take.as_deref().or(seen.map(|c| &**c.name)));
+        let text = match wish.take {
+            Some(_) => names::of_takes(&said("output")),
+            None => said("output"),
+        };
+        let output = names::output(&text, scene.home(), &words, frames.len() > 1)?;
+        let files = frames.iter().map(|f| file_of(&output, *f));
+        may_write(&output)?;
+        if !is("overwrite") && files.clone().all(|f| f.exists()) {
+            bail!("Every file is there already. Turn on Overwrite to render over them");
+        }
+        if !wish.anyway
+            && let Some((need, free)) = too_much(&scene, seen, &output, frames.len())?
+        {
+            bail!(
+                "The drive has {} free, and these pictures need about {}. Make room, or turn on Render Anyway: it waits for room when the drive is full",
+                size(free),
+                size(need)
+            );
+        }
+        let missing = missing(&scene);
+        if !missing.is_empty() && !wish.anyway {
+            let some: Vec<&str> = missing.iter().take(5).map(|m| &**m).collect();
+            let more = missing.len() - some.len();
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            bail!(
+                "Files are missing that this scene uses: {}{more}. Find them with File > Find Missing Files, or turn on Render Anyway",
+                some.join(", ")
+            );
+        }
+        let [memory, disk] = memory::limits(&self.preferences());
+        let one = Final {
+            id: Finals::new_id(),
+            title: match &wish.take {
+                Some(take) => format!("{}, {take}", words.scene).as_str().into(),
+                None => words.scene.as_str().into(),
+            },
+            home: scene.home().map(Into::into),
+            beside: state.place().map(Into::into),
+            eye: wish.eye,
+            camera: wish.camera.as_ref().and(camera),
+            frames: frames.into(),
+            still: wish.still,
+            output,
+            card: self.preferences().text("graphics_card"),
+            limits: [(memory / 2).max(1 << 30), disk],
+            every: self.preferences().number("render_saves") * 60.0,
+            scripts: self.scripts_with_render(&scene).into(),
+            servers: self
+                .preferences()
+                .text("servers")
+                .split(',')
+                .map(|s| s.trim().into())
+                .collect(),
+        };
+        Ok((one, scene))
+    }
+
+    /// Whether none is at work or waits its turn, nor was just asked for.
+    pub(crate) fn finals_rest(&self) -> bool {
+        let coming = self.shared.finals.coming.load(Ordering::Acquire) > 0;
+        !coming
+            && !self
+                .finals()
+                .iter()
+                .any(|f| matches!(f.now.stage, Stage::Renders | Stage::Waits))
+    }
+
+    pub(crate) fn do_with_final(&self, id: &Name, act: Act) {
+        let _ = self.shared.finals.to.send(Message::Do(id.clone(), act));
+    }
+}
+
+/// Where the picture of this frame goes by the scene's settings, to be shown beside them. Asks no disk.
+pub fn output_now(state: &State, frame: f64) -> Result<String> {
+    let scene = &state.scene;
+    let used = camera::in_use(scene, frame);
+    let known = camera::cameras(scene);
+    let name = known.iter().find(|c| Some(c.id) == used.as_ref()).map(|c| &**c.name);
+    let text = scene.render_setting("output").text().unwrap_or_default();
+    let file = names::example(text, scene.home(), &words(state.place(), name), frame.round() as i64)?;
+    let (folder, file) = file.rsplit_once(['/', '\\']).unwrap_or(("", &file));
+    Ok(format!("In an animation: {file} in {folder}"))
+}
+
+/// What stands for the words in the name of a file. Without a camera it is the view.
+fn words(file: Option<&Path>, camera: Option<&str>) -> names::Words {
+    let [year, month, day, ..] = crate::performance::clock();
+    names::Words {
+        scene: match file {
+            Some(file) => file.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            None => "untitled".into(),
+        },
+        camera: camera.unwrap_or("view").into(),
+        date: format!("{year}-{month:02}-{day:02}"),
+    }
+}
+
+/// The frames of an animation: those written down, or all of the scene.
+fn frames_of(scene: &Scene, list: &str) -> Result<Vec<i64>> {
+    if !list.trim().is_empty() {
+        return frames_in(list);
+    }
+    let [first, last] = scene.frames().map(|f| f.round() as i64);
+    ensure!(first <= last, "The start frame is larger than the end frame");
+    let step = scene.render_setting("frame_step").number().unwrap_or(1.0).max(1.0);
+    Ok((first..=last).step_by(step as usize).collect())
+}
+
+/// Before anything is worked out: no folder and no right to write there cost a night otherwise.
+fn may_write(output: &Path) -> Result<()> {
+    let folder = output.parent().context("Say in which folder the pictures go")?;
+    let name = folder.display();
+    std::fs::create_dir_all(folder).with_context(|| format!("The folder {name} can't be made"))?;
+    let probe = folder.join(format!(".orrastra-{}", std::process::id()));
+    let did = std::fs::write(&probe, "x");
+    let _ = std::fs::remove_file(&probe);
+    did.with_context(|| format!("Nothing can be written into {name}"))
+}
+
+/// How much the pictures need and how much is free, when that is surely not enough.
+fn too_much(scene: &Scene, camera: Option<&Camera>, output: &Path, frames: usize) -> Result<Option<(u64, u64)>> {
+    let number = |id| scene.render_setting(id).number().unwrap_or_default();
+    let is = |id| *scene.render_setting(id) == true.into();
+    let own = |id| camera.and_then(|c| c.node.setting(id)).unwrap_or(&Value::Null);
+    let [width, height] = camera::size(scene, own("width"), own("height")).map(f64::from);
+    let pixels = width * height * (number("percent") / 100.0).powi(2);
+    // packed, as measured with some grain in the picture; a clean one is smaller
+    let each = match Format::of(output)? {
+        Format::Exr if is("exr_half") => 4.0,
+        Format::Exr => 8.0,
+        Format::Jpeg => 0.3,
+        Format::Png | Format::Tiff if scene.render_setting("bits").text() == Some("16") => 4.0,
+        Format::Png | Format::Tiff => 1.5,
+    };
+    let each = if is("layers") { each + 5.0 } else { each };
+    let need = (pixels * each) as u64 * frames as u64;
+    let free = output.parent().and_then(drive).map(|d| d.free);
+    Ok(free.filter(|free| *free < need).map(|free| (need, free)))
+}
+
+fn missing(scene: &Scene) -> Vec<Name> {
+    let mut looker = Looker::default();
+    scene
+        .outside()
+        .into_keys()
+        .filter(|path| looker.find(path).is_none())
+        .collect()
+}
+
+impl FinalsShown {
+    pub fn new(local: Option<PathBuf>) -> (FinalsShown, impl FnOnce(Desk)) {
+        let (to, from) = channel();
+        let finals = local.map(|local| Finals::new(local.join(FOLDER)));
+        let shown = FinalsShown {
+            to,
+            finals: finals.clone(),
+            shown: Mutex::new([].into()),
+            hand: AtomicU64::new(0),
+            began: Instant::now(),
+            coming: AtomicUsize::new(0),
+        };
+        let begin = move |desk: Desk| {
+            let Some(finals) = finals else { return };
+            let old = finals.ids(); // before anyone can ask for another
+            let manager = Manager {
+                desk,
+                old,
+                finals,
+                share: None,
+                seen: vec![],
+                begun: vec![],
+                hand: 0,
+                looked: false,
+                tries: 0,
+            };
+            std::thread::Builder::new()
+                .name("finals".into())
+                .spawn(move || manager.run(&from))
+                .expect("a thread can start");
+        };
+        (shown, begin)
+    }
+
+    /// Has it look whether something changed.
+    pub fn look(&self) {
+        let _ = self.to.send(Message::Look);
+    }
+}
+
+impl Manager {
+    fn run(mut self, from: &Receiver<Message>) {
+        self.look();
+        while !self.desk.over() {
+            let busy = self.looked && self.desk.finals().iter().any(|f| !f.now.stage.is_over());
+            // the hand is told of at once: that is what a person feels
+            let long = if busy {
+                Duration::from_millis(30)
+            } else {
+                Duration::from_secs(2)
+            };
+            let until = Instant::now() + LOOK;
+            let (mut news, mut added) = (!busy, 0);
+            loop {
+                match from.recv_timeout(long) {
+                    Ok(Message::Look) => news = true,
+                    Ok(Message::Added(id)) => {
+                        self.begun.push(id);
+                        (news, added) = (true, added + 1);
+                    }
+                    Ok(Message::Do(id, act)) => {
+                        news = true;
+                        if let Err(e) = self.does(&id, act) {
+                            self.desk.tell(&format!("{e:#}"), true);
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                if busy {
+                    self.hand();
+                }
+                if news || Instant::now() >= until {
+                    break;
+                }
+            }
+            self.look();
+            self.desk.shared.finals.coming.fetch_sub(added, Ordering::AcqRel);
+        }
+    }
+
+    fn hand(&mut self) {
+        let now = self.desk.shared.finals.hand.load(Ordering::Relaxed);
+        if now != self.hand {
+            self.hand = now;
+            self.finals.hand_moves();
+        }
+    }
+
+    fn does(&mut self, id: &Name, act: Act) -> Result<()> {
+        let mut wanted = self.finals.wanted(id);
+        match act {
+            Act::Pause => wanted.pause = true,
+            Act::Stop => wanted.stop = true,
+            Act::GoOn => {
+                wanted = Wanted::default();
+                if let Some(mut now) = self.finals.progress(id).filter(|p| p.stage.is_over()) {
+                    // stopped or failed: what is there stays, and the rest is tried again
+                    (now.stage, now.failed, now.why) = (Stage::Waits, vec![], String::new());
+                    self.finals.say(id, &now)?;
+                }
+                self.begun.push(id.clone());
+                self.tries = 0;
+            }
+            Act::Sooner => {
+                let mut ids = self.finals.ids();
+                let at = ids.iter().position(|i| i == id).context("This render is gone")?;
+                // past one that is still to come, not past what is over
+                let over = |id: &Name| self.finals.progress(id).is_some_and(|p| p.stage != Stage::Waits);
+                if let Some(before) = (0..at).rev().find(|i| !over(&ids[*i])) {
+                    ids.swap(at, before);
+                }
+                return self.finals.set_order(&ids);
+            }
+            Act::Remove => {
+                let at_work = |p: Progress| !p.stage.is_over() && p.stage != Stage::Waits;
+                let at_work = self.finals.is_going() && self.finals.progress(id).is_some_and(at_work);
+                ensure!(!at_work, "It is rendering. Stop it first");
+                self.finals.remove(id)?;
+                self.begun.retain(|b| b != id);
+                return Ok(());
+            }
+        }
+        self.finals.want(id, wanted)
+    }
+
+    fn look(&mut self) {
+        let ids = self.finals.ids();
+        let going = !ids.is_empty() && self.finals.is_going();
+        let before = self.desk.finals();
+        let mut all = vec![];
+        for id in &ids {
+            let known = before.iter().find(|f| f.of.id == *id).map(|f| f.of.clone());
+            let Some(of) = known.or_else(|| self.finals.get(id).map(Arc::new)) else {
+                continue;
+            };
+            let wanted = self.finals.wanted(id);
+            let mut now = self.finals.progress(id).unwrap_or_default();
+            if !going && !now.stage.is_over() {
+                if self.old.contains(id) && !wanted.stop {
+                    // the process would take it along with the next one that is asked for
+                    let _ = self.finals.want(
+                        id,
+                        Wanted {
+                            pause: true,
+                            stop: false,
+                        },
+                    );
+                }
+                now.stage = match wanted {
+                    Wanted { stop: true, .. } => Stage::Stopped,
+                    Wanted { pause: true, .. } if now.stage == Stage::Paused => Stage::Paused,
+                    _ if !self.begun.contains(id) => Stage::BrokenOff,
+                    Wanted { pause: true, .. } => Stage::Paused,
+                    _ => Stage::Waits,
+                };
+                if now.stage == Stage::Stopped {
+                    let _ = self.finals.say(id, &now); // nobody else is there to say so
+                }
+            }
+            all.push(FinalNow { of, now, wanted });
+        }
+        self.tell(&all);
+        self.start(&all, going);
+        self.tidy(&all);
+        let all: Arc<[FinalNow]> = all.into();
+        if all != before {
+            *lock(&self.desk.shared.finals.shown) = all;
+            self.desk.wake();
+        }
+        self.looked = true;
+        self.old.clear();
+    }
+
+    /// Starts the process that goes through them, when there is something for it.
+    fn start(&mut self, all: &[FinalNow], going: bool) {
+        if going {
+            self.tries = 0;
+            // two at their limits would take more than the PC has
+            let memory = all.iter().find(|f| !f.now.stage.is_over()).map(|f| f.of.limits[0]);
+            if let (None, Some(memory)) = (&self.share, memory) {
+                self.share = self.desk.store().budget().take(memory).ok();
+            }
+            return;
+        }
+        self.share = None;
+        if !all.iter().any(|f| f.now.stage == Stage::Waits) {
+            return;
+        }
+        self.tries += 1;
+        // it takes a moment until it is there, and one that never comes must not be started for ever
+        if self.tries % 25 != 1 {
+            return;
+        }
+        let did = match self.tries {
+            ..100 => start(&self.finals),
+            _ => Err(anyhow::anyhow!("The process that renders ends as soon as it starts")),
+        };
+        if let Err(e) = did {
+            self.desk.tell(&format!("Nothing can be rendered: {e:#}"), true);
+            for one in all.iter().filter(|f| f.now.stage == Stage::Waits) {
+                self.begun.retain(|b| *b != one.of.id); // shown as broken off, to be tried again by hand
+            }
+        }
+    }
+
+    /// Says what came to its end, also when that was while no window was open, and what was broken off.
+    fn tell(&mut self, all: &[FinalNow]) {
+        for one in all {
+            let id = &one.of.id;
+            let told = self.finals.folder_of(id).join("told");
+            match one.now.stage {
+                Stage::BrokenOff if !self.looked => {
+                    let at = one.now.frame.map(|f| format!(" at frame {f}")).unwrap_or_default();
+                    let text = format!(
+                        "Rendering {} was broken off{at}. Render > Go On goes on where it was",
+                        one.of.title
+                    );
+                    self.desk.tell(&text, true);
+                }
+                stage if !stage.is_over() => {
+                    if !self.seen.contains(id) {
+                        self.seen.push(id.clone());
+                        let _ = std::fs::remove_file(told); // it goes on after an end
+                    }
+                }
+                stage if !told.exists() => {
+                    let _ = std::fs::write(told, ""); // else it is said again at the next start, no more
+                    self.seen.retain(|s| s != id);
+                    if stage != Stage::Stopped {
+                        self.desk.tell(&one.ended(), stage == Stage::Failed);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tidy(&self, all: &[FinalNow]) {
+        let over: Vec<&FinalNow> = all.iter().filter(|f| f.now.stage.is_over()).collect();
+        for one in &over[..over.len().saturating_sub(OLD)] {
+            let _ = self.finals.remove(&one.of.id); // the next look tries again
+        }
+        // Go On may be asked of any that didn't come to its end, but only for the newest is it worth gigabytes to go on inside a picture
+        for one in over.iter().rev().filter(|f| f.now.stage != Stage::Done).skip(1) {
+            for file in self.finals.sums_files(&one.of.id) {
+                let _ = std::fs::remove_file(file); // most often it is not there
+            }
+        }
+    }
+}
+
+impl FinalNow {
+    /// What there is to say at its end.
+    pub fn ended(&self) -> String {
+        let (one, now) = (&self.of, &self.now);
+        let place = match one.frames.len() {
+            1 => one.file(one.frames[0]),
+            _ => one.output.clone(),
+        };
+        let name = file_name(&place);
+        let took = long(now.spent);
+        match now.stage {
+            Stage::Failed if now.failed.is_empty() => format!("{name} could not be rendered: {}", now.why),
+            Stage::Failed => {
+                let some: Vec<String> = now.failed.iter().take(8).map(|(f, _)| f.to_string()).collect();
+                let more = if now.failed.len() > 8 { " and more" } else { "" };
+                let why = &now.failed[0].1;
+                format!(
+                    "{name}: these frames could not be rendered: {}{more}. {why}",
+                    some.join(", ")
+                )
+            }
+            Stage::Stopped => format!("Rendering {name} was stopped"),
+            _ if one.frames.len() == 1 => format!("{name} is rendered, in {took}"),
+            _ if now.skipped > 0 => {
+                format!(
+                    "{name}: {} pictures are rendered in {took}, and {} were there already",
+                    now.done, now.skipped
+                )
+            }
+            _ => format!("{name}: {} pictures are rendered, in {took}", now.done),
+        }
+    }
+
+    /// The whole of it, from 0 to 1.
+    pub fn part(&self) -> f64 {
+        let all = self.of.frames.len().max(1) as f64;
+        let over = self.now.done + self.now.skipped + self.now.failed.len();
+        ((over as f64 + self.now.part) / all).min(1.0)
+    }
+}
+
+/// A time as people say it.
+pub fn long(seconds: f64) -> String {
+    let all = seconds.max(0.0).round() as u64;
+    let [hours, minutes, seconds] = [all / 3600, all / 60 % 60, all % 60];
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds} s"),
+        (0, m) if m < 10 => format!("{m} min {seconds} s"),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// Starts this same program to go through all finals. It outlives us.
+fn start(finals: &Finals) -> Result<()> {
+    let program: PathBuf = std::env::current_exe().context("Orrastra can't find itself")?;
+    let mut command = Command::new(program);
+    command.arg(RENDER).arg(finals.folder());
+    let mut child = apart(&mut command)
+        .spawn()
+        .context("The process that renders can't start")?;
+    std::thread::spawn(move || child.wait()); // on Linux what nobody waits for stays in the list of processes
+    Ok(())
+}
+
+/// Below the others in line, without a window, and without anything of ours that would end it with us.
+pub fn apart(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000 | 0x4000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+}
+
+/// What scripts get to know.
+pub(crate) fn to_value(one: &FinalNow) -> Value {
+    let now = &one.now;
+    let failed = now
+        .failed
+        .iter()
+        .map(|(frame, why)| Value::List([(*frame).into(), why.as_str().into()].into()));
+    let all = [
+        ("id", one.of.id.as_ref().into()),
+        ("scene", one.of.title.as_ref().into()),
+        ("output", (&*one.of.output.to_string_lossy()).into()),
+        ("state", now.stage.word().into()),
+        ("frames", (one.of.frames.len() as i64).into()),
+        ("done", (now.done as i64).into()),
+        ("skipped", (now.skipped as i64).into()),
+        ("failed", Value::List(failed.collect())),
+        ("frame", now.frame.map_or(Value::Null, Value::from)),
+        ("part", one.part().into()),
+        ("left", now.left.map_or(Value::Null, Value::from)),
+        ("why", now.why.as_str().into()),
+    ];
+    Value::Map(all.into_iter().map(|(name, value)| (name.into(), value)).collect())
+}

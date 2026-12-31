@@ -184,6 +184,8 @@ pub struct Parts {
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
+    /// For a render, where other objects can be hidden than in the view.
+    renders: bool,
 }
 
 /// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
@@ -191,9 +193,22 @@ pub struct Parts {
 pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
+    /// Nothing, to begin with for renders: what comes of it has the objects that show there.
+    pub fn for_renders() -> Parts {
+        Parts {
+            renders: true,
+            ..Parts::default()
+        }
+    }
+
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let nodes: Vec<&Name> = seen(scene, time)
+        Parts::default().all_wanted(scene, time)
+    }
+
+    /// The same for what comes of this one next.
+    pub fn all_wanted(&self, scene: &Scene, time: Time) -> Vec<Want> {
+        let nodes: Vec<&Name> = seen(scene, time, self.renders)
             .filter_map(|(_, object)| shape_node(scene, object))
             .collect();
         let mut known = HashSet::new();
@@ -247,7 +262,7 @@ impl Parts {
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
-        let seen = seen(scene, time).map(|(id, object)| {
+        let seen = seen(scene, time, old.renders).map(|(id, object)| {
             while left.next_if(|p| p.object < *id).is_some() {}
             let before = left.next_if(|p| p.object == *id);
             let is_same = |before: &&Arc<Part>| before.alone.as_ref().is_some_and(|was| Arc::ptr_eq(was, object));
@@ -453,6 +468,7 @@ impl Parts {
             behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
+            renders: old.renders,
         })
     }
 
@@ -663,10 +679,19 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.
-fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
-    let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    let (now, blinks) = (at(time).object, scene.all_driven(&["view", "viewport"]));
+fn seen(scene: &Scene, time: Time, renders: bool) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+    let (sight, switches) = if renders {
+        ("render", &["render"][..])
+    } else {
+        ("view", &["view", "viewport"][..])
+    };
+    let (all, shown) = (scene.objects().iter(), scene.all_shown(sight));
+    let (now, blinks) = (at(time).object, scene.all_driven(switches));
+    let only = if renders { scene.renders_only() } else { None };
     all.filter(move |(id, object)| {
+        if only.is_some_and(|only| !only.iter().any(|o| o.text() == Some(id))) {
+            return false;
+        }
         if blinks(object.all()) {
             shown(&now(scene, id, object, time))
         } else {

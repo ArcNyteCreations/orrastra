@@ -25,13 +25,21 @@ const PATIENCE: Duration = Duration::from_millis(4);
 /// How long a view glides, in seconds.
 const GLIDES: f64 = 0.2;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxFor {
+    /// The view fills with it.
+    Zoom,
+    /// Renders make only that part of the camera's picture.
+    Region,
+}
+
 /// What a hand is doing to the views.
 #[derive(Default)]
 pub(crate) struct Hand {
     grip: Option<Grip>,
     pub walk: Option<Walk>,
-    /// The next box is zoomed to.
-    pub zooms: bool,
+    /// What the next box is for, when it doesn't pick.
+    pub boxes: Option<BoxFor>,
     /// What the wheel zooms to, while the mouse stays there: a point of the scene.
     wheel: Option<([f32; 2], V3)>,
     /// When a 3D mouse moved the view last.
@@ -143,7 +151,7 @@ impl Inside {
 
     /// The view the hand is busy in is not seen any more.
     pub(crate) fn let_go_of_view(&mut self) {
-        (self.hand.grip, self.hand.walk, self.hand.zooms) = (None, None, false);
+        (self.hand.grip, self.hand.walk, self.hand.boxes) = (None, None, None);
         self.picking.start = None;
     }
 
@@ -404,7 +412,12 @@ impl Inside {
                 };
                 self.center(i, spot(ui, view, mouse), parts);
             }
-            Task::ZoomBox => self.hand.zooms = true,
+            Task::ZoomBox => self.hand.boxes = Some(BoxFor::Zoom),
+            Task::RenderRegion if self.look.views[i].through.is_none() => self.desk.tell(
+                "A region is a part of the camera's picture. Pick the camera and look through it first: View > Look Through Object",
+                true,
+            ),
+            Task::RenderRegion => self.hand.boxes = Some(BoxFor::Region),
             Task::Walk if self.look.views[i].locked => self.desk.tell("Turning is locked in this view", true),
             Task::Walk => {
                 let mut before = self.look.views[i].clone();
@@ -760,6 +773,7 @@ impl Inside {
 
     /// Moves a view by hand: it stops gliding, and the object it looks through goes along or is left.
     fn moved(&mut self, view: usize, how: impl FnOnce(&mut Camera)) {
+        self.desk.hand_moves();
         let look = &mut self.look.views[view];
         look.glide = None;
         how(&mut look.camera);
@@ -1094,9 +1108,12 @@ impl Inside {
         if look.xray {
             all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));
         }
-        if self.hand.zooms {
-            all.push("Draw a box to fill the view with it. Escape: don't".into());
-        }
+        all.extend(self.hand.boxes.map(|what| match what {
+            BoxFor::Zoom => "Draw a box to fill the view with it. Escape: don't".into(),
+            BoxFor::Region => {
+                "Draw a box: renders make only this part. Outside the picture: all of it. Escape: don't".into()
+            }
+        }));
         if look.alone.is_some() {
             all.push("Not all objects are shown here. / shows them".into());
         }

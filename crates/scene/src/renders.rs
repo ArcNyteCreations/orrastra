@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How a scene wants to be rendered: how large, how clean, which frames, and into which files.
+
+use std::sync::LazyLock;
+
+use crate::{Kind, Map, Name, Range, Scene, Setting, Value};
+
+/// Where its settings lie in the file.
+const RENDER: &str = "render";
+const ONLY: &str = "render_only";
+
+/// The settings of renders with the box each is shown in. A scene that says nothing means their defaults, so those never change.
+pub fn render_settings() -> &'static [(&'static str, Setting)] {
+    &ALL
+}
+
+static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
+    let one = |id: &str, name: &str, help: &str, unit: &str, kind, default| Setting {
+        id: id.into(),
+        name: name.into(),
+        help: help.into(),
+        unit: unit.into(),
+        kind,
+        default,
+    };
+    let number = |[min, max]: [f64; 2], usual, step, decimals| {
+        Kind::Number(Range {
+            min,
+            max,
+            usual: Some(usual),
+            step,
+            decimals,
+            whole: decimals == 0,
+        })
+    };
+    let words = |all: &[&str]| Kind::Choice(all.iter().map(|w| Name::from(*w)).collect());
+    let share = || number([0.0, 1.0], [0.0, 1.0], 0.01, 4);
+    let size = || number([16.0, 16384.0], [16.0, 4096.0], 2.0, 0);
+    let switch = |id, name, help, on: bool| one(id, name, help, "", Kind::Switch, on.into());
+    vec![
+        (
+            "Render Size",
+            one("width", "Width", "Of the picture, in pixels", "px", size(), 1920.into()),
+        ),
+        (
+            "Render Size",
+            one(
+                "height",
+                "Height",
+                "Of the picture, in pixels",
+                "px",
+                size(),
+                1080.into(),
+            ),
+        ),
+        (
+            "Render Size",
+            one(
+                "percent",
+                "Scale",
+                "Of the width and height: 50 for a quick try",
+                "%",
+                number([1.0, 1000.0], [10.0, 200.0], 1.0, 0),
+                100.into(),
+            ),
+        ),
+        (
+            "Render Size",
+            one(
+                "pixel_aspect",
+                "Pixel Aspect",
+                "How wide a pixel is seen for its height: 2 for pictures that a cinema stretches to twice their width",
+                "",
+                number([0.1, 10.0], [0.5, 2.0], 0.01, 3),
+                1.0.into(),
+            ),
+        ),
+        (
+            "Render Region",
+            switch(
+                "region",
+                "Render Region",
+                "Only the part of the picture set below",
+                false,
+            ),
+        ),
+        (
+            "Render Region",
+            switch(
+                "region_crop",
+                "Crop to Region",
+                "The file holds the region alone, and an EXR says where it lies. Off: the rest of the picture is what the file had there before, or black",
+                false,
+            ),
+        ),
+        (
+            "Render Region",
+            one(
+                "region_x0",
+                "Left",
+                "Where the region begins, as a share of the width",
+                "",
+                share(),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Region",
+            one(
+                "region_y0",
+                "Top",
+                "Where the region begins, as a share of the height",
+                "",
+                share(),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Region",
+            one(
+                "region_x1",
+                "Right",
+                "Where the region ends, as a share of the width",
+                "",
+                share(),
+                1.0.into(),
+            ),
+        ),
+        (
+            "Render Region",
+            one(
+                "region_y1",
+                "Bottom",
+                "Where the region ends, as a share of the height",
+                "",
+                share(),
+                1.0.into(),
+            ),
+        ),
+        (
+            "Render Region",
+            one(
+                "overscan",
+                "Overscan",
+                "So much more on each side, for shakes and lens effects that are put on later. An EXR says which part is the picture; other \
+                 files get larger. A region has none",
+                "%",
+                number([0.0, 100.0], [0.0, 20.0], 1.0, 1),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Frames",
+            one(
+                "frame_step",
+                "Step",
+                "An animation renders every so many frames",
+                "",
+                number([1.0, 1000.0], [1.0, 10.0], 1.0, 0),
+                1.into(),
+            ),
+        ),
+        (
+            "Render Frames",
+            one(
+                "frame_list",
+                "Only These",
+                "An animation renders only these frames: 1, 5, 10-20 or 1-48x2. Empty: all of the scene",
+                "",
+                Kind::Text,
+                "".into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "spp",
+                "Samples",
+                "Paths of light for each pixel. Four times as many halve the grain",
+                "",
+                number([1.0, 65536.0], [1.0, 4096.0], 1.0, 0),
+                256.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "max_bounces",
+                "Bounces",
+                "How many surfaces light comes to at most",
+                "",
+                number([0.0, 64.0], [1.0, 32.0], 1.0, 0),
+                12.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "time_limit",
+                "Time Limit",
+                "Each picture stops after so long, however clean it is. 0 is no limit",
+                "s",
+                number([0.0, 604_800.0], [0.0, 600.0], 1.0, 1),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "seed",
+                "Seed",
+                "Another number gives other grain",
+                "",
+                number([0.0, 2_147_483_647.0], [0.0, 1000.0], 1.0, 0),
+                0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            switch(
+                "animate_seed",
+                "Animate Seed",
+                "Each frame has other grain, so it doesn't stick to the screen",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            one(
+                "output",
+                "Render File",
+                "Beside the scene's file unless it says a drive. #### is the frame with so many digits; also {scene}, {camera}, {date} and \
+                 {version}, the next number that is free. It ends in .exr, .png, .tif or .jpg",
+                "",
+                Kind::Text,
+                "renders/{scene}_####.exr".into(),
+            ),
+        ),
+        (
+            "Render File",
+            one(
+                "exr_codec",
+                "EXR Compression",
+                "All but B44 and Pxr24 keep every number. PIZ is the smallest for grainy pictures",
+                "",
+                words(&["zip", "zips", "piz", "rle", "none", "pxr24", "b44", "b44a"]),
+                "zip".into(),
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "exr_half",
+                "Half",
+                "Colors in an EXR have 16 bits in place of 32: half the size, and fine for grading. Depth and numbers of objects keep 32",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            one(
+                "bits",
+                "Bits",
+                "For each color, in PNG and TIFF",
+                "",
+                words(&["8", "16"]),
+                "8".into(),
+            ),
+        ),
+        (
+            "Render File",
+            one(
+                "quality",
+                "JPEG Quality",
+                "JPEG always loses a little",
+                "",
+                number([1.0, 100.0], [50.0, 100.0], 1.0, 0),
+                90.into(),
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "layers",
+                "Layers",
+                "An EXR also has the depth, the way surfaces face and the number of each object, under Blender's names",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "preview",
+                "PNG Beside EXR",
+                "Also writes the picture as it looks on the screen",
+                true,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "overwrite",
+                "Overwrite",
+                "Off: an animation renders only the frames that are missing or broken",
+                true,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "placeholders",
+                "Placeholders",
+                "An empty file takes the place of a frame while it renders, so several PCs can share an animation",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "metadata",
+                "Say How It Was Made",
+                "The files name the scene, frame, camera, size, samples and time. Never a person or a folder",
+                true,
+            ),
+        ),
+        (
+            "Render File",
+            one("note", "Note", "Goes into the files too", "", Kind::Text, "".into()),
+        ),
+    ]
+});
+
+impl Scene {
+    fn render(&self) -> Option<&Map> {
+        self.top(RENDER)?.map()
+    }
+
+    /// The only objects that its renders show. Said in the copy of a scene that is rendered, never in a person's own.
+    pub fn renders_only(&self) -> Option<&[Value]> {
+        self.top(ONLY).and_then(Value::list)
+    }
+
+    pub fn render_only<'a>(&mut self, objects: impl IntoIterator<Item = &'a Name>) {
+        let all = objects.into_iter().map(|o| Value::Text(o.clone())).collect::<Vec<_>>();
+        self.set_top(ONLY, Value::List(all.into()));
+    }
+
+    /// The value of one of [`render_settings`]: the default where the file says nothing we know.
+    pub fn render_setting(&self, id: &str) -> &Value {
+        let (_, setting) = ALL.iter().find(|(_, s)| *s.id == *id).expect("it is one of ours");
+        // the old app had the later ones in a list of their own inside the first
+        let said = self
+            .render()
+            .and_then(|all| all.get(id).or_else(|| all.map("options")?.get(id)));
+        said.filter(|v| setting.refuses(v).is_none())
+            .unwrap_or(&setting.default)
+    }
+
+    pub fn set_render(&mut self, id: &str, value: Value) {
+        let mut all = self.render().cloned().unwrap_or_default();
+        all.set(id, value);
+        self.set_top(RENDER, Value::Map(all));
+    }
+}

@@ -108,6 +108,7 @@ get_objects
 get_objects.names - None
 get_parts
 get_picked
+get_render_settings
 glide
 go_layout
 go_modeling
@@ -207,6 +208,8 @@ parent_to_empty.objects - None
 parent_without_inverse
 parent_without_inverse.objects - None
 parent_without_inverse.to - None
+pause_render
+pause_render.render - None
 pick_collections
 pick_collections.collections - None
 pick_empties
@@ -224,6 +227,8 @@ remove_custom.owner - None
 remove_from_collection
 remove_from_collection.collections - None
 remove_from_collection.objects - None
+remove_render
+remove_render.render - None
 remove_script
 remove_script.name - ""
 remove_view
@@ -237,8 +242,46 @@ rename_collection.label - ""
 rename_view
 rename_view.label - ""
 rename_view.name - ""
+render_animation
+render_animation.anyway - False
+render_animation.eye - None
+render_animation.frames - None
+render_animation.height px None
+render_animation.output - None
+render_animation.spp - None
+render_animation.width px None
+render_final
+render_final.anyway - False
+render_final.eye - None
+render_final.frames - None
+render_final.height px None
+render_final.output - None
+render_final.spp - None
+render_final.width px None
+render_sooner
+render_sooner.render - None
+render_still
+render_still.anyway - False
+render_still.at - None
+render_still.eye - None
+render_still.height px None
+render_still.output - None
+render_still.spp - None
+render_still.width px None
+render_view
+render_view.anyway - False
+render_view.at - None
+render_view.eye - None
+render_view.height px None
+render_view.output - None
+render_view.spp - None
+render_view.width px None
+renders
+renders.wait - False
 repeat_last
 reset_console
+resume_render
+resume_render.render - None
 roll_left
 roll_right
 rotate
@@ -314,6 +357,34 @@ set_origin
 set_origin.at m [0.0, 0.0, 0.0]
 set_origin.objects - None
 set_origin.rotation ° None
+set_render_settings
+set_render_settings.animate_seed - None
+set_render_settings.bits - None
+set_render_settings.exr_codec - None
+set_render_settings.exr_half - None
+set_render_settings.frame_list - None
+set_render_settings.frame_step - None
+set_render_settings.height px None
+set_render_settings.layers - None
+set_render_settings.max_bounces - None
+set_render_settings.metadata - None
+set_render_settings.note - None
+set_render_settings.output - None
+set_render_settings.overwrite - None
+set_render_settings.percent % None
+set_render_settings.placeholders - None
+set_render_settings.preview - None
+set_render_settings.quality - None
+set_render_settings.region - None
+set_render_settings.region_crop - None
+set_render_settings.region_x0 - None
+set_render_settings.region_x1 - None
+set_render_settings.region_y0 - None
+set_render_settings.region_y1 - None
+set_render_settings.seed - None
+set_render_settings.spp - None
+set_render_settings.time_limit s None
+set_render_settings.width px None
 set_switch
 set_switch.children - False
 set_switch.collections - None
@@ -333,12 +404,15 @@ show_collection_too.number - 1
 show_empties
 show_only_collection
 show_only_collection.number - 1
+show_renders
 show_shapes
 slide_down
 slide_left
 slide_right
 slide_up
 stop_jobs
+stop_render
+stop_render.render - None
 stop_script
 to_deltas
 to_deltas.objects - None

@@ -378,6 +378,7 @@ impl Manager {
                         self.ends = None;
                         return true;
                     }
+                    Some(Told::Waits) => self.show_frames(),
                     Some(Told::Failed(why)) => {
                         let at = self.at.take().expect("just seen");
                         self.fail(&at.wanted.wish, &why);
@@ -767,7 +768,9 @@ impl Manager {
         while let Some(at) = &self.at {
             let left = until.saturating_duration_since(Instant::now());
             match from.recv_timeout(left) {
-                Ok(Message::Told(number, told)) if number == at.number && !matches!(told, Some(Told::Frame(..))) => {
+                Ok(Message::Told(number, told))
+                    if number == at.number && !matches!(told, Some(Told::Frame(..) | Told::Waits)) =>
+                {
                     self.at = None;
                 }
                 Ok(_) => {}

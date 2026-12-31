@@ -26,7 +26,7 @@ mod tracer;
 mod tree;
 pub mod trials;
 
-pub use camera::{Bend, Projection, Ray, View};
+pub use camera::{Bend, Part, Projection, Ray, View};
 pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use screen::{Lay, ToScreen};

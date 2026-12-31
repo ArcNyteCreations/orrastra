@@ -23,6 +23,7 @@ pub mod outside;
 mod piece;
 mod places;
 mod recipes;
+mod renders;
 mod scene;
 mod stamp;
 mod steps;
@@ -51,6 +52,7 @@ pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, o
 pub use piece::ON_CANVAS;
 pub use piece::replace_names;
 pub use places::{Moment, Places, keep};
+pub use renders::render_settings;
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};
 pub use stamp::Stamp;
 pub use table::Table;

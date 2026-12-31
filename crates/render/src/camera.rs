@@ -23,6 +23,16 @@ pub struct View {
     pub bend: Bend,
     /// How dark the corners get: 0 not at all, 1 as with a simple lens.
     pub falloff: f64,
+    /// Only a part of the picture is made, or more than all of it.
+    pub part: Option<Part>,
+}
+
+/// A part of a picture, in pixels. Those that are made are the same as in the whole one, to the bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub whole: [u32; 2],
+    /// Its upper left corner. Below 0 it begins outside.
+    pub begin: [i32; 2],
 }
 
 /// How a camera lays what is around it on a flat picture. All angles are in radians.
@@ -83,7 +93,16 @@ impl View {
             clip: [0.0, f64::INFINITY],
             bend: Bend::default(),
             falloff: 0.0,
+            part: None,
         }
+    }
+
+    /// The size of the whole picture when this one has `size`, and where in it that begins.
+    fn whole(&self, size: [u32; 2]) -> Part {
+        self.part.unwrap_or(Part {
+            whole: size,
+            begin: [0; 2],
+        })
     }
 
     /// The point the card counts from. It is near the eye, where its numbers have to be finest, and stays the same for small moves.
@@ -98,6 +117,8 @@ impl View {
 
     /// What this place on a picture shows, in pixels from its upper left corner. `None` where it shows nothing.
     pub fn ray(&self, size: [u32; 2], place: [f64; 2]) -> Option<Ray> {
+        let Part { whole: size, begin } = self.whole(size);
+        let place = [0, 1].map(|k| place[k] + f64::from(begin[k]));
         let high = self.high(size);
         let [u, v] = [place[0] / f64::from(size[0]), 1.0 - place[1] / f64::from(size[1])];
         let p = self.bend.at([2.0 * u - 1.0, (2.0 * v - 1.0) * high]);
@@ -158,6 +179,7 @@ impl View {
     }
 
     pub(crate) fn on_card(&self, middle: [f64; 3], size: [u32; 2]) -> ViewOnCard {
+        let Part { whole: size, begin } = self.whole(size);
         let small = |v: [f64; 2]| v.map(|x| x as f32);
         let [right, up, back] = self.axes.map(|a| a.map(|x| x as f32));
         let high = self.high(size);
@@ -202,6 +224,8 @@ impl View {
             grows: grows as f32,
             bends: (self.bend != Bend::default()).into(),
             number: std::array::from_fn(|i| number.get(i).map_or(0.0, |x| *x as f32)),
+            whole: size,
+            begin,
         }
     }
 }
@@ -284,6 +308,13 @@ mod tests {
         for view in [
             eye,
             View { bend, ..eye },
+            View {
+                part: Some(Part {
+                    whole: [80, 60],
+                    begin: [-4, 15],
+                }),
+                ..eye
+            },
             of(Projection::Flat { half: 2.0, before: 5.0 }),
             of(Projection::Globe {
                 up: [-1.2, 1.4],

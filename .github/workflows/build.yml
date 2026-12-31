@@ -109,7 +109,7 @@ jobs:
           cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
           cp licences/cutting.txt cutting/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
-          cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
+          cp target/release/orrastra.exe target/release/orrastra-run.exe target/release/orrastra-render.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
           cp target/release/orrastra-mcp.exe target/release/orrastra-wall.exe dist/
           mkdir -p dist/FONT_AND_ICON_LICENCES

@@ -82,7 +82,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     Lights* lights = e.subject.lights;
     uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state);
     uint2 pixel = pixel_of(p.pixel);
-    Chance chance = chance_of(pixel, sample, e.seed);
+    Chance chance = chance_at(e, pixel, sample);
     Asked a = asked(p);
     Given* given = e.pixels.given + place_of(e, p.pixel);
     bool gives_out = sample == 0 && bounce == 0 && p.passed == 0;
@@ -100,7 +100,7 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     if (gives_out)
     {
         Looks looks_ = given_of(surface, spot);
-        given.depth = on_picture(e.view, e.pixels.size, spot.at).z;
+        given.depth = on_picture(e.view, spot.at).z;
         given.facing = pack_way16(spot.up);
         given.color = pack_color(looks_.color);
         given.shine = pack_color(looks_.shine);
@@ -223,7 +223,7 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     if (any(at >= e.pixels.size)) return;
     Subject* s = &e.subject;
     float share;
-    Asked a = camera_ray(e.view, e.pixels.size, at, 0.5, 0.5, 0.0, share);
+    Asked a = camera_ray(e.view, at, 0.5, 0.5, 0.0, share);
     Met met;
     Stand stand;
     W.meet(s, a, met, stand);

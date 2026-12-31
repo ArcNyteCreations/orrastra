@@ -3,7 +3,7 @@
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, saved as saved_selections};
-use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, unit_settings};
+use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, render_settings, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
@@ -58,6 +58,11 @@ impl Form {
         };
         for s in own {
             values.set(&s.id, now.scene.own_setting(s));
+        }
+        if command.id == "set_render_settings" {
+            for (_, s) in render_settings() {
+                values.set(&s.id, now.scene.render_setting(&s.id).clone());
+            }
         }
         Form {
             names,
@@ -128,6 +133,7 @@ impl Inside {
         self.memory_box(ui, whole);
         self.messages_box(ui, whole);
         self.jobs_box(ui, whole);
+        self.renders_box(ui, whole);
         self.help_box(ui, whole);
         self.about_box(ui, whole);
         self.broke_box(ui, whole);
@@ -409,23 +415,19 @@ impl Inside {
         }
     }
 
-    /// Asks before something is lost: what is not saved, and with `running` what would stop.
-    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, running: &[String]) -> Option<Answer> {
+    /// Asks before something is lost: what is not saved, and tells what stops or goes on.
+    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, told: &[String]) -> Option<Answer> {
         let id = Id::of("leave");
         if !ui.is_open(id) {
             return Some(Answer::Cancel);
         }
         let changed = self.now.changed();
-        if !changed && running.is_empty() {
+        if !changed && told.is_empty() {
             ui.shut();
             return Some(Answer::DontSave); // it was saved meanwhile
         }
-        let stops = match running {
-            [] => None,
-            [one] => Some(format!("{one} is still running, and stops.")),
-            [one, more @ ..] => Some(format!("{one} and {} more are still running, and stop.", more.len())),
-        };
-        let area = middle(whole, 440.0, if changed && stops.is_some() { 146.0 } else { 122.0 });
+        let lines = usize::from(changed) + told.len();
+        let area = middle(whole, 480.0, 98.0 + 24.0 * lines as f32);
         let mut answer = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -436,8 +438,10 @@ impl Inside {
             };
             ui.label(inner.top(24.0), &ask, Face::Strong, t::TITLE, t::TEXT);
             let lost = changed.then(|| "What changed since the last save is lost otherwise.".to_owned());
-            for more in lost.into_iter().chain(stops) {
-                ui.label(inner.top(24.0), &more, Face::Plain, t::BODY, t::TEXT_FAINT);
+            for more in lost.iter().chain(told) {
+                let line = inner.top(24.0);
+                ui.label(line, more, Face::Plain, t::BODY, t::TEXT_FAINT);
+                ui.say(id.and(&**more), Role::Label, more, line, |_| {});
             }
             let mut row = inner.cut_bottom(30.0);
             if changed {

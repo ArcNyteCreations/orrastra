@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, shown_settings,
-    view_settings, with_ids, with_labels,
+    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, output_now,
+    shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
-    color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
+    color_settings, constraint_of, is_id, lengths, object_settings, render_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -431,6 +431,22 @@ impl Inside {
                 unit_settings().iter().collect(),
                 true,
             );
+            for (part, all) in render_parts() {
+                let before = lines.all.len();
+                self.part(&mut lines, Of::Scene(&scene), part, all, false);
+                let is_file = |l: &Line| matches!(l, Line::Set(_, s, _) if *s.id == *"output");
+                if let Some(i) = lines.all[before..].iter().position(is_file) {
+                    // where that is, or what is wrong with it, while it is typed
+                    let said = output_now(&self.now, self.time().frame);
+                    let text = said.as_ref().map_or_else(|e| format!("{e:#}"), |file| file.clone());
+                    let text = fitted(ui, &text, side.w - 36.0).into_iter().map(|line| match &said {
+                        Ok(_) => Line::Note(line),
+                        Err(_) => Line::Wrong(line, t::WARNING),
+                    });
+                    let at = before + i + 1;
+                    lines.all.splice(at..at, text);
+                }
+            }
             self.part(
                 &mut lines,
                 Of::Scene(&scene),
@@ -1003,6 +1019,7 @@ impl Inside {
             }
             Of::Object(_, object) => object.setting(&s.id),
             Of::Rule(.., c) => c.setting(&s.id),
+            Of::Scene(scene) if of_render(&s.id).is_some() => return Some(scene.render_setting(&s.id).clone()),
             Of::Scene(scene) => return Some(scene.own_setting(s)),
             Of::Viewing(all) => all.get(&s.id),
             Of::Custom(_, all) => all.iter().find(|(own, _)| own.id == s.id).map(|(_, value)| value),
@@ -1066,7 +1083,8 @@ impl Inside {
             }
             Of::Scene(_) => {
                 for (i, param) in params.iter().enumerate() {
-                    let s = unit_settings().iter().chain(color_settings()).find(|s| s.id == *param);
+                    let own = unit_settings().iter().chain(color_settings()).find(|s| s.id == *param);
+                    let s = own.or_else(|| of_render(param));
                     let value = match (how, &value) {
                         ("default", _) => s.map_or(Value::Null, |s| s.default.clone()),
                         (_, Value::List(l)) => l.get(i).cloned().unwrap_or(Value::Null),
@@ -1948,10 +1966,28 @@ enum Do {
     Help,
 }
 
+/// A setting of renders, by its id.
+fn of_render(id: &str) -> Option<&'static Setting> {
+    render_settings().iter().map(|(_, s)| s).find(|s| *s.id == *id)
+}
+
+/// The settings of renders in their parts, by the names those have in the panel.
+fn render_parts() -> Vec<(&'static str, Vec<&'static Setting>)> {
+    let mut parts: Vec<(&str, Vec<&Setting>)> = vec![];
+    for (part, setting) in render_settings() {
+        match parts.last_mut().filter(|(last, _)| last == part) {
+            Some((_, all)) => all.push(setting),
+            None => parts.push((part, vec![setting])),
+        }
+    }
+    parts
+}
+
 /// The command that changes one of the scene's own settings.
 fn sets_own(id: &str) -> &'static str {
     match color_settings().iter().any(|s| *s.id == *id) {
         true => "set_colors",
+        false if of_render(id).is_some() => "set_render_settings",
         false => "set_units",
     }
 }

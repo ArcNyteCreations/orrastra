@@ -319,6 +319,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
         ),
         (
+            "set_render_settings",
+            args([
+                ("spp", 64.into()),
+                ("output", "shot_####.exr".into()),
+                ("region", true.into()),
+            ]),
+        ),
+        ("clear_render_region", args([])),
+        (
             "set_colors",
             args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
         ),
@@ -1391,9 +1400,9 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; and how
-            // every type of node is added, which are found as nodes.
+            // every type of node is added, which are found as nodes. Scripts of the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
-                || ["keep_bakes", "select_parts", "add_step", "add_object"].contains(&c.id),
+                || ["keep_bakes", "select_parts", "add_step", "add_object", "render_final"].contains(&c.id),
             "{} has no place on screen",
             c.id
         );

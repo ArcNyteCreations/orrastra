@@ -114,6 +114,28 @@ impl Inside {
         rect(x as f32, y as f32, w as f32, h as f32)
     }
 
+    /// Renders make only what is in this box from now on, or all of the picture when it lies outside.
+    pub(crate) fn render_region(&mut self, area: Rect, of: Rect) {
+        let Some((seen, aspect)) = self.seen_through(self.look.at) else {
+            return;
+        };
+        let frame = self.framed(area, aspect, seen.shift);
+        let share = |at: f32, from: f32, long: f32| f64::from(((at - from) / long).clamp(0.0, 1.0));
+        let [x0, x1] = [of.x, of.right()].map(|x| share(x, frame.x, frame.w));
+        let [y0, y1] = [of.y, of.bottom()].map(|y| share(y, frame.y, frame.h));
+        if x0 == x1 || y0 == y1 {
+            return self.desk.run("clear_render_region", []);
+        }
+        let to = [
+            ("region", true.into()),
+            ("region_x0", x0.into()),
+            ("region_y0", y0.into()),
+            ("region_x1", x1.into()),
+            ("region_y1", y1.into()),
+        ];
+        self.desk.run("set_render_settings", to);
+    }
+
     /// The frame of the camera's picture, what is outside it darker, and the lines to compose by.
     pub(crate) fn camera_frame(&self, ui: &mut Ui, view: usize, area: Rect) {
         let Some((seen, aspect)) = self.seen_through(view) else {
@@ -175,6 +197,11 @@ impl Inside {
         }
         if let Some(crop) = viewing.crop(aspect) {
             edge(ui, part(crop), t::AMBER);
+        }
+        let render = |id| self.now.scene.render_setting(id);
+        if *render("region") == true.into() {
+            let ends = ["region_x0", "region_y0", "region_x1", "region_y1"];
+            edge(ui, part(ends.map(|id| render(id).number().unwrap_or(0.0))), t::WARNING);
         }
         if viewing.is("border") {
             edge(ui, frame, t::TEXT.thin(0.8));
