@@ -523,3 +523,51 @@ fn one_endless_sum_ends_too() {
     assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
     assert!(home.script("app.add_cube()").0);
 }
+
+/// After a crash an AI's steps are still its own, the word that lets it in is in no file that stays, and what it takes back is never
+/// a step of an earlier run.
+#[test]
+fn what_an_ai_did_comes_back_after_a_crash() {
+    let home = Home::new("crash");
+    home.script("app.add_cube()");
+    home.script("app.add_cone()");
+    home.person("add_sphere");
+    home.person("undo");
+    assert!(home.ask("take_back", "{}").0);
+    let paper = fs::read_dir(home.folder.join("local/ai")).unwrap().next().unwrap();
+    let Value::Map(paper) = Value::read(&fs::read_to_string(paper.unwrap().path()).unwrap()).unwrap() else {
+        panic!("no paper")
+    };
+    let word = paper.text("word").unwrap().clone();
+    assert!(home.desk.flush(Duration::from_secs(20)));
+    let session = home.desk.session().unwrap();
+    home.desk.break_off().unwrap();
+    for file in fs::read_dir(&session).unwrap().flatten().filter(|f| f.path().is_file()) {
+        let bytes = fs::read(file.path()).unwrap_or_default(); // Windows gives a locked file to nobody
+        assert!(!String::from_utf8_lossy(&bytes).contains(&*word), "{:?}", file.path());
+    }
+
+    let folders = Folders {
+        person: home.folder.join("person"),
+        local: home.folder.join("local"),
+    };
+    let next = Home {
+        folder: home.folder.join("next"),
+        desk: Desk::open_in(Some(folders), Start::default(), || {}),
+    };
+    let before = next.desk.now().version;
+    next.desk.recover(&session, before);
+    let began = Instant::now();
+    while next.desk.now().version == before {
+        assert!(began.elapsed() < Duration::from_secs(20), "{:?}", next.desk.notice());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(next.desk.now().scene.objects().len(), 1);
+    let history = next.desk.history();
+    assert!(matches!(history.done[..], [(_, Who::Ai(0))]), "{:?}", history.done);
+
+    next.desk.ai().turn(&next.desk, true);
+    let window = windows(&home.folder.join("local/ai")).remove(0);
+    let (good, said) = asked(&window, "Tester", "take_back", "{}");
+    assert!(!good && next.desk.now().scene.objects().len() == 1, "{said}");
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_scene::{Map, Name, Scene, Stamp, Value};
 
 use super::host::{Said, Turn};
 use super::log::LineKind;
@@ -15,7 +15,7 @@ use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
 use crate::commands::{Args, Command, Run, unknown};
-use crate::desk::{Asked, OnDisk, Put, answer, number};
+use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
 /// Tools and questions one script may use. All of them are kept until it ends, in case they have to be done again on a
@@ -283,8 +283,9 @@ impl Work {
             }
             "load_scene" => {
                 let path = self.path(args.text("path"))?;
-                let (scene, path) = orrastra_scene::one_file::open_any(&path, |_| Ok(()))?;
-                self.go_to(scene, Some(path))?;
+                self.desk.after_saves(|| Ok(()))?;
+                let (scene, path, stamp) = open_any(&path, |_| Ok(()))?;
+                self.go_to(scene, Some((path, stamp)))?;
             }
             "new_scene" => self.go_to(Scene::new(), None)?,
             "open_practice" => self.go_to(crate::hall(), None)?,
@@ -311,22 +312,38 @@ impl Work {
         } else {
             self.desk.whole(state)
         };
-        let (turn, _) = self.desk.write_file(&scene, &path, state.source())?;
+        if let Some(mine) = self
+            .edit
+            .saved
+            .as_ref()
+            .filter(|s| self.opened && s.path.as_ref() == Some(&path))
+            && let Some(stamp) = &mine.stamp
+        {
+            ensure!(
+                !path.exists() || stamp.still(&path)?,
+                "Someone else changed {} since this script opened it",
+                path.display()
+            );
+        }
+        let opened = (!self.opened).then_some(state.opened);
+        let (turn, wrote) = self.desk.write_file(&scene, &path, state.source(), opened)?;
         state.file = Some(path.clone());
         self.edit.saved = Some(OnDisk {
             path: Some(path.clone()),
             turn,
+            stamp: wrote.stamp,
             newest: true,
         });
         self.wrote.push(path);
         Ok(())
     }
 
-    fn go_to(&mut self, scene: Scene, file: Option<PathBuf>) -> Result<()> {
+    fn go_to(&mut self, scene: Scene, file: Option<(PathBuf, Option<Stamp>)>) -> Result<()> {
         ensure!(
             self.opened || !self.from.changed() || self.edit.saved.as_ref().is_some_and(|s| s.newest),
             "The open scene has changes that are not saved. Save them first, with app.save() or by hand"
         );
+        let (file, stamp) = file.unzip();
         let mut edit = Edit::new(State::clone(&self.from));
         edit.frame = self.edit.frame;
         *edit.scene() = scene;
@@ -335,6 +352,7 @@ impl Work {
         edit.saved = Some(OnDisk {
             path: file.clone(),
             turn: 0,
+            stamp: stamp.flatten(),
             newest: true,
         });
         (edit.state.file, edit.state.beside, edit.state.older) = (file, None, false);
@@ -350,9 +368,11 @@ impl Work {
     pub fn put(self, name: &str, who: Who) -> Result<()> {
         if self.opened {
             let state = self.edit.state;
+            let (stamp, saved) = self.edit.saved.map_or((None, false), |s| (s.stamp, s.newest));
             let put = Put {
                 file: state.file,
-                saved: self.edit.saved.as_ref().is_some_and(|s| s.newest),
+                stamp,
+                saved,
                 ..Put::new(state.scene)
             };
             self.desk.put(put, self.from.version);

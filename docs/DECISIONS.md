@@ -64,6 +64,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
 - **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **What a crash could cost is kept beside the person's file, never in it** (stage 2): in the local app folder of their PC, which no cloud folder copies. Closed sessions stay seven days, so *Don't Save* by mistake can be taken back.
+- **A journal of changes in our file's own form** (stage 2), one line of text for each step, and not a database: it can be read by eye, a cut line costs only itself, and it is written by adding to the end.
+- **Orrastra doesn't hold up Windows when it shuts down** (stage 2). It writes for four seconds at most and lets it go on, because nothing is lost and the next start offers it.
 - **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
   installed. What an AI writes gets a real wall.
 - **Scripts of an AI run in Monty, not in a Python that is shut in from outside** (stage 2). A fence around Python has holes that depend on the system; a language that has no word for a file has none. It has no NumPy and only a part of Python's library, and says so. If that turns out too little: our Python in a Windows app container.

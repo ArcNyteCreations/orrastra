@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a person does in the window with mouse and keys, and what they get.
 
+#[path = "window/recover.rs"]
+mod recover;
 mod stage;
 
 use std::sync::Arc;

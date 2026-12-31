@@ -12,6 +12,8 @@ mod open;
 mod outside;
 mod play;
 mod registry;
+#[cfg(windows)]
+mod shutdown;
 mod trouble;
 
 use std::collections::BTreeMap;
@@ -58,6 +60,7 @@ fn run() -> Result<()> {
     let start = Start {
         safe: has("--safe"),
         offline: has("--offline"),
+        ..Start::default()
     };
     let mut events = EventLoop::with_user_event();
     #[cfg(windows)]
@@ -67,10 +70,20 @@ fn run() -> Result<()> {
     #[cfg(windows)]
     let _ = devices.set(to.clone()); // the only time
     let awake = Arc::new(AtomicBool::new(false));
+    // what the trial does is nobody's work, so it is not kept among the person's
+    let own = trial && std::env::var_os("ORRASTRA_HOME").is_none();
+    let aside = own.then(|| std::env::temp_dir().join(format!("orrastra-trial-{}", std::process::id())));
+    let folders = match &aside {
+        Some(aside) => Some(Folders {
+            person: aside.join("person"),
+            local: aside.join("local"),
+        }),
+        None => Folders::usual(),
+    };
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open_in(Folders::usual(), start, move || {
+        Desk::open_in(folders, start, move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
@@ -96,17 +109,25 @@ fn run() -> Result<()> {
         trial: trial.then_some(file),
     };
     let ran = events.run_app(&mut app);
-    desk.close(); // the window is gone; what is being saved gets on disk
+    // the window is gone; what is being saved gets on disk, and after a failure the next start offers the rest
+    let kept = match app.failed {
+        Some(_) => desk.break_off(),
+        None => {
+            desk.close();
+            Ok(())
+        }
+    };
+    if let Some(aside) = aside {
+        let _ = std::fs::remove_dir_all(aside);
+    }
     ran?;
     let Some(why) = app.failed else { return Ok(()) };
-    let now = desk.now();
-    if !now.changed() {
+    if !desk.now().changed() {
         return if app.left { Ok(()) } else { Err(why) };
     }
-    Err(match lost::rescue(&now) {
-        Ok(file) => anyhow!(
-            "{why:#}\n\nYour scene is safe, with everything you did. It is in this file:\n{}\n\nStart Orrastra again and open it",
-            file.display()
+    Err(match kept {
+        Ok(()) => anyhow!(
+            "{why:#}\n\nYour work is safe, with everything you did. Start Orrastra again, and it offers to go on where you were"
         ),
         Err(e) => why.context(format!("Your last changes could not be saved: {e:#}")),
     })
@@ -161,6 +182,9 @@ impl App {
                 self.desk.performance().broke_in(process);
             }
             inside.broke(how);
+        }
+        if self.trial.is_none() {
+            inside.offer_sessions();
         }
         let to = self.to.clone();
         let now = Instant::now();

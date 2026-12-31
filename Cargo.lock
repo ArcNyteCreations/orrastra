@@ -2599,6 +2599,7 @@ dependencies = [
  "orrastra-ui",
  "orrastra-window",
  "rfd",
+ "tempfile",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -2729,6 +2730,7 @@ name = "orrastra-scene"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "immutable-chunkmap",
  "orrastra-store",
  "tempfile",
