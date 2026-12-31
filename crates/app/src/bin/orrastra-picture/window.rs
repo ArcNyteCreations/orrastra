@@ -136,7 +136,10 @@ pub fn said(at: [u32; 2], pixel: &Pixel, colors: &Colors, subject: &Subject) -> 
     )
 }
 
-pub fn run(asked: Asked) -> Result<()> {
+pub fn run(mut asked: Asked) -> Result<()> {
+    if asked.measure.is_some() {
+        asked.quality.samples = (1 << 18) - 1; // or it is done long before the time is up
+    }
     let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
     let (subject, grade) = subject_from(&desk, asked.scene.as_ref())?;
     let subject = Arc::new(subject);
