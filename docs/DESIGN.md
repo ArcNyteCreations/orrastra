@@ -95,7 +95,8 @@ can show one node, each with its own place and origin.
 - **Switches add up.** An object is seen when its own switches let it and at least one of its collections does, with all that this one is in. So hiding a collection changes nothing in the objects, and showing it brings back the mix that was there. *In View* is for a while: H and Alt+H change it. *In Viewports* is for good, and
   Alt+H leaves it alone. *Include* off takes a collection out of everything. `core::hidden_by` says every reason why an object isn't seen, for the list, scripts and AI alike.
 - **Isolating a collection** notes on it which others it switched, so the same again brings back exactly what was there. What is made in between stays on.
-- **Tools leave hidden things alone,** and say so (`Command::in_view`). H unpicks what it hides; a switch in the list keeps what is picked, as people compare things that way. Over the scene list and in its menus a command works on all that is picked, because hidden things are in sight there. So do scripts.
+- **Tools leave hidden things alone,** and say so (`Command::in_view`). H unpicks what it hides; a switch in the list keeps what is picked, as people compare things that way. Over the scene list and in its menus a command works on all that is picked, because hidden things are in sight there. So do scripts. So do the settings, whose head says how many change together and how many
+  of them are hidden.
 - **Delete leaves what is locked** (not selectable), and says so. Being hidden or excluded is not being locked.
 - **The active collection** is where new objects go. It is part of the state like what is picked: undo puts it back, and choosing one is no step.
 - **The order by hand is the order of the tables** in the scene, which is also the order in the file. Nothing else has to be kept.
@@ -173,6 +174,28 @@ As the old app's, for data and nodes. For pictures it is still open.
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - "Where am I" is one value, the workspace. It decides the tool column and the open panels.
 - Old command names stay where they fit, so old scripts mostly read the same.
+
+## Settings and numbers
+
+A node, an object and the scene's units describe their settings the same way (`scene::Setting`): name, help, unit, range, default. The panel (`window/side.rs`), forms, scripts
+and checks read only that, so a new setting shows with no code of its own. Two commands change them, `set_object_param` and `set_node_param` (`core/commands/settings.rs`):
+
+- `param` is a setting, one number of it (`location.x`), or a list. One number never sends the others along, so X and Y typed in quick order both stay.
+- `how` is `set`, `add`, `times` or `default`. `add` and `times` start from each object's own value.
+- `object` can be a list; for a node, `objects` says in whose shapes the same step changes too: same type, same place among those of its type (`WhichStep`). The panel always
+  names the objects, so a pick that changes meanwhile doesn't matter. All of it is one step to undo. What is locked or has keys is left out, and the person is told; one object alone refuses.
+
+A **lock** on a setting is kept in the record, under `locked`. A script passes it with `override`. The **dimensions** are no setting in the file: they are read from the shape's box
+and written as scale. Which settings **differ** among many objects is worked out by a job (`window/same.rs`), a moment behind.
+
+**Numbers** (`ui/number.rs`) change nothing themselves. They give a `Change`: what the person wants, and the number of the gesture. Changes of one gesture replace each other and make
+one undo step; giving up is `Desk::take_back`. A field that was opened and not touched gives nothing, so the digits behind the rounded ones stay. A drag down over other numbers of the
+same group takes them along; press and hold opens the ladder of steps.
+
+**Typing** (`ui/reckon.rs`) reads units as whole fractions, so 5 mm is exactly 0.005. It never guesses: what could mean two things (`1,000`) or has a unit of another kind is refused in
+words, the text stays to be mended, and while a sum is typed its result shows beside it. Files hold meters and degrees; `scene::Units` says what is shown.
+
+**Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
 
 ## Jobs
 
