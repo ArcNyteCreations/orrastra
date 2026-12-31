@@ -39,6 +39,8 @@ pub struct Bodies {
     pub bodies: Vec<Placed>,
     /// Something in it is not drawn yet, or not as it should be.
     pub partly: bool,
+    /// It can't be read, so nothing of it is drawn.
+    pub wrong: bool,
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
     from: Source,
@@ -107,6 +109,8 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
+    /// How many objects are drawn in part, and how many not at all because what was made can't be read.
+    pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
 }
@@ -132,6 +136,7 @@ impl Parts {
         let mut stand = Places::new(scene);
         let of_now = scene.differs(&results.scene).is_empty();
         let mut waits = false;
+        let mut less = [0; 2];
         let selectable = scene.all_shown("selectable");
         for (i, (id, object)) in seen(scene).enumerate() {
             if i % 256 == 0 {
@@ -174,10 +179,12 @@ impl Parts {
                     shape
                 }
             };
+            less[1] += usize::from(shape.wrong);
             if shape.bodies.is_empty() {
                 continue;
             }
             let Some(back) = place.back() else { continue }; // a scale of zero: nothing to see
+            less[0] += usize::from(shape.partly);
             let selectable = selectable(object);
             if let Some(before) = before
                 && before.place == place
@@ -211,6 +218,7 @@ impl Parts {
             all: all.into(),
             empties: empties.into(),
             shapes: Arc::new(shapes),
+            less,
             waits: since,
         })
     }
@@ -323,7 +331,20 @@ impl Bodies {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => {
-                let looks = looks(geometry, stop)?;
+                let looks = match looks(geometry, stop) {
+                    Ok(looks) => looks,
+                    Err(_) => {
+                        stop()?;
+                        // the others are drawn all the same
+                        return Ok(Bodies {
+                            bodies: vec![],
+                            partly: false,
+                            wrong: true,
+                            lost: vec![],
+                            from: from.clone(),
+                        });
+                    }
+                };
                 let mut placed = vec![];
                 for look in looks.all {
                     let crowd = look.crowd.map(Arc::new);
@@ -336,6 +357,7 @@ impl Bodies {
                 return Ok(Bodies {
                     bodies: placed,
                     partly: looks.partly,
+                    wrong: false,
                     lost: looks.lost,
                     from: from.clone(),
                 });
@@ -371,6 +393,7 @@ impl Bodies {
         Ok(Bodies {
             bodies: placed,
             partly: making.partly,
+            wrong: false,
             lost: vec![],
             from: from.clone(),
         })

@@ -146,7 +146,7 @@ can show one node, each with its own place and origin.
 - **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
   stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
 - **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
-  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 16 million dots or copies of one geometry are thinned out evenly, only in the picture.
+  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
 - **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
 
 ## When a result is "the same"

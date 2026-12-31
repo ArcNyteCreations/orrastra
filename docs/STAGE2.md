@@ -329,6 +329,8 @@ Levels, loading by camera, budget of the card, linked scenes, and a generated to
 *Passes if* with 512 MB of memory and 256 MB on the card, a town of 4 GB opens to a first picture in under 2 s, moves without a gap over 0.1 s, takes an edit, also of a single copy, and saves it, and never passes the budget plus 300 MB; the picture at rest is the same as without a budget. On the owner's PC, with leave, the same with a
 town twice its real memory: 60 pictures a second at 4K while flying.
 
+Copies in the view are outside the budget until then: measured in the cloud, 16.8 million took 2.9 GB in all and 64 million 7.1 GB while they were made ready, so the view draws at most 4 million of one geometry (then 1.1, 1.8 and 3.1 GB for 4, 16.8 and 64 million) (`MOST` in `view/crowd.rs`). `Viewer::keep` also asks the card for three times what is new. Both go into the budgets here.
+
 ## What could prove this wrong
 
 | If | Then |

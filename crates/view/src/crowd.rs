@@ -7,13 +7,15 @@ use anyhow::{Context, Result};
 use orrastra_field::{Tree, V3};
 use orrastra_geometry::copies::{Copy, DEEPEST, LOST, both, for_normals, turned, volume};
 use orrastra_geometry::{ColumnKind, Geometry, Rows};
+use orrastra_scene::lengths;
 
 use crate::mesh::{Mesh, MeshKind, MeshPoint, Ray, nearest};
 
 const MM: f64 = 1000.0;
 /// So many dots, and so many copies, are drawn of one geometry. Of more, some are left out evenly: they would fill the card
 /// and can't be told apart anyway.
-const MOST: u64 = 1 << 24;
+/// Making four million copies ready takes about 1 GB, which no budget counts yet (piece 21).
+const MOST: u64 = 1 << 22;
 
 /// The places where a body is drawn over and over, all at once.
 pub struct Crowd {
@@ -48,6 +50,13 @@ impl Spot {
             place: self.at,
             turn: self.turn.map(|row| row.map(f64::from)),
         }
+    }
+
+    /// Made flat, so there is nothing to see, as with an object.
+    fn is_flat(&self) -> bool {
+        let turn = self.copy().turn;
+        // as 32 bits have it, something flat and turned is a little thick
+        volume(&turn).abs() <= (1e-6 * lengths(&turn).iter().product::<f64>()).max(1e-60)
     }
 
     /// This one inside another.
@@ -137,7 +146,8 @@ fn level(
             row += 1;
         }
     }
-    for (thing, spots) in geometry.things.iter().zip(spots) {
+    for (thing, mut spots) in geometry.things.iter().zip(spots) {
+        spots.retain(|spot| !spot.is_flat());
         if !spots.is_empty() {
             level(thing, Some(&spots), deep - 1, made, stop)?;
         }
@@ -322,9 +332,6 @@ impl Crowd {
             let rows = self.spots[i as usize].map(|row| row.map(f64::from));
             // the way back, by rows
             let turn = rows.map(|[x, y, z, _]| [x, y, z]);
-            if volume(&turn).abs() < 1e-30 {
-                return None;
-            }
             let away = for_normals(&turn);
             let back = |v: [f64; 3]| -> [f64; 3] { std::array::from_fn(|k| (0..3).map(|r| away[r][k] * v[r]).sum()) };
             let from = back(std::array::from_fn(|k| f64::from(ray.from[k]) - rows[k][3]));
