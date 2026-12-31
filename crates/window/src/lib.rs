@@ -28,6 +28,7 @@ mod pen;
 mod picking;
 mod preferences;
 mod recover;
+mod rendering;
 mod renders;
 mod rules;
 mod same;
@@ -179,6 +180,8 @@ struct Inside {
     now: Arc<State>,
     parts: Worked<Parts>,
     surfaces: Worked<Surfaces>,
+    /// For the views that are rendered.
+    rendering: rendering::Prepared,
     /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
     window: u32,
     front: u32,
@@ -549,6 +552,7 @@ impl Window {
                 wanted: Wanted::default(),
                 cameras_wanted: None,
                 surfaces,
+                rendering: Default::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -1114,6 +1118,7 @@ impl Inside {
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
                 }
             });
+        self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();

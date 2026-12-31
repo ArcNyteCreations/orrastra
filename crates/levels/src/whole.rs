@@ -15,6 +15,13 @@ pub struct Whole {
 }
 
 impl Levels {
+    /// How many corners [`Levels::whole`] gives, without reading any.
+    pub fn whole_corners(&self) -> u64 {
+        let own = self.patches.iter().filter(|p| p.finer().is_empty() && p.copies == 0);
+        let corners = own.map(|p| p.counts.iter().map(|c| u64::from(c[1])).sum::<u64>() - u64::from(p.hem));
+        corners.sum()
+    }
+
     /// Its own triangles, lines and dots, as fine as they are, and not those of its copies. Counted from the middle of the first patch.
     /// Patches are read from the disk where they have to be: for jobs only.
     pub fn whole(&self) -> Result<Vec<Whole>> {
