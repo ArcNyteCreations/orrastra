@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use orrastra_color::{Check, Colors, Grade, Output};
 use orrastra_field::Join;
-use orrastra_gpu::{Buffer, Card, Turns};
+use orrastra_gpu::{Buffer, Card, Image, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
-use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, Tracer, View};
+use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, ToScreen, Tracer, View};
 
-use crate::{Asked, subject_of, watch};
+use crate::{Asked, color_view, subject_of, watch};
 
 /// The hall with a roof and no way out: no path ends in the sky.
 fn closed(open: &Subject) -> Result<Subject> {
@@ -229,6 +230,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     }
     let took = began.elapsed().as_secs_f32();
     say(&row.text("open hall, before the sums come down"))?;
+    say(&to_screen(&card, &mut tracer, sizes[0])?)?;
     say(&format!(
         "    sums of {} x {} in main memory after {took:.3} s\n",
         sizes[0][0], sizes[0][1]
@@ -350,4 +352,40 @@ pub fn asleep(asked: &Asked, to: &PathBuf) -> Result<()> {
         std::fs::write(to, &report).with_context(|| format!("{} can't be written", to.display()))?;
     }
     Ok(())
+}
+
+/// How long the step from light to screen takes: a view without a table, and one with.
+fn to_screen(card: &Arc<Card>, tracer: &mut Tracer, size: [u32; 2]) -> Result<String> {
+    const TIMES: usize = 20;
+    tracer.show()?;
+    let light = tracer.picture().context("there is no picture")?;
+    let mut turns = Turns::new(card)?;
+    let mut screen = ToScreen::new(card)?;
+    let mut says = format!("light to screen, {} x {}:", size[0], size[1]);
+    for name in ["Standard", "AgX"] {
+        let grade = Grade {
+            view: color_view(name)?,
+            ..Default::default()
+        };
+        let colors = Colors::new(&grade, Output::Srgb, Check::None, None);
+        let into = Image::new(card, size, ToScreen::format(&colors))?;
+        let mut took = vec![];
+        turns.finish()?;
+        for _ in 0..TIMES {
+            let mut work = turns.begin(Duration::MAX)?.context("the card did not finish")?;
+            // of an earlier turn
+            took.extend(work.times().iter().filter(|t| t.0 == "screen").map(|t| t.1));
+            work.part("screen");
+            screen.draw(&mut work, &colors, light, &into)?;
+            work.send()?;
+        }
+        took.sort_by(f32::total_cmp);
+        let (Some(middle), Some(most)) = (took.get(took.len() / 2), took.last()) else {
+            write!(says, " {name} not measured by this card")?;
+            continue;
+        };
+        write!(says, " {name} {middle:.3} ms, at most {most:.3};")?;
+    }
+    says.push('\n');
+    Ok(says)
 }
