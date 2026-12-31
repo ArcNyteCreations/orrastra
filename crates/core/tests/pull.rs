@@ -450,6 +450,121 @@ fn what_hangs_on_a_side_rides_along() {
     }
 }
 
+/// The side and the corner that were held go, whichever way round the outline was written, with names or without, and also where its
+/// corners are cut flat.
+#[test]
+fn an_outline_moves_what_was_held_however_it_is_written() {
+    let clockwise = r#"[[-0.5, 0.5], [0.1, 0.5], [0.6, 0.1], [0.6, -0.4], [-0.5, -0.4]]"#;
+    let plain = r#"[[-0.5, -0.4], [0.6, -0.4], [0.6, 0.1], [0.1, 0.5], [-0.5, 0.5]]"#;
+    for corner in ["0", "0.05"] {
+        for (shape, points) in [
+            ("lasso", DRAWN),
+            ("lasso", plain),
+            ("lasso", clockwise),
+            ("ngon", ""),
+            ("box", ""),
+        ] {
+            let text = Value::from(points).write_short();
+            let settings = format!(
+                r#"{{"shape": "{shape}", "size": [1, 1, 0.4], "sides": 5, "points": {text}, "corner": {corner}, "corner_style": "flat"}}"#
+            );
+            let mut bench = Bench::new("field_outline", &settings, [1.0; 3]);
+            let start = bench.edit.state.clone();
+            let mut went = 0;
+            for held in handles(&bench.shape(), 8) {
+                bench.edit = Edit::new(start.clone());
+                let (kind, name) = (held.handle.kind, held.handle.of[0].side.clone());
+                let by = way(&bench.place().turn, [0.03, 0.02, 0.0]);
+                let pulled = match kind {
+                    HandleKind::Face => bench.pull(&[&held], ("distance", 0.03.into())),
+                    // upright, called by its one point
+                    HandleKind::Edge if held.handle.of.len() == 1 && shape == "lasso" && corner == "0" => {
+                        bench.pull(&[&held], ("by", by.into()))
+                    }
+                    _ => continue,
+                };
+                if let Err(why) = pulled {
+                    assert!(
+                        corner != "0" && why.to_string().contains("cut flat"),
+                        "{settings} {name}: {why:#}"
+                    );
+                    continue;
+                }
+                let twin = Twin::new(&bench.shape());
+                let to = match twin.stands(&held.handle, held.on, held.rest) {
+                    Standing::Here(now) => now.at,
+                    Standing::Covered(at) => at,
+                    other => panic!("{settings} {name}: {other:?}"),
+                };
+                let to = minus(to, held.at);
+                let far = match kind {
+                    HandleKind::Face => dot(to, held.out[0]) - 0.03,
+                    _ => dot(minus(to, [0.03, 0.02, to[2]]), minus(to, [0.03, 0.02, to[2]])).sqrt(),
+                };
+                assert!(far.abs() < 1e-6, "{settings} {name} went {to:?}");
+                went += 1;
+            }
+            assert!(went >= if shape == "box" { 6 } else { 7 }, "{settings}: only {went}");
+        }
+    }
+}
+
+/// Apply Scale takes a pulled solid along as it stands, mirrored or not.
+#[test]
+fn a_pulled_solid_keeps_its_place_when_its_scale_is_applied() {
+    for kind in ["field_box", "field_cylinder", "field_cone", "field_capsule"] {
+        for scale in [[2.0; 3], [2.0, 2.0, 0.5], [-1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.5; 3]] {
+            let mut bench = Bench::new(kind, "{}", scale);
+            let all = handles(&bench.shape(), 5);
+            let is_top = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side.as_str() == "+z";
+            bench
+                .pull(&[all.iter().find(is_top).unwrap()], ("distance", 0.3.into()))
+                .unwrap();
+            let skin: Vec<V3> = handles(&bench.shape(), 5)
+                .iter()
+                .filter(|r| r.handle.kind == HandleKind::Face)
+                .map(|r| bench.place().point(r.at))
+                .collect();
+            go(&mut bench.edit, "apply_scale", []);
+            let (twin, back) = (Twin::new(&bench.shape()), bench.place().back().unwrap());
+            for p in &skin {
+                let v = twin.gauge().probe().value(back.point(*p));
+                assert!(v.abs() < 1e-3, "{kind} {scale:?}: {v} off at {p:?}");
+            }
+        }
+    }
+}
+
+/// A size with keys would leave the middle wrong at the other frames. And numbers in a file that can't be read are no reason to stop.
+#[test]
+fn keys_and_damaged_numbers_are_met_with_words() {
+    let start = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let all = handles(&start.shape(), 5);
+    let face = all.iter().find(|r| r.handle.kind == HandleKind::Face).unwrap();
+    let bench = || Bench {
+        works: Works::new(2, 1 << 30, &[]),
+        edit: Edit::new(start.edit.state.clone()),
+        object: start.object.clone(),
+    };
+    let mut keyed = bench();
+    let key = [
+        ("node", Value::Text(keyed.step())),
+        ("param", "size".into()),
+        ("value", [1.0, 0.7, 0.4].into()),
+    ];
+    go(&mut keyed.edit, "set_key", key);
+    let why = keyed.pull(&[face], ("distance", 0.1.into())).unwrap_err().to_string();
+    assert!(why.contains("has keys"), "{why}");
+    for (setting, value) in [("size", "[1, 0.7]"), ("size", "2"), ("off", "[0.1]"), ("off", "\"a\"")] {
+        let mut bench = bench();
+        let id = bench.step();
+        let mut node = bench.edit.node(&id).unwrap();
+        node.set(setting, Value::read(value).unwrap());
+        bench.edit.put_node(&id, node);
+        bench.pull(&[face], ("distance", 0.1.into())).unwrap();
+    }
+}
+
 /// What can't be pulled says why, and nothing has changed.
 #[test]
 fn what_cannot_be_pulled_says_so() {

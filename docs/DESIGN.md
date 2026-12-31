@@ -703,6 +703,8 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **The other sides stay where they are.** A solid that gets longer on one side has its middle elsewhere, and that is written in `off`: where the middle lies from the solid's own axes. The axes, which `center` and `rotation` place, don't move. All that hangs on a side is told from these axes (`Anchor::rest`), so it stays too.
 - **What lies between the hand and the numbers** (copies, mirrors, uneven sizes, bends) is in the part itself: `Anchor::axes` says where a meter along the solid's own axes goes there. `Anchor::out` says which side is the material, since the wall of a pocket faces the other way.
 - **Two tools give the command.** With faces alone the hand moves one distance out of the shape, for each face its own way. With points and edges it moves in the plane that is seen best: the side of a corner that faces the person, or the plane across an edge (`window/pulling.rs`).
+- **A size with keys isn't pulled by one side:** the key holds for one frame, and the middle would move at all of them.
+- **The shape counts the sides of an outline without names its own way round,** and twice where corners are cut flat. `nodes::drawn_names` says which point of the written list each is.
 - **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
 - **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
 

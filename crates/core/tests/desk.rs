@@ -1955,8 +1955,8 @@ fn points_edges_and_faces_are_picked_with_their_object() {
     for (wrong, says) in [
         (r#"{"kind": "corner", "of": []}"#, "point, edge or face"),
         (
-            r#"{"kind": "edge", "of": [{"shape": "a", "face": "+x"}]}"#,
-            "has 2 sides, not 1",
+            r#"{"kind": "point", "of": [{"shape": "a", "face": "+x"}]}"#,
+            "has 2 or 3 sides, not 1",
         ),
         (r#"{"kind": "face", "of": [{"face": "+x"}]}"#, "id of its shape"),
         (

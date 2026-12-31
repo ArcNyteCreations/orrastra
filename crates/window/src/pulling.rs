@@ -15,6 +15,9 @@ use crate::Inside;
 use crate::grab::{Found, Grip, part_of};
 use crate::view::pointer;
 
+/// Of more parts only the held one is tried before the drag, so that the window doesn't wait.
+const TRIED: usize = 20;
+
 /// So much of the way across a plane has to point to the person for the hand to go in it.
 const SEEN: f64 = 0.25;
 
@@ -116,6 +119,9 @@ impl Inside {
         let mut tries = Map::default();
         tries.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
         let given = tries.clone();
+        if all.len() > TRIED {
+            tries.set("parts", Value::List([grip.anchor.write()].into()));
+        }
         const LITTLE: f64 = 1e-6;
         let far: Value = match tool.numbers[0].follows {
             Follows::Out => LITTLE.into(),

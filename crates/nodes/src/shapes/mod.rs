@@ -11,7 +11,7 @@ mod flat;
 mod hull;
 mod interior;
 mod meshes;
-mod outline;
+pub(crate) mod outline;
 mod parts;
 mod text;
 pub(crate) mod to_mesh;

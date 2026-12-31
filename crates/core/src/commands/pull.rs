@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::HandleKind;
-use orrastra_nodes::Anchor;
+use orrastra_nodes::{Anchor, drawn_names};
 use orrastra_scene::{
     Kind, Name, Node, NodeKind, Setting, V3, Value, after, back, flipped, minus, neat, turned, unit, way,
 };
@@ -76,8 +76,8 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
         let object = object.ok_or_else(|| anyhow!("Say which object the part is on"))?;
         let Pulled { step, sides, goes } = Pulled::of(edit, part, &object, distance, by)?;
         // two corners of one side move it once
-        let mut fresh = |s: &&str| done.insert((step.clone(), part.handle.of[part.on].solid, (*s).to_owned()));
-        let sides: Vec<&str> = sides.iter().copied().filter(|s| fresh(s)).collect();
+        let mut fresh = |s: &&String| done.insert((step.clone(), part.handle.of[part.on].solid, (*s).clone()));
+        let sides: Vec<&str> = sides.iter().filter(|s| fresh(s)).map(String::as_str).collect();
         if sides.is_empty() {
             continue;
         }
@@ -94,16 +94,16 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// What one part asks of the solid that made it.
-struct Pulled<'a> {
+struct Pulled {
     step: Name,
     /// The sides of this solid that meet there.
-    sides: Vec<&'a str>,
+    sides: Vec<String>,
     /// How far, along the solid's own axes.
     goes: V3,
 }
 
-impl<'a> Pulled<'a> {
-    fn of(edit: &Edit, part: &'a Anchor, object: &Name, distance: f64, by: V3) -> Result<Pulled<'a>> {
+impl Pulled {
+    fn of(edit: &Edit, part: &Anchor, object: &Name, distance: f64, by: V3) -> Result<Pulled> {
         let on = &part.handle.of[part.on];
         let step = on.by.clone();
         if let Some((asset, _)) = step.split_once('/') {
@@ -120,6 +120,7 @@ impl<'a> Pulled<'a> {
         let own = |f: &&orrastra_field::Face| f.by == on.by && f.solid == on.solid && f.copies == on.copies;
         let sides: Vec<&str> = part.handle.of.iter().filter(own).map(|f| f.side.as_str()).collect();
         let mut node = edit.node(&step)?;
+        let sides = Solid::new(edit, &mut node, part)?.sides(&sides)?;
         let axes = part.axes.map_or_else(
             || turned(node.setting("rotation").and_then(Value::numbers).unwrap_or_default()),
             |axes| flipped(&axes),
@@ -131,7 +132,7 @@ impl<'a> Pulled<'a> {
         let mut goes = way(&to_own, by);
         if part.handle.kind == HandleKind::Face && distance != 0.0 {
             let solid = Solid::new(edit, &mut node, part)?;
-            let faces = solid.faces(sides[0])?;
+            let faces = solid.faces(&sides[0])?;
             // how far apart two sides are in the scene that are one meter apart in the solid: it may be scaled or slanted
             let apart = way(&flipped(&to_own), faces);
             let apart = dot(apart, apart).sqrt();
@@ -157,6 +158,8 @@ struct Solid<'a> {
     handle: HandleKind,
     /// Where it is held, in its own axes.
     rest: V3,
+    /// The settings that have keys, or that an expression says.
+    driven: Vec<String>,
     /// It would have got smaller than it can be.
     stopped: bool,
 }
@@ -179,7 +182,10 @@ impl<'a> Solid<'a> {
         let title = edit.state.scene.title(&part.handle.of[part.on].by);
         let kind = orrastra_scene::kind(&node.kind);
         let kind = kind.ok_or_else(|| anyhow!("{title} is of a type Orrastra doesn't have"))?;
+        let driven = edit.state.scene.driven(node.all());
+        let driven = driven.into_iter().map(|s| s.to_string()).collect();
         Ok(Solid {
+            driven,
             node,
             kind,
             title,
@@ -231,14 +237,16 @@ impl<'a> Solid<'a> {
         neat(x.max(range.0).min(range.1))
     }
 
+    /// Several numbers. What can't be read counts as nothing, as it does for the shape.
     fn list(&self, name: &str) -> Vec<f64> {
+        let many = self
+            .kind
+            .setting(name)
+            .and_then(|s| s.default.list())
+            .map_or(0, <[_]>::len);
         let value = self.value(name);
-        value
-            .list()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::number)
-            .collect()
+        let all: Option<Vec<f64>> = value.list().and_then(|all| all.iter().map(Value::number).collect());
+        all.filter(|all| all.len() == many).unwrap_or_else(|| vec![0.0; many])
     }
 
     /// One of several numbers.
@@ -253,7 +261,16 @@ impl<'a> Solid<'a> {
     }
 
     /// The middle goes half of the way with a side, so that the other side stays.
-    fn shift(&mut self, axis: usize, by: f64) -> Result<()> {
+    fn shift(&mut self, size: &str, axis: usize, by: f64) -> Result<()> {
+        // a key at this frame says nothing of the others, and the middle would be off at all of them
+        if self.driven.iter().any(|s| *s == *size || *s == *"off") {
+            let name = self.kind.setting(size).map_or(size, |s| &s.name);
+            bail!(
+                "{name} of {} has keys, and one side alone can't be pulled then: it would move at the other frames too. Change {name} in \
+                 the settings",
+                self.title
+            );
+        }
         self.grow_one("off", axis, 0.5 * by).map(|_| ())
     }
 
@@ -287,8 +304,7 @@ impl<'a> Solid<'a> {
         if let Some(outer) = side.strip_suffix(INSIDE) {
             return Ok(self.faces(outer)?.map(|x| -x));
         }
-        let side = self.known(side);
-        if let Some((axis, sign)) = along(&side) {
+        if let Some((axis, sign)) = along(side) {
             return Ok(std::array::from_fn(|i| if i == axis { sign } else { 0.0 }));
         }
         Ok(match (&*self.node.kind, self.outline()) {
@@ -312,19 +328,76 @@ impl<'a> Solid<'a> {
             }
             (_, Some("drawn")) => {
                 let points = self.points()?;
-                let (_, out) = points.side(&side)?;
+                let (_, out) = points.side(side)?;
                 [out[0], out[1], 0.0]
             }
             _ => self.away(),
         })
     }
 
-    /// An outline that is a box calls its sides by numbers when it has round corners.
-    fn known(&self, side: &str) -> String {
-        const SIDES: [(&str, &str); 4] = [("s0", "-y"), ("s1", "+x"), ("s2", "+y"), ("s3", "-x")];
-        let is_box = self.outline() == Some("box");
-        let axis = SIDES.iter().find(|(name, _)| is_box && *name == side);
-        axis.map_or(side, |(_, axis)| axis).to_owned()
+    /// The sides of the solid that these names of the shape stand for, each once.
+    fn sides(&self, all: &[&str]) -> Result<Vec<String>> {
+        let mut sides: Vec<String> = vec![];
+        for side in all {
+            let (outer, inside) = match side.strip_suffix(INSIDE) {
+                Some(outer) => (outer, INSIDE),
+                None => (*side, ""),
+            };
+            let outer = self.known(outer)?;
+            for one in self.meeting(&outer) {
+                let one = format!("{one}{inside}");
+                if !sides.contains(&one) {
+                    sides.push(one);
+                }
+            }
+        }
+        Ok(sides)
+    }
+
+    /// What a side or a point of an outline is called in the settings: the shape counts them its own way round, and where corners
+    /// are cut flat it has two points for each.
+    fn known(&self, side: &str) -> Result<String> {
+        const SIDES: [&str; 4] = ["-y", "+x", "+y", "-x"];
+        let Some(outline) = self.outline().filter(|_| side.starts_with(['s', 'p'])) else {
+            return Ok(side.into());
+        };
+        let (what, name) = side.split_at(1);
+        let is_flat = self.word("corner_style") == "flat" && self.number("corner") > 0.0;
+        let cut_flat = || {
+            anyhow!(
+                "A corner of {} that is cut flat has no number of its own. Change Corners",
+                self.title
+            )
+        };
+        let mut name = name.to_owned();
+        if outline == "drawn" {
+            let flat = if is_flat { self.number("corner") } else { 0.0 };
+            let ([sides, points], has_names) = drawn_names(&self.word("points"), flat)?;
+            if !has_names {
+                let all = if what == "s" { sides } else { points };
+                let found = name.parse().ok().and_then(|i: usize| all.get(i));
+                name = found
+                    .ok_or_else(|| anyhow!("The outline has no point {name} any more"))?
+                    .to_string();
+            }
+        } else if is_flat && *self.node.kind == *"field_outline" {
+            let i: usize = name.parse()?;
+            if what == "s" && i.is_multiple_of(2) {
+                return Err(cut_flat());
+            }
+            name = (i / 2).to_string();
+        }
+        if let Some(corner) = name.strip_suffix(", corner") {
+            if what == "s" {
+                return Err(cut_flat());
+            }
+            name = corner.into();
+        }
+        let axis = name.parse().ok().and_then(|i: usize| SIDES.get(i));
+        Ok(match axis.filter(|_| outline == "box" && what == "s") {
+            Some(axis) => (*axis).into(),
+            None => format!("{what}{name}"),
+        })
     }
 
     /// The two sides at a corner of an outline that is a box, when it is called as a point.
@@ -349,21 +422,20 @@ impl<'a> Solid<'a> {
         if *kind == *"field_outline" && self.word("mirror") != "none" {
             bail!("An outline that is mirrored can't be pulled yet. Its numbers are in the settings");
         }
-        let sides: Vec<&str> = sides.iter().flat_map(|s| self.meeting(s)).collect();
         // two sides of an outline that meet are its point
         let around = sides.iter().filter(|s| along(s).is_none()).count();
-        for side in &sides {
+        for side in sides {
             if let Some(outer) = side.strip_suffix(INSIDE) {
                 let faces = self.faces(outer)?;
                 self.grow("wall", -dot(faces, goes))?;
                 continue;
             }
-            let side = self.known(side);
+            let side = side.to_string();
             let far = |solid: &Solid| Ok::<f64, anyhow::Error>(dot(solid.faces(&side)?, goes));
             match (&*kind, along(&side)) {
                 ("field_box", Some((axis, sign))) => {
                     let went = self.grow_one("size", axis, sign * goes[axis])?;
-                    self.shift(axis, sign * went)?;
+                    self.shift("size", axis, sign * went)?;
                 }
                 ("field_cone", Some((axis, sign))) => {
                     let ends = ["bottom_radius", "top_radius"].map(|end| self.number(end));
@@ -378,15 +450,15 @@ impl<'a> Solid<'a> {
                     self.stopped |= sign * goes[axis] > most;
                     let went = self.grow("height", (sign * goes[axis]).min(most))?;
                     self.grow(end, narrows * went)?;
-                    self.shift(axis, sign * went)?;
+                    self.shift("height", axis, sign * went)?;
                 }
                 ("field_cylinder", Some((axis, sign))) => {
                     let went = self.grow("height", sign * goes[axis])?;
-                    self.shift(axis, sign * went)?;
+                    self.shift("height", axis, sign * went)?;
                 }
                 ("field_capsule", Some((axis, sign))) => {
                     let went = self.grow("length", sign * goes[axis])?;
-                    self.shift(axis, sign * went)?;
+                    self.shift("length", axis, sign * went)?;
                 }
                 ("field_cylinder" | "field_capsule", None) | ("field_sphere", _) => {
                     let by = far(self)?;
@@ -430,7 +502,7 @@ impl<'a> Solid<'a> {
                 }
                 ("cut" | "field_outline", Some((axis, sign))) => {
                     let went = self.grow_one("size", axis, sign * goes[axis])?;
-                    self.shift(axis, sign * went)?;
+                    self.shift("size", axis, sign * went)?;
                 }
                 ("cut" | "field_outline", None) if self.outline() == Some("drawn") => {
                     let mut points = self.points()?;

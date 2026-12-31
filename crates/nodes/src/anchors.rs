@@ -75,9 +75,9 @@ impl Anchor {
         let mut of = of.iter().map(read_face).collect::<Result<Vec<Face>>>()?;
         let most = [3, 2, 1][kind as usize];
         ensure!(
-            (1..=most).contains(&of.len()) && (most == 1 || of.len() > 1),
+            (1..=most).contains(&of.len()) && (kind != HandleKind::Point || of.len() > 1),
             "The name of a {word} has {} sides, not {}",
-            if most == 3 { "2 or 3" } else { ["", "1", "2"][most] },
+            ["", "1", "1 or 2", "2 or 3"][most],
             of.len()
         );
         let on = all.get("on").and_then(Value::number).unwrap_or_default() as usize;
