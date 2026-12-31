@@ -399,6 +399,24 @@ impl<T, F: Fn(usize) -> Result<T>> Pieces<T, F> {
     }
 }
 
+/// Lets the window, what draws, and other programs go before this thread. With all cores at work a picture would else wait for
+/// its turn, longer than it takes. When the system refuses, it is only slower.
+fn step_back() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        // SAFETY: only for this thread, whose handle is always good.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: takes no pointers. On Linux 0 is this thread, not the whole program.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+    }
+}
+
 fn broke(name: &str) -> anyhow::Error {
     anyhow!("something in {name} broke")
 }
@@ -420,7 +438,12 @@ impl Jobs {
         let only = [Urgency::Window, Urgency::Hand];
         for (i, least) in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)).enumerate() {
             let shared = jobs.0.clone();
-            std::thread::spawn(move || work(&shared, least, &shared.hands[i]));
+            std::thread::spawn(move || {
+                if i > 0 {
+                    step_back();
+                }
+                work(&shared, least, &shared.hands[i]);
+            });
         }
         jobs
     }

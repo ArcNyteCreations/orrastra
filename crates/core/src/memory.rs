@@ -53,7 +53,7 @@ pub(crate) fn tidy(budget: &Budget, goes_on: impl Fn() -> bool) {
     while goes_on() {
         std::thread::sleep(LOOKS);
         let now = budget.gone();
-        if now != tidied && (now == last || now - tidied > budget.most() / 16) {
+        if now != tidied && (now == last || now - tidied > budget.most() / 8) {
             mimalloc::collect(true);
             tidied = now;
         }

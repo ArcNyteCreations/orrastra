@@ -251,16 +251,25 @@ impl Work<'_> {
     }
 
     /// Brings many things to the card at once: bytes, the buffer they go to, and where in it. One after the other with
-    /// [`Work::copy`], the card would wait for each.
+    /// [`Work::copy`], the card would wait for each. Stops before the first for which `goes_on` says no. Gives how many it brought.
     ///
     /// # Panics
     /// When something doesn't fit.
-    pub fn bring<'b>(&mut self, all: impl IntoIterator<Item = (&'b [u8], &'b Buffer, u64)>) -> Result<()> {
+    pub fn bring<'b>(
+        &mut self,
+        all: impl IntoIterator<Item = (&'b [u8], &'b Buffer, u64)>,
+        goes_on: impl Fn(usize) -> bool,
+    ) -> Result<usize> {
         let all: Vec<_> = all.into_iter().collect();
         let turn = &mut *self.turn;
         let need = all.iter().map(|(bytes, ..)| (bytes.len() as u64).next_multiple_of(16));
         make_room(&turn.card, &mut turn.goods, need.sum(), Memory::Bring)?;
+        let mut many = 0;
         for (bytes, to, to_at) in all {
+            if !goes_on(many) {
+                break;
+            }
+            many += 1;
             let long = bytes.len() as u64;
             assert!(fits(to_at, long, to.bytes()));
             if long == 0 {
@@ -276,7 +285,7 @@ impl Work<'_> {
             }
         }
         self.settle();
-        Ok(())
+        Ok(many)
     }
 
     /// Runs a compute program `groups` times. `told` is what it reads as its push constant.

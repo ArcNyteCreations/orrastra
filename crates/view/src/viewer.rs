@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::thread::ScopedJoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
@@ -301,6 +302,10 @@ const ALONE: u32 = u32::MAX;
 const MOVING: u32 = 3;
 /// And in the rough picture before it, whose pixels are [`Viewer::ROUGH`] times as large, so many more.
 const PLAINER: u32 = 5;
+
+/// While something moves a picture brings no more shapes to the card than it can in this time. All cores may be at work on the next
+/// ones, and then copying takes ten times as long.
+const QUICKLY: Duration = Duration::from_millis(4);
 
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
@@ -696,6 +701,7 @@ impl Viewer {
         };
         let (mut round, mut filled) = (0, false);
         self.pool.brought = 0;
+        self.pool.until = (plainer > 0).then(|| Instant::now() + QUICKLY);
         loop {
             let is_last = settles.coarse >= COARSEST;
             let mut choice = Chooser::new(

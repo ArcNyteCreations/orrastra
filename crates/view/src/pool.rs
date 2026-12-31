@@ -166,6 +166,8 @@ pub(crate) struct Pool {
     to_here: Sender<(Sum, Option<Arc<Bytes>>)>,
     /// So many bytes were brought to the card for this picture.
     pub brought: u64,
+    /// Then it has taken long enough for this picture, but for what has to come whole.
+    pub until: Option<Instant>,
     /// Another number means that something came.
     pub news: u64,
     /// Counts the choices.
@@ -190,6 +192,7 @@ impl Pool {
             from_disk,
             to_here,
             brought: 0,
+            until: None,
             news: 0,
             choice: 0,
         }
@@ -287,6 +290,8 @@ impl Pool {
         most: u64,
         sort: &orrastra_gpu::Compute,
     ) -> Result<(bool, bool)> {
+        let late = |until: Option<Instant>| until.is_some_and(|until| Instant::now() >= until);
+        let most = if self.brought > 0 && late(self.until) { 0 } else { most };
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
         let (mut data, mut copies) = (0, vec![]);
         let (mut sorts, mut looks) = (vec![], 0);
@@ -320,7 +325,11 @@ impl Pool {
                             continue;
                         };
                         data += long;
-                        copies.push((Copied::Patch(held.bytes.clone(), long as usize), there.slab, there.at));
+                        copies.push((
+                            Copied::Patch(sum, held.bytes.clone(), long as usize),
+                            there.slab,
+                            there.at,
+                        ));
                         let groups = held.groups().into();
                         let spots = None;
                         self.patches.insert(
@@ -375,17 +384,31 @@ impl Pool {
         }
         self.arrived = keep;
         self.load(to_load);
-        self.brought += data;
         if !copies.is_empty() {
-            work.bring(copies.iter().map(|(what, slab, at)| {
+            copies.sort_by_key(|(what, ..)| matches!(what, Copied::Patch(..)));
+            let sure = copies.iter().filter(|(what, ..)| matches!(what, Copied::Recipe(_)));
+            let sure = sure.count().max(1);
+            let all = copies.iter().map(|(what, slab, at)| {
                 let to = &self.slabs[*slab].as_ref().expect("it was just taken").buffer;
                 let bytes = match what {
-                    Copied::Patch(bytes, long) => &bytes[..*long],
+                    Copied::Patch(_, bytes, long) => &bytes[..*long],
                     Copied::Recipe(all) => all,
                 };
                 (bytes, to, *at)
-            }))?;
+            });
+            let many = work.bring(all, |many| many < sure || !late(self.until))?;
+            // the rest comes with the next picture
+            for (what, ..) in copies.drain(many..) {
+                if let Copied::Patch(sum, bytes, long) = what
+                    && let Some(patch) = self.patches.remove(&sum)
+                {
+                    self.give(&patch.there);
+                    self.arrived.insert(sum, bytes);
+                    data -= long as u64;
+                }
+            }
         }
+        self.brought += data;
         for field in sorts {
             let told = crate::viewer::Told::of(field);
             work.compute(sort, &told, field.count.map(|c| c.div_ceil(4)));
@@ -511,7 +534,7 @@ impl Pool {
 /// Something on its way to the card.
 enum Copied {
     /// So many bytes of a patch, from the first on.
-    Patch(Arc<Bytes>, usize),
+    Patch(Sum, Arc<Bytes>, usize),
     Recipe(Vec<u8>),
 }
 
