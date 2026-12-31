@@ -677,7 +677,9 @@ impl Ui {
             .actions
             .iter()
             .position(|a| a.target_node.0 == id.0 && a.action == what);
-        at.map(|i| self.actions.remove(i))
+        let action = self.actions.remove(at?);
+        self.again(0.0); // no hand moves after it, and what it changes may be drawn already
+        Some(action)
     }
 
     // Drawing, in points
