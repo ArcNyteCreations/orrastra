@@ -145,6 +145,12 @@ pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "befo
 pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
 pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 
+/// An input that says what a command is done to, or what the new thing is called inside, not how it is done.
+pub fn names_things(input: &Setting) -> bool {
+    let all = [&OBJECTS[..], &NODES, &COLLECTIONS, &["new"]];
+    all.concat().contains(&&*input.id)
+}
+
 impl Args {
     pub(crate) fn text(&self, name: &str) -> &str {
         self.0.get(name).and_then(Value::text).unwrap_or_default()
@@ -271,7 +277,8 @@ impl Command {
             }
         }
         let fill = |i: &Setting| {
-            let Some(value) = args.0.get(&i.id) else {
+            // what was left out is written down as the default, which need not be a value it takes
+            let Some(value) = args.0.get(&i.id).filter(|v| **v != i.default) else {
                 return Ok((i.id.clone(), i.default.clone()));
             };
             let free = matches!(i.kind, Kind::Text); // a script may give a list of names, or any value of a setting

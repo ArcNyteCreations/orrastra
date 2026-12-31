@@ -49,8 +49,8 @@ pub use canvas::{
 };
 pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
-    Adding, Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, adding, command, commands, count_pattern,
-    custom_values, help, link, saved, unused, with_ids, with_labels,
+    Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
+    custom_values, help, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
@@ -77,7 +77,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
-pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
+pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool, round_to};
 pub use trial::{Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};

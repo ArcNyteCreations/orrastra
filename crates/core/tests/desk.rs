@@ -9,7 +9,7 @@ use orrastra_core::{
     Args, Ask, Camera, Desk, Drag, Edit, Handling, Hold, Lock, Pointer, Preferences, Run, State, Tool, Where, change,
     command, commands, search,
 };
-use orrastra_nodes::{Time, places};
+use orrastra_nodes::{Anchor, Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
@@ -152,6 +152,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_keys", args([])),
         ("add_empty", args([])),
         ("select", objects("Empty,Pipe")),
+        ("select_parts", args([("parts", Value::List([].into()))])),
         ("add_constraint", args([("type", "child_of".into())])),
         ("add_constraint", args([("type", "limit_location".into())])),
         ("move_constraint", args([])),
@@ -1405,9 +1406,10 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            // The end of what "Bake Simulation" began, which nobody asks for by itself; and how every type of node is added,
-            // which are found as nodes.
-            matches!(c.run, Run::Answer(_) | Run::Data(_)) || ["keep_bakes", "add_step", "add_object"].contains(&c.id),
+            // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; and how
+            // every type of node is added, which are found as nodes.
+            matches!(c.run, Run::Answer(_) | Run::Data(_))
+                || ["keep_bakes", "select_parts", "add_step", "add_object"].contains(&c.id),
             "{} has no place on screen",
             c.id
         );
@@ -1620,4 +1622,120 @@ fn many_objects_take_a_setting_at_once() {
         let size: V3 = edit.node(&node).unwrap().setting("size").unwrap().numbers().unwrap();
         assert_eq!(size[0], 7.0, "{label}");
     }
+}
+
+/// A point, an edge or a face by the names of its sides, on this object.
+fn part(object: &str, sides: &[&str]) -> Anchor {
+    let kind = ["face", "edge", "point"][sides.len() - 1];
+    let of: Vec<String> = sides
+        .iter()
+        .map(|s| {
+            format!(r#"{{"shape": "ball", "face": "{s}", "solid": 2, "copies": [["row", 3], ["ring", "every"]]}}"#)
+        })
+        .collect();
+    let text = format!(
+        r#"{{"object": "{object}", "kind": "{kind}", "of": [{}], "on": {}, "rest": [0.25, 0, -1], "at": [1, 2, 3.5]}}"#,
+        of.join(", "),
+        sides.len() - 1,
+    );
+    Anchor::read(&Value::read(&text).unwrap()).unwrap()
+}
+
+/// Points, edges and faces are picked with their object and let go with it, come back with Previous Selection and with the file, and
+/// make no undo step.
+#[test]
+fn points_edges_and_faces_are_picked_with_their_object() {
+    let desk = Desk::open(|| {});
+    let done = || {
+        while desk.behind() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        desk.now()
+    };
+    desk.run("add_cube", []);
+    desk.run("add_sphere", []);
+    let start = done();
+    let (cube, sphere) = (id(&start, "Cube"), id(&start, "Sphere"));
+    let pick = |parts: &[Anchor], how: &str| {
+        desk.run(
+            "select_parts",
+            [
+                ("parts", Value::List(parts.iter().map(Anchor::write).collect())),
+                ("how", how.into()),
+            ],
+        );
+        let now = done();
+        (now.parts.to_vec(), now.picked.to_vec(), now.active.clone())
+    };
+    let (top, edge) = (part(&cube, &["+z"]), part(&cube, &["+x", "+z"]));
+    let corner = part(&sphere, &["+x", "+y", "+z"]);
+
+    let both = pick(&[part("Cube", &["+z"]), edge.clone()], "new"); // an object goes by its name too
+    assert_eq!(
+        both,
+        (vec![top.clone(), edge.clone()], vec![cube.clone()], Some(cube.clone()))
+    );
+    let three = pick(std::slice::from_ref(&corner), "click");
+    assert_eq!(three.0, [top.clone(), edge.clone(), corner.clone()]);
+    assert_eq!(
+        (three.1, three.2),
+        (vec![cube.clone(), sphere.clone()], Some(sphere.clone()))
+    );
+    // a click on one that is picked makes it the active one, another takes it out
+    assert_eq!(
+        pick(std::slice::from_ref(&top), "click").0,
+        [edge.clone(), corner.clone(), top.clone()]
+    );
+    assert_eq!(
+        pick(std::slice::from_ref(&top), "click").0,
+        [edge.clone(), corner.clone()]
+    );
+    // an object that is left out takes its parts along, and objects picked anew leave none
+    desk.run("select", [("objects", "Cube".into()), ("how", "less".into())]);
+    assert_eq!(*done().parts, [corner]);
+    desk.run("select", [("objects", "Sphere".into())]);
+    assert!(done().parts.is_empty());
+    for _ in 0..2 {
+        desk.run("select_previous", []);
+    }
+    let now = done();
+    assert_eq!((now.parts.len(), now.picked.len()), (2, 2), "as before both");
+    assert_eq!(
+        (now.version, &now.undo),
+        (start.version, &start.undo),
+        "picking is no step"
+    );
+
+    // a scene keeps them, and undo brings back those of an object that was deleted
+    desk.run("delete", []);
+    assert!(done().parts.is_empty());
+    desk.run("undo", []);
+    assert_eq!(done().parts, now.parts);
+    let folder = tempfile::tempdir().unwrap();
+    let path = Value::from(folder.path().join("parts.orrastra").to_str().unwrap());
+    desk.run("save_scene", [("path", path.clone())]);
+    desk.run("select_none", []);
+    let before = done().opened;
+    desk.run("load_scene", [("path", path)]);
+    let back = until(&desk, |s| s.opened != before);
+    assert_eq!((&back.parts, &back.picked), (&now.parts, &now.picked));
+
+    let mut edit = Edit::new(State::clone(&back));
+    for (wrong, says) in [
+        (r#"{"kind": "corner", "of": []}"#, "point, edge or face"),
+        (
+            r#"{"kind": "edge", "of": [{"shape": "a", "face": "+x"}]}"#,
+            "has 2 sides, not 1",
+        ),
+        (r#"{"kind": "face", "of": [{"face": "+x"}]}"#, "id of its shape"),
+        (
+            r#"{"kind": "edge", "of": [{"shape": "a", "face": "wall"}, {"shape": "a", "face": "wall"}]}"#,
+            "different ones",
+        ),
+    ] {
+        let parts = Value::List([Value::read(wrong).unwrap()].into());
+        let why = refused(&mut edit, "select_parts", args([("parts", parts)]));
+        assert!(why.contains(says), "{why}");
+    }
+    desk.close();
 }

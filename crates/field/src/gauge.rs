@@ -5,6 +5,8 @@
 //! slower than the distance. So no question trusts the value alone: [`Probe::look`] gives the least and the most of it within a
 //! ball, and a ball in which it keeps its sign holds no surface.
 
+mod routes;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,6 +21,9 @@ use crate::sweep::{Swept, beside, outward};
 use crate::tiles::{Tiles, Within};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 use crate::{Tree, V3};
+
+pub use routes::Gone;
+pub(crate) use routes::Route;
 
 type P3 = [f64; 3];
 type Box3 = [P3; 2];
@@ -37,7 +42,11 @@ pub struct Gauge {
     users: Vec<u32>,
     root: usize,
     leaves: Vec<Arc<str>>,
+    /// The node of each.
+    places: Vec<u32>,
     materials: Vec<Arc<Material>>,
+    /// The steps that copy, by the number the copies have them under, and whether these have ids.
+    copied: Vec<(Arc<str>, bool)>,
     said: Box3,
     seams: Box3,
     hold: Box3,
@@ -59,24 +68,35 @@ pub struct Owner {
 }
 
 /// What a face of a shape is called for good. It holds when steps, copies or points are added elsewhere.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Face {
     /// The id of the node that made the solid.
     pub by: Arc<str>,
     /// Which of the solids of that node.
     pub solid: u32,
-    /// `+x` to `-z`, `s` and the id of the point of the outline that the side starts at, or `wall` for a round one.
+    /// `+x` to `-z`, `s` and what the side of a drawn outline is called, or `wall` for a round one. `p` and the id of a point
+    /// of the outline stands for the edge there.
     pub side: String,
-    /// As [`Owner::copy`].
-    pub copy: u64,
+    /// The steps that copied it, from the solid outward, and which copy it is. The first goes without, except where the copies
+    /// have ids of their own.
+    pub copies: Vec<(Arc<str>, Which)>,
+}
+
+/// Which of the copies a step made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Which {
+    /// By its number, or by the id of the point it is on.
+    Copy(i64),
+    /// However many there are.
+    Every,
 }
 
 /// The number for one copy of a step, the same on every PC and in every version (FNV-1a).
-fn nth(by: &str, i: u32) -> u64 {
-    if i == 0 {
+fn nth(by: &str, id: i64) -> u64 {
+    if id == 0 {
         return 0;
     }
-    let bytes = by.bytes().chain(i.to_le_bytes());
+    let bytes = by.bytes().chain(id.to_le_bytes());
     bytes.fold(0xcbf2_9ce4_8422_2325, |all, b| {
         (all ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -111,7 +131,8 @@ enum Node {
     Between(usize, usize, f64, f64),
     Shell(usize, f64),
     Offset(usize, f64),
-    Mirror(usize, usize, u64),
+    /// What is mirrored, the axis, the number of the copy and the step in [`Gauge::copied`].
+    Mirror(usize, usize, u64, u32),
     Relief(usize, Relief, f64, f64),
     /// And the box that holds what comes out.
     Deform(usize, Box<Deformed>, Box3),
@@ -155,9 +176,19 @@ struct Group {
 #[derive(Debug)]
 struct Item {
     node: usize,
-    /// Where a copy is, and its number.
-    spot: Option<(Spot, u64)>,
+    spot: Option<Copied>,
     around: Around,
+}
+
+/// Where a copy is.
+#[derive(Clone, Copy, Debug)]
+struct Copied {
+    at: Spot,
+    /// As it goes into [`Owner::copy`].
+    copy: u64,
+    /// The step in [`Gauge::copied`], and which of its copies.
+    by: u32,
+    id: i64,
 }
 
 #[derive(Debug)]
@@ -248,7 +279,9 @@ impl Gauge {
             users: vec![],
             root: 0,
             leaves: vec![],
+            places: vec![],
             materials: vec![],
+            copied: vec![],
             said: EMPTY,
             seams: EMPTY,
             hold: EMPTY,
@@ -295,22 +328,6 @@ impl Gauge {
     /// Solids, by the id of the node that made each. What was used first comes first.
     pub fn leaves(&self) -> &[Arc<str>] {
         &self.leaves
-    }
-
-    /// What the face is called that a place lies on.
-    pub fn face(&self, who: &Owner) -> Option<Face> {
-        let by = self.leaves.get(who.leaf as usize)?;
-        let before = &self.leaves[..who.leaf as usize];
-        let leaf = self.nodes.iter().find_map(|node| match node {
-            Node::Leaf(id, leaf) if *id == who.leaf => Some(leaf),
-            _ => None,
-        })?;
-        Some(Face {
-            by: by.clone(),
-            solid: before.iter().filter(|b| *b == by).count() as u32,
-            side: leaf.face(who.at),
-            copy: who.copy,
-        })
     }
 
     pub fn materials(&self) -> &[Arc<Material>] {
@@ -415,6 +432,7 @@ impl Gauge {
             let id = gauge.leaves.len() as u32;
             gauge.leaves.push(shape.by.clone());
             let mut node = gauge.put(Node::Leaf(id, Box::new(leaf)));
+            gauge.places.push(node as u32);
             if f.at != whole.at || f.axes != whole.axes {
                 node = gauge.put(Node::Placed(f, node));
             }
@@ -661,16 +679,27 @@ impl Gauge {
         Known { node, ..made }
     }
 
-    fn copies(&mut self, a: Known, spots: Vec<Spot>, said: Box3, by: &str) -> Known {
+    fn copies_of(&mut self, by: &str, has_ids: bool) -> u32 {
+        self.copied.push((by.into(), has_ids));
+        self.copied.len() as u32 - 1
+    }
+
+    fn copies(&mut self, a: Known, spots: Vec<(i64, Spot)>, has_ids: bool, said: Box3, by: &str) -> Known {
         let (mut hold, mut seams) = (EMPTY, EMPTY);
-        let items = (0..).zip(spots).map(|(i, f)| {
+        let step = self.copies_of(by, has_ids);
+        let items = spots.into_iter().map(|(id, f)| {
             let there = |b: Box3| round_all(corners(b).map(|c| f.outside(c)));
             let own = there(a.hold);
             (hold, seams) = (round_both(hold, own), round_both(seams, there(a.seams)));
             let around = Known { hold: own, ..a }.around();
             Item {
                 node: a.node,
-                spot: Some((f, nth(by, i))),
+                spot: Some(Copied {
+                    at: f,
+                    copy: nth(by, id),
+                    by: step,
+                    id,
+                }),
                 around,
             }
         });
@@ -719,8 +748,9 @@ impl Gauge {
                     (low[k], high[k]) = (low[k].min(-high[k]), high[k].max(-low[k]));
                     [low, high]
                 };
+                let step = self.copies_of(by, false);
                 Known {
-                    node: self.put(Node::Mirror(of, *axis, nth(by, 1))),
+                    node: self.put(Node::Mirror(of, *axis, nth(by, 1), step)),
                     said: both(a.said),
                     seams: both(a.seams),
                     hold: both(a.hold),
@@ -730,7 +760,13 @@ impl Gauge {
             Change::Array { count, step } => {
                 let last = scale(*step, f64::from(*count) - 1.0);
                 let said = round_both(a.said, a.said.map(|c| add(c, last)));
-                self.copies(a, change.spots().expect("it has them"), said, by)
+                self.copies(
+                    a,
+                    (0..).zip(change.spots().expect("it has them")).collect(),
+                    false,
+                    said,
+                    by,
+                )
             }
             Change::Radial { axis, .. } => {
                 let mut said = a.said;
@@ -742,16 +778,22 @@ impl Gauge {
                 for k in (0..3).filter(|k| k != axis) {
                     (said[0][k], said[1][k]) = (-far, far);
                 }
-                self.copies(a, change.spots().expect("it has them"), said, by)
+                self.copies(
+                    a,
+                    (0..).zip(change.spots().expect("it has them")).collect(),
+                    false,
+                    said,
+                    by,
+                )
             }
             Change::Copies(spots) => {
                 let [low, high] = a.said;
                 let (middle, r) = (scale(add(low, high), 0.5), 0.5 * long(sub(high, low)));
-                let said = spots.iter().fold(EMPTY, |all, f| {
+                let said = spots.iter().fold(EMPTY, |all, (_, f)| {
                     let c = f.outside(middle);
                     round_both(all, grown([c, c], f.size * r))
                 });
-                self.copies(a, spots.clone(), said, by)
+                self.copies(a, spots.clone(), true, said, by)
             }
             Change::Deform(deform) => {
                 let made = Deformed::new(deform);
@@ -932,6 +974,10 @@ pub struct Probe<'a> {
 }
 
 impl<'a> Probe<'a> {
+    pub(crate) fn gauge(&self) -> &'a Gauge {
+        self.of
+    }
+
     fn ask(&mut self, p: P3, d: f64) -> Seen {
         self.looked = 0;
         self.node(self.of.root, p, d)
@@ -1173,7 +1219,7 @@ impl<'a> Probe<'a> {
                     ..seen
                 }
             }
-            Node::Mirror(of, axis, copy) => {
+            Node::Mirror(of, axis, copy, _) => {
                 let mut q = p;
                 q[*axis] = q[*axis].abs();
                 // what a ball holds on the other side lies in the ball around the mirrored place too
@@ -1267,10 +1313,10 @@ impl<'a> Probe<'a> {
                 return most.next_up();
             }
             let mut seen = match &item.spot {
-                Some((f, _)) => self.node(item.node, f.inside(p), d / f.size).times(f.size),
+                Some(Copied { at, .. }) => self.node(item.node, at.inside(p), d / at.size).times(at.size),
                 None => self.node(item.node, p, d),
             };
-            if let Some((_, copy)) = item.spot {
+            if let Some(Copied { copy, .. }) = item.spot {
                 seen.who.copy = seen.who.copy.wrapping_add(copy);
             }
             best = Some(match best {
