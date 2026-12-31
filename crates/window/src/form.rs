@@ -164,8 +164,7 @@ impl Inside {
             use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
             let number = BuildHasherDefault::<DefaultHasher>::default().hash_one(&**pattern);
             let (now, pattern) = (self.now.clone(), pattern.clone());
-            let work =
-                move |_: &usize, _: &orrastra_core::Job| Ok(count_pattern(&now, &pattern, |o| !hidden.contains(o)));
+            let work = move |_: &usize, _: &_| Ok(count_pattern(&now, &pattern, |o| !hidden.contains(o)));
             self.counted
                 .keep_up(&self.desk, "Counting", (self.now.version, number, 0), work);
             help = format!("{} found", self.counted.get());

@@ -144,6 +144,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("bake_motion", args([])),
         ("clear_constraints", args([])),
         ("clear_keys", args([])),
+        ("set_origins", args([("points", "0.1, 0, -0.2".into())])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),

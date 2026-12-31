@@ -37,6 +37,7 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
         camera: Option<Map>,
@@ -362,7 +363,7 @@ impl Plan {
         let changes = moves(scene, node);
         let timed = code.reads.iter().any(|reads| match reads {
             Reads::Time => true,
-            Reads::File(_) | Reads::Camera => false,
+            Reads::Id | Reads::File(_) | Reads::Camera => false,
             Reads::TimeUnless0(id) => {
                 let i = kind.settings.iter().position(|s| *s.id == **id);
                 settings[i.expect("a setting of this type")].number() != Some(0.0)
@@ -374,6 +375,7 @@ impl Plan {
         if sees {
             self.viewers.insert(name.clone());
         }
+        let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
         let mut by_wire = false;
         for read in code.reads.iter().filter(|_| !muted) {
@@ -413,6 +415,9 @@ impl Plan {
         if let Some(camera) = &camera {
             key.text(&Value::Map(camera.clone()).write_short());
         }
+        if let Some(id) = &id {
+            key.text(id);
+        }
         if by_wire {
             // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
             static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
@@ -442,6 +447,7 @@ impl Plan {
             settings,
             muted,
             time,
+            id,
             frame: now.frame,
             files,
             camera,

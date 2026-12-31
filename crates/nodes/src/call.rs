@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_field::{Shape, ShapeKind};
+use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{Map, NodeKind, Time, Value, outside};
+use orrastra_scene::{Map, Name, NodeKind, Time, Value, outside};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -27,6 +27,8 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// Its own id: a shape says who made each of its faces.
+    Id,
     /// Only when this setting isn't 0: how fast something moves.
     TimeUnless0(&'static str),
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
@@ -60,6 +62,7 @@ pub struct Call<'a> {
     /// The input, and what comes in there. Several with the same for one that takes several wires.
     pub(crate) inputs: &'a [(usize, Data)],
     pub(crate) time: Option<Time>,
+    pub(crate) id: Option<&'a Name>,
     pub(crate) frame: f64,
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
@@ -92,6 +95,11 @@ impl Call<'_> {
     /// The moment, for a type that says it reads it.
     pub fn time(&self) -> Time {
         self.time.expect("its code says it reads the time")
+    }
+
+    /// Its own id, for a type that says it reads it.
+    pub fn id(&self) -> &Name {
+        self.id.expect("its code says it reads its id")
     }
 
     /// The seconds, or 0 for a type that doesn't read them now.
@@ -301,20 +309,19 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
 pub(crate) static SKIPPED: NodeCode = NodeCode {
     of: "",
     version: 0,
-    reads: &[],
+    reads: &[Reads::Id],
     sort: Sort::Quick,
     work: |call| {
         let first = call.kind.inputs.iter().find_map(|i| call.shapes(&i.id).next());
         let kind = match first.cloned() {
-            Some(of) => ShapeKind::Placed {
-                at: [0.0; 3],
-                degrees: [0.0; 3],
-                size: 1.0,
-                of,
-            },
+            Some(of) => ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), of),
             None => ShapeKind::Unknown,
         };
-        let shape = Data::Field(Shape::new(kind, true));
+        let shape = Data::Field(Arc::new(Shape {
+            kind,
+            by: call.id().clone(),
+            partly: true,
+        }));
         Ok(vec![shape; call.kind.outputs.len()])
     },
 };

@@ -552,7 +552,7 @@ impl Viewer {
             .filter(|p| !marks || is_hover(&p.object) || shown.xray.is_none() && picked.contains(&p.object))
             .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
-            let Placed { at, body, crowd } = placed;
+            let Placed { at, body, crowd, .. } = placed;
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
             let spots = match crowd {
                 None => None,

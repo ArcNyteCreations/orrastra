@@ -30,9 +30,12 @@ fn to_box(p: Vector) -> impl Fn(V3, V3) -> f64 {
 impl Points {
     /// The places are numbers of 32 bits, as columns hold them. `stop` is asked now and then, here and below.
     pub fn new(place: Vec<Vector>, stop: &dyn Fn() -> Result<()>) -> Result<Points> {
-        let boxes: Vec<[V3; 2]> = place.iter().map(|p| [small(*p); 2]).collect();
-        let tree = Tree::new(&boxes, stop)?;
-        Ok(Points { place, tree })
+        let around = |p: &Vector| [small(*p).map(f32::next_down), small(*p).map(f32::next_up)];
+        let boxes: Vec<[V3; 2]> = place.iter().map(around).collect();
+        Ok(Points {
+            tree: Tree::new(&boxes, stop)?,
+            place,
+        })
     }
 
     /// The `many` nearest, the nearest first, each with how far it is, squared. Of two as far, the lower number.

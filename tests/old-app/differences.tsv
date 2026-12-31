@@ -33,3 +33,8 @@ material_info	frames	The number of a material is whole: on a point between two m
 curve_sample	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 curve_sample	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 volume_slope	frames	What is 0 across is 0.0000005 beside 3.3 the other ways, as numbers of 32 bits have it
+field_filter	filter = smooth	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
+field_filter	steps = 3	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
+field_filter	filter = laplacian	Close to a cut the old app's distances are a little short, and the blur spreads that.
+field_filter	radius = 0.0353	Close to a cut the old app's distances are a little short, and the blur spreads that.
+field_filter	cell = 0.04	Close to a cut the old app's distances are a little short, and the blur spreads that.

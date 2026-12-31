@@ -181,3 +181,19 @@ fn what_comes_later_has_a_place() {
     assert_eq!(action.channel("look_at").and_then(Value::list).map(<[_]>::len), Some(2));
     assert_eq!(scene.objects_acting("walk").count(), 1);
 }
+
+/// Apply Scale puts a Stretch Shape in the chain. With keys on it, what hangs on the object goes along as with a Transform.
+#[test]
+fn a_child_goes_along_with_a_shape_that_its_nodes_move() {
+    for node in ["field_transform", "field_stretch"] {
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 2}}, "graph": {{
+                "nodes": {{"ball": {{"type": "field_sphere"}}, "put": {{"type": "{node}", "action": "go"}}}},
+                "connections": [["ball", "field", "put", "field"]],
+                "objects": {{"a": {{"node": "put"}}, "b": {{"parent": "a", "location": [1, 0, 0]}}}},
+                "actions": {{"go": {{"channels": {{"translate.x": [[0, 0.0, "linear"], [10, 4.0, "linear"]]}}}}}}}}}}"#
+        );
+        let scene = Scene::read(&text).unwrap();
+        assert_eq!(at(&scene, "b", 5.0), [3.0, 0.0, 0.0], "{node}");
+    }
+}
