@@ -269,8 +269,8 @@ impl<'a> Solid<'a> {
     /// The middle goes half of the way with a side, so that the other side stays.
     fn shift(&mut self, size: &str, axis: usize, by: f64) -> Result<()> {
         // a key at this frame says nothing of the others, and the middle would be off at all of them
-        if self.driven.iter().any(|s| *s == *size || *s == *"off") {
-            let name = self.kind.setting(size).map_or(size, |s| &s.name);
+        if let Some(keyed) = self.driven.iter().find(|s| ***s == *size || ***s == *"off") {
+            let name = self.kind.setting(keyed).map_or(&**keyed, |s| &s.name);
             bail!(
                 "{name} of {} has keys, and one side alone can't be pulled then: it would move at the other frames too. Change {name} in \
                  the settings",
