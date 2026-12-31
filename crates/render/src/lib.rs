@@ -17,6 +17,7 @@ mod paths;
 mod placed;
 mod programs;
 mod renderer;
+mod screen;
 mod subject;
 mod surface;
 mod tables;
@@ -25,8 +26,8 @@ mod tree;
 pub mod trials;
 
 pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
-pub use programs::Lay;
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
+pub use screen::{Lay, ToScreen};
 pub use subject::{Form, Kind, Rows, Subject, Sun, Thing, View};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
-pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};
+pub use tracer::{Done, Given, Limits, Load, Pixel, Quality, Saved, Tracer};

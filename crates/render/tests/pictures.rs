@@ -5,12 +5,13 @@ mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Join, Outline, Place, Solid};
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
     Form, Heard, Limits, Look, Material, Order, Principled, Quality, Renderer, Saved, Shown, Subject, Sun, Thing,
-    Tracer, View,
+    ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -103,19 +104,20 @@ fn sums(tracer: &mut Tracer) -> Saved {
     }
 }
 
+fn from_half(h: u16) -> f32 {
+    let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023) / 1024.0);
+    let x = match e {
+        0 => m * 2f32.powi(-14),
+        _ => (1.0 + m) * 2f32.powi(e - 15),
+    };
+    if h >> 15 == 0 { x } else { -x }
+}
+
 fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
     finish(tracer);
     tracer.show().unwrap();
     let bytes = tracer.picture().unwrap().read(&mut Turns::new(tracer.card()).unwrap());
-    let half = |b: &[u8]| {
-        let h = u16::from_le_bytes([b[0], b[1]]);
-        let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 1023) / 1024.0);
-        if e == 0 {
-            m * 2f32.powi(-14)
-        } else {
-            (1.0 + m) * 2f32.powi(e - 15)
-        }
-    };
+    let half = |b: &[u8]| from_half(u16::from_le_bytes([b[0], b[1]]));
     let pixel = |p: &[u8]| [half(&p[0..]), half(&p[2..]), half(&p[4..])];
     bytes.unwrap().chunks(8).map(pixel).collect()
 }
@@ -684,7 +686,6 @@ fn the_thread_goes_on_when_the_card_is_lost() {
         view: scene.1,
         size,
         quality: quality(samples),
-        bright: 1.0,
     };
     let wait = |number: u64| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(180);
@@ -739,6 +740,166 @@ fn the_thread_goes_on_when_the_card_is_lost() {
     assert_eq!((second.mistakes(), Arc::strong_count(&second)), (0, 1));
 }
 
+/// What the card shows is what `Colors` says of the same light, in every view and for every kind of screen: so a number that is read off, a
+/// saved picture and the screen agree.
+#[test]
+fn the_card_shows_the_colors_that_are_read_off() {
+    let mut turn = turn();
+    let card = &stage(&mut turn).card;
+    let mut turns = Turns::new(card).unwrap();
+    // from too dark to see to blinding, one in 20 of a color no screen has, as numbers of 16 bits
+    let size = [96, 64];
+    let mut bits: Vec<[u16; 4]> = (0..size[0] * size[1])
+        .map(|i| {
+            let chance = |k: u32| (i * 4 + k).wrapping_mul(2_654_435_761) >> 8;
+            let one = |k| {
+                let sign = if chance(k) % 20 == 0 { 0x8000 } else { 0 };
+                (chance(k) % 0x6000 + 0x0400) as u16 | sign
+            };
+            [one(0), one(1), one(2), 0x3c00]
+        })
+        .collect();
+    bits[0] = [0x7c00; 4]; // without end
+    let from = Image::new(card, size, Format::Light).unwrap();
+    let bytes = Buffer::of(card, &bits).unwrap();
+    let mut work = turns.begin(std::time::Duration::MAX).unwrap().unwrap();
+    work.fill(&from, [0, 0], size, &bytes, 0);
+    work.send().unwrap();
+    let mut screen = ToScreen::new(card).unwrap();
+    let mut asked = vec![];
+    for (i, view) in views().iter().enumerate() {
+        let plain = Grade {
+            view,
+            ..Default::default()
+        };
+        let graded = Grade {
+            look: &looks()[i + 1],
+            exposure: -1.5,
+            gamma: 1.2,
+            white: Some([4000.0, 20.0]),
+            ..plain.clone()
+        };
+        asked.push((plain.clone(), Output::Srgb, Check::None));
+        asked.push((graded, Output::DisplayP3, Check::None));
+        asked.push((plain, Output::Bright(3.0), Check::None));
+    }
+    asked.push((Grade::default(), Output::Srgb, Check::FalseColor));
+    asked.push((Grade::default(), Output::Srgb, Check::Clipping));
+    for (grade, output, check) in asked {
+        let colors = Colors::new(&grade, output, check, None);
+        let into = Image::new(card, size, ToScreen::format(&colors)).unwrap();
+        let mut work = turns.begin(std::time::Duration::MAX).unwrap().unwrap();
+        screen.draw(&mut work, &colors, &from, &into).unwrap();
+        work.send().unwrap();
+        let shown = into.read(&mut turns).unwrap();
+        let name = format!("{}, {output:?}, {check:?}", grade.view.name);
+        let mut off = 0;
+        for (i, light) in bits.iter().enumerate() {
+            let light = [0, 1, 2].map(|k| from_half(light[k]));
+            let at = [i as u32 % size[0], i as u32 / size[0]];
+            let wants = colors.of(light, at);
+            if into.format() == Format::Light {
+                for k in 0..3 {
+                    let got = from_half(u16::from_le_bytes([shown[i * 8 + k * 2], shown[i * 8 + k * 2 + 1]]));
+                    assert!(
+                        (got - wants[k]).abs() < 0.003,
+                        "{name}: {light:?} is {got}, not {wants:?}"
+                    );
+                }
+                continue;
+            }
+            let bytes = colors.bytes(light, at);
+            for k in 0..3 {
+                let got = shown[i * 4 + k].abs_diff(bytes[k]);
+                assert!(got <= 1, "{name}: {light:?} is {}, not {bytes:?}", shown[i * 4 + k]);
+                off += usize::from(got);
+            }
+        }
+        // a number that lies on the edge between two steps can fall either way
+        assert!(off < bits.len() * 3 / 200, "{name}: {off}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Another exposure or view shows at once, also on a picture that is finished, and not one path begins anew for it. What is read off a
+/// pixel is its light, whichever way it is shown.
+#[test]
+fn exposure_and_view_never_restart_a_picture() {
+    let _turn = turn();
+    let (tell, heard) = std::sync::mpsc::channel();
+    let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let made = std::cell::Cell::new(0);
+    let next = || {
+        let heard = heard.recv_timeout(std::time::Duration::from_secs(60));
+        match heard.expect("it does not come") {
+            Heard::Failed(why) => panic!("{why:#}"),
+            Heard::Did(done, load, seconds) => {
+                made.set(made.get() + done.samples);
+                Heard::Did(done, load, seconds)
+            }
+            heard => heard,
+        }
+    };
+    let card = card();
+    let lent = renderer.use_card(&card);
+    let nothing = Subject {
+        sky: [0.25, 0.5, 0.125],
+        ..Default::default()
+    };
+    let number = renderer.render(Order {
+        subject: Arc::new(nothing),
+        view: look([0.0; 3], [1.0, 0.0, 0.0], 0.5),
+        size: [40, 24],
+        quality: quality(4),
+    });
+    let finished = |shown: &Shown| shown.order == number && shown.finished;
+    while !renderer.newest().is_some_and(|s| finished(&s)) {
+        next();
+    }
+    for (exposure, output) in [(1.0, Output::Srgb), (2.0, Output::Bright(4.0)), (-1.0, Output::Srgb)] {
+        let grade = Grade {
+            exposure,
+            dither: 0.0,
+            ..Default::default()
+        };
+        let colors = Arc::new(Colors::new(&grade, output, Check::None, None));
+        renderer.colors(colors.clone());
+        let shown = loop {
+            next();
+            if let Some(shown) = renderer.newest().filter(|s| Arc::ptr_eq(&s.colors, &colors)) {
+                break shown;
+            }
+        };
+        assert!(finished(&shown) && shown.samples == 4.0);
+        assert_eq!(shown.image.format(), ToScreen::format(&colors));
+        if output == Output::Srgb {
+            let pixels = shown.image.read(&mut Turns::new(&card).unwrap()).unwrap();
+            let wants = colors.bytes([0.25, 0.5, 0.125], [0, 0]);
+            assert!(
+                pixels.chunks(4).all(|p| p[..3] == wants),
+                "{:?}, not {wants:?}",
+                &pixels[..4]
+            );
+        }
+        renderer.read([3, 5], [4, 2]);
+        let read = loop {
+            if let Heard::Read([3, 5], [4, 2], order, pixels) = next() {
+                assert_eq!(order, number);
+                break pixels;
+            }
+        };
+        assert_eq!(read.len(), 8);
+        assert!(
+            read.iter()
+                .all(|p| p.light == [0.25, 0.5, 0.125] && p.given.thing == u32::MAX)
+        );
+    }
+    assert_eq!(made.get(), 40 * 24 * 4, "it began anew");
+    drop(renderer);
+    drop(lent);
+    assert_eq!((card.mistakes(), Arc::strong_count(&card)), (0, 1));
+}
+
 /// After a rest the subject is still on the card: only the eye has moved, and the first picture comes at once.
 #[test]
 fn a_rest_does_not_build_everything_anew() {
@@ -756,7 +917,6 @@ fn a_rest_does_not_build_everything_anew() {
             view,
             size: [32, 24],
             quality: quality(1),
-            bright: 1.0,
         });
         let mut first = None;
         loop {

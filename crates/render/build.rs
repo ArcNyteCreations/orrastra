@@ -6,7 +6,7 @@ fn main() {
         println!("cargo::rustc-link-arg-tests=/STACK:8388608");
     }
     orrastra_slang::compile(
-        &["queues", "by_rays", "by_own", "slow", "surfaces"]
+        &["queues", "by_rays", "by_own", "slow", "screen", "surfaces"]
             .map(|name| format!("shaders/{name}.slang"))
             .each_ref()
             .map(String::as_str),

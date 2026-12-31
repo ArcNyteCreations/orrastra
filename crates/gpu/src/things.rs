@@ -256,6 +256,10 @@ impl Image {
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
+
+    pub fn format(&self) -> Format {
+        self.format
+    }
 }
 
 impl Drop for Image {
