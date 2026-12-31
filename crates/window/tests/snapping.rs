@@ -541,3 +541,136 @@ fn a_dropped_thing_lands_on_what_is_below() {
     let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
     assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
 }
+
+/// How high a place is over a plane.
+fn off(plane: (V3, V3), p: V3) -> f64 {
+    let out = orrastra_scene::turned(plane.1).map(|row| row[2]);
+    (0..3).map(|i| (p[i] - plane.0[i]) * out[i]).sum()
+}
+
+/// A face picked by hand is the work plane with one key, and the view looks straight onto it. Then a corner beside a plane counts where it
+/// lies in it.
+#[test]
+fn the_work_plane_goes_by_what_is_picked() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let tops = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0]].map(|c| corner(&s, "Cube", c));
+    s.go(view(&s).middle());
+    s.key("Tab");
+    let on: V3 = std::array::from_fn(|i| 0.4 * tops[0][i] + 0.6 * tops[1][i]);
+    let on = over(&mut s, on);
+    s.click(on);
+    s.until(|n| n.parts.len() == 1 && n.parts[0].kind() == "face");
+    s.key("Alt+W");
+    s.until(|n| n.scene.plane().is_some());
+    let plane = s.now().scene.plane().unwrap();
+    for p in tops {
+        assert!(off(plane, p).abs() < 1e-9, "{p:?} is {:e} off", off(plane, p));
+    }
+    for _ in 0..40 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let look = s.window.look().view().camera;
+    let deep = tops.map(|p| look.place(p)[2]);
+    assert!(
+        look.flat && (deep[0] - deep[1]).abs() < 1e-9 && (deep[0] - deep[2]).abs() < 1e-9,
+        "{deep:?}"
+    );
+    photo(&mut s, &mut camera, "plane-by-face");
+}
+
+#[test]
+fn places_beside_the_work_plane_count_in_it() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let how = |s: &mut Stage, id: &str| {
+        let orrastra_core::Run::Window(does) = orrastra_core::command(id).unwrap().run else {
+            panic!("it is done by the window");
+        };
+        does(s.window.look(), &Default::default());
+    };
+    // without a plane it says so and does nothing
+    let refuses = orrastra_core::command("snap_onto_plane").unwrap().refuses;
+    assert!(refuses(&s.now()).is_some());
+    let plane = ([0.1, 0.2, 0.05], [8.0, -5.0, 0.0]);
+    let set = [("location", plane.0.into()), ("rotation", plane.1.into())];
+    s.window.desk().run("set_work_plane", set);
+    s.until(|n| n.scene.plane().is_some() && refuses(n).is_none());
+    how(&mut s, "snap_onto_plane");
+    let target = corner(&s, "Cube", TOP);
+    let out = orrastra_scene::turned(plane.1).map(|row| row[2]);
+    let high = off(plane, target);
+    assert!(high > 0.05, "{high}");
+    let in_it: V3 = std::array::from_fn(|i| target[i] - high * out[i]);
+    s.go(view(&s).middle());
+    s.key("Shift+Tab");
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let mine = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    s.key("G");
+    s.key("B");
+    let on = over(&mut s, mine);
+    s.click(on);
+    let on = over(&mut s, target);
+    photo(&mut s, &mut camera, "snap-laid");
+    s.click(on);
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    let now = corner(&s, "Cube.001", [-1.0, -1.0, 1.0]);
+    assert!(far(now, in_it) < 1e-12, "{now:?} is not {in_it:?}");
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+    how(&mut s, "snap_onto_plane");
+
+    // where the front edge goes through a plane is a place of its own
+    let ends = [[1.0, -1.0, -1.0], TOP].map(|c| corner(&s, "Cube", c));
+    let plane = (std::array::from_fn(|i| target[i] - 0.15 * out[i]), plane.1);
+    let set = [("location", plane.0.into()), ("rotation", plane.1.into())];
+    s.window.desk().run("set_work_plane", set);
+    s.until(|n| n.scene.plane() == Some(plane));
+    let [a, b] = ends.map(|p| off(plane, p));
+    assert!(a < 0.0 && b > 0.0, "{a} {b}");
+    let there: V3 = std::array::from_fn(|i| ends[0][i] + (ends[1][i] - ends[0][i]) * a / (a - b));
+    hand(&mut s, "Cursor Tool");
+    let puts = |s: &mut Stage, camera: &mut Camera, there: V3, name: &str, says: &str| {
+        let on = over(s, there);
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let mut said = nodes.iter().filter_map(|n| n.1.label().or(n.1.value()));
+        assert!(said.any(|l| l.contains(says)), "it doesn't say {says}");
+        photo(s, camera, name);
+        s.click(on);
+        s.until(|n| n.scene.cursor().is_some_and(|(at, _)| far(at, there) < 1e-12));
+    };
+    puts(
+        &mut s,
+        &mut camera,
+        there,
+        "snap-crossing",
+        "Edge of Cube at the work plane",
+    );
+
+    // and where the shape is mirrored, though there is no point
+    s.key("Ctrl+Shift+W");
+    s.until(|n| n.scene.plane().is_none());
+    let desk = s.window.desk().clone();
+    let cube = s.now().scene.called("Cube").next().unwrap().clone();
+    let made_by = |n: &State| n.scene.objects().get(&cube).unwrap().node().unwrap().clone();
+    let first = made_by(&s.now());
+    let there = frame(&s.now().scene, "Cube").turn.map(|row| -0.2 * row[0]);
+    let [left, right] = [-1.0, 1.0].map(|x| corner(&s, "Cube", [x, -1.0, 1.0]));
+    let there: V3 = std::array::from_fn(|i| (left[i] + right[i]) / 2.0 + there[i]);
+    let on = [("type", "field_mirror"), ("source", &*first), ("output", "field")];
+    desk.run("add_node", on.map(|(name, value)| (name, value.into())));
+    s.until(|n| n.scene.wires().count() == 1);
+    let mirror = s.now().nodes[0].clone();
+    let set = [
+        ("node", Value::from(&*mirror)),
+        ("param", "center".into()),
+        ("value", [-0.2, 0.0, 0.0].into()),
+    ];
+    desk.run("set_node_param", set);
+    desk.run("show_node", [("node", (&*mirror).into()), ("object", (&*cube).into())]);
+    s.until(|n| made_by(n) == mirror);
+    puts(&mut s, &mut camera, there, "snap-mirror", "Edge of Cube at its mirror");
+}

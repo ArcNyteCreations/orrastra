@@ -95,7 +95,7 @@ fn work_out(desk: &Desk, drop: &Falling, known: &Known) -> Result<Vec<Option<Mat
         "The shapes of this scene take long to work out, so nobody knows yet where things land. Try again in a moment"
     );
     for one in &fallers {
-        let has_node = |id: &&Name| drop.scene.objects().get(*id).is_some_and(|o| o.node().is_some());
+        let has_node = |id: &&Name| drop.scene.objects().get(id).is_some_and(|o| o.node().is_some());
         let is_seen = one.objects.iter().any(|id| parts.places.contains_key(id));
         if let Some(id) = one.objects.iter().find(has_node).filter(|_| !is_seen) {
             bail!(

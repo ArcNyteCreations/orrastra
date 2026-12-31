@@ -65,6 +65,8 @@ pub struct Rest {
 /// So many squares are looked at for one thing, and not longer than so.
 const SQUARES: usize = 40_000;
 const LONGEST: Duration = Duration::from_secs(2);
+/// How often the least gap is looked for along another valley at most.
+const VALLEYS: u32 = 4;
 /// The smallest square is so much smaller than the thing.
 const FINEST: f64 = 128.0;
 /// What stands in something is lifted out, and may then stand in the next.
@@ -888,6 +890,30 @@ impl Found<'_, '_> {
 
     /// From the best place found so far on to where the gap is least, to the last digit.
     fn closer(&mut self, wide: f64) {
+        self.around(wide);
+        // a rim or two crossing edges make a valley with steep sides, which steps get stuck in: along it, and across it at each place
+        let far = 4.0 * wide;
+        for round in 0..VALLEYS {
+            let Some(best) = self.best else { return };
+            let before = self.best_gap();
+            let (sin, cos) = (0.3 + 1.1 * f64::from(round)).sin_cos();
+            let end = 1e-11 * (1.0 + wide);
+            least_on([-far, far], 1e-6 * far, |t| {
+                least_on([-far, far], end, |s| {
+                    let at = [best.at[0] + cos * t - sin * s, best.at[1] + sin * t + cos * s];
+                    let gap = self.look(at).and_then(|c| c.gap);
+                    gap.map_or(f64::MAX, |g| g.0)
+                })
+            });
+            if self.best_gap() >= before.map(|b| b - 1e-10) {
+                return;
+            }
+        }
+        self.around(1e-4 * wide);
+    }
+
+    /// Goes on in steps to any side for as long as that is better, and then in shorter ones.
+    fn around(&mut self, wide: f64) {
         let mut step = wide;
         let (mut round, mut missed) = (0, 0);
         while step > 1e-11 * (1.0 + wide)
@@ -910,4 +936,24 @@ impl Found<'_, '_> {
             }
         }
     }
+}
+
+/// The least of what has one valley between two ends, by golden sections. `f64::MAX` is where there is nothing: it is then looked for nearer to 0.
+fn least_on([mut low, mut high]: [f64; 2], end: f64, mut of: impl FnMut(f64) -> f64) -> f64 {
+    const SHARE: f64 = 0.618_033_988_749_894_9;
+    let (mut a, mut b) = (high - SHARE * (high - low), low + SHARE * (high - low));
+    let (mut at_a, mut at_b) = (of(a), of(b));
+    while high - low > end {
+        let nothing = at_a == f64::MAX && at_b == f64::MAX;
+        if if nothing { a + b > 0.0 } else { at_a < at_b } {
+            (high, b, at_b) = (b, a, at_a);
+            a = high - SHARE * (high - low);
+            at_a = of(a);
+        } else {
+            (low, a, at_a) = (a, b, at_b);
+            b = low + SHARE * (high - low);
+            at_b = of(b);
+        }
+    }
+    at_a.min(at_b)
 }

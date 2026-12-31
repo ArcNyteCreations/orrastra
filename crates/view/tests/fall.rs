@@ -241,3 +241,81 @@ fn a_thing_goes_the_way_it_is_sent() {
         assert!(dot(rest.by, up) / long < -1.0 + 1e-6, "{:?}", rest.by);
     }
 }
+/// Rims and crossing edges are where a search gets stuck in a narrow valley: tilted cylinders on the floor and turned boxes on each
+/// other, all sized unevenly.
+#[test]
+fn a_thing_rests_on_rims_and_crossing_edges() {
+    let desk = Desk::open(|| {});
+    let mut seed = 12345u64;
+    let mut chance = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut place = |z: f64, far: f64| {
+        let [x, y] = [0; 2].map(|_| chance() * far);
+        let turn = [0; 3].map(|_| chance() * 360.0);
+        let size = [0; 3].map(|_| 0.4 + chance());
+        format!(r#"{{"location": [{x}, {y}, {z}], "rotation": {turn:?}, "scale": {size:?}}}"#)
+    };
+    let size = r#"{"size": [1, 1, 1]}"#;
+    for (kind, near) in [("field_box", 1e-8), ("box_mesh", 1e-6)].repeat(6) {
+        let all = [
+            ("top", "field_box", size, &*place(9.0, 0.6)),
+            ("low", kind, size, &place(0.0, 0.0)),
+        ];
+        let scene = scene(&all);
+        let rest = falls(&desk, &scene, DOWN, &["top"]).remove(0);
+        let (parts, _) = made(&desk, &scene, &Parts::default());
+        let corners = |id: &str| -> Vec<V3> {
+            let part = parts.all.iter().find(|p| &*p.object == id).unwrap();
+            part.corners().collect()
+        };
+        goes(rest, [0.0, 0.0, -between(&corners("top"), &corners("low"))], near);
+    }
+    for _ in 0..6 {
+        let scene = scene(&[(
+            "a",
+            "field_cylinder",
+            r#"{"radius": 0.5, "height": 1}"#,
+            &place(3.0, 1.0),
+        )]);
+        let rest = falls(&desk, &scene, DOWN, &["a"]).remove(0);
+        let at = places(&scene, Time::first(&scene)).world(&Name::from("a")).unwrap();
+        let [x, y, z] = at.turn[2];
+        goes(rest, [0.0, 0.0, 0.5 * (x.hypot(y) + z.abs()) - at.at[2]], 1e-8);
+    }
+}
+
+/// What geometry on paper says of two boxes, however they are turned: how far the upper one goes down.
+fn between(top: &[V3], low: &[V3]) -> f64 {
+    let bit = |k: usize, i: usize| k >> i & 1;
+    let edges = || (0..8).flat_map(move |k| (0..3).filter(move |i| bit(k, *i) == 0).map(move |i| (k, k | 1 << i)));
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let to = |a: V3, b: V3| [b[0] - a[0], b[1] - a[1]];
+    let mut best = top.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+    // a corner over a side: the side is two ways from one corner
+    let mut over = |p: V3, all: &[V3], sign: f64| {
+        for (k, i, j) in (0..8).flat_map(|k| [(k, 0, 1), (k, 0, 2), (k, 1, 2)]) {
+            let [a, b, c] = [k, k ^ 1 << i, k ^ 1 << j].map(|n| all[n]);
+            let (u, v, w) = (to(a, b), to(a, c), to(a, p));
+            let (s, t) = (cross(w, v) / cross(u, v), cross(u, w) / cross(u, v));
+            if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+                best = best.min(sign * (p[2] - a[2] - s * (b[2] - a[2]) - t * (c[2] - a[2])));
+            }
+        }
+    };
+    top.iter().for_each(|p| over(*p, low, 1.0));
+    low.iter().for_each(|p| over(*p, top, -1.0));
+    for (a, b) in edges().map(|(a, b)| (top[a], top[b])) {
+        for (c, d) in edges().map(|(c, d)| (low[c], low[d])) {
+            let (u, v, w) = (to(a, b), to(c, d), to(a, c));
+            let (s, t) = (cross(w, v) / cross(u, v), cross(w, u) / cross(u, v));
+            if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+                best = best.min(a[2] + s * (b[2] - a[2]) - c[2] - t * (d[2] - c[2]));
+            }
+        }
+    }
+    best
+}

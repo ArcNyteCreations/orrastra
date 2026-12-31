@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
-use orrastra_scene::{Matrix, Name, V3, Value};
+use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
@@ -289,6 +289,7 @@ impl Inside {
         if let Some(task) = self.look.task.take() {
             self.do_task(ui, task, at, area, parts);
         }
+        self.lay_plane(ui, at);
         if self.frames_opened() {
             self.look.frame = Some(Seen::All);
         }
@@ -479,6 +480,11 @@ impl Inside {
                     self.desk.tell("Pick an object to look through, or add a camera", true);
                 }
             }
+            Task::OntoPlane => {
+                let (at, degrees) = self.now.scene.plane().unwrap_or_default();
+                self.look.views[i].onto_plane(at, &turned(degrees));
+            }
+            Task::PlaneToPicks { looks } => self.lay_by_picks(looks, parts),
             Task::Follow => {
                 let time = self.time();
                 let look = &mut self.look.views[i];
