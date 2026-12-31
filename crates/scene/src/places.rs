@@ -307,6 +307,11 @@ impl<'a> Places<'a> {
         self.stand(id).map_or(Matrix::NONE, |s| s.held)
     }
 
+    /// Who an object hangs on at this moment.
+    pub fn parent(&self, object: &Object) -> Option<Name> {
+        stage(object, self.moment.time.frame).parent().cloned()
+    }
+
     /// The same with its constraints: what moves it from its own place to where it is seen.
     pub fn carried(&mut self, id: &str) -> Matrix {
         self.stand(id).map_or(Matrix::NONE, |s| s.carried)

@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command, commands,
+    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where, command,
+    commands,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -50,13 +51,13 @@ pub struct Window {
 #[derive(Clone)]
 pub struct Picture {
     frame: Arc<Frame>,
-    view: Option<(Shown, [u32; 2])>,
+    views: Vec<(Shown, [u32; 2])>,
 }
 
 impl Picture {
     /// What the 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
-        self.view.as_ref().map(|(shown, _)| shown)
+        self.views.first().map(|(shown, _)| shown)
     }
 }
 
@@ -78,6 +79,7 @@ struct Inside {
     clock: time::Clock,
     told: Worked<Told>,
     nodes: Nodes,
+    hand: navigate::Hand,
     /// What the tool that was asked for last works on, when that is not all that is picked.
     on: Option<Value>,
     /// What is dragged in the view, and whether the mouse was in the view yet.
@@ -85,6 +87,8 @@ struct Inside {
     /// Ctrl and Shift, as the drag last saw them.
     held: (bool, bool),
     view_area: Rect,
+    /// The 3D views of the picture that is being made.
+    drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
@@ -290,10 +294,12 @@ impl Window {
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 nodes: Nodes::default(),
+                hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
                 held: (false, false),
                 view_area: Rect::default(),
+                drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
                 printed: 0,
@@ -400,16 +406,16 @@ impl Window {
     pub fn picture(&mut self, input: Input) -> (Picture, Option<TreeUpdate>) {
         self.ui.begin(input);
         self.inside.number_area = Rect::default();
-        let view = self.inside.show(&mut self.ui);
+        let views = self.inside.show(&mut self.ui);
         let title = self.title();
         let (frame, access) = self.ui.end(&title);
         let frame = Arc::new(frame);
-        (Picture { frame, view }, access)
+        (Picture { frame, views }, access)
     }
 }
 
 impl Inside {
-    fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
+    fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
@@ -469,6 +475,8 @@ impl Inside {
             self.begin_drag(ui, tool);
         }
 
+        self.views_go();
+
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
         ui.fill(whole, t::APP, 0.0);
@@ -500,12 +508,13 @@ impl Inside {
                 Panel::Python => self.python(ui, area),
             }
         }
-        let view = self.view(ui, rest);
+        self.view(ui, 0, rest);
         self.messages(ui, rest);
         self.over_everything(ui, whole);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
-        view
+        self.desk.keep(self.now.opened, "look", self.look.write());
+        std::mem::take(&mut self.drawn)
     }
 
     /// Does a command as a button, a menu or a key asks for it.
@@ -543,6 +552,8 @@ impl Inside {
                 self.next = Some((Tool::Move, self.now.picked.clone()));
                 self.run_on(command.id);
             }
+            ("save_view", _) => self.save_view(),
+            ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
@@ -592,9 +603,11 @@ impl Inside {
 
     fn shortcuts(&mut self, ui: &mut Ui, view: Rect) {
         // What lies over the window has the keys to itself.
-        if self.drag.is_some() || self.form.is_some() || self.look.search || ui.something_open() {
+        let walks = self.hand.walk.is_some();
+        if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
+        let drags = self.drag.is_some();
         let at = match () {
             () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {
                 Where::Nodes
@@ -605,13 +618,26 @@ impl Inside {
         for command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
-            let Some(key) = command.keys.iter().position(|k| here && ui.key(k)) else {
+            // while a tool is dragged only the view goes on
+            let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
+            if drags && !moves {
+                continue;
+            }
+            let digits = self.look.navigation.digits && at == Where::View;
+            let numbers = command.keys.len() == 10; // a key for each number
+            if numbers && digits {
+                continue; // they turn the view
+            }
+            if command.id == "play" && at == Where::View && self.look.navigation.ways == Ways::Houdini {
+                continue; // there Space and a button turn the view
+            }
+            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
                 continue;
             };
             match (command.refuses)(&self.now) {
                 Some(why) => self.desk.tell(why, true),
-                // a key for each number
-                None if command.keys.len() == 10 => {
+                None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
                 None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),

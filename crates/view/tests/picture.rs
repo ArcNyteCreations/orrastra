@@ -36,6 +36,28 @@ fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize
     }
 }
 
+/// A scene as a camera sees it.
+fn seen(parts: &Parts, camera: &Camera) -> Shown {
+    Shown {
+        parts: parts.clone(),
+        picked: [].into(),
+        active: None,
+        eye: Eye {
+            at: camera.eye(),
+            axes: camera.axes(),
+            half: if camera.flat { camera.half() } else { camera.spread },
+            flat: camera.flat,
+            before: camera.before(),
+            side: false,
+        },
+        colors: true,
+        grid: false,
+        axes: false,
+        xray: None,
+        hidden: Arc::default(),
+    }
+}
+
 /// Draws a scene and gives the pixels.
 fn drawn(turns: &mut Turns, viewer: &mut Viewer, parts: &Parts, camera: &Camera, size: [u32; 2]) -> Vec<u8> {
     in_strips(1, turns, viewer, parts, camera, size)
@@ -49,28 +71,129 @@ fn in_strips(
     camera: &Camera,
     size: [u32; 2],
 ) -> Vec<u8> {
-    let shown = Shown {
-        parts: parts.clone(),
-        picked: [].into(),
-        active: None,
-        eye: Eye {
-            at: camera.eye(),
-            axes: camera.axes(),
-            half: if camera.flat { camera.half() } else { Camera::spread() },
-            flat: camera.flat,
-        },
-        colors: true,
-        grid: false,
-    };
+    let shown = seen(parts, camera);
     for strip in 0..strips {
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        let image = viewer.draw_part(&mut work, &shown, size, strip, strips).unwrap();
+        viewer.draw_part(&mut work, 0, &shown, size, strip, strips).unwrap();
         work.send().unwrap();
-        if strip + 1 == strips {
-            return image.read(turns).unwrap();
+    }
+    viewer.picture(0).unwrap().read(turns).unwrap()
+}
+
+/// Coming close to things the card needs long for used to hold the window up, for a tenth of a second and more: the card has
+/// to notice by itself, before it draws all of them.
+#[test]
+fn a_picture_that_would_take_too_long_stays_rough() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let desk = Desk::open(|| {});
+    for kind in ["field_box", "box_mesh"] {
+        let (parts, _) = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default());
+        let mut camera = Camera::FIRST;
+        camera.distance = 12.0;
+        let size = [480, 270];
+        let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
+        for (most, all) in [(1e-3, false), (60_000.0, true)] {
+            let mut viewer = Viewer::new(&card).unwrap();
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            let shown = seen(&parts, &camera);
+            viewer
+                .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
+                .unwrap();
+            work.send().unwrap();
+            let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+            assert_eq!(got == whole, all, "{kind} with {most} ms");
+            // the rough one still shows the same, as well as it can
+            let off: u64 = got.iter().zip(&whole).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            assert!(off / (got.len() as u64) < 4, "it shows something else");
         }
     }
-    unreachable!("there is at least one strip")
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// In X-ray whatever is in front lets through what is behind it, recipes and triangles alike and in any order.
+#[test]
+fn xray_shows_what_is_behind() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let mut camera = Camera::FIRST;
+    camera.distance = 8.0;
+    let size = [160, 90];
+    let near = camera.eye().map(|x| x * 0.4);
+    for (front, back) in [("field_box", "box_mesh"), ("box_mesh", "field_box")] {
+        let mut middle = |fronts: bool, backs: bool, xray: Option<f32>| {
+            let at = format!(r#"{{"location": [{}, {}, {}]}}"#, near[0], near[1], near[2]);
+            let mut scene = scene(shape(front, "{}"), &[at.as_str()][..usize::from(fronts)]);
+            scene.set_node("back", shape(back, "{}"));
+            if backs {
+                scene.set_object("back", Object::new("back", Some("back")));
+            }
+            let shown = Shown {
+                xray,
+                ..seen(&made(&desk, &scene, &Parts::default()).0, &camera)
+            };
+            let mut viewer = Viewer::new(&card).unwrap();
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            viewer.draw(&mut work, 0, &shown, size).unwrap();
+            work.send().unwrap();
+            let pixels = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+            let i = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
+            [0, 1, 2].map(|c| i32::from(pixels[i + c]))
+        };
+        let off = |a: [i32; 3], b: [i32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap();
+        assert!(
+            off(middle(true, true, None), middle(true, false, None)) < 3,
+            "{front} hides {back}"
+        );
+        let (both, alone, behind) = (
+            middle(true, true, Some(0.5)),
+            middle(true, false, Some(0.5)),
+            middle(false, true, Some(0.5)),
+        );
+        assert!(
+            off(both, alone) > 10,
+            "{back} is seen through {front}: {both:?} {alone:?}"
+        );
+        assert!(off(both, behind) > 10, "{front} is still there: {both:?} {behind:?}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// In numbers of the card, 100 km from the origin is no place for a part of 2 mm.
+#[test]
+fn a_tiny_part_far_away_is_drawn_as_well() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let pictures = [0.0, 1e5].map(|x| {
+        let place = format!(r#"{{"location": [{x}, 0, 0], "rotation": [10, 20, 30], "scale": [0.002, 0.002, 0.002]}}"#);
+        let (parts, _) = made(
+            &desk,
+            &scene(shape("field_cylinder", "{}"), &[&place]),
+            &Parts::default(),
+        );
+        [0.01, 0.0015].map(|distance| {
+            let camera = Camera {
+                target: [x, 0.0, 0.0],
+                distance,
+                ..Camera::FIRST
+            };
+            let [from, way] = camera.ray([0.0; 2]);
+            let far = parts.hit(from, way).expect("it is right ahead").0;
+            let mut viewer = Viewer::new(&card).unwrap();
+            (drawn(&mut turns, &mut viewer, &parts, &camera, [480, 270]), far)
+        })
+    });
+    for (near, away) in pictures[0].iter().zip(&pictures[1]) {
+        assert!(
+            (near.1 - away.1).abs() < 1e-9,
+            "a click finds it at {} and at {}",
+            near.1,
+            away.1
+        );
+        let off = near.0.iter().zip(&away.0).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+        assert!(off < near.0.len() / 200, "{off} of {} values differ", near.0.len());
+    }
+    assert_eq!(card.mistakes(), 0);
 }
 
 /// Objects by their settings, as a file has them, all of them showing one shape.
@@ -123,9 +246,9 @@ fn a_click_picks_what_is_seen() {
     let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
     let faces = scene(shape("box_mesh", "{}"), &PLACES);
     // seen without perspective, the middle of a big triangle must not come nearer than it is
-    let floor = {
-        let place = r#"{"location": [0, 0, -0.5], "scale": [100, 100, 1]}"#;
-        let mut floor = scene(shape("box_mesh", "{}"), &[place]);
+    let floor = |kind: &str, wide: f64| {
+        let place = format!(r#"{{"location": [0, 0, -0.5], "scale": [{wide}, {wide}, 1]}}"#);
+        let mut floor = scene(shape(kind, "{}"), &[&place]);
         floor.set_node("cube", shape("field_box", "{}"));
         for (i, [x, y]) in [[0.0, 0.0], [2.5, 1.0], [-2.0, 2.0], [1.0, -3.0]]
             .into_iter()
@@ -138,13 +261,17 @@ fn a_click_picks_what_is_seen() {
         floor
     };
     let hall = ([-10.0, 0.0, 1.5], [(26.0, false), (3.0, false), (26.0, true)]);
+    // and one that begins far behind the eye is there all the same
+    let close = ([0.0, 0.0, 0.3], [(2.0, true), (5.0, true), (12.0, true)]);
     let few = ([0.0, 0.0, 0.3], [(8.0, false), (4.0, false), (8.0, true)]);
     for (scene, many, (target, views)) in [
         (practice(), 2406, hall),
         (cut, 5, few),
         (cones, 5, few),
         (faces, 5, few),
-        (floor, 5, few),
+        (floor("box_mesh", 100.0), 5, few),
+        (floor("box_mesh", 1000.0), 5, close),
+        (floor("field_box", 1000.0), 5, close),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         assert_eq!(parts.all.len(), many, "what is scaled to nothing isn't seen");
