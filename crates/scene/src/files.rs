@@ -276,6 +276,39 @@ fn bring(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Copies a file that someone else saved and that is about to be replaced to `shot (theirs).orrastra`, with the data beside it.
+/// `beside` is told the new name and brings what else belongs there; the file itself comes last.
+pub fn keep_theirs(path: &Path, beside: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ending) = (part(path.file_stem()), part(path.extension()));
+    let name = |i| match i {
+        1 => format!("{stem} (theirs).{ending}"),
+        _ => format!("{stem} (theirs {i}).{ending}"),
+    };
+    let free = (1..).map(|i| path.with_file_name(name(i))).find(|p| !p.exists());
+    let free = free.expect("one is free");
+    let (from, to) = (data::folder(path), data::folder(&free));
+    // no clean-up may take a pack away on the way
+    let _lock = from.is_dir().then(|| data::lock(&from)).transpose()?;
+    if from.is_dir() {
+        fs::create_dir_all(&to)?;
+        for entry in fs::read_dir(&from)? {
+            let entry = entry?;
+            let (pack, there) = (entry.path(), to.join(entry.file_name()));
+            // a pack is never written again, so two names for one do, and cost no room
+            if pack.extension().is_some_and(|e| e == "pack") && !there.exists() && fs::hard_link(&pack, &there).is_err()
+            {
+                write_whole(&there, &mut File::open(&pack)?)?;
+            }
+        }
+    }
+    if bricks(path).is_dir() {
+        bring(&bricks(path), &bricks(&free))?;
+    }
+    beside(&free)?;
+    write_whole(&free, &mut File::open(path)?)
+}
+
 /// What a file says about itself.
 pub(crate) struct Header {
     version: i64,

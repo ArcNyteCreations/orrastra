@@ -41,6 +41,8 @@ pub(crate) struct Work {
     /// The line over what it prints, until that is there.
     head: Option<String>,
     tools: u64,
+    /// Bytes it gave to tools in all.
+    given: usize,
     idle: HashSet<Name>,
     /// Looks at what a script of an AI does.
     watch: Option<Watch>,
@@ -68,6 +70,7 @@ impl Work {
             who,
             head: None,
             tools: 0,
+            given: 0,
             idle: HashSet::new(),
             watch: None,
         }
@@ -163,6 +166,12 @@ impl Work {
         );
         let command = command(id).ok_or_else(|| unknown(id))?;
         if let Some(watch) = &mut self.watch {
+            args.0.iter().for_each(|(_, value)| self.given += bytes(value));
+            ensure!(
+                self.given <= crate::ai::GIVEN,
+                "This script gives its tools more than it may, {} MB in all",
+                crate::ai::GIVEN >> 20
+            );
             watch.may(&self.desk, command, args)?;
         }
         let began = Instant::now();
@@ -231,6 +240,12 @@ impl Work {
         let args = command.ready(args).at(self.edit.frame);
         let mut next = Edit::new(self.edit.state.clone());
         crate::change(&mut next, command.id, &args)?;
+        let things = |state: &State| state.scene.objects().len() + state.scene.nodes().len();
+        ensure!(
+            self.watch.is_none() || things(&next.state) <= things(&self.from) + crate::ai::THINGS,
+            "An AI's script may add {} objects and nodes at most, and this one wants more",
+            crate::ai::THINGS
+        );
         let picked = self.edit.state.all_picked() != next.state.all_picked();
         if !next.changed && !picked && self.idle.insert(command.id.into()) {
             let text = format!("app.{} changed nothing", command.id);
@@ -417,6 +432,20 @@ impl Work {
         };
         (!all.is_empty()).then(|| format!("{}{more}", all.join(", ")))
     }
+}
+
+/// About what a value takes in memory.
+fn bytes(value: &Value) -> usize {
+    let inside = match value {
+        Value::Text(text) => text.len(),
+        Value::List(all) => all.iter().map(bytes).sum(),
+        Value::Map(all) => all
+            .iter()
+            .map(|(name, v)| size_of::<Name>() + name.len() + bytes(v))
+            .sum(),
+        _ => 0,
+    };
+    size_of::<Value>() + inside
 }
 
 /// What a tool gives back to a script: the id of what it made or picked, or a list when it is more than one.

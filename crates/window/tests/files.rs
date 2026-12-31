@@ -350,6 +350,21 @@ fn a_server_is_looked_at_once_the_person_says_so() {
     assert_eq!(&*s.window.desk().preferences().text("servers"), server);
 }
 
+/// Files come from anywhere. This one ended the window while a screen reader listened.
+#[test]
+fn an_object_listed_twice_can_be_shown() {
+    let folder = Folder::new("odd");
+    let mut s = at_home(&folder);
+    let shot = folder.file("shot.orrastra");
+    let text = r#"{"graph": {"nodes": {}, "links": [], "collections": {"set": {}},
+        "objects": {"table": {"collections": ["set", "set"]}}}}"#;
+    orrastra_scene::save(&Scene::read(text).unwrap(), &shot, How::default()).unwrap();
+    s.window
+        .desk()
+        .run("load_scene", [("path", shot.to_str().unwrap().into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+}
+
 /// What is not saved is asked about before the person looks for a file, and only once.
 #[test]
 fn open_asks_before_a_file_is_chosen() {

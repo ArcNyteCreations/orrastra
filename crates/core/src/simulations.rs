@@ -185,6 +185,11 @@ fn runs_of(file: &Path) -> PathBuf {
     data::folder(file).join(RUNS)
 }
 
+/// Puts the frames of one scene file beside another too.
+pub(crate) fn copy_frames(from: &Path, to: &Path) -> Result<()> {
+    Shelf::new(&runs_of(from)).hand_to(&runs_of(to), || Ok(()))
+}
+
 fn look(to: &Sender<Message>, asked: &AtomicBool) {
     if !asked.swap(true, Ordering::AcqRel) {
         let _ = to.send(Message::Look);

@@ -184,7 +184,7 @@ fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
     wire(&mut scene, "both.geometry", "a.geometry");
     let results = works.work(&scene, ["it", "a"]);
     assert!(matches!(&results.wrong["it"], Wrong::Failed(why) if why.contains("more than 100,000 nodes")));
-    assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("is the most")));
+    assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("at most")));
 }
 
 /// A node inside reads its neighbor there, which gets its setting from outside, by an expression too.
