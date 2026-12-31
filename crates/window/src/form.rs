@@ -110,8 +110,8 @@ impl Form {
     /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
-            // a place on the canvas is for scripts and the hand
-            "new" | "among" | "at" => false,
+            // a place on the canvas and where one looks from are for scripts and the hand
+            "new" | "among" | "at" | "seen_from" | "seen_along" => false,
             id if self.given.contains(&id) => false,
             "objects" | "nodes" => self.command.id != "rename",
             _ => true,

@@ -7,6 +7,7 @@ mod body;
 mod camera;
 mod choose;
 mod engine;
+mod fall;
 mod making;
 mod meet;
 mod parts;
@@ -18,6 +19,7 @@ mod surfaces;
 mod viewer;
 
 pub use camera::through;
+pub use fall::{Fall, Faller, Rest, Toward};
 pub use meet::Facet;
 pub use orrastra_render::{Projection, View};
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed, UNLOADED};

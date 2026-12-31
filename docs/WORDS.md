@@ -65,6 +65,10 @@ wrong way costs a reader more than no name at all.
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
 | target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| crossing | A target: where an edge goes through a mirror of its shape or the work plane | Two crossing outlines |
+| laid, `Landing::laid`, `Snapping::laid` | Taken to where it lies in the work plane | |
+| side, `tools::plane::Side` | A picked point, edge or face as a work plane goes by it | `field`'s side of a solid |
+| drop, `view::Fall` | Things go one way until they rest on something: `Faller` is what goes together, `Rest` how far, `Toward` which way | Dropping a file or a card with the mouse |
 | base, `core::Base` | What of the moved thing lands | |
 | axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
 | gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
