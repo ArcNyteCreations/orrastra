@@ -201,12 +201,16 @@ jobs:
             crates: -p orrastra -p orrastra-mcp
           - part: render
             crates: -p orrastra-render
+            later: -- --skip the_thread
+          - part: render thread  # each of these makes the engine's programs anew, over a minute on a slow machine
+            crates: -p orrastra-render --test pictures
+            later: the_thread
           - part: rest
             crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time.
-      GALLIVM_PERF: ${{ matrix.part == 'render' && 'nopt' || '' }}
+      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -229,7 +233,7 @@ jobs:
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --locked --no-fail-fast ${{ matrix.crates }}  # so one run says all that Windows does otherwise
+          cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
       - name: Leave only the outside code to save
         id: tidy
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
