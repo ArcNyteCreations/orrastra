@@ -349,7 +349,7 @@ impl<'a> Chooser<'a> {
     fn want(&mut self, levels: &Levels, i: usize, first: f64, spots: bool) {
         let block = levels.block(i);
         let sum = block.sum();
-        if self.pool.is_lost(&sum) {
+        if block.is_lost() {
             return;
         }
         let bytes = &mut self.bytes;

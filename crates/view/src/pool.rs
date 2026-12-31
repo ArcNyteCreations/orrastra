@@ -152,15 +152,13 @@ pub(crate) struct Pool {
     slabs: Vec<Option<Slab>>,
     patches: BySum<PatchThere>,
     recipes: HashMap<Arc<Body>, (There, Field)>,
-    /// How much all of it may take, when that was found out, and what a person or a test allows.
+    /// How much all of it may take, and when that was found out.
     limit: u64,
     asked: Option<Instant>,
     share: CardShare,
     /// What came from the disk and is not on the card yet.
     arrived: BySum<Arc<Bytes>>,
     loading: HashSet<Sum>,
-    /// What could not be read. Its coarser patch is drawn for it.
-    lost: HashSet<Sum>,
     /// Counted by those who start a load, to know how many are on their way.
     loads: Arc<()>,
     from_disk: Receiver<(Sum, Option<Arc<Bytes>>)>,
@@ -187,7 +185,6 @@ impl Pool {
             asked: None,
             arrived: HashMap::default(),
             loading: HashSet::new(),
-            lost: HashSet::new(),
             loads: Arc::new(()),
             from_disk,
             to_here,
@@ -264,10 +261,6 @@ impl Pool {
         Some(*field)
     }
 
-    pub fn is_lost(&self, sum: &Sum) -> bool {
-        self.lost.contains(sum)
-    }
-
     /// Whether something is on its way from the disk.
     pub fn loads(&self) -> bool {
         !self.loading.is_empty()
@@ -278,10 +271,7 @@ impl Pool {
         while let Ok((sum, bytes)) = self.from_disk.try_recv() {
             self.loading.remove(&sum);
             self.news += 1;
-            match bytes {
-                Some(bytes) => drop(self.arrived.insert(sum, bytes)),
-                None => drop(self.lost.insert(sum)),
-            }
+            self.arrived.extend(bytes.map(|bytes| (sum, bytes))); // none when it is lost
         }
     }
 

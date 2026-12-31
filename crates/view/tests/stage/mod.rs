@@ -41,7 +41,7 @@ pub fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool)
 }
 
 /// What a job makes.
-fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
+pub fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
     let (send, made) = std::sync::mpsc::channel();
     let engine = desk.engine().clone();
     let work = move |job: &_| work(&engine.bench(job));
@@ -116,6 +116,7 @@ pub fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown
         if !viewer.waits() {
             break;
         }
+        std::thread::sleep(Duration::from_millis(1));
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
         viewer.draw(&mut work, 0, shown, size).unwrap();
         work.send().unwrap();

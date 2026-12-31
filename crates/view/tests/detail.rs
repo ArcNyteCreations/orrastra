@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! More is seen than the card has room for: it looks the same as if there were room, as far as pixels can show it.
+//! More is seen than the card has room for, or than the memory: it looks the same as if there were room, as far as pixels can show it.
 
 mod stage;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use orrastra_core::{Camera, Desk};
+use orrastra_core::{Camera, Desk, Preferences};
 use orrastra_gpu::{Card, Turns};
 use orrastra_store::CardMemory;
 use orrastra_view::{Parts, Viewer};
-use stage::{made, pixels, seen, wired};
+use stage::{in_a_job, made, pixels, seen, wired};
 
 /// Rough ground of 320,000 triangles, and 20,000 rough rocks of 7,200 on it: 145 million, and more in the picture than its pixels.
 fn rocks() -> orrastra_scene::Scene {
@@ -96,5 +97,25 @@ fn it_looks_the_same_with_little_room() {
         before.push(few);
     }
     assert!(before[1] == before[3], "at rest it doesn't matter where the camera was");
+
+    // most of it goes to the disk, and what is seen comes back from there
+    desk.prefer([Preferences::set("memory_limit", 0.5.into())]);
+    let since = Instant::now();
+    while desk.use_now().most_memory > 1 << 29 {
+        assert!(since.elapsed().as_secs() < 20);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    const MANY: usize = 64 << 20;
+    let _others = in_a_job(&desk, |bench| {
+        let blocks = (1..=8).map(|i| bench.store.put(&vec![i as u8; MANY]));
+        blocks.collect::<Result<Vec<_>, _>>()
+    });
+    assert!(desk.use_now().disk > 1 << 20, "{:?}", desk.use_now());
+    let mut anew = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
+    drop(little);
+    let mut camera = Camera::FIRST;
+    (camera.distance, camera.tilt) = views[1];
+    let from_disk = pixels(1, &mut turns, &mut anew, &seen(&parts, &camera), size);
+    assert!(from_disk == before[1], "the same when it comes from the disk");
     assert_eq!(card.mistakes(), 0);
 }
