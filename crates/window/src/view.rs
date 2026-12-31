@@ -208,6 +208,10 @@ impl Inside {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
+        if self.grabs().is_some() {
+            let r = bar.cut_right(36.0).center(32.0, 32.0);
+            self.tool_button(ui, r, "see_through", "restrict_select_off");
+        }
         // in what is left; they fold up when that is little
         let menus = [
             "View", "Navigate", "Overlays", "Select", "Tools", "Snap", "Add", "Object", "Camera",

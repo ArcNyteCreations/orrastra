@@ -393,7 +393,7 @@ Handles by asking the recipe, seams at zero under a bevel, on every copy and mir
 
 A second way for the drag: the tool hands the numbers of the step it holds to the view, and the scene follows; both give the same picture.
 
-**Built:** all but test 1b, which needs piece 4 of stage 3 and a real card. How it works: DESIGN.md, *Picking and tools* and *Measuring the window*. A box over points, edges and faces is piece 9's (M-012, M-013).
+**Built:** all but test 1b, which needs piece 4 of stage 3 and a real card. How it works: DESIGN.md, *Picking and tools* and *Measuring the window*.
 
 *Passes if* tests 1 and 3 hold in the app; on thousands of chance parts what lights up, what a click takes and what the panel names are the same; a pick survives undo, saving and opening; one side of a plate is pulled, and what hangs on its other faces stays where it was; a tool made only of its command and its numbers has strip, typing, cancel and undo without a line of its own; everything can also be done with keys alone.
 
@@ -578,11 +578,11 @@ impl Ahead {
 
 ### 2. Snapping, planes, cursor
 
-*A person can* move, turn and size with handles in the view, put the 3D cursor or a work plane on any face, and snap any tool to any point, edge, middle, face or center.
+*A person can* move, turn and size with handles in the view, put the 3D cursor or a work plane on any face, snap any tool to any point, edge, middle, face or center, and drop things onto the floor, or onto what is below or behind them.
 
 Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The names in the table became `tools/snap.rs` and `tools/gizmo.rs`, and the plane needed no part of its own.
 
-*Left of it:* dropping things to the floor or onto what is below them; putting each thing on the surface behind it; a work plane halfway between two faces, or square to one along an edge; the view flat onto the work plane; snapped points laid down onto the work plane; the places where edges cross a mirror or a cut through the view. *With piece 3,* because they are about drawing: the plane shown before the press, turned to the solid that made the face (`axes_of` in `window/snapping.rs` has both ways), its own dots and grid, distances to the edges. A new tool snaps as soon as it is in `TOOLS`: its numbers say how it lands.
+*Left of it:* where edges cross a cut through the view, once there is one. *With piece 3,* because they are about drawing: the plane shown before the press, turned to the solid that made the face (`axes_of` in `window/snapping.rs` has both ways), its own dots and grid, distances to the edges. A new tool snaps as soon as it is in `TOOLS`: its numbers say how it lands.
 
 *Passes if* every tool of the program snaps through the one part (a test lists them); the dot shown is where the thing lands, to the last digit, on turned and unevenly sized objects; an axis lock and a snap together keep the axis; Shift, Ctrl and both work in every drag; Escape gives everything back.
 
@@ -640,6 +640,8 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 *A person can* pick loops, rings, everything like this one, everything that is flat with it, grow and shrink, paint a pick, and keep it under a name.
 
 *Passes if* a pick made by a rule on a chance part is the one worked out by going through all its parts; front only takes nothing hidden; 50,000 parts are picked by a box in under 50 ms.
+
+**Built.** How it works: DESIGN.md, *Picking and tools*. On four cores in the cloud a box over 51,776 parts takes about 33 ms, front only 35 to 43. The first question about such a shape takes about a second more, while its parts are worked out. Left for others: a pick that fades out with distance comes with pulling (pieces 5 and 7, M-039), weights in a named pick with piece 19, *like this one* by material with the pieces that put materials on faces.
 
 ### 10. Patterns and mirrors
 

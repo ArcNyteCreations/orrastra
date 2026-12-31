@@ -12,7 +12,7 @@ use crate::vec3::{dot, sub};
 const MOST: usize = 4096;
 
 /// How one solid gets into the shape: each node on the way from the finished shape down, and which of the shapes it is made of.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Route {
     way: Vec<(u32, u32)>,
     pub leaf: u32,
@@ -306,6 +306,49 @@ impl Gauge {
             Some((by, i)) => Gone::Copy(by.clone(), *i),
             None => Gone::Solid(face.by.clone()),
         })
+    }
+
+    /// The ways to all solids there are, and whether these are all: no more than `most` are given.
+    pub(crate) fn all_routes(&self, most: usize) -> (Vec<Route>, bool) {
+        let mut all = vec![];
+        self.each(self.root, most, &mut vec![], &mut all);
+        let whole = all.len() <= most;
+        all.truncate(most);
+        (all, whole)
+    }
+
+    fn each(&self, node: usize, most: usize, way: &mut Vec<(u32, u32)>, all: &mut Vec<Route>) {
+        if all.len() > most {
+            return;
+        }
+        let mut next = |to: usize, choice: u32| {
+            way.push((node as u32, choice));
+            match way.len() % 64 {
+                0 => stacker::maybe_grow(1 << 18, 1 << 22, || self.each(to, most, way, all)),
+                _ => self.each(to, most, way, all),
+            }
+            way.pop();
+        };
+        match &self.nodes[node] {
+            Node::Leaf(leaf, _) => {
+                let (way, leaf) = (way.clone(), *leaf);
+                all.push(Route { way, leaf });
+            }
+            Node::Shell(of, _) | Node::Mirror(of, ..) => (0..2).for_each(|i| next(*of, i)),
+            other => {
+                let mut i = 0;
+                other.from(&mut |of| {
+                    next(of, i);
+                    i += 1;
+                });
+            }
+        }
+    }
+
+    /// Whether nothing on a way bends the solid at its end: then straight lines stay straight.
+    pub(crate) fn is_straight(&self, route: &Route) -> bool {
+        let bends = |node: &Node| matches!(node, Node::Deform(..));
+        !route.way.iter().any(|(node, _)| bends(&self.nodes[*node as usize]))
     }
 
     /// Every way down to a solid that goes through these copies, the outermost last. Where they say nothing it goes through the

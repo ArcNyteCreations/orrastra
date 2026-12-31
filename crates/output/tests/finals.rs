@@ -287,6 +287,17 @@ fn window_goes(home: &Path) {
 }
 
 fn paused(home: &Path) {
+    // side by side: each process makes the card's programs anew, which keeps little more than one processor busy
+    std::thread::scope(|all| {
+        for (stop, stage) in [("pause_render", Stage::Paused), ("stop_render", Stage::Stopped)] {
+            let home = home.join(stop);
+            all.spawn(move || goes_on_after(&home, stop, stage));
+        }
+    });
+}
+
+fn goes_on_after(home: &Path, stop: &str, stopped: Stage) {
+    fs::create_dir(home).unwrap();
     let scene = scene(&[
         ("width", 96.into()),
         ("height", 54.into()),
@@ -301,12 +312,8 @@ fn paused(home: &Path) {
     let now = || desk.finals().first().cloned();
     let is = |stage| now().is_some_and(|f| f.now.stage == stage);
     until(home, "the first samples", || now().is_some_and(|f| f.now.samples > 0.0));
-    desk.run("pause_render", []);
-    until(home, "the pause", || is(Stage::Paused));
-    desk.run("resume_render", []);
-    until(home, "more samples", || is(Stage::Renders));
-    desk.run("stop_render", []);
-    until(home, "the stop", || is(Stage::Stopped));
+    desk.run(stop, []);
+    until(home, stop, || is(stopped));
     assert!(!home.join("a.exr").exists());
     desk.run("resume_render", []);
     until(home, "the end", || is(Stage::Done));
@@ -386,7 +393,9 @@ fn cameras(home: &Path) {
     desk.close();
 }
 
-fn region(home: &Path) {
+/// Renders one scene as a view sees it, with other settings each time.
+fn one_region(home: &Path, change: impl Fn(&Desk)) -> ([usize; 2], Vec<u8>) {
+    fs::create_dir(home).unwrap();
     let scene = scene(&[
         ("width", 64.into()),
         ("height", 36.into()),
@@ -396,7 +405,7 @@ fn region(home: &Path) {
     let file = home.join("shot.orrastra");
     fs::write(&file, scene.write()).unwrap();
     // the picture that is there stays around a region
-    let white = fs::File::create(home.join("b.png")).unwrap();
+    let white = fs::File::create(home.join("a.png")).unwrap();
     let mut white = png::Encoder::new(white, 64, 36);
     white.set_color(png::ColorType::Rgb);
     let mut white = white.write_header().unwrap();
@@ -404,38 +413,42 @@ fn region(home: &Path) {
     white.finish().unwrap();
     let desk = open(home);
     desk.open_now(&file).unwrap();
-    let still = |to: &str| [("eye", EYE.write()), ("output", to.into())];
-    let region = [
-        ("region", true.into()),
-        ("region_x0", 0.25.into()),
-        ("region_y1", 0.5.into()),
-    ];
-    desk.run("set_render_settings", region);
-    desk.run("render_still", still("b.png"));
-    desk.run("set_render_settings", [("region_crop", true.into())]);
-    desk.run("render_still", still("c.png"));
-    desk.run(
-        "set_render_settings",
-        [("region", false.into()), ("overscan", 12.5.into())],
-    );
-    // what the view leaves out to save memory is in the picture all the same
-    desk.run("unload", [("objects", "object ball".into())]);
-    until(home, "the ball to be unloaded", || {
-        desk.now()
-            .scene
-            .objects()
-            .get("object ball")
-            .unwrap()
-            .unloaded()
-            .is_some()
-    });
-    desk.run("render_still", still("d.png"));
+    change(&desk);
+    desk.run("render_still", [("eye", EYE.write()), ("output", "a.png".into())]);
     until(home, "the end", || {
-        let all = desk.finals();
-        all.len() == 3 && all.iter().all(|f| f.now.stage == Stage::Done)
+        desk.finals().first().is_some_and(|f| f.now.stage == Stage::Done)
     });
     desk.close();
-    let [filled, cropped, whole] = ["b.png", "c.png", "d.png"].map(|f| pixels(home.join(f)));
+    pixels(home.join("a.png"))
+}
+
+/// A region in the picture that is there, the region alone, and all of it with some more around.
+fn region(home: &Path) {
+    let region = |desk: &Desk, crop: bool| {
+        let region = [
+            ("region", true.into()),
+            ("region_x0", 0.25.into()),
+            ("region_y1", 0.5.into()),
+            ("region_crop", crop.into()),
+        ];
+        desk.run("set_render_settings", region);
+    };
+    // what the view leaves out to save memory is in the picture all the same
+    let more = |desk: &Desk| {
+        desk.run("set_render_settings", [("overscan", 12.5.into())]);
+        desk.run("unload", [("objects", "object ball".into())]);
+        until(home, "the ball to be unloaded", || {
+            let now = desk.now();
+            now.scene.objects().get("object ball").unwrap().unloaded().is_some()
+        });
+    };
+    // side by side: each process makes the card's programs anew, which keeps little more than one processor busy
+    let [filled, cropped, whole] = std::thread::scope(|all| {
+        let filled = all.spawn(|| one_region(&home.join("filled"), |desk| region(desk, false)));
+        let cropped = all.spawn(|| one_region(&home.join("cropped"), |desk| region(desk, true)));
+        let whole = all.spawn(|| one_region(&home.join("whole"), more));
+        [filled, cropped, whole].map(|one| one.join().unwrap())
+    });
     assert_eq!([filled.0, cropped.0, whole.0], [[64, 36], [48, 18], [80, 46]]);
     for (x, y) in (0..36).flat_map(|y| (0..64).map(move |x| (x, y))) {
         let inside = x >= 16 && y < 18;

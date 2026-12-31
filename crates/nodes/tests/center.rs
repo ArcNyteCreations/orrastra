@@ -3,10 +3,14 @@
 
 mod works;
 
-use orrastra_nodes::{Center, Measure};
+use std::sync::Arc;
+
+use orrastra_geometry::copies::Turn;
+use orrastra_geometry::{Column, Cuts, Geometry};
+use orrastra_nodes::{Center, Data, Measure};
 use orrastra_scene::{Material, Object, Scene, Value, matter};
 
-use works::{Works, node, want, wire};
+use works::{Works, geometry, node, want, wire};
 
 #[test]
 fn shapes_balance_where_they_should() {
@@ -172,4 +176,48 @@ fn things_weigh_what_they_should() {
         .unwrap()
         .unwrap();
     assert!((middle[0] - 750.0 / 8600.0).abs() < 0.002, "{middle:?}");
+}
+
+/// A mesh of copies is measured without making them real. Made real it has to come to the same: mirrored, stretched, squeezed all
+/// together, copies of copies, and with one that is open.
+#[test]
+fn copies_weigh_what_they_would_as_one_mesh() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let bench = works.bench();
+    let mut scene = Scene::new();
+    node(&mut scene, "box", "box_mesh", [("size", [1.0, 0.5, 2.0].into())]);
+    node(&mut scene, "sheet", "grid", [("size", [2.0, 1.0, 0.0].into())]);
+    let results = works.work(&scene, ["box", "sheet"]);
+    let thing = |name: &str| geometry(&results, name).clone();
+    let copies = |things: Vec<Arc<Geometry>>, turns: &[Turn]| {
+        let many = turns.len();
+        let cuts = Cuts::even(many as u64);
+        let place = (0..3 * many).map(|i| (i * i % 11) as f32).collect();
+        let points = Geometry::points(Column::from_vec(&bench, &cuts, 3, place).unwrap(), cuts);
+        let which = (0..many).map(|i| (i % things.len()) as i64).collect();
+        Arc::new(points.standing_for(&bench, things, which, turns).unwrap())
+    };
+    let turned = [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
+    let mirrored = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let stretched = [[1.0, 0.3, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, -0.5]];
+    let inner = copies(vec![thing("box")], &[turned, mirrored, stretched]);
+    let deep = copies(vec![inner.clone(), thing("box")], &[mirrored, stretched, turned]);
+    let open = copies(vec![inner.clone(), thing("sheet")], &[turned, turned]);
+    let squeezed = [[1.0, 0.0, 0.0], [0.0, -4.0, 0.0], [0.0, 0.5, 1.0]];
+    for (geometry, is_open) in [(inner, false), (deep, false), (open, true)] {
+        let real = Arc::new(geometry.real(&bench).unwrap());
+        for turn in [turned, squeezed] {
+            let [a, b] = [&geometry, &real].map(|g| Measure::of(&Data::Geometry(g.clone()), &turn, &bench).unwrap());
+            assert_eq!((a.open.is_some(), b.open.is_some()), (is_open, is_open));
+            let near = |a: f64, b: f64| (a - b).abs() < 1e-4 * (1.0 + b.abs());
+            assert!(near(a.area(), b.area()), "{a:?} {b:?}");
+            // what is open has no volume
+            let same = |k: usize| near(a.portions[0].moment[k], b.portions[0].moment[k]);
+            assert!(
+                is_open || near(a.volume(), b.volume()) && (0..3).all(same),
+                "{a:?} {b:?}"
+            );
+            assert!(is_open || b.volume() > 1.0);
+        }
+    }
 }

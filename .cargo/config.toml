@@ -1,2 +1,6 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"] # so the program starts on a PC without Microsoft's C++ runtime installed
+
+[env]
+# Memory is given out in steps of 16 KB instead of 64: blocks of results are about 150 KB, and took 30% more than was in them.
+MIMALLOC_DEFINES = "MI_ARENA_SLICE_SHIFT=14"

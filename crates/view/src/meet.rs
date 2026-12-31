@@ -3,7 +3,7 @@
 //! where they have to be: for jobs only.
 
 use orrastra_levels::{Held, Levels, MeshKind, Patch, Spot};
-use orrastra_scene::{Matrix, V3};
+use orrastra_scene::{Matrix, V3, across, minus, volume};
 
 use crate::choose::stretch;
 use crate::parts::{MM, enter};
@@ -251,4 +251,118 @@ pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> 
         }
     }
     false
+}
+
+/// The spot of geometry that comes first along Z, see [`least`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Least {
+    pub at: V3,
+    /// Which way its triangle faces, not of length 1. None for lines and dots.
+    pub faces: Option<V3>,
+}
+
+/// What of a triangle, a line or a dot is in a square of X and Y and from `start` on along Z: the first of it. `ends` are its points.
+fn first_of(ends: &[V3], square: &[[f64; 2]; 2], start: f64) -> Option<V3> {
+    let mut left: Vec<V3> = ends.to_vec();
+    let sides = [
+        (0, 1.0, square[0][0]),
+        (0, -1.0, square[1][0]),
+        (1, 1.0, square[0][1]),
+        (1, -1.0, square[1][1]),
+        (2, 1.0, start),
+    ];
+    for (axis, sign, limit) in sides {
+        let over = |p: &V3| (p[axis] - limit) * sign;
+        if left.iter().all(|p| over(p) >= 0.0) {
+            continue;
+        }
+        let mut cut = Vec::with_capacity(left.len() + 1);
+        for (i, b) in left.iter().enumerate() {
+            let a = &left[(i + left.len() - 1) % left.len()];
+            let (from, to) = (over(a), over(b));
+            if (from < 0.0) != (to < 0.0) {
+                let part = from / (from - to);
+                let mut on: V3 = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * part);
+                on[axis] = limit;
+                cut.push(on);
+            }
+            if to >= 0.0 {
+                cut.push(*b);
+            }
+        }
+        left = cut;
+    }
+    left.into_iter().min_by(|a, b| a[2].total_cmp(&b[2]))
+}
+
+/// What of geometry comes first along Z over a square of X and Y, to the last digit. `place` is the way from its space to that of the
+/// square. What faces the one who comes counts from the first of `starts` on, all else from the second.
+pub(crate) fn least(
+    levels: &Levels,
+    place: &Matrix,
+    square: &[[f64; 2]; 2],
+    starts: [f64; 2],
+    best: &mut Option<Least>,
+) {
+    let flips = volume(&place.turn) < 0.0;
+    let past = |z: f64, best: &Option<Least>| best.is_some_and(|b| z >= b.at[2]);
+    // where a box begins, if some of it may be over the square
+    let begins = |[low, high]: [V3; 2], place: &Matrix| {
+        let middle = place.point(std::array::from_fn(|k| (low[k] + high[k]) / 2.0));
+        let half: V3 = std::array::from_fn(|r| {
+            let turn = place.turn[r];
+            let sum: f64 = (0..3).map(|k| (turn[k] * (high[k] - low[k])).abs()).sum();
+            sum / 2.0 * (1.0 + 1e-9) + 1e-9
+        });
+        let over = (0..2).all(|k| middle[k] + half[k] >= square[0][k] && middle[k] - half[k] <= square[1][k]);
+        (over && middle[2] + half[2] >= starts[0]).then(|| middle[2] - half[2])
+    };
+    let Some(first) = levels.patches.first().and_then(|p| begins(bounds(p), place)) else {
+        return;
+    };
+    let mut next = vec![(first, 0)];
+    while let Some((z, i)) = next.pop() {
+        if past(z, best) {
+            continue;
+        }
+        let patch = &levels.patches[i];
+        let (finer, begin) = (patch.finer(), next.len());
+        if !finer.is_empty() {
+            next.extend(finer.filter_map(|i| Some((begins(bounds(&levels.patches[i]), place)?, i))));
+            next[begin..].sort_by(|a, b| b.0.total_cmp(&a.0)); // the first is looked at first
+            continue;
+        }
+        let Ok(held) = levels.read(i) else { continue };
+        if patch.copies == 0 {
+            corners(&held, &mut |kind, ends| {
+                let ends = ends.map(|p| place.point(std::array::from_fn(|k| patch.middle[k] + f64::from(p[k]))));
+                let [a, b, c] = ends;
+                let faces = (kind == MeshKind::Triangles).then(|| {
+                    let faces = across(minus(b, a), minus(c, a));
+                    if flips { faces.map(|x| -x) } else { faces }
+                });
+                let start = starts[usize::from(faces.is_none_or(|n| n[2] >= 0.0))];
+                if let Some(at) = first_of(&ends[..kind as usize], square, start).filter(|at| !past(at[2], best)) {
+                    *best = Some(Least { at, faces });
+                }
+            });
+            continue;
+        }
+        let mut near = vec![];
+        for group in held.groups() {
+            let thing = &*levels.things[group.thing as usize];
+            let Some(whole) = thing.bounds() else { continue };
+            for spot in &held.spots()[group.first as usize..][..group.many as usize] {
+                let there = place.of(&copy_place(patch, spot, thing));
+                near.extend(begins(whole, &there).map(|z| (z, thing, there)));
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (z, thing, there) in near {
+            if past(z, best) {
+                break;
+            }
+            least(thing, &there, square, starts, best);
+        }
+    }
 }

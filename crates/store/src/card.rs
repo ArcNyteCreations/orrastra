@@ -19,8 +19,22 @@ pub struct CardUse {
     pub most: u64,
     /// How many times farther from the real shapes the picture is than it would be with more memory. 0 or 1: not at all.
     pub coarse: f64,
+    /// What keeps it from showing more, when it is coarser or leaves something out.
+    pub short: Short,
     /// So many things are not drawn, because not even their plainest shape found room.
     pub left_out: usize,
+}
+
+/// Why the 3D view shows less than there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Short {
+    /// More at once would take the card too long. There may be a lot of room.
+    #[default]
+    Pace,
+    /// The limit that the person set is reached.
+    Limit,
+    /// The card has no more.
+    Card,
 }
 
 /// The place of one who draws among those who share the card. Dropped, it gives its share back.
@@ -57,6 +71,11 @@ impl CardMemory {
             taken: a.taken + b.taken,
             most: a.most + b.most,
             coarse: a.coarse.max(b.coarse),
+            short: match (a.is_less(), b.is_less()) {
+                (true, true) => a.short.max(b.short),
+                (true, false) => a.short,
+                _ => b.short,
+            },
             left_out: a.left_out + b.left_out,
         };
         self.uses().iter().fold(CardUse::default(), add)
@@ -67,9 +86,15 @@ impl CardMemory {
     }
 }
 
+impl CardUse {
+    fn is_less(&self) -> bool {
+        self.coarse > 1.0 || self.left_out > 0
+    }
+}
+
 impl CardShare {
-    /// How many bytes one may have, when so many are free on the card.
-    pub fn most(&self, free: u64) -> u64 {
+    /// How many bytes one may have, when so many are free on the card, and what doesn't allow more.
+    pub fn most(&self, free: u64) -> (u64, Short) {
         /// The rest is for pictures, for textures, and for other programs that begin.
         const SHARE: f64 = 0.75;
         /// So much is asked for whatever the driver says.
@@ -77,11 +102,11 @@ impl CardShare {
         let uses = self.of.uses();
         let all = free + uses.iter().map(|(_, u)| u.taken).sum::<u64>();
         let all = ((all as f64 * SHARE) as u64).max(LEAST);
-        let all = match self.of.limit.load(Ordering::Relaxed) {
-            0 => all,
-            limit => all.min(limit),
+        let (all, short) = match self.of.limit.load(Ordering::Relaxed) {
+            limit if limit > 0 && limit < all => (limit, Short::Limit),
+            _ => (all, Short::Card),
         };
-        all / uses.len().max(1) as u64
+        (all / uses.len().max(1) as u64, short)
     }
 
     /// Tells what one has now.

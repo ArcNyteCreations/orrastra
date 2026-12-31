@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What Orrastra uses of memory and disk: a word in the bar at the bottom, and a box to see more, set limits and clear.
 
-use orrastra_core::{Preferences, preferences, size};
+use orrastra_core::{Preferences, Short, preferences, size};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Kind, Name, Scene};
 use orrastra_ui::accesskit::Role;
@@ -176,16 +176,20 @@ impl Inside {
                     (why, t::WARNING)
                 }
             };
-            let (text, color) = match (card.left_out, card.coarse) {
-                (0, ..=1.0) => (text, color),
-                (0, _) => {
-                    let why = "The 3D view shows less detail: the graphics card has no room for more";
-                    (why.into(), t::WARNING)
-                }
-                (some, _) => {
-                    let why =
-                        format!("The graphics card has no room for {some} parts in the 3D view, so they are not shown");
-                    (why, t::WARNING)
+            let full = match card.short {
+                Short::Pace => None,
+                Short::Limit => Some("the limit for the graphics card is reached"),
+                Short::Card => Some("the memory of the graphics card is full"),
+            };
+            let (text, color) = match (full, card.left_out, card.coarse) {
+                (_, 0, ..=1.0) => (text, color),
+                (Some(why), 0, _) => (format!("The 3D view shows less detail: {why}"), t::WARNING),
+                (Some(why), some, _) => (format!("{some} parts are not shown in the 3D view: {why}"), t::WARNING),
+                // nothing is short, so what the disk lacks counts more
+                (None, ..) if used.short.is_some() => (text, color),
+                (None, ..) => {
+                    let why = "The 3D view shows less detail, so that it stays quick. There is room for more";
+                    (why.into(), t::TEXT_FAINT)
                 }
             };
             ui.label(inner.top(26.0), &text, Face::Plain, t::SMALL, color);

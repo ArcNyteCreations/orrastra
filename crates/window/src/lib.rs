@@ -9,12 +9,14 @@ mod bars;
 mod cameras;
 mod cutting;
 mod dragging;
+pub mod drops;
 mod files;
 mod form;
 mod gizmo;
 mod grab;
 mod layout;
 mod list;
+mod many;
 mod material;
 mod memory;
 mod messages;
@@ -41,6 +43,7 @@ mod thumbnail;
 mod time;
 mod view;
 mod view_pen;
+mod worked_out;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -493,6 +496,12 @@ impl Window {
         if let Some(trouble) = trouble {
             desk.tell(&trouble, true);
         }
+        let (surfaces, parts) = (Worked::<Surfaces>::default(), Worked::<Parts>::default());
+        let known = drops::Known {
+            surfaces: surfaces.done.clone(),
+            parts: parts.done.clone(),
+        };
+        drops::open(&desk, known);
         Window {
             ui: Ui::new(),
             beside: BTreeMap::new(),
@@ -532,10 +541,10 @@ impl Window {
                 opens_files: None,
                 objects_found: Worked::default(),
                 objects_for: (0, (0, String::new())),
-                parts: Worked::default(),
+                parts,
                 wanted: Wanted::default(),
                 cameras_wanted: None,
-                surfaces: Worked::default(),
+                surfaces,
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -1349,6 +1358,15 @@ impl Inside {
             && let Some(among) = self.among()
         {
             args.0.set("among", names(&among));
+        }
+        if command.inputs.iter().any(|i| *i.id == *"seen_from") {
+            let camera = &self.look.view().camera;
+            let (way, at) = if camera.flat {
+                ("seen_along", camera.axes()[2].map(|x| -x))
+            } else {
+                ("seen_from", camera.eye())
+            };
+            args.0.set(way, at.into());
         }
         // the lines a person sees, but for what was typed
         let grid = |i: &orrastra_scene::Setting| *i.id == *"grid" && i.unit.is_empty();

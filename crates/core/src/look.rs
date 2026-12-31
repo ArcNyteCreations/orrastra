@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_field::HandleKind;
-use orrastra_scene::{Map, Name, Value};
+use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
 use crate::{Camera, Handling, PreferenceChange, Preferences};
 
@@ -102,6 +102,8 @@ pub enum Shading {
 pub enum Outline {
     Box,
     Lasso,
+    /// A circle that paints. It stays in the hand until it is put away.
+    Brush,
 }
 
 /// What one window shows. One value says where the person is.
@@ -132,6 +134,14 @@ pub struct Look {
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
     pub wholly: bool,
+    /// They also take points, edges and faces that are hidden. X-ray does it too.
+    pub see_through: bool,
+    /// With Shape only the objects that are picked light up, and a click on another one doesn't go there.
+    pub stays: bool,
+    /// No click and no box changes what is picked.
+    pub locked_pick: bool,
+    /// How far the brush reaches, in points.
+    pub brush: f32,
     /// Pressed keys are shown in the view.
     pub keys: bool,
     /// Set when a view is to do this; the window does it and clears it.
@@ -199,6 +209,8 @@ pub enum Aim {
     Pivot,
     /// The work plane.
     Plane,
+    /// The work plane, which then faces the view.
+    PlaneFacing,
 }
 
 /// What a command opens over the window.
@@ -296,6 +308,12 @@ pub enum Task {
     Without,
     Through,
     Follow,
+    /// Looks straight onto the work plane.
+    OntoPlane,
+    /// Lays the work plane by the points, edges and faces that are picked, and may look onto it then.
+    PlaneToPicks {
+        looks: bool,
+    },
 }
 
 /// What the mouse does in a view. The same in all of them.
@@ -488,6 +506,18 @@ impl View {
         self.side(turn, tilt);
     }
 
+    /// Looks straight onto a plane, its X to the right, and at `at`, as near as before.
+    pub fn onto_plane(&mut self, at: V3, turn: &Turn) {
+        self.through = None;
+        let mut to = self.camera;
+        to.look(flipped(turn));
+        to.target = at;
+        // as from a side: turning it brings the perspective back
+        to.side = to.side || !to.flat;
+        to.flat = true;
+        self.jump(to);
+    }
+
     /// Looks from the other end of the line of sight.
     pub fn turn_round(&mut self) {
         let mut to = self.camera;
@@ -570,6 +600,10 @@ impl Default for Look {
             pivot_at: None,
             outline: None,
             wholly: false,
+            see_through: false,
+            stays: true,
+            locked_pick: false,
+            brush: 25.0,
             keys: false,
             task: None,
             search: false,
@@ -726,11 +760,17 @@ impl Look {
             ("views", Value::List(views.into())),
             ("at", (self.at as i64).into()),
             ("wholly", self.wholly.into()),
+            ("see_through", self.see_through.into()),
+            ("stays", self.stays.into()),
+            ("brush", f64::from(self.brush).into()),
         ];
         let frame = self.time.map(|t| ("frame", t.into()));
         let all = all.into_iter().chain(frame).map(|(n, v)| (n.into(), v));
         Value::Map(all.chain(self.handling.write()).collect())
     }
+
+    /// How small and how big the brush can be.
+    pub const BRUSH: [f32; 2] = [2.0, 400.0];
 
     /// Shows what a file says, as far as it makes sense. Whether it said where the views look.
     pub fn read(&mut self, all: &Value) -> bool {
@@ -748,8 +788,17 @@ impl Look {
             (self.at, self.views) = (at.min(views.len() - 1), views);
         }
         self.handling.read(all);
-        if let Some(Value::Bool(is)) = all.get("wholly") {
-            self.wholly = *is;
+        if let Some(brush) = all.get("brush").and_then(Value::number) {
+            self.brush = (brush as f32).clamp(Look::BRUSH[0], Look::BRUSH[1]);
+        }
+        for (name, on) in [
+            ("wholly", &mut self.wholly),
+            ("see_through", &mut self.see_through),
+            ("stays", &mut self.stays),
+        ] {
+            if let Some(Value::Bool(is)) = all.get(name) {
+                *on = *is;
+            }
         }
         says
     }

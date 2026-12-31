@@ -80,17 +80,17 @@ impl Engine {
     fn keep_results(&self) {
         let engine = self.clone();
         let work = move |job: &Arc<Job>| {
-            let store = &engine.0.store;
+            let bench = engine.bench(job);
             let all = engine.state().worth_keeping(); // not in the loop: it would hold the state to its end
             for (key, data) in all {
                 job.check()?;
-                if !store.keeps() {
+                if !bench.store.keeps() {
                     break; // the drive is almost full, and all of this can be worked out again
                 }
                 let mut record = vec![];
                 write(&mut record, &data);
                 // What is lost here is found out when somebody needs it. A full disk stops it until the next time.
-                store.keep(key.bytes(), &record, blocks(&data))?;
+                bench.keep(key.bytes(), &record, blocks(&data).cloned().collect())?;
                 if let Some(made) = engine.state().made.get_mut(&key) {
                     made.kept = true;
                 }
@@ -142,7 +142,9 @@ impl State {
             let Ok(data) = &made.data else { return };
             let before = spec.inputs.iter().filter_map(|(_, from, _)| costs.get(&from.key));
             let cost = made.took.as_secs_f64() + before.fold(0.0, |a, b| f64::max(a, *b));
-            let reads = blocks(data).map(|b| b.len() as f64).sum::<f64>() / READS;
+            // of a linked scene the next opening reads only the parts that are seen, so its size says nothing
+            let bytes = || blocks(data).map(|b| b.len() as f64).sum::<f64>();
+            let reads = if spec.is_link() { 0.0 } else { bytes() / READS };
             let worth = !made.kept && !spec.quick() && can_be_kept(data) && cost > WORTH.max(reads);
             if worth {
                 all.push((spec.key, data.clone()));

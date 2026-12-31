@@ -26,6 +26,7 @@ mod near;
 mod outliner;
 mod paper;
 mod performance;
+mod picks;
 mod practice;
 mod preferences;
 mod pulse;
@@ -50,12 +51,14 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
+pub use commands::drops::{Falling, GivenUp};
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
-    custom_values, help, kept_planes, link, names_things, saved, unused, with_ids, with_labels,
+    custom_values, help, hidden_as_written, hidden_parts, kept_planes, link, names_things, read_hidden, saved, unused,
+    with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, PickParts, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
@@ -71,9 +74,10 @@ pub use look::{
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
-pub use orrastra_store::{CardMemory, size};
+pub use orrastra_store::{CardMemory, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
+pub use picks::{Among, Body, Item, Known, Nets, On};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
