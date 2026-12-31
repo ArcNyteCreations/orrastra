@@ -298,9 +298,7 @@ Done, see [DESIGN.md](DESIGN.md), "Settings and numbers".
 
 ### 17. Preferences, keys, messages
 
-*A person can* find any command by name, change its key, set how Orrastra behaves, read again what it said, and stop anything that takes long.
-
-*Passes if* its lists do; broken or newer preferences never stop the start; two commands on one key in one place are refused with both names; every command that can't run says why.
+Done, see [DESIGN.md](DESIGN.md), "Preferences and keys".
 
 ### 18. Looking around
 

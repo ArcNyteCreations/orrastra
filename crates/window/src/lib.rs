@@ -5,12 +5,15 @@
 mod bars;
 mod form;
 mod list;
+mod messages;
 mod navigate;
 mod nodes;
 mod overlays;
 mod pen;
+mod preferences;
 mod same;
 mod script;
+mod search;
 mod side;
 mod view;
 mod view_pen;
@@ -21,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command, commands,
+    Args, Command, Desk, Drag, Job, Look, Panel, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Where,
+    command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value, is_id};
@@ -33,8 +37,11 @@ use crate::side::title;
 
 use form::Form;
 use list::List;
+pub use messages::Cards;
+use messages::{Help, Said};
 use nodes::Nodes;
 pub use pen::Pen;
+use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
 use side::Dropper;
 
@@ -63,10 +70,32 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    /// Preferences from a file, and into one.
+    Import,
+    Export,
 }
 
 struct Inside {
     desk: Desk,
+    /// What the person chose, as it was when this picture began.
+    chosen: Arc<Preferences>,
+    page: Page,
+    said: Said,
+    help: Option<Help>,
+    /// The command under the mouse.
+    over: Option<&'static Command>,
+    /// The one its own menu is open for.
+    menu_about: Option<&'static Command>,
+    cards: Cards,
+    /// How Orrastra broke last time, and whether that is still to be told.
+    broke: Option<String>,
+    broke_new: bool,
+    /// Whether Windows is to open scenes with this Orrastra. The window around it does that and clears it.
+    opens_files: Option<bool>,
+    /// The objects that search found, for a version and a query.
+    objects_found: Worked<Named>,
+    objects_for: (u64, (u64, String)),
+    side_area: Rect,
     look: Look,
     now: Arc<State>,
     reading: Arc<Reading>,
@@ -281,6 +310,19 @@ impl Window {
         Window {
             ui: Ui::default(),
             inside: Inside {
+                chosen: desk.preferences(),
+                page: Page::default(),
+                said: Said::default(),
+                help: None,
+                over: None,
+                menu_about: None,
+                cards: Cards::default(),
+                broke: None,
+                broke_new: false,
+                opens_files: None,
+                objects_found: Worked::default(),
+                objects_for: (0, (0, String::new())),
+                side_area: Rect::default(),
                 look: Look::default(),
                 reading: desk.reading(),
                 parts: Worked::default(),
@@ -367,8 +409,35 @@ impl Window {
             (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
             (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
             (File::Save, None) => self.inside.leaving = None,
-            (File::Open, None) => {}
+            (File::Import | File::Export, Some(path)) => self.inside.preferences_file(file, path),
+            (File::Open | File::Import | File::Export, None) => {}
         }
+    }
+
+    /// Something was dropped on the window.
+    pub fn dropped(&mut self, path: &std::path::Path) {
+        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        if ["orrastra", "orrun"].contains(&&*ending) {
+            return self.chosen(File::Open, Some(path));
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let text = format!("{name} is no scene, and only scenes can be dropped here yet");
+        self.inside.desk.tell(&text, true);
+    }
+
+    /// Which cards there are, and which one draws.
+    pub fn draws_on(&mut self, cards: Cards) {
+        self.inside.cards = cards;
+    }
+
+    /// How Orrastra broke when it ran last: it offers a report.
+    pub fn broke(&mut self, how: String) {
+        (self.inside.broke, self.inside.broke_new) = (Some(how), true);
+    }
+
+    /// Whether scenes are to be opened with this Orrastra from now on, when the person asked for one of both.
+    pub fn wants_opening(&mut self) -> Option<bool> {
+        self.inside.opens_files.take()
     }
 
     /// How fast the window was of late.
@@ -408,6 +477,9 @@ impl Window {
 
 impl Inside {
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
+        self.chosen = self.desk.preferences();
+        ui.tips = self.chosen.is("tooltips");
+        self.over = None;
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
@@ -469,9 +541,21 @@ impl Inside {
         self.bottom_bar(ui, rest.cut_bottom(42.0));
         rest.top(3.0);
         rest.cut_bottom(3.0);
+        self.message_clicked(ui);
+        if self.look.preferences {
+            (self.view_area, self.side_area, self.nodes.area) = Default::default();
+            self.preferences_page(ui, rest);
+            self.messages(ui, rest);
+            self.over_everything(ui, whole);
+            self.shortcuts(ui, rest);
+            self.leave(ui, whole);
+            return vec![]; // no view
+        }
+        self.side_area = Rect::default();
         if self.look.sidebar {
             self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
             let side = rest.cut_right(self.side);
+            self.side_area = side;
             let gap = rest.cut_right(5.0);
             self.side -= ui.split(Id::of("side"), gap, true);
             self.sidebar(ui, side);
@@ -525,6 +609,16 @@ impl Inside {
 
     /// The same for these objects, or for all that is picked.
     fn go_for(&mut self, ui: &mut Ui, command: &'static Command, objects: Option<Value>) {
+        if !stays(command) {
+            self.look.preferences = false;
+        }
+        // Shift+D does what the person chose for it. In a script each name does one thing.
+        let command = match command.id {
+            "duplicate" if self.chosen.is("duplicate_shares") => {
+                orrastra_core::command("duplicate_linked").unwrap_or(command)
+            }
+            _ => command,
+        };
         self.on = objects;
         match (command.id, command.run) {
             ("move", _) => self.begin_drag(ui, Tool::Move),
@@ -597,9 +691,11 @@ impl Inside {
             () if ui.mouse().is_some_and(|m| view.has(m)) => Where::View,
             () => Where::Anywhere,
         };
+        let chosen = self.chosen.clone();
         for command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
+            let here = here && (!self.look.preferences || stays(command));
             // while a tool is dragged only the view goes on
             let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
             if drags && !moves {
@@ -610,18 +706,27 @@ impl Inside {
             if numbers && digits {
                 continue; // they turn the view
             }
-            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
-            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
+            let mut pressed =
+                |k: &str| !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            let Some(key) = chosen.keys(command).iter().position(|k| here && pressed(k)) else {
                 continue;
             };
             match (command.refuses)(&self.now) {
-                Some(why) => self.desk.tell(why, true),
+                Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(command)), true),
                 None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
                 None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
                 None => self.go(ui, command.id),
             }
+        }
+        let missed = ui
+            .keys
+            .iter()
+            .map(|k| k.name())
+            .find_map(|k| Some((blender_key(&k)?, k)));
+        if let Some((what, key)) = missed.filter(|_| at == Where::View) {
+            self.desk.tell(&format!("{key}: {what}"), false);
         }
     }
 
@@ -705,14 +810,15 @@ impl Inside {
         }
     }
 
-    /// What a menu shows.
-    fn menu_of(&self, menu: &str) -> Vec<&'static Command> {
-        let mut all: Vec<_> = commands()
-            .iter()
-            .filter(|c| c.menu.is_some_and(|m| m.0 == menu))
-            .collect();
-        all.sort_by_key(|c| c.menu.map(|m| m.1));
-        all
+    /// What a menu shows, in its parts.
+    fn menu_of(&self, menu: &str) -> Vec<Vec<&'static Command>> {
+        let mut parts: std::collections::BTreeMap<u8, Vec<_>> = Default::default();
+        for command in commands() {
+            if let Some((_, part)) = command.menu.filter(|m| m.0 == menu) {
+                parts.entry(part).or_default().push(command);
+            }
+        }
+        parts.into_values().collect()
     }
 }
 

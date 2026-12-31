@@ -147,7 +147,7 @@ fn keep_original(path: &Path, there: &Header) -> Result<()> {
 }
 
 /// Writes beside the place, then moves it there, so a crash or a full disk never leaves half a file.
-fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
+pub fn write_whole(path: &Path, what: &mut impl Read) -> Result<()> {
     let fresh = path.with_file_name(format!(".{}.{}", shown(path), std::process::id()));
     let did = (|| {
         let mut file = File::create(&fresh)?;
