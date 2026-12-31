@@ -306,7 +306,9 @@ impl Scene {
         let mut new = HashMap::new();
         for (path, about) in table.iter() {
             let Value::Map(about) = about else { continue };
-            let there = about.text("beside").map(|way| full(folder, way));
+            // where it is as it was, the path stays as it was written
+            let moved = about.text("beside").filter(|b| way(folder, path).as_deref() != Some(b));
+            let there = moved.map(|way| full(folder, way));
             if let Some(there) = there.filter(|t| **t != **path && looker.find(t).is_some()) {
                 new.insert(path.clone(), there.into());
             }

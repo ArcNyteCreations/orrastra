@@ -459,7 +459,7 @@ impl Inside {
     }
 
     /// What the mouse holds, on top of it all.
-    pub(super) fn held(&mut self, ui: &mut Ui, canvas: &Canvas) {
+    pub(super) fn draw_held(&mut self, ui: &mut Ui, canvas: &Canvas) {
         let Some(mouse) = ui.mouse() else { return };
         match &self.nodes.grab {
             Some(Grab::Wire(pull)) => {

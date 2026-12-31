@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -12,7 +13,6 @@ use crate::body::Body;
 use crate::parts::{Parts, Placed};
 
 const CODE: Code = orrastra_gpu::code!("view");
-const BEFORE: f32 = 1.0e5; // without perspective: how far before the eye a ray starts, in millimeters, as `Camera::ray`
 
 /// Where the picture is taken from, in meters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +23,22 @@ pub struct Eye {
     /// Half the picture's height: at distance 1, or everywhere without perspective.
     pub half: f64,
     pub flat: bool,
+    /// Without perspective: how far behind the eye what is seen begins.
+    pub before: f64,
+    /// It looks straight from a side, so the grid stands behind everything instead of lying on the ground.
+    pub side: bool,
+}
+
+impl Eye {
+    /// From one line of the grid to the next, in meters: whatever leaves a few in the picture.
+    pub fn grid(&self) -> f64 {
+        let tall = if self.flat {
+            self.half
+        } else {
+            self.at[2].abs().max(0.05) * self.half
+        };
+        10f64.powf((tall * 2.0).log10().ceil().clamp(-5.0, 6.0) - 1.0)
+    }
 }
 
 /// What a picture shows.
@@ -36,6 +52,12 @@ pub struct Shown {
     /// Each object in its own color.
     pub colors: bool,
     pub grid: bool,
+    /// The lines of X and Y, on the grid.
+    pub axes: bool,
+    /// Everything lets through so much of what is behind it, from 0 to 1.
+    pub xray: Option<f32>,
+    /// Objects this view leaves out.
+    pub hidden: Arc<HashSet<Name>>,
 }
 
 impl Shown {
@@ -43,7 +65,9 @@ impl Shown {
         Arc::ptr_eq(&self.parts.all, &o.parts.all)
             && Arc::ptr_eq(&self.picked, &o.picked)
             && self.active == o.active
+            && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.eye, self.colors, self.grid) == (o.eye, o.colors, o.grid)
+            && (self.axes, self.xray) == (o.axes, o.xray)
     }
 }
 
@@ -91,7 +115,11 @@ struct View {
     major: f32,
     from: u32,
     to: u32,
-    _gap: [u32; 2],
+    most: u32,
+    rough: u32,
+    clock: u64,
+    clear: f32,
+    _gap: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -111,12 +139,18 @@ pub struct Viewer {
     inside: Paint,
     behind: Paint,
     mesh: Paint,
+    /// The same four for shapes one looks through, made when someone does: they would keep the first picture waiting.
+    thin: Option<[Paint; 4]>,
     store: Buffer,
     used: u64,
     /// What is in the store.
     bodies: HashMap<Arc<Body>, Field>,
-    /// Of the last two sizes, the newest last: a window that is slow goes back and forth between them.
-    images: Vec<Held>,
+    /// By view, of its last two sizes, the newest last: a view that is slow goes back and forth between them.
+    images: Vec<Vec<Held>>,
+    /// The same of its rough pictures, color and depth.
+    rough: Vec<Vec<[Image; 2]>>,
+    /// How long the rough picture of each view took.
+    clocks: Buffer,
     /// Some bodies are not in the store yet.
     waits: bool,
 }
@@ -133,7 +167,42 @@ struct Held {
 /// come with the next pictures, so a big scene that opens doesn't hold the window up.
 const SORTS: u64 = 2_000_000;
 
+/// So many views can go by how long they take.
+const CLOCKS: usize = 16;
+
+/// What of a scene is in a picture, for the card, in the order it is drawn.
+struct Listed {
+    things: u64,
+    runs: Vec<Run>,
+}
+
+/// Things drawn at once: so many from `start` on.
+struct Run {
+    what: What,
+    start: usize,
+    many: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    /// Recipes, the eye outside their box.
+    Outside,
+    /// Recipes, the eye in their box.
+    Inside,
+    /// One mesh of so many corners, in all of its places.
+    Mesh(u32),
+}
+
+/// The rows of a part of a picture.
+fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
+    let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
+    row(part)..row(part + 1)
+}
+
 impl Viewer {
+    /// The rough picture has so many fewer pixels each way.
+    pub const ROUGH: u32 = 3;
+
     pub fn new(card: &Arc<Card>) -> Result<Viewer> {
         let how = How {
             into: Format::Color,
@@ -149,12 +218,30 @@ impl Viewer {
             inside: paint("corner_inside", "color_inside")?,
             behind: paint("whole", "behind")?,
             mesh: paint("mesh_corner", "mesh_color")?,
+            thin: None,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
             bodies: HashMap::new(),
             images: vec![],
+            rough: vec![],
+            clocks: Buffer::new(card, 16 * CLOCKS as u64, Memory::Card)?,
             waits: false,
         })
+    }
+
+    fn thin(card: &Arc<Card>) -> Result<[Paint; 4]> {
+        let how = How {
+            into: Format::Color,
+            over: true,
+            sorts: false,
+        };
+        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
+        Ok([
+            paint("corner", "color_thin")?,
+            paint("corner_inside", "color_thin")?,
+            paint("whole", "behind")?,
+            paint("mesh_corner", "mesh_thin")?,
+        ])
     }
 
     /// Whether objects are missing in the last picture, because the card is not done with them. Drawing again adds more.
@@ -162,24 +249,108 @@ impl Viewer {
         self.waits
     }
 
-    /// Draws, and gives the picture. It costs nothing while the picture would be the same as the last one of this size.
-    pub fn draw(&mut self, work: &mut Work, shown: &Shown, size: [u32; 2]) -> Result<&Image> {
-        self.draw_part(work, shown, size, 0, 1)
+    /// Forgets the pictures of all but the first so many views.
+    pub fn keep_views(&mut self, many: usize) {
+        self.images.truncate(many);
+        self.rough.truncate(many);
+    }
+
+    /// The view's pictures are not what they should be: the next one is drawn anew.
+    pub fn forget(&mut self, view: usize) {
+        self.images
+            .get_mut(view)
+            .into_iter()
+            .flatten()
+            .for_each(|h| h.shows = None);
+    }
+
+    /// The last picture of a view.
+    pub fn picture(&self, view: usize) -> Option<&Image> {
+        self.images.get(view)?.last().map(|h| &h.done)
+    }
+
+    /// Draws a view, for [`Viewer::picture`]. It costs nothing while the picture would be the same as the last one of this size.
+    pub fn draw(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2]) -> Result<()> {
+        self.draw_part(work, view, shown, size, 0, 1)
     }
 
     /// Draws part `part` of `parts`, rows from the top down. The picture is whole after the last one, if all showed the same.
     pub fn draw_part(
         &mut self,
         work: &mut Work,
+        view: usize,
         shown: &Shown,
         size: [u32; 2],
         part: u32,
         parts: u32,
-    ) -> Result<&Image> {
+    ) -> Result<()> {
+        self.held(work, view, shown, size, |me, work, held| {
+            let list = me.list(work, shown, size, rows(size, part, parts))?;
+            me.paint(work, shown, held, &list, part, parts, None)?;
+            Ok(part + 1 == parts)
+        })
+    }
+
+    /// Draws a view roughly first, and all of it only when that says it will take the card at most so many milliseconds. Else
+    /// the picture is the rough one, larger. Nobody here knows which it was: the times of the two parts, named so, tell later.
+    pub fn draw_quickly(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        [rough, whole]: [&'static str; 2],
+        most: f32,
+    ) -> Result<()> {
+        self.held(work, view, shown, size, |me, work, held| {
+            let list = me.list(work, shown, size, 0..size[1].max(1))?;
+            let small = size.map(|s| s.max(1).div_ceil(Self::ROUGH));
+            if me.rough.len() <= view {
+                me.rough.resize_with(view + 1, Vec::new);
+            }
+            let known = me.rough[view].iter().position(|i| i[0].size() == small);
+            let image = |format| Image::new(&me.card, small, format);
+            let [color, depth] = match known {
+                Some(known) => me.rough[view].remove(known),
+                None => [image(Format::Color)?, image(Format::Depth)?],
+            };
+            work.part(rough);
+            me.pass(work, shown, [&color, &depth], &list, 0, 1, View::default())?;
+            work.part(whole);
+            let clock = (view < CLOCKS)
+                .then(|| work.clock(&me.clocks, 16 * view as u64))
+                .flatten();
+            let gate = clock.map(|tick| View {
+                most: (most / (Self::ROUGH * Self::ROUGH) as f32 * 1e6 / tick) as u32,
+                rough: color.number(),
+                clock: me.clocks.address() + 16 * view as u64,
+                ..View::default()
+            });
+            me.paint(work, shown, held, &list, 0, 1, gate)?;
+            let old = &mut me.rough[view];
+            old.drain(..old.len().saturating_sub(1));
+            old.push([color, depth]);
+            Ok(true)
+        })
+    }
+
+    /// Has the picture of this size drawn, unless it shows this already.
+    fn held(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        draw: impl FnOnce(&mut Viewer, &mut Work, &Held) -> Result<bool>,
+    ) -> Result<()> {
         let size = size.map(|s| s.max(1));
-        let known = self.images.iter().position(|i| i.color.size() == size);
+        if self.images.len() <= view {
+            self.images.resize_with(view + 1, Vec::new);
+        }
+        let images = &mut self.images[view];
+        let known = images.iter().position(|i| i.color.size() == size);
         let mut held = if let Some(known) = known {
-            self.images.remove(known)
+            images.remove(known)
         } else {
             let image = |format| Image::new(&self.card, size, format);
             Held {
@@ -189,31 +360,25 @@ impl Viewer {
                 shows: None,
             }
         };
-        self.images.drain(..self.images.len().saturating_sub(1));
+        images.drain(..images.len().saturating_sub(1));
         let there = held.shows.as_ref().is_some_and(|s| s.same(shown));
         if !there {
             self.keep(work, &shown.parts)?;
-            self.paint(work, shown, &held, part, parts)?;
-            held.shows = (part + 1 == parts && !self.waits).then(|| shown.clone());
+            if shown.xray.is_some() && self.thin.is_none() {
+                self.thin = Some(Self::thin(&self.card)?);
+            }
+            let whole = draw(self, work, &held)?;
+            held.shows = (whole && !self.waits).then(|| shown.clone());
         }
-        self.images.push(held);
-        Ok(&self.images.last().expect("just put there").done)
+        self.images[view].push(held);
+        Ok(())
     }
 
-    fn paint(&self, work: &mut Work, shown: &Shown, held: &Held, part: u32, parts: u32) -> Result<()> {
-        let Held { color, depth, done, .. } = held;
-        let size = color.size();
+    /// The view as the card knows it.
+    fn view(shown: &Shown, size: [u32; 2]) -> View {
         let eye = &shown.eye;
-        let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
         let [right, up, back] = eye.axes.map(|a| a.map(|x| x as f32));
-        // The ground's lines are a meter, ten or a hundred apart, whatever leaves a few in the picture.
-        let tall = if eye.flat {
-            eye.half
-        } else {
-            eye.at[2].abs().max(0.05) * eye.half
-        };
-        let major = 1000.0 * 10f64.powf((tall * 2.0).log10().ceil().clamp(-3.0, 5.0));
-        let view = View {
+        View {
             right,
             aspect: size[0] as f32 / size[1] as f32,
             up,
@@ -221,24 +386,29 @@ impl Viewer {
             back,
             flat: eye.flat.into(),
             size: size.map(|s| s as f32),
-            before: BEFORE,
-            grid: shown.grid.into(),
-            ground: from_eye([0.0; 3]),
-            major: major as f32,
-            from: color.number(),
-            to: done.number(),
+            before: (eye.before * 1000.0) as f32,
+            grid: u32::from(shown.grid) | u32::from(shown.axes) << 1 | u32::from(eye.flat && eye.side) << 2,
+            ground: eye.at.map(|x| (-x * 1000.0) as f32),
+            major: (eye.grid() * 10.0 * 1000.0) as f32,
+            clear: shown.xray.unwrap_or(0.0),
             ..View::default()
-        };
-        let picked: std::collections::HashSet<&Name> = shown.picked.iter().collect();
+        }
+    }
+
+    fn list(&self, work: &mut Work, shown: &Shown, size: [u32; 2], rows_now: Range<u32>) -> Result<Listed> {
+        let eye = &shown.eye;
+        let from_eye = |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|i| ((p[i] - eye.at[i]) * 1000.0) as f32) };
+        let view = Self::view(shown, size.map(|s| s.max(1)));
+        let View { right, up, back, .. } = view;
+        let picked: HashSet<&Name> = shown.picked.iter().collect();
         let (mut things, mut around) = (vec![], vec![]); // seen from outside, and with the eye in their box
-        let row = |part| (u64::from(size[1]) * u64::from(part) / u64::from(parts)) as u32;
-        let rows_now = row(part)..row(part + 1);
         // in the order they come, or two in the same plane would flicker
         let (mut meshes, mut known) = (Vec::<(&Arc<Body>, Vec<Thing>)>::new(), HashMap::new());
         for (object, Placed { at, body }) in shown
             .parts
             .all
             .iter()
+            .filter(|p| !shown.hidden.contains(&p.object))
             .flat_map(|p| p.shape.bodies.iter().map(move |b| (p, b)))
         {
             let Some(field) = self.bodies.get(body) else { continue }; // it comes later
@@ -304,6 +474,10 @@ impl Viewer {
                 let end = |f: fn(f32, f32) -> f32| ends.iter().copied().reduce(f).expect("there are four");
                 let close = !eye.flat && ahead <= reach;
                 if close || end(f32::min) < rows_now.end as f32 + 1.0 && end(f32::max) > rows_now.start as f32 - 1.0 {
+                    if shown.xray.is_some() {
+                        things.push((ahead - reach, What::Mesh(body.many), thing));
+                        continue;
+                    }
                     let i = *known.entry(body).or_insert_with(|| {
                         meshes.push((body, vec![]));
                         meshes.len() - 1
@@ -316,45 +490,118 @@ impl Viewer {
             let own: [f32; 3] = std::array::from_fn(|r| 0.0 - (0..3).map(|i| there[r][i] * at[i]).sum::<f32>());
             let inside = |i: usize| low[i] - 2.0 / long[i] < own[i] && own[i] < high[i] + 2.0 / long[i];
             let inside = !eye.flat && (0..3).all(inside);
-            if inside { &mut around } else { &mut things }.push((ahead - reach, thing));
+            if inside {
+                around.push(thing);
+            } else {
+                things.push((ahead - reach, What::Outside, thing));
+            }
         }
         // the nearest first, so the card can skip most of what is hidden
         things.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (many, all) = (things.len() as u32, things.len() + around.len());
-        let list: Vec<Thing> = things.into_iter().chain(around).map(|t| t.1).collect();
-        let told = Told {
-            view: work.put(&[view])?,
+        if shown.xray.is_some() {
+            things.reverse(); // what is in front goes over the rest
+        }
+        let meshes = meshes
+            .into_iter()
+            .flat_map(|(body, places)| places.into_iter().map(|t| (What::Mesh(body.many), t)));
+        let things = things.into_iter().map(|(_, what, t)| (what, t));
+        let around = around.into_iter().map(|t| (What::Inside, t));
+        let (mut list, mut runs) = (vec![], Vec::<Run>::new());
+        for (what, thing) in meshes.chain(things).chain(around) {
+            let same = |last: &Thing| !matches!(what, What::Mesh(_)) || last.field.steps == thing.field.steps;
+            match runs.last_mut() {
+                Some(run) if run.what == what && list.last().is_some_and(same) => run.many += 1,
+                _ => runs.push(Run {
+                    what,
+                    start: list.len(),
+                    many: 1,
+                }),
+            }
+            list.push(thing);
+        }
+        Ok(Listed {
             things: work.put(&list)?,
-            field: Field::default(),
+            runs,
+        })
+    }
+
+    /// Draws part `part` of `parts` of a picture, and after the last one puts the lines around what is picked.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(
+        &self,
+        work: &mut Work,
+        shown: &Shown,
+        Held { color, depth, done, .. }: &Held,
+        list: &Listed,
+        part: u32,
+        parts: u32,
+        gate: Option<View>,
+    ) -> Result<()> {
+        let gate = View {
+            from: color.number(),
+            to: done.number(),
+            ..gate.unwrap_or_default()
         };
-        // each once, in all of its places
-        let meshes = meshes.into_iter().map(|(body, places)| {
-            let things = work.put(&places)?;
-            Ok((Told { things, ..told }, body.many, places.len() as u32))
-        });
-        let meshes: Vec<_> = meshes.collect::<Result<_>>()?;
-        let clear = (part == 0).then_some([0.0; 4]);
-        work.paint(color, Some(depth), clear, |p| {
-            p.only(rows_now);
-            p.draw(&self.behind, &told, 3, 1);
-            for (told, corners, places) in &meshes {
-                p.draw(&self.mesh, told, *corners, *places);
-            }
-            if many > 0 {
-                p.draw(&self.outside, &told, 36, many);
-            }
-            if all as u32 > many {
-                let rest = Told {
-                    things: told.things + u64::from(many) * size_of::<Thing>() as u64,
-                    ..told
-                };
-                p.draw(&self.inside, &rest, 36, all as u32 - many);
-            }
-        });
+        let told = self.pass(work, shown, [color, depth], list, part, parts, gate)?;
         if part + 1 == parts {
-            work.compute(&self.finish, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
+            let [w, h] = color.size();
+            work.compute(&self.finish, &told, [w.div_ceil(8), h.div_ceil(8), 1]);
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pass(
+        &self,
+        work: &mut Work,
+        shown: &Shown,
+        [color, depth]: [&Image; 2],
+        list: &Listed,
+        part: u32,
+        parts: u32,
+        gate: View,
+    ) -> Result<Told> {
+        let size = color.size();
+        let View {
+            from,
+            to,
+            most,
+            rough,
+            clock,
+            ..
+        } = gate;
+        let view = View {
+            from,
+            to,
+            most,
+            rough,
+            clock,
+            ..Self::view(shown, size)
+        };
+        let told = Told {
+            view: work.put(&[view])?,
+            things: list.things,
+            field: Field::default(),
+        };
+        let clear = (part == 0).then_some([0.0; 4]);
+        let [outside, inside, behind, mesh] = match &self.thin {
+            Some([outside, inside, behind, mesh]) if shown.xray.is_some() => [outside, inside, behind, mesh],
+            _ => [&self.outside, &self.inside, &self.behind, &self.mesh],
+        };
+        work.paint(color, shown.xray.is_none().then_some(depth), clear, |p| {
+            p.only(rows(size, part, parts));
+            p.draw(behind, &told, 3, 1);
+            for run in &list.runs {
+                let things = told.things + run.start as u64 * size_of::<Thing>() as u64;
+                let (paint, corners) = match run.what {
+                    What::Outside => (outside, 36),
+                    What::Inside => (inside, 36),
+                    What::Mesh(corners) => (mesh, corners),
+                };
+                p.draw(paint, &Told { things, ..told }, corners, run.many);
+            }
+        });
+        Ok(told)
     }
 
     /// Sees to it that the card has every body.
@@ -369,7 +616,7 @@ impl Viewer {
             (steps, rest.next_multiple_of(16))
         };
         let new = |bodies: &HashMap<Arc<Body>, Field>| -> (Vec<Arc<Body>>, u64) {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             let all = parts.all.iter().flat_map(|p| &p.shape.bodies).map(|b| &b.body);
             let new: Vec<_> = all
                 .filter(|b| !bodies.contains_key(*b) && seen.insert(*b))

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Look, Panel, Shading, Workspace, command, commands};
+use orrastra_core::{Command, Look, Panel, Shading, Ways, Workspace, command, commands};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -36,10 +36,46 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_nodes" => look.panel == Some(Panel::Nodes),
         "toggle_python" => look.panel == Some(Panel::Python),
         "toggle_meter" => look.meter,
-        "toggle_grid" => look.grid,
-        "view_flat" => !look.camera.flat,
-        "shade_solid" => look.shading == Shading::Solid,
-        "shade_color" => look.shading == Shading::Color,
+        _ => return is_on_in_view(look, id),
+    })
+}
+
+fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
+    let (view, hand) = (look.view(), &look.navigation);
+    let many = || look.views.iter().filter(|v| v.panel == view.panel).count();
+    Some(match id {
+        "toggle_grid" => view.grid,
+        "toggle_axes" => view.axes,
+        "toggle_overlays" => view.overlays,
+        "toggle_origins" => view.origins,
+        "toggle_names" => view.names,
+        "toggle_counts" => view.counts,
+        "toggle_xray" => view.xray,
+        "show_shapes" => view.shows.shapes,
+        "show_empties" => view.shows.empties,
+        "pick_shapes" => view.picks.shapes,
+        "pick_empties" => view.picks.empties,
+        "view_flat" => !view.camera.flat,
+        "view_alone" => view.alone.is_some(),
+        "view_through" => view.through.is_some(),
+        "view_moves_object" => view.through.as_ref().is_some_and(|t| t.moves),
+        "view_follow" => view.follows.is_some(),
+        "lock_turning" => view.locked,
+        "one_view" => many() == 1,
+        "two_views" => many() == 2,
+        "four_views" => many() == 4,
+        "shade_solid" => view.shading == Shading::Solid,
+        "shade_color" => view.shading == Shading::Color,
+        "ways_blender" => hand.ways == Ways::Blender,
+        "ways_maya" => hand.ways == Ways::Maya,
+        "ways_max" => hand.ways == Ways::Max,
+        "ways_houdini" => hand.ways == Ways::Houdini,
+        "turn_about_picked" => hand.about_picked,
+        "turn_as_ball" => hand.ball,
+        "zoom_to_mouse" => hand.zoom_to_mouse,
+        "glide" => hand.glides,
+        "digits_are_pad" => hand.digits,
+        "two_fingers_turn" => hand.touchpad,
         _ => return None,
     })
 }
@@ -114,7 +150,7 @@ impl Inside {
         let Some(c) = command(id) else { return };
         let on = is_on(&self.look, id).unwrap_or(false);
         if ui.tool(
-            Id::of(("tool", id, r.x as i32)),
+            Id::of(("tool", id, [r.x as i32, r.y as i32])),
             r,
             icon,
             &tip(c),

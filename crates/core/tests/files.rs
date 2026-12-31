@@ -47,10 +47,11 @@ fn paste(desk: &Desk, piece: &str) -> Arc<State> {
 
 const FROM: &str = r#"{"graph": {
     "nodes": {
-        "box": {"type": "field_box", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
+        "box": {"type": "field_box", "net": "group", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
         "leg box": {"type": "field_box", "params": {}, "pos": [900.0, 150.0], "expr": {"radius": "ch(\"box.size.x\") / 10"}},
         "own": {"type": "asset.wobble", "params": {}, "pos": [1100.0, 50.0]}},
     "links": [{"from": "box", "out": "field", "to": "own", "in": "field", "via": [[1, 2]]}],
+    "nets": {"group": {"label": "From"}},
     "assets": {"asset.wobble": {"1": {"label": "Wobble", "graph": {"nodes": {"x": {"type": "field_box"}}}}},
                "asset.unused": {"1": {}}},
     "objects": {
@@ -62,6 +63,7 @@ const FROM: &str = r#"{"graph": {
 
 const TO: &str = r#"{"graph": {
     "nodes": {"ball": {"type": "field_sphere", "params": {}, "pos": [0.0, 0.0]}},
+    "nets": {"group": {"label": "To"}},
     "assets": {"asset.wobble": {"1": {"label": "Another wobble"}}},
     "objects": {"table": {"label": "Table", "node": "ball"}},
     "collections": {"here": {"label": "Here"}}}}"#;
@@ -105,6 +107,14 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     assert_eq!(&*scene.nodes().get(board).unwrap().kind, "field_box");
     assert_eq!(&*scene.nodes().get("ball").unwrap().kind, "field_sphere");
     assert_eq!(&*scene.nodes().get(own).unwrap().kind, "asset.wobble_2");
+    let all = Value::read(&scene.write()).unwrap();
+    let nets = all.map().and_then(|a| a.map("graph")?.map("nets")).unwrap();
+    let group = scene.nodes().get(board).unwrap().all().text("net").unwrap();
+    let called = |id: &str| nets.map(id).and_then(|n| n.text("label")).unwrap().to_string();
+    assert_eq!(
+        (called(group), called("group"), nets.iter().count()),
+        ("From".into(), "To".into(), 2)
+    );
     let text = scene.write();
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
@@ -315,8 +325,9 @@ fn missing_files_are_found_in_one_step() {
         r#"{"graph": {"nodes": {"a": {"type": "x", "params": {"image": "/gone/oak.png", "sound": "/gone/hit.wav"}}}}}"#;
     let desk = open(folder.path(), "a.orrastra", scene);
     desk.run("find_files", [("folder", text(&file("new")))]);
-    let hit = file("new/deep/hit.wav").to_string_lossy().into_owned();
-    until(&desk, |s| s.scene.outside().contains_key(&*hit).then_some(()));
+    let hit = file("new/deep/hit.wav"); // compared as paths: Windows writes them with both slashes
+    let names_it = |s: &State| s.scene.outside().keys().any(|p| std::path::Path::new(&**p) == hit);
+    until(&desk, |s| names_it(s).then_some(()));
     let several = desk.several();
     assert_eq!(several.len(), 1);
     assert_eq!(several["/gone/oak.png"].len(), 2, "both are offered");

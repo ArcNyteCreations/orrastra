@@ -3,14 +3,14 @@
 
 use std::collections::HashSet;
 
-use orrastra_core::{Camera, Drag, Pointer, Shading, Tool};
+use orrastra_core::{Drag, Pointer, Shading, Tool};
 use orrastra_scene::{Name, Value};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Cursor, Face, Id, Quad, Rect, Ui, rect, theme as t};
-use orrastra_view::{Empty, Eye, Parts, Shown};
+use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Touch, Ui, rect, theme as t};
+use orrastra_view::{Empty, Eye, Part, Parts, Shown};
 
 use crate::Inside;
-use crate::overlays::{lines_of, on_screen};
+use crate::overlays::{line_on_screen, lines_of, on_screen};
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
 fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
@@ -58,6 +58,7 @@ impl Inside {
         let Some((drag, inside)) = &mut self.drag else { return };
         let Some(mouse) = ui.mouse() else { return };
         ui.asks.cursor = Cursor::Grab;
+        ui.asks.endless = *inside;
         if !*inside {
             if view.has(mouse) {
                 let from = pointer(ui, view, mouse);
@@ -77,7 +78,7 @@ impl Inside {
             let held = (ui.input.ctrl, ui.input.shift);
             if ui.moved() != [0.0; 2] || turned || held != self.held {
                 self.held = held;
-                let mut ask = drag.ask(&self.look.camera, to);
+                let mut ask = drag.ask(&self.look.view().camera, to);
                 if let Some(on) = &self.on {
                     ask.args.0.set("objects", on.clone());
                 }
@@ -87,76 +88,114 @@ impl Inside {
         if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) {
             self.desk.take_back(drag.number);
             self.drag = None;
-        } else if ui.pressed(Button::Left) || ui.key("Return") {
+        } else if ui.pressed(Button::Left) || ui.key("Return") || ui.away {
             self.drag = None;
         }
         ui.again(0.0);
     }
 
-    pub fn view(&mut self, ui: &mut Ui, view: Rect) -> Option<(Shown, [u32; 2])> {
-        self.view_area = view;
+    /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
+    pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         let parts = self.parts.get();
-        self.frame_view(ui, &parts);
-        let id = Id::of("view");
-        ui.picture(view, 0);
-        let label = format!("3D view, {} objects", parts.all.len());
-        ui.say(id, Role::GraphicsObject, &label, view, |_| {});
-
-        let was_dragging = self.drag.is_some();
-        self.follow(ui, view);
-        ui.within(view, |ui| {
-            self.marks(ui, view, &parts);
+        if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
+            (self.hand.zooms, self.start) = (false, None);
+        }
+        let mut views = self.look.views_of(panel);
+        let areas = split(whole, views.len());
+        // the view the mouse is in, but for a hand that is busy in another
+        let busy = self.drag.is_some() || self.start.is_some() || self.holds_view() || ui.something_open();
+        // on its way to the menus it leaves the view it is for
+        let menus = rect(whole.x, whole.y, whole.w, if views.len() > 1 { HEADER } else { 0.0 });
+        let mouse = ui.mouse().filter(|m| !busy && !menus.has(*m));
+        let over = mouse.and_then(|m| areas.iter().position(|a| a.has(m)));
+        if let Some(over) = over {
+            self.look.at = views[over];
+        }
+        if let Some(n) = views.iter().position(|v| *v == self.look.at) {
+            self.view_area = areas[n];
+            self.view_does(ui, areas[n], &parts);
+            views = self.look.views_of(panel);
+        }
+        let views: Vec<(usize, Rect)> = views.into_iter().zip(areas).collect();
+        for (n, (_, area)) in views.iter().enumerate() {
+            ui.picture(*area, (self.drawn.len() + n) as u32);
+        }
+        ui.within(whole, |ui| {
             // words stay readable over bright things
-            let top = ui.px(rect(view.x, view.y, view.w, 90.0));
+            let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
             ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
-            self.header(ui, view);
-            self.ball(ui, rect(view.right() - 104.0, view.y + 46.0, 88.0, 88.0));
-            let mut column = rect(view.right() - 78.0, view.y + 142.0, 36.0, 120.0);
-            let all = [
-                ("frame_picked", "view_zoom"),
-                ("frame_all", "zoom_all"),
-                (
-                    "view_flat",
-                    if self.look.camera.flat {
-                        "view_ortho"
-                    } else {
-                        "view_perspective"
-                    },
-                ),
-            ];
-            for (command, icon) in all {
-                let r = column.top(40.0).center(34.0, 34.0);
-                ui.fill(r, t::APP.thin(0.7), 17.0);
-                self.tool_button(ui, r, command, icon);
-            }
-            self.words(ui, view);
-            if !was_dragging {
-                self.mouse_in_view(ui, id, view, &parts);
-            }
-            self.drops(ui, view, &parts);
+            // these buttons lie over the views, so they come before the mouse in them
+            self.header(ui, whole);
         });
-
-        let c = &self.look.camera;
-        let size = [ui.at(view.w).round() as u32, ui.at(view.h).round() as u32];
-        let shown = Shown {
-            parts: Parts::clone(&parts),
-            picked: self.now.picked.clone(),
-            active: self.now.active.clone().filter(|a| self.is_picked.contains(a)),
-            eye: Eye {
+        let at = self.look.at;
+        for (i, area) in views.iter().filter(|(i, _)| *i == at) {
+            let id = Id::of("view");
+            let label = format!("3D view, {} objects", parts.all.len());
+            ui.say(id, Role::GraphicsObject, &label, *area, |_| {});
+            ui.within(*area, |ui| {
+                if self.hand.walk.is_some() {
+                    return self.walk_on(ui, *area, &parts);
+                }
+                self.puck(ui, *i, *area, &parts);
+                let dragged = self.drag.is_some();
+                self.view_buttons(ui, *i, *area, top_of(whole, *area));
+                let touch = ui.touch(id, *area);
+                if self.navigate(ui, *i, *area, &touch, &parts) {
+                    return;
+                }
+                self.follow(ui, *area);
+                if !dragged {
+                    self.pick(ui, *area, &touch, &parts);
+                }
+                self.drops(ui, *area, &parts);
+            });
+        }
+        for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
+            let camera = self.drawn_from(ui, i);
+            let c = &camera;
+            let eye = Eye {
                 at: c.eye(),
                 axes: c.axes(),
-                half: if c.flat { c.half() } else { Camera::spread() },
+                half: if c.flat { c.half() } else { c.spread },
                 flat: c.flat,
-            },
-            colors: self.look.shading == Shading::Color,
-            grid: self.look.grid,
-        };
-        size.iter().all(|s| *s > 0).then_some((shown, size))
+                before: c.before(),
+                side: c.flat && c.is_from().is_some(),
+            };
+            ui.within(*area, |ui| {
+                self.marks(ui, i, *area, top_of(whole, *area), c, &parts);
+                if i != self.look.at {
+                    self.view_buttons(ui, i, *area, top_of(whole, *area));
+                }
+                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid());
+                if views.len() > 1 && i == self.look.at {
+                    ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
+                }
+            });
+            let (parts, hidden) = self.drawn_in(i, &parts);
+            let look = &self.look.views[i];
+            let shown = Shown {
+                parts,
+                hidden,
+                picked: self.now.picked.clone(),
+                active: self.now.active.clone().filter(|a| self.is_picked.contains(a)),
+                eye,
+                colors: look.shading == Shading::Color,
+                grid: look.grid && look.overlays,
+                axes: look.axes && look.overlays,
+                xray: look.xray.then_some(look.clear as f32),
+            };
+            self.drawn
+                .push((shown, [area.w, area.h].map(|s| (ui.at(s).round() as u32).max(1))));
+        }
     }
 
     fn header(&mut self, ui: &mut Ui, view: Rect) {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
-        self.menus(ui, &mut bar, &["View", "Select", "Add", "Object"]);
+        self.menus(
+            ui,
+            &mut bar,
+            &["View", "Navigate", "Overlays", "Select", "Add", "Object"],
+        );
         for (id, icon) in [
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
@@ -167,20 +206,29 @@ impl Inside {
         }
     }
 
+    /// Which shapes and which empties a click or a box finds in the view the mouse is in.
+    fn found(&self) -> (impl Fn(&Part) -> bool, impl Fn(&Empty) -> bool) {
+        let (at, view) = (self.look.at, self.look.view());
+        let (shapes, empties) = (self.shows(at), self.shows(at));
+        (
+            move |p: &Part| p.selectable && view.picks.shapes && view.shows.shapes && shapes(&p.object),
+            move |e: &Empty| e.selectable && view.picks.empties && view.shows.empties && empties(&e.object),
+        )
+    }
+
     /// The object under this point of the window.
     fn under(&self, view: Rect, parts: &Parts, at: [f32; 2]) -> Option<Name> {
-        let camera = &self.look.camera;
+        let camera = &self.look.view().camera;
+        let (shape, empty) = self.found();
         // the lines of an empty lie over everything, so they are picked first
         let near = |e: &&Empty| {
-            e.selectable
-                && lines_of(e).any(|[a, b]| {
-                    let line = on_screen(camera, view, a).zip(on_screen(camera, view, b));
-                    line.is_some_and(|(a, b)| beside(at, a, b) < 6.0)
-                })
+            empty(e)
+                && lines_of(e)
+                    .any(|ends| line_on_screen(camera, view, ends).is_some_and(|[a, b]| beside(at, a, b) < 6.0))
         };
-        let empty = parts.empties.iter().rfind(near).map(|e| e.object.clone());
+        let nearest = parts.empties.iter().rfind(near).map(|e| e.object.clone());
         let [from, way] = camera.ray(seen_at(view, at));
-        empty.or_else(|| parts.hit(from, way).map(|(_, p)| p.object.clone()))
+        nearest.or_else(|| parts.hit_of(from, way, shape).map(|(_, p)| p.object.clone()))
     }
 
     /// While a field waits for a click on an object: which one it would get.
@@ -205,12 +253,11 @@ impl Inside {
         ui.label(r.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, t::TEXT);
     }
 
-    fn mouse_in_view(&mut self, ui: &mut Ui, id: Id, view: Rect, parts: &Parts) {
-        let camera = self.look.camera;
-        let touch = ui.touch(id, view);
-        self.navigate(ui, view, &touch);
+    /// Picks what is clicked, or all in a box.
+    fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
+        let camera = self.look.view().camera;
         let Some(mouse) = ui.mouse() else { return };
-        if touch.pressed && ui.held(Button::Left) && !ui.input.alt {
+        if touch.pressed && ui.held(Button::Left) {
             self.start = Some(mouse);
         }
         let Some(start) = self.start else { return };
@@ -224,19 +271,26 @@ impl Inside {
             return;
         }
         self.start = None;
+        if std::mem::take(&mut self.hand.zooms) {
+            if boxed {
+                self.zoom_to(ui, view, area, parts);
+            }
+            return;
+        }
         let how = match (ui.input.shift, ui.input.ctrl, boxed) {
             (true, _, false) | (_, true, _) => "toggle",
             (true, _, true) => "more",
             _ => "new",
         };
         let found: Vec<Name> = if boxed {
+            let (shape, empty) = self.found();
             let seen = |at| on_screen(&camera, view, at).is_some_and(|p| area.has(p));
             let middle = |p| {
                 let (low, high) = Parts::bounds(std::iter::once(p))?;
                 Some(std::array::from_fn(|i| (low[i] + high[i]) / 2.0))
             };
-            let shapes = parts.all.iter().filter(|p| p.selectable && middle(p).is_some_and(seen));
-            let empties = parts.empties.iter().filter(|e| e.selectable && seen(e.frame.at));
+            let shapes = parts.all.iter().filter(|p| shape(p) && middle(p).is_some_and(seen));
+            let empties = parts.empties.iter().filter(|e| empty(e) && seen(e.frame.at));
             let shapes = shapes.map(|p| &p.object);
             shapes.chain(empties.map(|e| &e.object)).cloned().collect()
         } else {
@@ -246,6 +300,31 @@ impl Inside {
             self.select(&found, how);
         }
     }
+}
+
+/// How tall the menus over the views are.
+const HEADER: f32 = 46.0;
+
+/// The areas of so many views: beside each other, or two and two.
+fn split(whole: Rect, many: usize) -> Vec<Rect> {
+    let half = |a: f32| ((a - 3.0) / 2.0).max(0.0);
+    let (w, h) = (half(whole.w), half(whole.h));
+    let (x, y) = (whole.right() - w, whole.bottom() - h);
+    match many {
+        1 => vec![whole],
+        2 => vec![rect(whole.x, whole.y, w, whole.h), rect(x, whole.y, w, whole.h)],
+        _ => vec![
+            rect(whole.x, whole.y, w, h),
+            rect(x, whole.y, w, h),
+            rect(whole.x, y, w, h),
+            rect(x, y, w, h),
+        ],
+    }
+}
+
+/// Where the words of a view begin: under the menus, if they are over it.
+fn top_of(whole: Rect, area: Rect) -> f32 {
+    if area.y > whole.y { 8.0 } else { HEADER }
 }
 
 /// How far a point is from a line between two others.

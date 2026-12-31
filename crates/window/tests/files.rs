@@ -73,7 +73,7 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.until(|n| !n.changed());
 
     // How it is looked at goes along, and is no change.
-    s.window.look().camera.distance = 42.0;
+    s.window.look().view_mut().camera.distance = 42.0;
     s.window.look().panel = Some(Panel::Nodes);
     s.step(vec![]);
     s.window.desk().run("add_cone", []);
@@ -83,7 +83,7 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     let node = s.now().scene.nodes().iter().next().unwrap().0.clone();
     s.window.desk().run("new_scene", []);
     s.until(|n| n.scene.objects().is_empty());
-    assert_ne!(s.window.look().camera.distance, 42.0);
+    assert_ne!(s.window.look().view_mut().camera.distance, 42.0);
     s.window.look().panel = None;
 
     s.key("Ctrl+Shift+O");
@@ -92,7 +92,7 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.click_on("shot.orrastra");
     s.until(|n| n.scene.objects().len() == 2);
     assert!(s.now().scene.nodes().get(&node).is_some());
-    assert_eq!(s.window.look().camera.distance, 42.0);
+    assert_eq!(s.window.look().view_mut().camera.distance, 42.0);
     assert_eq!(s.window.look().panel, Some(Panel::Nodes));
 
     // The version from before the last save, without touching the file.
@@ -112,7 +112,7 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     std::fs::write(&shot, text).unwrap();
     s.window.chosen(File::Open, Some(&shot));
     s.until(|n| n.scene.objects().len() == 2);
-    assert!(s.window.look().camera.distance < 100.0);
+    assert!(s.window.look().view_mut().camera.distance < 100.0);
     // The same when nothing is said, as in old scenes: all of it is shown, once it is there.
     let mut far = s.now().scene.clone();
     far.set_top("window", Value::Null);
@@ -124,7 +124,11 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.window.chosen(File::Open, Some(&folder.file("far.orrastra")));
     s.until(|n| n.file.as_ref().is_some_and(|f| f.ends_with("far.orrastra")));
     s.step(vec![]);
-    assert!(s.window.look().camera.distance > 400.0, "{:?}", s.window.look().camera);
+    assert!(
+        s.window.look().view_mut().camera.distance > 400.0,
+        "{:?}",
+        s.window.look().view_mut().camera
+    );
     s.window.chosen(File::Open, Some(&shot));
     s.until(|n| n.file.as_ref() == Some(&shot));
 

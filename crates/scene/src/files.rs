@@ -142,8 +142,8 @@ pub fn older(path: &Path) -> Vec<PathBuf> {
     let all = around.filter_map(|e| Some(e.ok()?.path()));
     let kept = all.filter(|p| shown(p) != name && data::is_name(&data::own_name(p), &own) && p.is_file());
     let when = |p: &PathBuf| fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut kept: Vec<_> = kept.map(|p| (when(&p), p)).collect();
-    kept.sort_by(|a, b| b.cmp(a));
+    let mut kept: Vec<_> = kept.map(|p| (std::cmp::Reverse(when(&p)), p)).collect();
+    kept.sort(); // of two from the same moment the lower number is the newer
     kept.into_iter().map(|(_, p)| p).collect()
 }
 

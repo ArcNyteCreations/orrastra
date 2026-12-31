@@ -554,7 +554,7 @@ impl Inside {
             if !far {
                 self.near(ui, id, canvas, &cards);
             }
-            self.held(ui, canvas);
+            self.draw_held(ui, canvas);
         });
         // a name says what a part of the canvas is about, so it can be read from anywhere
         if zoom < WORDS {

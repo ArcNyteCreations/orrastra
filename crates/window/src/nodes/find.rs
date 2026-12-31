@@ -309,12 +309,12 @@ impl Inside {
         ui.shut();
         if let Some(line) = finder.lines.get(row) {
             let makes = line.makes.clone();
-            self.found(ui, canvas, finder, makes);
+            self.take_found(ui, canvas, finder, makes);
         }
     }
 
     /// Does what a line of the list stands for.
-    fn found(&mut self, ui: &mut Ui, canvas: &Canvas, finder: Finder, makes: Makes) {
+    fn take_found(&mut self, ui: &mut Ui, canvas: &Canvas, finder: Finder, makes: Makes) {
         let text = |n: &Name| Value::Text(n.clone());
         let group = self.group_shown();
         match (makes, finder.what) {
