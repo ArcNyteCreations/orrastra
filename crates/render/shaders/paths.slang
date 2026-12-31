@@ -35,6 +35,9 @@ public static const uint SHADOW = 1u << 26;      // its shadow ray did, and has 
 public static const uint LAST = 1u << 27;        // it ends with that shadow ray
 public static const uint COARSE = 1u << 28;      // it met something coarser than it asked for
 public static const uint WAITS = 1u << 29;       // a swatch is missing
+public static const uint ASKS = 1u << 30;        // it may start inside of something: it comes from the eye, or the path went through a surface or began inside
+public static const uint INSIDE = 1u << 31;      // it does start inside of something. Looked at for the ray from the eye alone
+// ASKS is also for a shadow ray, in `sample_sum`.
 
 // The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
 // from a mirror and went through, and what the last of them was.
@@ -58,7 +61,7 @@ public uint after(uint history, uint was)
 public struct ShadowRay
 {
     public uint pixel;
-    public uint sample_sum;      // the sample in the low 18 bits, then 6 of the bounce, then the sum its light goes to
+    public uint sample_sum;      // the sample in the low 18 bits, then 6 of the bounce, then the sum its light goes to, then ASKS
     public float3 from;
     public float2 way;
     public float far;
@@ -105,6 +108,7 @@ public struct Pixels
 
 public uint sample_of(uint state) { return state & 0x3ffff; }
 public uint bounce_of(uint state) { return (state >> 18) & 63; }
+public uint sum_of(uint state) { return (state >> 24) & 7; }
 
 // A way as two numbers: a ball pressed flat onto a square.
 public float2 pack_way(float3 w)
