@@ -269,7 +269,7 @@ fn a_field_takes_what_is_clicked() {
     let middle = view(&s).middle();
     s.click(middle);
     s.until(|n| n.scene.objects().get(child).unwrap().parent() == Some(parent));
-    assert_eq!(*s.now().picked, [child.clone()]);
+    assert_eq!(s.now().picked.iter().collect::<Vec<_>>(), [child]);
 }
 
 #[test]
