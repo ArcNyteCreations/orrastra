@@ -80,9 +80,9 @@ impl Parts {
         Ok((subject, materials.wrong))
     }
 
-    /// What has to be worked out to know how the materials look, beside [`Parts::wants`]. Only the picture engine asks for it.
-    pub fn looks(scene: &Scene, time: Time) -> Vec<Want> {
-        let used = crate::parts::seen(scene, time).map(|(_, object)| scene.material_of(object));
+    /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
+    pub fn looks(&self, scene: &Scene, time: Time) -> Vec<Want> {
+        let used = crate::parts::seen(scene, time, self.renders).map(|(_, object)| scene.material_of(object));
         let used: HashMap<_, _> = used.collect(); // each once, of a thousand objects
         let feeds = used.values().flat_map(|m| m.feeds());
         let nodes = feeds.filter_map(|(_, node, _)| Some(scene.nodes().full(node)?.0));

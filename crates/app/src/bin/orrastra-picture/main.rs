@@ -218,7 +218,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let engine = desk.engine();
     engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
         let mut all = Parts::wants(scene, time);
-        all.extend(Parts::looks(scene, time));
+        all.extend(Parts::default().looks(scene, time));
         all
     });
     let results = loop {

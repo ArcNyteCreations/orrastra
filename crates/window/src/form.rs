@@ -3,7 +3,7 @@
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, kept_planes, saved as saved_selections};
-use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, unit_settings};
+use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, render_settings, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
@@ -69,6 +69,11 @@ impl Form {
         };
         for s in own {
             values.set(&s.id, now.scene.own_setting(s));
+        }
+        if command.id == "set_render_settings" {
+            for (_, s) in render_settings() {
+                values.set(&s.id, now.scene.render_setting(&s.id).clone());
+            }
         }
         Form {
             names,
@@ -139,6 +144,7 @@ impl Inside {
         self.memory_box(ui, whole);
         self.messages_box(ui, whole);
         self.jobs_box(ui, whole);
+        self.renders_box(ui, whole);
         self.help_box(ui, whole);
         self.about_box(ui, whole);
         self.broke_box(ui, whole);
@@ -165,6 +171,8 @@ impl Inside {
                     .unwrap_or_default()
                     .to_owned();
                 ui.begin_typing(id.and(&*first.id), &value, true);
+            } else if let Some(first) = asked.first().filter(|i| matches!(i.kind, Kind::Number(_))) {
+                ui.open_field(id.and(&*first.id));
             }
         } else if !ui.is_open(id) {
             self.form = None;
@@ -274,6 +282,10 @@ impl Inside {
             if ui.button(id.and("cancel"), row.cut_right(90.0), "Cancel", false) {
                 over = Some(false);
             }
+            // the button that stands out
+            if over.is_none() && !ui.is_typing() && ui.key("Return") {
+                over = Some(true);
+            }
         });
         if let Some(yes) = over
             && let Some(form) = self.form.take()
@@ -306,17 +318,20 @@ impl Inside {
         }
     }
 
-    /// Every step there is to undo, the oldest first, and what was undone. A click goes there.
+    /// Every step there is to undo, the oldest first, and what was undone. A click goes there. Opened by Repeat Step it has only the steps
+    /// that are done, and a click does one again.
     fn history_box(&mut self, ui: &mut Ui, whole: Rect) {
         let id = Id::of("history");
         if !self.look.history {
-            self.listing = false;
+            (self.listing, self.repeats) = (false, false);
             return;
         }
+        let repeats = self.repeats;
         let history = self.desk.history();
         let (done, all) = (history.done.len(), history.done.len() + history.undone.len());
+        let begins = usize::from(repeats);
         // under the steps, the names the scene is held under
-        let rows = all + 1 + history.marks.len();
+        let rows = if repeats { done } else { all + 1 + history.marks.len() };
         let area = middle(whole, 420.0, 66.0 + rows.min(16) as f32 * t::ROW);
         if !ui.is_open(id) {
             if std::mem::take(&mut self.listing) {
@@ -325,14 +340,39 @@ impl Inside {
             }
             self.listing = true;
             ui.open(id, whole);
-            let at = done as f32 * t::ROW;
+            let at = (done - begins.min(done)) as f32 * t::ROW;
             ui.scroll_to(id, rect(0.0, 0.0, 0.0, area.h - 66.0), at, at + t::ROW);
+            ui.give_keys(id.and(done));
+        }
+        let lit = (begins..begins + rows).find(|step| ui.focus == Some(id.and(*step)));
+        for (key, down) in [("Up", false), ("Down", true)] {
+            if let Some(lit) = lit
+                && ui.key(key)
+            {
+                let to = if down { lit + 1 } else { lit.saturating_sub(1) };
+                let to = to.clamp(begins, begins + rows - 1);
+                let at = (to - begins) as f32 * t::ROW;
+                ui.scroll_to(id, rect(0.0, 0.0, 0.0, area.h - 66.0), at, at + t::ROW);
+                ui.give_keys(id.and(to));
+            }
         }
         let (mut chosen, mut again) = (None, None);
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
-            ui.label(inner.top(28.0), "Undo History", Face::Strong, t::TITLE, t::TEXT);
+            let mut head = inner.top(28.0);
+            let title = if repeats { "Repeat Step" } else { "Undo History" };
+            let w = ui.label(head, title, Face::Strong, t::TITLE, t::TEXT);
+            if repeats {
+                head.left(w + 12.0);
+                ui.label(
+                    head,
+                    "Does it with what is picked now",
+                    Face::Plain,
+                    t::SMALL,
+                    t::TEXT_FAINT,
+                );
+            }
             let first = if history.dropped {
                 "Older steps are gone"
             } else {
@@ -342,8 +382,8 @@ impl Inside {
                 let seen = ui.clipped();
                 let from = ((seen.y - top) / t::ROW).max(0.0) as usize;
                 let to = (((seen.bottom() - top) / t::ROW).ceil().max(0.0) as usize).min(rows);
-                for step in from..to {
-                    let r = rect(inner.x, top + step as f32 * t::ROW, inner.w - 8.0, t::ROW);
+                for step in from + begins..to + begins {
+                    let r = rect(inner.x, top + (step - begins) as f32 * t::ROW, inner.w - 8.0, t::ROW);
                     let mark = step.checked_sub(all + 1).map(|i| &*history.marks[i]);
                     let (name, who) = match step.checked_sub(1) {
                         _ if mark.is_some() => (mark.unwrap_or_default(), Who::Person),
@@ -352,19 +392,20 @@ impl Inside {
                         Some(i) => (&*history.undone[i - done].0, history.undone[i - done].1),
                     };
                     let me = id.and(step);
-                    let touch = ui.press(me, r);
-                    let now = step == done;
-                    if now || touch.hover {
+                    let now = step == done && !repeats;
+                    if now || ui.over(r) {
                         ui.fill(r, if now { t::ROW_PICKED } else { t::ROW_HOVER }, t::RADIUS);
                     }
                     let mut line = r.shrink(8.0, 0.0);
                     let did = step.checked_sub(1).and_then(|i| history.did.get(i)?.as_ref());
-                    if did.is_some() && ui.over(r) {
+                    // the arrow lies in the row, so it comes first: the first to ask gets the press
+                    if did.is_some() && ui.over(r) && !repeats {
                         let tip = "Do this again, with what is picked now";
                         if ui.tool(me.and("again"), line.cut_right(24.0), "loop_forwards", tip, false, None) {
                             again = Some(step);
                         }
                     }
+                    let touch = ui.press(me, r);
                     let by = match who {
                         Who::Person => "",
                         Who::Script => "Script",
@@ -377,21 +418,36 @@ impl Inside {
                         let w = ui.width("Held", Face::Plain, t::SMALL);
                         ui.label(line.cut_right(w), "Held", Face::Plain, t::SMALL, t::AMBER);
                     }
-                    let color = if step > done && mark.is_none() {
+                    let off = repeats && did.is_none();
+                    let color = if off || step > done && mark.is_none() {
                         t::TEXT_OFF
                     } else {
                         t::TEXT
                     };
+                    if off {
+                        ui.tip(
+                            me,
+                            r,
+                            touch.hover,
+                            "This was more than one command, so it can't be repeated",
+                        );
+                    }
                     ui.label(line, name, Face::Plain, t::BODY, color);
                     ui.say(me, Role::MenuItem, name, r, |n| n.set_selected(now));
-                    if touch.clicked && !now && again.is_none() {
-                        chosen = Some(step);
+                    match touch.clicked && !now {
+                        true if repeats => again = again.or(did.map(|_| step)),
+                        true => chosen = Some(step),
+                        false => {}
                     }
                 }
             });
         });
         if let Some(step) = again {
             self.desk.run("repeat_step", [("step", Value::Int(step as i64))]);
+            if repeats {
+                ui.shut();
+                self.look.history = false;
+            }
         }
         match chosen.map(|step| step.checked_sub(all + 1).ok_or(step)) {
             Some(Ok(mark)) => {
@@ -430,23 +486,19 @@ impl Inside {
         }
     }
 
-    /// Asks before something is lost: what is not saved, and with `running` what would stop.
-    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, running: &[String]) -> Option<Answer> {
+    /// Asks before something is lost: what is not saved, and tells what stops or goes on.
+    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, told: &[String]) -> Option<Answer> {
         let id = Id::of("leave");
         if !ui.is_open(id) {
             return Some(Answer::Cancel);
         }
         let changed = self.now.changed();
-        if !changed && running.is_empty() {
+        if !changed && told.is_empty() {
             ui.shut();
             return Some(Answer::DontSave); // it was saved meanwhile
         }
-        let stops = match running {
-            [] => None,
-            [one] => Some(format!("{one} is still running, and stops.")),
-            [one, more @ ..] => Some(format!("{one} and {} more are still running, and stop.", more.len())),
-        };
-        let area = middle(whole, 440.0, if changed && stops.is_some() { 146.0 } else { 122.0 });
+        let lines = usize::from(changed) + told.len();
+        let area = middle(whole, 480.0, 98.0 + 24.0 * lines as f32);
         let mut answer = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -457,8 +509,10 @@ impl Inside {
             };
             ui.label(inner.top(24.0), &ask, Face::Strong, t::TITLE, t::TEXT);
             let lost = changed.then(|| "What changed since the last save is lost otherwise.".to_owned());
-            for more in lost.into_iter().chain(stops) {
-                ui.label(inner.top(24.0), &more, Face::Plain, t::BODY, t::TEXT_FAINT);
+            for more in lost.iter().chain(told) {
+                let line = inner.top(24.0);
+                ui.label(line, more, Face::Plain, t::BODY, t::TEXT_FAINT);
+                ui.say(id.and(&**more), Role::Label, more, line, |_| {});
             }
             let mut row = inner.cut_bottom(30.0);
             if changed {

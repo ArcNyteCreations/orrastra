@@ -1552,7 +1552,7 @@ fn nodes_say_how_a_material_looks() {
     let (parts, _) = made(&desk, &scene, &Parts::default());
     let (engine, time) = (desk.engine(), Time::first(&scene));
     engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
-        Parts::looks(scene, time)
+        Parts::default().looks(scene, time)
     });
     let results = loop {
         let results = engine.results("picture");

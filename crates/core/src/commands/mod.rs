@@ -3,7 +3,7 @@
 //! here and nowhere else.
 
 mod bring;
-mod cameras;
+pub(crate) mod cameras;
 mod collections;
 mod constraints;
 mod custom;
@@ -24,6 +24,7 @@ mod panels;
 mod parents;
 mod places;
 mod planes;
+mod renders;
 mod scripts;
 mod select;
 mod settings;
@@ -632,6 +633,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         custom::list(),
         settings::list(),
         simulations::list(),
+        renders::list(),
         scripts::list(),
         help::list(),
     ]

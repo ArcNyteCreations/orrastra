@@ -12,6 +12,6 @@ void there_and_back(uint2 at : SV_DispatchThreadID)
 {
     if (any(at >= asks.size)) return;
     float share;
-    Asked a = camera_ray(*asks.view, asks.size, at, float2(0.25, 0.75), 0.5, 0.0, share);
-    asks.found[at.y * asks.size.x + at.x] = float4(on_picture(*asks.view, asks.size, a.from + a.way * asks.away), share);
+    Asked a = camera_ray(*asks.view, at, float2(0.25, 0.75), 0.5, 0.0, share);
+    asks.found[at.y * asks.size.x + at.x] = float4(on_picture(*asks.view, a.from + a.way * asks.away), share);
 }

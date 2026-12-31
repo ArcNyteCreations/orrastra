@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use orrastra_geometry::{Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Results, Shader, Want, Wrong};
-use orrastra_render::{Lobe, Look, Material, Mixture, NITS, OpenPbr, Part, Principled, Slot};
+use orrastra_render::{Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
     DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
@@ -215,7 +215,7 @@ fn shaded(shader: &Shader) -> Material {
     // gas alone has no surface, and one that nothing is known of is black, as in Blender
     let only_filled = shader.parts.is_empty() && shader.glow.is_none() && !shader.filling.is_empty();
     let open = shader.open.clone().or_else(|| only_filled.then(|| 1.0.into()));
-    let much = |p: &nodes::Part| Part {
+    let much = |p: &nodes::Part| Mixed {
         much: p.much.clone(),
         of: part(p),
     };

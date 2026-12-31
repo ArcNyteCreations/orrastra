@@ -26,6 +26,7 @@ public struct View
     public float2 decentre, uneven, aside;     // bends to one side, and more along x or y; how far the picture is moved aside
     public float grows; public uint bends;     // how much wider a pixel gets with each meter
     public float number[8];                    // of its kind
+    public uint2 whole; public int2 begin;     // the size of the picture, and where in it the part begins that is made
 };
 
 static const float PI = 3.14159265;
@@ -94,10 +95,10 @@ float fisheye_radius(View v, float angle)
 
 // `inside`: where in the pixel, 0 to 1 from its upper left corner. `lens`: two numbers by chance for where on the lens. `share`: how much
 // of the light arrives. Where the picture shows nothing it is 0, and the ray has no length.
-public Asked camera_ray(View v, uint2 size, uint2 pixel, float2 inside, float2 lens, float time, out float share)
+public Asked camera_ray(View v, uint2 pixel, float2 inside, float2 lens, float time, out float share)
 {
     let n = v.number;
-    float2 uv = (float2(pixel) + inside) / float2(size);
+    float2 uv = (float2(int2(pixel) + v.begin) + inside) / float2(v.whole);
     uv.y = 1.0 - uv.y;
     float2 p = bend(v, float2(2.0 * uv.x - 1.0, (2.0 * uv.y - 1.0) * v.high));
     float3 from = 0.0, way = float3(0.0, 0.0, 1.0); // to the right, up, ahead
@@ -162,7 +163,7 @@ public Asked camera_ray(View v, uint2 size, uint2 pixel, float2 inside, float2 l
 
 // Where on the picture a point is, in pixels from its upper left corner, and how deep: along the axis, or, for a camera that looks around,
 // how far away. 0 or less: it is not shown.
-public float3 on_picture(View v, uint2 size, float3 at)
+public float3 on_picture(View v, float3 at)
 {
     let n = v.number;
     float3 to = at - v.at, c = float3(dot(to, v.right), dot(to, v.up), -dot(to, v.back));
@@ -201,5 +202,5 @@ public float3 on_picture(View v, uint2 size, float3 at)
         p = bend_back(v, p);
         uv = 0.5 * float2(p.x, p.y / v.high) + 0.5;
     }
-    return float3(uv.x * float(size.x), (1.0 - uv.y) * float(size.y), depth);
+    return float3(float2(uv.x, 1.0 - uv.y) * float2(v.whole) - float2(v.begin), depth);
 }

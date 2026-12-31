@@ -81,6 +81,8 @@ wrong way costs a reader more than no name at all.
 | asset, `scene::Asset` | A type of node that is made of nodes | |
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |

@@ -21,7 +21,6 @@ void slow(uint i : SV_DispatchThreadID)
 {
     Engine* e = told.engine;
     seen_by = &e.view;
-    seen_size = e.pixels.size;
     if (i >= e.counts.slow_many) return;
     Subject* s = &e.subject;
     uint path = e.slow[in_ring(e, e.counts.slow_from + i)];

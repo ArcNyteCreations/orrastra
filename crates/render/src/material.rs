@@ -48,7 +48,7 @@ pub enum Lobe {
 /// Several materials in one place. At each hit one of them answers, as often as it brings light, so all together come out right.
 #[derive(Clone, Debug, Default)]
 pub struct Mixture {
-    pub parts: Vec<Part>,
+    pub parts: Vec<Mixed>,
     /// Light that goes straight on, by color. Nothing of it is taken from the parts.
     pub open: Option<Formula>,
     /// Light the surface gives by itself, by color.
@@ -56,7 +56,7 @@ pub struct Mixture {
 }
 
 #[derive(Clone, Debug)]
-pub struct Part {
+pub struct Mixed {
     /// How much of it there is, one number or one for each color.
     pub much: Formula,
     /// Not a mixture itself. What it says of its back and its shadows counts for nothing.

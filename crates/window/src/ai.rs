@@ -74,7 +74,11 @@ impl Inside {
         {
             self.ai.held = None;
         }
-        self.desk.hold(self.drag.is_some() || self.ai.held.is_some());
+        let held = self.drag.is_some() || self.ai.held.is_some();
+        self.desk.hold(held);
+        if held || ui.held(Button::Middle) || ui.held(Button::Right) {
+            self.desk.hand_moves();
+        }
         let look = &self.look.views[self.look.at];
         let colors = look.shading == orrastra_core::Shading::Color;
         self.desk.ai().view(look.camera, colors);

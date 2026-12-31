@@ -111,7 +111,6 @@ public struct Here
 
 // The camera of the picture in the making: set where a program begins.
 public static View* seen_by = nullptr;
-public static uint2 seen_size = 1;
 
 // Works out all of the material's numbers there, or only what says how open it is. Then `number` has them.
 public void work_out(Material* m, Here here, bool only_open)
@@ -197,7 +196,7 @@ float3 by_camera(Here h, uint which)
     case 1: return c.up;
     case 2: return -c.back;
     case 3: { float3 to = h.at - c.at; return { dot(to, c.right), dot(to, c.up), -dot(to, c.back) }; }
-    default: { float2 p = on_picture(*c, seen_size, h.at).xy / float2(seen_size); return { p.x, 1.0 - p.y, 0.0 }; }
+    default: { float2 p = (on_picture(*c, h.at).xy + float2(c.begin)) / float2(c.whole); return { p.x, 1.0 - p.y, 0.0 }; }
     }
 }
 

@@ -1,0 +1,38 @@
+[package]
+name = "orrastra-output"
+description = "Renders a scene into files, in a process of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3 = "1"
+bytemuck.workspace = true
+exr = { version = "1", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+orrastra-color = { path = "../color" }
+orrastra-core = { path = "../core" }
+orrastra-gpu = { path = "../gpu" }
+orrastra-nodes = { path = "../nodes" }
+orrastra-render = { path = "../render" }
+orrastra-scene = { path = "../scene" }
+orrastra-view = { path = "../view" }
+png = "0.18"
+tiff = { version = "0.10", default-features = false, features = ["lzw", "deflate"] }
+zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+
+[dev-dependencies]
+orrastra-store = { path = "../store" }
+tempfile = "3"
+
+[[test]]
+name = "finals"
+harness = false # it starts itself
+
+[lints]
+workspace = true

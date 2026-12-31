@@ -1333,7 +1333,7 @@ fn hash([kx, ky, kz]: [u32; 3]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{Lobe, Look, Mixture, OpenPbr, Part, Principled};
+    use crate::material::{Lobe, Look, Mixed, Mixture, OpenPbr, Principled};
     use crate::placed::{SubjectThere, sent};
     use crate::subject::{Form, Rows, Subject, Thing};
     use orrastra_geometry::{Fractal, Math, MathTwo, RowMath, ValueKind};
@@ -1685,7 +1685,7 @@ mod tests {
             if self.number() < 0.7 {
                 return self.one_material();
             }
-            let parts = (0..=(self.number() * 4.0) as u32).map(|_| Part {
+            let parts = (0..=(self.number() * 4.0) as u32).map(|_| Mixed {
                 much: match self.number() {
                     x if x < 0.2 => 0.0.into(),
                     x if x < 0.6 => Formula::number(x),
@@ -1848,7 +1848,7 @@ mod tests {
             let parts: Vec<(P, Material)> = (0..3)
                 .map(|_| ([dice.number(), dice.number(), dice.number()], dice.one_material()))
                 .collect();
-            let part = |(much, of): &(P, Material)| Part {
+            let part = |(much, of): &(P, Material)| Mixed {
                 much: Formula::fixed(much, ValueKind::Color),
                 of: of.clone(),
             };
