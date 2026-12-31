@@ -17,7 +17,7 @@ use orrastra_view::{Empty, Part, Parts, Region};
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::grab::{Found, Twins};
-use crate::many::FromHere;
+use crate::many::{FromHere, Swept};
 use crate::overlays::{lines_of, shows_empty};
 use crate::view::{eye_of, pointer};
 
@@ -96,7 +96,7 @@ pub(crate) struct Spot {
     /// Then only on these objects, where there are any.
     on: Option<Arc<[Name]>>,
     away: Arc<[Anchor]>,
-    nets: Arc<Nets>,
+    pub nets: Arc<Nets>,
     pub twins: Arc<Twins>,
     pub camera: Camera,
     /// The pointer as [`Camera::place`] counts, and how long a point is by that measure.
@@ -314,6 +314,9 @@ impl Inside {
     /// Does a rule that begins at what is under the pointer.
     pub(crate) fn ask_rule(&mut self, ui: &mut Ui, view: Rect, rule: FromHere, how: &'static str, parts: &Parts) {
         let Some(mouse) = ui.mouse() else { return };
+        if self.look.locked_pick {
+            return self.desk.note(LOCKED);
+        }
         let mut spot = self.spot(ui, view, mouse, parts);
         if rule == FromHere::Loop || rule == FromHere::Ring {
             spot.kinds = Some(Kinds {
@@ -404,14 +407,24 @@ impl Inside {
                         self.used_grab();
                     }
                     let (desk, how, stay) = (self.desk.clone(), asked_how, self.objects_stay());
+                    let from = self.now.clone();
                     let through = self.look.see_through || self.look.view().xray;
                     let answer = match (region, spot.kinds) {
                         (Some((region, wholly)), Some(kinds)) => self.work_out(move |job| {
                             let nets = spot.nets.clone();
-                            let parts = spot.parts_within(&region, wholly, through, kinds, &nets, job)?;
+                            let Swept { parts, on, partly } =
+                                spot.parts_within(&region, wholly, through, kinds, &nets, job)?;
                             // there can be very many, so they don't pass through the window
-                            if !parts.is_empty() || how == "new" {
-                                desk.pick(PickParts::new(parts.into(), how, stay));
+                            if !parts.is_empty() || how == "new" || partly.is_some() {
+                                let more = partly.map(|object| {
+                                    let name = from.scene.label(&object);
+                                    format!(
+                                        "{name} has too many solids to go through all its parts, so some can be missing"
+                                    )
+                                });
+                                let mut what = PickParts::new(parts.into(), how, stay, from);
+                                (what.on, what.note) = (on, more);
+                                desk.pick(what);
                             }
                             Ok(vec![])
                         }),
@@ -468,6 +481,8 @@ impl Inside {
             let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
             at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
             self.picking.deep = Some((spot.clone(), at));
+        } else {
+            self.picking.deep = None; // the next plain click begins in front again
         }
         self.picking.under = Some((spot, found.clone()));
         // beside the shape: first the parts are let go, then the objects

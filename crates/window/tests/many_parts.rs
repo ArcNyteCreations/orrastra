@@ -38,6 +38,12 @@ fn block(s: &mut Stage) {
     desk.run("select", [("objects", "Cube".into()), ("how", "more".into())]);
     desk.run("cut", []);
     s.until(|n| n.scene.objects().len() == 1 && n.picked.len() == 1);
+    look_at_all(s);
+    assert_eq!(s.window.look().tool, Some(SHAPE));
+}
+
+/// All of it in the view, and the Shape tool in the hand.
+fn look_at_all(s: &mut Stage) {
     s.go(view(s).middle());
     s.key("Home");
     let camera = |s: &mut Stage| s.window.look().view().camera;
@@ -50,7 +56,6 @@ fn block(s: &mut Stage) {
         }
     }
     s.key("Tab");
-    assert_eq!(s.window.look().tool, Some(SHAPE));
 }
 
 fn many(n: &State) -> [usize; 3] {
@@ -129,6 +134,10 @@ fn rules_begin_under_the_mouse_and_keys_pick_parts() {
     photo(&mut s, &mut camera, "grow");
     s.key("Ctrl+Num -");
     s.until(|n| many(n) == [0, 0, 1]);
+    // pressed again before the first is done, it still counts twice: then the walls of the hole are there, too
+    s.key("Ctrl+=");
+    s.key("Ctrl+=");
+    s.until(|n| many(n) == [0, 0, 10]);
     s.key("A");
     s.until(|n| many(n) == [0, 0, 10]);
     s.click(front);
@@ -180,6 +189,58 @@ fn the_brush_paints_and_stays_in_the_hand() {
     s.until(|n| many(n) == [0, 1, 0]);
     s.key("Escape");
     assert_eq!((s.window.look().outline, s.window.look().tool), (None, Some(SHAPE)));
+}
+
+/// A block with a notch over the middle of its upper front edge. The halves of that edge have one name.
+#[test]
+fn the_halves_of_a_cut_edge_are_two() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    desk.run("add_cube", []);
+    desk.run("scale", [("by", [0.3, 3.0, 0.5].into())]);
+    desk.run("move", [("by", [0.0, 0.0, 0.5].into())]);
+    desk.run("select", [("objects", "Cube".into()), ("how", "more".into())]);
+    desk.run("cut", []);
+    s.until(|n| n.scene.objects().len() == 1 && n.picked.len() == 1);
+    look_at_all(&mut s);
+    s.key("2");
+    let [a, b] = [[-0.35, -0.5, 1.0], [0.35, -0.5, 1.0]].map(|p| at(&mut s, p));
+    s.click(a);
+    s.until(|n| n.parts.len() == 1);
+    s.hold("Shift");
+    s.click(b);
+    s.until(|n| n.parts.len() == 2);
+    assert_eq!(s.now().parts[0].name(), s.now().parts[1].name());
+    // a box with Shift over one that is picked takes neither away
+    s.key("B");
+    s.drag([b[0] - 14.0, b[1] - 14.0], [b[0] + 14.0, b[1] + 14.0]);
+    s.hold("");
+    s.until(|_| true);
+    assert!(s.now().parts.len() >= 2, "{:?}", s.now().parts);
+    // one is hidden, the other can still be picked, by hand and by a rule
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.parts.is_empty());
+    s.window.desk().run("select", [("objects", "Cube".into())]);
+    s.until(|n| n.picked.len() == 1);
+    s.click(a);
+    s.until(|n| n.parts.len() == 1);
+    s.key("H");
+    s.until(|n| n.parts.is_empty());
+    s.click(b);
+    s.until(|n| n.parts.len() == 1);
+    s.key("A");
+    s.until(|n| many(n) == [0, 23, 0]);
+    // locked, no click and no rule under the mouse changes it
+    s.window.look().locked_pick = true;
+    s.go(b);
+    s.key("L");
+    s.hold("Alt");
+    s.click(b);
+    s.hold("");
+    s.until(|_| true);
+    assert_eq!(many(&s.now()), [0, 23, 0]);
 }
 
 /// A plate with 2,070 square pockets in it: 51,776 points, edges and faces.

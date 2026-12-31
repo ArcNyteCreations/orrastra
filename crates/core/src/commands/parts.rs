@@ -10,11 +10,12 @@ use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data, Want, places};
 use orrastra_scene::{Kind, Name, Range, Scene, Setting, Time, Value};
 
+use super::select::exact;
 use super::{Args, Command, Run, Unseen, Where, find_object, maybe, number, one_of, plain, switch, text};
-use crate::desk::ByRule;
+use crate::desk::{ByRule, Under};
 use crate::picks::{self, Among, Body, Item, Known, Made, Rule};
 use crate::python::{Host, data::worked_out};
-use crate::{Ask, Desk, Edit, PickParts, State};
+use crate::{Desk, Edit, PickParts, State};
 
 const NONE: &str = "No points, edges or faces are picked. The Shape tool (Tab) picks them";
 const SOME: fn(&State) -> Option<&'static str> = |s| s.parts.is_empty().then_some(NONE);
@@ -384,7 +385,8 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             words: "reveal unhide visible",
             refuses: |s| {
-                let none = s.scene.top(HIDDEN).and_then(Value::list).is_none_or(<[_]>::is_empty);
+                let all = hidden_as_written(&s.scene);
+                let none = !all.iter().any(|part| Anchor::read(part).is_ok());
                 none.then_some("No points, edges or faces are hidden")
             },
             long: true,
@@ -409,17 +411,24 @@ const HIDDEN: &str = "hidden_parts";
 
 /// The points, edges and faces that were taken out of the way.
 pub fn hidden_parts(scene: &Scene) -> Vec<Anchor> {
-    let all = scene.top(HIDDEN).and_then(Value::list).unwrap_or_default();
+    read_hidden(&hidden_as_written(scene))
+}
+
+/// The same as the scene has it. As long as this is the same list, nothing was hidden or shown.
+pub fn hidden_as_written(scene: &Scene) -> Arc<[Value]> {
+    match scene.top(HIDDEN) {
+        Some(Value::List(all)) => all.clone(),
+        _ => Arc::new([]),
+    }
+}
+
+/// Without what this version doesn't know: that only stays in the file.
+pub fn read_hidden(all: &[Value]) -> Vec<Anchor> {
     all.iter().filter_map(|part| Anchor::read(part).ok()).collect()
 }
 
-/// How many those are, without reading them.
-pub fn count_hidden_parts(scene: &Scene) -> usize {
-    scene.top(HIDDEN).and_then(Value::list).map_or(0, <[Value]>::len)
-}
-
 fn hide(edit: &mut Edit, args: &Args) -> Result<()> {
-    let mut all = hidden_parts(&edit.state.scene);
+    let mut all = hidden_as_written(&edit.state.scene).to_vec();
     let new: Vec<Anchor> = match args.0.get("parts").and_then(Value::list) {
         Some(given) => given.iter().map(Anchor::read).collect::<Result<_>>()?,
         None => edit.state.parts.to_vec(),
@@ -429,13 +438,12 @@ fn hide(edit: &mut Edit, args: &Args) -> Result<()> {
         bail!(if given { "There is nothing else to hide" } else { NONE });
     }
     let many = new.len();
-    let gone: HashSet<_> = new.iter().map(|p| p.name()).collect();
-    let stay = edit.state.parts.iter().filter(|p| !gone.contains(&p.name()));
+    let gone: HashSet<_> = new.iter().map(exact).collect();
+    let stay = edit.state.parts.iter().filter(|p| !gone.contains(&exact(p)));
     let stay: Arc<[Anchor]> = stay.cloned().collect();
-    all.extend(new);
+    all.extend(new.iter().map(Anchor::write));
     edit.bytes += 300 * all.len();
-    let list = Value::List(all.iter().map(Anchor::write).collect());
-    edit.scene().set_top(HIDDEN, list);
+    edit.scene().set_top(HIDDEN, Value::List(all.into()));
     edit.state.parts = stay;
     edit.say(match many {
         1 => "One part is hidden. Show Hidden Parts brings it back".into(),
@@ -445,8 +453,13 @@ fn hide(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 fn show(edit: &mut Edit, _: &Args) -> Result<()> {
-    let all = hidden_parts(&edit.state.scene);
-    edit.scene().set_top(HIDDEN, Value::List([].into()));
+    let written = hidden_as_written(&edit.state.scene);
+    let all = read_hidden(&written);
+    let unknown: Vec<Value> = written.iter().filter(|p| Anchor::read(p).is_err()).cloned().collect();
+    match unknown.is_empty() {
+        true => _ = edit.scene().take_top(HIDDEN),
+        false => edit.scene().set_top(HIDDEN, Value::List(unknown.into())),
+    }
     let there = |p: &Anchor| {
         p.object
             .as_ref()
@@ -547,7 +560,7 @@ fn work_out(
 }
 
 /// Parts as an input of a command.
-fn these(parts: &[Anchor]) -> Args {
+pub(crate) fn these(parts: &[Anchor]) -> Args {
     let list = Value::List(parts.iter().map(Anchor::write).collect());
     [("parts".into(), list)].into_iter().collect()
 }
@@ -555,10 +568,11 @@ fn these(parts: &[Anchor]) -> Args {
 /// Has a rule worked out beside the window. `began`: what was picked when the rule was first asked.
 pub(crate) fn start(
     desk: &Desk,
-    state: &State,
+    state: &Arc<State>,
     command: &'static Command,
     args: Args,
     began: Arc<[Anchor]>,
+    under: Under,
 ) -> Result<()> {
     let Run::Picks(rule) = command.run else {
         bail!("{} picks nothing by a rule", command.name)
@@ -577,34 +591,19 @@ pub(crate) fn start(
         Ok(data.first().cloned())
     })?;
     let hidden = hidden_parts(&state.scene);
-    let (to, tell) = (desk.clone(), desk.clone());
+    let (to, tell, from) = (desk.clone(), desk.clone(), state.clone());
     let nets = desk.nets().clone();
     desk.jobs().start(
-        "pick by a rule",
+        "", // one after the other: the next goes on from what this one finds
         command.name,
         Urgency::Hand,
         move |job| {
             let (parts, note) = work_out(all, &began, &hidden, rule, &args, |shape| nets.of(shape, job))?;
-            if command.id == HIDE_OTHERS {
-                to.ask(Ask {
-                    id: "hide_parts".into(),
-                    args: these(&parts),
-                    drag: None,
-                });
-                return Ok(());
-            }
-            let rule = ByRule {
-                command,
-                args,
-                began,
-                note,
-            };
-            to.pick(PickParts {
-                parts: parts.into(),
-                how: "new",
-                stay: true, // a rule goes over several objects
-                rule: Some(rule),
-            });
+            // the objects stay picked, as a rule goes over several of them
+            let mut what = PickParts::new(parts.into(), "new", true, from);
+            (what.note, what.rule) = (note, Some(ByRule { command, args, began }));
+            to.pick(what);
+            drop(under);
             Ok(())
         },
         move |done| match done {

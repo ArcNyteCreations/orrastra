@@ -3,15 +3,16 @@
 //! shape and knows nothing of jobs or windows, so a hand, a script and an AI get the same.
 
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_field::{Handle, HandleKind, Net, NetMaker, Reached, Shape, Twin};
+use orrastra_field::{Handle, HandleKind, Net, NetMaker, Reached, Shape, Tree, Twin};
 use orrastra_jobs::Job;
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Matrix, Name, V3, Value, minus, volume};
+use orrastra_scene::{Matrix, Name, V3, Value, minus};
 
 use crate::commands::Args;
 
@@ -19,6 +20,93 @@ use crate::commands::Args;
 pub struct Known {
     pub twin: Arc<Twin>,
     pub net: Net,
+    /// The names that more than one part has, such as the halves of an edge that was cut apart, and which parts those are.
+    shared: HashMap<Handle, Vec<u32>>,
+    /// Edges that go on in each other without a point between them, as over the middle of a mirror.
+    goes_on: HashMap<u32, Vec<u32>>,
+}
+
+impl Known {
+    pub fn new(twin: Arc<Twin>, net: Net) -> Known {
+        let mut one: HashMap<&Handle, u32> = HashMap::new();
+        let mut shared: HashMap<Handle, Vec<u32>> = HashMap::new();
+        let points = net.points.iter().map(|p| &p.is).enumerate();
+        let edges = net.edges.iter().map(|e| &e.is).enumerate();
+        let faces = net.faces.iter().map(|f| &f.is).enumerate();
+        for (i, is) in points.chain(edges).chain(faces) {
+            if let Some(first) = one.insert(&is.handle, i as u32) {
+                shared
+                    .entry(is.handle.clone())
+                    .or_insert_with(|| vec![first])
+                    .push(i as u32);
+            }
+        }
+        let goes_on = goes_on(
+            &net,
+            1e-5 * twin.gauge().size().map(long).into_iter().fold(0.0, f64::max),
+        );
+        Known {
+            twin,
+            net,
+            shared,
+            goes_on,
+        }
+    }
+
+    /// Which part of those with one name is meant at a place: the nearest, as its number. 0 when there is only one.
+    pub fn which(&self, handle: &Handle, at: V3) -> u32 {
+        let Some(all) = self.shared.get(handle) else { return 0 };
+        let far = |i: &u32| self.off(handle.kind, *i, at);
+        let near = all.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+        near.map_or(0, |i| i + 1)
+    }
+
+    /// How far a place in the shape's own space is from a part.
+    fn off(&self, kind: HandleKind, i: u32, p: V3) -> f64 {
+        let i = i as usize;
+        let at = match kind {
+            HandleKind::Point => self.net.points[i].is.at,
+            HandleKind::Face => self.net.faces[i].is.at,
+            HandleKind::Edge => {
+                let to = |w: &[V3]| {
+                    let way = minus(w[1], w[0]);
+                    let on = (dot(minus(p, w[0]), way) / dot(way, way).max(1e-300)).clamp(0.0, 1.0);
+                    let q: V3 = std::array::from_fn(|k| w[0][k] + on * way[k]);
+                    long(minus(p, q))
+                };
+                return self.net.edges[i].line.windows(2).map(to).fold(f64::MAX, f64::min);
+            }
+        };
+        long(minus(at, p))
+    }
+}
+
+fn goes_on(net: &Net, near: f64) -> HashMap<u32, Vec<u32>> {
+    // where an edge ends without a point, along X
+    let mut loose: Vec<(V3, u32)> = vec![];
+    for (i, edge) in net.edges.iter().enumerate().filter(|(_, e)| !e.closed) {
+        let ends = edge.ends.iter().zip([edge.line.first(), edge.line.last()]);
+        loose.extend(ends.filter_map(|(point, at)| Some((*at.filter(|_| point.is_none())?, i as u32))));
+    }
+    loose.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]).then(a.1.cmp(&b.1)));
+    let mut all: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (k, (p, i)) in loose.iter().enumerate() {
+        let beside = loose[k + 1..].iter().take_while(|(q, _)| q[0] - p[0] <= near);
+        for (_, other) in beside.filter(|(q, j)| j != i && long(minus(*q, *p)) <= near) {
+            all.entry(*i).or_default().push(*other);
+            all.entry(*other).or_default().push(*i);
+        }
+    }
+    all
+}
+
+/// Shapes with the objects they are on, to tell parts of one name apart.
+pub type On = Vec<(Name, Arc<Known>)>;
+
+/// What makes two picked parts the same one.
+pub(crate) fn same(on: &On, part: &Anchor) -> u32 {
+    let known = on.iter().find(|(object, _)| Some(object) == part.object.as_ref());
+    known.map_or(0, |(_, known)| known.which(&part.handle, part.at))
 }
 
 type Slot = Arc<OnceLock<Arc<Known>>>;
@@ -29,6 +117,8 @@ pub struct Nets(Mutex<VecDeque<(Arc<Shape>, Slot)>>);
 
 impl Nets {
     const KEPT: usize = 32;
+    /// So many points, edges and faces in all of them together, but for the newest: about half a gigabyte.
+    const PARTS: usize = 400_000;
 
     /// In a job, never on the window's thread. Two jobs that want the same one at once may both make it; one is kept.
     pub fn of(&self, shape: &Arc<Shape>, job: &Arc<Job>) -> Result<Arc<Known>> {
@@ -40,8 +130,8 @@ impl Nets {
         })
     }
 
-    /// The same on this thread alone, for a script that waits.
-    pub(crate) fn now(&self, shape: &Arc<Shape>, stopped: impl Fn() -> bool) -> Result<Arc<Known>> {
+    /// The same on this thread alone, for whoever waits anyway. Not on the window's thread either.
+    pub fn now(&self, shape: &Arc<Shape>, stopped: impl Fn() -> bool) -> Result<Arc<Known>> {
         self.or_make(shape, |maker| {
             let one = |i| {
                 ensure!(!stopped(), "Stopped");
@@ -68,7 +158,15 @@ impl Nets {
         }
         let twin = Arc::new(Twin::new(shape));
         let net = make(NetMaker::new(&twin))?;
-        Ok(slot.get_or_init(|| Arc::new(Known { twin, net })).clone())
+        let known = slot.get_or_init(|| Arc::new(Known::new(twin, net))).clone();
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut parts, mut first) = (0, true);
+        all.retain(|(_, slot)| {
+            let net = slot.get().map(|known| &known.net);
+            parts += net.map_or(0, |n| n.points.len() + n.edges.len() + n.faces.len());
+            std::mem::take(&mut first) || parts <= Self::PARTS
+        });
+        Ok(known)
     }
 }
 
@@ -191,26 +289,8 @@ impl Among {
             &self.named
         };
         let same = named.get(&(body, number_of(&part.handle)))?.iter().copied();
-        let far = |i: &Item| self.off(*i, part.at);
+        let far = |i: &Item| self.bodies[body].known.off(i.kind, i.i, part.at);
         same.min_by(|a, b| far(a).total_cmp(&far(b)))
-    }
-
-    /// How far a place in the shape's own space is from a part.
-    fn off(&self, item: Item, p: V3) -> f64 {
-        let net = &self.bodies[item.body].known.net;
-        match item.kind {
-            HandleKind::Edge => {
-                let line = &net.edges[item.i as usize].line;
-                let to = |w: &[V3]| {
-                    let way = minus(w[1], w[0]);
-                    let on = (dot(minus(p, w[0]), way) / dot(way, way).max(1e-300)).clamp(0.0, 1.0);
-                    let q: V3 = std::array::from_fn(|k| w[0][k] + on * way[k]);
-                    long(minus(p, q))
-                };
-                line.windows(2).map(to).fold(f64::MAX, f64::min)
-            }
-            _ => long(minus(self.is(item).at, p)),
-        }
     }
 
     pub fn is(&self, item: Item) -> &Reached {
@@ -296,8 +376,14 @@ impl Among {
         }
     }
 
+    /// The edges this one goes on in, where no point is between them.
+    fn further(&self, edge: Item) -> impl Iterator<Item = u32> + '_ {
+        let on = &self.bodies[edge.body].known.goes_on;
+        on.get(&edge.i).into_iter().flatten().copied()
+    }
+
     /// Those of its own kind right beside it. Faces are beside each other when they share a point or an edge, edges when they
-    /// share a point, and points when an edge goes from one to the other.
+    /// share a point or one of them is a rim around a face of the other, and points when an edge goes from one to the other.
     fn beside(&self, item: Item) -> Vec<Item> {
         let net = self.net(item);
         let mut all: Vec<u32> = match item.kind {
@@ -306,19 +392,19 @@ impl Among {
                 self.edges(item).iter().flat_map(ends).flatten().collect()
             }
             HandleKind::Edge => {
-                let ends = self.points(item);
-                if ends.is_empty() {
-                    // a rim without points has the other edges of its faces around it
-                    let faces = net.edges[item.i as usize].faces;
-                    faces
-                        .iter()
-                        .flat_map(|f| net.faces[*f as usize].edges.clone())
-                        .collect()
-                } else {
-                    ends.iter()
-                        .flat_map(|p| net.points[*p as usize].edges.clone())
-                        .collect()
-                }
+                // a rim without points has the other edges of its faces around it, and is beside them as well
+                let is_rim = |e: u32| net.edges[e as usize].ends.iter().all(Option::is_none);
+                let own = is_rim(item.i);
+                let faces = net.edges[item.i as usize].faces.into_iter();
+                let on_faces = faces.flat_map(|f| net.faces[f as usize].edges.iter().copied());
+                let ends = self.points(item).into_iter();
+                let at_ends = ends.flat_map(|p| net.points[p as usize].edges.iter().copied());
+                let further = self.further(item);
+                on_faces
+                    .filter(|e| own || is_rim(*e))
+                    .chain(at_ends)
+                    .chain(further)
+                    .collect()
             }
             HandleKind::Face => {
                 let around = |p: &u32| net.points[*p as usize].edges.clone();
@@ -394,9 +480,30 @@ impl Among {
         }
     }
 
-    /// How much bigger the world has a length of this body, over all directions.
-    fn scale(&self, body: usize) -> f64 {
-        volume(&self.bodies[body].place.turn).abs().cbrt()
+    /// Two ways along a plane that faces `out`, as the world has them, and how much more area it has there.
+    fn plane(&self, body: usize, out: V3) -> (V3, f64) {
+        let place = &self.bodies[body].place;
+        let along = if out[0].abs() < 0.8 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let along = unit(cross(out, along));
+        // a plane stays a plane when the space is stretched, so two ways on it say where it faces
+        let n = cross(place.way(along), place.way(cross(unit(out), along)));
+        let n = if dot(n, place.way(out)) < 0.0 { n.map(|x| -x) } else { n };
+        (unit(n), long(n))
+    }
+
+    /// How long a way of length 1 in the shape is in the world.
+    fn stretch(&self, body: usize, way: V3) -> f64 {
+        long(self.bodies[body].place.way(way))
+    }
+
+    /// Which way a face faces at the places that are known.
+    fn outs(&self, face: Item) -> impl Iterator<Item = V3> + '_ {
+        let face = &self.net(face).faces[face.i as usize];
+        std::iter::once(face.is.out[0]).chain(face.spots.iter().map(|s| s[1]))
     }
 
     fn length(&self, edge: Item) -> f64 {
@@ -405,12 +512,24 @@ impl Among {
         line.windows(2).map(|w| long(place.way(minus(w[1], w[0])))).sum()
     }
 
+    /// Of a round wall, or of an edge on one. None when the object is stretched so that it is no longer round.
     fn radius(&self, item: Item) -> Option<f64> {
-        Some(self.is(item).radius? * self.scale(item.body))
+        let radius = self.is(item).radius?;
+        let round = |f: &Item| self.is(*f).radius.is_some();
+        let wall = self.faces_of(item).into_iter().find(round)?;
+        let (least, most) = self.outs(wall).fold((f64::MAX, 0.0f64), |(low, high), out| {
+            let x = self.stretch(item.body, out);
+            (low.min(x), high.max(x))
+        });
+        (most - least <= 1e-4 * most).then_some(radius * most)
     }
 
     fn area(&self, face: Item) -> Option<f64> {
-        Some(self.net(face).faces[face.i as usize].area? * self.scale(face.body).powi(2))
+        let own = &self.net(face).faces[face.i as usize];
+        let area = own.area?;
+        let outs = self.outs(face).take(if own.flat { 1 } else { usize::MAX });
+        let (sum, many) = outs.fold((0.0, 0), |(sum, n), out| (sum + self.plane(face.body, out).1, n + 1));
+        Some(area * sum / f64::from(many))
     }
 
     /// Where a face faces, or where an edge goes, in the world. None for what is round.
@@ -427,17 +546,7 @@ impl Among {
             }
             HandleKind::Face => {
                 let face = &net.faces[item.i as usize];
-                // a plane keeps its plane when the space is stretched, so two ways on it say where it faces
-                let out = self.is(item).out[0];
-                let along = if out[0].abs() < 0.8 {
-                    [1.0, 0.0, 0.0]
-                } else {
-                    [0.0, 1.0, 0.0]
-                };
-                let along = cross(out, along);
-                let n = unit(cross(place.way(along), place.way(cross(out, along))));
-                face.flat
-                    .then(|| if dot(n, place.way(out)) < 0.0 { n.map(|x| -x) } else { n })
+                face.flat.then(|| self.plane(item.body, self.is(item).out[0]).0)
             }
         }
     }
@@ -580,7 +689,7 @@ pub fn edge_loop(a: &Among, args: &Args) -> Result<Made> {
     };
     let next = |item: Item| -> Vec<Item> {
         let here = &net.edges[item.i as usize];
-        let mut all = vec![];
+        let mut all: Vec<Item> = a.further(item).map(edge).collect();
         for (end, p) in here.ends.iter().enumerate() {
             let Some(p) = p else { continue };
             let others = net.points[*p as usize].edges.iter().filter(|e| **e != item.i);
@@ -607,11 +716,19 @@ pub fn edge_loop(a: &Among, args: &Args) -> Result<Made> {
         let given = given.map(Anchor::read).transpose()?.and_then(|f| a.find(&f));
         let face = given.map(|f| f.i).filter(|f| sides.contains(f)).unwrap_or(sides[0]);
         // of a face with holes only the row this edge is in
-        let border: HashSet<u32> = net.faces[face as usize].edges.iter().copied().collect();
+        // and over a mirror it goes on in the other half
+        let face = Item {
+            kind: HandleKind::Face,
+            i: face,
+            ..start
+        };
+        let plane = a.flood([face], |f| a.over(f, |_| false));
+        let border: HashSet<u32> = plane.iter().flat_map(|f| a.edges(*f)).collect();
         a.flood([start], |item| {
             let ends = a.points(item);
             let others = ends.iter().flat_map(|p| net.points[*p as usize].edges.iter());
-            others.filter(|e| border.contains(e)).map(|e| edge(*e)).collect()
+            let all = others.copied().chain(a.further(item));
+            all.filter(|e| border.contains(e)).map(edge).collect()
         })
     } else {
         a.flood([start], next)
@@ -748,7 +865,7 @@ pub fn path(a: &Among, args: &Args) -> Result<Made> {
         let all = *one.get(&to).ok_or_else(|| anyhow!(apart))?;
         let mut on: Vec<Item> = one
             .iter()
-            .filter(|(i, n)| *n + other[i] == all)
+            .filter(|(i, n)| other.get(i).is_some_and(|k| *n + k == all))
             .map(|(i, _)| *i)
             .collect();
         on.sort_by_key(|i| (one[i], i.i));
@@ -799,7 +916,10 @@ pub fn similar(a: &Among, args: &Args) -> Result<Made> {
         ("AUTOMATIC", HandleKind::Face) => "AREA",
         (by, _) => by,
     };
-    let not = || anyhow!("A {} has no {}", word(first.kind), by.to_lowercase());
+    let not = || {
+        let a = if first.kind == HandleKind::Edge { "An" } else { "A" };
+        anyhow!("{a} {} has no {}", word(first.kind), by.to_lowercase())
+    };
     let within = args.number("within").max(0.0) / 100.0;
     let step = |i: Item| {
         let one = a.is(i);
@@ -948,7 +1068,9 @@ pub fn by_trait(a: &Among, args: &Args) -> Result<Made> {
                 .unwrap_or(0);
             let kind = a.kind(args);
             let beyond = |i: &Item| {
-                let at = a.is(*i).at[axis] * a.scale(i.body);
+                let mut way = [0.0; 3];
+                way[axis] = 1.0;
+                let at = a.is(*i).at[axis] * a.stretch(i.body, way);
                 match args.text("side") {
                     "MIDDLE" => at.abs() <= size,
                     "MINUS" => at < -size,
@@ -1015,7 +1137,6 @@ impl Among {
         let mut probe = known.twin.gauge().probe();
         let [low, high] = known.twin.gauge().size();
         let most = long(minus(high, low));
-        let scale = self.scale(face.body);
         let spots = &known.net.faces[face.i as usize].spots;
         let through = spots.iter().map(|[p, out]| {
             let mut far = 1e-6 * most;
@@ -1026,7 +1147,9 @@ impl Among {
                 }
                 far += 0.9 * v.abs().max(1e-6 * most);
             }
-            far * scale
+            // as thick as it is straight through
+            let place = &self.bodies[face.body].place;
+            far * dot(place.way(*out), self.plane(face.body, *out).0)
         });
         through.min_by(f64::total_cmp)
     }
@@ -1083,15 +1206,39 @@ pub fn mirrored(a: &Among, args: &Args) -> Result<Made> {
     let size = args.number("size");
     let mut seen: HashSet<Item> = HashSet::new();
     let (mut parts, mut none) = (vec![], 0);
+    // the middles of all that could be a partner, found by where they are
+    struct Near(Vec<(Item, V3)>, Tree);
+    let mut near: HashMap<(usize, HandleKind), Near> = HashMap::new();
     for item in &a.picked {
-        let others = a.all(item.kind).filter(|i| i.body == item.body);
-        let own = a.middle(*item).map(|mut p| {
+        let place = &a.bodies[item.body].place;
+        if let Entry::Vacant(free) = near.entry((item.body, item.kind)) {
+            let others = a.all(item.kind).filter(|i| i.body == item.body);
+            let others: Vec<(Item, V3)> = others.filter_map(|i| Some((i, place.point(a.middle(i)?)))).collect();
+            let boxes: Vec<_> = others.iter().map(|(_, p)| [p.map(|x| x as f32); 2]).collect();
+            let tree = Tree::new(&boxes, &|| Ok(()))?;
+            free.insert(Near(others, tree));
+        }
+        let Near(others, tree) = &near[&(item.body, item.kind)];
+        let mut best: Option<(f64, Item)> = None;
+        if let Some(mut p) = a.middle(*item) {
             p[axis] = -p[axis];
-            p
-        });
-        let far = |i: Item| own.zip(a.middle(i)).map_or(f64::MAX, |(p, q)| long(minus(p, q)));
-        let best = others.map(|i| (far(i), i)).min_by(|a, b| a.0.total_cmp(&b.0));
-        match best.filter(|b| b.0 * a.scale(item.body) <= size) {
+            let p = place.point(p);
+            // the boxes are rounded
+            let slack = 1e-6 * (1.0 + p.iter().fold(0.0f64, |m, x| m.max(x.abs())));
+            let how_far = |low: [f32; 3], high: [f32; 3]| {
+                let off = |k: usize| (f64::from(low[k]) - p[k]).max(p[k] - f64::from(high[k])).max(0.0);
+                long(std::array::from_fn(off))
+            };
+            tree.search(size + slack, how_far, |i, most| {
+                let (other, q) = others[i as usize];
+                let far = long(minus(p, q));
+                if far <= size && best.is_none_or(|b| (far, other.i) < (b.0, b.1.i)) {
+                    best = Some((far, other));
+                }
+                best.map_or(most, |b| b.0 + slack)
+            });
+        }
+        match best {
             Some((_, other)) => parts.extend(Some(other).filter(|i| seen.insert(*i))),
             None => none += 1,
         }

@@ -6,10 +6,10 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use orrastra_core::{Camera, Job, SHAPE, command, hidden_parts};
+use orrastra_core::{Camera, Job, SHAPE, command, hidden_as_written, read_hidden};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Name, V3, flipped};
+use orrastra_scene::{Name, V3, Value, flipped};
 use orrastra_tools::{Held, Let};
 use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
@@ -116,7 +116,7 @@ pub(crate) struct Grab {
     /// What lit up when the button went down.
     pub under_hand: Option<Found>,
     /// What the person has put out of the way, at which version of the scene.
-    pub away: (u64, Arc<[Anchor]>),
+    pub away: (Arc<[Value]>, Arc<[Anchor]>),
     /// What the arrow keys have gone to, as long as the mouse stays there. And what they are about to find.
     walked: Option<([f32; 2], Found)>,
     walks: Option<Receiver<Option<Found>>>,
@@ -284,9 +284,16 @@ impl Spot {
             let found = self
                 .twins
                 .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
-            let found = found
-                .into_iter()
-                .filter(|one| away.iter().all(|a| a.handle != one.handle));
+            let is_away = |one: &Reached| {
+                let mut same = away.iter().filter(|a| a.handle == one.handle).peekable();
+                // the other half of an edge that was cut apart has the same name
+                same.peek().is_some() && {
+                    let known = self.nets.now(shape, || false).ok();
+                    let which = |p| known.as_ref().map(|known| known.which(&one.handle, p));
+                    same.any(|a| which(a.at) == which(one.at))
+                }
+            };
+            let found = found.into_iter().filter(|one| !is_away(one));
             for one in found {
                 let at = part.place.point(one.at);
                 let [x, y, _] = self.camera.place(at);
@@ -404,8 +411,11 @@ impl Inside {
             ui.again(0.0);
         }
         if self.look.tool == Some(SHAPE) {
-            if self.grab.away.0 != self.now.version {
-                self.grab.away = (self.now.version, hidden_parts(&self.now.scene).into());
+            let written = hidden_as_written(&self.now.scene);
+            // two empty lists are the same, too
+            if !Arc::ptr_eq(&self.grab.away.0, &written) && self.grab.away.0.len() + written.len() > 0 {
+                let read = read_hidden(&written).into();
+                self.grab.away = (written, read);
             }
             for (key, id) in [("1", "shape_points"), ("2", "shape_edges"), ("3", "shape_faces")] {
                 if ui.key(key) {

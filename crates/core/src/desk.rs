@@ -17,7 +17,9 @@ use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::{Args, Command, Run, command, own_commands, pick_by, pick_these, switched, unknown};
+use crate::commands::{
+    Args, Command, HIDE_OTHERS, Run, command, own_commands, pick_by, pick_these, switched, these, unknown,
+};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
@@ -25,7 +27,7 @@ use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::simulations::Simulations;
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Nets, PerformanceLog, Python, Scripts, Urgency, home, lock,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Nets, On, PerformanceLog, Python, Scripts, Urgency, home, lock,
     python,
 };
 
@@ -205,14 +207,27 @@ pub struct PickParts {
     pub how: &'static str,
     /// The objects that are picked stay so.
     pub stay: bool,
+    /// The scene they were found in. Nothing is picked on a shape that is another one by the time they come.
+    pub from: Arc<State>,
+    /// The shapes they are on, where a part that has its name with others can be among them. Without: a name is a part.
+    pub on: On,
+    /// What a person should know about it.
+    pub note: Option<String>,
     /// What found them.
     pub(crate) rule: Option<ByRule>,
 }
 
 impl PickParts {
-    pub fn new(parts: Arc<[Anchor]>, how: &'static str, stay: bool) -> PickParts {
-        let rule = None;
-        PickParts { parts, how, stay, rule }
+    pub fn new(parts: Arc<[Anchor]>, how: &'static str, stay: bool, from: Arc<State>) -> PickParts {
+        PickParts {
+            parts,
+            how,
+            stay,
+            from,
+            on: vec![],
+            note: None,
+            rule: None,
+        }
     }
 }
 
@@ -222,8 +237,15 @@ pub(crate) struct ByRule {
     pub args: Args,
     /// What was picked when it was first asked.
     pub began: Arc<[Anchor]>,
-    /// What it wants to be said.
-    pub note: Option<String>,
+}
+
+/// Goes with the job of a rule. However that ends, the next rule can begin then.
+pub(crate) struct Under(Desk, u64);
+
+impl Drop for Under {
+    fn drop(&mut self) {
+        self.0.tell_scene(Message::RuleOver(self.1));
+    }
 }
 
 /// A command on its way.
@@ -262,6 +284,8 @@ pub struct Dragged {
 pub(crate) enum Message {
     Ask(Ask),
     Pick(PickParts),
+    /// The job of this rule has ended.
+    RuleOver(u64),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
     /// Takes back these scripts of an AI, if they are the last steps. The answer: what the steps were called.
@@ -1694,6 +1718,11 @@ struct Now {
     marks: Vec<(Name, Arc<State>)>,
     /// What the last change touched, for the journal.
     touched: Option<Touched>,
+    /// The rule that is being worked out, and how many there were.
+    rule: Option<u64>,
+    rules: u64,
+    /// What goes on from what that rule finds.
+    waits: VecDeque<Ask>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -1718,6 +1747,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         spare: None,
         marks: vec![],
         touched: None,
+        rule: None,
+        rules: 0,
+        waits: VecDeque::new(),
     };
     if let Some(journal) = desk.journal() {
         journal.scene(Origin::New, now.moment(), None);
@@ -1748,7 +1780,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
             message,
-            Message::Ask(_) | Message::Pick(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
+            Message::Ask(_)
+                | Message::Pick(_)
+                | Message::RuleOver(_)
+                | Message::TakeBack(_)
+                | Message::TakeBackCalls(..)
         );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
@@ -1767,7 +1803,21 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 (ask.id, did)
             }
             Message::Pick(what) => {
-                now.pick(desk, what);
+                let did = catch_unwind(AssertUnwindSafe(|| now.pick(desk, what)));
+                let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the pick is as it was")));
+                ("select_parts".into(), did)
+            }
+            Message::RuleOver(rule) => {
+                if now.rule == Some(rule) {
+                    now.rule = None;
+                    // in the order they were asked, and before all that came since
+                    let waited = std::mem::take(&mut now.waits);
+                    desk.shared.behind.fetch_add(waited.len() as u64, Ordering::AcqRel);
+                    waited
+                        .into_iter()
+                        .rev()
+                        .for_each(|ask| line.push_front(Message::Ask(ask)));
+                }
                 ("select_parts".into(), Ok(()))
             }
             Message::TakeBack(drag) => {
@@ -1959,6 +2009,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
 impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
         let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
+        if self.waits(command, ask) {
+            return Ok(());
+        }
         if let Run::Outside(run) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
             match command.id {
@@ -1995,7 +2048,8 @@ impl Now {
         }
         if let Run::Picks(_) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
-            return pick_by(desk, &self.state, command, args, self.state.parts.clone());
+            let began = self.state.parts.clone();
+            return self.pick_by(desk, command, args, began);
         }
         if let Run::Addon(addon) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
@@ -2071,10 +2125,57 @@ impl Now {
         Ok(())
     }
 
-    fn pick(&mut self, desk: &Desk, what: PickParts) {
-        let mut edit = Edit::new(State::clone(&self.state));
-        let note = what.rule.as_ref().and_then(|r| r.note.as_deref());
-        pick_these(&mut edit, &what.parts, what.how, what.stay, note);
+    fn pick_by(&mut self, desk: &Desk, command: &'static Command, args: Args, began: Arc<[Anchor]>) -> Result<()> {
+        self.rules += 1;
+        self.rule = Some(self.rules);
+        let under = Under(desk.clone(), self.rules);
+        pick_by(desk, &self.state, command, args, began, under)
+    }
+
+    /// Whether this waits for the rule before it. In a row of changes to the settings of one the newest counts.
+    fn waits(&mut self, command: &Command, ask: &Ask) -> bool {
+        let goes_on = matches!(command.run, Run::Picks(_)) || ["adjust_last", "hide_parts"].contains(&command.id);
+        if self.rule.is_none() || !goes_on {
+            return false;
+        }
+        let which = |ask: &Ask| -> Option<Vec<Name>> {
+            let given = ask.args.0.get("inputs").filter(|_| *ask.id == *"adjust_last")?;
+            Some(given.map()?.iter().map(|(name, _)| name.clone()).collect())
+        };
+        let new = which(ask);
+        self.waits.pop_back_if(|last| new.is_some() && which(last) == new);
+        self.waits.push_back(ask.clone());
+        true
+    }
+
+    fn pick(&mut self, desk: &Desk, what: PickParts) -> Result<()> {
+        let (from, now) = (&what.from, &self.state);
+        if from.opened != now.opened {
+            return Ok(()); // it was about the scene before
+        }
+        if what.rule.is_some() && (from.parts != now.parts || from.picked != now.picked) {
+            return Ok(()); // the person has picked something else meanwhile
+        }
+        let on: BTreeSet<&Name> = what.parts.iter().filter_map(|p| p.object.as_ref()).collect();
+        let others = (from.version != now.version).then(|| now.scene.differs(&from.scene));
+        let node = |state: &State, object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
+        let is_as_before = |object: &&Name| {
+            let is = node(now, object);
+            let steps = || now.scene.steps(is.as_ref().expect("asked before"), 100_000);
+            let same = |others: &BTreeSet<Name>| !steps().iter().any(|step| others.contains(step));
+            is.is_some() && is == node(from, object) && others.as_ref().is_none_or(same)
+        };
+        ensure!(
+            on.iter().all(is_as_before),
+            "The shape changed before it was known what to pick there, so nothing was picked. Pick again"
+        );
+        if let Some(rule) = what.rule.as_ref().filter(|r| r.command.id == HIDE_OTHERS) {
+            let hide = command("hide_parts").ok_or_else(|| unknown(rule.command.id))?;
+            let args = hide.inputs(now, &hide.ready(&these(&what.parts)))?;
+            return self.run(desk, hide, args);
+        }
+        let mut edit = Edit::new(State::clone(now));
+        pick_these(&mut edit, &what);
         if let Some(said) = &edit.said {
             said.tell(desk);
         }
@@ -2091,6 +2192,7 @@ impl Now {
                 began: Some(rule.began),
             }));
         }
+        Ok(())
     }
 
     /// Makes this the newest state, and a step to undo when the scene changed.
@@ -2285,6 +2387,9 @@ impl Now {
             spare: None,
             marks: back.marks.into_iter().map(|(name, then)| (name, state(then))).collect(),
             touched: None,
+            rule: None,
+            rules: self.rules,
+            waits: VecDeque::new(),
         };
         let old = std::mem::replace(self, new);
         desk.used((old.state, old.undo.into_iter().map(|s| s.before).collect::<Vec<_>>()));
@@ -2365,7 +2470,7 @@ impl Now {
         }
         if let Some(began) = &last.began {
             let args = last.command.inputs(&self.state, &args)?;
-            return pick_by(desk, &self.state, last.command, args, began.clone());
+            return self.pick_by(desk, last.command, args, began.clone());
         }
         let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
         let before = step.before.clone();

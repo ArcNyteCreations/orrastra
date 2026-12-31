@@ -6,12 +6,14 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
+use orrastra_field::Handle;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Object, Scene, Setting, Value};
 
 use super::objects::tidy;
 use super::{Args, Command, PICKED, Run, Unseen, Where, find_object, maybe, objects, one_of, plain, switch, text};
-use crate::{Edit, State};
+use crate::picks::same;
+use crate::{Edit, PickParts, State};
 
 pub(super) fn list() -> Vec<Command> {
     let (change, answer) = (Run::Change, Run::Answer);
@@ -614,33 +616,47 @@ const TOP: &str = "selections";
 /// The saved selections of a scene, with those of their objects that are gone: the name, the objects, and the points, edges and
 /// faces on them.
 pub fn saved(scene: &Scene) -> Vec<Saved> {
-    let one = |v: &Value| {
-        let Value::Map(all) = v else { return None };
-        let ids = all.get("objects")?.list()?.iter();
-        let id = |v: &Value| match v {
-            Value::Text(id) => Some(id.clone()),
-            _ => None,
-        };
-        let parts = all.get("parts").and_then(Value::list).unwrap_or_default();
-        let parts = parts.iter().filter_map(|p| Anchor::read(p).ok()).collect();
-        Some((all.text("name")?.clone(), ids.filter_map(id).collect(), parts))
-    };
     let all = scene.top(TOP).and_then(Value::list).unwrap_or_default();
-    all.iter().filter_map(one).collect()
+    all.iter().filter_map(read_saved).collect()
 }
 
-fn save(edit: &mut Edit, all: Vec<Saved>) {
-    let one = |(name, ids, parts): Saved| {
-        let ids = Value::List(ids.into_iter().map(Value::Text).collect());
-        let parts = Value::List(parts.iter().map(Anchor::write).collect());
-        let parts = parts
-            .list()
-            .is_some_and(|p| !p.is_empty())
-            .then_some(("parts".into(), parts));
-        let all = [("name".into(), Value::Text(name)), ("objects".into(), ids)];
-        Value::Map(all.into_iter().chain(parts).collect())
+fn read_saved(v: &Value) -> Option<Saved> {
+    let all = v.map()?;
+    let ids = all.get("objects")?.list()?.iter();
+    let id = |v: &Value| match v {
+        Value::Text(id) => Some(id.clone()),
+        _ => None,
     };
-    let all = Value::List(all.into_iter().map(one).collect());
+    let parts = all.get("parts").and_then(Value::list).unwrap_or_default();
+    let parts = parts.iter().filter_map(|p| Anchor::read(p).ok()).collect();
+    Some((all.text("name")?.clone(), ids.filter_map(id).collect(), parts))
+}
+
+/// Writes only what is another now: a newer version may have written more than this one can read.
+fn save(edit: &mut Edit, all: Vec<Saved>) {
+    let old = edit.state.scene.top(TOP).and_then(Value::list).unwrap_or_default();
+    let mut old: Vec<(Option<Saved>, Value)> = old.iter().map(|v| (read_saved(v), v.clone())).collect();
+    let mut new = vec![];
+    for (name, ids, parts) in all {
+        let is = |same: &dyn Fn(&Saved) -> bool| old.iter().position(|(s, _)| s.as_ref().is_some_and(same));
+        let at = is(&|s| s.0 == name).or_else(|| is(&|s| s.1 == ids && s.2 == parts)); // the last was renamed
+        let (was, value) = at.map(|i| old.remove(i)).unzip();
+        let was: Option<Saved> = was.flatten();
+        let mut map = value.as_ref().and_then(Value::map).cloned().unwrap_or_default();
+        if was.as_ref().is_none_or(|w| w.0 != name) {
+            map.set("name", Value::Text(name));
+        }
+        if was.as_ref().is_none_or(|w| w.1 != ids || w.2 != parts) {
+            map.set("objects", Value::List(ids.into_iter().map(Value::Text).collect()));
+            map.take("parts");
+            if !parts.is_empty() {
+                map.set("parts", Value::List(parts.iter().map(Anchor::write).collect()));
+            }
+        }
+        new.push(Value::Map(map));
+    }
+    new.extend(old.into_iter().filter(|(s, _)| s.is_none()).map(|(_, v)| v));
+    let all = Value::List(new.into());
     if edit.state.scene.top(TOP) != Some(&all) {
         edit.bytes += 64 * all.list().map_or(0, <[_]>::len);
         edit.scene().set_top(TOP, all);
@@ -673,7 +689,7 @@ fn recall(edit: &mut Edit, args: &Args) -> Result<()> {
     parts.retain(|p| p.object.as_ref().is_some_and(|o| ids.contains(o)));
     let how = args.text("how");
     let about_parts = !parts.is_empty();
-    let parts = picked(&edit.state.parts, &parts, how, Anchor::name);
+    let parts = picked(&edit.state.parts, &parts, how, exact);
     // with parts it is about them: their objects stay
     let how = if how == "less" && about_parts { "more" } else { how };
     pick(edit, ids, how);
@@ -792,27 +808,55 @@ fn select_parts(edit: &mut Edit, args: &Args) -> Result<()> {
         parts.push(part);
     }
     let mut seen = HashSet::new();
-    // the halves of an edge that was cut apart have one name
-    let place = |p: &Anchor| p.rest.map(f64::to_bits);
-    let first: Vec<bool> = parts.iter().map(|p| seen.insert((p.name(), place(p)))).collect();
+    let first: Vec<bool> = parts.iter().map(|p| seen.insert(exact(p))).collect();
     let mut first = first.into_iter();
     parts.retain(|_| first.next() == Some(true)); // each once
-    pick_these(edit, &parts.into(), args.text("how"), args.is("stay"), None);
+    let (how, stay) = (args.text("how"), args.is("stay"));
+    let before = edit.state.parts.clone();
+    pick_as(edit, &before, &parts.into(), how, stay, None, exact);
     Ok(())
 }
 
-/// Picks these parts, each there once. `stay`: the objects that are picked stay so. `note`: more to say about it.
-pub(crate) fn pick_these(edit: &mut Edit, parts: &Arc<[Anchor]>, how: &str, stay: bool, note: Option<&str>) {
+/// Which part it is, for whoever has it from us: the halves of an edge that was cut apart have one name, but not one place.
+pub(super) fn exact(part: &Anchor) -> (Option<&Name>, &Handle, [u64; 3]) {
+    (part.object.as_ref(), &part.handle, part.rest.map(f64::to_bits))
+}
+
+/// Picks what was found beside the window.
+pub(crate) fn pick_these(edit: &mut Edit, what: &PickParts) {
     let before = edit.state.parts.clone();
+    let name = |p| (Anchor::name(p), same(&what.on, p));
+    pick_as(
+        edit,
+        &before,
+        &what.parts,
+        what.how,
+        what.stay,
+        what.note.as_deref(),
+        name,
+    );
+}
+
+/// Picks these parts, each there once. `stay`: the objects that are picked stay so. `note`: more to say about it. `name`: what makes
+/// two the same.
+fn pick_as<'a, N: Eq + Hash>(
+    edit: &mut Edit,
+    before: &'a [Anchor],
+    parts: &'a Arc<[Anchor]>,
+    how: &str,
+    stay: bool,
+    note: Option<&str>,
+    name: impl Fn(&'a Anchor) -> N,
+) {
     // as with objects: one that is picked becomes the active one, and the active one is taken out
     let how = match (how, &parts[..]) {
-        ("click", [one]) if before.last().is_some_and(|p| p.name() == one.name()) => "less",
+        ("click", [one]) if before.last().is_some_and(|p| name(p) == name(one)) => "less",
         ("click", _) => "more",
         _ => how,
     };
     edit.state.parts = match how {
         "new" => parts.clone(),
-        _ => picked(&before, parts, how, Anchor::name).into(),
+        _ => picked(before, parts, how, name).into(),
     };
     if !["less", "both"].contains(&how) {
         let mut seen = HashSet::new();

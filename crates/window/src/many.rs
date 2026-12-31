@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_core::{Ask, Job, Known, Look, Nets, Outline, PickParts, command};
-use orrastra_field::{Eye, Face, HandleKind, Kinds, Reached};
+use orrastra_core::{Ask, Job, Known, Look, Nets, On, Outline, PickParts, command};
+use orrastra_field::{Eye, Face, Handle, HandleKind, Kinds, Reached};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, V3, Value};
 use orrastra_tools::PART_KEYS;
@@ -41,7 +41,7 @@ struct Sweep {
     /// What can hide it.
     others: Vec<Arc<Part>>,
     /// The person has put these out of the way.
-    away: Vec<Anchor>,
+    away: HashSet<(Handle, u32)>,
 }
 
 /// What a region has of an edge.
@@ -88,8 +88,11 @@ impl Sweep {
     }
 
     fn found(&self, one: &Reached) -> Option<Anchor> {
-        let away = self.away.iter().any(|a| a.handle == one.handle);
-        (!away).then(|| anchor_of(&self.part, one.clone()))
+        let is_away = || {
+            let which = self.known.which(&one.handle, one.at);
+            self.away.contains(&(one.handle.clone(), which))
+        };
+        (self.away.is_empty() || !is_away()).then(|| anchor_of(&self.part, one.clone()))
     }
 
     fn points(&self, some: std::ops::Range<usize>) -> Vec<Anchor> {
@@ -210,20 +213,27 @@ impl Spot {
         kinds: Kinds,
         nets: &Nets,
         job: &Arc<Job>,
-    ) -> Result<Vec<Anchor>> {
+    ) -> Result<Swept> {
         let view = eye_of(&self.camera);
         let all = self.parts.all.iter();
         let near = |p: &&Arc<Part>| view.bounds(p).is_some_and(|b| region.touches(b));
         let here: Vec<Arc<Part>> = all.filter(|p| self.is_shown(p) && near(p)).cloned().collect();
-        let mut found = vec![];
+        let (mut found, mut on, mut partly) = (vec![], On::new(), None);
         for part in here.iter().filter(|p| self.counts(p) && self.lights(p)) {
             let Some(shape) = part.shape.shape() else { continue };
             let known = nets.of(shape, job)?;
+            on.push((part.object.clone(), known.clone()));
+            if known.net.partly {
+                partly = Some(part.object.clone());
+            }
             let others = here.iter().filter(|o| !through && !Arc::ptr_eq(o, part));
             let sweep = Arc::new(Sweep {
                 eye: eye_in(&self.camera, part, 2.0 / self.point),
                 others: others.cloned().collect(),
-                away: self.away_on(&part.object),
+                away: {
+                    let all = self.away_on(&part.object).into_iter();
+                    all.map(|a| (a.handle.clone(), known.which(&a.handle, a.at))).collect()
+                },
                 spot: self.clone(),
                 region: region.clone(),
                 part: part.clone(),
@@ -264,8 +274,20 @@ impl Spot {
                 found.extend(job.share(faces.div_ceil(FACES), some)?.into_iter().flatten());
             }
         }
-        Ok(found)
+        Ok(Swept {
+            parts: found,
+            on,
+            partly,
+        })
     }
+}
+
+/// What is in a region.
+pub(crate) struct Swept {
+    pub parts: Vec<Anchor>,
+    pub on: On,
+    /// An object with so many solids that not all of its parts are known.
+    pub partly: Option<Name>,
 }
 
 /// A rule that begins at what is under the pointer.
@@ -329,7 +351,21 @@ impl Inside {
 
     /// Picks these parts. The objects that are picked stay, so that a click beside them doesn't end the work on them.
     pub(crate) fn pick_parts(&mut self, parts: Vec<Anchor>, how: &'static str) {
-        self.desk.pick(PickParts::new(parts.into(), how, self.objects_stay()));
+        let mut what = PickParts::new(parts.into(), how, self.objects_stay(), self.now.clone());
+        // one of the same name is picked: whether this is the same one or the other half of an edge that was cut apart, its shape knows
+        let twice = |p: &Anchor| self.now.parts.iter().any(|o| o.name() == p.name());
+        let part = what.parts.first().filter(|p| how != "new" && twice(p));
+        let parts = self.parts.get();
+        let shape = part.and_then(|p| parts.all.iter().find(|o| Some(&o.object) == p.object.as_ref()));
+        let Some((object, shape)) = shape.and_then(|o| Some((o.object.clone(), o.shape.shape()?.clone()))) else {
+            return self.desk.pick(what);
+        };
+        let (desk, nets) = (self.desk.clone(), self.desk.nets().clone());
+        self.work_out(move |job| {
+            what.on = vec![(object, nets.of(&shape, job)?)];
+            desk.pick(what);
+            Ok(())
+        });
     }
 
     pub(crate) fn objects_stay(&self) -> bool {

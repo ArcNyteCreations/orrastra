@@ -4,8 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use orrastra_core::{Among, Args, Body, Desk, Item, Known, LineKind, Run, command};
-use orrastra_field::{Bend, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
+use orrastra_core::{Among, Args, Body, Desk, Item, Known, LineKind, PickParts, Run, command};
+use orrastra_field::{
+    Bend, Change, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin,
+};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{Matrix, Value};
 
 /// The top of the plate, and how far its cells lie apart.
@@ -132,7 +135,7 @@ fn among(shape: &Arc<Shape>) -> Among {
     let body = Body {
         object: "Part".into(),
         label: "Part".into(),
-        known: Arc::new(Known { twin, net }),
+        known: Arc::new(Known::new(twin, net)),
         // twice as big in the world, and turned
         place: Matrix {
             turn: [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
@@ -273,20 +276,195 @@ fn a_rule_picks_what_is_there_on_a_chance_part() {
         assert_eq!(has(&mut a, "ROUND"), sum(&|t| usize::from(t.sides == 0)));
         let inner = sum(&|t| if t.cuts { t.many() + t.sides } else { t.many() });
         assert_eq!(has(&mut a, "INNER_EDGE"), inner, "part {seed}");
+
+        // whoever is beside an edge has it beside itself, a round rim without a point too
+        let all: Vec<Item> = a.all(HandleKind::Edge).collect();
+        let beside: Vec<Vec<Item>> = all.iter().map(|i| rule(&mut a, &[*i], "parts_grow", [])).collect();
+        for (i, near) in all.iter().zip(&beside) {
+            let back = near
+                .iter()
+                .all(|j| beside[all.iter().position(|k| k == j).unwrap()].contains(i));
+            assert!(back, "part {seed}: {i:?} and {near:?}");
+        }
+        let points: Vec<Item> = a.all(HandleKind::Point).collect();
+        let across = |i: &Item, j: &Item| {
+            let (p, q) = (a.is(*i).at, a.is(*j).at);
+            (p[0] + q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) < 1e-3
+        };
+        let there = points.iter().filter(|j| points.iter().any(|i| across(i, j)));
+        let there: Vec<Item> = there.copied().collect();
+        let size = [("size", 0.002.into())]; // the object is twice as big in the scene
+        assert_eq!(rule(&mut a, &points, "parts_mirrored", size), there, "part {seed}");
     }
+}
+
+fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape> {
+    let none = Bend::default();
+    let solid = ShapeKind::Pulled(Pulled {
+        at,
+        degrees: [0.0; 3],
+        outline,
+        half,
+        tall,
+        corner: none,
+        low: none,
+        high: none,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    });
+    Shape::new(solid, &"solid".into())
+}
+
+/// A box scaled to four times its height answers as the box it looks like.
+#[test]
+fn a_scaled_object_is_judged_as_it_looks() {
+    let scaled = |tall: f64, by: f64| {
+        let mut a = among(&solid(Contour::Box, [0.0; 3], [0.5; 2], tall));
+        a.bodies[0].place.turn = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, by]];
+        a
+    };
+    for (what, mut a) in [("made", scaled(4.0, 1.0)), ("scaled", scaled(1.0, 4.0))] {
+        let side = a
+            .all(HandleKind::Face)
+            .find(|i| a.is(*i).out[0][2].abs() < 0.1)
+            .unwrap();
+        let like = rule(&mut a, &[side], "parts_similar", [("by", "AREA".into())]);
+        assert_eq!(like.len(), 4, "{what}: as big as a side");
+        let thin = [("has", "THIN_WALL".into()), ("size", 1.2.into())];
+        assert_eq!(rule(&mut a, &[], "parts_by_trait", thin).len(), 4, "{what}: thin");
+    }
+}
+
+/// A plate that is mirrored over its own cut face: the long edges are two each, without a point where they meet.
+#[test]
+fn a_loop_goes_on_over_the_middle_of_a_mirror() {
+    let half = solid(Contour::Box, [0.2, 0.0, 0.0], [0.3, 0.2], 0.1);
+    let of = ShapeKind::Changed {
+        of: half,
+        change: Change::Mirror(0),
+    };
+    let mut a = among(&Shape::new(of, &"mirror".into()));
+    let around = |i: &Item, a: &Among| {
+        let line = &a.bodies[0].known.net.edges[i.i as usize].line;
+        line.iter().all(|p| p[2] > 0.09)
+    };
+    let top: Vec<Item> = a.all(HandleKind::Edge).filter(|i| around(i, &a)).collect();
+    assert_eq!(top.len(), 6);
+    for edge in &top {
+        assert_eq!(rule(&mut a, &[*edge], "parts_loop", []), top);
+    }
+}
+
+/// Ends when nothing is left to do.
+fn done(desk: &Desk) {
+    let began = std::time::Instant::now();
+    while desk.behind() || desk.python().running().is_some() || !desk.jobs().now().is_empty() {
+        assert!(began.elapsed().as_secs() < 30, "it does not end");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Has the shape of the first object worked out, as the 3D view does.
+fn shown(desk: &Desk) {
+    let scene = desk.now().scene.clone();
+    let node = scene.objects().iter().next().unwrap().1.node().unwrap().clone();
+    let want = orrastra_nodes::Want { node, facts: false };
+    let (time, wants) = (desk.time(&scene), vec![want.clone()]);
+    let hand = orrastra_core::Urgency::Hand;
+    desk.engine().want("view", 1, &scene, time, hand, move |_| wants);
+    done(desk);
+    assert!(desk.engine().results("view").all[&want].data.is_some());
+}
+
+/// What comes back from a job doesn't take the place of what was done since, and never picks what is gone.
+#[test]
+fn a_late_answer_changes_nothing_newer() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    done(&desk);
+    shown(&desk);
+    let from = desk.now();
+    let side = |face: &str| {
+        let of = format!(r#"{{"shape": "a", "face": "{face}"}}"#);
+        let text = format!(
+            r#"{{"object": "{}", "kind": "face", "of": [{of}], "rest": [0, 0, 0]}}"#,
+            from.picked[0]
+        );
+        Anchor::read(&Value::read(&text).unwrap()).unwrap()
+    };
+    // the workers are busy, so the rule comes back after the click
+    let held = Arc::new(std::sync::Mutex::new(()));
+    let hold = held.lock().unwrap();
+    for _ in 0..64 {
+        let held = held.clone();
+        let wait = move |_: &_| {
+            drop(held.lock());
+            Ok(())
+        };
+        desk.jobs()
+            .start("", "busy", orrastra_core::Urgency::Hand, wait, |_| {});
+    }
+    desk.run("parts_all", [("kind", "FACE".into())]);
+    desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));
+    while desk.behind() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!desk.jobs().now().is_empty(), "the rule still waits");
+    drop(hold);
+    done(&desk);
+    assert_eq!(desk.now().parts[..], [side("+x")], "the click came last");
+
+    desk.run("delete", []);
+    desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));
+    done(&desk);
+    let now = desk.now();
+    assert!(now.parts.is_empty() && now.picked.is_empty(), "the cube is gone");
+}
+
+/// What a newer build wrote about parts is still there after this one hid, showed and saved others.
+#[test]
+fn parts_of_a_newer_build_stay_in_the_file() {
+    let desk = Desk::open(|| {});
+    let code = r#"
+app.add_cube()
+app.parts_all(kind="FACE")
+app.save_selection(name="Theirs")
+app.hide_parts()
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    let written = desk.now().scene.write();
+    let folder = std::env::temp_dir().join(format!("orrastra newer parts {}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("newer.orrastra");
+    let count = |text: &str| text.matches("\"kind\": \"volume\"").count();
+    let newer = written.replace("\"face\",", "\"volume\",");
+    assert_eq!(count(&newer), 12, "six hidden, six in the selection:\n{newer}");
+    std::fs::write(&file, newer).unwrap();
+    desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
+    done(&desk);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let code = r#"
+app.select(objects="Cube")
+app.parts_all(kind="EDGE")
+app.save_selection(name="Ours")
+app.hide_parts()
+app.show_parts()
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    let now = desk.now().scene.write();
+    assert_eq!(count(&now), 12, "{:?}", desk.python().log());
+    assert!(now.contains("Ours"));
 }
 
 /// A script gets the same picks, and by hand the settings of a rule can be changed afterwards.
 #[test]
 fn a_rule_works_for_scripts_and_can_be_adjusted() {
     let desk = Desk::open(|| {});
-    let done = |desk: &Desk| {
-        let began = std::time::Instant::now();
-        while desk.behind() || desk.python().running().is_some() {
-            assert!(began.elapsed().as_secs() < 30, "it does not end");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    };
     let code = r#"
 app.add_cube()
 app.parts_all(kind="EDGE")
@@ -311,13 +489,7 @@ app.parts_linked(by="FLAT", angle=90)
     assert!(desk.now().last.is_none(), "what a script did has nothing to adjust");
 
     // by hand, as the window asks for it: once the shape is there
-    let scene = desk.now().scene.clone();
-    let node = scene.objects().iter().next().unwrap().1.node().unwrap().clone();
-    let want = orrastra_nodes::Want { node, facts: false };
-    let time = desk.time(&scene);
-    let wants = vec![want.clone()];
-    desk.engine()
-        .want("view", 1, &scene, time, orrastra_core::Urgency::Hand, move |_| wants);
+    shown(&desk);
     let until = |what: &dyn Fn() -> bool| {
         let began = std::time::Instant::now();
         while !what() {
@@ -325,13 +497,6 @@ app.parts_linked(by="FLAT", angle=90)
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
-    until(&|| {
-        desk.engine()
-            .results("view")
-            .all
-            .get(&want)
-            .is_some_and(|r| r.data.is_some())
-    });
     desk.run("parts_all", [("kind", "FACE".into())]);
     until(&|| desk.now().parts.len() == 6);
     desk.run("parts_random", [("percent", 100.0.into())]);
