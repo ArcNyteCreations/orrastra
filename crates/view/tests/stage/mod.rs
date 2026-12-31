@@ -104,6 +104,7 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
         axes: false,
         xray: None,
         hidden: Arc::default(),
+        rendering: None,
     }
 }
 

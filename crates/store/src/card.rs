@@ -19,6 +19,8 @@ pub struct CardUse {
     pub most: u64,
     /// How many times farther from the real shapes the picture is than it would be with more memory. 0 or 1: not at all.
     pub coarse: f64,
+    /// So much of `taken` can't be less, whatever the limit: it is not shared out among the others.
+    pub needs: u64,
     /// So many things are not drawn, because not even their plainest shape found room.
     pub left_out: usize,
 }
@@ -56,6 +58,7 @@ impl CardMemory {
         let add = |a: CardUse, (_, b): &(u64, CardUse)| CardUse {
             taken: a.taken + b.taken,
             most: a.most + b.most,
+            needs: a.needs + b.needs,
             coarse: a.coarse.max(b.coarse),
             left_out: a.left_out + b.left_out,
         };
@@ -68,7 +71,7 @@ impl CardMemory {
 }
 
 impl CardShare {
-    /// How many bytes one may have, when so many are free on the card.
+    /// How many bytes one may have, when so many are free on the card. Who [`CardUse::needs`] all it has gets that and no more.
     pub fn most(&self, free: u64) -> u64 {
         /// The rest is for pictures, for textures, and for other programs that begin.
         const SHARE: f64 = 0.75;
@@ -81,7 +84,13 @@ impl CardShare {
             0 => all,
             limit => all.min(limit),
         };
-        all / uses.len().max(1) as u64
+        let needs = |u: &CardUse| u.needs > 0;
+        if let Some((_, mine)) = uses.iter().find(|(n, u)| *n == self.number && needs(u)) {
+            return mine.needs;
+        }
+        let shared = uses.iter().filter(|(_, u)| !needs(u)).count().max(1) as u64;
+        let left = all.saturating_sub(uses.iter().map(|(_, u)| u.needs).sum());
+        left.max(LEAST) / shared
     }
 
     /// Tells what one has now.
@@ -96,4 +105,33 @@ impl Drop for CardShare {
     fn drop(&mut self) {
         self.of.uses().retain(|(n, _)| *n != self.number);
     }
+}
+
+/// A view that has filled its part gives up only what the picture engine beside it can't do without, and gets it back.
+#[test]
+fn what_one_needs_is_not_shared_out() {
+    const GB: u64 = 1 << 30;
+    let card = CardMemory::new(0);
+    let (view, engine) = (card.share(), card.share());
+    let most = |free, taken| {
+        view.say(CardUse {
+            taken,
+            ..Default::default()
+        });
+        view.most(free)
+    };
+    assert_eq!(most(8 * GB, 0), 3 * GB);
+    let has = |needs| CardUse {
+        taken: needs,
+        needs,
+        ..Default::default()
+    };
+    engine.say(has(2 * GB));
+    assert_eq!((engine.most(6 * GB), most(6 * GB, 0)), (2 * GB, 4 * GB));
+    assert_eq!(most(2 * GB, 4 * GB), 4 * GB);
+    // more than there is still leaves the view a little
+    engine.say(has(7 * GB));
+    assert_eq!(most(GB, 0), 64 << 20);
+    drop(engine);
+    assert_eq!(most(8 * GB, 0), 6 * GB);
 }

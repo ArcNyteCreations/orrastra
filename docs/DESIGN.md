@@ -574,6 +574,16 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
 - **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
 
+## A rendered view
+
+*Rendered* beside *Solid* and *Color*, for each 3D view on its own.
+
+- **What the engine is given** is worked out in a job (`Subjects` in `view/engine.rs`) from the `Parts` of the view and the scene. Whatever comes out the same as before is the same one for the engine, so exposure, picking and names never begin a picture anew, and a shape that nobody touched stays on the card while another one moves (`Recipes`, `Plains`).
+- **One engine for all views of a window** (`RenderPen` in `window/rendering.rs`), on the card that draws it. A view that changes comes first, with as many pixels as the engine did in about 16 ms the last time, and after a rest of 2 s with one in 64, because the card sleeps then. After 0.15 s without a change it gets all pixels, and then the next view does. Without a view that needs it, the engine lets go of the card after 10 s.
+- **A picture that moves is always a whole one** (`render::Follows`): the next change waits until every pixel has a sample, 0.1 s at most, and the last picture stays until the next is there. First looks without shadows are for whoever has nothing else to show; a view has its plain drawing.
+- **Lines around things, and the grid,** come from the plain drawing below (`Viewer::lay`), at the size of the view.
+- **The card's memory:** the engine says in its `CardShare` what it needs, and only the rest is shared out among the views' shapes. A scene of more than 4 million things or 64 million corners is refused in words, and the view stays as it was: the engine would get all of it at its finest.
+
 ## From light to screen
 
 `crates/color`. The engine keeps light in linear numbers with the red, green and blue of sRGB (Rec.709), where 1 is white in the view *Standard* without exposure. What is done to them before a person sees them is the last step, and it never touches the light itself.
@@ -587,7 +597,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   in the same numbers as ever, and one last step (`bright.slang`) turns them into plain light, with white as bright as the person has set it in Windows. Only *Standard*, *Raw* and our own view go past white. *AgX*, *ACES 2.0* and *Khronos PBR Neutral* were made for ordinary screens and stay below it.
 - **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
 
-So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
+`orrastra-picture` and rendered views use this step. Only the window of `orrastra-picture` goes to an HDR screen so far; the main window follows with the last part of piece 4.
 
 ## Judging pictures
 

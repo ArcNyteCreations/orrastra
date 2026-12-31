@@ -13,8 +13,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved,
-    Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Bend, Follows, Form, Given, Heard, Kind, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer,
+    Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -1048,6 +1048,7 @@ fn the_thread_goes_on_when_the_card_is_lost() {
         view: scene.1,
         size,
         quality: quality(samples),
+        follows: Follows::None,
     };
     let wait = |number: u64| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(180);
@@ -1213,6 +1214,7 @@ fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
         view: look([0.0; 3], [1.0, 0.0, 0.0], 0.5),
         size: [40, 24],
         quality: quality(4),
+        follows: Follows::None,
     });
     let finished = |shown: &Shown| shown.order == number && shown.finished;
     while !renderer.newest().is_some_and(|s| finished(&s)) {
@@ -1279,6 +1281,7 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
             view,
             size: [32, 24],
             quality: quality(1),
+            follows: Follows::None,
         });
         let mut first = None;
         loop {

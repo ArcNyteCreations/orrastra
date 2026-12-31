@@ -30,6 +30,20 @@ const TELLS: Duration = Duration::from_millis(200);
 /// or two, since a driver can't be stopped in that; only one that does not answer takes as long as this.
 const LETS_GO: Duration = Duration::from_secs(5);
 
+/// One picture that moves has all of its pixels before the next begins, unless that takes longer than this.
+const HOLDS: Duration = Duration::from_millis(100);
+
+/// How an order stands to those before and after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follows {
+    /// To none: it begins with a first look at once, without shadows.
+    None,
+    /// One of many while something moves. It is shown once every pixel has a sample, and the next one waits for that.
+    Moving,
+    /// The one after those, at rest. It is shown once every pixel has a sample too, but the next one waits for nothing.
+    Resting,
+}
+
 /// A picture that is wanted.
 #[derive(Clone)]
 pub struct Order {
@@ -38,6 +52,7 @@ pub struct Order {
     pub view: View,
     pub size: [u32; 2],
     pub quality: Quality,
+    pub follows: Follows,
 }
 
 /// A picture as far as it is. Nothing writes into the image while someone holds it. Work begun after this was handed out finds it there.
@@ -51,6 +66,8 @@ pub struct Shown {
     /// Of each pixel. 0 is a first look without shadows.
     pub samples: f32,
     pub finished: bool,
+    /// How long after the order was begun, in seconds.
+    pub took: f32,
 }
 
 /// What the thread tells of itself.
@@ -80,6 +97,8 @@ struct State {
     /// Pixels someone wants to know of.
     read: Option<([u32; 2], [u32; 2])>,
     newest: Option<Shown>,
+    /// What the thread has on the card, in bytes.
+    bytes: u64,
     over: bool,
 }
 
@@ -94,6 +113,7 @@ impl Default for State {
             colors: Arc::new(Colors::new(&Grade::default(), Output::Srgb, Check::None, None)),
             read: None,
             newest: None,
+            bytes: 0,
             over: false,
         }
     }
@@ -177,6 +197,11 @@ impl Renderer {
     pub fn newest(&self) -> Option<Shown> {
         lock(&self.shared).newest.clone()
     }
+
+    /// How much of the card's memory it has.
+    pub fn memory(&self) -> u64 {
+        lock(&self.shared).bytes
+    }
 }
 
 impl Drop for Renderer {
@@ -198,7 +223,7 @@ impl Drop for OnCard {
     fn drop(&mut self) {
         let mut state = lock(&self.shared);
         if state.cards == self.number {
-            (state.card, state.newest) = (None, None);
+            (state.card, state.newest, state.bytes) = (None, None, 0);
         }
         self.shared.1.notify_all();
         let newer = |s: &mut State| s.holds && s.cards == self.number;
@@ -328,10 +353,13 @@ impl Making<'_> {
         if state.over || state.cards != cards || state.card.is_none() {
             return Ok(false);
         }
+        // whoever moves something would see only first looks, or nothing at all
+        let first = self.shown.is_some_and(|s| s.1 == 0) && self.rest.is_none() && self.began.elapsed() < HOLDS;
+        let holds = first && matches!(&self.order, Some((_, o)) if o.follows == Follows::Moving);
         let newer = state
             .order
             .clone()
-            .filter(|_| Some(state.orders) != mine)
+            .filter(|_| Some(state.orders) != mine && !holds)
             .map(|o| (state.orders, o));
         let rests = state.order.is_none() && self.order.is_some();
         let read = state.read.take();
@@ -360,7 +388,11 @@ impl Making<'_> {
             self.begins(tracer, number, order, kept)?;
             return Ok(true);
         }
-        if let (true, Some(before)) = (others && self.order.is_some(), self.shown) {
+        let looks = |b: &(Instant, u64, bool)| {
+            let begins = |o: &(u64, Order)| o.1.follows == Follows::None;
+            b.1 > 0 || self.order.as_ref().is_some_and(begins)
+        };
+        if let (true, Some(before)) = (others && self.order.is_some(), self.shown.filter(looks)) {
             self.hand_out(tracer, before.1, before.2)?;
             self.shown = Some(before); // the light in it is as old as it was
         }
@@ -390,8 +422,13 @@ impl Making<'_> {
         let pixels = order.size.iter().map(|s| u64::from(*s)).product::<u64>();
         let (at, before, _) = self.shown.expect("a first look came with the order");
         let often = SHOWS.max(Duration::from_secs_f32(tracer.show_took() * 20.0 / 1e3));
-        // no pixel is newly complete before a good part of them had another sample
-        if finished || (at.elapsed() > often && samples > before && samples > pixels / 8) {
+        let ready = if before == 0 && order.follows != Follows::None {
+            samples >= pixels
+        } else {
+            // no pixel is newly complete before a good part of them had another sample
+            at.elapsed() > often && samples > before && samples > pixels / 8
+        };
+        if finished || ready {
             tracer.show()?;
             self.hand_out(tracer, samples, finished)?;
         }
@@ -406,6 +443,8 @@ impl Making<'_> {
             self.told.0 = Instant::now(); // it had nothing to do
         }
         *self.tried = number;
+        self.began = Instant::now();
+        let first = order.follows == Follows::None;
         // taken out: if it breaks halfway, nothing is known of what the tracer holds
         let had = self.subject.take();
         let same = had.is_some_and(|old| Arc::ptr_eq(&old, &order.subject));
@@ -419,8 +458,14 @@ impl Making<'_> {
         self.subject = Some(order.subject.clone());
         self.order = Some((number, order));
         self.told.1 = tracer.done();
-        (self.began, self.saved) = (Instant::now(), Instant::now());
-        self.hand_out(tracer, tracer.done().samples, false)
+        self.saved = Instant::now();
+        let bytes = tracer.memory().iter().sum::<u64>();
+        lock(self.shared).bytes = bytes + self.images.iter().map(|i| i.bytes()).sum::<u64>();
+        if first {
+            return self.hand_out(tracer, tracer.done().samples, false);
+        }
+        self.shown = Some((self.began, 0, false));
+        Ok(())
     }
 
     fn tells(&mut self, tracer: &mut Tracer) {
@@ -456,6 +501,7 @@ impl Making<'_> {
             colors: self.colors.clone(),
             samples: samples as f32 / pixels,
             finished,
+            took: self.began.elapsed().as_secs_f32(),
         };
         self.shown = Some((Instant::now(), samples, finished));
         let mut state = lock(self.shared);

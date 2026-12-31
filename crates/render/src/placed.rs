@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::V3;
-use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
+use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::material::{Material, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard,
 };
-use crate::plain::{PlainThere, Wires};
+use crate::plain::{PlainThere, Plains, Wires};
 use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Rows, Subject};
 use crate::tables::tables;
@@ -34,7 +34,7 @@ pub(crate) struct SubjectThere {
     pub bytes: u64,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
-    _plain: PlainThere,
+    _plain: Vec<Option<PlainThere>>,
     _held: Vec<Buffer>,
     _recipes: Vec<RecipeThere>,
     _trees: Vec<PlacedTree>,
@@ -47,11 +47,13 @@ impl SubjectThere {
         self.wires.is_none_or(|w| w.holds(wires))
     }
 
-    /// `most` is how many things a page holds, and `wires` how thick lines may get.
+    /// `recipes` and `plains` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
         recipes: &mut Recipes,
+        plains: &mut Plains,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
@@ -65,7 +67,7 @@ impl SubjectThere {
             Ok(at)
         };
 
-        let plain = PlainThere::new(card, turns, &subject.forms)?;
+        let plain = plains.ready(card, turns, &subject.forms)?;
         let written = |form: &Arc<Form>| match &form.kind {
             Kind::Recipe(written) => Some(written.clone()),
             _ => None,
@@ -73,12 +75,13 @@ impl SubjectThere {
         let written: Vec<_> = subject.forms.iter().filter_map(written).collect();
         let there = recipes.ready(card, turns, &written)?;
         let mut next = there.iter();
-        let place = |(form, plain): (&Arc<Form>, &u64)| {
+        let place = |(form, plain): (&Arc<Form>, &Option<PlainThere>)| {
+            let plain = plain.as_ref().map_or(0, |p| p.at);
             let (kind, data) = match &form.kind {
                 Kind::Recipe(_) => (RECIPE, next.next().expect("one for each").address),
-                Kind::Triangles(_) => (TRIANGLES, *plain),
-                Kind::Lines(_) => (LINES, *plain),
-                Kind::Dots(_) => (DOTS, *plain),
+                Kind::Triangles(_) => (TRIANGLES, plain),
+                Kind::Lines(_) => (LINES, plain),
+                Kind::Dots(_) => (DOTS, plain),
             };
             FormOnCard {
                 low: form.low,
@@ -88,7 +91,9 @@ impl SubjectThere {
                 data,
             }
         };
-        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain.at).map(place).collect();
+        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain).map(place).collect();
+        let trees_of: Vec<Option<Arc<TriangleTree>>> =
+            plain.iter().map(|p| p.as_ref().and_then(|p| p.tree.clone())).collect();
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
 
         let (mut things, mut boxes, mut placed) = (vec![], vec![], vec![]);
@@ -123,7 +128,7 @@ impl SubjectThere {
                 });
                 (around, rows) = box_of(&thing.place, middle, low, high);
             }
-            if plain.trees[thing.form as usize].is_some() {
+            if trees_of[thing.form as usize].is_some() {
                 rows = std::array::from_fn(|r| {
                     let [x, y, z, at] = thing.place[r];
                     [x, y, z, at - middle[r]].map(|x| x as f32)
@@ -197,7 +202,7 @@ impl SubjectThere {
                 .flat_map(|(run, _)| run.clone().zip(run.clone().map(|i| i - run.start)))
                 .map(|(i, number)| {
                     let rows = placed[tree.order[i as usize] as usize];
-                    match &plain.trees[things[i as usize].form as usize] {
+                    match &trees_of[things[i as usize].form as usize] {
                         Some(triangles) => Placed::triangles(rows, number, 0xff, solid(&things[i as usize]), triangles),
                         None => Placed::new(rows, number, 0xff, &one),
                     }
@@ -246,9 +251,7 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            bytes: plain.bytes()
-                + held.iter().map(Buffer::bytes).sum::<u64>()
-                + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
             _plain: plain,
             _held: held,

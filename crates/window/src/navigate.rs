@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
+use orrastra_core::{Alone, Args, Ask, Camera, Seen, Shading, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
 use orrastra_scene::{Matrix, Name, V3, Value};
 use orrastra_tools::Input;
@@ -132,8 +132,12 @@ impl Inside {
     pub(crate) fn drawn_in(&self, view: usize, parts: &Parts) -> (Parts, Arc<HashSet<Name>>) {
         let look = &self.look.views[view];
         let parts = if look.shows.shapes { parts } else { &self.hand.nothing };
-        let hidden = look.alone.as_ref().map_or(&self.hand.nobody, |a| &a.others);
-        (parts.clone(), hidden.clone())
+        (parts.clone(), self.leaves_out(view).clone())
+    }
+
+    pub(crate) fn leaves_out(&self, view: usize) -> &Arc<HashSet<Name>> {
+        let alone = self.look.views[view].alone.as_ref();
+        alone.map_or(&self.hand.nobody, |a| &a.others)
     }
 
     /// Whether the mouse has hold of a view, so nothing else takes it.
@@ -1094,7 +1098,7 @@ impl Inside {
             all.push("W A S D: go, Q E: down and up, Shift: faster, Alt: slower, Space: jump to what is ahead".into());
             all.push("Click: stay here, Escape: go back".into());
         }
-        if look.xray {
+        if look.xray && look.shading != Shading::Rendered {
             all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));
         }
         if self.hand.zooms {

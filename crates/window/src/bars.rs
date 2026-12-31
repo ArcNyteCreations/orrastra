@@ -119,6 +119,7 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
         "four_views" => many() == 4,
         "shade_solid" => view.shading == Shading::Solid,
         "shade_color" => view.shading == Shading::Color,
+        "shade_rendered" => view.shading == Shading::Rendered,
         "ways_blender" => hand.ways == Ways::Blender,
         "ways_maya" => hand.ways == Ways::Maya,
         "ways_max" => hand.ways == Ways::Max,

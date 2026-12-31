@@ -215,8 +215,11 @@ jobs:
             crates: -p orrastra-field -p orrastra-cutting
           - part: window
             crates: -p orrastra-window --lib --test 'w*'
-          - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!w]*'
+          - part: panels  # every other file of the window's tests, but for the next part
+            crates: -p orrastra-window --test '[!wr]*'
+          - part: render window  # a view that the picture engine draws
+            crates: -p orrastra-window --test 'r*'
+            pack: panels
           - part: program  # started, used from outside, and killed
             crates: -p orrastra
           - part: AI link
@@ -299,14 +302,17 @@ jobs:
           - part: shapes
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
           - part: window tests
-            crates: -p orrastra-window
+            crates: -p orrastra-window --lib --test '[!r]*'
+          - part: render window
+            crates: -p orrastra-window --test 'r*'
+            pack: window tests
           - part: render
             crates: -p orrastra-render
           - part: tests
             crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ matrix.part == 'render' && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -319,8 +325,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: deps-2-linux-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.part) || '' }}
+          key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ steps.outside.outputs.sum }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
       - name: Which Linux packages
         id: packages
         run: |

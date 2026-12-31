@@ -95,6 +95,8 @@ pub enum Shading {
     Solid,
     /// Each object in a color of its own.
     Color,
+    /// As a render shows it, from the picture engine.
+    Rendered,
 }
 
 /// A line drawn in the view to pick what is in it.
@@ -498,6 +500,7 @@ impl View {
         all.set("panel", (self.panel as i64).into());
         all.set("clear", self.clear.into());
         all.set("colors", (self.shading == Shading::Color).into());
+        all.set("rendered", (self.shading == Shading::Rendered).into());
         let on = [
             ("overlays", self.overlays),
             ("grid", self.grid),
@@ -520,11 +523,15 @@ impl View {
             Some(Value::Bool(on)) => *on,
             _ => usual,
         };
-        let color = is("colors", false);
+        let shading = match (is("rendered", false), is("colors", false)) {
+            (true, _) => Shading::Rendered,
+            (_, true) => Shading::Color,
+            _ => Shading::Solid,
+        };
         Some(View {
             panel: all.get("panel").and_then(Value::number).unwrap_or(0.0) as u64,
             camera: Camera::read(all)?,
-            shading: if color { Shading::Color } else { Shading::Solid },
+            shading,
             overlays: is("overlays", true),
             grid: is("grid", true),
             axes: is("axes", true),

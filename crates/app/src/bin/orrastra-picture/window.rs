@@ -13,7 +13,7 @@ use orrastra_color::{Check, Colors, Grade, Output, views};
 use orrastra_core::{Desk, Folders, Rendered, Start};
 use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_render::trials::look;
-use orrastra_render::{Done, Heard, Lay, Load, OnCard, Order, Pixel, Renderer, Shown, Subject};
+use orrastra_render::{Done, Follows, Heard, Lay, Load, OnCard, Order, Pixel, Renderer, Shown, Subject};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -291,6 +291,7 @@ impl App {
             view: look(eye, to, 0.45),
             size,
             quality: self.asked.quality,
+            follows: Follows::None,
         };
         self.read = false;
         self.ordered = (open.renderer.render(order), Instant::now());

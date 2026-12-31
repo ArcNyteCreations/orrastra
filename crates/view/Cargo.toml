@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+orrastra-color = { path = "../color" }
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-gpu = { path = "../gpu" }

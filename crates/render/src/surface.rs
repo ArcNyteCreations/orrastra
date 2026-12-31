@@ -1597,8 +1597,19 @@ mod tests {
             ..Default::default()
         };
         let mut recipes = crate::recipes::Recipes::new(first.sorting);
+        let mut plains = crate::plain::Plains::default();
         let wires = Default::default();
-        let there = SubjectThere::new(card, &mut turns, &mut recipes, &subject, [0.0; 3], 64, wires).unwrap();
+        let there = SubjectThere::new(
+            card,
+            &mut turns,
+            &mut recipes,
+            &mut plains,
+            &subject,
+            [0.0; 3],
+            64,
+            wires,
+        )
+        .unwrap();
         let told = sent(card, &mut turns, bytemuck::bytes_of(&there.told)).unwrap();
         let asked = sent(card, &mut turns, bytemuck::cast_slice(questions)).unwrap();
         let bytes = size_of_val(questions) / size_of::<Question>() * size_of::<Answer>();

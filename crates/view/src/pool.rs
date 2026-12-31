@@ -226,6 +226,7 @@ impl Pool {
             most: self.limit,
             coarse,
             left_out,
+            needs: 0,
         });
     }
 

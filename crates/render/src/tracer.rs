@@ -17,7 +17,7 @@ use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
 };
 use crate::placed::{SubjectThere, sent};
-use crate::plain::Wires;
+use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
@@ -148,14 +148,21 @@ impl Pool {
 /// What is held for each pixel.
 struct PixelsThere {
     size: [u32; 2],
+    /// There is room for so many.
+    room: u64,
     sums: [Option<Buffer>; SUMS],
     samples: Buffer,
     given: Buffer,
     /// Light, as far as it is known.
     picture: Image,
+    /// The same of another size: a view that moves goes back and forth between two.
+    other: Option<Image>,
 }
 
 impl PixelsThere {
+    /// Pictures down to this part of its size share the room of a larger one.
+    const LEAST: u64 = 100;
+
     fn new(card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
         let many = u64::from(size[0]) * u64::from(size[1]);
         let mut sums = [const { None }; SUMS];
@@ -164,11 +171,35 @@ impl PixelsThere {
         }
         Ok(PixelsThere {
             size,
+            room: many,
             sums,
             samples: Buffer::new(card, many * 4, Memory::Card)?,
             given: Buffer::new(card, many * GIVEN, Memory::Card)?,
             picture: Image::new(card, size, Format::Light)?,
+            other: None,
         })
+    }
+
+    /// The room for a picture of this size, out of `old` if that fits.
+    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
+        let many = u64::from(size[0]) * u64::from(size[1]);
+        let fits = |p: &PixelsThere| (many..=many.saturating_mul(Self::LEAST)).contains(&p.room);
+        // what doesn't fit goes first, or the card has to hold both
+        let Some(mut there) = old.filter(fits) else {
+            return PixelsThere::new(card, size);
+        };
+        if there.size != size {
+            let known = there.other.take().filter(|i| i.size() == size);
+            let picture = known.map_or_else(|| Image::new(card, size, Format::Light), Ok)?;
+            there.other = Some(std::mem::replace(&mut there.picture, picture));
+            there.size = size;
+        }
+        Ok(there)
+    }
+
+    fn bytes(&self) -> u64 {
+        let buffers: u64 = self.all().map(|(b, _)| b.bytes()).sum();
+        buffers + self.picture.bytes() + self.other.as_ref().map_or(0, Image::bytes)
     }
 
     /// Everything that has to outlive the card, and how many bytes of it each pixel has.
@@ -289,6 +320,7 @@ pub struct Tracer {
     rest: Option<Arc<Rest>>,
     pool: Pool,
     recipes: Recipes,
+    plain: Plains,
     subject: Option<SubjectThere>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
@@ -337,6 +369,7 @@ impl Tracer {
             line: Turns::of(card, in_line)?,
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
             recipes: Recipes::new(first.sorting.clone()),
+            plain: Plains::default(),
             first,
             to_screen,
             rest,
@@ -396,30 +429,35 @@ impl Tracer {
         self.saved = None;
         (self.stopped, self.still) = (false, false);
         self.picture += 1;
-        let middle = view.middle();
         let (mut known, wires) = (same, Wires::of(view, size));
-        let fits = |s: &SubjectThere| s.middle == middle && s.holds(&wires);
+        let fits = |s: &SubjectThere| view.counts_from(s.middle) && s.holds(&wires);
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
             let (card, recipes) = (&self.card, &mut self.recipes);
             let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
-            let there = SubjectThere::new(card, &mut self.turns, recipes, subject, middle, page, roomy)?;
+            let there = SubjectThere::new(
+                card,
+                &mut self.turns,
+                recipes,
+                &mut self.plain,
+                subject,
+                view.middle(),
+                page,
+                roomy,
+            )?;
             self.subject = Some(there);
         }
         self.speed = None;
         for pace in &mut self.pace {
             if known { pace.rested() } else { pace.again() }
         }
-        if self.pixels.as_ref().is_none_or(|p| p.size != size) {
-            self.pixels = None;
-            self.pixels = Some(PixelsThere::new(&self.card, size)?);
-        }
+        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
         let (there, pixels) = (self.subject.as_ref(), self.pixels.as_ref());
         let (there, pixels, pool) = (there.expect("just made"), pixels.expect("just made"), &self.pool);
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
-        let told = view.on_card(middle, size);
+        let told = view.on_card(there.middle, size);
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -625,12 +663,10 @@ impl Tracer {
 
     /// Bytes of its memory that the paths, the pixels and the subject take.
     pub fn memory(&self) -> [u64; 3] {
-        let pixels = self.pixels.as_ref();
-        let light = |p: &PixelsThere| p.all().map(|(b, _)| b.bytes()).sum::<u64>() + p.many() * 8;
         [
             self.pool.bytes(),
-            pixels.map_or(0, light),
-            self.recipes.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
+            self.pixels.as_ref().map_or(0, PixelsThere::bytes),
+            self.recipes.bytes() + self.plain.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
 
@@ -641,7 +677,10 @@ impl Tracer {
                 into: Saved {
                     size: pixels.size,
                     begun: 0,
-                    all: pixels.all().map(|(b, _)| vec![0; b.bytes() as usize]).collect(),
+                    all: pixels
+                        .all()
+                        .map(|(_, each)| vec![0; (pixels.many() * each) as usize])
+                        .collect(),
                 },
                 copied: None,
                 arrived: 0,
@@ -714,10 +753,11 @@ impl Tracer {
 
     /// What the pixels give out beside their light, row by row. Waits for the card.
     pub fn given(&mut self) -> Result<Vec<Given>> {
-        let given = &self.pixels.as_ref().context("no picture was begun")?.given;
-        let to = Buffer::new(&self.card, given.bytes(), Memory::Read)?;
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let bytes = pixels.many() * GIVEN;
+        let to = Buffer::new(&self.card, bytes, Memory::Read)?;
         let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-        work.copy(given, 0, &to, 0, given.bytes());
+        work.copy(&pixels.given, 0, &to, 0, bytes);
         work.send()?;
         self.turns.finish()?;
         Ok(to.read())

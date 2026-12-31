@@ -1,27 +1,99 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine gets of what the view shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use orrastra_color::Colors;
 use orrastra_field::Written;
 use orrastra_levels::{Levels, MeshKind};
-use orrastra_render::{Form, Kind, Look, Material, OpenPbr, Point, Principled, Rows, Subject, Thing};
+use orrastra_render::{
+    Form, Kind, Look, Material, OpenPbr, Point, Principled, Projection, Rows, Subject, Sun, Thing, View,
+};
 use orrastra_scene::{MODELS, Matrix, Name, Object, Scene, Value, material_setting, matter};
 
 use crate::meet::copy_place;
 use crate::parts::{self, Bodies, MM, Parts, Source};
 use crate::surfaces::Surface;
+use crate::viewer::Eye;
+
+/// What the engine needs to draw a view.
+#[derive(Clone)]
+pub struct Rendering {
+    /// The same one as before means that nothing in it changed.
+    pub subject: Arc<Subject>,
+    pub colors: Arc<Colors>,
+}
+
+impl Eye {
+    /// The same for the engine.
+    pub fn view(&self) -> View {
+        let mut view = View::plain(self.at, self.axes, self.half);
+        if self.flat {
+            view.kind = Projection::Flat {
+                half: self.half,
+                before: self.before,
+            };
+        }
+        view
+    }
+}
+
+/// What the engine gets for each view, made for the last [`Parts`]. What stays the same from one to the next is the same for the engine.
+#[derive(Default)]
+pub struct Subjects {
+    /// By what a view leaves out.
+    all: Vec<(Arc<HashSet<Name>>, Arc<Subject>)>,
+    geometries: Geometries,
+}
+
+impl Subjects {
+    /// Those for views that leave these out. For jobs only, see [`Parts::subject`].
+    pub fn next(&self, parts: &Parts, scene: &Scene, views: &[Arc<HashSet<Name>>]) -> Result<Subjects> {
+        let mut geometries = Geometries::default();
+        let mut all: Vec<(_, Arc<Subject>)> = vec![];
+        for hidden in views {
+            let gathered = Gathered {
+                room: Some([THINGS, CORNERS]),
+                old: self.geometries.clone(),
+                geometries: std::mem::take(&mut geometries),
+                ..Default::default()
+            };
+            let (subject, used) = parts.gathered(scene, hidden, gathered)?;
+            geometries = used;
+            let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
+            let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
+            all.push((hidden.clone(), subject));
+        }
+        Ok(Subjects { all, geometries })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// The one for a view that leaves these out.
+    pub fn get(&self, hidden: &Arc<HashSet<Name>>) -> Option<&Arc<Subject>> {
+        let one = self.all.iter().find(|(h, _)| Arc::ptr_eq(h, hidden));
+        one.map(|(_, subject)| subject)
+    }
+}
 
 impl Parts {
-    /// All that is drawn of a scene, as the engine knows it, by the light of an even sky, each made of what `scene` says. A thing's id
+    /// All that is drawn of a scene, as the engine knows it, by the same daylight for all until lamps come (piece 9), each made of what `scene` says. A thing's id
     /// is its place in [`Parts::all`], the same for all copies in it. Geometry comes as it is, without its plainer patches, and so does the
     /// mesh of a shape that the engine has no steps for. It may be read from the disk: for jobs only.
     pub fn subject(&self, scene: &Scene) -> Result<Subject> {
-        let mut all = Gathered::default();
+        Ok(self.gathered(scene, &HashSet::new(), Gathered::default())?.0)
+    }
+
+    fn gathered(&self, scene: &Scene, hidden: &HashSet<Name>, mut all: Gathered) -> Result<(Subject, Geometries)> {
         let mut materials = Materials::default();
         for (id, part) in self.all.iter().enumerate() {
+            if hidden.contains(&part.object) {
+                continue;
+            }
             let object = scene.objects().get(&part.object).map(|o| &**o);
             let id = id as u32;
             let own = part.shape.drawn();
@@ -29,6 +101,7 @@ impl Parts {
             for (form, (what, places)) in (first..).zip(&own.recipes) {
                 let Kind::Recipe(written) = &what.kind else { continue };
                 let material = materials.of(scene, object, written.made_of.as_deref());
+                all.takes(0, places.len() as u64)?;
                 all.things.extend(places.iter().map(|own| Thing {
                     form,
                     place: rows(&part.place, own),
@@ -46,13 +119,18 @@ impl Parts {
                 all.levels(levels, &place, What { material, id })?;
             }
         }
-        Ok(Subject {
+        let subject = Subject {
             forms: all.forms,
             things: all.things,
             materials: materials.all,
-            sun: None,
-            sky: [1.0; 3],
-        })
+            sun: Some(Sun {
+                to: [0.4, -0.3, 0.85],
+                light: [2.2; 3],
+                wide: 3.0,
+            }),
+            sky: [0.25; 3],
+        };
+        Ok((subject, all.geometries))
     }
 }
 
@@ -102,8 +180,17 @@ struct Gathered {
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
     recipes: HashMap<*const Bodies, u32>,
-    geometries: HashMap<*const Levels, Arc<Geometry>>,
+    /// Where in `forms` those of geometries are.
+    known: HashMap<*const Form, u32>,
+    geometries: Geometries,
+    /// Of the subject before.
+    old: Geometries,
+    /// How many more things and corners it takes. None: any number.
+    room: Option<[u64; 2]>,
 }
+
+/// By where each lies, which is held so that no other can lie there.
+type Geometries = HashMap<usize, (Arc<Levels>, Arc<Geometry>)>;
 
 /// What is said of a part: what it is made of, and its number.
 #[derive(Clone, Copy)]
@@ -115,15 +202,31 @@ struct What {
 /// What a geometry is for the engine.
 struct Geometry {
     /// Its own triangles, lines and dots.
-    forms: Vec<u32>,
+    forms: Vec<Arc<Form>>,
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
 }
 
+/// So many things and corners of triangles a view gives the engine at most, some 3 GB. There they are as fine as they come, and all at once;
+/// what is far away can only be plainer once the engine picks levels of detail (piece 10).
+const THINGS: u64 = 4 << 20;
+const CORNERS: u64 = 64 << 20;
+
 impl Gathered {
-    fn form(&mut self, form: Form) -> u32 {
-        self.forms.push(Arc::new(form));
-        self.forms.len() as u32 - 1
+    /// Takes so many out of what there is room for.
+    fn takes(&mut self, what: usize, many: u64) -> Result<()> {
+        let Some(room) = &mut self.room else { return Ok(()) };
+        let left = room[what].checked_sub(many);
+        room[what] =
+            left.context("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")?;
+        Ok(())
+    }
+
+    fn form(&mut self, form: &Arc<Form>) -> u32 {
+        *self.known.entry(Arc::as_ptr(form)).or_insert_with(|| {
+            self.forms.push(form.clone());
+            self.forms.len() as u32 - 1
+        })
     }
 
     /// The number of the first of a shape's recipes. Objects of the same shape share them.
@@ -148,25 +251,30 @@ impl Gathered {
         if levels.patches.is_empty() || place.back().is_none() {
             return Ok(());
         }
-        let geometry = match self.geometries.get(&Arc::as_ptr(levels)) {
-            Some(geometry) => geometry.clone(),
-            None => {
-                let geometry = Arc::new(self.geometry(levels)?);
-                self.geometries.insert(Arc::as_ptr(levels), geometry.clone());
-                geometry
-            }
+        let at = Arc::as_ptr(levels).addr();
+        if !self.geometries.contains_key(&at) {
+            self.takes(1, levels.whole_corners())?;
+        }
+        let geometry = match self.geometries.get(&at).or_else(|| self.old.get(&at)) {
+            Some((_, geometry)) => geometry.clone(),
+            None => Arc::new(Geometry::of(levels)?),
         };
+        self.geometries.insert(at, (levels.clone(), geometry.clone()));
+        self.takes(0, (geometry.forms.len() + geometry.copies.len()) as u64)?;
         let own = place.of(&Matrix::moved(levels.patches[0].middle));
         for form in &geometry.forms {
-            self.thing(*form, &own, what);
+            let form = self.form(form);
+            self.thing(form, &own, what);
         }
         for (thing, at) in &geometry.copies {
             self.levels(&levels.things[*thing], &place.of(at), what)?;
         }
         Ok(())
     }
+}
 
-    fn geometry(&mut self, levels: &Levels) -> Result<Geometry> {
+impl Geometry {
+    fn of(levels: &Levels) -> Result<Geometry> {
         let mut forms = vec![];
         for whole in levels.whole()? {
             // in millimeters, as recipes are
@@ -178,7 +286,7 @@ impl Gathered {
                 MeshKind::Lines => Form::plain(Kind::Lines, &points, corners.as_chunks::<2>().0),
                 MeshKind::Dots => Form::plain(Kind::Dots, &points, corners.as_chunks::<1>().0),
             };
-            forms.extend(form?.map(|form| self.form(form)));
+            forms.extend(form?.map(Arc::new));
         }
         let mut copies = vec![];
         for (i, patch) in levels.patches.iter().enumerate() {

@@ -2985,6 +2985,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "orrastra-color",
  "orrastra-core",
  "orrastra-cutting",
  "orrastra-field",
@@ -3006,11 +3007,13 @@ version = "0.0.1"
 dependencies = [
  "accesskit_consumer",
  "anyhow",
+ "orrastra-color",
  "orrastra-core",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-nodes",
+ "orrastra-render",
  "orrastra-scene",
  "orrastra-tools",
  "orrastra-ui",
