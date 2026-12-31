@@ -1,62 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the view shows, and what a click picks, are the same thing at the same place.
 
-use std::cell::RefCell;
+mod scenes;
+
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use std::time::Duration;
 
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
-use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View, trials};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
 
-/// What a scene looks like once all of it is worked out, and how many nodes that took.
-fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
-    made_at(desk, scene, Time::first(scene), old, true)
-}
-
-/// At a moment, and with the first, rough meshes of its surfaces if not `finer`.
-fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool) -> (Parts, usize) {
-    static VERSION: AtomicU64 = AtomicU64::new(1);
-    let version = VERSION.fetch_add(1, Ordering::Relaxed);
-    let engine = desk.engine();
-    engine.want("view", version, scene, time, Urgency::View, move |scene| {
-        Parts::wants(scene, time)
-    });
-    loop {
-        let results = engine.results("view");
-        if results.done && results.version == version {
-            let parts = meshed(desk, finer, |surfaces| {
-                Parts::of(scene, version, time, &results, surfaces, old, None).unwrap()
-            });
-            return (parts, results.worked);
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// The parts once their surfaces have meshes.
-fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Surfaces) -> Parts) -> Parts {
-    thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
-    let mut surfaces = LAST.with_borrow(Arc::clone);
-    loop {
-        let parts = parts(&surfaces);
-        if !surfaces.lack(&parts, finer) {
-            return parts;
-        }
-        let (send, more) = std::sync::mpsc::channel();
-        let work = move |job: &_| surfaces.more(&parts, job);
-        let after = move |made| send.send(made).unwrap();
-        desk.jobs().start("", "Surfaces", Urgency::View, work, after);
-        surfaces = Arc::new(more.recv().unwrap().unwrap());
-        LAST.set(surfaces.clone());
-    }
-}
+use scenes::*;
 
 /// A scene as a camera sees it.
 fn seen(parts: &Parts, camera: &Camera) -> Shown {
@@ -290,81 +248,6 @@ fn a_tiny_part_far_away_is_drawn_as_well() {
     }
     assert_eq!(card.mistakes(), 0);
 }
-
-/// Objects by their settings, as a file has them, all of them showing one shape.
-fn scene(shape: Node, objects: &[&str]) -> Scene {
-    let mut scene = Scene::new();
-    scene.set_node("shape", shape);
-    for (i, settings) in objects.iter().enumerate() {
-        let mut object = Object::new(&format!("thing {i}"), Some("shape"));
-        let Value::Map(all) = Value::read(settings).unwrap() else {
-            panic!("no settings")
-        };
-        all.iter().for_each(|(name, value)| object.set(name, value.clone()));
-        scene.set_object(&format!("thing{i}"), object);
-    }
-    scene
-}
-
-fn shape(kind: &str, settings: &str) -> Node {
-    let Value::Map(settings) = Value::read(settings).unwrap() else {
-        panic!("no settings")
-    };
-    Node::new(kind, settings, [0.0; 2])
-}
-
-/// A scene of one object that shows the last of these nodes. The wires as "from.output to.input".
-fn wired(nodes: &[(&str, &str, &str)], wires: &[&str]) -> Scene {
-    let mut scene = Scene::new();
-    for (id, kind, settings) in nodes {
-        scene.set_node(id, shape(kind, settings));
-    }
-    for wire in wires {
-        let (from, to) = wire.split_once(' ').unwrap();
-        let ((from, output), (to, input)) = (from.split_once('.').unwrap(), to.split_once('.').unwrap());
-        scene.add_wire(Wire::new(from, output, to, input));
-    }
-    scene.set_object("all", Object::new("all", nodes.last().map(|node| node.0)));
-    scene
-}
-
-/// Copies of copies, turned, stretched and mirrored, beside points that stand for nothing.
-fn crowd() -> Scene {
-    let wires = [
-        "small.geometry few.points",
-        "box.geometry few.things",
-        "ground.geometry many.points",
-        "few.geometry many.things",
-    ];
-    wired(
-        &[
-            ("small", "grid", r#"{"size": [0.5, 0.5, 0], "rows": 2, "columns": 2}"#),
-            ("box", "box_mesh", r#"{"size": [0.2, 0.3, 0.4]}"#),
-            (
-                "few",
-                "instance_on_points",
-                r#"{"rotation": [20, 30, 0], "scale": [1, -1, 0.5]}"#,
-            ),
-            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#),
-            (
-                "many",
-                "instance_on_points",
-                r#"{"random_turn": 180, "random_size": 0.5}"#,
-            ),
-        ],
-        &wires,
-    )
-}
-
-/// Turned, stretched unevenly, mirrored, about an origin of their own, beside a stretched parent, and far too flat.
-const PLACES: [&str; 6] = [
-    r#"{"location": [-3, 0, 0], "rotation": [30, 40, 50], "scale": [2, 0.5, 1]}"#,
-    r#"{"location": [0, 0, 0], "rotation": [10, 0, 80], "scale": [-1, 1.5, 0.7]}"#,
-    r#"{"location": [3, 0, 0], "rotation": [0, 60, 0], "origin": [0.5, 0.5, 0.5], "origin_rotation": [0, 0, 30], "scale": [1, 1, 2]}"#,
-    r#"{"location": [0.5, 2, 1], "rotation": [0, 0, 45], "parent": "thing0", "scale": [0.5, 1, 1]}"#,
-    r#"{"location": [0, -3, 0], "scale": [1, 0.002, 1]}"#,
-    r#"{"location": [0, 0, 3], "scale": [1, 0, 1]}"#,
-];
 
 #[test]
 fn a_click_picks_what_is_seen() {
@@ -1345,181 +1228,6 @@ fn lines_and_points_are_picked_where_they_are_seen() {
     }
     assert!(found[0] > 20 && found[1] > 20, "{found:?}");
     assert_eq!(card.mistakes(), 0);
-}
-
-/// The picture engine with its programs ready. The software driver takes long to make them, and only when they first run: when two tests do
-/// that at once beside others, a slow machine gets nothing done for a minute, which counts as a lost card. So one goes ahead, and the driver
-/// keeps them for the other.
-fn engine() -> Tracer {
-    static AHEAD: Once = Once::new();
-    let ready = || {
-        let mut tracer = Tracer::new(&Arc::new(Card::open(None).unwrap()), Limits::default()).unwrap();
-        tracer.ready().unwrap();
-        tracer
-    };
-    AHEAD.call_once(|| {
-        let mut tracer = ready();
-        let (subject, view) = trials::slots(3).unwrap();
-        let quick = Quality {
-            samples: 1,
-            ..Default::default()
-        };
-        tracer.begin(&subject, false, &view, [16, 16], quick, None).unwrap();
-        while !tracer.is_finished() {
-            tracer.work().unwrap();
-        }
-    });
-    ready()
-}
-
-/// The picture engine shows the same things in the same places: triangles, lines, dots, copies of copies, and shapes that are drawn as a
-/// mesh.
-#[test]
-fn the_picture_engine_shows_the_same() {
-    let desk = Desk::open(|| {});
-    let blade = r#"{"origin": [0.1, 0, 0], "direction": [0.2, 0.3, 1], "length": 0.7, "points": 4}"#;
-    let ground = ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#);
-    let turned = r#"{"random_turn": 180, "random_size": 0.5}"#;
-    let blades = [("blade", "line", blade), ground, ("all", "instance_on_points", turned)];
-    let blades = wired(&blades, &["ground.geometry all.points", "blade.geometry all.things"]);
-    let points = [ground, ("all", "scatter", r#"{"count": 400}"#)];
-    let points = wired(&points, &["ground.geometry all.geometry"]);
-    let mut both = scene(shape("box_mesh", "{}"), &PLACES);
-    both.set_node("bent", shape("field_simple_deform", r#"{"mode": "bend", "angle": 90}"#));
-    both.set_node("bar", shape("field_box", r#"{"size": [2, 0.4, 0.4]}"#));
-    both.add_wire(Wire::new("bar", "field", "bent", "field"));
-    let mut bent = Object::new("bent", Some("bent"));
-    bent.set("location", [1.5, -1.5, 1.5].into());
-    both.set_object("bent", bent);
-    let size = [240, 136];
-    let mut tracer = engine();
-    for (name, scene, thin) in [
-        ("faces", both, false),
-        ("copies", crowd(), false),
-        ("lines", blades, true),
-        ("dots", points, true),
-    ] {
-        let parts = made(&desk, &scene, &Parts::default()).0;
-        let subject = parts.subject();
-        let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
-        assert!(!subject.forms.iter().any(marched), "{name}");
-        assert_eq!(subject.forms.len(), if name == "faces" { 2 } else { 1 }, "{name}");
-        for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
-            let camera = Camera {
-                target: [0.0, 0.0, 0.3],
-                distance,
-                flat,
-                ..Camera::FIRST
-            };
-            let (at, axes) = (camera.eye(), camera.axes());
-            let view = View {
-                at,
-                axes,
-                half: if flat { camera.half() } else { camera.spread },
-                flat: flat.then(|| camera.before()),
-            };
-            let one = Quality {
-                samples: 1,
-                bounces: 1,
-                ..Default::default()
-            };
-            tracer.begin(&subject, false, &view, size, one, None).unwrap();
-            while !tracer.is_finished() {
-                tracer.work().unwrap();
-            }
-            let given = tracer.given().unwrap();
-            let [w, h] = size.map(f64::from);
-            // the part that is there, and how far along the camera's axis
-            let hit = |x: f64, y: f64, wide: f64| {
-                let [from, way] = camera.ray([x / h * 2.0 - w / h, 1.0 - y / h * 2.0]);
-                let (far, part) = parts.hit(from, way, camera.wide(wide * 2.0 / h))?;
-                let place = |k: usize| from[k] + way[k] * far - at[k];
-                let depth = -(0..3).map(|k| place(k) * axes[2][k]).sum::<f64>();
-                // from where its rays start
-                Some((parts.places[&part.object], depth + view.flat.unwrap_or(0.0)))
-            };
-            let (mut all, mut met, mut same) = (0, 0, 0);
-            for (i, given) in given.iter().enumerate() {
-                let (x, y) = ((i as u32 % size[0]) as f64, (i as u32 / size[0]) as f64);
-                let there = (given.thing != u32::MAX).then_some((given.thing, f64::from(given.depth)));
-                if thin {
-                    // a line is half as wide as a pixel is, each way, and the ray goes through any place of the pixel
-                    let (is, may) = (
-                        hit(x + 0.5, y + 0.5, 0.25).is_some(),
-                        hit(x + 0.5, y + 0.5, 2.3).is_some(),
-                    );
-                    all += 1;
-                    met += usize::from(there.is_some());
-                    same += usize::from(if there.is_some() { may } else { !is });
-                    continue;
-                }
-                // an edge may go through the pixel, so only places inside something count
-                let ends =
-                    [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)].map(|(a, b)| hit(x + a, y + b, 0.0));
-                let part = |p: Option<(u32, f64)>| p.map(|p| p.0);
-                if ends.iter().any(|end| part(*end) != part(ends[0])) {
-                    continue;
-                }
-                let depths = ends.iter().flatten().map(|p| p.1);
-                let (low, high) = depths.fold((f64::MAX, f64::MIN), |(l, h), d| (l.min(d), h.max(d)));
-                // one thing in front of another part of itself
-                if ends[0].is_some() && high - low > 0.1 {
-                    continue;
-                }
-                all += 1;
-                met += usize::from(ends[0].is_some());
-                let near = |d: f64| low - 0.01 - (high - low) < d && d < high + 0.01 + (high - low);
-                same += usize::from(part(there) == part(ends[0]) && there.is_none_or(|p| near(p.1)));
-            }
-            println!("{name}: {same} of {all} pixels at {distance} m, flat: {flat}, {met} on something");
-            assert!(
-                met > 100 && all - same <= all / 1000,
-                "{name}, {distance} m, flat: {flat}"
-            );
-        }
-    }
-    assert_eq!(tracer.card().mistakes(), 0);
-}
-
-/// A million copies are a million things for the engine.
-#[test]
-fn the_picture_engine_takes_a_million_copies() {
-    let desk = Desk::open(|| {});
-    let ground = r#"{"size": [2000, 2000, 0], "rows": 1000, "columns": 1000}"#;
-    let nodes = [
-        ("ground", "grid", ground),
-        ("box", "box_mesh", "{}"),
-        ("all", "instance_on_points", "{}"),
-    ];
-    let scene = wired(&nodes, &["ground.geometry all.points", "box.geometry all.things"]);
-    let parts = made(&desk, &scene, &Parts::default()).0;
-    let subject = parts.subject();
-    println!("{} things", subject.things.len());
-    assert!(subject.things.len() >= 1_000_000);
-    assert_eq!(subject.forms.len(), 1);
-    let mut tracer = engine();
-    // straight down on a corner of it
-    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let view = View {
-        at: [-990.0, 990.0, 20.0],
-        axes,
-        half: 1.0,
-        flat: None,
-    };
-    let one = Quality {
-        samples: 1,
-        ..Default::default()
-    };
-    tracer.begin(&subject, false, &view, [64, 64], one, None).unwrap();
-    while !tracer.is_finished() {
-        tracer.work().unwrap();
-    }
-    let given = tracer.given().unwrap();
-    let on = given.iter().filter(|g| g.thing == 0).count();
-    println!("{on} of {} pixels on a box, {:?}", given.len(), tracer.memory());
-    // boxes of a meter every two meters, seen from above and a little from the side
-    assert!((given.len() / 5..given.len() * 3 / 4).contains(&on));
-    assert_eq!(tracer.card().mistakes(), 0);
 }
 
 /// A box with the name of what was deleted stands in each of its places, until something else is wired in there.
