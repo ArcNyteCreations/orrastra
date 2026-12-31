@@ -293,9 +293,7 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 
 ### 15. Numbers
 
-*A person can* click any number and type units and sums, drag it finely, change it for all picked objects at once, copy it, and put it back.
-
-*Passes if* its lists do; a table of typed texts gives the right numbers ("5mm" is 5 millimeters: today the unit is read and ignored, and it gives 5 meters; comma and point both work); opening a field and leaving it never changes the exact number behind the rounded one; whatever a setting declares (unit, limits, default) shows without code of its own; differing values are shown as such.
+Done, see [DESIGN.md](DESIGN.md), "Settings and numbers".
 
 ### 17. Preferences, keys, messages
 
