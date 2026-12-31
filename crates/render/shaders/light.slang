@@ -30,19 +30,6 @@ public struct Asks
     public uint lamp;            // its place in Subject::lamps
 };
 
-// The light of all suns this way, and the chance that `ask_lamp` takes it. Suns can stand in front of each other.
-void through_suns(Lights* l, float3 at, float3 up, float3 to, bool chances, inout float3 light, inout float chance, uint but)
-{
-    for (uint i = 0; i < l.suns_many; i++)
-    {
-        worked++;
-        Lamp* sun = l.lamps + i;
-        if (i == but || !in_sun(sun, to)) continue;
-        light += sun.light;
-        if (chances) chance += sun_chance(sun) * chance_of(l.tree, at, up, sun.trail);
-    }
-}
-
 // From a place that faces `up`. `which` chooses the lamp, `u` the place on it.
 public Asks ask_lamp(Lights* l, float3 at, float3 up, float which, float2 u)
 {
@@ -54,28 +41,22 @@ public Asks ask_lamp(Lights* l, float3 at, float3 up, float which, float2 u)
     Lamp* lamp = l.lamps + i;
     Sent s = ask_one(lamp, at, u);
     if (!any(s.light > 0.0)) return none;
-    if (i >= l.suns_many) return { s.to, s.far, s.light / (s.chance * taken), ONLY_WAY, lamp.number };
-    float3 light = s.light;
+    // of this lamp alone, also where suns stand in front of each other: each comes to its light by itself
     float chance = s.chance * taken;
-    if (l.suns_many > 1) through_suns(l, at, up, s.to, true, light, chance, i);
-    return { s.to, s.far, light / chance, chance, lamp.number };
+    return { s.to, s.far, s.light / chance, i < l.suns_many ? chance : ONLY_WAY, lamp.number };
 }
 
-// The chance that `ask_lamp` takes this way from there: `Asks.chance` for a way that was found otherwise.
-public float lamp_chance(Lights* l, float3 at, float3 up, float3 to)
+// The light of lamps endlessly far away that a ray runs into which meets nothing, each weighed against asking it: the ray went off with
+// `chance` from `at`, a place that faces `up`.
+public float3 from_lamps(Lights* l, float3 at, float3 up, float3 way, float chance)
 {
     float3 light = 0.0;
-    float chance = 0.0;
-    through_suns(l, at, up, to, true, light, chance, ~0u);
-    return chance;
-}
-
-// The light of lamps endlessly far away that a ray runs into which meets nothing.
-public float3 from_lamps(Lights* l, float3 way)
-{
-    float3 light = 0.0;
-    float chance = 0.0;
-    through_suns(l, 0.0, 0.0, way, false, light, chance, ~0u);
+    for (uint i = 0; i < l.suns_many; i++)
+    {
+        worked++;
+        Lamp* sun = l.lamps + i;
+        if (in_sun(sun, way)) light += sun.light * weigh(chance, sun_chance(sun) * chance_of(l.tree, at, up, sun.trail));
+    }
     return light;
 }
 

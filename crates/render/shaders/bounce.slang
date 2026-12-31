@@ -103,7 +103,7 @@ bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
     if (p.thing == NONE)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        float3 lamps = from_lamps(lights, a.way) * weigh(p.chance, lamp_chance(lights, p.from, unpack_way16(p.left), a.way));
+        float3 lamps = from_lamps(lights, p.from, unpack_way16(p.left), a.way, p.chance);
         give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
         return false;
     }
@@ -127,8 +127,12 @@ bool shade(Engine* e, inout Path p, out ShadowRay shadow, out bool ends)
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
     Asks lamp = ask_lamp(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP));
-    Light given_on = gives(surface, spot, lamp.to);
-    float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
+    float3 light = 0.0;
+    if (any(lamp.light > 0.0))
+    {
+        Light given_on = gives(surface, spot, lamp.to);
+        light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
+    }
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     bool asks_lamp = any(light > 0.0);
