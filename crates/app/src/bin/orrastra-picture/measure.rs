@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How fast the picture engine is on this PC's card, way by way.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use orrastra_field::Join;
+use orrastra_gpu::Card;
+use orrastra_render::trials::{self, block, look, recipe, upright};
+use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, Tracer, View};
+
+use crate::{Asked, subject_of, watch};
+
+/// The hall with a roof and no way out: no path ends in the sky.
+fn closed(open: &Subject) -> Result<Subject> {
+    let mut all = open.clone();
+    let shell = recipe(&[
+        (block([500.0, 210.0, 80.0]), Join::Add),
+        (block([495.0, 205.0, 75.0]), Join::Cut),
+    ]);
+    all.forms
+        .push(Arc::new(Form::recipe(&shell, 12)?.context("not empty")?));
+    all.things.push(Thing {
+        form: all.forms.len() as u32 - 1,
+        place: upright([0.0, 0.0, 4.0], 0.0625),
+        material: 0,
+        id: u32::MAX - 1,
+    });
+    Ok(all)
+}
+
+/// What a while of work came to.
+struct Row {
+    seconds: f32,
+    done: Done,
+    load: Load,
+}
+
+impl Row {
+    fn text(&self, name: &str) -> String {
+        let (d, s) = (&self.done, self.seconds.max(1e-6));
+        let each = |x: u64| x as f32 / s / 1e6;
+        let slowed = 1e6 * (d.slowed[0] + d.slowed[1]) as f64 / (d.samples + d.bounces + d.shadows).max(1) as f64;
+        format!(
+            "{name:<44}{:>9.1}{:>9.1}{:>9.1}{:>8.0}{:>9.2}{:>9.2}{:>8}{:>10.1}{:>8}{:>6}\n",
+            each(d.samples),
+            each(d.bounces),
+            each(d.samples + d.bounces + d.shadows),
+            100.0 * self.load.busy / 1e3 / s,
+            self.load.busy / self.load.works.max(1) as f32,
+            self.load.longest,
+            self.load.works,
+            slowed,
+            d.goes,
+            d.bad + d.capped,
+        )
+    }
+}
+
+const HEAD: &str = "                                               paths/s bounces/s   rays/s  busy %  mean ms  longest   works  slow/mill    goes   bad\n";
+
+/// Follows paths for a while, after a while that doesn't count.
+fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
+    let until = Instant::now() + warm;
+    while Instant::now() < until && !tracer.is_finished() {
+        tracer.work()?;
+    }
+    tracer.load();
+    let (began, before) = (Instant::now(), tracer.done());
+    while began.elapsed() < long && !tracer.is_finished() {
+        tracer.work()?;
+    }
+    Ok(Row {
+        seconds: began.elapsed().as_secs_f32(),
+        done: tracer.done().since(&before),
+        load: tracer.load(),
+    })
+}
+
+pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
+    let mut report = String::new();
+    let mut say = |text: &str| {
+        print!("{text}");
+        report.push_str(text);
+        std::fs::write(to, &report).with_context(|| format!("{} can't be written", to.display()))
+    };
+    let (warm, long) = match asked.quick {
+        true => (Duration::from_millis(300), Duration::from_millis(700)),
+        false => (Duration::from_millis(1000), Duration::from_secs(3)),
+    };
+    let scale = if asked.quick { 8 } else { 1 };
+    let sizes = [[3840 / scale, 2160 / scale], [2560 / scale, 1440 / scale]];
+    let card = Arc::new(Card::open_named(None, &asked.card)?);
+    watch(&card, asked);
+    let own = asked.limits.own_walk || !card.asks_rays();
+    say(&format!(
+        "{}, {}, ray hardware: {}\n",
+        card.name(),
+        card.driver(),
+        card.asks_rays()
+    ))?;
+
+    let open = subject_of(asked.scene.as_ref())?;
+    let view = look(asked.from, asked.to, 0.45);
+    let quality = Quality {
+        samples: (1 << 18) - 1,
+        ..asked.quality
+    };
+    let began = Instant::now();
+    let mut tracer = Tracer::new(&card, asked.limits)?;
+    let mut line = format!("programs for a first picture {:.3} s", began.elapsed().as_secs_f32());
+    tracer.begin(&open, false, &view, sizes[0], quality, None)?;
+    tracer.given()?;
+    write!(line, ", first picture {:.3} s", began.elapsed().as_secs_f32())?;
+    tracer.ready()?;
+    writeln!(
+        line,
+        ", all programs {:.3} s (kept by the driver from an earlier start: much less)",
+        began.elapsed().as_secs_f32()
+    )?;
+    say(&line)?;
+    say(HEAD)?;
+    // warm, or the first way measured runs on a card that is still asleep
+    run(&mut tracer, warm, long)?;
+    let [pool, pixels, there] = tracer.memory().map(|b| b as f32 / 1e6);
+    drop(tracer);
+
+    let shut = closed(&open)?;
+    let ways: Vec<(String, Limits)> = std::iter::once(("as it is".into(), asked.limits))
+        .chain((!own).then(|| {
+            (
+                "our own walk".into(),
+                Limits {
+                    own_walk: true,
+                    ..asked.limits
+                },
+            )
+        }))
+        .chain([
+            (
+                "works of 2 ms".into(),
+                Limits {
+                    work: 2.0,
+                    ..asked.limits
+                },
+            ),
+            (
+                "works of 8 ms".into(),
+                Limits {
+                    work: 8.0,
+                    ..asked.limits
+                },
+            ),
+            (
+                "4 million paths".into(),
+                Limits {
+                    paths: 1 << 22,
+                    ..asked.limits
+                },
+            ),
+        ])
+        .collect();
+    for (place, subject) in [("open", &open), ("closed", &shut)] {
+        for turned in [false, true] {
+            let mut order: Vec<_> = ways.iter().collect();
+            if turned {
+                order.reverse();
+            }
+            for (name, limits) in order {
+                let mut tracer = Tracer::new(&card, *limits)?;
+                tracer.ready()?;
+                tracer.begin(subject, false, &view, sizes[0], quality, None)?;
+                let row = run(&mut tracer, warm, long)?;
+                say(&row.text(&format!("{place} hall, {name}")))?;
+            }
+        }
+    }
+    let mut tracer = Tracer::new(&card, asked.limits)?;
+    tracer.ready()?;
+    tracer.begin(&open, false, &view, sizes[1], quality, None)?;
+    let row = run(&mut tracer, warm, long)?;
+    say(&row.text(&format!("open hall, {} x {}", sizes[1][0], sizes[1][1])))?;
+
+    let rest = Duration::from_secs(if asked.quick { 1 } else { 10 });
+    std::thread::sleep(rest);
+    let row = run(&mut tracer, Duration::ZERO, Duration::from_millis(300))?;
+    say(&row.text(&format!("the first 0.3 s after {} s of rest", rest.as_secs())))?;
+
+    let cases: [(&str, (Subject, View)); 5] = [
+        ("a corridor along its wall", trials::corridor()?),
+        ("a sun low over a floor", trials::low_sun()?),
+        ("through 40 slots", trials::slots(40)?),
+        ("through 500 slots", trials::slots(500)?),
+        ("20,000 thin leaves", trials::leaves(20_000)?),
+    ];
+    for (name, (subject, view)) in &cases {
+        tracer.begin(subject, false, view, sizes[1], quality, None)?;
+        // from its first work on
+        let row = run(&mut tracer, Duration::ZERO, long)?;
+        say(&row.text(name))?;
+        let few = Quality { samples: 2, ..quality };
+        tracer.begin(subject, false, view, sizes[1], few, None)?;
+        let began = Instant::now();
+        while !tracer.is_finished() && began.elapsed() < 20 * long {
+            tracer.work()?;
+        }
+        let ended = if tracer.is_finished() {
+            "every ray came to its end".into()
+        } else {
+            let pixels = f64::from(sizes[1][0]) * f64::from(sizes[1][1]);
+            let part = 50.0 * tracer.done().samples as f64 / pixels;
+            format!("too slow a card to see every ray end, {part:.0} % did")
+        };
+        say(&format!(
+            "    2 samples of each pixel in {:.2} s: {ended}\n",
+            began.elapsed().as_secs_f32()
+        ))?;
+    }
+
+    tracer.begin(&open, false, &view, sizes[0], quality, None)?;
+    let row = run(&mut tracer, warm, long)?;
+    tracer.save();
+    let began = Instant::now();
+    while tracer.saved().is_none() {
+        tracer.work()?;
+    }
+    let took = began.elapsed().as_secs_f32();
+    say(&row.text("open hall, before the sums come down"))?;
+    say(&format!(
+        "    sums of {} x {} in main memory after {took:.3} s\n",
+        sizes[0][0], sizes[0][1]
+    ))?;
+    let row = run(&mut tracer, Duration::ZERO, long)?;
+    say(&row.text("open hall, after it"))?;
+    say(&format!(
+        "card memory: paths {pool:.0} MB, pixels {pixels:.0} MB, hall {there:.1} MB\nmistakes: {}\n",
+        card.mistakes()
+    ))
+}

@@ -119,6 +119,9 @@ jobs:
           curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
           tar -xzf python.tar.gz -C dist
+          # measures the picture engine on a real card, until a render has its own command (stage 3)
+          mkdir -p picture
+          cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-picture.exe LICENSE picture/
           # the cutting test of stage 1, beside it until stage 4 builds the real tool
           cp dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-cutting.exe LICENSE cutting/
           printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
@@ -138,6 +141,11 @@ jobs:
         with:
           name: orrastra-windows${{ github.event_name == 'pull_request' && '-not-for-speed' || '' }}
           path: dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: orrastra-picture-test
+          path: picture
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

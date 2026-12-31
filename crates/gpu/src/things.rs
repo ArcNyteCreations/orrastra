@@ -38,8 +38,15 @@ pub struct Buffer {
 impl Buffer {
     pub fn new(card: &Arc<Card>, bytes: u64, memory: Memory) -> Result<Buffer> {
         ensure!(bytes > 0, "a buffer needs at least one byte");
+        let rays = match card.rays {
+            Some(_) => {
+                vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR
+                    | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+            }
+            None => vk::BufferUsageFlags::empty(),
+        };
         let info = vk::BufferCreateInfo::default().size(bytes).usage(
-            vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+            rays | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
                 | vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::INDIRECT_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_SRC

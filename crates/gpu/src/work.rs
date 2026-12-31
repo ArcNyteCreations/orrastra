@@ -18,7 +18,7 @@ const MARKS: u32 = 64; // times taken in one turn, at most
 
 /// Hands out [`Work`], one turn after another.
 pub struct Turns {
-    turns: [Option<Turn>; 2],
+    turns: Vec<Option<Turn>>,
     next: usize,
 }
 
@@ -38,23 +38,32 @@ struct Turn {
 
 impl Turns {
     pub fn new(card: &Arc<Card>) -> Result<Turns> {
+        Turns::of(card, 2)
+    }
+
+    /// The same, but so many at a time: one is filled while the others wait for the card or run there. Short works need more of
+    /// them, or the card has nothing to do until the next one comes.
+    pub fn of(card: &Arc<Card>, many: usize) -> Result<Turns> {
+        let turns = (0..many.max(2)).map(|_| Turn::new(card).map(Some));
         Ok(Turns {
-            turns: [Some(Turn::new(card)?), Some(Turn::new(card)?)],
+            turns: turns.collect::<Result<_>>()?,
             next: 0,
         })
     }
 
-    /// The next turn, empty. Waits while the card is still busy with the one before the last, for `patience` at most;
+    /// The next turn, empty. Waits while the card is still busy with what this one held before, for `patience` at most;
     /// `None` when it still is. Not for the window's thread.
     pub fn begin(&mut self, patience: Duration) -> Result<Option<Work<'_>>> {
-        let slot = &mut self.turns[self.next];
+        let now = self.next;
+        let slot = &mut self.turns[now];
         let turn = slot.as_mut().expect("given back when its work ends");
         if !turn.wait(patience)? {
             return Ok(None);
         }
         let times = turn.times()?;
         turn.start()?;
-        self.next = 1 - self.next;
+        self.next = (self.next + 1) % self.turns.len();
+        let turn = self.turns[now].as_mut().expect("as above");
         Ok(Some(Work {
             turn,
             times,
@@ -66,7 +75,8 @@ impl Turns {
     /// one has to be over, so that the card has nothing else of ours.
     pub fn free(&mut self, alone: bool, patience: Duration) -> Result<bool> {
         let end = Instant::now().checked_add(patience);
-        for i in [self.next, 1 - self.next].into_iter().take(if alone { 2 } else { 1 }) {
+        let many = self.turns.len();
+        for i in (0..if alone { many } else { 1 }).map(|i| (self.next + i) % many) {
             let turn = self.turns[i].as_mut().expect("given back when its work ends");
             let left = end.map_or(patience, |e| e.saturating_duration_since(Instant::now()));
             if !turn.wait(left)? {
@@ -276,6 +286,23 @@ impl Work<'_> {
         self.settle();
     }
 
+    /// The same, as many times as three numbers of 32 bits at `at` in `groups` say when the card comes to it. Our own programs write
+    /// them, and see to it that they are not more than the card can do.
+    ///
+    /// # Panics
+    /// When they are not in the buffer.
+    pub fn compute_by(&mut self, program: &Compute, told: &impl Pod, groups: &Buffer, at: u64) {
+        assert!(at.is_multiple_of(4) && fits(at, 12, groups.bytes()));
+        self.tell(told);
+        let (d, c) = (&self.turn.card.device, self.turn.commands);
+        // SAFETY: as in `compute`; the buffer lives until this turn is done.
+        unsafe {
+            d.cmd_bind_pipeline(c, vk::PipelineBindPoint::COMPUTE, program.pipeline);
+            d.cmd_dispatch_indirect(c, groups.buffer, at);
+        }
+        self.settle();
+    }
+
     /// Draws into an image. `clear` empties it to that color first (and its depth to farthest). `draw` says what.
     ///
     /// # Panics
@@ -444,7 +471,7 @@ impl Work<'_> {
     }
 
     /// Lets the next step see what the last one wrote.
-    fn settle(&self) {
+    pub(crate) fn settle(&self) {
         let all = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
             .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)

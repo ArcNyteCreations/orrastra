@@ -319,12 +319,59 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
 public bool march_on(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
+    Marched m = march_some<false>(f, from, way, begin, most, 0.0, cone, uint(tries), 0xffffffff);
+    if (m.how != MET) return false;
+    hit.far = m.far;
+    hit.step = m.step;
+    hit.normal = facing(f, from + way * m.far, way);
+    return true;
+}
+
+// Which way the surface faces at a place on it.
+public float3 facing(Field f, float3 p, float3 way) { return slope(f, cell_at(f, p), p, way); }
+
+Cell* cell_at(Field f, float3 p)
+{
+    int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
+    return f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
+}
+
+// Whether the surface is as near as the value says. Inside of a cut it may not be: where the cutter ends in the open, the value is how far
+// that end is, and holes seen from far away would close. Down the slope a real surface comes nearer with every step.
+bool is_there(Field f, Cell* cell, float3 p, float v, float3 way)
+{
+    for (int i = 0; i < 4 && v > 1.0e-3; i++)
+    {
+        p -= slope(f, cell, p, way) * v;
+        cell = cell_at(f, p);
+        uint owner;
+        float next = value(f, cell, p, owner).x;
+        if (next > 0.5 * v) return false;
+        v = next;
+    }
+    return true;
+}
+
+public static const uint PASSED = 0, MET = 1, PAUSED = 2;
+
+// How a march went. PASSED: there is nothing. MET: the surface is at `far`. PAUSED: it used up what it was allowed, there is nothing up
+// to `far`, and it can go on from there.
+public struct Marched { public uint how; public float far; public uint step; };
+
+// Follows a ray like march, for a while: `looks` looks at most, and no new one once it worked out so many `solids`. The ray is `wide`
+// wide where it starts, and gets `cone` wider with each millimeter. Each look brings it on by a least length, so a march that goes on
+// often enough always ends. `SURE`: it looks twice whether the surface is there, and for thin walls. The 3D view goes without that until the picture engine draws
+// it: its program would be half as large again.
+public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
+{
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
+    uint before = solids;
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
     float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
     float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
     far += 1.0e-3;
-    for (int i = 0; i < tries && far < leave; i++)
+    uint i = 0;
+    while (i < looks_most && solids - before < solids_most && far < leave)
     {
         float3 p = from + way * far;
         int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
@@ -334,16 +381,18 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
         if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
         {
             far = max(end, far + cell.start - length(p - corner - 0.5 * f.size));
+            i++;
+            looks++;
             continue;
         }
         // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a
         // wall. What a cell says holds only inside it, so no step leaves it.
         float reach = 1.5, last = 0.0, step = 0.0, old = 0.0;
-        for (; i < tries; i++)
+        for (; i < looks_most && solids - before < solids_most; i++)
         {
             uint owner;
             float2 now = value(f, cell, from + way * far, owner);
-            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * cone * far);
+            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * (wide + cone * far));
             if (reach > 1.0 && last + max(free, 0.0) < step)
             {
                 far += last - step;
@@ -360,22 +409,25 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
                     uint other;
                     float next = value(f, cell, from + way * (far + on), other).x;
                     if (abs(next) >= abs(v)) break;
+                    // free here and free there, but not all the way between: that may be a thin wall, seen from far away
+                    if (SURE && next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
                     far += on;
                     step += on;
                     owner = other;
                     v = next;
                 }
-                hit.far = far;
-                hit.step = owner;
-                hit.normal = slope(f, cell, from + way * far, way);
-                return far < leave;
+                if (!SURE || (v <= close && is_there(f, cell, from + way * far, v, way))) return { far < leave ? MET : PASSED, far, owner };
+                // on along it as before
+                free = max(v / cell.grows, 1.0e-3);
             }
             old = v;
             last = free;
-            if (far + free >= end) { far = end; break; }
+            if (far + free >= end) { far = end; step = last = 0.0; break; }
             step = far + free * reach < end ? free * reach : free;
             far += step;
         }
+        // the last step may have reached farther than was free, and nobody looked there yet
+        if (step > last) far += last - step;
     }
-    return false;
+    return { far < leave ? PAUSED : PASSED, far, 0 };
 }
