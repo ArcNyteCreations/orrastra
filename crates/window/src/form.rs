@@ -3,11 +3,12 @@
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, State, Who, search};
-use orrastra_scene::{Kind, Map, Setting, Value};
+use orrastra_scene::{Kind, Map, Setting, Value, unit_settings};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Face, Id, Numeric, Rect, TextField, Typed, Ui, rect, theme as t};
+use orrastra_ui::{Change, Face, Id, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
+use crate::side::shown_unit;
 
 pub struct Form {
     command: &'static Command,
@@ -36,6 +37,11 @@ impl Form {
             values.set("label", Value::Text(now.scene.label(object).clone()));
             // a script can pick something else while the name is being typed
             values.set("objects", Value::Text(object.clone()));
+        }
+        if command.id == "set_units" {
+            for s in unit_settings() {
+                values.set(&s.id, now.scene.unit_setting(s).clone());
+            }
         }
         Form {
             command,
@@ -234,6 +240,7 @@ impl Inside {
             (area.x, area.y) = (self.view_area.x + 10.0, self.view_area.bottom() - area.h - 10.0);
         }
         let mut over = None;
+        let units = self.units.clone();
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
@@ -270,9 +277,12 @@ impl Inside {
                     }
                     Kind::Number(r) => {
                         let x = form.values.get(&input.id).and_then(Value::number).unwrap_or_default();
-                        if let Some((x, _)) = ui.number(me, row, &input.name, x, &numeric(r, &input.unit)) {
-                            let x = if r.whole { Value::Int(x as i64) } else { x.into() };
-                            form.values.set(&input.id, x);
+                        let how = numeric(r, shown_unit(&units, &input.unit));
+                        let default = input.default.number().unwrap_or_default();
+                        if let Some(change) = ui.number(me, row, &input.name, x, &how) {
+                            let x = after(x, default, change);
+                            form.values
+                                .set(&input.id, if r.whole { Value::Int(x as i64) } else { x.into() });
                         }
                     }
                     Kind::Numbers(r) => {
@@ -280,12 +290,18 @@ impl Inside {
                             Some(l) => l.iter().filter_map(Value::number).collect(),
                             None => vec![0.0; 3],
                         };
-                        let how = numeric(r, &input.unit);
+                        let how = numeric(r, shown_unit(&units, &input.unit));
                         let w = (row.w - 8.0) / all.len().max(1) as f32;
                         for i in 0..all.len() {
                             let axis = ["X", "Y", "Z", "W"][i.min(3)];
-                            if let Some((x, _)) = ui.number(me.and(i), row.left(w), axis, all[i], &how) {
-                                all[i] = x;
+                            if let Some(change) = ui.number(me.and(i), row.left(w), axis, all[i], &how) {
+                                match change.what {
+                                    What::Row(new) if new.len() == all.len() => all = new,
+                                    _ => {
+                                        let default = input.default.list().and_then(|l| l.get(i)?.number());
+                                        all[i] = after(all[i], default.unwrap_or_default(), change);
+                                    }
+                                }
                                 form.values
                                     .set(&input.id, Value::List(all.iter().map(|x| (*x).into()).collect()));
                             }
@@ -490,15 +506,34 @@ impl Inside {
     }
 }
 
+/// What a number of a form is after the person did something to it. A form has nothing to take back but the number itself.
+fn after(x: f64, default: f64, change: Change) -> f64 {
+    match change.what {
+        What::To(to) | What::Slide { to, .. } => to,
+        What::Add(by) => x + by,
+        What::Times(by) => x * by,
+        What::Default => default,
+        What::Row(all) => all.first().copied().unwrap_or(x),
+        What::Back => x,
+    }
+}
+
 /// A range as the toolkit wants it.
-pub fn numeric<'a>(r: &orrastra_scene::Range, unit: &'a str) -> Numeric<'a> {
+pub fn numeric<'a>(r: &orrastra_scene::Range, unit: Unit<'a>) -> Numeric<'a> {
     Numeric {
         low: r.min,
         high: r.max,
         usual: r.usual,
+        // an angle turns on past its usual range
+        stops: unit.kept != "°",
         step: r.step,
         decimals: r.decimals,
         whole: r.whole,
         unit,
+        mixed: false,
+        off: None,
+        name: None,
+        along: &[],
+        group: None,
     }
 }
