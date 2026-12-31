@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Kind, Map, Range, Setting, Time, Value};
+use orrastra_scene::{Kind, Map, Range, Setting, Time, Value, kind};
 
 use super::{Args, Command, Does, Run, command, commands, maybe, objects, one_of, plain, switch, text, unknown};
 use crate::events::{SceneScript, WHEN, scene_scripts};
@@ -490,7 +490,8 @@ pub(crate) fn takes(input: &Setting) -> String {
     let takes = match &input.kind {
         Kind::Number(r) if r.whole => "a whole number".into(),
         Kind::Number(_) => "a number".into(),
-        Kind::Numbers(_) => format!("{} numbers", input.wide()),
+        // only what goes along three axes has no usual value
+        Kind::Numbers(_) => format!("{} numbers", input.default.list().map_or(3, <[_]>::len)),
         Kind::Color(_) => "red, green and blue, where 1 is white".into(),
         Kind::Object => "an object, by its id or its name".into(),
         Kind::Switch => "True or False".into(),
@@ -522,6 +523,22 @@ pub fn help(command: &Command) -> String {
         command.help.trim_end_matches('.')
     ));
     lines.extend(inputs.into_iter().map(takes));
+    let makes = command
+        .inputs
+        .iter()
+        .find(|i| *i.id == *"type")
+        .and_then(|i| kind(i.default.text()?));
+    if let Some(kind) = makes {
+        let sizes = kind.settings.iter().filter(|s| ["m", "mm"].contains(&&*s.unit));
+        let sizes: Vec<_> = sizes
+            .map(|s| format!("{}={} {}", s.id, python(&s.default), s.unit))
+            .collect();
+        lines.push(format!(
+            "It begins with {}, and stands on the ground. These are settings of its node, a {}.",
+            sizes.join(", "),
+            kind.id
+        ));
+    }
     match command.does() {
         Does::Reads => lines.push("It only answers and changes nothing.".into()),
         Does::Beyond => lines.push("It does more than change the scene, so an AI can't use it.".into()),

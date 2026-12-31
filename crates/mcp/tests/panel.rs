@@ -145,6 +145,17 @@ fn the_person_sees_allows_and_takes_back_what_an_ai_does() {
     // all of the first request goes, and what came after it
     s.click_on("Undo All");
     until(&mut s, "they are gone", |s| objects(s) == 0);
+
+    // It happened: nothing of a far row was named, though it was in the picture
+    let row = r#"{"code": "for i in range(60):\n    app.move(objects=app.add_cube(), by=[2 * i, 0, 0])"}"#;
+    ask(&mut s, &window, "run_script", row, |_| {});
+    let said = ask(&mut s, &window, "look", r#"{"from": "front"}"#, |_| {});
+    let text = said.text("text").unwrap();
+    assert!(
+        text.matches("Cube").count() >= 40 && text.contains(r#""more_seen": 20"#),
+        "{text}"
+    );
+
     s.click_on("AI programs can connect");
     until(&mut s, "it is off", |s| !s.window.desk().ai().on());
     assert!(windows(&folder.join("local/ai")).is_empty());

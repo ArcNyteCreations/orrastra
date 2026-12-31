@@ -58,7 +58,7 @@ impl Door {
             ("address", address.as_str().into()),
             ("word", word.as_str().into()),
         ]));
-        write_own(&door.paper, paper.write_short().as_bytes())?;
+        way::new_file(&door.paper)?.write_all(paper.write_short().as_bytes())?;
         let (shut, many) = (door.shut.clone(), Arc::new(AtomicUsize::new(0)));
         std::thread::Builder::new().name("ai door".into()).spawn(move || {
             while let Ok(stream) = listener.next() {
@@ -97,15 +97,6 @@ fn chance() -> String {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).expect("every system we run on has a source of chance");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// A file that only this user can read. On Windows the folder it is in says so already.
-fn write_own(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut how = fs::OpenOptions::new();
-    how.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
-    how.open(path)?.write_all(bytes)
 }
 
 fn papers(folder: &Path) -> Vec<(PathBuf, Map)> {
@@ -269,8 +260,9 @@ pub fn stay(window: &Window, agent: &str) {
 
 #[cfg(unix)]
 mod way {
+    use std::fs::File;
     use std::io;
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
     use std::time::Instant;
@@ -307,6 +299,11 @@ mod way {
         }
     }
 
+    /// A new file that only this user can read.
+    pub fn new_file(path: &Path) -> io::Result<File> {
+        File::options().write(true).create_new(true).mode(0o600).open(path)
+    }
+
     pub fn knock(address: &str) -> io::Result<Stream> {
         UnixStream::connect(address)
     }
@@ -333,20 +330,23 @@ mod way {
 mod way {
     use std::fs::File;
     use std::io;
+    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::path::Path;
     use std::ptr::null_mut;
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
-        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::{GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers,
+        PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
@@ -419,7 +419,8 @@ mod way {
         Ok(wide(&format!("D:P(A;;GA;;;{sid})")))
     }
 
-    fn make(name: &[u16], rights: &[u16], first: bool) -> io::Result<File> {
+    /// Makes a pipe or a file with these rights and no others, whatever the folder it is in allows.
+    fn with(rights: &[u16], make: impl FnOnce(&SECURITY_ATTRIBUTES) -> HANDLE) -> io::Result<File> {
         let mut told = null_mut();
         // SAFETY: `rights` ends with a zero. What comes back is given back below.
         let read = unsafe {
@@ -438,8 +439,20 @@ mod way {
             lpSecurityDescriptor: told,
             bInheritHandle: 0,
         };
+        let made = make(&security);
+        let why = io::Error::last_os_error();
+        // SAFETY: Windows made it for us to give back, and nothing uses it any more.
+        unsafe { LocalFree(told) };
+        if made == INVALID_HANDLE_VALUE {
+            return Err(why);
+        }
+        // SAFETY: it is new and only ours.
+        Ok(unsafe { File::from_raw_handle(made) })
+    }
+
+    fn pipe(name: &[u16], rights: &[u16], first: bool) -> io::Result<File> {
         // SAFETY: `name` ends with a zero, and `security` with what it points to is there until the pipe is made.
-        let pipe = unsafe {
+        with(rights, |security| unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
                 PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 },
@@ -448,23 +461,32 @@ mod way {
                 1 << 16,
                 1 << 16,
                 0,
-                &security,
+                security,
             )
-        };
-        let why = io::Error::last_os_error();
-        // SAFETY: Windows made it for us to give back, and nothing uses it any more.
-        unsafe { LocalFree(told) };
-        if pipe == INVALID_HANDLE_VALUE {
-            return Err(why);
-        }
-        // SAFETY: it is new and only ours.
-        Ok(unsafe { File::from_raw_handle(pipe) })
+        })
+    }
+
+    /// A new file that only this user can read.
+    pub fn new_file(path: &Path) -> io::Result<File> {
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `name` ends with a zero, and `security` with what it points to is there until the file is made.
+        with(&only_me()?, |security| unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                security,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                null_mut(),
+            )
+        })
     }
 
     impl Listener {
         pub fn open(address: &str) -> io::Result<Listener> {
             let (name, rights) = (wide(address), only_me()?);
-            let next = make(&name, &rights, true)?;
+            let next = pipe(&name, &rights, true)?;
             Ok(Listener { name, rights, next })
         }
 
@@ -474,7 +496,7 @@ mod way {
                 let came = unsafe { ConnectNamedPipe(self.next.as_raw_handle(), null_mut()) } != 0
                     || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32);
                 // the next one is there before this one is used, so the name is never free for others
-                let one = std::mem::replace(&mut self.next, make(&self.name, &self.rights, false)?);
+                let one = std::mem::replace(&mut self.next, pipe(&self.name, &self.rights, false)?);
                 if came {
                     return Ok(one);
                 }

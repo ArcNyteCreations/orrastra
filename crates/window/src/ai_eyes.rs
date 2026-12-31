@@ -2,7 +2,8 @@
 //! Draws pictures of the scene for AI programs. They have a way to the graphics card of their own, for as long as one takes, so
 //! the window draws on meanwhile, and an AI can look from where the person doesn't.
 
-use std::collections::HashMap;
+use std::cmp::Ordering::Equal;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,7 +15,7 @@ use orrastra_core::{Desk, Jobs, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Engine, Wrong};
 use orrastra_scene::{Map, Name, Value};
-use orrastra_view::{Parts, Shown, Surfaces, Viewer};
+use orrastra_view::{Part, Parts, Shown, Surfaces, Viewer};
 
 use crate::view::eye_of;
 
@@ -22,6 +23,8 @@ use crate::view::eye_of;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Rows and columns of the rays that tell what is where in the picture, and how many shapes all of them may be tried on.
 const RAYS: [usize; 2] = [16, 24];
+/// What none of them met gets so many of its own each way, over the place it takes in the picture.
+const CLOSER: usize = 5;
 const TRIES: usize = 40_000_000;
 /// Objects that are named.
 const NAMED: usize = 40;
@@ -116,12 +119,55 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         }
     }
     let all = (rows * columns) as f64;
-    let mut seen: Vec<_> = hits.iter().collect();
-    seen.sort_by_key(|(id, (many, _))| (std::cmp::Reverse(*many), Name::clone(id)));
+    let mut seen: HashMap<&Name, (f64, [f64; 2])> = hits
+        .into_iter()
+        .map(|(id, (many, at))| (id, (many as f64 / all, at.map(|x| x / many as f64))))
+        .collect();
+    // It happened: the legs of a table and a far row of cubes were in the picture, but between the rays
+    let eye = eye_of(&camera);
+    let edge = [wide, 1.0];
+    let missed = parts.all.iter().filter(|part| !seen.contains_key(&part.object));
+    let mut missed: Vec<_> = missed
+        .filter_map(|part| {
+            let [low, high] = eye.bounds(part)?;
+            let low: [f64; 2] = std::array::from_fn(|i| low[i].max(-edge[i]));
+            let long: [f64; 2] = std::array::from_fn(|i| high[i].min(edge[i]) - low[i]);
+            (long[0] >= 0.0 && long[1] >= 0.0).then_some((part, low, long))
+        })
+        .collect();
+    let first =
+        |(part, _, long): &(&Arc<Part>, [f64; 2], [f64; 2])| (shot.on.contains(&part.object), long[0] * long[1]);
+    missed.sort_by(|a, b| first(b).partial_cmp(&first(a)).unwrap_or(Equal));
+    let each = CLOSER * CLOSER;
+    let pixel = 1.0 / f64::from(size[1]);
+    for (part, low, long) in missed.into_iter().take(TRIES / each / parts.all.len().max(1)) {
+        let slack = camera.wide((long[0].max(long[1]) / (2 * CLOSER) as f64).max(pixel));
+        let (mut many, mut at) = (0, [0.0; 2]);
+        for i in 0..each {
+            let step = [i % CLOSER, i / CLOSER].map(|i| (i as f64 + 0.5) / CLOSER as f64);
+            let place: [f64; 2] = std::array::from_fn(|k| low[k] + long[k] * step[k]);
+            let [from, way] = camera.ray(place);
+            if parts
+                .hit_of(from, way, slack, |_| true)
+                .is_some_and(|(_, hit)| hit.object == part.object)
+            {
+                many += 1;
+                at = [at[0] + (place[0] / wide + 1.0) / 2.0, at[1] + (1.0 - place[1]) / 2.0];
+            }
+        }
+        if many > 0 {
+            let share = long[0] * long[1] / (4.0 * wide) * many as f64 / each as f64;
+            seen.insert(&part.object, (share, at.map(|x| x / many as f64)));
+        }
+    }
+    let is_seen: HashSet<&Name> = seen.keys().copied().collect();
+    let mut seen: Vec<_> = seen.into_iter().collect();
+    seen.sort_by(|(a, (more, _)), (b, (less, _))| less.total_cmp(more).then_with(|| a.cmp(b)));
+    let many = seen.len();
     let round = |x: f64| (x * 100.0).round() / 100.0;
-    let seen = seen.into_iter().take(NAMED).map(|(id, (many, at))| {
-        let at = at.map(|x| Value::from(round(x / *many as f64)));
-        let part = ("part_of_picture", round(*many as f64 / all).into());
+    let seen = seen.into_iter().take(NAMED).map(|(id, (share, at))| {
+        let at = at.map(|x| Value::from(round(x)));
+        let part = ("part_of_picture", ((share * 1e4).round() / 1e4).into());
         let one = [
             ("object", called(id).as_str().into()),
             part,
@@ -131,6 +177,9 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
     });
     let mut about = Map::default();
     about.set("seen", Value::List(seen.collect()));
+    if many > NAMED {
+        about.set("more_seen", ((many - NAMED) as f64).into());
+    }
     // what was asked for and is not there says why, or an AI believes the picture
     let why = |id: &Name| {
         let Some(part) = parts.places.get(id).map(|i| &parts.all[*i as usize]) else {
@@ -152,7 +201,7 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         .on
         .iter()
         .take(NAMED)
-        .filter(|id| !hits.contains_key(id))
+        .filter(|id| !is_seen.contains(id))
         .map(|id| (called(id).as_str().into(), why(id).into()))
         .collect();
     if !missing.is_empty() {
