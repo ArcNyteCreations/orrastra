@@ -5,6 +5,7 @@
 //! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
+mod bevel;
 mod deform;
 mod gauge;
 mod grid;
@@ -22,9 +23,10 @@ mod written;
 
 use anyhow::{Result, ensure};
 
+pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
-pub use handles::{Course, Eye, Handle, HandleKind, Kinds, Reached, Standing, Twin};
+pub use handles::{Beveled, Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Reached, Standing, Twin, Unbeveled};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,

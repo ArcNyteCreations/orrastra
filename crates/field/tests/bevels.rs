@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Bevels on edges that were picked, held against a ball or a flat cut that is worked out another way.
+
+#[allow(dead_code)]
+mod dice;
+
+use std::sync::Arc;
+
+use dice::{Dice, block};
+use orrastra_field::{
+    Beveled, Bevels, Contour, Eye, Gauge, HandleKind, Kinds, Made, Operation, Pulled, Reached, Seam, Shape, ShapeKind,
+    Twin, add, cross, long, scale, sub, turned, unit,
+};
+
+type P3 = [f64; 3];
+
+fn named(kind: ShapeKind, by: &str) -> Arc<Shape> {
+    Shape::new(kind, &by.into())
+}
+
+fn cube(at: P3, half: P3, by: &str) -> Arc<Shape> {
+    named(ShapeKind::Pulled(Pulled { at, ..block(half) }), by)
+}
+
+fn joined(a: &Arc<Shape>, b: Vec<Arc<Shape>>, how: Operation, by: &str) -> Arc<Shape> {
+    let (a, seam) = (a.clone(), Seam::SHARP);
+    named(ShapeKind::Joined { a, b, how, seam }, by)
+}
+
+/// The edge at a place, looked at from outside of it.
+fn edge(twin: &Twin, at: P3, from: P3) -> Reached {
+    let ahead = unit(sub(at, from));
+    let right = unit(cross(ahead, [0.31, 0.2, 0.9]));
+    let eye = Eye {
+        from,
+        right: scale(right, 1e3),
+        up: scale(cross(right, ahead), 1e3),
+        ahead,
+        flat: false,
+    };
+    let kinds = Kinds {
+        points: false,
+        edges: true,
+        faces: false,
+    };
+    let all = twin.under(&eye, [0.0; 2], 4.0, kinds);
+    let near = |r: &Reached| long(sub(r.at, at));
+    let found = all.into_iter().filter(|r| r.handle.kind == HandleKind::Edge);
+    found
+        .min_by(|a, b| near(a).total_cmp(&near(b)))
+        .expect("an edge is there")
+}
+
+fn round(size: f64) -> Bevels {
+    Bevels {
+        size,
+        flat: false,
+        ratio: 1.0,
+        held: true,
+    }
+}
+
+fn flat(size: f64) -> Bevels {
+    Bevels {
+        flat: true,
+        ..round(size)
+    }
+}
+
+/// The shape with its bevels, as the step does it.
+fn put_on(shape: &Arc<Shape>, made: &Made, by: &str) -> Arc<Shape> {
+    let some = |outside: bool| -> Vec<Arc<Shape>> {
+        let all = made.all.iter().filter(|b| b.outside == outside);
+        all.map(|b: &Beveled| named(ShapeKind::Bevel(Box::new(b.bevel.clone())), by))
+            .collect()
+    };
+    let mut shape = shape.clone();
+    for (outside, how) in [(false, Operation::Union), (true, Operation::Subtract)] {
+        let b = some(outside);
+        if !b.is_empty() {
+            shape = joined(&shape, b, how, by);
+        }
+    }
+    shape
+}
+
+fn beveled(shape: &Arc<Shape>, at: &[(P3, P3)], want: Bevels, by: &str) -> (Arc<Shape>, Made) {
+    let twin = Twin::new(shape);
+    let edges: Vec<Reached> = at.iter().map(|(at, from)| edge(&twin, *at, *from)).collect();
+    let names: Vec<_> = edges.iter().map(|e| (&e.handle, e.on, e.rest)).collect();
+    let made = twin.bevels(&names, want);
+    assert!(made.without.is_empty(), "{:?}", made.without);
+    (put_on(shape, &made, by), made)
+}
+
+/// What a round has to be: wherever there is new surface, a ball of that size touches it from inside and just fits into the sharp shape,
+/// or for a filled one from outside. Gives the worst it is off and how many places were looked at.
+fn balls(sharp: &Arc<Shape>, made: &Arc<Shape>, all: &Made, near: &[P3], r: f64, wide: f64) -> (f64, usize) {
+    let (sharp, made) = (Gauge::new(sharp), Gauge::new(made));
+    let (mut sharp, mut made, mut dice) = (sharp.probe(), made.probe(), Dice(3));
+    let (mut worst, mut many) = (0f64, 0);
+    for i in 0..4000 {
+        let mut p = add(near[i % near.len()], dice.place(1.5 * wide));
+        for _ in 0..60 {
+            let v = made.value(p);
+            p = sub(p, scale(made.normal(p, 1e-8), v));
+        }
+        let (v, n) = (made.value(p), made.normal(p, 1e-8));
+        let old = sharp.value(p);
+        if v.abs() > 1e-10 || old.abs() < 0.002 * r || long(sub(p, near[i % near.len()])) > 3.0 * wide {
+            continue;
+        }
+        // a wall it runs into comes to light under it
+        let ends = |b: &Beveled| b.bevel.ends.iter().flatten().any(|e| e.wall.look(p).0.abs() < 1e-6);
+        if all.all.iter().any(ends) {
+            continue;
+        }
+        many += 1;
+        let side = old.signum();
+        let middle = add(p, scale(n, side * r));
+        // it touches both walls of an edge, or a wall and the round of another edge
+        let walls = |b: &Beveled| {
+            let off = b.bevel.walls.map(|w| (w.look(middle).0 + r).abs());
+            off[0].max(off[1])
+        };
+        let edge = all
+            .all
+            .iter()
+            .filter(|b| b.outside == (side < 0.0))
+            .map(walls)
+            .fold(f64::INFINITY, f64::min);
+        // a round that is filled in goes on where the outside edge beside it was cut off
+        let rolls = |b: &Beveled| {
+            let to = if b.outside { r } else { -r };
+            let middle = add(p, scale(n, to));
+            let [x, y] = b.bevel.walls.map(|w| w.look(middle).0 + r);
+            let walls = b
+                .bevel
+                .ends
+                .iter()
+                .flatten()
+                .map(|e| (e.wall.look(middle).0.abs() - r).abs());
+            (x.hypot(y) - 2.0 * r).abs().max(walls.fold(f64::INFINITY, f64::min))
+        };
+        let off = all.all.iter().map(rolls).fold(edge, f64::min);
+        worst = worst.max(off);
+    }
+    (worst, many)
+}
+
+/// Nowhere may the value jump, for a ray would go through there.
+#[track_caller]
+fn is_even(shape: &Arc<Shape>, near: &[P3], r: f64) {
+    let gauge = Gauge::new(shape);
+    let (mut probe, mut dice) = (gauge.probe(), Dice(7));
+    for i in 0..30_000 {
+        let p = add(near[i % near.len()], dice.place(2.5 * r));
+        let q = add(p, dice.place(1e-3 * r));
+        let (a, b) = (probe.value(p), probe.value(q));
+        assert!(
+            (a - b).abs() <= 1.5 * long(sub(p, q)) + 1e-9,
+            "jumps from {a} to {b} at {p:?}, {q:?}"
+        );
+    }
+}
+
+#[track_caller]
+fn check(shape: &Arc<Shape>, at: &[(P3, P3)], r: f64) -> Made {
+    check_at(shape, at, r, r)
+}
+
+/// The same when a round of `asked` comes out at `r`.
+#[track_caller]
+fn check_at(shape: &Arc<Shape>, at: &[(P3, P3)], asked: f64, r: f64) -> Made {
+    let (new, made) = beveled(shape, at, round(asked), "b");
+    let mut near: Vec<P3> = made
+        .all
+        .iter()
+        .flat_map(|b| b.bevel.stops.iter().map(|s| s.at))
+        .collect();
+    near.extend(at.iter().map(|(p, _)| *p));
+    is_even(&new, &near, r);
+    let (worst, many) = balls(shape, &new, &made, &near, r, asked);
+    assert!(many > 10 && worst < 1e-3 * r, "off by {worst} of {r}, {many} places");
+    made
+}
+
+/// The middles of the edges of a box, each with a place to look at it from.
+fn edges(at: P3, half: P3) -> Vec<(P3, P3)> {
+    let mut all = vec![];
+    for k in 0..3 {
+        for i in 0..4 {
+            let mut out = [0.0; 3];
+            out[(k + 1) % 3] = if i & 1 == 0 { 1.0 } else { -1.0 };
+            out[(k + 2) % 3] = if i & 2 == 0 { 1.0 } else { -1.0 };
+            let p = add(at, [0, 1, 2].map(|i| out[i] * half[i]));
+            all.push((p, add(p, scale(out, 0.1))));
+        }
+    }
+    all
+}
+
+#[test]
+fn rounds_of_a_cube_are_those_of_a_ball() {
+    let half = [0.03, 0.02, 0.01];
+    let shape = cube([0.0; 3], half, "a");
+    let all = edges([0.0; 3], half);
+    for some in [&all[..], &all[..1], &all[..5], &all[3..9]] {
+        check(&shape, some, 0.004);
+    }
+    // so thin that the rounds of its two sides nearly touch
+    let half = [0.03, 0.02, 0.0021];
+    let shape = cube([0.0; 3], half, "a");
+    let all = edges([0.0; 3], half);
+    check(&shape, &all, 0.002);
+    check(&shape, &all[..9], 0.002);
+}
+
+/// A plate with a block on it and a pocket in it: outside edges that run into a wall, inside edges, and corners of both.
+fn plate() -> Arc<Shape> {
+    let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
+    let with = joined(
+        &plate,
+        vec![cube([-0.02, 0.0, 0.015], [0.01, 0.015, 0.01], "block")],
+        Operation::Union,
+        "add",
+    );
+    joined(
+        &with,
+        vec![cube([0.02, 0.0, 0.01], [0.01, 0.015, 0.006], "pocket")],
+        Operation::Subtract,
+        "cut",
+    )
+}
+
+#[test]
+fn rounds_beside_a_wall_and_in_a_pocket_are_those_of_a_ball() {
+    let shape = plate();
+    // the foot of the block, and its upright edges
+    let foot: Vec<_> = [
+        [-0.03, 0.0, 0.01],
+        [-0.01, 0.0, 0.01],
+        [-0.02, 0.015, 0.01],
+        [-0.02, -0.015, 0.01],
+    ]
+    .map(|p: P3| (p, add(p, [8.0 * (p[0] + 0.02), 8.0 * p[1], 0.1])))
+    .into();
+    let upright: Vec<_> = [
+        [-0.03, 0.015, 0.018],
+        [-0.01, 0.015, 0.018],
+        [-0.03, -0.015, 0.018],
+        [-0.01, -0.015, 0.018],
+    ]
+    .map(|p: P3| (p, add(p, [8.0 * (p[0] + 0.02), 8.0 * p[1], 0.0])))
+    .into();
+    // the floor of the pocket, its upright edges, and its rim
+    let floor: Vec<_> = [
+        [0.03, 0.0, 0.004],
+        [0.01, 0.0, 0.004],
+        [0.02, 0.015, 0.004],
+        [0.02, -0.015, 0.004],
+    ]
+    .map(|p: P3| (p, [0.02, 0.0, 0.05]))
+    .into();
+    let inside: Vec<_> = [
+        [0.03, 0.015, 0.007],
+        [0.01, 0.015, 0.007],
+        [0.03, -0.015, 0.007],
+        [0.01, -0.015, 0.007],
+    ]
+    .map(|p: P3| (p, [0.02, 0.0, 0.03]))
+    .into();
+    let rim: Vec<_> = [
+        [0.03, 0.0, 0.01],
+        [0.01, 0.0, 0.01],
+        [0.02, 0.015, 0.01],
+        [0.02, -0.015, 0.01],
+    ]
+    .map(|p: P3| (p, add(p, [0.0, 0.0, 0.1])))
+    .into();
+    for some in [
+        foot.clone(),
+        upright.clone(),
+        [foot.clone(), upright.clone()].concat(),
+        [foot[..2].to_vec(), upright[..3].to_vec()].concat(),
+        floor.clone(),
+        inside.clone(),
+        [floor.clone(), inside.clone()].concat(),
+        rim.clone(),
+        [rim, inside, floor].concat(),
+    ] {
+        check(&shape, &some, 0.002);
+    }
+}
+
+/// Two walls at any angle, an outside edge and an inside one, both leaning against the ends of the edge.
+#[test]
+fn a_round_has_the_size_asked_for_at_any_angle() {
+    for degrees in [30.0f64, 60.0, 90.0, 120.0, 160.0, 200.0, 250.0, 310.0] {
+        let (ball, back) = (0.002f64, 0.004 / (0.5 * (180.0 - degrees).to_radians()).tan().abs());
+        let r = ball.min(back);
+        // the corner is at 0, one wall along X and the other at this angle from it, all of it within 0.05
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let mut line = vec![[0.0, 0.0], [0.05, 0.0]];
+        for (x, y, at) in [
+            (0.05, 0.05, 45.0),
+            (-0.05, 0.05, 135.0),
+            (-0.05, -0.05, 225.0),
+            (0.05, -0.05, 315.0),
+        ] {
+            if at < degrees {
+                line.push([x, y]);
+            }
+        }
+        let far = 0.05 / f64::max(sin.abs(), cos.abs());
+        line.push([far * cos, far * sin]);
+        let solid = Pulled {
+            outline: Contour::Drawn(line),
+            ..block([0.05, 0.05, 0.02])
+        };
+        let shape = named(ShapeKind::Pulled(solid), "a");
+        let out = 0.5 * degrees.to_radians() + std::f64::consts::PI;
+        let at = [0.0, 0.0, 0.001];
+        let made = check_at(&shape, &[(at, [0.1 * out.cos(), 0.1 * out.sin(), 0.01])], ball, r);
+        // where they meet in a blade it goes back two sizes and no farther
+        assert!((made.all[0].bevel.stops[0].size - r).abs() < 1e-9);
+    }
+}
+
+/// A pin on a plate and a hole through it, a slanted hole, and two that cross.
+#[test]
+fn rounds_of_pins_and_holes_are_those_of_a_ball() {
+    let pin = |at: P3, degrees: P3, r: f64, tall: f64, by: &str| {
+        let outline = Contour::Circle;
+        named(
+            ShapeKind::Pulled(Pulled {
+                at,
+                degrees,
+                outline,
+                ..block([r, r, tall])
+            }),
+            by,
+        )
+    };
+    let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
+    let with = joined(
+        &plate,
+        vec![pin([-0.02, 0.0, 0.02], [0.0; 3], 0.01, 0.01, "pin")],
+        Operation::Union,
+        "add",
+    );
+    let hole = pin([0.02, 0.0, 0.0], [0.0; 3], 0.01, 0.02, "hole");
+    let shape = joined(&with, vec![hole], Operation::Subtract, "cut");
+    let up = |p: P3| (p, add(p, [0.0, 0.03, 0.1]));
+    check(&shape, &[up([-0.02, 0.01, 0.03])], 0.002);
+    check(&shape, &[up([-0.02, 0.01, 0.01])], 0.002);
+    check(&shape, &[up([0.02, 0.01, 0.01])], 0.002);
+    let hole = pin([0.02, 0.0, 0.0], [10.0, 15.0, 0.0], 0.01, 0.05, "hole");
+    let shape = joined(&plate, vec![hole.clone()], Operation::Subtract, "cut");
+    let [x, _, axis] = turned([10.0, 15.0, 0.0]);
+    let beside = add([0.02, 0.0, 0.0], scale(x, 0.01));
+    let top = add(beside, scale(axis, (0.01 - beside[2]) / axis[2]));
+    let twin = Twin::new(&shape);
+    let near = edge(&twin, top, add(top, [0.03, 0.0, 0.05])).at;
+    check(&shape, &[(near, add(near, [0.03, 0.0, 0.05]))], 0.002);
+    let bar = pin([0.0; 3], [0.0, 90.0, 0.0], 0.01, 0.04, "bar");
+    let shape = joined(
+        &bar,
+        vec![pin([0.0; 3], [0.0; 3], 0.006, 0.03, "hole")],
+        Operation::Subtract,
+        "cut",
+    );
+    let at = [0.006, 0.0, 0.01];
+    check(&shape, &[(at, [0.03, 0.0, 0.05])], 0.0015);
+}
+
+/// A slot through the middle of an edge, a wall between two slots, and a bevel put on in one step or in several.
+#[test]
+fn a_wall_stays_and_a_split_edge_has_a_bevel_on_both_halves() {
+    let plate = cube([0.0; 3], [0.05, 0.05, 0.01], "plate");
+    let slot = cube([0.0, 0.05, 0.01], [0.005, 0.01, 0.004], "slot");
+    let shape = joined(&plate, vec![slot], Operation::Subtract, "cut");
+    let up = |p: P3| (p, add(p, [0.0, 0.05, 0.1]));
+    let made = check(&shape, &[up([0.02, 0.05, 0.01])], 0.002);
+    assert_eq!(made.all.len(), 2, "one on each side of the slot");
+    let one = check(&shape, &[up([0.02, 0.05, 0.01]), up([-0.02, 0.05, 0.01])], 0.002);
+    assert_eq!(one.all.len(), 2, "both halves picked are still two");
+    for wall in [0.006, 0.003, 0.0005, 0.00002] {
+        let slots = [-1.0, 1.0].map(|side| {
+            let at = [side * (0.01 + 0.5 * wall), 0.0, 0.01];
+            cube(at, [0.01, 0.03, 0.006], if side < 0.0 { "left" } else { "right" })
+        });
+        let shape = joined(&plate, slots.into(), Operation::Subtract, "cut");
+        let top = |x: f64| ([x, 0.0, 0.01], [3.0 * x, 0.0, 0.1]);
+        let (new, made) = beveled(&shape, &[top(0.5 * wall), top(-0.5 * wall)], round(0.002), "b");
+        let height = {
+            let gauge = Gauge::new(&new);
+            let hit = gauge.probe().hit([0.0, 0.0, 0.05], [0.0, 0.0, -1.0], 1.0).unwrap();
+            hit.at[2]
+        };
+        assert!((height - 0.01).abs() < 1e-6, "{wall} is {height} high");
+        let least = made.least.map_or(0.002, |(_, size)| size);
+        assert!((least - (0.5 * wall).min(0.002)).abs() < 1e-6, "{least}");
+        let near: Vec<P3> = made
+            .all
+            .iter()
+            .flat_map(|b| b.bevel.stops.iter().map(|s| s.at))
+            .collect();
+        is_even(&new, &near, 0.002);
+    }
+}
+
+/// Each of the edges in a step of its own, in either order, comes out as all of them in one.
+#[test]
+fn which_bevel_was_first_does_not_show() {
+    let half = [0.03, 0.02, 0.01];
+    let shape = cube([0.0; 3], half, "a");
+    let corner: Vec<_> = edges([0.0; 3], half)
+        .into_iter()
+        .filter(|(p, _)| p.iter().zip(half).filter(|(x, h)| (*x - h).abs() < 1e-9).count() == 2)
+        .collect();
+    assert_eq!(corner.len(), 3);
+    let steps = |order: [usize; 3], size: [f64; 3], want: fn(f64) -> Bevels| {
+        order.iter().fold(shape.clone(), |shape, i| {
+            beveled(&shape, &corner[*i..=*i], want(size[*i]), ["x", "y", "z"][*i]).0
+        })
+    };
+    let off = |a: &Arc<Shape>, b: &Arc<Shape>| {
+        let (a, b, mut dice) = (Gauge::new(a), Gauge::new(b), Dice(5));
+        let (mut a, mut b, mut worst) = (a.probe(), b.probe(), 0f64);
+        for _ in 0..20_000 {
+            let p = add(half, dice.place(0.008));
+            // away from the surface a value only says how far it is at least
+            let (a, b) = (a.value(p), b.value(p));
+            if a.abs().min(b.abs()) < 1e-4 {
+                worst = worst.max((a - b).abs());
+            }
+        }
+        worst
+    };
+    for (size, want, most) in [
+        ([0.004; 3], round as fn(f64) -> Bevels, 1e-9),
+        ([0.004; 3], flat, 1e-9),
+        ([0.001, 0.004, 0.002], round, 5e-5),
+        ([0.001, 0.004, 0.002], flat, 5e-5),
+    ] {
+        let (first, last) = (steps([0, 1, 2], size, want), steps([2, 1, 0], size, want));
+        let far = off(&first, &last);
+        assert!(far < most, "off by {far}");
+        is_even(&first, &[half], 0.004);
+        if size[0] == size[1] {
+            let one = beveled(&shape, &corner, want(size[0]), "b").0;
+            assert!(off(&one, &first) < most);
+        }
+    }
+}

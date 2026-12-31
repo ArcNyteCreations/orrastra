@@ -72,6 +72,7 @@ enum Kind {
     Cubic,
     Edge,
     Rim,
+    Bevel,
     /// Joins what was put aside with what is in hand.
     Join = 32,
     Shell,
@@ -1088,6 +1089,14 @@ impl Writer<'_> {
                     Kind::Rim,
                     vec![radius * k, size * k, on(*hole), on(*flat), on(*outside)],
                 )
+            }
+            Leaf::Bevel(bevel) => {
+                let middle = bevel.of.middle();
+                at = f.turned(middle, Spot::HERE.axes);
+                cost += 6 + bevel.of.stops.len() as u32 / 4;
+                let rows = bevel.of.rows(middle, k);
+                let first = self.data(rows.into_iter().map(|row| row.map(|x| x as f32)).collect());
+                (Kind::Bevel, vec![first])
             }
         };
         self.push(step(kind as u32 | bits, &at, &numbers, joint.size, joint.deep), cost)

@@ -2,6 +2,7 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
+use crate::bevel::Bevel;
 use crate::deform::Deform;
 use crate::nurbs::Surface;
 use crate::sweep::Sweep;
@@ -80,6 +81,8 @@ pub enum ShapeKind {
         flat: bool,
         outside: bool,
     },
+    /// What a bevel along an edge takes off, or fills in.
+    Bevel(Box<Bevel>),
     /// Between two shapes: `amount` 0 is `a`, 1 is `b`. `grown` moves the surface out.
     Between {
         a: Arc<Shape>,

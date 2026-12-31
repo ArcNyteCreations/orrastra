@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a bevel takes off along one edge, or fills in where the edge is an inside one: the space between the two walls that meet there
+//! and the round or flat that takes the place of the edge. shaders/bevel.slang gives the same answers.
+//!
+//! The round is that of a ball which touches both walls, at whatever angle they meet. Its size can change along the edge. Where the
+//! edge ends, a third wall stands, and the edges it makes with the first two may have bevels as well. All that ends in one corner works
+//! out the finished corner from its three walls in the same way, so the pieces fit whichever was made first.
+
+use crate::vec3::{Real, add, cross, dot, long, scale, sub, unit};
+
+type P3 = [f64; 3];
+/// Four numbers as the card reads them.
+pub(crate) type Row<T> = [T; 4];
+
+/// A flat or round wall that goes on without an end: a plane, a cylinder or a cone. Its value is `round` times the distance from the
+/// surface of the cylinder of this radius along `way`, and the rest of it goes up along `way`. A plane has `round` 0 and faces `way`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub at: P3,
+    pub way: P3,
+    pub radius: f64,
+    pub round: f64,
+}
+
+/// A place on the edge, and how large the bevel is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BevelStop {
+    pub at: P3,
+    pub size: f64,
+}
+
+/// How the three walls of a corner make up what is solid there, and how the bevels of its three edges come together. For an inside edge
+/// that is said of the air.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    /// In all three. Each bevel runs out to the end.
+    All,
+    /// In all three, with rounds of one size: a ball stands in the corner.
+    Ball,
+    /// In all three, with rounds of unlike sizes: that of the first two walls is the largest, and the others roll over it.
+    Over,
+    /// The same when that of the first and third is.
+    OverFirst,
+    /// The same when that of the second and third is.
+    OverSecond,
+    /// In the two of the edge, or in the third: the edge runs into a wall.
+    OrThird,
+    /// In the second, and in the first or the third: the edge turns inward and goes on along the second.
+    OnSecond,
+    /// The same with first and second swapped.
+    OnFirst,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 8] = [
+        Corner::All,
+        Corner::Ball,
+        Corner::Over,
+        Corner::OverFirst,
+        Corner::OverSecond,
+        Corner::OrThird,
+        Corner::OnSecond,
+        Corner::OnFirst,
+    ];
+
+    fn is_in_all(self) -> bool {
+        self as u8 <= Corner::OverSecond as u8
+    }
+}
+
+/// How a bevel ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BevelEnd {
+    pub wall: Wall,
+    pub corner: Corner,
+    /// Of the bevel between the first wall and this one: how far it goes on each of the two. Then between the second and this one.
+    /// 0: none there. Below 0: a flat one.
+    pub beside: [[f64; 2]; 2],
+    /// Where three flat bevels meet: the way out of the triangle there, and how far out it lies.
+    pub triangle: Option<(P3, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bevel {
+    /// They face away from what is taken off or filled in.
+    pub walls: [Wall; 2],
+    pub flat: bool,
+    /// How much farther it goes on the second wall than on the first. Only of a flat one.
+    pub ratio: f64,
+    /// Along the edge. Closed, the last goes on to the first.
+    pub stops: Vec<BevelStop>,
+    pub ends: Option<[BevelEnd; 2]>,
+}
+
+/// Before the stops.
+const HEAD: usize = 14;
+
+impl Wall {
+    pub fn plane(at: P3, way: P3) -> Wall {
+        let (radius, round) = (0.0, 0.0);
+        Wall { at, way, radius, round }
+    }
+
+    /// The other side of it.
+    pub fn flipped(self) -> Wall {
+        Wall {
+            way: scale(self.way, -1.0),
+            round: -self.round,
+            ..self
+        }
+    }
+
+    pub fn is_flat(&self) -> bool {
+        self.round == 0.0
+    }
+
+    fn rows(&self, middle: P3, by: f64) -> [Row<f64>; 2] {
+        let at = scale(sub(self.at, middle), by);
+        [with(at, self.radius * by), with(self.way, self.round)]
+    }
+
+    /// How far a place is from it, below 0 inside, and which way that grows.
+    pub fn look(&self, p: P3) -> (f64, P3) {
+        let seen = wall(&self.rows([0.0; 3], 1.0), p);
+        (seen.v, seen.g)
+    }
+}
+
+fn with([x, y, z]: P3, w: f64) -> Row<f64> {
+    [x, y, z, w]
+}
+
+impl Bevel {
+    /// The box around it.
+    pub(crate) fn bounds(&self) -> [P3; 2] {
+        let [far, more] = self.reach();
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for stop in &self.stops {
+            let r = far * stop.size + more;
+            low = std::array::from_fn(|i| low[i].min(stop.at[i] - r));
+            high = std::array::from_fn(|i| high[i].max(stop.at[i] + r));
+        }
+        [low, high]
+    }
+
+    pub(crate) fn middle(&self) -> P3 {
+        let [low, high] = self.bounds();
+        scale(add(low, high), 0.5)
+    }
+
+    /// How far from the edge it can be, in sizes, and what comes to that because the edge is given by straight pieces.
+    fn reach(&self) -> [f64; 2] {
+        let n = self.stops.len();
+        let (mut far, mut more) = (1.0f64, 0.0f64);
+        for i in 0..n {
+            let [a, b] = [i, (i + 1) % n].map(|i| self.stops[i].at);
+            let ways = self.walls.map(|w| w.look(a).1);
+            // how far a ball of size 1 touches from the edge
+            let along = ((1.0 - dot(ways[0], ways[1])) / (1.0 + dot(ways[0], ways[1])).max(1e-6)).sqrt();
+            far = far.max(if self.flat { self.ratio } else { along });
+            if i + 1 < n || self.ends.is_none() {
+                let half = scale(add(a, b), 0.5);
+                more = self.walls.iter().map(|w| w.look(half).0.abs()).fold(more, f64::max);
+            }
+        }
+        // a larger one that ends in the same corner is rolled over by this one there
+        for (end, stop) in self.ends.iter().flatten().zip([0, n - 1]) {
+            let most = end.beside.iter().flatten().fold(0.0f64, |m, x| m.max(x.abs()));
+            if most > self.stops[stop].size {
+                more = more.max(2.0 * most);
+            }
+        }
+        // beside a wall that leans the end of it lies farther from the end of the edge
+        [1.6 * far, 1.5 * more + 1e-6 * far * self.most()]
+    }
+
+    fn most(&self) -> f64 {
+        self.stops.iter().map(|s| s.size).fold(0.0, f64::max)
+    }
+
+    /// As [`value`] reads it: around `middle`, with all lengths times `by`.
+    pub(crate) fn rows(&self, middle: P3, by: f64) -> Vec<Row<f64>> {
+        let [far, more] = self.reach();
+        let corner = |i: usize| self.ends.map_or(0.0, |ends| 1.0 + f64::from(ends[i].corner as u8));
+        let on = |yes: bool| if yes { 1.0 } else { 0.0 };
+        let mut rows = vec![
+            [
+                self.stops.len() as f64,
+                on(self.ends.is_none()),
+                on(self.flat),
+                self.ratio,
+            ],
+            [far, more * by, corner(0), corner(1)],
+        ];
+        self.walls.iter().for_each(|w| rows.extend(w.rows(middle, by)));
+        for i in 0..2 {
+            let Some(ends) = &self.ends else {
+                rows.extend([[0.0; 4]; 4]);
+                continue;
+            };
+            let [[a, b], [c, d]] = ends[i].beside;
+            rows.extend(ends[i].wall.rows(middle, by));
+            rows.push([a * by, b * by, c * by, d * by]);
+            rows.push(
+                ends[i]
+                    .triangle
+                    .map_or([0.0; 4], |(way, far)| with(way, (far - dot(way, middle)) * by)),
+            );
+        }
+        debug_assert_eq!(rows.len(), HEAD);
+        rows.extend(
+            self.stops
+                .iter()
+                .map(|s| with(scale(sub(s.at, middle), by), s.size * by)),
+        );
+        rows
+    }
+}
+
+/// How far a place is from something and which way that grows. `v` is as if every wall were flat, `real` as it is.
+#[derive(Clone, Copy)]
+struct Seen<T> {
+    v: T,
+    real: T,
+    g: [T; 3],
+}
+
+impl<T: Real> Seen<T> {
+    fn new(v: T, g: [T; 3]) -> Seen<T> {
+        Seen { v, real: v, g }
+    }
+
+    fn turned(self) -> Seen<T> {
+        let minus = T::of(-1.0);
+        Seen {
+            v: self.v * minus,
+            real: self.real * minus,
+            g: scale(self.g, minus),
+        }
+    }
+
+    fn or_more(self, o: Seen<T>) -> Seen<T> {
+        Seen {
+            real: self.real.max(o.real),
+            ..if self.v >= o.v { self } else { o }
+        }
+    }
+}
+
+fn wall<T: Real>([a, b]: &[Row<T>; 2], p: [T; 3]) -> Seen<T> {
+    let (way, round) = ([b[0], b[1], b[2]], b[3]);
+    let off = sub(p, [a[0], a[1], a[2]]);
+    let up = dot(off, way);
+    if round == T::of(0.0) {
+        return Seen::new(up, way);
+    }
+    let out = sub(off, scale(way, up));
+    let far = long(out).max(T::of(1e-12));
+    let rise = (T::of(1.0) - round * round).max(T::of(0.0)).sqrt();
+    let g = add(scale(out, round / far), scale(way, rise));
+    Seen::new(round * (far - a[3]) + rise * up, g)
+}
+
+/// What is in both, with a bevel where the two meet that goes so far on each of them. 0: none. Below 0: a flat one.
+fn both<T: Real>(a: Seen<T>, b: Seen<T>, [on_a, on_b]: [T; 2]) -> Seen<T> {
+    let none = T::of(0.0);
+    let sharp = a.or_more(b);
+    if on_a == none {
+        return sharp;
+    }
+    let c = dot(a.g, b.g);
+    let square = (T::of(1.0) - c * c).max(T::of(1e-6));
+    if on_a < none {
+        let g = sub(
+            [none; 3],
+            add(scale(a.g, T::of(1.0) / on_b), scale(b.g, T::of(1.0) / on_a)),
+        );
+        let much = long(g).max(T::of(1e-12));
+        let v = (square.sqrt() - a.v / on_b - b.v / on_a) / much;
+        let g = scale(g, T::of(1.0) / much);
+        return sharp.or_more(Seen::new(v, g));
+    }
+    // from the middle of the ball, by how much of each way it is
+    let (x, y) = (a.v + on_a, b.v + on_a);
+    let (l, m) = ((x - y * c) / square, (y - x * c) / square);
+    if !(l > none && m > none) {
+        return sharp;
+    }
+    let far = (x * l + y * m).max(none).sqrt().max(T::of(1e-12));
+    let g = scale(add(scale(a.g, l), scale(b.g, m)), T::of(1.0) / far);
+    Seen::new(far - on_a, g)
+}
+
+/// What is in either, with the inside edge filled in.
+fn either<T: Real>(a: Seen<T>, b: Seen<T>, on: [T; 2]) -> Seen<T> {
+    both(a.turned(), b.turned(), on).turned()
+}
+
+/// Between two sizes, by how much farther out the one is than the other.
+fn between<T: Real>(a: T, b: T, more: T, over: T) -> [T; 2] {
+    let part = (T::of(0.5) + T::of(0.5) * more / over.max(T::of(1e-12)))
+        .max(T::of(0.0))
+        .min(T::of(1.0));
+    [b + (a - b) * part; 2]
+}
+
+/// A round over a bevel of the first two, and the third. Largest first, so it rolls over what is there.
+fn over<T: Real>(a: Seen<T>, b: Seen<T>, c: Seen<T>, ab: T, ac: T, bc: T) -> Seen<T> {
+    let first = both(a, b, [ab, ab]);
+    both(first, c, between(ac, bc, a.v - b.v, ab))
+}
+
+/// Three walls with a round of one size: a ball stands in the corner.
+fn ball<T: Real>(a: Seen<T>, b: Seen<T>, c: Seen<T>, r: T) -> Option<Seen<T>> {
+    let whole = dot(a.g, cross(b.g, c.g));
+    if whole.abs() < T::of(1e-3) {
+        return None;
+    }
+    let by = T::of(1.0) / whole;
+    let [u, v, w] = [cross(b.g, c.g), cross(c.g, a.g), cross(a.g, b.g)].map(|x| scale(x, by));
+    let d = add(add(scale(u, a.v + r), scale(v, b.v + r)), scale(w, c.v + r));
+    // how much of each way it is
+    let none = T::of(0.0);
+    if [u, v, w].iter().any(|x| dot(*x, d) <= none) {
+        return None;
+    }
+    let far = long(d).max(T::of(1e-12));
+    Some(Seen::new(far - r, scale(d, T::of(1.0) / far)))
+}
+
+/// The finished corner of three walls. `ab` and the others: how far the bevel between two goes on each.
+#[allow(clippy::too_many_arguments)]
+fn corner<T: Real>(
+    kind: Corner,
+    a: Seen<T>,
+    b: Seen<T>,
+    c: Seen<T>,
+    ab: [T; 2],
+    ac: [T; 2],
+    bc: [T; 2],
+    triangle: Option<Seen<T>>,
+) -> Seen<T> {
+    let none = T::of(0.0);
+    let round = |s: [T; 2]| s[0] > none;
+    match kind {
+        Corner::Over => return over(a, b, c, ab[0], ac[0], bc[0]),
+        Corner::OverFirst => return over(a, c, b, ac[0], ab[0], bc[0]),
+        Corner::OverSecond => return over(b, c, a, bc[0], ab[0], ac[0]),
+        Corner::Ball => {
+            if let Some(ball) = ball(a, b, c, ab[0]) {
+                return ball;
+            }
+        }
+        Corner::OrThird if round(ab) && round(ac) && round(bc) => {
+            return either(both(a, b, ab), c, between(ac[0], bc[0], a.v - b.v, ab[0]));
+        }
+        Corner::OrThird => {
+            let made = both(either(a, c, ac), either(b, c, bc), ab);
+            let real = made.real.min(c.real); // nothing is taken off the wall
+            return Seen { real, ..made };
+        }
+        _ => {}
+    }
+    if matches!(kind, Corner::All | Corner::Ball) {
+        let all = both(a, b, ab).or_more(both(a, c, ac)).or_more(both(b, c, bc));
+        return triangle.map_or(all, |t| all.or_more(t));
+    }
+    // the edge goes on along one of the two
+    let (a, b, ab, ac, bc) = match kind {
+        Corner::OnSecond => (a, b, ab, ac, bc),
+        _ => (b, a, [ab[1], ab[0]], bc, ac),
+    };
+    if round(ab) && round(bc) || ab[0] < none && bc[0] < none {
+        let on = if round(ab) {
+            between(ab[0], bc[0], c.v - a.v, ac[0].abs())
+        } else if c.v >= a.v {
+            ab
+        } else {
+            [bc[1], bc[0]]
+        };
+        return both(either(a, c, ac), b, on);
+    }
+    let made = either(both(a, b, ab), both(b, c, bc), ac);
+    let real = made.real.max(b.real);
+    Seen { real, ..made }
+}
+
+/// How far a place is from what a bevel changes, below 0 inside. `rows` is what [`Bevel::rows`] gives.
+pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
+    let (none, half) = (T::of(0.0), T::of(0.5));
+    let xyz = |r: &Row<T>| [r[0], r[1], r[2]];
+    let stops = &rows[HEAD..];
+    let closed = rows[0][1] != none;
+    let many = if closed { stops.len() } else { stops.len() - 1 };
+    let (mut near, mut size) = (T::of(1e30), none);
+    for i in 0..many {
+        let (a, b) = (&stops[i], &stops[(i + 1) % stops.len()]);
+        let (e, w) = (sub(xyz(b), xyz(a)), sub(p, xyz(a)));
+        let on = (dot(w, e) / dot(e, e).max(T::of(1e-24))).max(none).min(T::of(1.0));
+        let off = sub(w, scale(e, on));
+        let far = dot(off, off);
+        if far < near {
+            (near, size) = (far, a[3] + (b[3] - a[3]) * on);
+        }
+    }
+    let beside = near.sqrt() - rows[1][0] * size - rows[1][1];
+    if size <= none {
+        return beside.max(T::of(1e-6));
+    }
+    let walls = [2, 4].map(|i| [rows[i], rows[i + 1]]);
+    let is_round = walls.iter().any(|w| w[1][3] != none);
+    // The middle of the ball. The walls are taken as flat from how they stand there: that is where it touches them.
+    let mut middle = p;
+    for _ in 0..if is_round { 4 } else { 0 } {
+        let [a, b] = [0, 1].map(|i| wall(&walls[i], middle));
+        let c = dot(a.g, b.g);
+        let square = (T::of(1.0) - c * c).max(T::of(1e-3));
+        let (x, y) = (a.v + size, b.v + size);
+        let by = add(scale(a.g, (x - y * c) / square), scale(b.g, (y - x * c) / square));
+        // and along the walls to where it is nearest
+        let along = cross(a.g, b.g);
+        let on = dot(sub(p, middle), along) / dot(along, along).max(T::of(1e-6));
+        middle = add(sub(middle, by), scale(along, on));
+    }
+    let to = sub(p, middle);
+    let flat = |w: &[Row<T>; 2]| {
+        let seen = wall(w, middle);
+        Seen {
+            v: seen.v + dot(seen.g, to),
+            real: wall(w, p).v,
+            g: seen.g,
+        }
+    };
+    let own = match rows[0][2] != none {
+        true => [none - size, none - size * rows[0][3]],
+        false => [size; 2],
+    };
+    let [a, b] = [0, 1].map(|i| flat(&walls[i]));
+    let (x, y) = (a.real, b.real);
+    if closed {
+        let all = x.max(y).max(none - both(a, b, own).real);
+        return all.min(beside.max(none) + half * size).max(beside);
+    }
+    // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
+    let (mut sharp, mut ends) = ([x, y, T::of(-1e30)], [(none, false); 2]);
+    for (i, at) in [(0, 6), (1, 10)] {
+        let (on, triangle) = (rows[at + 2], rows[at + 3]);
+        let tip = (dot(xyz(&triangle), xyz(&triangle)) > half)
+            .then(|| Seen::new(dot(xyz(&triangle), p) - triangle[3], xyz(&triangle)));
+        let c = flat(&[rows[at], rows[at + 1]]);
+        let kind = Corner::ALL
+            .iter()
+            .find(|k| rows[1][2 + i] < T::of(f64::from(**k as u8) + 1.5));
+        let kind = *kind.unwrap_or(&Corner::OnFirst);
+        let done = corner(kind, a, b, c, own, [on[0], on[1]], [on[2], on[3]], tip);
+        ends[i] = (done.real, kind.is_in_all());
+        match kind {
+            Corner::OnSecond => sharp[0] = sharp[0].min(c.real),
+            Corner::OnFirst => sharp[1] = sharp[1].min(c.real),
+            Corner::OrThird => sharp[2] = sharp[2].max(none - c.real), // nothing is changed in the wall it runs into
+            _ => sharp[2] = sharp[2].max(c.real),
+        }
+    }
+    let done = match ends {
+        [(a, true), (b, true)] => a.max(b),
+        [(a, false), (b, false)] => a.min(b),
+        // what each adds to the edge alone, or takes away
+        [(one, _), (other, _)] => one + other - both(a, b, own).real,
+    };
+    let all = sharp[0].max(sharp[1]).max(sharp[2]).max(none - done);
+    // far away it is enough to know how far it is at least
+    all.min(beside.max(none) + half * size).max(beside)
+}
+
+/// The flat triangle where three flat bevels meet in a corner. `beside` as in [`BevelEnd`], and `own` the same for the first two.
+pub(crate) fn triangle(at: P3, ways: [P3; 3], own: [f64; 2], beside: [[f64; 2]; 2]) -> Option<(P3, f64)> {
+    let [[ac, ca], [bc, cb]] = beside;
+    if own.iter().chain(beside.iter().flatten()).any(|s| *s >= 0.0) {
+        return None;
+    }
+    let (ab, ba) = (own[0], own[1]);
+    // on each wall the place that is so far from both of its edges
+    let on = |wall: usize, others: [usize; 2], far: [f64; 2]| {
+        let n = ways[wall];
+        let [u, v] = others.map(|i| unit(sub(ways[i], scale(n, dot(n, ways[i])))));
+        let c = dot(u, v);
+        let square = 1.0 - c * c;
+        // far below 0 already: inward
+        let (x, y) = (far[0], far[1]);
+        let to = add(scale(u, (x - y * c) / square), scale(v, (y - x * c) / square));
+        add(at, to)
+    };
+    let a = on(0, [1, 2], [ab, ac]);
+    let b = on(1, [0, 2], [ba, bc]);
+    let c = on(2, [0, 1], [ca, cb]);
+    // where the bevel across from a wall reaches past its place, two bevels meet in a line and leave no triangle
+    let gone = |p: P3, [i, k]: [usize; 2], far: [f64; 2]| {
+        let [x, y] = [i, k].map(|i| Seen::new(dot(ways[i], sub(p, at)), ways[i]));
+        both(x, y, far).v > 1e-9 * ab.abs()
+    };
+    if gone(a, [1, 2], [bc, cb]) || gone(b, [0, 2], [ac, ca]) || gone(c, [0, 1], [ab, ba]) {
+        return None;
+    }
+    let way = unit(cross(sub(b, a), sub(c, a)));
+    if !way.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let way = scale(way, dot(way, sub(at, a)).signum());
+    Some((way, dot(way, a)))
+}

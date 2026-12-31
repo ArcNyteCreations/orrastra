@@ -3,6 +3,7 @@
 // src/written.rs makes the list of steps and says how it works; the answers are those of src/gauge.rs, and render/tests/shapes.rs holds
 // the two together. Which steps matter where, cells.slang finds out.
 module recipe;
+import bevel;
 import solids;
 
 public struct Step
@@ -38,7 +39,7 @@ public struct Recipe
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
-    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14;
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, BEVEL = 15;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4;
@@ -308,6 +309,7 @@ public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
         case SWEEP: if (SWEEPS) return sweep(r, s, l); else return FAR;
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
+        case BEVEL: return bevel(r.data + uint(s.a), l, s.deep);
         default: return lattice(s, kind, l);
     }
 }
@@ -315,7 +317,7 @@ public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
 // How fast the value of a solid grows with the distance, at most.
 public float steep(uint kind)
 {
-    return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
+    return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind >= EDGE && kind <= BEVEL ? 1.41422 : 1.0;
 }
 
 // The seams. ----------------------------------------------------------------------------------------------------------------------------
