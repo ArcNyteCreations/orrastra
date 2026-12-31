@@ -530,7 +530,7 @@ what a command touches while it is made (`scene::Touched`), so writing costs by 
 found from any other by going down and up its branches. A text of more than 64 KB goes into a file of its own, named by its sum.
 
 **When.** The scene's thread hands each step to the journal's thread and goes on. That one hands it to the system at once, so a crash of the app loses nothing, and has it forced to the disk
-once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, every 0.7 seconds, so with the rest of the way no more than a second is lost, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
+once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. No more than five seconds may be lost (the owner, December 31, 2026). After a power cut that holds for a disk that takes up to 2.4 seconds to force: when one takes over a second, the newest of a drag is written right before each forcing, so at most two forcings are missing. Mostly it is well under one: a drag is written every 0.7 seconds, and only the last entry counts. While Windows forces files to a busy disk it can hold up every other call to that disk, and the journal's thread waits with it: up to 2.4 seconds on GitHub's machines. A drag that writes more than 1 MB each time is written every 2.5 seconds, and when it is let go. Windows
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
