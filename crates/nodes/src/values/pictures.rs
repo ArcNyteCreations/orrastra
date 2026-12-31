@@ -43,12 +43,17 @@ fn typed(call: &Call, id: &str) -> Result<Option<PathBuf>> {
 }
 
 const MOST_DOTS: u64 = 8192 * 8192;
+/// Bytes of a light profile. Real ones have some thousand.
+const MOST_PROFILE: u64 = 16 << 20;
 
 /// `screen`: its colors are as a screen gets them.
 fn read(bench: &Bench, path: &Path, screen: bool) -> Result<Picture> {
     let said = path.display();
     let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     if ending == "hdr" {
+        let long = std::fs::metadata(path)?.len();
+        ensure!(long <= 5 * MOST_DOTS, "{said} is too big for a picture");
+        bench.needs(long)?;
         return radiance(bench, &std::fs::read(path)?).with_context(|| format!("Can't read {said}"));
     }
     let open = || Ok::<_, anyhow::Error>(ImageReader::open(path)?.with_guessed_format()?);
@@ -194,6 +199,13 @@ fn lamp(call: &Call) -> Result<Vec<Data>> {
     let Some(path) = typed(call, "file")? else {
         return values([strength]);
     };
+    let long = std::fs::metadata(&path)?.len();
+    ensure!(
+        long <= MOST_PROFILE,
+        "{} is too big for a light profile",
+        path.display()
+    );
+    call.bench.needs(6 * long)?;
     let bytes = std::fs::read(&path)?;
     let text: String = bytes.into_iter().map(char::from).collect(); // each byte a letter, as such old files have it
     let dots = profile(&text)?.into_iter().map(|x| [x as f32; 4]).collect();

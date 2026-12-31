@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
 use std::collections::HashMap;
@@ -42,6 +43,7 @@ pub struct Scene {
     node_acts: Pairs,
     wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+    stamp: u64,          // see `stamp`
 }
 
 /// Where in a scene something is said.
@@ -477,6 +479,16 @@ impl Scene {
         Some((get("location"), get("rotation")))
     }
 
+    /// Two scenes with the same stamp have the same nodes, objects and actions, so what was worked out from them still holds.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    fn new_stamp(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0); // 0 is the empty scene
+        self.stamp = LAST.fetch_add(1, atomic::Ordering::Relaxed) + 1;
+    }
+
     pub fn nodes(&self) -> &Table<Node> {
         &self.nodes
     }
@@ -681,6 +693,7 @@ impl Scene {
     /// The scene with other things in place of some that it says, anywhere: `how` is asked about every value, and gives them.
     pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&User, &Value) -> Option<Value>) -> Scene {
         let mut new = self.clone();
+        new.new_stamp();
         for (id, node) in self.nodes.iter() {
             let user = User::Node(id.clone());
             if let Some(all) = node.all.changed(but, &mut |v| how(&user, v)) {
@@ -742,6 +755,7 @@ impl Scene {
     fn put_node(&mut self, name: &str, node: Node) {
         let old = self.nodes.get(name).and_then(|n| n.action().cloned());
         let new = node.action().cloned();
+        self.new_stamp();
         self.nodes.set(name, node);
         if old != new {
             let name = self.nodes.name(name).expect("just put in").clone();
@@ -752,6 +766,7 @@ impl Scene {
 
     /// Writes keys down, or takes them away.
     pub fn set_action(&mut self, id: &str, action: Option<Action>) {
+        self.new_stamp();
         match action {
             Some(action) => {
                 self.has("actions");
@@ -771,6 +786,7 @@ impl Scene {
     /// when nothing changed.
     pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
         let mut bytes = 0;
+        self.new_stamp();
         self.objects.change(ids, |old| {
             let new = how(old).filter(|new| new != old)?;
             debug_assert!((old.node(), old.parent(), old.label()) == (new.node(), new.parent(), new.label()));
@@ -782,6 +798,7 @@ impl Scene {
 
     fn put_object(&mut self, id: &str, object: Object) {
         self.forget(id, Some(&object));
+        self.new_stamp();
         self.objects.set(id, object);
         let (id, object) = self.objects.full(id).expect("just put in");
         let id = id.clone();
@@ -808,6 +825,7 @@ impl Scene {
 
     pub fn remove_object(&mut self, id: &str) {
         self.forget(id, None);
+        self.new_stamp();
         self.objects.remove(id);
     }
 
@@ -872,6 +890,7 @@ impl Scene {
         {
             self.node_acts.remove_cow(&(action.clone(), name.clone()));
         }
+        self.new_stamp();
         self.nodes.remove(name);
         let gone: Vec<_> = Wires::of(&self.wires.into, name)
             .chain(Wires::of(&self.wires.from, name))

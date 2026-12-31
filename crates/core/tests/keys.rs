@@ -359,7 +359,7 @@ fn keys_go_with_what_has_them() {
             scene.nodes().get(&node).unwrap(),
         );
         let time = Time { frame, fps: 24.0 };
-        orrastra_nodes::setting_at(scene, node, kind.setting("corner_radius").unwrap(), time, &mut vec![]).number()
+        orrastra_nodes::setting_at(scene, "", node, kind.setting("corner_radius").unwrap(), time, None).number()
     };
     assert_eq!([0.0, 4.0, 8.0].map(|f| at(&edit, f)), [Some(0.1), Some(0.2), Some(0.3)]);
     let why = tried(

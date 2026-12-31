@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use orrastra_core::{Ask, STEPS, link, with_ids, with_labels};
-use orrastra_nodes::{Facts, Thing, Time, places, try_at};
+use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, Value,
+    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
     constraint_of, is_id, kind, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
@@ -120,13 +120,8 @@ impl Driven {
 
     fn gives(&self, text: &str) -> Result<f64, String> {
         // as the file has it: what is shown has its keys and expressions worked out
-        let thing = if self.is_node {
-            self.scene.nodes().get(&self.id).map(|n| Thing::Node(n))
-        } else {
-            self.scene.objects().get(&self.id).map(|o| Thing::Object(o))
-        };
-        let thing = thing.ok_or("It is gone")?;
-        try_at(&self.scene, thing, &self.channel, text, self.time).map_err(|e| e.to_string())
+        let user = if self.is_node { User::Node } else { User::Object };
+        try_at(&self.scene, &user(self.id.clone()), &self.channel, text, self.time).map_err(|e| e.to_string())
     }
 }
 

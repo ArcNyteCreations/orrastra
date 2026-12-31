@@ -510,3 +510,28 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
         assert_eq!(ask(&there, 0.0), Ok(5.0), "worked out again once it may be");
     }
 }
+
+/// Both happened to a reviewer: a number from a file asked for 500 GB, and a big file was read whole beside the limit.
+#[test]
+fn what_a_file_says_does_not_end_the_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let works = Works::new(2, 1 << 28, &[]);
+    let refused = |of: &str, id: &str, name: &str, more: &[(&str, &str)]| {
+        let path = folder.path().join(name);
+        if !path.exists() {
+            std::fs::File::create(&path).unwrap().set_len(400 << 20).unwrap();
+        }
+        let file = [(id, path.to_str().unwrap())];
+        let settings = file.iter().chain(more).map(|(id, x)| ((*id).into(), (*x).into()));
+        let mut scene = Scene::new();
+        scene.set_node("it", orrastra_scene::Node::new(of, settings.collect(), [0.0; 2]));
+        let results = works.ask(&scene, vec![want("it")], Urgency::View);
+        results.all[&want("it")].wrong.as_ref().unwrap().to_string()
+    };
+    assert!(refused("value_image", "image", "big.hdr", &[]).contains("too big"));
+    assert!(refused("value_ies", "file", "big.ies", &[]).contains("too big"));
+    for size in ["68719476736", "1000", "0", "x"] {
+        let why = refused("value_sound", "file", "sound.wav", &[("size", size)]);
+        assert!(why.contains("FFT Size"), "{size}: {why}");
+    }
+}

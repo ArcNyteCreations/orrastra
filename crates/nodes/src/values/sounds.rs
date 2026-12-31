@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_geometry::{Formula, Here, ValueKind};
+use orrastra_geometry::{Bench, Formula, Here, ValueKind};
 
 use super::near::over;
 use super::pictures::{chosen, file};
@@ -38,13 +38,14 @@ struct Sound {
 }
 
 impl Sound {
-    fn open(path: &Path) -> Result<Sound> {
+    fn open(bench: &Bench, path: &Path) -> Result<Sound> {
         let mut file = File::open(path)?;
         let mut head = [0; 12];
         let is_wav = file.read_exact(&mut head).is_ok() && head.starts_with(b"RIFF") && head.ends_with(b"WAVE");
         ensure!(is_wav, "{} is no WAV file, and only those can be read", path.display());
         let mut told: Option<Vec<u8>> = None;
         loop {
+            bench.job.check()?;
             let mut part = [0; 8];
             file.read_exact(&mut part)
                 .with_context(|| format!("{} has no sound in it", path.display()))?;
@@ -201,7 +202,12 @@ fn loudness(call: &Call) -> Result<Vec<Data>> {
     let Some(path) = chosen(call, "file")? else {
         return values([0.0.into()]);
     };
-    let sound = Sound::open(&path)?;
+    let size: usize = call.word("size").parse().unwrap_or(0);
+    ensure!(
+        (512..=32768).contains(&size) && size.is_power_of_two(),
+        "FFT Size is 512, 1024 and so on up to 32768"
+    );
+    let sound = Sound::open(call.bench, &path)?;
     let (channel, channels) = (call.number("channel") as usize, sound.channels);
     ensure!(
         channel <= channels,
@@ -210,7 +216,7 @@ fn loudness(call: &Call) -> Result<Vec<Data>> {
     );
     let listener = Arc::new(Listener {
         channel: (channel > 0).then_some(channel),
-        window: window(call.word("window"), call.word("size").parse().unwrap_or(4096)),
+        window: window(call.word("window"), size),
         sound,
     });
     let seconds = call.wired("seconds", ValueKind::Number);

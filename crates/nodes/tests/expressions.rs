@@ -8,8 +8,8 @@ use std::path::Path;
 
 use anyhow::bail;
 use orrastra_field::ShapeKind;
-use orrastra_nodes::{Data, Expression, Thing, Time, at, try_at};
-use orrastra_scene::{Scene, Value};
+use orrastra_nodes::{Data, Expression, Time, at, try_at};
+use orrastra_scene::{Scene, User, Value};
 
 use works::{Works, want};
 
@@ -69,7 +69,7 @@ fn x(scene: &Scene, id: &str, frame: f64) -> f64 {
 fn wrong(scene: &Scene, id: &str) -> Option<String> {
     let object = scene.objects().get(id).unwrap();
     let text = object.all().map("expr").unwrap().text("location.x").unwrap();
-    let made = try_at(scene, Thing::Object(object), "location.x", text, Time::first(scene));
+    let made = try_at(scene, &User::Object(id.into()), "location.x", text, Time::first(scene));
     made.err().map(|why| why.to_string())
 }
 
@@ -139,7 +139,38 @@ fn long_lines_of_expressions_end() {
     let scene = scene(&all);
     let began = std::time::Instant::now();
     assert_eq!(x(&scene, "o19999", 5.0), 20_004.0);
+    // and every one of them, as the window asks for at each picture: once that took a time that grows with the square
+    for (i, id) in ids.iter().enumerate() {
+        assert_eq!(x(&scene, id, 5.0), 5.0 + i as f64);
+    }
     assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    // what is kept of a scene goes with a change to it
+    let mut other = scene.clone();
+    let mut first = (**other.objects().get("o0").unwrap()).clone();
+    first.set("expr", Value::read(r#"{"location.x": "F * 2"}"#).unwrap());
+    other.set_object("o0", first);
+    assert_eq!(
+        [x(&other, "o19999", 5.0), x(&scene, "o19999", 5.0)],
+        [20_009.0, 20_004.0]
+    );
+}
+
+/// The way to a circle can be long, and the circle too.
+#[test]
+fn long_circles_are_found() {
+    let ids: Vec<String> = (0..20_000).map(|i| format!("o{i}")).collect();
+    let all: Vec<String> = (0..ids.len())
+        .map(|i| says(&format!("ch('o{}.location.x') + 1", if i == 0 { 9_999 } else { i - 1 })))
+        .collect();
+    let all: Vec<(&str, &str)> = ids.iter().zip(&all).map(|(a, b)| (&**a, &**b)).collect();
+    let scene = scene(&all);
+    let began = std::time::Instant::now();
+    assert_eq!(x(&scene, "o19999", 0.0), 10_007.0);
+    assert_eq!(
+        [x(&scene, "o0", 0.0), x(&scene, "o9999", 0.0), x(&scene, "o10000", 0.0)],
+        [7.0, 7.0, 8.0]
+    );
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
 }
 
 /// A node whose setting reads an object is worked out anew when that changes, or comes back.

@@ -2,11 +2,13 @@
 //! Expressions where they stand: on the settings of nodes and objects, reading one another.
 //!
 //! All that one reads, straight or through others, is gathered first. Those that go round in a circle count as having none, whichever
-//! of them is asked for. The rest is worked out from the far end on, each once for a frame, without calling itself.
+//! of them is asked for. The rest is worked out from the far end on, each once for a frame, without calling itself. All of it is
+//! kept until the scene changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Name, Node, Object, PARTS, Scene, User, Value, constraint_of, kind, setting_of, value_at};
 
 use crate::channels::fitted;
@@ -113,164 +115,255 @@ pub fn looked_at<'a, 's>(scene: &'s Scene, name: &'a str) -> Result<(User, Thing
 
 /// What the expression of a channel makes of the value it has without, or why it can't. None when it has none.
 ///
-/// `all` is what the file says about the thing it is on. `reads` gets everything it looked at, and what it looked for in vain.
+/// `thing` is what has the id `id`, as the scene has it or as somebody changed it. `reads` gets everything the expression looks at,
+/// straight and through others, and what was looked for in vain.
 pub(crate) fn said(
     scene: &Scene,
-    all: &Map,
+    id: &str,
+    thing: Thing,
     channel: &str,
     time: Time,
     value: f64,
-    reads: &mut Vec<User>,
+    reads: Option<&mut Vec<User>>,
 ) -> Option<Result<f64>> {
-    let text = all.map("expr")?.text(channel)?;
-    let sums = Sums::gather(scene, all, channel, text, time, reads);
-    Some(sums.and_then(|mut sums| sums.first(value)))
+    let text = thing.all().map("expr")?.text(channel)?;
+    let user = match thing {
+        Thing::Node(_) => User::Node(id.into()),
+        Thing::Object(_) => User::Object(id.into()),
+    };
+    let ask = |sums: &mut Sums| {
+        let place = sums.place(scene, &user, channel, Some(text));
+        if let Some(reads) = reads {
+            sums.reads(place, reads);
+        }
+        sums.ask(scene, place, time, value)
+    };
+    let is_there = thing_of(scene, &user).is_some_and(|there| std::ptr::eq(there.all(), thing.all()));
+    Some(if is_there {
+        ask(&mut lock(&kept(scene)))
+    } else {
+        ask(&mut Sums::default())
+    })
 }
 
 /// What a channel would be with this expression, or why that gives nothing, so that it would be as it is without.
-pub fn try_at(scene: &Scene, thing: Thing, channel: &str, text: &str, time: Time) -> Result<f64> {
+pub fn try_at(scene: &Scene, user: &User, channel: &str, text: &str, time: Time) -> Result<f64> {
+    let thing = thing_of(scene, user).context("It is gone")?;
+    let has = thing.all().map("expr").and_then(|e| e.text(channel));
+    let sums = match has {
+        Some(has) if **has == *text => kept(scene),
+        _ => Arc::default(),
+    };
+    let mut sums = lock(&sums);
+    let place = sums.place(scene, user, channel, Some(text));
     let mut wrong = None;
     let made = thing.number(scene, channel, time.frame, &mut |frame, value| {
-        let time = Time { frame, ..time };
-        let sums = Sums::gather(scene, thing.all(), channel, text, time, &mut vec![]);
-        sums.and_then(|mut sums| sums.first(value))
-            .map_err(|why| wrong = Some(why))
-            .ok()
+        let said = sums.ask(scene, place, Time { frame, ..time }, value);
+        said.map_err(|why| wrong = Some(why)).ok()
     });
     wrong.map_or(made, Err)
 }
 
-/// An expression and all it reads.
-struct Sums<'a> {
-    scene: &'a Scene,
-    time: Time,
-    /// The first is the one that is asked for.
-    all: Vec<Sum<'a>>,
-    known: HashMap<(usize, u64), Result<f64, String>>,
+/// Whether the expression of a channel reads itself, straight or through others.
+pub fn in_circle(scene: &Scene, user: &User, channel: &str) -> bool {
+    let text = thing_of(scene, user).and_then(|thing| thing.all().map("expr")?.text(channel));
+    text.is_some_and(|text| {
+        let sums = kept(scene);
+        let mut sums = lock(&sums);
+        let place = sums.place(scene, user, channel, Some(text));
+        sums.all[place].in_circle
+    })
 }
 
-/// A channel, with its expression if it has one.
-struct Sum<'a> {
-    /// None for the one that is asked for.
-    thing: Option<Thing<'a>>,
+fn thing_of<'a>(scene: &'a Scene, user: &User) -> Option<Thing<'a>> {
+    match user {
+        User::Node(id) => scene.nodes().get(id).map(|node| Thing::Node(node)),
+        User::Object(id) => scene.objects().get(id).map(|object| Thing::Object(object)),
+        User::Part(_) => None,
+    }
+}
+
+/// What was read and worked out for the scenes that were asked last. Whoever asks for all objects of a scene, or at every
+/// picture, gets it from here.
+fn kept(scene: &Scene) -> Arc<Mutex<Sums>> {
+    const MANY: usize = 4; // what the window shows, what is worked out behind it, and those before
+    static KEPT: Mutex<VecDeque<(u64, Arc<Mutex<Sums>>)>> = Mutex::new(VecDeque::new());
+    let mut all = lock(&KEPT);
+    let there = all.iter().position(|(stamp, _)| *stamp == scene.stamp());
+    let one = match there.and_then(|i| all.remove(i)) {
+        Some(one) => one,
+        None => (scene.stamp(), Arc::default()),
+    };
+    let sums = one.1.clone();
+    all.push_front(one);
+    all.truncate(MANY);
+    sums
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Expressions of one scene and all they read.
+#[derive(Default)]
+struct Sums {
+    all: Vec<Sum>,
+    places: HashMap<(User, String), usize>,
+    /// What each is at a frame, all of them at the same frames a second.
+    known: HashMap<(usize, u64), Result<f64, String>>,
+    fps: f64,
+}
+
+/// A channel, with its expression if it has one, or why that can't be read.
+struct Sum {
+    user: User,
     channel: String,
-    says: Option<Expression>,
+    says: Option<Result<Expression, String>>,
     /// By name: which of all of them it looks at.
     looks: HashMap<String, Result<usize, String>>,
+    /// What it looks for in vain. It may come back.
+    lost: Vec<User>,
     in_circle: bool,
 }
 
-impl<'a> Sums<'a> {
-    fn gather(
-        scene: &'a Scene,
-        all: &Map,
-        channel: &str,
-        text: &str,
-        time: Time,
-        reads: &mut Vec<User>,
-    ) -> Result<Sums<'a>> {
-        let sum = |thing, channel: &str, says| Sum {
-            thing,
-            channel: channel.into(),
-            says,
-            looks: HashMap::new(),
-            in_circle: false,
-        };
-        let mut sums = vec![sum(None, channel, Some(Expression::read(text)?))];
-        let mut places: HashMap<(User, String), usize> = HashMap::new();
-        let mut done = 0;
-        while done < sums.len() {
-            let names: Vec<String> = sums[done]
-                .says
-                .iter()
-                .flat_map(Expression::looks_at)
-                .map(str::to_owned)
-                .collect();
+impl Sums {
+    /// Which one a channel is. When it is new, all that it reads is gathered too.
+    fn place(&mut self, scene: &Scene, user: &User, channel: &str, text: Option<&str>) -> usize {
+        let first = self.all.len();
+        let place = self.put(user, channel, text);
+        let mut done = first;
+        while done < self.all.len() {
+            let names = match &self.all[done].says {
+                Some(Ok(says)) => says.looks_at().map(str::to_owned).collect(),
+                _ => vec![],
+            };
             for name in names {
                 let found = match looked_at(scene, &name) {
-                    // the one that is asked for: two that say the same are as good as one here
-                    Ok((_, thing, other)) if other == channel && thing.all() == all => Ok(0),
                     Ok((user, thing, channel)) => {
-                        let next = sums.len();
-                        let place = *places.entry((user.clone(), channel.into())).or_insert(next);
-                        if place == next {
-                            reads.push(user);
-                            let text = thing.all().map("expr").and_then(|e| e.text(channel));
-                            // one that can't be read leaves the value its channel has without
-                            sums.push(sum(Some(thing), channel, text.and_then(|t| Expression::read(t).ok())));
-                        }
-                        Ok(place)
+                        let text = thing.all().map("expr").and_then(|e| e.text(channel));
+                        Ok(self.put(&user, channel, text.map(|t| &**t)))
                     }
                     Err(why) => {
-                        // it may come back
                         for (i, _) in name.match_indices('.') {
                             let id = Name::from(&name[..i]);
-                            reads.extend([User::Node(id.clone()), User::Object(id)]);
+                            self.all[done].lost.extend([User::Node(id.clone()), User::Object(id)]);
                         }
                         Err(why.to_string())
                     }
                 };
-                sums[done].looks.insert(name, found);
+                self.all[done].looks.insert(name, found);
             }
             done += 1;
         }
-        let mut sums = Sums {
-            scene,
-            time,
-            all: sums,
-            known: HashMap::new(),
+        self.find_circles(first);
+        place
+    }
+
+    fn put(&mut self, user: &User, channel: &str, text: Option<&str>) -> usize {
+        let next = self.all.len();
+        let place = *self.places.entry((user.clone(), channel.into())).or_insert(next);
+        if place == next {
+            self.all.push(Sum {
+                user: user.clone(),
+                channel: channel.into(),
+                says: text.map(|text| Expression::read(text).map_err(|why| why.to_string())),
+                looks: HashMap::new(),
+                lost: vec![],
+                in_circle: false,
+            });
+        }
+        place
+    }
+
+    /// Looks for circles in those from `first` on. None before them reads one of these, so no circle goes through both.
+    ///
+    /// Tarjan's way: a group of which each reaches all others is found when the way back from its first one is done.
+    fn find_circles(&mut self, first: usize) {
+        let next = |sum: &Sum| {
+            let looks = sum.looks.values().filter_map(|look| look.as_ref().ok());
+            looks.filter_map(|i| i.checked_sub(first)).collect::<Vec<_>>()
         };
-        sums.find_circles();
-        Ok(sums)
-    }
-
-    fn find_circles(&mut self) {
-        // whatever is not in a circle and leads to none can be taken away from the far end on; most often that is all
-        let next = |sum: &Sum| sum.looks.values().filter_map(|l| l.clone().ok()).collect::<Vec<_>>();
-        let next: Vec<Vec<usize>> = self.all.iter().map(next).collect();
-        let mut left: Vec<usize> = next.iter().map(Vec::len).collect();
-        let mut before = vec![vec![]; next.len()];
-        next.iter()
-            .enumerate()
-            .for_each(|(i, all)| all.iter().for_each(|to| before[*to].push(i)));
-        let mut free: Vec<usize> = (0..next.len()).filter(|i| left[*i] == 0).collect();
-        while let Some(i) = free.pop() {
-            for from in &before[i] {
-                left[*from] -= 1;
-                if left[*from] == 0 {
-                    free.push(*from);
+        let next: Vec<Vec<usize>> = self.all[first..].iter().map(next).collect();
+        let mut number = vec![0; next.len()]; // in which order they were come by, from 1 on
+        let mut low = number.clone(); // the first one there is a way back to
+        let (mut count, mut open, mut is_open) = (0, vec![], vec![false; next.len()]);
+        for start in 0..next.len() {
+            let mut path = if number[start] == 0 { vec![(start, 0)] } else { vec![] };
+            while let Some((i, at)) = path.last_mut() {
+                let i = *i;
+                if *at == 0 {
+                    count += 1;
+                    (number[i], low[i], is_open[i]) = (count, count, true);
+                    open.push(i);
+                }
+                if let Some(to) = next[i].get(*at).copied() {
+                    *at += 1;
+                    if number[to] == 0 {
+                        path.push((to, 0));
+                    } else if is_open[to] {
+                        low[i] = low[i].min(number[to]);
+                    }
+                    continue;
+                }
+                path.pop();
+                if let Some((before, _)) = path.last() {
+                    low[*before] = low[*before].min(low[i]);
+                }
+                if low[i] == number[i] {
+                    let from = open.iter().rposition(|o| *o == i).expect("it is open");
+                    let group = open.split_off(from);
+                    let in_circle = group.len() > 1 || next[i].contains(&i);
+                    for one in group {
+                        is_open[one] = false;
+                        self.all[first + one].in_circle = in_circle;
+                    }
                 }
             }
         }
-        for start in (0..next.len()).filter(|i| left[*i] > 0) {
-            let mut seen = vec![false; next.len()];
-            let mut todo = next[start].clone();
-            while let Some(i) = todo.pop() {
-                if left[i] > 0 && !std::mem::replace(&mut seen[i], true) {
-                    todo.extend(&next[i]);
+    }
+
+    /// All that one reads, straight and through others.
+    fn reads(&self, place: usize, reads: &mut Vec<User>) {
+        let mut seen = HashSet::from([place]);
+        let mut todo = vec![place];
+        while let Some(i) = todo.pop() {
+            let sum = &self.all[i];
+            reads.extend(sum.lost.iter().cloned());
+            for to in sum.looks.values().filter_map(|look| look.as_ref().ok()) {
+                if seen.insert(*to) {
+                    reads.push(self.all[*to].user.clone());
+                    todo.push(*to);
                 }
             }
-            self.all[start].in_circle = seen[start];
         }
     }
 
-    fn first(&mut self, value: f64) -> Result<f64> {
+    /// What an expression makes of `value`.
+    fn ask(&mut self, scene: &Scene, place: usize, time: Time, value: f64) -> Result<f64> {
+        const MANY: usize = 200_000; // of a film that plays, each frame adds some
+        let sum = &self.all[place];
         ensure!(
-            !self.all[0].in_circle,
+            !sum.in_circle,
             "it reads itself, straight or through others, so it goes in a circle"
         );
-        let frame = self.time.frame;
+        if let Some(Err(why)) = &sum.says {
+            bail!("{why}");
+        }
+        if self.fps != time.fps || self.known.len() > MANY {
+            self.known.clear();
+            self.fps = time.fps;
+        }
         loop {
             let mut missing = vec![];
-            let made = self.sum(0, frame, value, &mut missing);
+            let made = self.sum(place, time, value, &mut missing);
             if missing.is_empty() {
                 return made;
             }
-            self.work_out(missing);
+            self.work_out(scene, missing, time);
         }
     }
 
-    fn work_out(&mut self, mut todo: Vec<(usize, f64)>) {
+    fn work_out(&mut self, scene: &Scene, mut todo: Vec<(usize, f64)>, time: Time) {
         while let Some((i, frame)) = todo.last().copied() {
             if self.known.contains_key(&(i, frame.to_bits())) {
                 todo.pop();
@@ -279,12 +372,12 @@ impl<'a> Sums<'a> {
             let mut missing = vec![];
             let sum = &self.all[i];
             let mut says = |frame, value| {
-                (sum.says.is_some() && !sum.in_circle)
-                    .then(|| self.sum(i, frame, value, &mut missing).ok())
+                (matches!(sum.says, Some(Ok(_))) && !sum.in_circle)
+                    .then(|| self.sum(i, Time { frame, ..time }, value, &mut missing).ok())
                     .flatten()
             };
-            let thing = sum.thing.expect("only the first has none, and nothing free reads it");
-            let made = thing.number(self.scene, &sum.channel, frame, &mut says);
+            let thing = thing_of(scene, &sum.user).expect("it was found there");
+            let made = thing.number(scene, &sum.channel, frame, &mut says);
             if missing.is_empty() {
                 self.known.insert((i, frame.to_bits()), made.map_err(|e| e.to_string()));
                 todo.pop();
@@ -295,27 +388,21 @@ impl<'a> Sums<'a> {
     }
 
     /// Works an expression out from what is known, and says what is not.
-    fn sum(&self, i: usize, frame: f64, value: f64, missing: &mut Vec<(usize, f64)>) -> Result<f64> {
+    fn sum(&self, i: usize, time: Time, value: f64, missing: &mut Vec<(usize, f64)>) -> Result<f64> {
         let sum = &self.all[i];
         let mut other = |name: &str| match &sum.looks[name] {
-            Ok(place) => match self.known.get(&(*place, frame.to_bits())) {
+            Ok(place) => match self.known.get(&(*place, time.frame.to_bits())) {
                 Some(known) => known.clone().map_err(anyhow::Error::msg),
                 None => {
-                    missing.push((*place, frame));
+                    missing.push((*place, time.frame));
                     Ok(1.0) // any number will do, for this is done again
                 }
             },
             Err(why) => bail!("{why}"),
         };
-        let time = Time { frame, ..self.time };
-        let says = sum.says.as_ref().expect("it is asked only then");
+        let Some(Ok(says)) = &sum.says else {
+            bail!("it has no expression")
+        };
         says.at(time, value, 0.0, &mut other)
     }
-}
-
-/// Whether the expression of a channel reads itself, straight or through others.
-pub fn in_circle(scene: &Scene, thing: Thing, channel: &str) -> bool {
-    let text = thing.all().map("expr").and_then(|e| e.text(channel));
-    let sums = text.map(|text| Sums::gather(scene, thing.all(), channel, text, Time::default(), &mut vec![]));
-    sums.is_some_and(|sums| sums.is_ok_and(|sums| sums.all[0].in_circle))
 }

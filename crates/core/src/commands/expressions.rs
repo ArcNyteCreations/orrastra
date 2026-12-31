@@ -91,8 +91,8 @@ fn put(edit: &mut Edit, is_node: bool, id: &Name, param: &str, text: &str) -> Re
     let number = thing.thing().number_without(&edit.state.scene, &channel);
     number.map_err(|why| anyhow!("{param} takes no expression: {why}"))?;
     write(edit, thing, &channel, Some(text));
-    let thing = Whose::of(edit, is_node, id)?;
-    let circle = orrastra_nodes::in_circle(&edit.state.scene, thing.thing(), &channel);
+    let user = if is_node { User::Node } else { User::Object };
+    let circle = orrastra_nodes::in_circle(&edit.state.scene, &user(id.clone()), &channel);
     ensure!(!circle, "It would read itself, straight or through others");
     Ok(())
 }

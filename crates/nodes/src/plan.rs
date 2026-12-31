@@ -281,7 +281,7 @@ impl Plan {
         let kind = kind(&node.kind).expect("it has code");
         let setting = |id: &str| {
             let setting = kind.setting(id).expect("a setting of this type");
-            setting_at(&self.within.scene, node, setting, time, &mut vec![])
+            setting_at(&self.within.scene, name, node, setting, time, None)
         };
         let held = frame(&setting, time);
         let same = held == self.within.time.frame;
@@ -356,7 +356,7 @@ impl Plan {
         let settings = kind
             .settings
             .iter()
-            .map(|s| setting_at(scene, node, s, now, &mut reads));
+            .map(|s| setting_at(scene, name, node, s, now, Some(&mut reads)));
         let settings: Vec<Value> = settings.collect();
         let muted = is_muted(node);
         let changes = moves(scene, node);
