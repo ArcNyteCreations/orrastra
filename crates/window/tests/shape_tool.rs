@@ -269,3 +269,93 @@ fn it_lights_up_what_is_there_through_a_camera_too() {
         photo(&mut s, &mut camera, word);
     }
 }
+
+/// Drags from one place in the view to another, with a stop on the way.
+fn drags(s: &mut Stage, from: [f32; 2], to: [f32; 2]) {
+    s.go(from);
+    s.press();
+    s.go([0, 1].map(|i| 0.5 * (from[i] + to[i])));
+    s.go(to);
+}
+
+/// What the first node of this type has there.
+fn number(s: &mut Stage, kind: &str, setting: &str, i: usize) -> f64 {
+    s.until(|_| true);
+    let state = s.now();
+    let node = state.scene.nodes().iter().find(|(_, n)| *n.kind == *kind).unwrap().1;
+    let value = node.setting(setting).cloned();
+    match value.as_ref().map(|v| v.list()) {
+        Some(Some(all)) => all[i].number().unwrap(),
+        Some(None) => value.unwrap().number().unwrap(),
+        None => 0.0,
+    }
+}
+
+/// Pressed on a face, a rim or a corner and dragged, that goes along; it is one step, and given up it never was.
+#[test]
+fn a_drag_pulls_what_is_lit() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    s.until(|_| true);
+    let before = s.now().scene.write();
+    let size = number(&mut s, "field_box", "size", 2);
+
+    // the top, 0.2 m up
+    let (top, higher) = (at(&mut s, [0.35, -0.35, 1.0]), at(&mut s, [0.35, -0.35, 1.2]));
+    s.go(top);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    drags(&mut s, top, higher);
+    s.until(|n| n.scene.write() != before);
+    photo(&mut s, &mut camera, "pull-face");
+    s.release();
+    let high = number(&mut s, "field_box", "size", 2);
+    let up = at(&mut s, [0.35, -0.35, 1.2]);
+    assert!(high > 1.15 * size && high < 1.25 * size, "{size} became {high}");
+    assert!((number(&mut s, "field_box", "off", 2) - 0.5 * (high - size)).abs() < 1e-6);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.write() == before);
+
+    // given up on the way
+    drags(&mut s, top, up);
+    s.until(|n| n.scene.write() != before);
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+    s.release();
+
+    // the rim of the hole gets wider, and nothing else changes
+    let (rim, wider) = (at(&mut s, [0.125, 0.0, 1.0]), at(&mut s, [0.2, 0.0, 1.0]));
+    s.go(rim);
+    lit(&mut s, "Edge on Cube: +Z side of Cube, round side of Cylinder");
+    let radius = number(&mut s, "field_cylinder", "radius", 0);
+    drags(&mut s, rim, wider);
+    s.release();
+    s.until(|n| n.scene.write() != before);
+    let now = number(&mut s, "field_cylinder", "radius", 0);
+    assert!(now > 1.5 * radius && now < 1.7 * radius, "{radius} became {now}");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.write() == before);
+
+    // a corner, exact by its key and typed numbers
+    let corner = at(&mut s, [0.5, -0.5, 1.0]);
+    s.go(corner);
+    lit(&mut s, "Point on Cube");
+    s.click(corner);
+    s.until(|n| n.parts.len() == 1);
+    s.key("G");
+    s.key("X");
+    s.write("0.25");
+    s.step(vec![]);
+    photo(&mut s, &mut camera, "pull-corner");
+    s.key("Return");
+    s.until(|n| n.scene.write() != before);
+    let wide = number(&mut s, "field_box", "size", 0);
+    assert!((wide - 1.25 * size).abs() < 1e-6, "{wide}");
+    assert_eq!(number(&mut s, "field_box", "size", 1), size);
+    assert_eq!(
+        s.now().scene.objects().iter().next().unwrap().1.transform().location[0],
+        0.0
+    );
+}

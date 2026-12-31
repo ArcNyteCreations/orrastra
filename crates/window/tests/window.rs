@@ -351,7 +351,7 @@ fn typed(s: &mut Stage, field: &str, text: &str) {
 #[test]
 fn an_object_is_placed_by_hand() {
     let mut s = Stage::new();
-    s.size = [1440.0, 1800.0];
+    s.size = [1440.0, 1900.0];
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
     typed(&mut s, "Location X", "1 m + 5 mm + 2,5cm");

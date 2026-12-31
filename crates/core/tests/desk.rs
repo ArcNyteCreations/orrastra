@@ -450,6 +450,19 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("detach_nodes", nodes(&[TURN])),
         ("order_wire", ends(BOX, BOTH, "a")),
         ("swap_node", with(nodes(&[BALL]), &[("type", "field_box".into())])),
+        (
+            "pull",
+            args([
+                (
+                    "parts",
+                    Value::read(&format!(
+                        r#"[{{"kind": "face", "of": [{{"shape": "{BOX}", "face": "+z"}}], "rest": [0, 0, 1], "at": [0, 0, 1]}}]"#
+                    ))
+                    .unwrap(),
+                ),
+                ("distance", 0.25.into()),
+            ]),
+        ),
         ("mute_nodes", nodes(&[TURN])),
         ("number_node", args([("node", BALL.into()), ("number", 3.0.into())])),
         ("select", args([("objects", "Sphere".into())])),

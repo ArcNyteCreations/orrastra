@@ -2784,6 +2784,7 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_normalizer",
  "libc",
+ "libm",
  "mimalloc",
  "orrastra-field",
  "orrastra-geometry",

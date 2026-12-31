@@ -44,7 +44,8 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         });
         corners.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
     };
-    let wide = solid.wide;
+    let [x, y]: P2 = call.numbers("off");
+    let wide = solid.wide + libm::hypot(x, y);
     let mut off = (OFF * wide).max(2.0 * call.number("bevel"));
     match face.as_ref().map(|(_, now)| now) {
         _ if how == Operation::Intersect => off += ends()[1].max(0.0),
@@ -69,15 +70,16 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         true => (0.5 * (deep - off), [none, floor]),
         false => (0.5 * (off - deep), [floor, none]),
     };
+    let [x, y] = call.numbers("off");
+    // in its own axes, which are turned as the outline is
+    let (sin, cos) = libm::sincos(solid.of.turn);
     let solid = Pulled {
+        at: [x * cos - y * sin, x * sin + y * cos, middle],
+        off: [x, y, middle],
         tall,
         low,
         high,
         ..solid.of
-    };
-    let there = Spot {
-        at: add(there.at, scale(out, middle)),
-        ..there
     };
     let solid = shape(call, ShapeKind::Placed(there, shape(call, ShapeKind::Pulled(solid))));
     let bevel = call.number("bevel");

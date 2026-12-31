@@ -24,8 +24,10 @@ pub struct Anchor {
     pub rest: [f64; 3],
     /// In the shape's space, when it was written: to show where it was, and for what hangs on it to go along from there.
     pub at: [f64; 3],
-    /// Where the own X, Y and Z of that solid pointed then. Only what hangs on it needs them.
+    /// Where one meter along the own X, Y and Z of that solid went then. What hangs on it needs them, and what pulls it.
     pub axes: Option<[[f64; 3]; 3]>,
+    /// Out of the shape, for a face.
+    pub out: Option<[f64; 3]>,
 }
 
 impl Anchor {
@@ -54,6 +56,9 @@ impl Anchor {
         all.set("at", self.at.into());
         if let Some(axes) = self.axes {
             all.set("axes", Value::List(axes.map(Value::from).to_vec().into()));
+        }
+        if let Some(out) = self.out {
+            all.set("out", out.into());
         }
         Value::Map(all)
     }
@@ -103,6 +108,7 @@ impl Anchor {
         };
         Ok(Anchor {
             axes,
+            out: all.get("out").map(|_| place("out")).transpose()?,
             object: all.text("object").cloned(),
             on: of.iter().position(|f| *f == on).expect("it is one of them"),
             handle: Handle { kind, of },

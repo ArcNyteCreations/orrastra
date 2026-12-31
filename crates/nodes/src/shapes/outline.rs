@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use orrastra_field::{Bend, Contour, Ends, Pulled, ShapeKind, Spot};
 use orrastra_scene::Value;
 
-use super::{P3, ZERO, all, list, made, shape, straight};
+use super::{P3, ZERO, all, list, made, middle, shape, straight};
 use crate::{Call, Data};
 
 type P2 = [f64; 2];
@@ -43,8 +43,9 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     };
     let here = |solid: Pulled| {
         ShapeKind::Pulled(Pulled {
-            at: call.numbers("center"),
+            at: middle(call),
             degrees: call.numbers("rotation"),
+            off: call.numbers("off"),
             ..solid
         })
     };
@@ -102,7 +103,13 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             }
             outline = Contour::Drawn(points);
         }
+        let mut off: P3 = call.numbers("off");
+        if mirrored {
+            off[0] = 0.0 - off[0];
+        }
         Pulled {
+            at: off,
+            off,
             corner: Bend {
                 size: round,
                 flat: false,

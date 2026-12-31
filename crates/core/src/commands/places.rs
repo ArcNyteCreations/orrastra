@@ -280,7 +280,7 @@ pub(super) fn base() -> Setting {
 }
 
 /// The axes the numbers go along, the same ones for all objects. None: each its own.
-fn axes_of(args: &Args) -> Option<Turn> {
+pub(super) fn axes_of(args: &Args) -> Option<Turn> {
     match args.text("orientation") {
         "GLOBAL" => Some(Matrix::NONE.turn),
         "AXES" => Some(

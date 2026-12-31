@@ -165,14 +165,46 @@ static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(||
     let table = include_str!("../../../tests/old-app/answers/node-types.jsonl");
     // and the types that came after it
     let own = include_str!("own-types.jsonl");
-    let all: Vec<_> = table
+    let mut all: Vec<_> = table
         .lines()
         .chain(own.lines())
         .map(|line| read(&Value::read(line).expect("our own file")).expect("our own file"))
         .collect();
+    for kind in all.iter_mut().filter(|k| PULLED.contains(&&*k.id)) {
+        kind.settings.push(off());
+    }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
 });
+
+/// Solids of the old app that have sides on two ends, so one can be pulled without the other.
+const PULLED: [&str; 5] = [
+    "field_box",
+    "field_capsule",
+    "field_cone",
+    "field_cylinder",
+    "field_outline",
+];
+
+fn off() -> Setting {
+    Setting {
+        id: "off".into(),
+        name: "Middle".into(),
+        help: "How far its middle lies from its own axes, along them. A side that is pulled moves the middle: the axes stay where they \
+               are, and so does all that hangs on the other sides"
+            .into(),
+        unit: "m".into(),
+        kind: Kind::Numbers(Range {
+            min: f64::NEG_INFINITY,
+            max: f64::INFINITY,
+            usual: None,
+            step: 0.001,
+            decimals: 4,
+            whole: false,
+        }),
+        default: [0.0; 3].into(),
+    }
+}
 
 fn read(value: &Value) -> Option<NodeKind> {
     let Value::Map(all) = value else { return None };

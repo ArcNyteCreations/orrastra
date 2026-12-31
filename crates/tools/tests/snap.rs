@@ -34,6 +34,7 @@ fn plate() -> Arc<Shape> {
     let plate = Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline: Contour::Box,
         half: [HALF[0], HALF[1]],
         tall: HALF[2],

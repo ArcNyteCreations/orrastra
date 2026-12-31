@@ -25,6 +25,7 @@ mod panels;
 mod parents;
 mod places;
 mod planes;
+mod pull;
 mod renders;
 mod scripts;
 mod select;
@@ -630,6 +631,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         steps::list(),
         cut::list(),
+        pull::list(),
         frames::list(),
         groups::list(),
         custom::list(),
