@@ -248,7 +248,6 @@ fn to_screen(card: &Arc<Card>, tracer: &mut Tracer, size: [u32; 2]) -> Result<St
     const TIMES: usize = 20;
     tracer.show()?;
     let light = tracer.picture().context("there is no picture")?;
-    let mut turns = Turns::new(card)?;
     let mut screen = ToScreen::new(card)?;
     let mut says = format!("light to screen, {} x {}:", size[0], size[1]);
     for name in ["Standard", "AgX"] {
@@ -259,7 +258,7 @@ fn to_screen(card: &Arc<Card>, tracer: &mut Tracer, size: [u32; 2]) -> Result<St
         let colors = Colors::new(&grade, Output::Srgb, Check::None, None);
         let into = Image::new(card, size, ToScreen::format(&colors))?;
         let mut took = vec![];
-        turns.finish()?;
+        let mut turns = Turns::new(card)?; // none that still tells of the view before
         for _ in 0..TIMES {
             let mut work = turns.begin(Duration::MAX)?.context("the card did not finish")?;
             // of an earlier turn
