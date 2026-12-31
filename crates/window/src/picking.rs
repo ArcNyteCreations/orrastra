@@ -16,8 +16,6 @@ use crate::Inside;
 use crate::overlays::lines_of;
 use crate::view::{eye_of, pointer};
 
-/// How far the mouse goes before a click is a drag, in points.
-const DRAGS: f32 = 4.0;
 /// The lines of an empty, and shapes that look very small, are picked from this far, in points.
 const NEAR: f32 = 6.0;
 /// A shape no wider than this is very small.
@@ -407,7 +405,7 @@ impl Inside {
         if line.last() != Some(&mouse) {
             line.push(mouse);
         }
-        let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > DRAGS;
+        let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > self.look.navigation.drags;
         let went = line.iter().any(far);
         let lasso = match self.look.outline {
             Some(outline) => outline == Outline::Lasso,

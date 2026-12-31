@@ -3,14 +3,14 @@
 
 mod stage;
 
-use orrastra_core::{Desk, Folders};
+use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{Map, Node, Object, Scene, Wire};
 use stage::{Camera, Stage};
 
-/// A grid of four million points that are moved, on an object, and a small one.
+/// A grid of a million points that are moved, on an object, and a small one.
 fn heavy() -> Scene {
     let mut scene = Scene::new();
-    for (name, side) in [("Big Field", 2000), ("Small Field", 300)] {
+    for (name, side) in [("Big Field", 1000), ("Small Field", 300)] {
         let grid: Map = [("rows".into(), side.into()), ("columns".into(), side.into())]
             .into_iter()
             .collect();
@@ -28,12 +28,12 @@ fn heavy() -> Scene {
 fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("heavy.orrastra");
-    orrastra_scene::save(&heavy(), &file, None).unwrap();
+    orrastra_scene::save(&heavy(), &file, orrastra_scene::How::default()).unwrap();
     let folders = Folders {
         person: folder.path().join("person"),
         local: folder.path().join("local"),
     };
-    let mut s = Stage::of(Desk::open_in(Some(folders.clone()), || {}));
+    let mut s = Stage::of(Desk::open_in(Some(folders.clone()), Start::default(), || {}));
     s.window
         .desk()
         .run("load_scene", [("path", file.to_str().unwrap().into())]);
@@ -51,14 +51,14 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     s.until(|_| limits(&desk) == (3 << 28, 20 << 30)); // a moment later
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "memory");
-    // four million points of twelve bytes are 46 MB
-    s.click_on("Big Field: Set Position, 46 MB");
+    // a million points of twelve bytes are 11 MB
+    s.click_on("Big Field: Set Position, 11 MB");
     s.until(|n| n.picked.len() == 1);
     let now = s.now();
     assert_eq!((&*now.picked[0], &*now.nodes[0]), ("Big Field", "Big Field moved"));
     s.window.desk().close();
 
-    let next = Desk::open_in(Some(folders), || {});
+    let next = Desk::open_in(Some(folders), Start::default(), || {});
     assert_eq!(limits(&next), (3 << 28, 20 << 30));
     next.close();
 }

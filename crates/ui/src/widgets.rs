@@ -180,14 +180,16 @@ impl Ui {
         let h = all.len().max(1) as f32 * t::ROW + lines * 9.0 + 8.0 + head;
         let [ww, wh] = self.input.size;
         let x = by.x.min(ww - w - 4.0).max(4.0);
-        let y = if by.bottom() + h + 2.0 <= wh {
-            by.bottom() + 2.0
-        } else if by.y - h >= 2.0 {
-            by.y - h - 2.0
+        // Where it doesn't fit it is scrolled: never over what opened it, which leads to the menus beside it.
+        let (below, above) = (wh - by.bottom() - 4.0, by.y - 4.0);
+        let area = if by.h == 0.0 && h > below && h > above {
+            rect(x, 4.0, w, h.min(wh - 8.0)) // at the mouse there is nothing to cover
+        } else if h <= below || below >= above {
+            rect(x, by.bottom() + 2.0, w, h.min(below))
         } else {
-            4.0
+            let tall = h.min(above);
+            rect(x, by.y - 2.0 - tall, w, tall)
         };
-        let area = rect(x, y, w, h.min(wh - 8.0));
 
         let usable = |i: usize| all[i].off.is_none();
         for (key, by) in [("Down", 1), ("Up", all.len().saturating_sub(1))] {

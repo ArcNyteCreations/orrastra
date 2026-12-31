@@ -438,6 +438,36 @@ fn a_box_takes_what_rays_find_in_it() {
     assert!(taken > 200 && left > 200, "{taken} taken, {left} left");
 }
 
+/// Without perspective the eye is no place to stand at: zoomed in close, what lies before it is seen as well, as it is picked.
+/// Such things were left out of the picture.
+#[test]
+fn zoomed_in_without_perspective_nothing_goes_missing() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let size = [160, 90];
+    for kind in ["field_box", "box_mesh"] {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &["{}"]), &Parts::default()).0;
+        // the same part of the scene, from far before the cube and from 2 m behind it
+        let [_, _, back] = Camera::FIRST.axes();
+        let looks = [(10.0, 0.036), (1.0, 0.36)].map(|(distance, spread)| Camera {
+            target: back.map(|x| -3.0 * x),
+            distance,
+            spread,
+            flat: true,
+            ..Camera::FIRST
+        });
+        let [far, near] = looks.map(|camera| drawn(&mut turns, &mut viewer, &parts, &camera, size));
+        let [from, way] = looks[1].ray([0.0, 0.0]);
+        assert!(parts.hit(from, way, [0.0; 2]).is_some(), "a click finds the {kind}");
+        let other = far.chunks(4).zip(near.chunks(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(other, 0, "the {kind} looks different from close up");
+        let gray = drawn(&mut turns, &mut viewer, &Parts::default(), &looks[1], size);
+        assert!(near != gray, "the {kind} is not in the picture");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// A flat mesh lies exactly in the sides of its box, where a ray comes in.
 #[test]
 fn no_click_goes_through_a_flat_mesh() {

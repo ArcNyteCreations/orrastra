@@ -341,7 +341,7 @@ fn a_huge_list_is_scrolled_without_waiting() {
         object.set("location", [f64::from(i % 200), f64::from(i / 200), 0.0].into());
         scene.set_object(&format!("part{i}"), object);
     }
-    orrastra_scene::save(&scene, &path, None).unwrap();
+    orrastra_scene::save(&scene, &path, Default::default()).unwrap();
     s.window.chosen(orrastra_window::File::Open, Some(&path));
     s.step(vec![]);
     s.step(vec![]);

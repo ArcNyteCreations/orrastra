@@ -152,12 +152,13 @@ fn least(editor: Editor) -> [f32; 2] {
     }
 }
 
-const NAMES: [(Editor, &str); 5] = [
+const NAMES: [(Editor, &str); 6] = [
     (Editor::View, "view"),
     (Editor::Objects, "objects"),
     (Editor::Settings, "settings"),
     (Editor::Nodes, "nodes"),
     (Editor::Python, "python"),
+    (Editor::Addons, "addons"),
 ];
 
 fn name_of<T: PartialEq>(all: &[(T, &'static str)], what: &T) -> &'static str {
