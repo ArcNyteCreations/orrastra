@@ -253,6 +253,22 @@ impl Leaf {
         }
     }
 
+    /// What a round wall goes round, from end to end, and the straight line on the wall through a place on it, where it has one.
+    pub fn axis(&self, side: u32, p: P3) -> Option<([P3; 2], Option<[P3; 2]>)> {
+        let radii = match self {
+            Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => Some([1.0, 1.0]),
+            Leaf::Cone([low, high, _]) if side >= WALL => Some([*low, *high]),
+            Leaf::Revolved(_) | Leaf::Torus(_) => None,
+            _ => return None,
+        };
+        let [[.., low], [.., high]] = self.bounds()[0];
+        let line = radii.map(|r| {
+            let here = r[0] + (r[1] - r[0]) * (p[2] - low) / (high - low);
+            [(r[0], low), (r[1], high)].map(|(r, z)| [p[0] * r / here, p[1] * r / here, z])
+        });
+        Some(([[0.0, 0.0, low], [0.0, 0.0, high]], line))
+    }
+
     /// The middle of a flat side.
     pub fn middle(&self, side: u32) -> Option<P3> {
         let end = |tall: f64| [0.0, 0.0, if side == HIGH { tall } else { -tall }];

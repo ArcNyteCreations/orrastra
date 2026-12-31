@@ -1000,8 +1000,9 @@ impl Inside {
                 self.message_is_old();
                 self.forget_snaps();
                 (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
+                self.look.only_origins = false;
             }
-            if now.picked != self.now.picked {
+            if now.picked != self.now.picked && !self.look.pivot_pinned {
                 self.look.pivot_at = None;
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
@@ -1370,6 +1371,12 @@ impl Inside {
         {
             args.0.set("among", names(&among));
         }
+        if command.id == "origin_to_pivot"
+            && let Some(rotate) = orrastra_tools::tool("rotate")
+            && let Some(hold) = self.hold_of(self.now.picked.clone(), &rotate)()
+        {
+            args.0.set("pivot", hold.middle.into());
+        }
         if command.inputs.iter().any(|i| *i.id == *"seen_from") {
             let camera = &self.look.view().camera;
             let (way, at) = if camera.flat {
@@ -1412,10 +1419,11 @@ impl Inside {
             _ => Where::Anywhere,
         };
         self.shape_key(ui, at == Where::View && !drags);
+        self.origins_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
         for &command in commands() {
-            if command.id == "tool_shape" {
-                continue; // it can be held
+            if ["tool_shape", "toggle_only_origins"].contains(&command.id) {
+                continue; // they can be held
             }
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;

@@ -630,6 +630,8 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
+*Built so far:* origins (O-008 to O-011, O-016, O-019). Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
+
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
 ### 9. Picking many parts

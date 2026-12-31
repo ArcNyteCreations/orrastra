@@ -2,7 +2,7 @@
 //! Where a work plane lies that goes by something: by one place, or by the points, edges and faces that are picked.
 
 use orrastra_field::HandleKind;
-use orrastra_scene::{STILL, Turn, V3, flipped, minus, unit};
+use orrastra_scene::{Turn, V3, minus, standing};
 
 use crate::vectors::{across, along, dot, long};
 
@@ -20,28 +20,12 @@ pub struct Side {
     pub along: Option<V3>,
 }
 
-/// The axes of a plane by columns: Z is `out`, X as near to `x` as it can be, else to an axis of the world.
-pub fn axes(out: V3, x: Option<V3>) -> Option<Turn> {
-    let z = unit(out)?;
-    let flat = |v: V3| {
-        let off = dot(v, z);
-        unit(along(v, z, -off)).filter(|_| off.abs() < 0.99)
-    };
-    let mut x = x.and_then(flat).or_else(|| STILL.into_iter().find_map(flat))?;
-    // the same way round however the edge was found: to the right rather than to the left
-    let most = (0..3).max_by(|a, b| x[*a].abs().total_cmp(&x[*b].abs()))?;
-    if x[most] < 0.0 {
-        x = x.map(|v| -v);
-    }
-    Some(flipped(&[x, across(z, x), z]))
-}
-
 /// The plane by what is picked, the last pick first of all: in one face, halfway between two, square to a face along an edge, or through
 /// points and straight edges. An error says in words why there is none.
 pub fn by_parts(parts: &[Side]) -> Result<(V3, Turn), &'static str> {
     let of = |kind| parts.iter().rev().filter(move |p| p.kind == kind);
     let (faces, edges): (Vec<_>, Vec<_>) = (of(HandleKind::Face).collect(), of(HandleKind::Edge).collect());
-    let laid = |at: V3, out: Option<V3>, x: Option<V3>| out.and_then(|out| Some((at, axes(out, x)?)));
+    let laid = |at: V3, out: Option<V3>, x: Option<V3>| out.and_then(|out| Some((at, standing(out, x)?)));
     let found = match (&faces[..], &edges[..], parts) {
         ([], [], []) => return Err("Pick a face first, or two of them, or a face and an edge"),
         ([one, two, ..], ..) => {
