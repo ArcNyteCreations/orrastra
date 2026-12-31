@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orrastra_geometry::{Bench, Domain};
-use orrastra_jobs::{Job, Jobs, Urgency};
+use orrastra_jobs::{Job, JobName, Jobs, Urgency};
 use orrastra_scene::{Name, Scene};
 use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
@@ -442,9 +442,9 @@ impl Engine {
             did: None,
             began: Instant::now(),
         };
-        let name: &'static str = match &spec.how {
-            How::Code { kind, .. } => &kind.name,
-            _ => "Nodes",
+        let name = match &spec.how {
+            How::Code { kind, .. } => JobName::from(&*kind.name),
+            _ => JobName::from(("Nodes", &*spec.node)),
         };
         let kept = task.kept;
         let work = move |job: &Arc<Job>| {

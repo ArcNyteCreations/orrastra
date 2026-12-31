@@ -385,7 +385,7 @@ in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with 
 
 Once a second Orrastra writes down how busy the PC was and what it was doing itself (`core/performance`), so a slow moment can be explained afterwards. The old app used a tenth of the processor in a render, and nobody could see why.
 
-- **What is in a line:** processor and card, of all programs and of Orrastra alone; memory on both; disk; pictures and the three clocks above; how many workers had something to do, and at which kinds of work; the commands that ran;
+- **What is in a line:** processor and card, of all programs and of Orrastra alone; memory on both; disk; pictures and the three clocks above; how many workers had something to do, and at which kinds of work; the commands that ran, those of scripts too;
   what the card worked at; and, when there is work and the processor is not busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
 - **New work gets in by itself.** Whatever runs as a job or as a part of a `gpu::Work` in the window is in the log. Whoever adds long work of another sort has to see to it that it is.
 - **No names of the person's.** A job has a `JobName`: the kind of work, which is a text of the program, and what people see besides, such as a file. Only the kind can get into the log; tools of add-ons are only "add-on tool".

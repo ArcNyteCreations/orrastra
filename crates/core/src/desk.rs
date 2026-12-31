@@ -742,7 +742,16 @@ impl Desk {
         &self.shared.performance
     }
 
-    /// What ran on the scene's thread since this was asked last: each command, how often, and its longest time.
+    /// Counts a command for the performance log. A tool of an add-on goes by a name that someone else gave it, so it has none there.
+    pub(crate) fn has_run(&self, id: &str, took: Duration) {
+        let own = own_commands().iter().find(|c| c.id == id);
+        let id = own.map_or("add-on tool", |c| c.id);
+        let mut ran = lock(&self.shared.ran);
+        let (times, longest) = ran.entry(id).or_default();
+        (*times, *longest) = (*times + 1, took.max(*longest));
+    }
+
+    /// What ran since this was asked last, by hand or by a script: each command, how often, and its longest time.
     pub(crate) fn ran(&self) -> BTreeMap<&'static str, (u32, Duration)> {
         std::mem::take(&mut *lock(&self.shared.ran))
     }
@@ -754,7 +763,6 @@ impl Desk {
             let _ = done.recv(); // a save that was just asked for is a job by now
         }
         self.shared.over.store(true, Ordering::Release);
-        self.performance().end();
         self.python().host().end();
         self.jobs().end();
         self.addons().end();
@@ -766,6 +774,7 @@ impl Desk {
         }
         self.scripts().flush();
         self.shared.rights.flush();
+        self.performance().end(); // after the last work, so that it is in there
         self.store().close();
     }
 
@@ -1413,12 +1422,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         }
         let took = began.elapsed();
         if asked {
-            // a tool of an add-on goes by a name that someone else gave it
-            let own = own_commands().iter().find(|c| *c.id == *id);
-            let id = own.map_or("add-on tool", |c| c.id);
-            let mut ran = lock(&desk.shared.ran);
-            let (times, longest) = ran.entry(id).or_default();
-            (*times, *longest) = (*times + 1, took.max(*longest));
+            desk.has_run(&id, took);
         }
         {
             let mut slowest = lock(&desk.shared.slowest);

@@ -66,13 +66,12 @@ fn the_file_tells_what_was_done_and_no_names() {
     }
     let script = Script {
         name: "secret script.py".into(),
-        code: "app.add_cube()\napp.rename(label='Secret Two')".into(),
+        code: "app.add_sphere()\napp.rename(label='Secret Two')".into(),
         ..Script::default()
     };
     assert!(desk.python().wait(&desk, script));
     assert_eq!(desk.now().scene.objects().len(), 2);
     desk.run("load_scene", [("path", path.as_str().into())]);
-    std::thread::sleep(Duration::from_millis(1200));
     desk.close();
     let folder = folders.local.join("performance");
     let read = || {
@@ -81,12 +80,11 @@ fn the_file_tells_what_was_done_and_no_names() {
             .map(|f| fs::read_to_string(f.unwrap().path()).unwrap())
             .collect::<String>()
     };
-    let end = Instant::now() + Duration::from_secs(10);
-    while !read().contains("load_scene x1") && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
+    let text = read(); // to its last moment
+    for ran in ["add_cube x1", "add_sphere x1", "load_scene x1", "Saving "] {
+        assert!(text.contains(ran), "{ran}: {text}");
     }
-    let text = read() + &desk.performance().text();
-    assert!(text.contains("add_cube x1") && text.contains("load_scene x1"), "{text}");
+    let text = text + &desk.performance().text();
     assert!(!text.to_lowercase().contains("secret"), "{text}");
     let columns = HEAD.split(',').count();
     let mut lines = read()

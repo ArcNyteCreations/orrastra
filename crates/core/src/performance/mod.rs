@@ -9,6 +9,7 @@ mod file;
 mod load;
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -67,6 +68,8 @@ pub struct PerformanceLog {
     before: Mutex<String>,
     over: Mutex<bool>,
     ends: Condvar,
+    /// Breaks off when the last line is written.
+    written: Mutex<Option<Receiver<()>>>,
 }
 
 impl Desk {
@@ -79,7 +82,12 @@ impl Desk {
         log.fact(&format!("Orrastra {}", env!("CARGO_PKG_VERSION")));
         log.fact(&format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
         log.fact(&format!("{cores} processors, {memory} of memory"));
-        let run = move || keep(&desk, window.as_ref());
+        let (to, written) = channel::<()>();
+        let run = move || {
+            let _to = to;
+            keep(&desk, window.as_ref());
+        };
+        *lock(&log.written) = Some(written);
         // without it nothing is missing that a person needs for their work
         let _ = std::thread::Builder::new().name("performance log".into()).spawn(run);
     }
@@ -155,9 +163,12 @@ impl PerformanceLog {
         *lock(&self.broke) = Some(process);
     }
 
+    /// Writes the last line and waits for it, though not long: no program stays open for its log.
     pub(crate) fn end(&self) {
         *lock(&self.over) = true;
         self.ends.notify_all();
+        let written = lock(&self.written).take();
+        let _ = written.map(|w| w.recv_timeout(Duration::from_secs(2)));
     }
 
     /// The newest second. `None` before the first is over.
