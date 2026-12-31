@@ -1419,7 +1419,12 @@ fn things_go_to_the_engine_with_their_materials() {
     add("both", "field_boolean", &[("mode", "union".into())]);
     // a cut or a bend of a steel box and what the engine has no steps for is one mesh, and the box is not there a second time
     add("block", "field_box", &[]);
-    add("rounded", "field_filter", &[]);
+    // more folds inside each other than the card has room for
+    let folds = ["1", "2", "3", "4", "folded"];
+    for (i, id) in folds.into_iter().enumerate() {
+        let axis = ["x", "y", "z"][i % 3];
+        add(id, "field_mirror", &[("axis", axis.into())]);
+    }
     add("mixed", "field_boolean", &[("mode", "union".into())]);
     add(
         "cutter",
@@ -1436,8 +1441,12 @@ fn things_go_to_the_engine_with_their_materials() {
         ("left", "steel", "field"),
         ("steel", "both", "a"),
         ("right", "both", "b"),
-        ("block", "rounded", "field"),
-        ("rounded", "mixed", "a"),
+        ("block", "1", "field"),
+        ("1", "2", "field"),
+        ("2", "3", "field"),
+        ("3", "4", "field"),
+        ("4", "folded", "field"),
+        ("folded", "mixed", "a"),
         ("steel", "mixed", "b"),
         ("mixed", "cut", "a"),
         ("cutter", "cut", "b"),

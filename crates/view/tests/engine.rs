@@ -47,7 +47,10 @@ fn the_picture_engine_shows_the_same() {
     both.set_object("bent", bent);
     // and one that it has no steps for comes as the mesh that the view has
     both.set_node("block", shape("field_box", r#"{"size": [1, 1, 1]}"#));
-    both.set_node("rounded", shape("field_filter", "{}"));
+    both.set_node(
+        "rounded",
+        shape("field_filter", r#"{"filter": "round", "radius": 0.2, "cell": 0.05}"#),
+    );
     both.add_wire(Wire::new("block", "field", "rounded", "field"));
     let mut rounded = Object::new("rounded", Some("rounded"));
     rounded.set("location", [1.5, 1.5, 1.5].into());
