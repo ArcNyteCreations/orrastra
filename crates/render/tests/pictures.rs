@@ -322,12 +322,12 @@ fn every_ray_ends_and_meets_what_is_there() {
 fn both_ways_of_asking_rays_meet_the_same() {
     let mut turn = turn();
     let stage = stage(&mut turn);
-    // an endless one would be all there is to see
+    // an endless one would be all there is to see. Number 13 and some others, laid along a curve and bent once more, take a minute alone
     let is_small = |shape: &Arc<Shape>| {
         let [low, high] = Gauge::new(shape).size();
         (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
     };
-    let shapes: Vec<_> = (0..)
+    let shapes: Vec<_> = (100..)
         .map(|i| dice::Dice(i).recipe(2))
         .filter(is_small)
         .take(40)

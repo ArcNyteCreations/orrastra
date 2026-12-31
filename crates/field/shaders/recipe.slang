@@ -995,15 +995,6 @@ static const float LEAP = 0.05;
 // Less than this is as exact as the numbers are.
 public static const float OUTSIDE = 1.0e-4;
 
-// How deep a place lies inside: not more than 0 outside, and endlessly deep where no surface is near.
-public float depth_at(Recipe* r, float3 p)
-{
-    Place c = place_at(r, p);
-    if (c.many == 0) return c.clear < 0.0 ? FAR : 0.0;
-    uint its;
-    return -value(r, c.first, c.many, p, its).v;
-}
-
 public static const uint PASSED = 0, MET = 1, PAUSED = 2;
 
 // How a march went. PASSED: there is nothing. MET: the surface is at `far`. PAUSED: it used up what it was allowed, there is nothing up
@@ -1015,7 +1006,8 @@ public struct Marched { public uint how; public float far; public uint step; };
 // brings it on by a least length, so a march that goes on often enough always ends. `way` has length 1.
 // `inside`: for a ray that starts inside, to where it comes out. Between two solids that touch, the value says that a surface is there, but
 // there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
-public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, bool inside, uint looks_most, uint solids_most)
+// `asks`, when it is more than 0: nobody knows yet whether it starts inside, and it does when it starts deeper than this.
+public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, float asks, inout bool inside, uint looks_most, uint solids_most)
 {
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     uint before = solids;
@@ -1023,16 +1015,18 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
     float3 a = (r.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
     float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
     far += 1.0e-3;
+    const float behind = most + 0.01 + 0.1 * (wide + cone * most);
     if (inside)
     {
         far = begin;
-        leave = most + 0.01 + 0.1 * (wide + cone * most);
+        leave = behind;
     }
-    // What is worked out is always the value at one place, for one of three reasons, so all of it stands here once: LOOKS for the surface;
-    // NEARS it, where it is next to one; and CHECKS it. Whatever is begun is brought to its end.
-    const uint LOOKS = 0, NEARS = 1, CHECKS = 2;
-    uint doing = LOOKS, i = 0, tries = 0, sides = 0, first = 0, many = 0, home = 0, home_many = 0;
+    // What is worked out is always the value at one place, for one of four reasons, so all of it stands here once: ASKS whether it starts
+    // inside; LOOKS for the surface; NEARS it, where it is next to one; and CHECKS it. Whatever is begun is brought to its end.
+    const uint LOOKS = 0, NEARS = 1, CHECKS = 2, ASKS = 3;
+    uint doing = asks > 0.0 ? ASKS : LOOKS, i = 0, tries = 0, sides = 0, first = 0, many = 0, home = 0, home_many = 0;
     bool enters = true, jumps = false, leapt = false;
+    float clear = 0.0;                                              // of a cell without steps
     // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a wall. What a cell says
     // holds only inside it, so no step leaves it. `last` of the last `step` was surely free.
     float reach = 1.5, last = 0.0, step = 0.0, old = 0.0, end = 0.0, close = 0.0, free = 0.0, grows = 1.0, on = 0.0, careful = 0.0;
@@ -1041,7 +1035,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
     uint owner = 0, begun_owner = 0;
     while (doing != LOOKS || (i < looks_most && solids - before < solids_most && far + last - step < leave))
     {
-        float3 p = doing == CHECKS ? at : from + way * far;
+        float3 p = doing == CHECKS ? at : doing == ASKS ? from : from + way * far;
         if (enters)
         {
             if (inside && any(p < r.low || p > high)) return { MET, far, 0 };
@@ -1049,6 +1043,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             enters = false;
             first = c.first;
             many = c.many;
+            clear = c.clear;
             if (doing == LOOKS)
             {
                 float3 to = (select(way > 0.0, c.corner + c.size, c.corner) - from) * over;
@@ -1069,10 +1064,26 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
                 }
             }
         }
+        if (doing == ASKS && many == 0)
+        {
+            inside = clear < 0.0;
+            if (inside) { far = begin; leave = behind; }
+            doing = LOOKS;
+            enters = true;
+            continue;
+        }
         if (doing == CHECKS && sides < AROUND) p += APART * corner_of(sides);
         uint its;
         Value now = value(r, first, many, p, its);
         bool goes_on = false;
+        if (doing == ASKS)
+        {
+            inside = now.v < -asks;
+            if (inside) { far = begin; leave = behind; }
+            doing = LOOKS;
+            enters = true;
+            continue;
+        }
         if (doing == LOOKS)
         {
             i++;
@@ -1081,8 +1092,20 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             close = max(5.0e-4, 0.1 * (wide + cone * far));
             if (inside)
             {
-                if (v > OUTSIDE) return { MET, far, its };
-                far += max(min(-free, end - far), 0.5 * close);
+                if (v > OUTSIDE)
+                {
+                    if (!leapt) return { MET, far, its };
+                    careful = far;
+                    leapt = false;
+                    far += last - step;
+                    step = last;
+                    continue;
+                }
+                // along a seam, or where the value jumps, next to nothing is surely free, maybe all the way: see below
+                last = max(min(-free, end - far), 0.5 * close);
+                leapt = last < LEAP && far >= careful && far + LEAP < end;
+                step = leapt ? LEAP : last;
+                far += step;
                 enters = far >= end;
                 continue;
             }
