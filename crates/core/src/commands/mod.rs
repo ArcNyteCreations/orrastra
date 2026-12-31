@@ -262,7 +262,13 @@ impl Command {
         let args = self.fill(args)?.by_id(state)?;
         let named = |n| args.0.get(n).is_some_and(|v| *v != Value::Null);
         match (self.refuses)(state) {
-            Some(why) if !["objects", "nodes", "collections"].into_iter().any(named) => bail!(why),
+            Some(why)
+                if !["objects", "nodes", "node", "group", "collections"]
+                    .into_iter()
+                    .any(named) =>
+            {
+                bail!(why)
+            }
             _ => Ok(args),
         }
     }

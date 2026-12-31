@@ -257,10 +257,18 @@ impl Wire {
 
     /// The same wire, with all the file said about it, between other nodes.
     pub fn between(&self, from: &str, to: &str) -> Wire {
-        let mut wire = self.clone();
-        (wire.from, wire.to) = (from.into(), to.into());
-        wire.all.set("from", from.into());
-        wire.all.set("to", to.into());
+        self.joining((from, &self.out), (to, &self.into))
+    }
+
+    /// The same from this node's output to that one's input.
+    pub fn joining(&self, from: (&str, &str), to: (&str, &str)) -> Wire {
+        let mut wire = Wire {
+            all: self.all.clone(),
+            ..Wire::new(from.0, from.1, to.0, to.1)
+        };
+        for (end, name) in [("from", from.0), ("out", from.1), ("to", to.0), ("in", to.1)] {
+            wire.all.set(end, name.into());
+        }
         wire
     }
 }

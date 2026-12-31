@@ -21,7 +21,7 @@ mod table;
 mod units;
 mod value;
 
-pub use assets::{ASSET, Asset, Opened};
+pub use assets::{ASSET, Asset, InnerInput, Opened};
 pub use collections::{COLORS, Collection};
 pub use files::{How, next_name, older, open, save, write_whole};
 pub use groups::GROUP;

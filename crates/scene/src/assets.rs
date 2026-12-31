@@ -2,7 +2,7 @@
 //! Assets: types of node that are made of nodes. A scene holds each version of those it uses. To work a scene out, every node of
 //! such a type is opened up into the nodes inside it, so nothing further on knows of assets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use crate::{Map, Name, Node, NodeKind, Scene, Setting, Socket, Value, Wire, kind};
@@ -12,6 +12,7 @@ pub const ASSET: &str = "asset.";
 /// Where a setting's keys and expressions are kept in a node.
 const DRIVERS: [&str; 3] = ["anim", "expr", "curves"];
 const DEEPEST: usize = 32; // assets in assets
+const READ_DEEPEST: usize = 200; // far more than can be opened, and far less than the stack has room for
 const MOST: usize = 100_000; // nodes one asset may open into
 const HOLDS_ITSELF: &str = "It holds itself, so it never ends. Take it out of its own inside";
 const TOO_MANY: &str =
@@ -28,12 +29,22 @@ pub struct Asset {
     /// The nodes inside, by the ids they have there, and the wires between them.
     pub nodes: Vec<(Name, Node)>,
     pub wires: Vec<Wire>,
-    /// For each input, the nodes inside and their inputs that get what comes in there.
-    pub inputs: Vec<Vec<(Name, Name)>>,
+    /// For each input, where inside it goes.
+    pub inputs: Vec<Vec<InnerInput>>,
     /// For each output, the node inside and its output.
     pub outputs: Vec<(Name, Name)>,
     /// For each setting, the node inside and its setting that it stands for.
     pub settings: Vec<(Name, Name)>,
+}
+
+/// An input of a node inside an asset, which gets what comes into the asset.
+#[derive(Debug)]
+pub struct InnerInput {
+    pub node: Name,
+    pub socket: Name,
+    /// Its wire's place among all that end in that node, for inputs that take several and go by their order. An old file
+    /// doesn't say; then it comes before those from inside.
+    pub place: Option<usize>,
 }
 
 /// The assets of a scene, by type and version.
@@ -45,6 +56,7 @@ pub(crate) fn read(all: Option<&Map>) -> Assets {
     let mut reader = Reader {
         all,
         done: HashMap::new(),
+        deep: 0,
     };
     let mut assets = Assets::new();
     for (id, versions) in all.iter() {
@@ -61,6 +73,8 @@ struct Reader<'a> {
     all: &'a Map,
     /// By type and version. None for what can't be read, and while it is being read.
     done: HashMap<(Name, Name), Option<&'static Asset>>,
+    /// How many are being read now, each inside the one before.
+    deep: usize,
 }
 
 impl Reader<'_> {
@@ -105,7 +119,13 @@ impl Reader<'_> {
         let version = node.version().to_string();
         let own = versions.iter().find(|(v, _)| ***v == *version);
         let (version, _) = own.or(versions.iter().last())?;
-        self.one(&node.kind, version)
+        if self.deep == READ_DEEPEST {
+            return None;
+        }
+        self.deep += 1;
+        let asset = self.one(&node.kind, version);
+        self.deep -= 1;
+        asset
     }
 }
 
@@ -154,7 +174,12 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
     for input in maps("inputs") {
         asset.kind.inputs.push(socket(input)?);
         let to = input.get("to").and_then(Value::list).unwrap_or_default();
-        asset.inputs.push(to.iter().filter_map(pair).collect());
+        let inner = |v: &Value| {
+            let (node, socket) = pair(v)?;
+            let place = v.list()?.get(2).and_then(Value::number).map(|n| n as usize);
+            Some(InnerInput { node, socket, place })
+        };
+        asset.inputs.push(to.iter().filter_map(inner).collect());
     }
     for output in maps("outputs") {
         asset.kind.outputs.push(socket(output)?);
@@ -180,6 +205,36 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
     }
     asset.nodes = nodes.into_iter().map(|(id, node, _)| (id, node)).collect();
     Some(asset)
+}
+
+impl Asset {
+    /// The wires between the nodes inside and those that come in from outside, `came`, where they go. `name` says what a node
+    /// inside is called there. Those that end in one node are in their order.
+    pub fn wires_inside(&self, came: &[Arc<Wire>], name: impl Fn(&str) -> Name) -> Vec<Wire> {
+        let all = self.inputs.iter().flatten();
+        let taken: HashSet<_> = all.filter_map(|to| Some((&to.node, to.place?))).collect();
+        let mut wires: Vec<(Option<usize>, Wire)> = vec![];
+        for (input, to) in self.kind.inputs.iter().zip(&self.inputs) {
+            for wire in came.iter().filter(|w| w.into == input.id) {
+                for to in to {
+                    let inner = name(&to.node);
+                    wires.push((to.place, wire.joining((&wire.from, &wire.out), (&inner, &to.socket))));
+                }
+            }
+        }
+        // those from inside have the places that are left
+        let mut next: HashMap<&Name, usize> = HashMap::new();
+        for wire in &self.wires {
+            let place = next.entry(&wire.to).or_default();
+            while taken.contains(&(&wire.to, *place)) {
+                *place += 1;
+            }
+            wires.push((Some(*place), wire.between(&name(&wire.from), &name(&wire.to))));
+            *place += 1;
+        }
+        wires.sort_by_key(|(place, _)| *place);
+        wires.into_iter().map(|(_, wire)| wire).collect()
+    }
 }
 
 impl Scene {
@@ -245,6 +300,14 @@ impl Opened {
             let assets = scene.nodes().iter().filter(|(_, n)| n.kind.starts_with(ASSET));
             changed.extend(assets.map(|(id, _)| id.clone()));
         }
+        // an id that a node of the scene and one inside an asset both have: look again whenever it may have come or gone
+        let ids: Vec<Name> = changed.iter().filter(|id| id.contains('/')).cloned().collect();
+        for id in ids {
+            let around = id
+                .match_indices('/')
+                .filter_map(|(i, _)| self.inside.get_key_value(&id[..i]));
+            changed.extend(around.map(|(asset, _)| asset.clone()));
+        }
         // the nodes as they were, with what changed; the rest of the scene is new
         let mut all = scene.clone();
         (all.nodes, all.wires) = (self.all.nodes.clone(), self.all.wires.clone());
@@ -254,6 +317,8 @@ impl Opened {
                 all.remove_node(&inner);
                 more.push(inner);
             }
+        }
+        for id in &changed {
             all.take_node(&scene, id);
         }
         for id in &changed {
@@ -308,15 +373,8 @@ fn open(
         inside.push(inner);
     }
     let came: Vec<Arc<Wire>> = all.wires_in(id).cloned().collect();
-    for (input, to) in asset.kind.inputs.iter().zip(&asset.inputs) {
-        for wire in came.iter().filter(|w| w.into == input.id && !w.muted()) {
-            for (inner, into) in to {
-                all.wires.add(Wire::new(&wire.from, &wire.out, &name(inner), into));
-            }
-        }
-    }
-    for wire in &asset.wires {
-        all.wires.add(wire.between(&name(&wire.from), &name(&wire.to)));
+    for wire in asset.wires_inside(&came, |inner| name(inner).into()) {
+        all.wires.add(wire);
     }
     for (inner, one) in &asset.nodes {
         if let Some(asset) = all.asset(one) {

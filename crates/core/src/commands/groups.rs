@@ -2,9 +2,10 @@
 //! Groups of nodes, assets made of them, and zones.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{ASSET, GROUP, Map, Name, Node, Scene, Value, Wire};
+use orrastra_scene::{ASSET, GROUP, Map, Name, Node, Scene, Socket, Value, Wire};
 
 use super::frames::open_group;
 use super::nodes::STEP;
@@ -206,7 +207,8 @@ pub(super) fn list() -> Vec<Command> {
                 "finish_asset_edit",
                 "Save Asset",
                 ("Node", 3),
-                "Save what was changed in an opened asset. All nodes of its type change with it",
+                "Save what was changed in an opened asset. All nodes of its type in this scene change with it. Those inside other \
+                 assets stay as they are until that asset is opened and saved",
                 change(finish),
             )
         },
@@ -514,12 +516,23 @@ struct Saved<'a> {
     help: &'a str,
 }
 
-/// One input of a group: its name, what it carries, where inside it goes, and the outside node and output that feed it.
+/// One input of a group.
 struct Input {
     name: String,
     carries: Name,
-    to: Vec<(Name, Name)>,
-    from: Option<(Name, Name)>,
+    to: Vec<Inner>,
+    /// The wire that comes in here.
+    from: Option<Arc<Wire>>,
+}
+
+/// An input of a node inside.
+struct Inner {
+    node: Name,
+    socket: Name,
+    /// Which of the wires that end in that node is meant.
+    wire: Option<usize>,
+    /// When none is: the place among them that the asset keeps for it.
+    place: Option<usize>,
 }
 
 struct Output {
@@ -528,115 +541,212 @@ struct Output {
     from: (Name, Name),
 }
 
+/// What an object shows of a node: its first output.
+fn first_output(scene: &Scene, id: &str) -> Option<Name> {
+    let kind = scene.nodes().get(id).and_then(|n| scene.kind(n))?;
+    Some(kind.outputs.first()?.id.clone())
+}
+
+/// The wires that count for an input and come from outside, by their place among all that end in the node.
+fn from_outside(scene: &Scene, own: &HashSet<&Name>, id: &str, socket: &Socket) -> Vec<(usize, Arc<Wire>)> {
+    let all = scene.wires_in(id).cloned().enumerate();
+    let mut all: Vec<_> = all.filter(|(_, w)| w.into == socket.id).collect();
+    if !socket.many {
+        // only one of them counts
+        let counts = all.iter().position(|(_, w)| !w.muted()).unwrap_or(0);
+        all = all.into_iter().skip(counts).take(1).collect();
+    }
+    all.retain(|(_, w)| !own.contains(&w.from));
+    all
+}
+
+/// What a wire brings.
+fn brings(wire: Option<&Arc<Wire>>) -> Value {
+    let what = |w: &Arc<Wire>| {
+        [
+            Value::Text(w.from.clone()),
+            Value::Text(w.out.clone()),
+            w.muted().into(),
+        ]
+    };
+    wire.map_or(Value::Null, |w| Value::List(what(w).into()))
+}
+
+/// Which wire is meant by each of these entries for the same input. After an asset was opened they say what came in then:
+/// first each gets that back, then those whose wire is gone get what is left, then those that had none.
+fn sorted_out(entries: &[&Map], mut wires: Vec<(usize, Arc<Wire>)>) -> Vec<Option<(usize, Arc<Wire>)>> {
+    let mut all: Vec<_> = entries
+        .iter()
+        .map(|one| {
+            let was = one.get("wire")?;
+            let at = wires.iter().position(|(_, w)| brings(Some(w)) == *was)?;
+            Some(wires.remove(at))
+        })
+        .collect();
+    let mut left = wires.into_iter();
+    for had_none in [false, true] {
+        for (one, wire) in entries.iter().zip(&mut all) {
+            if wire.is_none() && (one.get("wire") == Some(&Value::Null)) == had_none {
+                *wire = left.next();
+            }
+        }
+    }
+    all
+}
+
 /// What goes into a group and comes out: first what its person gave a name, then what is wired across its edge, then ends
 /// inside that nothing is wired to.
 fn edge(edit: &Edit, group: &Map, nodes: &[Name]) -> (Vec<Input>, Vec<Output>) {
     let scene = &edit.state.scene;
     let own: HashSet<&Name> = nodes.iter().collect();
     let kind = |id: &str| scene.nodes().get(id).and_then(|n| scene.kind(n));
-    let takes = |id: &str, socket: &str| {
-        kind(id)
-            .and_then(|k| k.inputs.iter().find(|s| *s.id == *socket))
-            .map(|s| s.carries.clone())
-    };
-    let gives = |id: &str, socket: &str| {
-        kind(id)
-            .and_then(|k| k.outputs.iter().find(|s| *s.id == *socket))
-            .map(|s| s.carries.clone())
-    };
-    let source = |id: &str, into: &str| {
-        let mut all = scene
-            .wires_in(id)
-            .filter(|w| *w.into == *into && !own.contains(&w.from));
-        all.next().map(|w| (w.from.clone(), w.out.clone()))
-    };
+    let takes = |id: &str, socket: &str| kind(id).and_then(|k| k.inputs.iter().find(|s| *s.id == *socket));
+    let gives = |id: &str, socket: &str| kind(id).and_then(|k| k.outputs.iter().find(|s| *s.id == *socket));
     let (mut inputs, mut outputs): (Vec<Input>, Vec<Output>) = (vec![], vec![]);
-    for (node, socket, one) in targets(group, "sockets") {
+    let mut had: HashSet<(Name, usize)> = HashSet::new(); // wires that have an input
+    let named = targets(group, "sockets");
+    for (at, (node, socket, one)) in named.iter().enumerate() {
+        let (node, socket) = (node.clone(), socket.clone());
+        if !own.contains(&node) {
+            continue; // it was moved out
+        }
         let name = one
             .text("label")
             .filter(|l| !l.is_empty())
             .unwrap_or(&socket)
             .to_string();
+        let into = takes(&node, &socket);
+        let wires = into.map_or(vec![], |socket| from_outside(scene, &own, &node, socket));
         // a node can have an input and an output of one name; the output of it is meant when nothing inside is wired to it
-        let is_input = one.text("side").map_or(
-            gives(&node, &socket).is_none() || source(&node, &socket).is_some(),
-            |s| **s == *"input",
-        );
-        if let (true, Some(carries)) = (is_input, takes(&node, &socket)) {
-            match inputs.iter_mut().find(|i| i.name == name && i.carries == carries) {
-                Some(input) => {
-                    input.from = input.from.take().or(source(&node, &socket));
-                    input.to.push((node, socket));
-                }
+        let is_input = one
+            .text("side")
+            .map_or(gives(&node, &socket).is_none() || !wires.is_empty(), |s| {
+                **s == *"input"
+            });
+        if let (true, Some(into)) = (is_input, into) {
+            let same = |(n, s, one): &(Name, Name, &Map)| {
+                *n == node && *s == socket && one.text("side").is_none_or(|s| **s == *"input")
+            };
+            let entries: Vec<&Map> = named.iter().filter(|e| same(e)).map(|(.., one)| *one).collect();
+            let here = named[..at].iter().filter(|e| same(e)).count();
+            let (wire, from) = sorted_out(&entries, wires).swap_remove(here).unzip();
+            had.extend(wire.map(|at| (node.clone(), at)));
+            let place = one.get("place").and_then(Value::number).map(|n| n as usize);
+            let place = place.filter(|_| wire.is_none());
+            let to = Inner {
+                node,
+                socket,
+                wire,
+                place,
+            };
+            // one input can go to several nodes, as long as they still get the same
+            let same = |i: &&mut Input| {
+                i.name == name && i.carries == into.carries && brings(i.from.as_ref()) == brings(from.as_ref())
+            };
+            match inputs.iter_mut().find(same) {
+                Some(input) => input.to.push(to),
                 None => inputs.push(Input {
-                    name,
-                    carries,
-                    from: source(&node, &socket),
-                    to: vec![(node, socket)],
+                    name: free(&name, inputs.iter().map(|i| &i.name)),
+                    carries: into.carries.clone(),
+                    from,
+                    to: vec![to],
                 }),
             }
-        } else if let Some(carries) = gives(&node, &socket) {
+        } else if let Some(out) = gives(&node, &socket) {
             outputs.push(Output {
-                name,
-                carries,
+                name: free(&name, outputs.iter().map(|o| &o.name)),
+                carries: out.carries.clone(),
                 from: (node, socket),
             });
         }
     }
     for id in nodes {
-        for wire in scene.wires_in(id).filter(|w| !own.contains(&w.from)) {
-            let to = (id.clone(), wire.into.clone());
-            if inputs.iter().any(|i| i.to.contains(&to)) {
-                continue;
-            }
-            let from = Some((wire.from.clone(), wire.out.clone()));
-            match inputs.iter_mut().find(|i| i.from == from) {
-                Some(input) => input.to.push(to),
-                None => inputs.extend(takes(id, &wire.into).map(|carries| Input {
-                    name: free(&wire.into, inputs.iter().map(|i| &i.name)),
-                    carries,
-                    to: vec![to],
-                    from,
-                })),
+        for socket in kind(id).iter().flat_map(|k| &k.inputs) {
+            for (at, wire) in from_outside(scene, &own, id, socket) {
+                if !had.insert((id.clone(), at)) {
+                    continue;
+                }
+                let to = Inner {
+                    node: id.clone(),
+                    socket: socket.id.clone(),
+                    wire: Some(at),
+                    place: None,
+                };
+                let twice = |i: &Input| i.to.iter().any(|t| t.node == to.node && t.socket == to.socket);
+                match inputs
+                    .iter_mut()
+                    .find(|i| brings(i.from.as_ref()) == brings(Some(&wire)) && !twice(i))
+                {
+                    Some(input) => input.to.push(to),
+                    None => inputs.push(Input {
+                        name: free(&socket.id, inputs.iter().map(|i| &i.name)),
+                        carries: socket.carries.clone(),
+                        to: vec![to],
+                        from: Some(wire),
+                    }),
+                }
             }
         }
     }
     let shape = |s: &Name| matches!(&**s, "geometry" | "field" | "objects");
     for id in nodes {
         for socket in kind(id).iter().flat_map(|k| &k.inputs).filter(|s| shape(&s.carries)) {
-            let to = (id.clone(), socket.id.clone());
             let wired = scene.wires_in(id).any(|w| w.into == socket.id);
-            if !wired && !inputs.iter().any(|i| i.to.contains(&to)) {
+            let named = |i: &Input| i.to.iter().any(|t| t.node == *id && t.socket == socket.id);
+            if !wired && !inputs.iter().any(named) {
                 inputs.push(Input {
                     name: free(&socket.id, inputs.iter().map(|i| &i.name)),
                     carries: socket.carries.clone(),
-                    to: vec![to],
+                    to: vec![Inner {
+                        node: id.clone(),
+                        socket: socket.id.clone(),
+                        wire: None,
+                        place: None,
+                    }],
                     from: None,
                 });
             }
         }
     }
-    // what an object shows comes first: it shows the first output
-    let shown = |id: &&Name| scene.objects_of(id).next().is_none();
-    let mut order: Vec<&Name> = nodes.iter().collect();
-    order.sort_by_key(shown);
-    for id in order {
+    let mut first = None; // what an object shows
+    for id in nodes {
+        let shown = scene.objects_of(id).next().and_then(|_| first_output(scene, id));
         for socket in kind(id).iter().flat_map(|k| &k.outputs) {
             let from = (id.clone(), socket.id.clone());
             let mut wires = scene.wires_out(id).filter(|w| w.out == socket.id).peekable();
             let open = wires.peek().is_none() && shape(&socket.carries);
             let leaves = wires.any(|w| !own.contains(&w.to));
-            let shows = scene.objects_of(id).next().is_some() && shape(&socket.carries);
+            let shows = shown.as_ref() == Some(&socket.id);
             if (open || leaves || shows) && !outputs.iter().any(|o| o.from == from) {
                 outputs.push(Output {
                     name: free(&socket.id, outputs.iter().map(|o| &o.name)),
                     carries: socket.carries.clone(),
-                    from,
+                    from: from.clone(),
                 });
+            }
+            if shows {
+                first = Some(from);
             }
         }
     }
+    // it comes first, for of the asset too an object shows the first output; wires go by its name
+    if let Some(at) = first.and_then(|first| outputs.iter().position(|o| o.from == first)) {
+        outputs[..=at].rotate_right(1);
+    }
     (inputs, outputs)
+}
+
+/// An asset has one shape for objects, so they can't show different nodes in it.
+fn one_is_shown(scene: &Scene, nodes: &[Name]) -> Result<()> {
+    let shown = nodes.iter().filter_map(|id| scene.objects_of(id).next());
+    let shown: Vec<String> = shown.map(|object| scene.title(object)).collect();
+    if let [one, other, ..] = &shown[..] {
+        bail!(
+            "{one} and {other} show different nodes in this group, and of an asset all objects show the same. Take one of these \
+             nodes out of the group first"
+        );
+    }
+    Ok(())
 }
 
 fn free<'a>(like: &str, taken: impl Iterator<Item = &'a String> + Clone) -> String {
@@ -695,8 +805,8 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         }
     }
     if write {
+        one_is_shown(&scene, &nodes)?;
         let sockets = |list: Vec<Map>| Value::List(list.into_iter().map(Value::Map).collect());
-        let pair = |(a, b): &(Name, Name)| graph::list_of([a.clone(), b.clone()]);
         let own: HashSet<&Name> = nodes.iter().collect();
         let mut all = Map::default();
         for id in &nodes {
@@ -741,11 +851,27 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
                 graph.set(list, Value::List(here.into()));
             }
         }
+        // the place of a wire among those the asset has, with room for those that nothing is wired to here
+        let came = || inputs.iter().flat_map(|i| &i.to);
+        let wired: HashSet<_> = came().filter_map(|to| Some((&to.node, to.wire?))).collect();
+        let free: HashSet<_> = came().filter_map(|to| Some((&to.node, to.place?))).collect();
+        let place = |node: &Name, wire: usize| {
+            let before = scene.wires_in(node).take(wire).enumerate();
+            let before = before.filter(|(at, w)| own.contains(&w.from) || wired.contains(&(node, *at)));
+            let mut places = (0..).filter(|at| !free.contains(&(node, *at)));
+            places.nth(before.count())
+        };
+        let into = |to: &Inner| {
+            let mut one = vec![Value::Text(to.node.clone()), Value::Text(to.socket.clone())];
+            let place = to.wire.and_then(|wire| place(&to.node, wire)).or(to.place);
+            one.extend(place.map(|p| Value::from(p as i64)));
+            Value::List(one.into())
+        };
         let input = |i: &Input| {
             map([
                 ("name", i.name.as_str().into()),
                 ("type", Value::Text(i.carries.clone())),
-                ("to", Value::List(i.to.iter().map(pair).collect())),
+                ("to", Value::List(i.to.iter().map(into).collect())),
             ])
         };
         let output = |o: &Output| {
@@ -809,14 +935,15 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         {
             edit.wires_into(&wire.to, |all| {
                 if let Some(at) = all.iter().position(|w| *w == wire) {
-                    all[at] = Wire::new(node, &output.name, &wire.to, &wire.into);
+                    all[at] = wire.joining((node, &output.name), (&wire.to, &wire.into));
                 }
             });
         }
     }
     for input in &inputs {
-        if let Some((from, out)) = &input.from {
-            edit.wires_into(node, |all| all.push(Wire::new(from, out, node, &input.name)));
+        if let Some(wire) = &input.from {
+            let wire = wire.joining((&wire.from, &wire.out), (node, &input.name));
+            edit.wires_into(node, |all| all.push(wire));
         }
     }
     for inner in &nodes {
@@ -889,19 +1016,24 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
         .inputs
         .iter()
         .zip(&asset.inputs)
-        .flat_map(|(s, to)| to.iter().map(move |t| (s, t, "input")));
+        .flat_map(|(s, to)| to.iter().map(move |t| (s, &t.node, &t.socket, Some(t))));
     let sockets = sockets.chain(
         asset
             .kind
             .outputs
             .iter()
             .zip(&asset.outputs)
-            .map(|(s, from)| (s, from, "output")),
+            .map(|(s, (node, out))| (s, node, out, None)),
     );
-    let sockets = sockets.map(|(s, (node, socket), side)| {
+    let sockets = sockets.map(|(s, node, socket, input)| {
         let mut one = map([("target", target(&renamed(node), socket).as_str().into())]);
         one.set("label", Value::Text(s.id.clone()));
-        one.set("side", side.into());
+        one.set("side", if input.is_some() { "input" } else { "output" }.into());
+        if let Some(input) = input {
+            let mut came = scene.wires_in(&id).filter(|w| w.into == s.id);
+            one.set("wire", brings(came.next()));
+            one.put("place", input.place.map_or(Value::Null, |p| (p as i64).into()));
+        }
         Value::Map(one)
     });
     let params = asset
@@ -966,18 +1098,9 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
             edit.list(list, |all| all.push(Value::Map(one)));
         }
     }
-    let came: Vec<Wire> = scene.wires_in(&id).map(|w| Wire::clone(w)).collect();
-    for wire in &asset.wires {
-        let wire = wire.between(&renamed(&wire.from), &renamed(&wire.to));
+    let came: Vec<_> = scene.wires_in(&id).cloned().collect();
+    for wire in asset.wires_inside(&came, |inner| renamed(&inner.into())) {
         edit.wires_into(&wire.to.clone(), |all| all.push(wire));
-    }
-    for (input, to) in asset.kind.inputs.iter().zip(&asset.inputs) {
-        for wire in came.iter().filter(|w| w.into == input.id) {
-            for (inner, into) in to {
-                let inner = renamed(inner);
-                edit.wires_into(&inner, |all| all.push(Wire::new(&wire.from, &wire.out, &inner, into)));
-            }
-        }
     }
     let went: Vec<Wire> = scene.wires_out(&id).map(|w| Wire::clone(w)).collect();
     for wire in went {
@@ -992,13 +1115,22 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
                 return;
             };
             match of {
-                Some((node, out)) => all[at] = Wire::new(&renamed(node), out, &wire.to, &wire.into),
+                Some((node, out)) => all[at] = wire.joining((&renamed(node), out), (&wire.to, &wire.into)),
                 None => drop(all.remove(at)),
             }
         });
     }
-    if let Some((first, _)) = asset.outputs.first() {
-        edit.show_instead(&id, &renamed(first))?;
+    if let Some((first, out)) = asset.outputs.first() {
+        let first = renamed(first);
+        if let Some(object) = scene.objects_of(&id).next()
+            && first_output(&edit.state.scene, &first).as_ref() != Some(out)
+        {
+            let (object, node) = (scene.title(object), edit.state.scene.title(&first));
+            edit.say(format!(
+                "While this is open, {object} shows the first output of {node} and not its {out}"
+            ));
+        }
+        edit.show_instead(&id, &first)?;
     }
     edit.remove_node(&id);
     edit.state.nodes = [group].into();
@@ -1063,8 +1195,27 @@ fn finish(edit: &mut Edit, args: &Args) -> Result<()> {
             node.put("version", version.into());
             edit.put_node(other, node);
         }
+        let mut said = vec![];
         if !others.is_empty() {
-            edit.say(format!("Saved {name}. {} more changed with it", others.len()));
+            said.push(format!("Saved {name}. {} more changed with it", others.len()));
+        }
+        // what others had wired to an output that went
+        let scene = &edit.state.scene;
+        let kind = scene.kind_of(&kind);
+        let gives = |w: &Wire| kind.is_some_and(|k| k.outputs.iter().any(|o| o.id == w.out));
+        let lost = others.iter().flat_map(|id| scene.wires_out(id));
+        if let Some(wire) = lost.into_iter().find(|w| !gives(w)) {
+            let (from, to) = (scene.title(&wire.from), scene.title(&wire.to));
+            said.push(format!("{from} no longer gives {}, which {to} needs", wire.out));
+        }
+        if old < version - 1 {
+            said.push(format!(
+                "This was opened at version {old} and takes the place of version {}; Undo brings that back",
+                version - 1
+            ));
+        }
+        if !said.is_empty() {
+            edit.say(said.join(". "));
         }
     }
     Ok(())
