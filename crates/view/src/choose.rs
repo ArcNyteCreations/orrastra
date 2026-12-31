@@ -154,6 +154,8 @@ pub(crate) struct Chosen {
     pub spots: Vec<Spot>,
     /// Some shapes are plainer than one can see.
     pub plain: bool,
+    /// See [`Chooser::new`].
+    pub coarse: u32,
 }
 
 /// Where the space of a thing is: from there to the world, and how much longer a length can get on the way.
@@ -229,6 +231,7 @@ impl<'a> Chooser<'a> {
                 places: vec![],
                 spots: vec![],
                 plain: false,
+                coarse,
             },
             wanted: HashMap::default(),
             recipes: HashMap::new(),
@@ -344,8 +347,7 @@ impl<'a> Chooser<'a> {
     /// Where a patch lies on the card. When it isn't there it will be. `first` says how much that matters.
     fn there(&mut self, levels: &Levels, i: usize, first: f64) -> Option<u64> {
         let block = levels.block(i);
-        let sum = block.sum();
-        if let Some(at) = self.pool.patch(&sum, &mut self.bytes) {
+        if let Some(at) = self.pool.patch(block, &mut self.bytes) {
             return Some(at);
         }
         self.want(levels, i, first, false);

@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk, Preferences, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::Time;
 use orrastra_store::CardMemory;
-use orrastra_view::{Parts, Surfaces, Viewer};
+use orrastra_view::{Parts, Shown, Surfaces, Viewer};
 use stage::{in_a_job, made, of, pixels, seen, wired};
 
 /// Rough ground of 320,000 triangles, and 20,000 rough rocks of 7,200 on it: 145 million, and more in the picture than its pixels.
@@ -218,26 +218,29 @@ fn a_drag_shows_what_is_ready_so_far() {
     }
 }
 
-/// The values of a number that is dragged, as shapes that take several pictures to get to the card.
-fn dragged(desk: &Desk) -> Vec<Parts> {
-    let one = |size: u32| {
-        let nodes = [
-            ("box", "box_mesh", r#"{"size": [0.5, 0.5, 0.5]}"#),
-            (
-                "places",
-                "grid",
-                r#"{"size": [600, 600, 0], "rows": 600, "columns": 600}"#,
-            ),
-            (
-                "crowd",
-                "instance_on_points",
-                &format!(r#"{{"random_size": 0.{size}}}"#),
-            ),
-        ];
-        let wires = ["places.geometry crowd.points", "box.geometry crowd.things"];
-        made(desk, &wired(&nodes, &wires), &Parts::default()).0
-    };
-    (1..=5).map(one).collect()
+/// The values of a number that is dragged, as shapes that take several pictures to get to the card: how large copies are, or
+/// how many there are.
+fn dragged(desk: &Desk, many: bool) -> Vec<Parts> {
+    (1..=5).map(|i| value(desk, i, many)).collect()
+}
+
+fn value(desk: &Desk, i: u32, many: bool) -> Parts {
+    let (size, rows) = if many { (1, 350 + 50 * i) } else { (i, 600) };
+    let nodes = [
+        ("box", "box_mesh", r#"{"size": [0.5, 0.5, 0.5]}"#),
+        (
+            "places",
+            "grid",
+            &format!(r#"{{"size": [600, 600, 0], "rows": {rows}, "columns": {rows}}}"#),
+        ),
+        (
+            "crowd",
+            "instance_on_points",
+            &format!(r#"{{"random_size": 0.{size}}}"#),
+        ),
+    ];
+    let wires = ["places.geometry crowd.points", "box.geometry crowd.things"];
+    made(desk, &wired(&nodes, &wires), &Parts::default()).0
 }
 
 /// The ones before give their room on the card back.
@@ -250,7 +253,7 @@ fn a_drag_takes_no_more_of_the_card() {
     let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
     let mut camera = Camera::FIRST;
     (camera.distance, camera.tilt) = (400.0, 0.8);
-    let shown = dragged(&desk).into_iter().map(|parts| {
+    let shown = dragged(&desk, false).into_iter().map(|parts| {
         pixels(1, &mut turns, &mut viewer, &seen(&parts, &camera), [1600, 900]);
         room.use_now().taken
     });
@@ -259,45 +262,140 @@ fn a_drag_takes_no_more_of_the_card() {
     assert!(taken[4] <= 2 * taken[0], "{taken:?}");
 }
 
-/// A new shape came in large blocks, over and over. Each picture has to show one of the values, all of it, and none from before.
+/// A new shape came in large blocks, or the picture was empty until it was there, also where the card is nearly full or has as much
+/// to draw as it may. Each picture has to show one of the values, all of it, and none from before. With little room it may be
+/// coarser than at rest, but the same everywhere.
 #[test]
 fn a_drag_shows_only_whole_shapes() {
+    const SIZE: [u32; 2] = [800, 450];
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
     let mut turns = Turns::new(&card).unwrap();
-    let mut camera = Camera::FIRST;
-    (camera.distance, camera.tilt) = (400.0, 0.8);
-    let all: Vec<_> = dragged(&desk).iter().map(|parts| seen(parts, &camera)).collect();
-    let mut picture = |viewer: &mut Viewer, shown| {
+    let mut picture = |viewer: &mut Viewer, shown: &Shown| {
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        let names = ["rough", "whole"];
         viewer
-            .draw_quickly(&mut work, 0, shown, [800, 450], names, f32::MAX)
+            .draw_quickly(&mut work, 0, shown, SIZE, ["rough", "whole"], f32::MAX)
             .unwrap();
         work.send().unwrap();
         viewer.picture(0).unwrap().read(&mut turns).unwrap()
     };
-    let new = || Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
-    let whole = all.iter().map(|shown| {
+    let [sizes, counts] = [false, true].map(|many| dragged(&desk, many));
+    for (values, distance, tilt, room) in [
+        (&sizes, 400.0, 0.8, 1024),
+        (&sizes, 30.0, 0.25, 1024),
+        (&sizes, 400.0, 0.8, 32),
+        (&counts, 400.0, 0.8, 20),
+    ] {
+        let mut camera = Camera::FIRST;
+        (camera.distance, camera.tilt) = (distance, tilt);
+        let all: Vec<_> = values.iter().map(|parts| seen(parts, &camera)).collect();
+        let new = || Viewer::new(&card, desk.jobs(), CardMemory::new(room << 20).share()).unwrap();
+        let whole = all.iter().map(|shown| {
+            let mut viewer = new();
+            loop {
+                let picture = picture(&mut viewer, shown);
+                if !viewer.waits() {
+                    return picture;
+                }
+            }
+        });
+        let whole: Vec<Vec<u8>> = whole.collect();
         let mut viewer = new();
-        loop {
-            let picture = picture(&mut viewer, shown);
-            if !viewer.waits() {
-                return picture;
+        while picture(&mut viewer, &all[0]) != whole[0] {}
+        // which value each picture shows, and how far off
+        let mut offs: Vec<(usize, u64)> = vec![];
+        for (i, shown) in all.iter().enumerate() {
+            // the hand is quicker than the card, and rests at the end
+            while offs.len() < 2 * i || i + 1 == all.len() && viewer.waits() {
+                let now = picture(&mut viewer, shown);
+                let all = whole.iter().map(|whole| off(whole, &now, SIZE)).enumerate();
+                offs.push(all.min_by_key(|(_, off)| *off).unwrap());
             }
         }
-    });
-    let whole: Vec<Vec<u8>> = whole.collect();
-    let (mut viewer, mut order, mut pictures) = (new(), vec![], 0);
-    while picture(&mut viewer, &all[0]) != whole[0] {}
-    for (i, shown) in all.iter().enumerate() {
-        // the hand is quicker than the card, and rests at the end
-        while pictures < 2 * i || i + 1 == all.len() && viewer.waits() {
-            let now = picture(&mut viewer, shown);
+        // the same, or as much as looks the same from far away
+        let most = if room == 1024 { 0 } else { 15 };
+        assert!(offs.iter().all(|(_, off)| *off <= most), "{distance} {room}: {offs:?}");
+        assert!(offs.is_sorted_by_key(|(i, _)| i), "{distance} {room}: {offs:?}");
+    }
+}
+
+/// A hand that goes back and forth gives the same shape again, when the first one is long gone but for what the card has of it. That
+/// was thrown away as nobody's, in the middle of a picture.
+#[test]
+fn a_value_that_comes_again_stays_whole() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let mut viewer = Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
+    let mut camera = Camera::FIRST;
+    (camera.distance, camera.tilt) = (400.0, 0.8);
+    let mut whole: Vec<Vec<u8>> = vec![];
+    let mut order = vec![];
+    for (i, size) in [1, 2, 3, 1, 2, 3, 1, 4, 2, 1].into_iter().enumerate() {
+        // of its own, so that nothing is left of the one before
+        let one = Desk::open(|| {});
+        let shown = seen(&value(&one, size, false), &camera);
+        drop(one);
+        loop {
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            viewer
+                .draw_quickly(&mut work, 0, &shown, [800, 450], ["rough", "whole"], f32::MAX)
+                .unwrap();
+            work.send().unwrap();
+            let now = viewer.picture(0).unwrap().read(&mut turns).unwrap();
             let is = whole.iter().position(|whole| *whole == now);
-            order.push(is.unwrap_or_else(|| panic!("picture {pictures} is none of the shapes, after {order:?}")));
-            pictures += 1;
+            if !viewer.waits() && is.is_none() {
+                whole.push(now);
+            } else if i > 0 {
+                order.push(is);
+            }
+            if !viewer.waits() {
+                break;
+            }
         }
     }
-    assert!(order.is_sorted() && order.last() == Some(&4), "{order:?}");
+    assert!(whole.len() == 4 && order.iter().all(Option::is_some), "{order:?}");
+}
+
+/// The old shape stayed for a second and more while the hand went on, as little of the new one was brought for each picture.
+#[test]
+fn a_dragged_shape_is_there_after_a_few_pictures() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let mut viewer = Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
+    let mut camera = Camera::FIRST;
+    (camera.distance, camera.tilt) = (600.0, 0.8);
+    let mut many = vec![];
+    for i in [13, 14] {
+        let shown = seen(&value(&desk, i, true), &camera); // a million copies
+        many.push(0);
+        while many.last() == Some(&0) || viewer.waits() {
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            // only the rough one, as what the card does for the other doesn't matter here
+            viewer
+                .draw_quickly(&mut work, 0, &shown, [3840, 2160], ["rough", "whole"], 0.0)
+                .unwrap();
+            work.send().unwrap();
+            *many.last_mut().unwrap() += 1;
+            while !desk.jobs().now().is_empty() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    assert!(many[1] <= 5, "{many:?}");
+}
+
+/// How far two pictures are apart where they are farthest, each seen so roughly that it doesn't matter how fine they are.
+fn off(a: &[u8], b: &[u8], size: [u32; 2]) -> u64 {
+    const CELL: usize = 50;
+    let row = 4 * size[0] as usize;
+    let mut sums = vec![[0u64; 2]; size[0] as usize / CELL * (size[1] as usize / CELL)];
+    for (i, both) in a.iter().zip(b).enumerate() {
+        let cell = i / row / CELL * (size[0] as usize / CELL) + i % row / 4 / CELL;
+        sums[cell][0] += u64::from(*both.0);
+        sums[cell][1] += u64::from(*both.1);
+    }
+    let off = sums.iter().map(|[a, b]| a.abs_diff(*b) / (4 * CELL * CELL) as u64);
+    off.max().unwrap()
 }

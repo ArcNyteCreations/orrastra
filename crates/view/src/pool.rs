@@ -2,7 +2,7 @@
 //! What the graphics card holds of the shapes, within a limit: recipes, and patches of geometry in levels of detail. What was not
 //! looked at for longest makes room for what is.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Weak};
@@ -22,10 +22,11 @@ use crate::viewer::Field;
 const SLAB: u64 = 16 << 20;
 /// Whatever lies in one begins at a multiple of this.
 const GRAIN: u64 = 1024;
-/// So much is brought to the card for one picture. Copying more would hold the window up while someone turns the view.
+/// So much of recipes is brought to the card for one picture. More would hold the window up while someone turns the view.
 pub(crate) const AT_ONCE: u64 = 8 << 20;
-/// A job reads so much from the disk, and so many of them do so side by side.
-const LOAD: u64 = 4 << 20;
+/// A job gets patches of so many bytes ready for the card, and so many jobs do so side by side: no picture copies more than all of
+/// them have.
+const LOAD: u64 = 8 << 20;
 const LOADS: usize = 4;
 /// So many looks at a step the sorting of new recipes may take for one picture: about 10 ms on a fast card.
 const SORTS: u64 = 2_000_000;
@@ -157,17 +158,16 @@ pub(crate) struct Pool {
     limit: u64,
     asked: Option<Instant>,
     share: CardShare,
-    /// What came from the disk and is not on the card yet.
-    arrived: BySum<Arc<Bytes>>,
-    loading: HashSet<Sum>,
-    /// Counted by those who start a load, to know how many are on their way.
+    /// What jobs get ready for the card. It has its room there already, but for what is there and only has to be known here too.
+    coming: BySum<Option<There>>,
+    /// What they are done with.
+    ready: Vec<Batch>,
+    /// Counted by those who start a job, to know how many are on their way.
     loads: Arc<()>,
-    from_disk: Receiver<(Sum, Option<Arc<Bytes>>)>,
-    to_here: Sender<(Sum, Option<Arc<Bytes>>)>,
+    batches: Receiver<Batch>,
+    to_here: Sender<Batch>,
     /// So many bytes were brought to the card for this picture.
     pub brought: u64,
-    /// Then it has taken long enough for this picture, but for what has to come whole.
-    pub until: Option<Instant>,
     /// Another number means that something came.
     pub news: u64,
     /// Counts the choices.
@@ -176,7 +176,7 @@ pub(crate) struct Pool {
 
 impl Pool {
     pub fn new(card: &Arc<Card>, jobs: &Jobs, share: CardShare) -> Pool {
-        let (to_here, from_disk) = channel();
+        let (to_here, batches) = channel();
         Pool {
             card: card.clone(),
             jobs: jobs.clone(),
@@ -186,13 +186,12 @@ impl Pool {
             recipes: HashMap::new(),
             limit: 0,
             asked: None,
-            arrived: HashMap::default(),
-            loading: HashSet::new(),
+            coming: HashMap::default(),
+            ready: vec![],
             loads: Arc::new(()),
-            from_disk,
+            batches,
             to_here,
             brought: 0,
-            until: None,
             news: 0,
             choice: 0,
         }
@@ -236,12 +235,19 @@ impl Pool {
             self.slabs[last] = None;
             self.patches.retain(|_, p| p.there.slab != last);
             self.recipes.retain(|_, (there, _)| there.slab != last);
+            self.coming
+                .retain(|_, there| there.as_ref().is_none_or(|there| there.slab != last));
         }
     }
 
     /// Where a patch is on the card. It counts as looked at by this choice. `bytes` grows by its size the first time.
-    pub fn patch(&mut self, sum: &Sum, bytes: &mut u64) -> Option<u64> {
-        let there = &mut self.patches.get_mut(sum)?.there;
+    pub fn patch(&mut self, block: &Block, bytes: &mut u64) -> Option<u64> {
+        let known = self.patches.get_mut(&block.sum())?;
+        // made anew with the same in it: this is the one that counts from now on
+        if known.block.is_gone() {
+            known.block = block.watch();
+        }
+        let there = &mut known.there;
         there.look(self.choice, bytes);
         Some(there.address)
     }
@@ -265,23 +271,72 @@ impl Pool {
         Some(*field)
     }
 
-    /// Whether something is on its way from the disk.
+    /// Whether something is on its way.
     pub fn loads(&self) -> bool {
-        !self.loading.is_empty()
+        !self.coming.is_empty()
     }
 
-    /// Takes in what came from the disk.
+    /// Takes in what is ready.
     pub fn collect(&mut self) {
-        while let Ok((sum, bytes)) = self.from_disk.try_recv() {
-            self.loading.remove(&sum);
+        while let Ok(batch) = self.batches.try_recv() {
+            self.ready.push(batch);
             self.news += 1;
-            self.arrived.extend(bytes.map(|bytes| (sum, bytes))); // none when it is lost
         }
     }
 
-    /// Brings to the card what is wanted, as far as it is in memory and about `most` bytes, and has the rest loaded.
-    /// Nothing that a choice from number `now` on looked at goes for it. Says whether anything came, and whether all that is in
-    /// memory found room.
+    /// Has the card copy what is ready.
+    pub fn arrive(&mut self, work: &mut Work) {
+        for Batch { from, all } in std::mem::take(&mut self.ready) {
+            let mut copies = vec![];
+            for Ready {
+                sum,
+                watch,
+                at,
+                long,
+                groups,
+                spots,
+            } in all
+            {
+                // the slab it was meant for may be gone
+                let Some(there) = self.coming.remove(&sum) else {
+                    continue;
+                };
+                let spots = spots.map(|spots| (spots, self.choice));
+                match (there, at) {
+                    (Some(there), Some(at)) => {
+                        copies.push((at, there.slab, there.at, long));
+                        let block = watch;
+                        self.patches.insert(
+                            sum,
+                            PatchThere {
+                                there,
+                                block,
+                                groups,
+                                spots,
+                            },
+                        );
+                    }
+                    // it is lost
+                    (Some(there), None) => self.give(&there),
+                    (None, _) => {
+                        if let Some(known) = self.patches.get_mut(&sum) {
+                            known.spots = spots.or(known.spots.take());
+                        }
+                    }
+                }
+            }
+            if let Some(from) = from {
+                let to = |slab: usize| &self.slabs[slab].as_ref().expect("it holds room for this").buffer;
+                let all = copies
+                    .iter()
+                    .map(|&(at, slab, to_at, long)| (at, to(slab), to_at, long));
+                work.bring(&from, all);
+            }
+        }
+    }
+
+    /// Has patches that are wanted got ready by jobs, and brings about `most` bytes of recipes to the card. Nothing that a choice
+    /// from number `now` on looked at goes for it. Says whether any recipe came, and whether all that is wanted found room.
     pub fn fill(
         &mut self,
         work: &mut Work,
@@ -290,65 +345,47 @@ impl Pool {
         most: u64,
         sort: &orrastra_gpu::Compute,
     ) -> Result<(bool, bool)> {
-        let late = |until: Option<Instant>| until.is_some_and(|until| Instant::now() >= until);
-        let most = if self.brought > 0 && late(self.until) { 0 } else { most };
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
         let (mut data, mut copies) = (0, vec![]);
         let (mut sorts, mut looks) = (vec![], 0);
-        let (mut to_load, mut keep) = (vec![], HashMap::default());
+        let mut asked = [vec![], vec![]];
         let (mut came, mut fits) = (false, true);
         for want in wanted {
-            if self.brought + data > most {
-                if let Wanted::Patch { block, .. } = &want
-                    && let Some(bytes) = self.arrived.remove(&block.sum())
-                {
-                    keep.insert(block.sum(), bytes);
-                }
-                continue;
-            }
             match want {
                 Wanted::Patch {
                     block, patch, spots, ..
                 } => {
                     let sum = block.sum();
-                    let Some(bytes) = self.arrived.remove(&sum).or_else(|| block.at_hand()) else {
-                        if !self.loading.contains(&sum) {
-                            to_load.push(block);
-                        }
+                    let many: u64 = asked.iter().flatten().map(|ask: &Ask| ask.patch.drawn()).sum();
+                    let jobs = Arc::weak_count(&self.loads) as u64;
+                    if self.coming.contains_key(&sum) || many + jobs * LOAD >= LOADS as u64 * LOAD {
                         continue;
+                    }
+                    let there = match self.patches.contains_key(&sum) {
+                        true => None,
+                        false => {
+                            let Some(there) = self.take(patch.drawn(), now)? else {
+                                fits = false;
+                                continue;
+                            };
+                            Some(there)
+                        }
                     };
-                    let held = Held { patch, bytes };
-                    if !self.patches.contains_key(&sum) {
-                        let long = patch.drawn();
-                        let Some(there) = self.take(long, now)? else {
-                            fits = false;
-                            continue;
-                        };
-                        data += long;
-                        copies.push((
-                            Copied::Patch(sum, held.bytes.clone(), long as usize),
-                            there.slab,
-                            there.at,
-                        ));
-                        let groups = held.groups().into();
-                        let spots = None;
-                        self.patches.insert(
-                            sum,
-                            PatchThere {
-                                there,
-                                block: block.watch(),
-                                groups,
-                                spots,
-                            },
-                        );
-                    }
-                    if spots && let Some(known) = self.patches.get_mut(&sum) {
-                        known.spots = Some((held.spots().into(), self.choice));
-                    }
+                    let bytes = block.at_hand();
+                    let brings = there.is_some();
+                    self.coming.insert(sum, there);
+                    // what has to come from the disk keeps nothing else waiting
+                    asked[usize::from(bytes.is_none())].push(Ask {
+                        block,
+                        bytes,
+                        patch,
+                        brings,
+                        spots,
+                    });
                 }
                 Wanted::Recipe { body, .. } => {
                     let many = body.cells.many() * u64::from(body.many);
-                    if body.sorts() && looks >= SORTS {
+                    if self.brought + data > most || body.sorts() && looks >= SORTS {
                         continue;
                     }
                     let (steps, long) = (body.data().len(), recipe_bytes(&body));
@@ -376,37 +413,24 @@ impl Pool {
                         all.extend_from_slice(&cells);
                     }
                     data += long;
-                    copies.push((Copied::Recipe(all), there.slab, there.at));
+                    copies.push((all, there.slab, there.at));
                     self.recipes.insert(body, (there, field));
+                    came = true;
                 }
             }
-            came = true;
         }
-        self.arrived = keep;
-        self.load(to_load);
+        asked.into_iter().for_each(|asked| self.get_ready(asked));
         if !copies.is_empty() {
-            copies.sort_by_key(|(what, ..)| matches!(what, Copied::Patch(..)));
-            let sure = copies.iter().filter(|(what, ..)| matches!(what, Copied::Recipe(_)));
-            let sure = sure.count().max(1);
-            let all = copies.iter().map(|(what, slab, at)| {
+            let mut from = Buffer::new(&self.card, data, Memory::Bring)?;
+            let mut at = 0;
+            let all = copies.iter().map(|(bytes, slab, to_at)| {
+                from.write(at, bytes);
+                at += bytes.len() as u64;
                 let to = &self.slabs[*slab].as_ref().expect("it was just taken").buffer;
-                let bytes = match what {
-                    Copied::Patch(_, bytes, long) => &bytes[..*long],
-                    Copied::Recipe(all) => all,
-                };
-                (bytes, to, *at)
+                (at - bytes.len() as u64, to, *to_at, bytes.len() as u64)
             });
-            let many = work.bring(all, |many| many < sure || !late(self.until))?;
-            // the rest comes with the next picture
-            for (what, ..) in copies.drain(many..) {
-                if let Copied::Patch(sum, bytes, long) = what
-                    && let Some(patch) = self.patches.remove(&sum)
-                {
-                    self.give(&patch.there);
-                    self.arrived.insert(sum, bytes);
-                    data -= long as u64;
-                }
-            }
+            let all: Vec<_> = all.collect();
+            work.bring(&from, all);
         }
         self.brought += data;
         for field in sorts {
@@ -422,9 +446,13 @@ impl Pool {
         Ok((came, fits))
     }
 
-    /// Takes out the patches whose blocks nobody has any more. Gives whether there were any.
-    fn let_go(&mut self) -> bool {
-        let gone: Vec<_> = self.patches.extract_if(|_, p| p.block.is_gone()).collect();
+    /// Takes out the patches whose blocks nobody has any more, and that no choice from `now` on needs: another block may hold the
+    /// same. Gives whether there were any.
+    fn let_go(&mut self, now: u64) -> bool {
+        let gone: Vec<_> = self
+            .patches
+            .extract_if(|_, p| p.block.is_gone() && p.there.used < now)
+            .collect();
         gone.iter().for_each(|(_, patch)| self.give(&patch.there));
         !gone.is_empty()
     }
@@ -460,7 +488,7 @@ impl Pool {
                 }
             }
             // what belongs to a shape that is gone makes room first: a value that is dragged leaves many behind
-            if !std::mem::replace(&mut looked, true) && self.let_go() {
+            if !std::mem::replace(&mut looked, true) && self.let_go(now) {
                 continue;
             }
             let size = long.max(SLAB.min(self.limit));
@@ -501,41 +529,87 @@ impl Pool {
         }
     }
 
-    fn load(&mut self, blocks: Vec<Block>) {
-        let mut blocks = blocks.into_iter().peekable();
-        while blocks.peek().is_some() && Arc::weak_count(&self.loads) < LOADS {
-            let mut some = vec![];
-            let mut bytes = 0;
+    /// Has jobs read all this, from the disk if need be, and put it where the card can copy it from.
+    fn get_ready(&mut self, asked: Vec<Ask>) {
+        let mut asked = asked.into_iter().peekable();
+        while asked.peek().is_some() {
+            let (mut some, mut bytes) = (vec![], 0);
             while bytes < LOAD
-                && let Some(block) = blocks.next()
+                && let Some(ask) = asked.next()
             {
-                bytes += block.len() as u64;
-                self.loading.insert(block.sum());
-                some.push(block);
+                bytes += if ask.brings { ask.patch.drawn() } else { 0 };
+                some.push(ask);
             }
             let (send, on_its_way): (_, Weak<()>) = (self.to_here.clone(), Arc::downgrade(&self.loads));
-            let work = move |job: &Arc<_>| {
+            let card = self.card.clone();
+            let work = move |_: &_| {
                 let _counts = on_its_way;
-                let job: &Arc<orrastra_jobs::Job> = job;
-                for block in some {
-                    job.check()?;
-                    // nobody listens any more: the view is gone
-                    if send.send((block.sum(), block.read().ok())).is_err() {
-                        break;
-                    }
-                }
+                let _ = send.send(ready(&card, some, bytes)); // the view may be gone
                 Ok(())
             };
-            self.jobs.start("", "Loading what is seen", Urgency::View, work, |_| {});
+            self.jobs.start("", "Loading what is seen", Urgency::Hand, work, |_| {});
         }
     }
 }
 
-/// Something on its way to the card.
-enum Copied {
-    /// So many bytes of a patch, from the first on.
-    Patch(Sum, Arc<Bytes>, usize),
-    Recipe(Vec<u8>),
+/// A patch to be got ready.
+struct Ask {
+    block: Block,
+    bytes: Option<Arc<Bytes>>,
+    patch: Patch,
+    /// It has to be brought to the card. Else it is there, and only what is asked for here is missing.
+    brings: bool,
+    spots: bool,
+}
+
+/// Patches that lie where the card can copy them from.
+struct Batch {
+    from: Option<Buffer>,
+    all: Vec<Ready>,
+}
+
+struct Ready {
+    sum: Sum,
+    watch: Watch,
+    /// Where it lies in the batch, if it does, and how much of it the card needs.
+    at: Option<u64>,
+    long: u64,
+    groups: Box<[Group]>,
+    spots: Option<Arc<[Spot]>>,
+}
+
+fn ready(card: &Arc<Card>, asked: Vec<Ask>, bytes: u64) -> Batch {
+    let mut from = (bytes > 0)
+        .then(|| Buffer::new(card, bytes, Memory::Bring).ok())
+        .flatten();
+    let mut full = 0;
+    let all = asked.into_iter().map(|ask| {
+        let Ask {
+            block,
+            bytes,
+            patch,
+            brings,
+            spots,
+        } = ask;
+        let held = bytes.or_else(|| block.read().ok()).map(|bytes| Held { patch, bytes });
+        let long = patch.drawn();
+        let mut at = None;
+        if brings && let (Some(from), Some(held)) = (&mut from, &held) {
+            from.write(full, &held.bytes[..long as usize]);
+            at = Some(full);
+            full += long;
+        }
+        Ready {
+            sum: block.sum(),
+            watch: block.watch(),
+            at,
+            long,
+            groups: held.as_ref().map(|held| held.groups().into()).unwrap_or_default(),
+            spots: held.filter(|_| spots).map(|held| held.spots().into()),
+        }
+    });
+    let all = all.collect();
+    Batch { from, all }
 }
 
 enum Old {

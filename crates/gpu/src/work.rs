@@ -34,7 +34,6 @@ struct Turn {
     marks: Vec<&'static str>, // what each time taken stands for
     number: Option<u64>,      // while the card may be busy with it
     fresh: Fresh,             // read by programs
-    goods: Fresh,             // copied from
 }
 
 impl Turns {
@@ -100,7 +99,6 @@ impl Turn {
             marks: vec![],
             number: None,
             fresh: vec![],
-            goods: vec![],
         };
         // SAFETY: plain use of the card; `turn` cleans up when a later step fails.
         unsafe {
@@ -154,10 +152,9 @@ impl Turn {
     fn start(&mut self) -> Result<()> {
         let d = &self.card.device;
         // A buffer that was too small has a bigger one behind it; only that one is kept.
-        for all in [&mut self.fresh, &mut self.goods] {
-            all.drain(..all.len().saturating_sub(1));
-            all.iter_mut().for_each(|(_, full)| *full = 0);
-        }
+        let all = &mut self.fresh;
+        all.drain(..all.len().saturating_sub(1));
+        all.iter_mut().for_each(|(_, full)| *full = 0);
         self.marks.clear();
         self.number = Some(self.card.begin());
         // SAFETY: the card is done with everything of this turn.
@@ -250,42 +247,16 @@ impl Work<'_> {
         Ok(buffer.address() + at)
     }
 
-    /// Brings many things to the card at once: bytes, the buffer they go to, and where in it. One after the other with
-    /// [`Work::copy`], the card would wait for each. Stops before the first for which `goes_on` says no. Gives how many it brought.
+    /// Copies many things from one buffer: where in it, the buffer each goes to, where in that, and how many bytes. One after the
+    /// other with [`Work::copy`], the card would wait for each.
     ///
     /// # Panics
     /// When something doesn't fit.
-    pub fn bring<'b>(
-        &mut self,
-        all: impl IntoIterator<Item = (&'b [u8], &'b Buffer, u64)>,
-        goes_on: impl Fn(usize) -> bool,
-    ) -> Result<usize> {
-        let all: Vec<_> = all.into_iter().collect();
-        let turn = &mut *self.turn;
-        let need = all.iter().map(|(bytes, ..)| (bytes.len() as u64).next_multiple_of(16));
-        make_room(&turn.card, &mut turn.goods, need.sum(), Memory::Bring)?;
-        let mut many = 0;
-        for (bytes, to, to_at) in all {
-            if !goes_on(many) {
-                break;
-            }
-            many += 1;
-            let long = bytes.len() as u64;
-            assert!(fits(to_at, long, to.bytes()));
-            if long == 0 {
-                continue;
-            }
-            let (from, at) = lay(&mut turn.goods, bytes);
-            let what = [vk::BufferCopy::default().src_offset(at).dst_offset(to_at).size(long)];
-            // SAFETY: `commands` is being recorded; both buffers live until this turn is done.
-            unsafe {
-                turn.card
-                    .device
-                    .cmd_copy_buffer(turn.commands, from.buffer, to.buffer, &what);
-            }
+    pub fn bring<'b>(&mut self, from: &Buffer, all: impl IntoIterator<Item = (u64, &'b Buffer, u64, u64)>) {
+        for (from_at, to, to_at, bytes) in all {
+            self.copy_only(from, from_at, to, to_at, bytes);
         }
         self.settle();
-        Ok(many)
     }
 
     /// Runs a compute program `groups` times. `told` is what it reads as its push constant.
@@ -370,6 +341,11 @@ impl Work<'_> {
     /// # Panics
     /// When they don't fit.
     pub fn copy(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
+        self.copy_only(from, from_at, to, to_at, bytes);
+        self.settle();
+    }
+
+    fn copy_only(&mut self, from: &Buffer, from_at: u64, to: &Buffer, to_at: u64, bytes: u64) {
         assert!(fits(from_at, bytes, from.bytes()) && fits(to_at, bytes, to.bytes()));
         if bytes == 0 {
             return;
@@ -383,7 +359,6 @@ impl Work<'_> {
             let (d, c) = (&self.turn.card.device, self.turn.commands);
             d.cmd_copy_buffer(c, from.buffer, to.buffer, &what);
         }
-        self.settle();
     }
 
     /// Fills part of an image with pixels from a buffer, row by row.

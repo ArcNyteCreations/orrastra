@@ -52,12 +52,17 @@ fn a_picture_that_would_take_too_long_stays_rough() {
         );
         for (most, all) in [(1e-3, false), (60_000.0, true)] {
             let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
-            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
             let shown = seen(&parts, &camera);
-            viewer
-                .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
-                .unwrap();
-            work.send().unwrap();
+            for _ in 0..1000 {
+                let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+                viewer
+                    .draw_quickly(&mut work, 0, &shown, size, ["rough", "whole"], most)
+                    .unwrap();
+                work.send().unwrap();
+                if !viewer.waits() {
+                    break;
+                }
+            }
             let got = viewer.picture(0).unwrap().read(&mut turns).unwrap();
             assert_eq!(got == whole, all, "{kind} with {most} ms");
             // the rough one still shows the same, as well as it can
@@ -159,10 +164,7 @@ fn xray_shows_what_is_behind() {
                 ..seen(&made(&desk, &scene, &Parts::default()).0, &camera)
             };
             let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
-            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-            viewer.draw(&mut work, 0, &shown, size).unwrap();
-            work.send().unwrap();
-            let pixels = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+            let pixels = pixels(1, &mut turns, &mut viewer, &shown, size);
             let i = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
             [0, 1, 2].map(|c| i32::from(pixels[i + c]))
         };

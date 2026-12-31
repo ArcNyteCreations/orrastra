@@ -105,18 +105,15 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
 }
 
 pub fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown, size: [u32; 2]) -> Vec<u8> {
-    // again, for a view that is brought to the card in several pictures
-    for _ in 0..10 {
-        for strip in 0..strips {
-            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-            viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
-            work.send().unwrap();
-        }
-        if strips == 1 || !viewer.waits() {
-            break;
-        }
+    let mut strip = 0;
+    while strip < strips {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
+        work.send().unwrap();
+        // all strips show the same: the first one waits for what is on its way
+        let begins_anew = strips > 1 && viewer.waits();
+        strip = if begins_anew { 0 } else { strip + 1 };
     }
-    assert!(strips == 1 || !viewer.waits());
     // until all of it is on the card
     for _ in 0..1000 {
         if !viewer.waits() {
