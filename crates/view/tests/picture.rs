@@ -7,12 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use anyhow::Result;
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
+use orrastra_geometry::Bench;
 use orrastra_gpu::{Card, Turns};
-use orrastra_nodes::{Data, Time, Wrong};
+use orrastra_nodes::{Data, Results, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Region, Shown, Surfaces, Viewer};
+use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -30,22 +32,51 @@ fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool) -> 
     loop {
         let results = engine.results("view");
         if results.done && results.version == version {
-            thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
-            let mut surfaces = LAST.with_borrow(Arc::clone);
-            loop {
-                let parts = Parts::of(scene, time, &results, &surfaces, old, || Ok(())).unwrap();
-                if !surfaces.lack(&parts, finer) {
-                    return (parts, results.worked);
-                }
-                let (send, more) = std::sync::mpsc::channel();
-                let work = move |job: &_| surfaces.more(&parts, job);
-                let after = move |made| send.send(made).unwrap();
-                desk.jobs().start("", "Surfaces", Urgency::View, work, after);
-                surfaces = Arc::new(more.recv().unwrap().unwrap());
-                LAST.set(surfaces.clone());
-            }
+            let parts = meshed(desk, finer, |surfaces| {
+                of(desk, scene, version, time, &results, surfaces, old)
+            });
+            return (parts, results.worked);
         }
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What a job makes.
+fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
+    let (send, made) = std::sync::mpsc::channel();
+    let engine = desk.engine().clone();
+    let work = move |job: &_| work(&engine.bench(job));
+    let after = move |made: Result<T>| send.send(made).unwrap();
+    desk.jobs().start("", "Test", Urgency::View, work, after);
+    made.recv().unwrap().unwrap()
+}
+
+/// [`Parts::of`] in a job.
+#[allow(clippy::too_many_arguments)]
+fn of(
+    desk: &Desk,
+    scene: &Scene,
+    version: u64,
+    time: Time,
+    results: &Arc<Results>,
+    surfaces: &Arc<Surfaces>,
+    old: &Parts,
+) -> Parts {
+    let (scene, results, surfaces, old) = (scene.clone(), results.clone(), surfaces.clone(), old.clone());
+    in_a_job(desk, move |bench| Parts::of(&scene, version, time, &results, &surfaces, &old, bench))
+}
+
+/// The parts once their surfaces have meshes.
+fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Arc<Surfaces>) -> Parts) -> Parts {
+    thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
+    let mut surfaces = LAST.with_borrow(Arc::clone);
+    loop {
+        let parts = parts(&surfaces);
+        if !surfaces.lack(&parts, finer) {
+            return parts;
+        }
+        surfaces = Arc::new(in_a_job(desk, move |bench| surfaces.more(&parts, bench)));
+        LAST.set(surfaces.clone());
     }
 }
 
@@ -93,7 +124,18 @@ fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown, si
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
         viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
         work.send().unwrap();
+        assert!(strips == 1 || !viewer.waits());
     }
+    // until all of it is on the card
+    for _ in 0..1000 {
+        if !viewer.waits() {
+            break;
+        }
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        viewer.draw(&mut work, 0, shown, size).unwrap();
+        work.send().unwrap();
+    }
+    assert!(!viewer.waits());
     viewer.picture(0).unwrap().read(turns).unwrap()
 }
 
@@ -109,9 +151,9 @@ fn a_picture_that_would_take_too_long_stays_rough() {
         let mut camera = Camera::FIRST;
         camera.distance = 12.0;
         let size = [480, 270];
-        let whole = drawn(&mut turns, &mut Viewer::new(&card).unwrap(), &parts, &camera, size);
+        let whole = drawn(&mut turns, &mut Viewer::new(&card, desk.jobs()).unwrap(), &parts, &camera, size);
         for (most, all) in [(1e-3, false), (60_000.0, true)] {
-            let mut viewer = Viewer::new(&card).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
             let shown = seen(&parts, &camera);
             viewer
@@ -156,7 +198,7 @@ fn xray_shows_what_is_behind() {
                 xray,
                 ..seen(&made(&desk, &scene, &Parts::default()).0, &camera)
             };
-            let mut viewer = Viewer::new(&card).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
             viewer.draw(&mut work, 0, &shown, size).unwrap();
             work.send().unwrap();
@@ -203,7 +245,7 @@ fn a_tiny_part_far_away_is_drawn_as_well() {
             };
             let [from, way] = camera.ray([0.0; 2]);
             let far = parts.hit(from, way, [0.0; 2]).expect("it is right ahead").0;
-            let mut viewer = Viewer::new(&card).unwrap();
+            let mut viewer = Viewer::new(&card, desk.jobs()).unwrap();
             (drawn(&mut turns, &mut viewer, &parts, &camera, [480, 270]), far)
         })
     });
@@ -299,8 +341,8 @@ const PLACES: [&str; 6] = [
 fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
-    let mut other = Viewer::new(&card).unwrap();
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
+    let mut other = Viewer::new(&card, desk.jobs()).unwrap();
     let size = [480, 270];
     let cut = {
         let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
@@ -465,7 +507,7 @@ fn a_box_takes_what_rays_find_in_it() {
 fn zoomed_in_without_perspective_nothing_goes_missing() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
     let size = [160, 90];
     for kind in ["field_box", "box_mesh"] {
         let parts = made(&desk, &scene(shape(kind, "{}"), &["{}"]), &Parts::default()).0;
@@ -520,7 +562,7 @@ fn no_click_goes_through_a_flat_mesh() {
 fn scale_looks_like_size() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
     let size = [320, 240];
     let turn = r#""location": [1, 0.5, 0], "rotation": [20, 30, 40]"#;
     let bodies = |a: &str, b: &str| (a.to_owned(), b.to_owned());
@@ -680,6 +722,187 @@ fn a_change_is_work_for_what_hangs_on_it() {
     );
     let same = first.all.iter().zip(then.all.iter()).filter(|(a, b)| Arc::ptr_eq(a, b));
     assert_eq!((then.all.len(), same.count()), (2406, 2405));
+}
+
+/// Everything that can change with the frame: by its own keys, by what it goes along with or by, by the nodes of its shape.
+fn everything_moves(shapes_too: bool) -> Scene {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {
+            "box": {"type": "field_box"},
+            "grows": {"type": "field_sphere", "action": "grow"},
+            "goes": {"type": "field_move", "params": {"end": [3, 0, 0], "seconds": 1}},
+            "arrives": {"type": "field_move", "params": {"end": [0, 3, 0], "start_frame": 2, "seconds": 0.1}},
+            "leans": {"type": "field_stretch", "action": "lean"},
+            "ring": {"type": "curve_shape"}},
+        "objects": {
+            "still": {"node": "box", "location": [9, 9, 9], "origin": [1, 0, 0]},
+            "keyed": {"node": "box", "action": "walk", "origin": [0.5, 0, 0]},
+            "child": {"node": "box", "parent": "keyed", "location": [0, 2, 0]},
+            "grandchild": {"node": "box", "parent": "child", "location": [0, 2, 0]},
+            "empty": {"action": "walk", "location": [0, 0, 5]},
+            "of an empty": {"node": "box", "parent": "empty"},
+            "still empty": {"location": [1, 2, 3]},
+            "copies": {"node": "box", "constraints": [{"id": "c", "type": "copy_location", "target": "grandchild"}]},
+            "copies what is still": {"node": "box", "constraints": [{"id": "c", "type": "copy_location", "target": "still"}]},
+            "slides in": {"node": "box", "action": "slide", "constraints":
+                [{"id": "c", "type": "copy_location", "target": "still", "influence": 0}]},
+            "trails": {"node": "box", "action": "walk", "constraints": [{"id": "l", "type": "lag", "frames": 6}]},
+            "flat for a while": {"node": "box", "action": "flat"},
+            "comes and goes": {"node": "box", "action": "blink"},
+            "hops": {"node": "box", "action": "hop"},
+            "goes over": {"node": "box", "parent": "still", "parent_later": [{"frame": 5, "parent": "still empty"}]},
+            "path": {"node": "ring"},
+            "on the path": {"node": "box", "constraints": [{"id": "p", "type": "follow_path", "target": "path"}]}},
+        "actions": {
+            "walk": {"channels": {"location.x": [[0, 0, "linear"], [10, 5, "linear"]], "rotation.z": [[0, 0], [10, 90]]}},
+            "slide": {"channels": {"constraints.c.influence": [[2, 0], [8, 1]]}},
+            "flat": {"channels": {"scale.y": [[0, 1, "constant"], [3, 0, "constant"], [6, 1, "constant"]]}},
+            "blink": {"channels": {"view": [[0, false, "constant"], [4, true, "constant"], [7, false, "constant"]]}},
+            "hop": {"channels": {"location.z": [{"f": 0, "v": 0, "i": "bezier", "ht": "free", "hr": [3, 4]},
+                {"f": 10, "v": 0, "i": "bezier", "ht": "free", "hl": [-3, 4]}]}},
+            "lean": {"channels": {"shear.x": [[0, 0.1], [10, 1]]}},
+            "grow": {"channels": {"radius": [[0, 0.5], [10, 2]]}}}}}"#;
+    let mut scene = Scene::read(text).unwrap();
+    scene.add_wire(Wire::new("box", "field", "goes", "field"));
+    scene.add_wire(Wire::new("box", "field", "arrives", "field"));
+    scene.add_wire(Wire::new("box", "field", "leans", "field"));
+    if shapes_too {
+        scene.set_object("grower", Object::new("grower", Some("grows")));
+        scene.set_object("comer", Object::new("comer", Some("arrives")));
+        scene.set_object("leaner", Object::new("leaner", Some("leans"))); // drawn as a mesh
+        scene.set_object("goer", Object::new("goer", Some("goes")));
+        let mut hangs = Object::new("hangs", Some("box"));
+        hangs.set("parent", "goer".into());
+        scene.set_object("hangs", hangs);
+    }
+    scene
+}
+
+/// While it plays only what can change is worked out. That must be the same as working out the whole scene at that frame.
+#[test]
+fn a_played_frame_is_the_same_as_one_jumped_to() {
+    let desk = Desk::open(|| {});
+    for shapes_too in [false, true] {
+        let scene = everything_moves(shapes_too);
+        let mut played = Parts::default();
+        for frame in [0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 5.0, 7.0, 8.0, 10.0, 0.0, 6.0] {
+            let time = Time { frame, fps: 24.0 };
+            let before = played.clone();
+            // the version is the same all the while, as in the window
+            desk.engine()
+                .want("view", 1, &scene, time, Urgency::View, move |scene| {
+                    Parts::wants(scene, time)
+                });
+            let results = loop {
+                let results = desk.engine().results("view");
+                if results.done && results.time == time {
+                    break results;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            let of = |version, old: &Parts| {
+                meshed(&desk, false, |surfaces| {
+                    of(&desk, &scene, version, time, &results, surfaces, old)
+                })
+            };
+            played = of(1, &before);
+            let jumped = of(2, &Parts::default());
+            assert!(played.waits.is_none() && played.shows(1, time));
+            let all = |parts: &Parts| -> Vec<_> {
+                let one = |p: &Arc<orrastra_view::Part>| {
+                    let bodies: Vec<_> = p.shape.bodies.iter().map(|b| b.bounds).collect();
+                    (p.object.clone(), p.place, p.origin, bodies)
+                };
+                parts.all.iter().map(one).collect()
+            };
+            for (a, b) in all(&played).iter().zip(&all(&jumped)) {
+                let same = a.3 == b.3;
+                assert!(
+                    (&a.0, a.1, a.2) == (&b.0, b.1, b.2) && same,
+                    "{} or {} at frame {frame}",
+                    a.0,
+                    b.0
+                );
+                assert_eq!(played.origin(&a.0), Some(a.2));
+            }
+            assert_eq!(played.all.len(), jumped.all.len(), "at frame {frame}");
+            let empties =
+                |parts: &Parts| -> Vec<_> { parts.empties.iter().map(|e| (e.object.clone(), e.frame)).collect() };
+            assert!(
+                empties(&played) == empties(&jumped) && jumped.empties.len() == 2,
+                "at frame {frame}"
+            );
+            // and what stands still is not made anew
+            if frame != 0.0 {
+                for id in ["still", "copies what is still"] {
+                    let [a, b] = [&before, &played].map(|p| p.all[p.places[id] as usize].clone());
+                    assert!(Arc::ptr_eq(&a, &b), "{id} at frame {frame}");
+                }
+            }
+        }
+    }
+}
+
+/// An object with keys was held back for 0.1 s at each frame, as if its shape were to change with it.
+#[test]
+fn only_a_shape_that_changes_with_time_is_waited_for() {
+    let desk = Desk::open(|| {});
+    let at = |frame| Time { frame, fps: 24.0 };
+    let still = everything_moves(false);
+    let mut moving = still.clone();
+    let mut grower = Object::new("grower", Some("grows"));
+    grower.set("action", "walk".into());
+    moving.set_object("grower", grower);
+    // one that moves, but not between these frames
+    let mut over = still.clone();
+    over.set_object("comer", Object::new("comer", Some("arrives")));
+    let mut comer = Object::new("moving comer", Some("arrives"));
+    comer.set("action", "walk".into());
+    over.set_object("moving comer", comer);
+    for (scene, waits) in [(still, false), (over, false), (moving, true)] {
+        let first = made_at(&desk, &scene, at(0.0), &Parts::default(), false).0;
+        // the results are still those of frame 0
+        let results = desk.engine().results("view");
+        let next = of(&desk, &scene, results.version, at(1.0), &results, &Arc::default(), &first);
+        assert_eq!(next.waits.is_some(), waits);
+        let keyed = |parts: &Parts| parts.all[parts.places["keyed"] as usize].place;
+        assert_eq!(keyed(&next) == keyed(&first), waits, "all of it waits, or nothing");
+        // they come, and both change together
+        let last = made_at(&desk, &scene, at(1.0), &next, false).0;
+        assert!(last.waits.is_none() && last.of.1 == at(1.0));
+    }
+}
+
+/// An object that is moved and gets a shape that takes long stays where it was meanwhile, and then goes where it belongs.
+#[test]
+fn what_waited_for_its_shape_goes_to_its_new_place() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("box", shape("field_box", "{}"));
+    scene.set_node("ball", shape("field_sphere", "{}"));
+    scene.set_object("thing", Object::new("thing", Some("box")));
+    let first = made(&desk, &scene, &Parts::default()).0;
+    let mut thing = Object::new("thing", Some("ball"));
+    thing.set("location", [5.0, 0.0, 0.0].into());
+    scene.set_object("thing", thing);
+    let (engine, time) = (desk.engine(), Time::first(&scene));
+    let version = 1 << 40;
+    let of = |old: &Parts| {
+        let results = engine.results("view");
+        of(&desk, &scene, version, time, &results, &Arc::default(), old)
+    };
+    let held = of(&first);
+    assert!(held.waits.is_some());
+    std::thread::sleep(HOLD);
+    let late = of(&held); // its new shape is still not there
+    assert_eq!(late.all[0].place, first.all[0].place);
+    engine.want("view", version, &scene, time, Urgency::View, move |scene| {
+        Parts::wants(scene, time)
+    });
+    while engine.results("view").version != version || !engine.results("view").done {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(of(&late).all[0].place.at[0], 5.0);
 }
 
 /// A step that is not here yet is left out, and the rest still shows.
@@ -990,7 +1213,7 @@ fn shapes_made_of_themselves_do_no_harm() {
 fn lines_and_points_are_picked_where_they_are_seen() {
     let desk = Desk::open(|| {});
     let card = Arc::new(Card::open(None).unwrap());
-    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card, desk.jobs()).unwrap());
     let blade = r#"{"origin": [0.1, 0, 0], "direction": [0.2, 0.3, 1], "length": 0.7, "points": 4}"#;
     let blades = wired(
         &[
@@ -1102,8 +1325,13 @@ fn what_is_lost_keeps_its_places() {
     });
     let args = |all: &[(&str, Value)]| Args(all.iter().map(|(n, v)| ((*n).into(), v.clone())).collect());
     let boxes = |parts: &Parts| -> Vec<usize> {
-        let bodies = parts.all[0].shape.bodies.iter();
-        bodies.map(|b| b.many_times()).collect()
+        let levels = parts.all[0].shape.bodies[0].levels().unwrap();
+        let mut many = vec![0; levels.things.len()];
+        for i in 0..levels.pages.len() {
+            let held = levels.read(i).unwrap();
+            held.groups().iter().for_each(|g| many[g.thing as usize] += g.many as usize);
+        }
+        many
     };
     let before = made(&desk, &whole, &Parts::default()).0;
     change(

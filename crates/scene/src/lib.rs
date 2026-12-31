@@ -12,6 +12,7 @@ mod ids;
 mod kinds;
 mod matrix;
 mod motion;
+mod movers;
 mod objects;
 pub mod one_file;
 pub mod outside;
@@ -36,11 +37,11 @@ pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_settin
 pub use matrix::{
     Matrix, Order, Rotation, STILL, Turn, V3, after, back, flipped, lengths, neat, stretch_of, stretched, turned,
 };
-pub use motion::{curve_shape, held_frame, motion};
+pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use places::{Moment, Places, keep};
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};
 pub use table::Table;
-pub use time::Time;
+pub use time::{Frames, Time};
 pub use units::{Units, unit_settings};
 pub use value::{Map, Name, Value};

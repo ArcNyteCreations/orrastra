@@ -201,8 +201,10 @@ impl Maker {
                 Ok(())
             })?
         } else {
-            let root = grown(&bench.store, all, false, &|| bench.job.check())?;
-            (!triangles.is_empty()).then_some(root)
+            match all.is_empty() {
+                true => None,
+                false => Some(grown(&bench.store, all, false, &|| bench.job.check())?),
+            }
         };
         Ok(Levels::laid_out(root, vec![], false))
     }

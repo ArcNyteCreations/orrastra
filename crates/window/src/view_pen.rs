@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use orrastra_core::Jobs;
 use orrastra_gpu::{Card, Image, Work};
 use orrastra_view::{Shown, Viewer};
 
@@ -55,9 +56,9 @@ const NEVER: f32 = 2.0 * MOVING;
 const RESTS: Duration = Duration::from_millis(150);
 
 impl ViewPen {
-    pub fn new(card: &Arc<Card>) -> Result<ViewPen> {
+    pub fn new(card: &Arc<Card>, jobs: &Jobs) -> Result<ViewPen> {
         Ok(ViewPen {
-            viewer: Viewer::new(card)?,
+            viewer: Viewer::new(card, jobs)?,
             views: vec![],
         })
     }

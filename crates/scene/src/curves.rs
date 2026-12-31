@@ -54,6 +54,17 @@ impl<'a> Key<'a> {
         self.more?.text(name).map(|t| &**t)
     }
 
+    /// Whether a handle set by hand leads away from its value: between two keys of the same value the curve goes up or down then.
+    fn leaves(&self) -> bool {
+        let away = |handle: &Value| match handle.list() {
+            Some([_, Value::List(all)]) => all.iter().any(|v| v.number() != Some(0.0)),
+            Some([_, one]) => one.number() != Some(0.0),
+            _ => false,
+        };
+        self.more
+            .is_some_and(|m| ["hl", "hr"].iter().any(|side| m.get(side).is_some_and(away)))
+    }
+
     fn handle(&self, side: &str, part: usize) -> Option<[f64; 2]> {
         let [frames, value] = self.more?.get(side)?.list()? else {
             return None;
@@ -115,6 +126,7 @@ impl<'a> Channel<'a> {
                 [a, b] => Key::read(a).map(|k| k.value) != Key::read(b).map(|k| k.value),
                 _ => false,
             })
+            || self.keys.len() > 1 && self.keys.iter().filter_map(Key::read).any(|k| k.leaves())
     }
 
     /// The value at a frame. Yes and no, words and lists of them stay until the next key. None without a key.

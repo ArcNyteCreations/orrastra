@@ -22,8 +22,42 @@ impl Time {
         self.frame / self.fps.max(1e-6) // a file can say 0
     }
 
-    pub(crate) fn at(self, frame: f64) -> Time {
+    pub fn at(self, frame: f64) -> Time {
         Time { frame, ..self }
+    }
+}
+
+/// The frames from one to another, both included.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frames {
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Default for Frames {
+    fn default() -> Frames {
+        Frames::ALL
+    }
+}
+
+impl Frames {
+    pub const ALL: Frames = Frames {
+        from: f64::NEG_INFINITY,
+        to: f64::INFINITY,
+    };
+    pub const NONE: Frames = Frames {
+        from: f64::INFINITY,
+        to: f64::NEG_INFINITY,
+    };
+
+    pub fn has(self, frame: f64) -> bool {
+        self.from <= frame && frame <= self.to
+    }
+
+    /// Those that are in both.
+    pub fn and(self, other: Frames) -> Frames {
+        let (from, to) = (self.from.max(other.from), self.to.min(other.to));
+        if from <= to { Frames { from, to } } else { Frames::NONE }
     }
 }
 

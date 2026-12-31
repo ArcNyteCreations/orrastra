@@ -233,7 +233,7 @@ impl Camera {
         let card = Arc::new(Card::open(None).unwrap());
         Camera {
             turns: Turns::new(&card).unwrap(),
-            pen: Pen::new(&card, stage.letters.clone()).unwrap(),
+            pen: Pen::new(&card, stage.letters.clone(), stage.window.desk().jobs()).unwrap(),
             card,
             again: None,
         }
