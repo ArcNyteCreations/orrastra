@@ -155,7 +155,7 @@ impl Ui {
             let (Some(Event::Text(text)), Some(popup)) = (typed, &mut self.popup) else {
                 return self.lines(id, all, false);
             };
-            popup.query = text;
+            (popup.query, popup.row) = (text, None); // the row was one of all the lines
         }
         let query = crate::half_width(self.query()).to_lowercase();
         let fits = |i: &usize| all[*i].text.to_lowercase().contains(&query);
@@ -207,6 +207,7 @@ impl Ui {
         };
 
         let usable = |i: usize| all[i].off.is_none();
+        row = row.filter(|i| *i < all.len() && usable(*i)); // the lines can change while it is open
         for (key, by) in [("Down", 1), ("Up", all.len().saturating_sub(1))] {
             if self.key(key) && (0..all.len()).any(usable) {
                 let mut at = row.unwrap_or(if by == 1 { all.len() - 1 } else { 0 });
@@ -225,7 +226,7 @@ impl Ui {
         }
         let mut lit_line = None;
         let mut chosen = row
-            .or((find && !all.is_empty()).then_some(0))
+            .or_else(|| (0..all.len()).find(|i| find && usable(*i)))
             .filter(|_| self.key("Return"));
         if self.moved() != [0.0; 2] {
             row = None;

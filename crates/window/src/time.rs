@@ -419,7 +419,9 @@ impl Inside {
         let Some(Keys { keyed, here, .. }) = self.keys_of(of, s, n) else {
             return;
         };
-        let me = Id::of(("key", &**of.id(), &*of.path(&n.map_or(s.id.clone(), |n| s.channel(n)))));
+        let path = of.path(&n.map_or(s.id.clone(), |n| s.channel(n)));
+        // in old scenes an object has the same name as its node
+        let me = Id::of(("key", std::mem::discriminant(&of), &**of.id(), &*path));
         let touch = ui.touch(me, r);
         let over = ui.over(row);
         let color = match () {
