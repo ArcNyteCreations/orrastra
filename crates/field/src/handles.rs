@@ -1,0 +1,1028 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The points, edges and faces of a shape, for a hand to grab. None are stored: they are where the sides of its solids meet and
+//! show. They are looked for on a sharp twin, the same shape with every seam and bevel at 0, so a bevel hides no edge.
+//!
+//! A side is followed as if it had no end ([`crate::gauge`]'s routes), so where two or three meet is worked out exactly. What
+//! is found that way counts only if there is surface on each of them right beside it.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::gauge::{Face, Gauge, Gone, Probe, Route};
+use crate::leaf::area;
+use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use crate::vec3::{add, cross, dot, long, scale, sub, unit};
+
+type P3 = [f64; 3];
+type P2 = [f64; 2];
+
+/// How many rays go out beside the pointer, on two rings.
+const RINGS: [(f64, u32); 2] = [(0.55, 6), (1.0, 12)];
+/// As long as this in a row, a walk along an edge has lost its way.
+const LONGEST: usize = 4096;
+/// Two sides that meet at a smaller angle make no edge: about half a degree.
+const LEVEL: f64 = 0.01;
+/// More sides than these in one place are not all tried with each other: of those in one plane one, and then the nearest.
+const MOST_SIDES: usize = 14;
+/// How often a look asks how far a place is from a side, before it stops looking for more points and edges.
+const MOST_ASKED: usize = 12_000;
+/// More ways to put a name's parts together are not tried.
+const MOST_WAYS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HandleKind {
+    Point,
+    Edge,
+    Face,
+}
+
+/// A point, an edge or a face, named for good by the sides that make it: one for a face, two for an edge, three for a point.
+/// Where two sides of a drawn outline follow each other, the outline's point stands for both.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Handle {
+    pub kind: HandleKind,
+    /// Sorted, so the same handle always has the same name.
+    pub of: Vec<Face>,
+}
+
+/// Which kinds are looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kinds {
+    pub points: bool,
+    pub edges: bool,
+    pub faces: bool,
+}
+
+impl Kinds {
+    pub const ALL: Kinds = Kinds {
+        points: true,
+        edges: true,
+        faces: true,
+    };
+}
+
+/// Where a person looks from, in the shape's space: a place `p` with `d = p - from` is seen at `[right . d, up . d]`,
+/// divided by `ahead . d` unless it is `flat`. In pixels, so an object that is sized unevenly is seen as it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Eye {
+    pub from: P3,
+    pub right: P3,
+    pub up: P3,
+    pub ahead: P3,
+    pub flat: bool,
+}
+
+/// A handle and where it is.
+#[derive(Clone, Debug)]
+pub struct Reached {
+    pub handle: Handle,
+    /// On the sharp shape. Of an edge or a face the place nearest to what was asked.
+    pub at: P3,
+    /// The part of the handle whose solid says where on it this is: the one that came last. An edge that a cut made goes along
+    /// with the cut.
+    pub on: usize,
+    /// `at` as that solid has it.
+    pub rest: P3,
+    /// Which way each side faces there.
+    pub out: Vec<P3>,
+    /// Where the own X, Y and Z of that solid point there, through copies, mirrors and bends.
+    pub axes: [P3; 3],
+    /// Of a round wall. The solid's own, before anything sized it.
+    pub radius: Option<f64>,
+    sides: Vec<Side>,
+}
+
+/// What a name comes to in a shape.
+#[derive(Clone, Debug)]
+pub enum Standing {
+    /// It shows, and here.
+    Here(Box<Reached>),
+    /// Its sides are there and meet, but at this place the shape was cut away or something was joined on.
+    Covered(P3),
+    /// It is there more than once, and none is clearly the nearest.
+    Several(Vec<Reached>),
+    Gone(Gone),
+}
+
+/// A shape made ready to find its handles.
+#[derive(Debug)]
+pub struct Twin {
+    real: Gauge,
+    /// None when the shape is sharp itself.
+    sharp: Option<Gauge>,
+}
+
+/// A side of a solid, on one way through the shape.
+#[derive(Clone, Debug, PartialEq)]
+struct Side {
+    route: Arc<Route>,
+    side: u32,
+}
+
+/// Asks the sharp shape for one answer.
+struct Finder<'a> {
+    of: &'a Gauge,
+    probe: Probe<'a>,
+    /// What counts as here and what as beside it.
+    fine: f64,
+    /// How often it was asked how far a place is from a side.
+    asked: Cell<usize>,
+}
+
+impl Eye {
+    fn deep(&self, p: P3) -> f64 {
+        if self.flat {
+            1.0
+        } else {
+            dot(self.ahead, sub(p, self.from))
+        }
+    }
+
+    /// Where a place is seen, in pixels.
+    pub fn sees(&self, p: P3) -> P2 {
+        let (d, deep) = (sub(p, self.from), self.deep(p));
+        [dot(self.right, d) / deep, dot(self.up, d) / deep]
+    }
+
+    /// How wide a pixel is at a place, across the wider way.
+    fn pixel(&self, p: P3) -> f64 {
+        self.deep(p).abs() / long(self.right).min(long(self.up))
+    }
+
+    /// The ray through a pixel. Its way has length 1.
+    pub fn ray(&self, [x, y]: P2) -> [P3; 2] {
+        let across = |v: P3, by: f64| if self.flat { v } else { sub(v, scale(self.ahead, by)) };
+        let way = unit(cross(across(self.right, x), across(self.up, y)));
+        let way = scale(way, if dot(way, self.ahead) < 0.0 { -1.0 } else { 1.0 });
+        if !self.flat {
+            return [self.from, way];
+        }
+        // the place in the plane of the eye that is seen there
+        let off = [(self.right, x), (self.up, y), (self.ahead, 0.0)];
+        [add(self.from, meet(off).unwrap_or([0.0; 3])), way]
+    }
+}
+
+/// Where three planes meet, each given by which way it faces and how far it is from the middle. None when it is nowhere.
+fn meet([(a, x), (b, y), (c, z)]: [(P3, f64); 3]) -> Option<P3> {
+    let all = dot(a, cross(b, c));
+    let size = long(a) * long(b) * long(c);
+    if all.abs() <= 1e-4 * size {
+        return None;
+    }
+    let to = add(add(scale(cross(b, c), x), scale(cross(c, a), y)), scale(cross(a, b), z));
+    Some(scale(to, 1.0 / all))
+}
+
+impl Twin {
+    pub fn new(shape: &Arc<Shape>) -> Twin {
+        let sharp = sharp(shape);
+        Twin {
+            real: Gauge::new(shape),
+            sharp: (!Arc::ptr_eq(&sharp, shape)).then(|| Gauge::new(&sharp)),
+        }
+    }
+
+    pub fn gauge(&self) -> &Gauge {
+        &self.real
+    }
+
+    fn finder(&self, fine: f64) -> Finder<'_> {
+        let of = self.sharp.as_ref().unwrap_or(&self.real);
+        Finder {
+            of,
+            probe: of.probe(),
+            fine: fine.max(1e-9 * of.long()),
+            asked: Cell::new(0),
+        }
+    }
+
+    /// What a hand can grab within `reach` pixels of a pixel, the likeliest first: points, then edges, then the face right there.
+    /// It takes a millisecond or so, more for a bent shape, so not on the window's thread. Where dozens of sides meet in one place, such as
+    /// in the middle of a wheel, it stops after a while: then points and edges can be missing there, those of the farther sides first.
+    pub fn under(&self, eye: &Eye, at: P2, reach: f64, kinds: Kinds) -> Vec<Reached> {
+        let [low, high] = self.real.size();
+        if (0..3).any(|k| low[k] > high[k]) {
+            return vec![]; // solids that nowhere have a place in common
+        }
+        let mut real = self.real.probe();
+        let [from, way] = eye.ray(at);
+        let middle = walk(&mut real, eye, from, way, 0.01, f64::INFINITY);
+        let mut all = vec![];
+        if kinds.points || kinds.edges {
+            let middle = middle.map(|far| add(from, scale(way, far)));
+            self.meetings(&mut real, eye, at, reach, middle, kinds, &mut all);
+        }
+        let off = |r: &Reached| {
+            let [x, y] = eye.sees(r.at);
+            (x - at[0]).hypot(y - at[1])
+        };
+        all.sort_by(|a, b| a.handle.kind.cmp(&b.handle.kind).then(off(a).total_cmp(&off(b))));
+        if let Some(far) = middle.filter(|_| kinds.faces) {
+            all.extend(self.face(&mut real, add(from, scale(way, far)), eye));
+        }
+        all
+    }
+
+    /// The face at a place on the shape as it is drawn.
+    fn face(&self, real: &mut Probe, p: P3, eye: &Eye) -> Option<Reached> {
+        // onto the surface: whose it is beside it says little where two are near
+        let normal = real.normal(p, 0.01 * eye.pixel(p));
+        let mut p = p;
+        for _ in 0..3 {
+            p = sub(p, scale(normal, real.value(p)));
+        }
+        let face = real.face(p)?;
+        let mut own = face.clone();
+        own.side.clear();
+        let who = real.owner(p).1;
+        let route = self.real.routes(p, 0.1 * eye.pixel(p) + 1e-9 * self.real.long());
+        let route = route.into_iter().find(|r| {
+            r.leaf == who.leaf && {
+                let called = self.real.called(r, String::new());
+                called == own
+            }
+        })?;
+        let side = Side {
+            side: self.real.leaf(&route).side_at(who.at),
+            route: Arc::new(route),
+        };
+        Some(Reached {
+            handle: Handle {
+                kind: HandleKind::Face,
+                of: vec![face],
+            },
+            at: p,
+            on: 0,
+            rest: who.at,
+            out: vec![normal],
+            axes: axes(&self.real, &side.route, p, 0.01 * eye.pixel(p)),
+            radius: self.real.leaf(&side.route).radius(side.side),
+            sides: vec![side],
+        })
+    }
+
+    /// Points and edges near a pixel. `middle` is what is seen there on the shape as it is drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn meetings(
+        &self,
+        real: &mut Probe,
+        eye: &Eye,
+        at: P2,
+        reach: f64,
+        middle: Option<P3>,
+        kinds: Kinds,
+        all: &mut Vec<Reached>,
+    ) {
+        let mut find = self.finder(0.0);
+        let mut places: Vec<(P3, f64)> = vec![];
+        let around = RINGS.into_iter().flat_map(|(far, many)| {
+            (0..many).map(move |i| {
+                let turn = f64::from(i) / f64::from(many) * std::f64::consts::TAU + far;
+                [turn.cos() * far, turn.sin() * far]
+            })
+        });
+        let hits = std::iter::once([0.0; 2]).chain(around).filter_map(|[x, y]| {
+            let [from, way] = eye.ray([at[0] + x * reach, at[1] + y * reach]);
+            let far = walk(&mut find.probe, eye, from, way, 0.3, f64::INFINITY)?;
+            Some(add(from, scale(way, far)))
+        });
+        for p in hits.chain(middle) {
+            // what is close together has the same sides around it
+            let wide = reach * eye.pixel(p);
+            if !places.iter().any(|(q, _)| long(sub(*q, p)) < 0.6 * wide) {
+                places.push((p, wide));
+            }
+        }
+        let far = |p: P3| {
+            let [x, y] = eye.sees(p);
+            (x - at[0]).hypot(y - at[1])
+        };
+        // what was looked at already, from another place or by other sides
+        let mut done: Vec<P3> = vec![];
+        let mut pairs: Vec<[Side; 2]> = vec![];
+        for (middle, wide) in places {
+            find.fine = (0.02 * wide / reach).max(1e-9 * find.of.long());
+            let near = find.near(middle, 1.7 * wide);
+            let some = find.likeliest(&near, middle);
+            for i in 0..some.len() {
+                for k in i + 1..some.len() {
+                    if find.asked.get() > MOST_ASKED {
+                        return;
+                    }
+                    if kinds.points {
+                        for l in k + 1..some.len() {
+                            let three = [some[i], some[k], some[l]];
+                            let Some(p) = find.meet(&three, middle, 4.0 * wide) else {
+                                continue;
+                            };
+                            if far(p) > reach || done.iter().any(|q| long(sub(*q, p)) <= find.fine) {
+                                continue;
+                            }
+                            done.push(p);
+                            all.extend(
+                                find.point(p, &near)
+                                    .filter(|_| self.seen(real, &mut find.probe, eye, p)),
+                            );
+                        }
+                    }
+                    if kinds.edges {
+                        let two = [some[i].clone(), some[k].clone()];
+                        if pairs.contains(&two) {
+                            continue;
+                        }
+                        pairs.push(two.clone());
+                        let Some(found) = find.edge_at(
+                            [&two[0], &two[1]],
+                            middle,
+                            wide,
+                            &near,
+                            eye,
+                            at,
+                            reach,
+                            &mut |probe, p| self.seen(real, probe, eye, p),
+                        ) else {
+                            continue;
+                        };
+                        // others in the same planes give the same edge
+                        let same = |r: &Reached| r.handle == found.handle && long(sub(r.at, found.at)) <= wide;
+                        if !all.iter().any(same) {
+                            all.push(found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether nothing hides a place of the sharp shape. What only fills an inside edge doesn't count.
+    fn seen(&self, real: &mut Probe, sharp: &mut Probe, eye: &Eye, p: P3) -> bool {
+        let [from, way] = eye.ray(eye.sees(p));
+        let (px, far) = (eye.pixel(p), dot(sub(p, from), way));
+        // beside a round edge more is seen than past the sharp one
+        let Some(hit) = walk(real, eye, from, way, 0.001, far - 3.0 * px) else {
+            return true;
+        };
+        [0.1, 0.5, 0.9].iter().all(|part| {
+            let q = add(from, scale(way, hit + part * (far - hit)));
+            real.value(q) <= 0.03 * px && sharp.value(q) >= -0.03 * px
+        })
+    }
+
+    /// Where a handle is now, by its name. `rest` says which place of it is meant, as the solid of the part `on` sees it: from
+    /// there the shortest way onto all of its sides. Where the name fits more than once, one has to be twice as near as the next.
+    pub fn stands(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
+        let mut find = self.finder(1e-6 * self.real.long());
+        let mut parts = vec![];
+        for face in &handle.of {
+            match find.of.find(face) {
+                Ok(found) => parts.push(found),
+                Err(gone) => return Standing::Gone(gone),
+            }
+        }
+        // each way of each part with each of the others
+        let mut sets: Vec<(Option<Arc<Route>>, Vec<Side>)> = vec![(None, vec![])];
+        for (i, (routes, sides)) in parts.into_iter().enumerate() {
+            let routes: Vec<_> = routes.into_iter().map(Arc::new).collect();
+            let more = sets.iter().flat_map(|(first, set)| {
+                routes.iter().map(|route| {
+                    let side = |side: &u32| Side {
+                        route: route.clone(),
+                        side: *side,
+                    };
+                    let first = if i == on { Some(route.clone()) } else { first.clone() };
+                    (first, set.iter().cloned().chain(sides.iter().map(side)).collect())
+                })
+            });
+            sets = more.take(MOST_WAYS).collect();
+        }
+        let mut all: Vec<(f64, P3, Option<Reached>)> = vec![];
+        for (route, set) in sets {
+            let Some(start) = route.and_then(|route| find.forth(&route, rest)) else {
+                continue;
+            };
+            let sides: Vec<&Side> = set.iter().collect();
+            let Some(p) = find.meet(&sides, start, 4.0 * find.of.long()) else {
+                continue;
+            };
+            let around = find.near(p, 10.0 * find.fine);
+            let found = match handle.kind {
+                HandleKind::Point => find.point(p, &around),
+                HandleKind::Edge => find.edge(p, &around, [sides[0], sides[1]]),
+                HandleKind::Face => find.side(p, sides[0]).or_else(|| find.round(start, sides[0])),
+            };
+            // where many meet it may go by others first: the place is what counts
+            let found = found.map(|found| Reached {
+                handle: handle.clone(),
+                on,
+                rest,
+                ..found
+            });
+            let p = found.as_ref().map_or(p, |found| found.at);
+            all.push((long(sub(p, start)), p, found));
+        }
+        let Some(least) = all.iter().map(|(far, ..)| *far).min_by(f64::total_cmp) else {
+            return Standing::Gone(Gone::Apart);
+        };
+        all.retain(|(far, ..)| *far <= 2.0 * least + find.fine);
+        let place = all[0].1;
+        let mut here: Vec<Reached> = vec![];
+        for found in all.into_iter().filter_map(|(.., found)| found) {
+            if !here.iter().any(|h| long(sub(h.at, found.at)) < 10.0 * find.fine) {
+                here.push(found);
+            }
+        }
+        match here.len() {
+            0 => Standing::Covered(place),
+            1 => Standing::Here(Box::new(here.remove(0))),
+            _ => Standing::Several(here),
+        }
+    }
+
+    /// An edge from one end to the other, or once round, no more than `fine` off. Only the place itself for anything else.
+    pub fn line(&self, edge: &Reached, fine: f64) -> Vec<P3> {
+        let [a, b] = &edge.sides[..] else { return vec![edge.at] };
+        let mut find = self.finder(1e-3 * fine);
+        let along = unit(cross(edge.out[0], edge.out[1]));
+        let (ahead, round) = find.follow([a, b], edge.at, along, fine);
+        if round {
+            return ahead;
+        }
+        let (mut all, _) = find.follow([a, b], edge.at, scale(along, -1.0), fine);
+        all.reverse();
+        all.extend(&ahead[1..]);
+        all
+    }
+}
+
+/// How far a ray goes until it is within so many pixels of the surface. None when that is not before `most`.
+fn walk(probe: &mut Probe, eye: &Eye, from: P3, way: P3, close: f64, most: f64) -> Option<f64> {
+    let [low, high] = probe.gauge().hold();
+    let (mut far, mut end) = (if eye.flat { f64::NEG_INFINITY } else { 0.0 }, most);
+    for i in 0..3 {
+        let (a, b) = ((low[i] - from[i]) / way[i], (high[i] - from[i]) / way[i]);
+        if a.is_nan() || b.is_nan() {
+            continue; // along a side of the box
+        }
+        (far, end) = (far.max(a.min(b)), end.min(a.max(b)));
+    }
+    // a ray that goes on beside a surface comes nearer and nearer: after so many steps it is there
+    for _ in 0..400 {
+        if far > end {
+            return None;
+        }
+        let p = add(from, scale(way, far));
+        let d = probe.distance(p);
+        if d < close * eye.pixel(p) {
+            return Some(far);
+        }
+        far += d;
+    }
+    Some(far)
+}
+
+/// Where the own axes of the solid on a way point at a place.
+fn axes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
+    let rows = slopes(of, route, p, step);
+    let all = dot(rows[0], cross(rows[1], rows[2]));
+    [
+        cross(rows[1], rows[2]),
+        cross(rows[2], rows[0]),
+        cross(rows[0], rows[1]),
+    ]
+    .map(|v| unit(scale(v, all.signum())))
+}
+
+/// How each number of a place as the solid on a way sees it changes with the place.
+fn slopes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
+    let mut rows = [[0.0; 3]; 3];
+    for k in 0..3 {
+        let (mut a, mut b) = (p, p);
+        (a[k], b[k]) = (p[k] - step, p[k] + step);
+        let more = sub(of.back(route, b).at, of.back(route, a).at);
+        for i in 0..3 {
+            rows[i][k] = more[i] / (2.0 * step);
+        }
+    }
+    rows
+}
+
+impl<'a> Finder<'a> {
+    /// The value of a side as if it had no end.
+    fn value(&self, s: &Side, p: P3) -> f64 {
+        self.asked.set(self.asked.get() + 1);
+        let back = self.of.back(&s.route, p);
+        back.by * self.of.leaf(&s.route).side(s.side, back.at) + back.plus
+    }
+
+    /// The same, and how it grows.
+    fn slope(&self, s: &Side, p: P3) -> (f64, P3) {
+        let v = self.value(s, p);
+        let h = 0.1 * self.fine;
+        let grows = std::array::from_fn(|k| {
+            let (mut a, mut b) = (p, p);
+            (a[k], b[k]) = (p[k] - h, p[k] + h);
+            (self.value(s, b) - self.value(s, a)) / (2.0 * h)
+        });
+        (v, grows)
+    }
+
+    /// The sides that come within `d` of a place.
+    fn near(&self, p: P3, d: f64) -> Vec<Side> {
+        let mut all = vec![];
+        for route in self.of.routes(p, d) {
+            let back = self.of.back(&route, p);
+            let leaf = self.of.leaf(&route);
+            let route = Arc::new(route);
+            let sides = leaf.sides(back.at, (d + back.plus.abs()) / back.by.abs());
+            all.extend(sides.into_iter().map(|side| Side {
+                route: route.clone(),
+                side,
+            }));
+        }
+        all
+    }
+
+    /// All of them, or where they are too many those to try with each other.
+    fn likeliest<'s>(&self, near: &'s [Side], p: P3) -> Vec<&'s Side> {
+        if near.len() <= MOST_SIDES {
+            return near.iter().collect();
+        }
+        let mut all: Vec<(&Side, f64, P3)> = vec![];
+        for s in near {
+            let (v, g) = self.slope(s, p);
+            let far = v / long(g).max(1e-300);
+            let g = unit(g);
+            let same = |(_, w, h): &(&Side, f64, P3)| {
+                let facing = dot(g, *h);
+                facing.abs() > 1.0 - 1e-9 && (far - w * facing.signum()).abs() <= 0.01 * self.fine
+            };
+            if !all.iter().any(same) {
+                all.push((s, far, g));
+            }
+        }
+        all.sort_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+        all.into_iter().take(MOST_SIDES).map(|(s, ..)| s).collect()
+    }
+
+    /// The nearest place where one to three sides are all 0, by going straight at it again and again.
+    fn meet(&self, sides: &[&Side], from: P3, most: f64) -> Option<P3> {
+        let mut p = from;
+        for _ in 0..30 {
+            let all: Vec<(f64, P3)> = sides.iter().map(|s| self.slope(s, p)).collect();
+            if all.iter().all(|(v, _)| v.abs() <= 1e-4 * self.fine) {
+                return Some(p);
+            }
+            let by = match &all[..] {
+                [(v, g)] => scale(*g, v / dot(*g, *g).max(1e-300)),
+                [(v, g), (w, h)] => {
+                    let u = cross(*g, *h);
+                    if long(u) <= LEVEL * long(*g) * long(*h) {
+                        return None;
+                    }
+                    meet([(*g, *v), (*h, *w), (u, 0.0)])?
+                }
+                [(v, g), (w, h), (x, i)] => meet([(*g, *v), (*h, *w), (*i, *x)])?,
+                _ => return None,
+            };
+            p = sub(p, by);
+            if long(sub(p, from)).partial_cmp(&most) != Some(std::cmp::Ordering::Less) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Which of these sides go through a place and have surface there, and which way each faces. Sorted by their names, never by
+    /// their place in the list of steps, which can be dragged.
+    fn showing(&mut self, p: P3, among: &[Side]) -> Vec<(Side, P3)> {
+        let through: Vec<(&Side, P3)> = among
+            .iter()
+            .filter(|s| self.value(s, p).abs() <= 0.01 * self.fine)
+            .map(|s| (s, self.slope(s, p).1))
+            .filter(|(_, g)| long(*g) > 0.0)
+            .map(|(s, g)| (s, unit(g)))
+            .collect();
+        let mut all = vec![];
+        for (s, n) in &through {
+            // the others cut this side into sectors: the middle of each says whether there is surface in it
+            let x = unit(cross(
+                *n,
+                if n[0].abs() < 0.8 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                },
+            ));
+            let y = cross(*n, x);
+            let mut turns: Vec<f64> = vec![];
+            for (_, m) in &through {
+                let line = cross(*n, *m);
+                if long(line) > 0.1 * LEVEL {
+                    let turn = dot(line, y).atan2(dot(line, x));
+                    turns.extend([turn, turn + std::f64::consts::PI * if turn > 0.0 { -1.0 } else { 1.0 }]);
+                }
+            }
+            turns.sort_by(f64::total_cmp);
+            if turns.is_empty() {
+                turns.push(0.0);
+            }
+            let next = turns.iter().skip(1).copied().chain([turns[0] + std::f64::consts::TAU]);
+            let out = turns.iter().zip(next).find_map(|(a, b)| {
+                let middle = 0.5 * (a + b);
+                let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
+                self.surface(s, *n, add(p, scale(to, self.fine)))
+            });
+            if let Some(out) = out {
+                all.push(((*s).clone(), out));
+            }
+        }
+        all.sort_by_cached_key(|(s, _)| self.of.name(&s.route, s.side));
+        all
+    }
+
+    /// Whether a side is surface right here, and then which way it faces.
+    fn surface(&mut self, s: &Side, n: P3, near: P3) -> Option<P3> {
+        let mut p = near;
+        for _ in 0..3 {
+            p = sub(p, scale(n, self.value(s, p)));
+        }
+        let back = self.of.back(&s.route, p);
+        let step = 0.1 * self.fine;
+        let own = back.by * self.of.leaf(&s.route).value(back.at) + back.plus;
+        self.asked.set(self.asked.get() + 10); // the whole shape is asked as well
+        // and nothing else in front of it, however close
+        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.01 * step {
+            return None;
+        }
+        let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));
+        match (a > 0.0, b > 0.0) {
+            (true, false) => Some(n),
+            (false, true) => Some(scale(n, -1.0)),
+            _ => None,
+        }
+    }
+
+    /// The point at a place, if three sides that show there make one.
+    fn point(&mut self, p: P3, near: &[Side]) -> Option<Reached> {
+        let all = self.showing(p, near);
+        for i in 0..all.len() {
+            for k in i + 1..all.len() {
+                for l in k + 1..all.len() {
+                    let three = [i, k, l].map(|i| all[i].1);
+                    if dot(three[0], cross(three[1], three[2])).abs() > 1e-3 {
+                        let three = [i, k, l].map(|i| all[i].clone());
+                        return Some(self.reached(HandleKind::Point, p, three.into()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The edge of two sides at a place, if both show there. Another two that lie in the same planes may have come first.
+    fn edge(&mut self, p: P3, near: &[Side], [a, b]: [&Side; 2]) -> Option<Reached> {
+        let all = self.showing(p, near);
+        let own = |s: &Side| {
+            let n = unit(self.slope(s, p).1);
+            all.iter().find(|(_, m)| dot(n, *m).abs() > 1.0 - 1e-9).cloned()
+        };
+        let two = vec![own(a)?, own(b)?];
+        (long(cross(two[0].1, two[1].1)) > LEVEL).then(|| self.reached(HandleKind::Edge, p, two))
+    }
+
+    fn side(&mut self, p: P3, s: &Side) -> Option<Reached> {
+        let n = unit(self.slope(s, p).1);
+        let out = self.surface(s, n, p)?;
+        Some(self.reached(HandleKind::Face, p, vec![(s.clone(), out)]))
+    }
+
+    /// An offset or a shell makes outside edges round, and the round belongs to the face beside it: past the end of the side itself.
+    fn round(&mut self, start: P3, s: &Side) -> Option<Reached> {
+        let own = |find: &Finder, p: P3| {
+            let back = find.of.back(&s.route, p);
+            back.by * find.of.leaf(&s.route).value(back.at) + back.plus
+        };
+        let most = 2.0 * own(self, start).abs() + self.fine;
+        let mut p = start;
+        for _ in 0..8 {
+            p = sub(p, scale(self.probe.normal(p, self.fine), self.probe.value(p)));
+        }
+        let on = self.probe.value(p).abs() <= self.fine && own(self, p).abs() <= self.fine;
+        if !on || long(sub(p, start)) > most || self.probe.face(p)? != self.of.name(&s.route, s.side) {
+            return None;
+        }
+        let out = self.probe.normal(p, self.fine);
+        Some(self.reached(HandleKind::Face, p, vec![(s.clone(), out)]))
+    }
+
+    /// The place on the line of two sides that is seen nearest to a pixel, or if it doesn't show or is hidden there, one beside it.
+    #[allow(clippy::too_many_arguments)]
+    fn edge_at(
+        &mut self,
+        two: [&Side; 2],
+        middle: P3,
+        wide: f64,
+        near: &[Side],
+        eye: &Eye,
+        at: P2,
+        reach: f64,
+        seen: &mut dyn FnMut(&mut Probe, P3) -> bool,
+    ) -> Option<Reached> {
+        let mut p = self.meet(&two, middle, 4.0 * wide)?;
+        let along = |find: &Finder, p: P3| unit(cross(find.slope(two[0], p).1, find.slope(two[1], p).1));
+        let px = wide / reach;
+        for _ in 0..8 {
+            let u = along(self, p);
+            // how it moves in the view when it goes along
+            let (a, b) = (eye.sees(p), eye.sees(add(p, scale(u, px))));
+            let go = [b[0] - a[0], b[1] - a[1]];
+            let much = go[0] * go[0] + go[1] * go[1];
+            if much < 1e-6 {
+                break; // seen from its end
+            }
+            let by = ((at[0] - a[0]) * go[0] + (at[1] - a[1]) * go[1]) / much;
+            p = self.meet(&two, add(p, scale(u, by.clamp(-reach, reach) * px)), 4.0 * wide)?;
+            if by.abs() < 1e-3 {
+                break;
+            }
+        }
+        let far = |p: P3| {
+            let [x, y] = eye.sees(p);
+            (x - at[0]).hypot(y - at[1])
+        };
+        if far(p) > reach {
+            return None;
+        }
+        let u = along(self, p);
+        for i in 0..9 {
+            // here, then on both sides farther and farther
+            let by = f64::from((i + 1) / 2) * 0.25 * reach * px * if i % 2 == 0 { 1.0 } else { -1.0 };
+            let Some(q) = self.meet(&two, add(p, scale(u, by)), 2.0 * wide) else {
+                continue;
+            };
+            if far(q) <= reach
+                && self.probe.value(q).abs() <= self.fine
+                && let Some(found) = self.edge(q, near, two)
+                && seen(&mut self.probe, q)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn reached(&self, kind: HandleKind, at: P3, sides: Vec<(Side, P3)>) -> Reached {
+        // two sides of an outline that follow each other are its point
+        let mut parts: Vec<(Face, usize)> = vec![];
+        for (i, (s, _)) in sides.iter().enumerate() {
+            let leaf = self.of.leaf(&s.route);
+            let point = sides[..i].iter().enumerate().find_map(|(k, (other, _))| {
+                let name = (other.route == s.route).then(|| leaf.point_name(other.side, s.side))?;
+                Some((k, name?))
+            });
+            match point {
+                Some((k, name)) => {
+                    parts.retain(|(_, i)| *i != k);
+                    parts.push((self.of.called(&s.route, name), k));
+                }
+                None => parts.push((self.of.name(&s.route, s.side), i)),
+            }
+        }
+        parts.sort();
+        let leaf = |i: usize| sides[parts[i].1].0.route.leaf;
+        let on = (0..parts.len()).rev().max_by_key(|i| leaf(*i)).expect("it has sides");
+        let route = &sides[parts[on].1].0.route;
+        let radius = |s: &Side| self.of.leaf(&s.route).radius(s.side);
+        Reached {
+            at,
+            on,
+            rest: self.of.back(route, at).at,
+            axes: axes(self.of, route, at, self.fine),
+            radius: sides.iter().find_map(|(s, _)| radius(s)),
+            handle: Handle {
+                kind,
+                of: parts.into_iter().map(|(face, _)| face).collect(),
+            },
+            out: sides.iter().map(|(_, n)| *n).collect(),
+            sides: sides.into_iter().map(|(s, _)| s).collect(),
+        }
+    }
+
+    /// Where a place of the solid on a way is in the shape. Step by step, because of bends.
+    fn forth(&self, route: &Route, rest: P3) -> Option<P3> {
+        let [low, high] = self.of.size();
+        let middle = scale(add(low, high), 0.5);
+        let corners = (0..8).map(|i| {
+            let part = |k: usize| if i >> k & 1 == 0 { 0.2 } else { 0.8 };
+            std::array::from_fn(|k| low[k] + part(k) * (high[k] - low[k]))
+        });
+        std::iter::once(middle).chain(corners).find_map(|mut p| {
+            for _ in 0..40 {
+                let back = self.of.back(route, p);
+                let off = sub(back.at, rest);
+                if long(off) * back.by.abs() <= 1e-3 * self.fine {
+                    return Some(p);
+                }
+                let [x, y, z] = slopes(self.of, route, p, self.fine);
+                p = sub(p, meet([(x, off[0]), (y, off[1]), (z, off[2])])?);
+            }
+            None
+        })
+    }
+
+    /// Along the edge of two sides from a place on it, until it ends. True when it came round.
+    fn follow(&mut self, two: [&Side; 2], from: P3, along: P3, fine: f64) -> (Vec<P3>, bool) {
+        let mut all = vec![from];
+        let (mut p, mut way) = (from, along);
+        let mut step = 0.05 * self.of.long();
+        while all.len() < LONGEST {
+            let end = self.meet(&two, add(p, scale(way, step)), step);
+            let Some(q) = end.filter(|q| dot(sub(*q, p), way) > 0.5 * step) else {
+                step *= 0.5;
+                if step < self.fine {
+                    return (all, false);
+                }
+                continue;
+            };
+            let to = sub(q, p);
+            let half = add(p, scale(to, 0.5));
+            let middle = self.meet(&two, half, step).filter(|m| long(sub(*m, half)) <= fine);
+            // a round that an offset made ends an edge, and is no side that is_clear could find
+            let there = middle.is_some_and(|m| [m, q].iter().all(|p| self.probe.value(*p).abs() <= self.fine));
+            if there && self.is_clear(two, p, q) {
+                // round when it passes where it began
+                let back = sub(from, p);
+                let on = dot(back, to) / dot(to, to);
+                if all.len() > 2 && on > 0.0 && on <= 1.0 && long(sub(back, scale(to, on))) <= 2.0 * fine {
+                    all.push(from);
+                    return (all, true);
+                }
+                all.push(q);
+                (p, way, step) = (q, unit(to), 2.0 * step);
+                continue;
+            }
+            if step > fine {
+                step *= 0.5;
+                continue;
+            }
+            if self.shows(two, q) {
+                all.push(q);
+                (p, way) = (q, unit(to));
+                continue;
+            }
+            // it ends between here and there
+            let (mut low, mut high) = (0.0, 1.0);
+            for _ in 0..40 {
+                let middle = 0.5 * (low + high);
+                match self.meet(&two, add(p, scale(to, middle)), step) {
+                    Some(m) if self.shows(two, m) => low = middle,
+                    _ => high = middle,
+                }
+            }
+            all.extend(self.meet(&two, add(p, scale(to, low)), step));
+            return (all, false);
+        }
+        (all, false)
+    }
+
+    fn shows(&mut self, two: [&Side; 2], p: P3) -> bool {
+        let near = self.near(p, 2.0 * self.fine);
+        let all = self.showing(p, &near);
+        two.iter().all(|s| all.iter().any(|(t, _)| t == *s))
+    }
+
+    /// Whether no other side crosses the straight way between two places.
+    fn is_clear(&self, two: [&Side; 2], p: P3, q: P3) -> bool {
+        let far = 0.5 * long(sub(q, p));
+        self.near(scale(add(p, q), 0.5), 1.01 * far).iter().all(|s| {
+            if two.contains(&s) {
+                return true;
+            }
+            let (a, b) = (self.value(s, p), self.value(s, q));
+            let (least, most) = (a.abs().min(b.abs()), a.abs().max(b.abs()));
+            // a flat one is crossed once or not at all, or it holds the whole way
+            match self.of.leaf(&s.route).is_flat(s.side) {
+                true => a * b > 0.0 && least > self.fine || most < 0.01 * self.fine,
+                false => a * b > 0.0 && least > far,
+            }
+        })
+    }
+}
+
+/// The same shape with every seam and bevel at 0. What has none is shared with the first.
+fn sharp(shape: &Arc<Shape>) -> Arc<Shape> {
+    let key = |s: &Arc<Shape>| Arc::as_ptr(s);
+    let mut done = HashMap::<_, Arc<Shape>>::new();
+    let mut stack = vec![(shape, false)];
+    while let Some((next, ready)) = stack.pop() {
+        if done.contains_key(&key(next)) {
+            continue;
+        }
+        if !ready {
+            stack.push((next, true));
+            stack.extend(next.from().into_iter().map(|s| (s, false)));
+            continue;
+        }
+        let of = |s: &Arc<Shape>| done[&key(s)].clone();
+        let made = without_bevels(next, &of).unwrap_or_else(|| next.clone());
+        done.insert(key(next), made);
+    }
+    done.remove(&key(shape)).expect("it came last")
+}
+
+/// None when it is the same.
+fn without_bevels(shape: &Arc<Shape>, of: &dyn Fn(&Arc<Shape>) -> Arc<Shape>) -> Option<Arc<Shape>> {
+    let same = shape.from().into_iter().all(|s| Arc::ptr_eq(&of(s), s));
+    let kind = match &shape.kind {
+        ShapeKind::Pulled(p) => ShapeKind::Pulled(without_bends(p)?),
+        ShapeKind::Joined { a, b, how, seam } => {
+            // bevels of single edges are solids that their node joins on or cuts off
+            let is_bevel = |b: &&Arc<Shape>| b.by == shape.by && is_edge(b);
+            // these need no edge, or only mark a line
+            let stays = matches!(
+                seam.kind,
+                SeamKind::Sharp | SeamKind::Smooth | SeamKind::Engrave | SeamKind::Groove | SeamKind::Tongue
+            );
+            if same && stays && !b.iter().any(|b| is_bevel(&b)) {
+                return None;
+            }
+            let b: Vec<_> = b.iter().filter(|b| !is_bevel(b)).map(of).collect();
+            if b.is_empty() {
+                return Some(of(a));
+            }
+            ShapeKind::Joined {
+                a: of(a),
+                b,
+                how: *how,
+                seam: if stays { *seam } else { Seam::SHARP },
+            }
+        }
+        _ if same => return None,
+        ShapeKind::Placed(spot, a) => ShapeKind::Placed(*spot, of(a)),
+        ShapeKind::Between { a, b, amount, grown } => ShapeKind::Between {
+            a: of(a),
+            b: of(b),
+            amount: *amount,
+            grown: *grown,
+        },
+        ShapeKind::Changed { of: a, change } => ShapeKind::Changed {
+            of: of(a),
+            change: Change::clone(change),
+        },
+        _ => return None,
+    };
+    Some(match shape.partly {
+        true => Shape::partly(kind, &shape.by),
+        false => Shape::new(kind, &shape.by),
+    })
+}
+
+fn is_edge(shape: &Arc<Shape>) -> bool {
+    let mut left = vec![shape];
+    while let Some(next) = left.pop() {
+        if matches!(next.kind, ShapeKind::Edge { .. } | ShapeKind::Rim { .. }) {
+            return true;
+        }
+        left.extend(next.from());
+    }
+    false
+}
+
+fn without_bends(p: &Pulled) -> Option<Pulled> {
+    if [p.corner, p.low, p.high].iter().all(|b| b.size == 0.0) {
+        return None;
+    }
+    let outline = match &p.outline {
+        // its round corners were put on outside of it
+        Contour::Drawn(points) if p.corner.size > 0.0 => Contour::Drawn(grown(points, p.corner.size)),
+        other => other.clone(),
+    };
+    let none = Bend::default();
+    Some(Pulled {
+        outline,
+        corner: none,
+        low: none,
+        high: none,
+        ends: Ends::Edged,
+        ..p.clone()
+    })
+}
+
+/// An outline with every side moved out.
+fn grown(points: &[P2], by: f64) -> Vec<P2> {
+    let (n, round) = (points.len(), area(points).signum());
+    let out = |i: usize| {
+        let (a, b) = (points[i % n], points[(i + 1) % n]);
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-300);
+        [round * (b[1] - a[1]) / long, round * (a[0] - b[0]) / long]
+    };
+    (0..n)
+        .map(|i| {
+            let (a, b) = (out(i + n - 1), out(i));
+            let share = by / (1.0 + a[0] * b[0] + a[1] * b[1]).max(1e-3);
+            [0, 1].map(|k| points[i][k] + share * (a[k] + b[k]))
+        })
+        .collect()
+}

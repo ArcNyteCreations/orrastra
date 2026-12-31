@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orrastra_scene::{FORMAT, Map, Name, Stamp, Touched, Value};
 
 use crate::desk::WholePick;
-use crate::sessions::{self, Found, copy_text, line, way, without_long, write_picked};
+use crate::sessions::{self, Found, copy_text, line, way, without_long, write_parts, write_picked};
 use crate::{State, Who, lock};
 
 /// How long the end waits for the disk.
@@ -792,6 +792,7 @@ impl Open {
             ("changed", self.changed.into()),
             ("marks", self.marked()),
             ("picked", write_picked(&self.state.whole_pick())),
+            ("parts", write_parts(&self.state.parts)),
         ];
         all.extend(self.status());
         all.extend(self.on_disk());
@@ -842,6 +843,9 @@ impl Open {
             picked = (old.whole_pick() != state.whole_pick() || !all.is_empty()).then(|| state.whole_pick());
         }
         all.extend(picked.map(|p| ("picked", write_picked(&p))));
+        if !Arc::ptr_eq(&old.parts, &state.parts) && old.parts != state.parts {
+            all.push(("parts", write_parts(&state.parts)));
+        }
         if (&old.file, old.saved) != (&state.file, state.saved) || self.stamp != *stamp {
             self.stamp.clone_from(stamp);
             all.extend(self.on_disk());

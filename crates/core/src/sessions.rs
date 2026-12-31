@@ -20,9 +20,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use orrastra_nodes::Anchor;
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
-use crate::desk::WholePick;
+use crate::desk::{Picked, WholePick};
 use crate::simulations::RUNS;
 use crate::{State, Who};
 
@@ -318,6 +319,8 @@ pub(crate) struct Found {
     pub view: Option<Value>,
     pub marks: Vec<(Name, u64)>,
     picks: HashMap<u64, WholePick>,
+    /// The picked points, edges and faces as they were last written: a line names them only when they are others.
+    parts: Arc<[Anchor]>,
     pub when: u64,
     objects: usize,
     undo: usize,
@@ -427,7 +430,11 @@ impl Found {
         if let Some(at) = number(&entry, "at") {
             (self.at, self.tip) = (at, number(&entry, "tip").unwrap_or(at));
         }
-        if let Some(picked) = entry.get("picked").and_then(read_picked) {
+        if let Some(parts) = entry.get("parts") {
+            self.parts = read_parts(parts);
+        }
+        if let Some(mut picked) = entry.get("picked").and_then(read_picked) {
+            picked.0.parts = self.parts.clone();
             self.picks.insert(self.at, picked);
         }
         if let Some(view) = entry.get("view") {
@@ -530,10 +537,21 @@ pub(crate) fn way(from: u64, to: u64, after: impl Fn(u64) -> Option<u64>) -> Opt
     Some((down_to(from), up))
 }
 
-pub(crate) fn write_picked(((objects, active, nodes), collections): &WholePick) -> Value {
+/// All but the points, edges and faces, which can be thousands: they are written beside it, by [`write_parts`].
+pub(crate) fn write_picked((picked, collections): &WholePick) -> Value {
     let names = |all: &[Name]| Value::List(all.iter().map(|n| Value::Text(n.clone())).collect());
-    let active = active.clone().map_or(Value::Null, Value::Text);
-    Value::List([names(objects), active, names(nodes), names(collections)].into())
+    let active = picked.active.clone().map_or(Value::Null, Value::Text);
+    Value::List([names(&picked.objects), active, names(&picked.nodes), names(collections)].into())
+}
+
+pub(crate) fn write_parts(parts: &[Anchor]) -> Value {
+    Value::List(parts.iter().map(Anchor::write).collect())
+}
+
+/// Leaves out what a later build wrote in a way this one can't read: only the pick is less for it, not the scene.
+pub(crate) fn read_parts(value: &Value) -> Arc<[Anchor]> {
+    let all = value.list().unwrap_or_default();
+    all.iter().filter_map(|p| Anchor::read(p).ok()).collect()
 }
 
 fn read_picked(value: &Value) -> Option<WholePick> {
@@ -545,7 +563,13 @@ fn read_picked(value: &Value) -> Option<WholePick> {
         return None;
     };
     let names = |v: &Value| v.list()?.iter().map(name).collect::<Option<Arc<[Name]>>>();
-    Some(((names(objects)?, name(active), names(nodes)?), names(collections)?))
+    let picked = Picked {
+        objects: names(objects)?,
+        active: name(active),
+        nodes: names(nodes)?,
+        ..Picked::default()
+    };
+    Some((picked, names(collections)?))
 }
 
 /// A whole copy as it lies on disk: a sum over all that follows it, a line with what a scene file doesn't say, the file.
@@ -554,6 +578,7 @@ pub(crate) fn copy_text(scene: &Scene, version: u64, picked: &WholePick) -> Stri
         ("version", Value::Int(version as i64)),
         ("numbers", scene.numbers()),
         ("picked", write_picked(picked)),
+        ("parts", write_parts(&picked.0.parts)),
     ];
     let about = Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()).write_short();
     let text = format!("{about}\n{}", scene.write());
@@ -573,11 +598,9 @@ fn read_copy(path: &Path) -> Result<Whole> {
     };
     let version = number(&about, "version").ok_or_else(|| anyhow!("it has no version"))?;
     let scene = Scene::read_as_it_is(scene)?.with_numbers(about.get("numbers").unwrap_or(&Value::Null))?;
-    Ok((
-        scene,
-        version,
-        about.get("picked").and_then(read_picked).unwrap_or_default(),
-    ))
+    let mut picked = about.get("picked").and_then(read_picked).unwrap_or_default();
+    picked.0.parts = about.get("parts").map(read_parts).unwrap_or_default();
+    Ok((scene, version, picked))
 }
 
 /// The version a copy has, from its first line alone.
