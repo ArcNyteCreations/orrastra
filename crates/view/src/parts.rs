@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From shapes to what is drawn.
 
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,6 +37,8 @@ pub struct Part {
     pub selectable: bool,
     /// The frames at which it has the same shape.
     pub(crate) frames: Frames,
+    /// The object it was made of, when where it stands follows from that alone.
+    pub(crate) alone: Option<Arc<Object>>,
 }
 
 /// What a node makes, as it is drawn. All objects that show the node share it.
@@ -163,8 +166,10 @@ pub struct Parts {
     pub of: (u64, Time),
     /// The objects that can be elsewhere at another frame, once another one was asked for.
     movers: Option<Arc<HashSet<Name>>>,
-    /// Which results and which meshes it was made from, when it waits for none of them.
-    settled: Option<[u64; 2]>,
+    /// Which results and which meshes it was made from.
+    from: [u64; 2],
+    /// It waits for none of them.
+    settled: bool,
     /// Objects that are shown as they were, where they were, until their shape is there.
     behind: Arc<HashSet<Name>>,
     /// Something in it stays as it was until its shape has a mesh.
@@ -203,25 +208,28 @@ impl Parts {
     ) -> Result<Parts> {
         let from = [results.changes, surfaces.number];
         let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
-        if goes_on && old.of.1 == time && old.settled == Some(from) {
+        let nothing_new = old.settled && old.from == from;
+        if goes_on && old.of.1 == time && nothing_new {
             return Ok(old.clone());
         }
-        let movers = goes_on.then(|| old.movers.clone().unwrap_or_else(|| Arc::new(scene.movers())));
+        // to know them takes a look at the whole scene, so only when somebody asks
+        let movers = LazyCell::new(|| goes_on.then(|| old.movers.clone().unwrap_or_else(|| Arc::new(scene.movers()))));
         let still = |id: &Name| movers.as_ref().is_some_and(|movers| !movers.contains(id));
         let since = old.waits.unwrap_or_else(Instant::now);
-        let held = |movers| Parts {
+        let held = || Parts {
             waits: Some(since),
-            movers,
+            movers: LazyCell::get(&movers).cloned().flatten().or(old.movers.clone()),
             ..old.clone()
         };
         // nothing has to be worked out to know that an object and its shape will both change
         let both = |p: &Arc<Part>| !p.frames.has(time.frame) && !still(&p.object);
         if goes_on && results.time != time && since.elapsed() < HOLD && old.all.iter().any(both) {
-            return Ok(held(movers));
+            return Ok(held());
         }
         let mut bodies = None;
         let mut all = Vec::with_capacity(old.all.len());
-        let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
+        let mut shapes = HashMap::<Name, Arc<Bodies>>::with_capacity(old.shapes.len());
+        let mut empties = vec![];
         let same_scene = results.version == version || scene.differs(&results.scene).is_empty();
         let of_now = |outcome: &Outcome| {
             let same_pace = results.time.fps == time.fps;
@@ -236,8 +244,11 @@ impl Parts {
         let seen = seen(scene, time).map(|(id, object)| {
             while left.next_if(|p| p.object < *id).is_some() {}
             let before = left.next_if(|p| p.object == *id);
+            let is_same = |before: &&Arc<Part>| before.alone.as_ref().is_some_and(|was| Arc::ptr_eq(was, object));
             let stand = match before {
-                _ if old.behind.contains(id) || !still(id) => None,
+                _ if old.behind.contains(id) => None,
+                Some(before) if is_same(&before) => Some(Stand::Shape(before.place, before.origin)),
+                _ if !(goes_on && old.of.1 == time || still(id)) => None,
                 Some(before) => Some(Stand::Shape(before.place, before.origin)),
                 None => old.empty(id).cloned().map(Stand::Empty),
             };
@@ -248,7 +259,7 @@ impl Parts {
         let others = others.map(|(id, ..)| (*id).clone()).collect();
         let mut stands = Stand::all(scene, time, others, &bench.job)?.into_iter();
         // then an object has the shape it had
-        let same_results = goes_on && old.settled == Some(from);
+        let same_results = goes_on && nothing_new;
         for (i, (id, object, before, stand)) in seen.into_iter().enumerate() {
             if i % 256 == 0 {
                 bench.job.check()?;
@@ -273,12 +284,29 @@ impl Parts {
                         place,
                         back,
                         origin,
+                        alone: object.stands_alone().then(|| object.clone()),
                         ..Part::clone(before)
                     }));
                 }
                 if all.len() > many {
                     less[0] += usize::from(before.shape.partly);
                 }
+                continue;
+            }
+            // one that waits is shown as it was, not as it comes out
+            let was_shown = before.filter(|b| b.node == *node && !old.behind.contains(id));
+            if let Some(before) = was_shown.filter(|b| {
+                old.from == from
+                    && !same_scene
+                    && (b.place, b.origin) == (place, origin)
+                    && b.selectable == selectable(object)
+            }) {
+                // none of the results are of this scene yet, so there is nothing to look up
+                settled = false;
+                less[0] += usize::from(before.shape.partly);
+                less[1] += usize::from(before.shape.wrong);
+                shapes.entry(node.clone()).or_insert_with(|| before.shape.clone());
+                all.push(before.clone());
                 continue;
             }
             let outcome = results.all.get(&want(node));
@@ -297,7 +325,8 @@ impl Parts {
                         all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
-                    let before = old.shapes.get(node).filter(|s| s.from.same(&from));
+                    let before = was_shown.map(|b| &b.shape).or_else(|| old.shapes.get(node));
+                    let before = before.filter(|s| s.from.same(&from));
                     let before = before.filter(|s| s.is_newest(surfaces));
                     let shape = match before {
                         Some(shape) => shape.clone(),
@@ -368,6 +397,7 @@ impl Parts {
                 color: color(id),
                 selectable,
                 frames,
+                alone: object.stands_alone().then(|| object.clone()),
             }));
         }
         let known = |(node, shape): (&Name, &Arc<Bodies>)| old.shapes.get(node).is_some_and(|s| Arc::ptr_eq(s, shape));
@@ -386,10 +416,7 @@ impl Parts {
         let needs: HashMap<_, _> = needs.map(|need| (need.key(), need)).collect();
         let needs: Arc<[Source]> = needs.into_values().collect();
         if waits && since.elapsed() < HOLD {
-            return Ok(Parts {
-                needs,
-                ..held(movers.or(old.movers.clone()))
-            });
+            return Ok(Parts { needs, ..held() });
         }
         // what is the same is the same one, so whoever has it needn't look at it again
         let mut both = all.iter().zip(&*old.all);
@@ -410,8 +437,12 @@ impl Parts {
             needs,
             less,
             of: (version, time),
-            movers,
-            settled: settled.then_some(from),
+            movers: match LazyCell::get(&movers) {
+                Some(movers) => movers.clone(),
+                None => old.movers.clone().filter(|_| goes_on),
+            },
+            from,
+            settled,
             behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
