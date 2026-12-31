@@ -815,12 +815,12 @@ fn align_to_view() -> Command {
                 super::places::free(e, &id)?;
                 let mut object = e.object(&id)?;
                 let was = object.transform();
-                let size = lengths(&e.state.scene.frame(&id).unwrap_or(Matrix::NONE).turn);
+                let size = lengths(&e.frame_of(&id).turn);
                 let to = Matrix {
                     turn: std::array::from_fn(|r| std::array::from_fn(|c| view[c * 3 + r] * size[c])),
                     at: [view[9], view[10], view[11]],
                 };
-                let held = e.state.scene.held(&id).back();
+                let held = e.carried(&id).back();
                 let place = held.and_then(|h| was.at(&h.of(&to)));
                 let place = place.ok_or_else(|| anyhow!("{} or its parent has a scale of zero", e.label(&id)))?;
                 object.set_transform(&object.unlocked(&was, place));

@@ -3,7 +3,8 @@
 
 use std::cell::Cell;
 
-use crate::matrix::{Matrix, V3, after, plus, sized, turned};
+use crate::matrix::{Matrix, V3, turned};
+use crate::motion::pivoted;
 use crate::{Map, Name, Scene, Value, kind};
 
 /// Nodes that only put a shape somewhere else.
@@ -60,6 +61,18 @@ pub(crate) trait Recipes {
         flags.and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
     }
 
+    /// The node, the ones it comes from first, and the shape they start with.
+    fn chain(&self, node: &Name) -> Vec<Name> {
+        let mut all = vec![node.clone()];
+        while let Some(next) = self.first(&all[all.len() - 1]) {
+            if all.len() == DEEPEST || all.contains(next) || self.kind(&all[all.len() - 1]) == "hang_along" {
+                break;
+            }
+            all.push(next.clone());
+        }
+        all
+    }
+
     /// What one node does to where its shape is.
     fn moved(&self, node: &str) -> Matrix {
         let kind = self.kind(node);
@@ -67,13 +80,9 @@ pub(crate) trait Recipes {
             return Matrix::NONE;
         }
         if PLACES.contains(&kind) {
-            let (pivot, translate) = (self.three(node, "pivot"), self.three(node, "translate"));
-            let turn = after(&turned(self.three(node, "rotate")), &sized(self.three(node, "scale")));
-            let there = Matrix {
-                turn,
-                at: plus(pivot, translate),
-            };
-            return there.of(&Matrix::moved(pivot.map(|x| 0.0 - x)));
+            let [pivot, translate, rotate, scale] =
+                ["pivot", "translate", "rotate", "scale"].map(|id| self.three(node, id));
+            return pivoted(pivot, translate, rotate, scale);
         }
         if MOVES.contains(&kind) {
             let general = |name| self.general()?.get(name)?.number();

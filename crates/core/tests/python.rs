@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, LineKind, Who};
-use orrastra_scene::Value;
+use orrastra_scene::{Time, Value};
 
 /// Runs a script to its end, and gives what it printed and why it failed.
 fn run(desk: &Desk, code: &str) -> String {
@@ -274,6 +274,47 @@ fn ten_million_points_are_there_at_once() {
     desk.close();
 }
 
+/// Things change by themselves over time. A script sees and changes them as they are at the frame that is shown, and does not go
+/// on with numbers whose keys someone changed meanwhile.
+#[test]
+fn a_script_works_at_the_frame_that_is_shown() {
+    let desk = Desk::open(|| {});
+    desk.go_to(20.0);
+    let said = run(
+        &desk,
+        "g = app.add_node(type='grid')\n\
+         for frame, size in [(10, 1), (20, 4)]:\n    app.set_key(node=g, param='size', value=[size, 1, 1], frame=frame)\n\
+         c = app.add_cube()\napp.insert_key(objects=c, frame=10)\napp.insert_key(objects=c)\napp.move(objects=c, by=[5, 0, 0])\n\
+         wide = lambda **at: max(p[0] for p in app.get_data(node=g, **at).tolist())\n\
+         print(app.get_frame(), wide(), wide(frame=10))\n\
+         print([app.get_objects(names=[c], frame=f)[c]['world'][3] for f in (10, 20)])",
+    );
+    assert_eq!(said, "20.0 2.0 0.5\n[0.0, 5.0]");
+    let grid = desk
+        .now()
+        .scene
+        .nodes()
+        .iter()
+        .find(|(_, n)| &*n.kind == "grid")
+        .unwrap()
+        .0
+        .clone();
+    let code = "g = app.list_nodes(type='grid')[0]\napp.get_data(node=g)\nprint('read')\nimport time\ntime.sleep(0.5)\napp.add_cube()";
+    let code = code.replace("app.list_nodes(type='grid')[0]", &format!("'{grid}'"));
+    desk.run("run_script", [("code", (&*code).into())]);
+    speaks(&desk);
+    let key = [
+        ("node", (&*grid).into()),
+        ("param", "size".into()),
+        ("value", [9.0, 1.0, 1.0].into()),
+    ];
+    desk.run("set_key", key);
+    ended(&desk);
+    let said = printed(&desk);
+    assert!(said.contains("it had read what changed"), "{said}");
+    desk.close();
+}
+
 /// A script can do what the person does with files, and only those files stay when it fails.
 #[test]
 fn a_script_opens_and_saves_scenes() {
@@ -334,6 +375,10 @@ fn the_history_is_a_script_that_does_it_again() {
             ("value", [2.0; 3].into()),
         ],
     );
+    desk.go_to(10.0);
+    desk.run("insert_key", []);
+    desk.go_to(20.0);
+    desk.run("move", [("by", [0.0, 7.0, 0.0].into())]);
     quiet(&desk);
     let now = desk.now();
     let code = orrastra_core::lines(&desk.history(), &now.scene).join("\n");
@@ -347,7 +392,17 @@ fn the_history_is_a_script_that_does_it_again() {
             .iter()
             .map(|(id, o)| {
                 let within = o.all().get("collections").and_then(Value::list).map_or(0, <[_]>::len);
-                (scene.label(id).to_string(), within, format!("{:?}", o.transform()))
+                let time = Time {
+                    frame: 13.0,
+                    ..Time::first(&scene)
+                };
+                let there = format!("{:?}", orrastra_nodes::places(&scene, time).world(id));
+                (
+                    scene.label(id).to_string(),
+                    within,
+                    format!("{:?}", o.transform()),
+                    there,
+                )
             })
             .collect();
         all.sort();

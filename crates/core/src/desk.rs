@@ -237,6 +237,7 @@ struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
+    frame: AtomicU64,                  // the one the person is at, as bits
     behind: AtomicU64,                 // what was asked for and is not done
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
@@ -301,6 +302,7 @@ impl Desk {
                 now: Mutex::new(Arc::new(first)),
                 reading: Mutex::default(),
                 reads: Mutex::default(),
+                frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
                 messages: Mutex::default(),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -511,8 +513,19 @@ impl Desk {
     }
 
     /// Runs a command, from a button, a key or a menu. Inputs that are left out get their defaults.
-    pub fn ask(&self, ask: Ask) {
+    pub fn ask(&self, mut ask: Ask) {
+        ask.args = ask.args.at(self.frame());
         self.tell_scene(Message::Ask(ask));
+    }
+
+    /// The frame the person is at now. Commands work on the scene as it is then.
+    pub fn go_to(&self, frame: f64) {
+        self.shared.frame.store(frame.to_bits(), Ordering::Release);
+    }
+
+    pub(crate) fn frame(&self) -> Option<f64> {
+        let frame = f64::from_bits(self.shared.frame.load(Ordering::Acquire));
+        frame.is_finite().then_some(frame)
     }
 
     /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
@@ -789,7 +802,7 @@ impl Desk {
             let Some(newer) = put.recv()?.map_err(|e| anyhow!(e))? else {
                 break;
             };
-            made = again(&newer, &asked)?;
+            made = again(self, &newer, &asked)?;
             made.saved = saved.clone().map(|s| OnDisk { newest: false, ..s });
             from = newer;
         }
@@ -854,15 +867,17 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     if command.makes() {
         edit.begin(args.text("new"))?;
     }
-    match command.run {
-        Run::Change(run) => run(edit, args),
-        _ => bail!("{} changes nothing in the scene", command.name),
-    }
+    edit.frame = args.frame();
+    let Run::Change(run) = command.run else {
+        bail!("{} changes nothing in the scene", command.name)
+    };
+    run(edit, args)?;
+    edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 
 /// Does what a script asked for on another scene. What it makes has the same ids there. What it read has to be the same,
 /// because nobody knows what it made of the answers.
-fn again(state: &State, asked: &Asked) -> Result<Edit> {
+fn again(desk: &Desk, state: &State, asked: &Asked) -> Result<Edit> {
     let mut edit = Edit::new(state.clone());
     edit.state.collections = asked.collections.clone();
     edit.state.pick_again(&asked.picked);
@@ -871,7 +886,7 @@ fn again(state: &State, asked: &Asked) -> Result<Edit> {
     for (i, (id, args)) in asked.commands.iter().enumerate() {
         while let Some((_, id, args, before)) = questions.next_if(|q| q.0 <= i) {
             ensure!(
-                seen(&edit.state, id, args)? == *before,
+                seen(desk, &edit.state, id, args)? == *before,
                 "The scene changed while the script ran, and it had read what changed. Run it again"
             );
         }
@@ -899,9 +914,9 @@ pub(crate) fn answer(state: &State, id: &str, args: &Args) -> Result<Value> {
 }
 
 /// Stands for what a script would find out now.
-fn seen(state: &State, id: &str, args: &Args) -> Result<u64> {
+fn seen(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<u64> {
     match command(id).map(|c| c.run) {
-        Some(Run::Data(_)) => python::sum(&state.scene, args),
+        Some(Run::Data(_)) => python::sum(desk, &state.scene, args),
         _ => Ok(number(&answer(state, id, args)?)),
     }
 }
@@ -1062,7 +1077,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let fits = Arc::ptr_eq(&from, &now.state);
                 let made = match (fits, last) {
                     (true, _) => Ok(Some(*made)),
-                    (_, true) => again(&now.state, &asked).map(Some),
+                    (_, true) => again(desk, &now.state, &asked).map(Some),
                     _ => Ok(None),
                 };
                 let said = match made {
@@ -1320,7 +1335,7 @@ impl Now {
     fn repeat(&mut self, desk: &Desk) -> Result<()> {
         let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
         let mut args = last.args.clone();
-        for input in ["objects", "nodes", "collections", "new"] {
+        for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);
         }
         if let Some(before) = args.0.get("object") {
@@ -1336,7 +1351,9 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
+        let args = last
+            .command
+            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
         self.run(desk, last.command, args)
     }
 

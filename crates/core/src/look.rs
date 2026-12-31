@@ -70,10 +70,25 @@ pub struct Look {
     pub script_names: bool,
     /// Set to run what is selected in the editor; the window does it and clears it.
     pub run_selection: bool,
+    /// The frame that is shown. It can lie between two. None until a scene is there to say where it starts.
+    pub time: Option<f64>,
+    pub plays: bool,
+    /// Set to go to another frame; the window does it and clears it.
+    pub go: Option<Go>,
     /// The preferences are shown, in place of the scene.
     pub preferences: bool,
     /// Set to open one of these over the window; the window does it and clears it.
     pub opens: Option<Opens>,
+}
+
+/// Where in time to go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Go {
+    First,
+    Last,
+    By(f64),
+    /// To the next key of what is picked, or to the one before.
+    Key(bool),
 }
 
 /// What a command opens over the window.
@@ -377,6 +392,9 @@ impl Default for Look {
             quit: false,
             script_names: false,
             run_selection: false,
+            time: None,
+            plays: false,
+            go: None,
             preferences: false,
             opens: None,
         }

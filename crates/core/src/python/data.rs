@@ -113,10 +113,10 @@ fn shape(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Arc<Geo
         facts: false,
     };
     let who = host.who();
-    let (round, engine) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine());
+    let (round, engine, time) = (ROUND.fetch_add(1, Ordering::Relaxed), desk.engine(), time(scene, args));
     let wants = vec![want.clone()];
-    engine.want(who, round, scene, Time::first(scene), Urgency::Hand, move |_| wants);
-    let _over = Over(desk, who, scene);
+    engine.want(who, round, scene, time, Urgency::Hand, move |_| wants);
+    let _over = Over(desk, who, scene, time);
     loop {
         ensure!(!host.stopped(), "Stopped");
         let results = engine.results(who);
@@ -141,12 +141,11 @@ fn shape(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Arc<Geo
 }
 
 /// Nobody wants it any more: what was worked out may go.
-struct Over<'a>(&'a Desk, &'a str, &'a Scene);
+struct Over<'a>(&'a Desk, &'a str, &'a Scene, Time);
 
 impl Drop for Over<'_> {
     fn drop(&mut self) {
-        let Over(desk, who, scene) = *self;
-        let time = Time::first(scene);
+        let Over(desk, who, scene, time) = *self;
         desk.engine().want(who, 0, scene, time, Urgency::Hand, |_| vec![]);
     }
 }
@@ -165,24 +164,20 @@ fn shown(scene: &Scene, args: &Args) -> Result<(Name, Name)> {
 }
 
 /// Stands for all that the numbers of a shape come from. The same sum: the same numbers.
-pub(crate) fn sum(scene: &Scene, args: &Args) -> Result<u64> {
+pub(crate) fn sum(desk: &Desk, scene: &Scene, args: &Args) -> Result<u64> {
     let mut hash = DefaultHasher::new();
-    scene.top("settings").map(Value::write_short).hash(&mut hash);
-    let mut next = vec![shown(scene, args)?.0];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = next.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if let Some(node) = scene.nodes().get(&id) {
-            (&id, Value::Map(node.all().clone()).write_short()).hash(&mut hash);
-        }
-        for wire in scene.wires_in(&id) {
-            (&wire.from, &wire.out, &wire.into).hash(&mut hash);
-            next.push(wire.from.clone());
-        }
-    }
+    let node = shown(scene, args)?.0;
+    desk.engine().key(scene, time(scene, args), &node).hash(&mut hash);
     Ok(hash.finish())
+}
+
+/// The frame that is asked about.
+fn time(scene: &Scene, args: &Args) -> Time {
+    let first = Time::first(scene);
+    Time {
+        frame: args.frame().unwrap_or(first.frame),
+        ..first
+    }
 }
 
 /// Puts blocks beside each other into memory that Python can see too. Workers do it, and a stop reaches them.

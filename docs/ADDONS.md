@@ -8,6 +8,8 @@ For people who write them. What each tool takes is in the app: *Tools* in the Py
 
 - Lengths are in meters, angles in degrees, times in seconds, whatever the window shows.
 - What makes something returns its id. An id stays, whatever the thing is renamed to. Where an object is asked for, its label does too.
+- A tool works on the scene as it is at the frame that is shown, and where something has keys it changes the key there. `frame=12` with any tool takes another
+  frame: `app.insert_key(objects=cube, frame=12)`. `app.get_frame()` says which is shown.
 - All of a script is one step to undo. When it fails or is stopped, the scene is as it was. Files it wrote stay.
 - `app.get_data(node=..., attribute="P")` gives a whole column at once, to read, as a `memoryview`. `numpy.asarray` of it copies nothing.
 - `app.progress(done, total, "text")` shows how far it is. `app.version()` says which tools there are.

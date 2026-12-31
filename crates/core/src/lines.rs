@@ -86,6 +86,10 @@ impl Names<'_> {
                 all.insert(0, format!("{name}={}", self.ids(&picked)));
             }
         }
+        // where nothing has keys it says nothing
+        if let Some(frame) = did.args.frame().filter(|_| !self.scene.actions().is_empty()) {
+            all.push(format!("frame={}", python(&frame.into())));
+        }
         let line = format!("app.{}({})", command.id, all.join(", "));
         let objects: Vec<&Name> = did
             .made

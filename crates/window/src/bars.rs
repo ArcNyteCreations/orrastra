@@ -38,6 +38,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_addons" => look.panel == Some(Panel::Addons),
         "toggle_script_names" => look.script_names,
         "toggle_meter" => look.meter,
+        "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
 }

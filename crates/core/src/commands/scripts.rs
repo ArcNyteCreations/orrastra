@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Kind, Map, Range, Setting, Value};
+use orrastra_scene::{Kind, Map, Range, Setting, Time, Value};
 
 use super::{Args, Command, Run, command, commands, maybe, one_of, plain, switch, text, unknown};
 use crate::events::{SceneScript, WHEN, scene_scripts};
@@ -123,6 +123,16 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "How many points, corners and faces a shape has, and their attributes",
                 Run::Data(list_data),
+            )
+        },
+        Command {
+            menu: None,
+            ..plain(
+                "get_frame",
+                "Get Frame",
+                ("", 0),
+                "The frame that is shown. Every tool works at this one, or at another with frame=",
+                Run::Answer(|s, a| Ok(a.frame().unwrap_or(Time::first(&s.scene).frame).into())),
             )
         },
         Command {

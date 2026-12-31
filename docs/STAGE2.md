@@ -21,7 +21,6 @@ dropped, and a test fails when one is missing from it, so none is forgotten.
 Built in piece 1: [DESIGN.md](DESIGN.md), *Objects*. What later pieces add to it:
 
 - **Apply's general step** (piece 11). A plain solid takes a turn and any scale into its own numbers, and any shape takes a turn with an even scale. The rest is refused in words until a shape has a step that holds a full matrix. That step also takes in what is in `slant`. Origin to Center of Mass and to the median of a shape's points come with it, because both need the worked-out shape.
-- **Constraints** come after the parent, from first to last, as in Blender and the old app, in `scene/places.rs` (piece 9). What a file says about them is kept in the object's record until then. Keys on a place are kept too, and moved along where an old place step became the object's place; tools refuse to rewrite a place that has them, and piece 9 offers to convert them.
 - **Zero scale and uneven scale** for whoever needs a distance from outside: the smallest scale is the factor. The view follows its rays in the shape's own space and needs none.
 - **A picked thing can have a part** (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it.
 - A shape's own numbers are 32-bit around its own middle. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
@@ -38,7 +37,7 @@ Every later format has a step that converts, so a missing setting is no harm: it
   hair roots, pins, a rule for where a cut hangs) is a face with a place on it, plus the point in the shape's own space at rest.
 - **A stored stroke** keeps place, pressure, tilt, turn and time of each point, in the shape's own space. Undo keeps changed blocks and never plays strokes again.
 - **Numbers keep what was typed:** the rotation with its order, 720 degrees, a formula. Each setting declares its unit (length, angle, mass, time, ...), its hard and soft limits and its default. A shape's lengths are in its own space, as in Blender, so objects of different scale can share it; the sidebar says when an object is scaled and what a length then is in the world. An object's location is in real meters.
-- **Keys** stand at frames that may lie between frames or below zero, hold any kind of value (yes and no, words, lists), and are kept for a setting's path in a record of its own, an *action*, not in the object. The path counts from the thing the action is used on, so one action can serve two. So takes, layers and shifting everything in time have a place.
+- **Keys** are in actions since piece 9 (DESIGN.md). The full key editor, key sets, strips and what plays them are stage 5; the first file already has room for them.
 - **What a person made, what was generated and what was worked out are kept apart.** A hand edit says so. A result knows what it was made from.
 - **A path to a file is a kind of value of its own,** with the way from the scene, the full path, size, date and sum. So a scene can list its files without working anything out.
 - **Whatever came from outside** keeps where from: file, the id in it, the options used.
@@ -176,7 +175,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 6 | Scene files | `scene` files and steps, `commands/files.rs` | 1, 2 |
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
-| 9 | Keys, time, constraints | `nodes/channels`, `scene/places.rs`, new `window/time.rs` | 1, 2 |
+| 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
@@ -241,14 +240,6 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 98 types; the one evaluator of formulas; one reader for old expressions, Point Code and the Expression node, with Python's grammar and number rules.
 
 *Passes if* all answers are the same (rule above); a million made-up texts, up to the longest and deepest allowed, each end within 10 ms with an answer or a reason; a formula over 10 million points beats the old app on the same PC.
-
-### 9. Keys, time, constraints
-
-*A person can* set a key on any number, move through time, play, and make objects follow, look at and copy each other.
-
-Key curves with every kind of in-between and their modifiers, on nodes and objects; the frame, play and a simple time bar; parents that change over time and the old app's constraints; the three nodes that move things. The full key editor is stage 5.
-
-*Passes if* curves give the old answers at fractions of frames; every object of the old scenes stands where the old app has it at frames 0, 1 and 24; two objects that follow each other in a circle are refused in words.
 
 ### 10. Points, curves, copies
 

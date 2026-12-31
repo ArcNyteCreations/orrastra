@@ -263,7 +263,8 @@ impl Addons {
     }
 
     /// The message that has its Python call this function of `main.py`.
-    pub(crate) fn asks(&self, id: &str, what: &str, args: Map, event: bool) -> Result<Map> {
+    pub(crate) fn asks(&self, id: &str, what: &str, mut args: Map, event: bool) -> Result<Map> {
+        args.take("frame"); // every tool is given it, and these work at it anyway
         let addon = self.get(id)?;
         let settings = addon.settings.iter().map(|s| {
             let set = addon.set.get(&s.id).filter(|v| s.refuses(v).is_none());
@@ -844,6 +845,10 @@ fn command(addon: &str, all: &Map) -> Result<&'static Command> {
         .find(|m| **m == menu)
         .ok_or_else(|| anyhow!("There is no menu {menu}"))?;
     let inputs = settings(all, "inputs")?;
+    ensure!(
+        inputs.iter().all(|i| *i.id != *"frame"),
+        "No input can be called \"frame\": every tool has that one already. app.get_frame() says which it is"
+    );
     let mut name = need("name")?.to_string();
     if !inputs.is_empty() && !name.ends_with("...") {
         name.push_str("..."); // it opens a form

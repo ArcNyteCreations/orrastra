@@ -65,6 +65,7 @@ pub struct Results {
     /// The version of the scene they are for.
     pub version: u64,
     pub scene: Scene,
+    pub time: Time,
     /// Nothing more will come for this version.
     pub done: bool,
     pub all: HashMap<Want, Outcome>,
@@ -237,6 +238,7 @@ struct Round {
     number: u64,
     version: u64,
     scene: Scene,
+    time: Time,
     began: Instant,
     wants: Vec<(Want, Arc<Spec>)>,
     /// How much had to be worked out for it, and what of that is not done.
@@ -296,6 +298,16 @@ impl Engine {
         if !planning {
             self.plan(name, urgency);
         }
+    }
+
+    /// Stands for all that a node's result comes from. The same key: the same result. Nothing is worked out for it.
+    pub fn key(&self, scene: &Scene, time: Time, node: &Name) -> Key {
+        let within = Within {
+            scene: scene.clone(),
+            time,
+            given: Arc::default(),
+        };
+        Plan::new(&self.0.codes, within).spec(node).key
     }
 
     /// Another number means that [`Engine::results`] has something new for somebody. Takes no time.
@@ -534,7 +546,7 @@ impl Engine {
                 time,
                 within,
             } => {
-                let upstream = within.as_ref().map(|within| Upstream {
+                let upstream = within.as_deref().map(|within| Upstream {
                     plan: Plan::new(self.codes(), within.clone()).into(),
                     engine: self,
                     bench,
@@ -697,6 +709,7 @@ impl State {
             number,
             version,
             scene: plan.scene().clone(),
+            time: plan.time(),
             wants,
             began: Instant::now(),
             worked: needs.len(),
@@ -1124,6 +1137,7 @@ impl State {
             number: who.number,
             version: round.version,
             scene: round.scene.clone(),
+            time: round.time,
             done: round.needs.is_empty(),
             all,
             wrong,

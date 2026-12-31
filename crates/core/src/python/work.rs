@@ -45,9 +45,11 @@ pub(crate) struct Work {
 impl Work {
     pub fn new(desk: &Desk, who: Who, event: bool) -> Work {
         let from = desk.now();
+        let mut edit = Edit::new(State::clone(&from));
+        edit.frame = desk.frame();
         Work {
             desk: desk.clone(),
-            edit: Edit::new(State::clone(&from)),
+            edit,
             asked: Asked {
                 picked: from.all_picked(),
                 collections: from.collections.clone(),
@@ -112,6 +114,7 @@ impl Work {
         let command = command(id).ok_or_else(|| unknown(id))?;
         match command.run {
             Run::Answer(_) => {
+                let args = &args.clone().at(self.edit.frame);
                 let said = answer(&self.edit.state, command.id, args)?;
                 self.asked
                     .questions
@@ -119,12 +122,15 @@ impl Work {
                 Ok(said)
             }
             Run::Data(read) => {
-                let args = command.inputs(&self.edit.state, args)?;
+                let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
                 let scene = &self.edit.state.scene;
                 let said = read(&self.desk, scene, &args, turn.host())?;
-                self.asked
-                    .questions
-                    .push((self.asked.commands.len(), id.clone(), args.clone(), sum(scene, &args)?));
+                self.asked.questions.push((
+                    self.asked.commands.len(),
+                    id.clone(),
+                    args.clone(),
+                    sum(&self.desk, scene, &args)?,
+                ));
                 Ok(said)
             }
             Run::Change(_) => self.change(command, args),
@@ -156,7 +162,7 @@ impl Work {
     }
 
     fn change(&mut self, command: &'static Command, args: &Args) -> Result<Value> {
-        let args = command.ready(args);
+        let args = command.ready(args).at(self.edit.frame);
         let mut next = Edit::new(self.edit.state.clone());
         crate::change(&mut next, command.id, &args)?;
         let picked = self.edit.state.all_picked() != next.state.all_picked();
@@ -169,6 +175,7 @@ impl Work {
         saved.iter_mut().for_each(|s| s.newest &= !next.changed);
         next.changed |= self.edit.changed;
         next.bytes += self.edit.bytes;
+        next.frame = self.edit.frame;
         next.saved = saved;
         let old = std::mem::replace(&mut self.edit, next);
         self.before
@@ -258,6 +265,7 @@ impl Work {
             "The open scene has changes that are not saved. Save them first, with app.save() or by hand"
         );
         let mut edit = Edit::new(State::clone(&self.from));
+        edit.frame = self.edit.frame;
         *edit.scene() = scene;
         edit.pick(vec![]);
         edit.state.collections = Default::default();
