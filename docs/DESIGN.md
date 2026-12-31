@@ -692,7 +692,8 @@ Three clocks, because a window whose thread always answers can still stand still
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
 2. **Longest gap between two pictures** reaching the screen while something changes. Counted when the card has finished one.
 3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in. An input that drags something is answered only by a picture whose shapes have that change (`core::Answers`): commands are counted
-   (`Desk::asked`), and what the view shows knows up to which one it goes. While anything in the view still waits for a result or a mesh, only the short way for drags counts as there.
+   (`Desk::asked`), and what the view shows knows up to which one it goes (`Parts::has`), also while newer results
+   or meshes are on their way: under a hand that goes on they always are.
 
 What they do not say: the panels follow a changed scene a moment later, and so does the view after a change that is no drag. And a finished picture still waits for the screen's next refresh.
 

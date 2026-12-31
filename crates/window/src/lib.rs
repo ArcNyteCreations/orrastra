@@ -1056,7 +1056,7 @@ impl Inside {
             self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO)),
             self.shown_version(),
         );
-        self.sooner.is_done(shown, done);
+        self.sooner.is_done([shown, number], done);
         let short = self.short_way(ui, time);
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
