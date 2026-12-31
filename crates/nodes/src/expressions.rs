@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_scene::{Map, Name, Node, Object, PARTS, Scene, User, Value, constraint_of, kind, setting_of, value_at};
+use orrastra_scene::{Map, Name, Node, Object, PARTS, Scene, User, Value, constraint_of, setting_of, value_at};
 
 use crate::channels::fitted;
 use crate::{Expression, Time};
@@ -29,10 +29,10 @@ impl<'a> Thing<'a> {
         }
     }
 
-    fn typed(self, setting: &str) -> Option<Value> {
+    fn typed(self, scene: &Scene, setting: &str) -> Option<Value> {
         match self {
             Thing::Node(node) => {
-                let default = || Some(&kind(&node.kind)?.setting(setting)?.default);
+                let default = || Some(&scene.kind(node)?.setting(setting)?.default);
                 node.setting(setting).or_else(default).cloned()
             }
             Thing::Object(object) => match constraint_of(setting) {
@@ -57,7 +57,7 @@ impl<'a> Thing<'a> {
     ) -> Result<f64> {
         let setting = setting_of(channel);
         let typed = self
-            .typed(setting)
+            .typed(scene, setting)
             .ok_or_else(|| anyhow!("there is no setting {setting}"))?;
         let action = self.all().text("action").and_then(|a| scene.actions().get(a));
         let now = value_at(
@@ -68,7 +68,7 @@ impl<'a> Thing<'a> {
             &mut |path, frame, value| (*path == *channel).then(|| says(frame, value)).flatten(),
         );
         let now = match self {
-            Thing::Node(node) => match kind(&node.kind).and_then(|k| k.setting(setting)) {
+            Thing::Node(node) => match scene.kind(node).and_then(|k| k.setting(setting)) {
                 Some(setting) => fitted(setting, now, &typed),
                 None => now,
             },

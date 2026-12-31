@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Name, Object, Scene, Setting, Value, kind};
+use orrastra_scene::{Name, Object, Scene, Setting, Value};
 
 use super::objects::tidy;
-use super::{Args, Command, PICKED, Run, Unseen, maybe, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, Where, maybe, objects, one_of, plain, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -27,6 +27,7 @@ pub(super) fn list() -> Vec<Command> {
     vec![
         Command {
             keys: &["A"],
+            at: Where::View,
             words: "everything",
             ..rule(
                 "select_all",
@@ -48,6 +49,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Alt+A"],
+            at: Where::View,
             words: "deselect nothing",
             ..plain(
                 "select_none",
@@ -62,6 +64,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Ctrl+I"],
+            at: Where::View,
             words: "inverse opposite others",
             ..rule(
                 "select_invert",
@@ -138,6 +141,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Shift+G"],
+            at: Where::View,
             words: "kind similar grouped",
             refuses: ACTIVE,
             ..rule(
@@ -159,6 +163,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Shift+L"],
+            at: Where::View,
             words: "instance shares same shape collection",
             refuses: ACTIVE,
             ..rule(
@@ -376,7 +381,7 @@ fn type_of(scene: &Scene, id: &str) -> &'static str {
     let Some(node) = node.and_then(|n| scene.nodes().get(n)) else {
         return "EMPTY";
     };
-    let Some(kind) = kind(&node.kind) else { return "MESH" };
+    let Some(kind) = scene.kind(node) else { return "MESH" };
     match &*kind.group {
         "hair" => "HAIR",
         "plants" => "PLANT",
@@ -440,7 +445,7 @@ fn fits(scene: &Scene, id: &Name, pattern: &str) -> bool {
         wild[w..].iter().all(|c| *c == '*')
     };
     let node = || scene.nodes().get(scene.objects().get(id)?.node()?);
-    has(scene.label(id)) || node().and_then(|n| kind(&n.kind)).is_some_and(|k| has(&k.name))
+    has(scene.label(id)) || node().and_then(|n| scene.kind(n)).is_some_and(|k| has(&k.name))
 }
 
 /// How many of the objects that count [`fits`] finds, for a person who is still typing.

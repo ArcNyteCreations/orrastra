@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::{Time, at, places};
-use orrastra_scene::{Map, Name, Node, Object, Places, Scene, Value, kind, kinds};
+use orrastra_scene::{Map, Name, Node, Object, Places, Scene, Value, kinds};
 
 use super::{Ai, Changes, Said, Shot};
 use crate::commands::{Does, commands, find_node, find_object, help, takes};
@@ -115,7 +115,7 @@ impl Ai {
                 let sort = |o: &Object| {
                     o.node()
                         .and_then(|n| scene.nodes().get(n))
-                        .map_or("empty", |n| type_name(n))
+                        .map_or("empty", |n| type_name(scene, n))
                         .to_owned()
                 };
                 let all: Vec<_> = scene
@@ -141,7 +141,11 @@ impl Ai {
                 Value::List(names.iter().take(PAGE).map(one).collect::<Result<_>>()?)
             }
             "nodes" => {
-                let all: Vec<_> = scene.nodes().iter().filter(|(id, n)| fits(id, type_name(n))).collect();
+                let all: Vec<_> = scene
+                    .nodes()
+                    .iter()
+                    .filter(|(id, n)| fits(id, type_name(scene, n)))
+                    .collect();
                 let some = all
                     .iter()
                     .skip(from)
@@ -259,8 +263,8 @@ fn list_of(args: &Map, name: &str) -> Result<Vec<Name>> {
     }
 }
 
-fn type_name(node: &Node) -> &str {
-    kind(&node.kind).map_or(&node.kind, |k| &k.name)
+fn type_name<'a>(scene: &Scene, node: &'a Node) -> &'a str {
+    scene.kind(node).map_or(&node.kind, |k| &k.name)
 }
 
 /// A value with long texts and lists cut, and saying so.
@@ -284,7 +288,7 @@ fn summary(ai: &Ai, desk: &Desk, state: &State) -> Value {
     let scene = &state.scene;
     let mut types: Vec<(&str, i64)> = vec![];
     for (_, node) in scene.nodes().iter() {
-        let name = type_name(node);
+        let name = type_name(scene, node);
         match types.iter_mut().find(|t| t.0 == name) {
             Some(known) => known.1 += 1,
             None => types.push((name, 1)),
@@ -380,7 +384,7 @@ fn whole_object(state: &State, id: &Name, object: &Object, places: &mut Places, 
     let first = object
         .node()
         .and_then(|n| scene.nodes().get(n))
-        .map_or("empty", type_name_of);
+        .map_or("empty", |n| type_name(scene, n));
     let Value::Map(mut said) = object_line(state, id, object, first, places, time) else {
         return Value::Null;
     };
@@ -391,10 +395,6 @@ fn whole_object(state: &State, id: &Name, object: &Object, places: &mut Places, 
         .filter_map(|n| Some(Value::Map(node_line(scene, n, scene.nodes().get(n)?, time))));
     said.set("steps of its shape, last first", Value::List(steps.collect()));
     Value::Map(said)
-}
-
-fn type_name_of(node: &std::sync::Arc<Node>) -> &str {
-    type_name(node)
 }
 
 /// The settings that change by themselves over time.
@@ -409,9 +409,9 @@ fn node_line(scene: &Scene, id: &Name, node: &Node, time: Time) -> Map {
     let mut said = map([
         ("id", text(id)),
         ("type", text(&node.kind)),
-        ("name", type_name(node).into()),
+        ("name", type_name(scene, node).into()),
     ]);
-    let known = kind(&node.kind).map_or(&[][..], |k| &k.settings);
+    let known = scene.kind(node).map_or(&[][..], |k| &k.settings);
     let set = known
         .iter()
         .filter_map(|s| Some((s.id.clone(), short(node.setting(&s.id).filter(|v| **v != s.default)?))));

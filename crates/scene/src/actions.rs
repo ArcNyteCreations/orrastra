@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use crate::curves::{Channel, tidy};
-use crate::{Constraint, Map, Name, Node, Object, Scene, Value, kind};
+use crate::{Constraint, Map, Name, Node, Object, Scene, Value};
 
 /// What the file says about an action. What is not known here stays as it was.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,7 +35,7 @@ impl Action {
     }
 
     /// Sees to it that the keys of every channel can be read and are in order. A channel that can't be stays in the file, apart.
-    pub(crate) fn read(mut all: Map) -> Action {
+    pub fn read(mut all: Map) -> Action {
         let tidied = |group: &mut Map| {
             let Some(channels) = group.map("channels").cloned() else {
                 return;
@@ -156,6 +156,26 @@ impl Action {
         });
         if let Some(layers) = layers {
             self.all.set("layers", layers);
+        }
+    }
+
+    /// Puts the channels and layers of another one beside its own.
+    pub(crate) fn add(&mut self, other: &Action) {
+        if self.label().is_none()
+            && let Some(label) = other.all.get("label")
+        {
+            self.all.set("label", label.clone());
+        }
+        let mut channels = self.all.map("channels").cloned().unwrap_or_default();
+        other
+            .channels()
+            .for_each(|(path, keys)| channels.set(path, keys.clone()));
+        self.all.set("channels", Value::Map(channels));
+        let has = |layer: &&Map| layer.map("channels").is_some_and(|c| !c.is_empty());
+        let both = self.layers().chain(other.layers()).filter(has);
+        let both: Vec<Value> = both.cloned().map(Value::Map).collect();
+        if self.layers().chain(other.layers()).next().is_some() {
+            self.all.set("layers", Value::List(both.into()));
         }
     }
 
@@ -299,7 +319,7 @@ pub fn object_at<'a>(scene: &Scene, object: &'a Object, frame: f64, says: Says) 
 /// The same for a node.
 pub fn node_at<'a>(scene: &Scene, node: &'a Node, frame: f64, says: Says) -> Cow<'a, Node> {
     let driven = scene.driven(node.all());
-    let Some(kind) = kind(&node.kind).filter(|_| !driven.is_empty()) else {
+    let Some(kind) = scene.kind(node).filter(|_| !driven.is_empty()) else {
         return Cow::Borrowed(node);
     };
     let action = node.action().and_then(|a| scene.actions().get(a)).map(|a| &**a);

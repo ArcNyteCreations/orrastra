@@ -36,7 +36,7 @@ pub struct Part {
     /// A click can pick it.
     pub selectable: bool,
     /// The frames at which it has the same shape.
-    frames: Frames,
+    pub(crate) frames: Frames,
 }
 
 /// What a node makes, as it is drawn. All objects that show the node share it.
@@ -56,7 +56,7 @@ pub struct Bodies {
 
 /// What came out of the node.
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     Shape(Arc<Shape>),
     Geometry(Arc<Geometry>),
 }
@@ -338,8 +338,8 @@ impl Parts {
             ),
             false => Arc::new(shapes),
         };
-        let needs = shapes.values().flat_map(|shape| &shape.surfaces);
-        let needs: HashMap<_, _> = needs.map(|(shape, _)| (Arc::as_ptr(shape), shape.clone())).collect();
+        let needs = shapes.values().flat_map(|shape| shape.needs());
+        let needs: HashMap<_, _> = needs.map(|shape| (Arc::as_ptr(shape), shape.clone())).collect();
         let surfaces: Arc<[Arc<Shape>]> = needs.into_values().collect();
         if waits && since.elapsed() < HOLD {
             return Ok(Parts {
@@ -586,14 +586,23 @@ fn want(node: &Name) -> Want {
 /// The first shape or geometry that came out.
 fn shape_of(outcome: &Outcome) -> Option<Source> {
     let mut all = outcome.data.iter().flat_map(|all| all.iter());
-    all.find_map(|data| match data {
+    all.find_map(source_of)
+}
+
+pub(crate) fn source_of(data: &Data) -> Option<Source> {
+    match data {
         Data::Field(shape) => Some(Source::Shape(shape.clone())),
         Data::Geometry(geometry) => Some(Source::Geometry(geometry.clone())),
         _ => None,
-    })
+    }
 }
 
 impl Bodies {
+    /// The shapes in it that are drawn as a mesh.
+    pub(crate) fn needs(&self) -> impl Iterator<Item = &Arc<Shape>> {
+        self.surfaces.iter().map(|(shape, _)| shape)
+    }
+
     /// Some of it has no mesh yet.
     fn waits(&self) -> bool {
         self.surfaces.iter().any(|(_, made)| made.is_none())
@@ -605,7 +614,7 @@ impl Bodies {
         all.all(|(shape, made)| surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr))
     }
 
-    fn of(
+    pub(crate) fn of(
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,

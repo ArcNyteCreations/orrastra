@@ -3,7 +3,7 @@
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::{Expression, Thing, looked_at};
-use orrastra_scene::{Map, Name, Node, PARTS, Scene, Setting, User, Value, is_id, kinds, replace_names, setting_of};
+use orrastra_scene::{Map, Name, PARTS, Scene, Setting, User, Value, replace_names, setting_of};
 
 use super::keys::{Whose, channel, described};
 use super::settings::{STEPS, alike_nodes, give, owners, params};
@@ -55,7 +55,7 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
     for id in ids {
         for param in params(args)? {
             let thing = Whose::of(edit, is_node, &id)?;
-            let (s, setting, part) = described(&thing, &param)?;
+            let (s, setting, part) = described(&edit.state.scene, &thing, &param)?;
             let locked = match &thing {
                 Whose::Object(_, o) => o.locked(setting),
                 Whose::Node(_, n) => n.locked(setting),
@@ -87,7 +87,7 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
 
 fn put(edit: &mut Edit, is_node: bool, id: &Name, param: &str, text: &str) -> Result<()> {
     let thing = Whose::of(edit, is_node, id)?;
-    let channel = channel(&thing, param)?;
+    let channel = channel(&edit.state.scene, &thing, param)?;
     let number = thing.thing().number_without(&edit.state.scene, &channel);
     number.map_err(|why| anyhow!("{param} takes no expression: {why}"))?;
     write(edit, thing, &channel, Some(text));
@@ -100,10 +100,10 @@ fn put(edit: &mut Edit, is_node: bool, id: &Name, param: &str, text: &str) -> Re
 /// Takes one away. The setting stays as it is now, or becomes `value`.
 fn take(edit: &mut Edit, thing: &Whose, param: &str, value: Option<&Value>) -> Result<()> {
     let (is_node, id) = (thing.is_node(), thing.id().clone());
-    let channel = channel(thing, param)?;
+    let channel = channel(&edit.state.scene, thing, param)?;
     let now = match thing {
-        Whose::Object(id, _) => Keyed::get(&edit.object(id)?, setting_of(&channel)),
-        Whose::Node(id, _) => Keyed::get(&edit.node(id)?, setting_of(&channel)),
+        Whose::Object(id, _) => Keyed::get(&edit.object(id)?, &edit.state.scene, setting_of(&channel)),
+        Whose::Node(id, _) => Keyed::get(&edit.node(id)?, &edit.state.scene, setting_of(&channel)),
     };
     write(edit, Whose::of(edit, is_node, &id)?, &channel, None);
     let bare = Whose::of(edit, is_node, &id)?;
@@ -178,7 +178,7 @@ pub fn with_labels(scene: &Scene, on: Option<&Name>, text: &str) -> String {
         let (user, _, channel) = looked_at(scene, name).ok()?;
         let label = match &user {
             User::Object(id) => scene.label(id).clone(),
-            User::Node(id) => scene.title(id),
+            User::Node(id) => scene.title(id).into(),
             User::Part(_) => return None,
         };
         let shown = format!("{label}.{channel}");
@@ -192,7 +192,7 @@ pub fn with_labels(scene: &Scene, on: Option<&Name>, text: &str) -> String {
 fn meant(scene: &Scene, on: Option<&Name>, name: &str) -> Result<String> {
     if let Ok((user, thing, own)) = looked_at(scene, name) {
         let (User::Node(id) | User::Object(id) | User::Part(id)) = &user;
-        return Ok(format!("{id}.{}", known_channel(id, thing, own)?));
+        return Ok(format!("{id}.{}", known_channel(scene, id, thing, own)?));
     }
     let cuts = || name.rmatch_indices('.').map(|(i, _)| (&name[..i], &name[i + 1..]));
     let several = |many: usize, label: &str| {
@@ -204,19 +204,16 @@ fn meant(scene: &Scene, on: Option<&Name>, name: &str) -> Result<String> {
             [] => {}
             [id] => {
                 let object = scene.objects().get(id).expect("it was found there");
-                return Ok(format!("{id}.{}", known_channel(id, Thing::Object(object), own)?));
+                return Ok(format!(
+                    "{id}.{}",
+                    known_channel(scene, id, Thing::Object(object), own)?
+                ));
             }
             _ => return Err(several(all.len(), label)),
         }
     }
     for (label, own) in cuts() {
-        // A node is called by its type, unless an old file gave it a name: that is its id, looked for above.
-        let types: Vec<&Name> = kinds().iter().filter(|k| *k.name == *label).map(|k| &k.id).collect();
-        if types.is_empty() {
-            continue;
-        }
-        let is_one = |id: &Name, node: &Node| is_id(id) && types.contains(&&node.kind);
-        let nodes = scene.nodes().iter().filter(|(id, node)| is_one(id, node));
+        let nodes = scene.nodes().iter().filter(|(_, node)| scene.is_called(node, label));
         let mut all: Vec<&Name> = nodes.map(|(id, _)| id).collect();
         if all.len() > 1 {
             let near = on.map(|on| shape_of(scene, on)).unwrap_or_default();
@@ -229,7 +226,7 @@ fn meant(scene: &Scene, on: Option<&Name>, name: &str) -> Result<String> {
             [] => {}
             [id] => {
                 let node = scene.nodes().get(id).expect("it was found there");
-                return Ok(format!("{id}.{}", known_channel(id, Thing::Node(node), own)?));
+                return Ok(format!("{id}.{}", known_channel(scene, id, Thing::Node(node), own)?));
             }
             _ => return Err(several(all.len(), label)),
         }
@@ -252,13 +249,13 @@ fn shape_of(scene: &Scene, node: &Name) -> Vec<Name> {
 }
 
 /// A channel as files have it, from that or from what scripts call it. It has to be one number.
-fn known_channel(id: &Name, thing: Thing, own: &str) -> Result<String> {
+fn known_channel(scene: &Scene, id: &Name, thing: Thing, own: &str) -> Result<String> {
     let whose = match thing {
         Thing::Object(object) => Whose::Object(id.clone(), object.clone()),
         Thing::Node(node) => Whose::Node(id.clone(), node.clone()),
     };
-    let named = channel(&whose, own).unwrap_or_else(|_| own.into());
-    thing.number_without(&Scene::default(), &named)?;
+    let named = channel(scene, &whose, own).unwrap_or_else(|_| own.into());
+    thing.number_without(scene, &named)?;
     Ok(named)
 }
 

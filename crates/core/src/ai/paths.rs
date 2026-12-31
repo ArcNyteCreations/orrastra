@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use orrastra_nodes::Reads;
-use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_scene::{ASSET, Map, Name, Opened, Scene, Value};
 
 /// Settings that are no path whatever stands in them: what people call things, and programs in small languages that know no files. What stands in
 /// them is never taken for a path the scene names already either.
@@ -37,8 +37,10 @@ impl Paths {
         }
     }
 
-    /// What `now` has that `before` had not and that would reach a file an AI may not name.
-    pub fn new_ones(&self, before: &Scene, now: &Scene) -> Vec<Name> {
+    /// What `now` has that `before` had not and that would reach a file an AI may not name. Assets are looked at opened up too:
+    /// one can give the setting of a node inside it any name, also one of those that hold no paths.
+    pub fn new_ones(&self, before: &Opened, now: &Opened) -> Vec<Name> {
+        let (before, now) = (before.all(), now.all());
         let mut found: Vec<Place> = vec![];
         let mut seen = HashSet::new();
         let [objects, collections, tops, actions] = now.differs_beside(before);
@@ -251,15 +253,18 @@ fn reads_file(kind: &str, input: &str) -> bool {
 }
 
 /// A node that reads a file whose name comes in by a wire, when that wire is new or something before it is another. Which file that
-/// is shows only when it is worked out, so nobody could be asked about it.
-pub fn by_wire(before: &Scene, now: &Scene) -> Option<Name> {
+/// is shows only when it is worked out, so nobody could be asked about it. Assets are opened up, so those inside count too.
+pub fn by_wire(before: &Opened, now: &Opened) -> Option<Name> {
+    let (before, now) = (before.all(), now.all());
     let changed = now.differs(before);
     let mut reached: BTreeSet<Name> = changed.clone();
     let mut next: Vec<Name> = changed.iter().cloned().collect();
     while let Some(id) = next.pop() {
-        for wire in now.wires_out(&id) {
-            if reached.insert(wire.to.clone()) {
-                next.push(wire.to.clone());
+        // an asset gives on what a node inside it makes, without a wire
+        let around = id.rsplit_once('/').map(|(asset, _)| Name::from(asset));
+        for to in now.wires_out(&id).map(|w| w.to.clone()).chain(around) {
+            if reached.insert(to.clone()) {
+                next.push(to);
             }
         }
     }
@@ -270,6 +275,16 @@ pub fn by_wire(before: &Scene, now: &Scene) -> Option<Name> {
         })
     };
     reached.iter().find(|id| is_new(id)).cloned()
+}
+
+/// An asset that is new or another and stays shut. What it would read can't be seen, and it may open later.
+pub fn shut(before: &Opened, now: &Opened) -> Option<Name> {
+    let scene = now.own();
+    let is_shut = |id: &Name| {
+        let node = scene.nodes().get(id);
+        node.is_some_and(|n| n.kind.starts_with(ASSET) && (scene.asset(n).is_none() || now.shut(id).is_some()))
+    };
+    scene.differs(before.own()).into_iter().find(is_shut)
 }
 
 #[test]

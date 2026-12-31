@@ -177,6 +177,17 @@ pub(crate) struct Popup {
     pub by_key: bool,
 }
 
+/// How the window's points go over into pixels, and where the mouse is in them. Two of these are swapped while something is drawn
+/// smaller or bigger ([`Ui::zoomed`]).
+struct Points {
+    scale: f32,
+    shift: [f32; 2],
+    mouse: Option<[f32; 2]>,
+    last_mouse: [f32; 2],
+    start: [f32; 2],
+    clip: Vec<Rect>,
+}
+
 /// Something Tab reaches.
 struct Stop {
     id: Id,
@@ -233,6 +244,10 @@ pub struct Ui {
     /// Whether anything was changed in the field that was typed in last.
     pub(crate) touched: bool,
     pub(crate) clip: Vec<Rect>,
+    /// Where the first point is, in pixels.
+    pub(crate) shift: [f32; 2],
+    /// The points of the window itself, while others are used.
+    outer: Option<Points>,
     pub(crate) layer: usize,
     layers: [Vec<Quad>; LAYERS],
     sheets: Vec<(usize, Draw)>,
@@ -295,6 +310,8 @@ impl Ui {
             opens: None,
             touched: false,
             clip: vec![],
+            shift: [0.0; 2],
+            outer: None,
             layer: 0,
             layers: Default::default(),
             sheets: vec![],
@@ -630,14 +647,15 @@ impl Ui {
 
     pub(crate) fn show_remark(&mut self, id: Id, r: Rect) {
         if let Some((_, what, until)) = self.remark.as_ref().filter(|m| m.0 == id) {
-            self.tip = Some((r, what.clone()));
+            let (what, until) = (what.clone(), *until);
+            self.tip = Some((self.in_window(r), what));
             self.again(until - self.input.time);
         }
     }
 
     /// Shows this beside a part now, whether the mouse rests or not.
     pub(crate) fn tell(&mut self, r: Rect, what: String) {
-        self.tip = Some((r, what));
+        self.tip = Some((self.in_window(r), what));
     }
 
     /// Whether somebody types anywhere.
@@ -671,9 +689,77 @@ impl Ui {
 
     /// A part of the window in whole pixels.
     pub fn px(&self, r: Rect) -> Rect {
-        let s = self.input.scale;
-        let (x, y) = ((r.x * s).round(), (r.y * s).round());
-        rect(x, y, (r.right() * s).round() - x, (r.bottom() * s).round() - y)
+        let [x, y] = self.pixel([r.x, r.y]).map(f32::round);
+        let [right, bottom] = self.pixel([r.right(), r.bottom()]).map(f32::round);
+        rect(x, y, right - x, bottom - y)
+    }
+
+    /// Where a point is, in pixels.
+    pub(crate) fn pixel(&self, p: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|i| p[i] * self.input.scale + self.shift[i])
+    }
+
+    /// Everything `inside` draws and asks has points of its own: `at` is where the first is, and they are `zoom` times as big.
+    /// What opens over the window keeps its size.
+    pub fn zoomed<R>(&mut self, at: [f32; 2], zoom: f32, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let to = |p: [f32; 2]| [0, 1].map(|i| (p[i] - at[i]) / zoom);
+        let c = self.clipped();
+        let [x, y] = to([c.x, c.y]);
+        let mut points = Points {
+            scale: self.input.scale * zoom,
+            shift: self.pixel(at),
+            mouse: self.input.mouse.map(to),
+            last_mouse: to(self.last_mouse),
+            start: to(self.start),
+            clip: vec![rect(x, y, c.w / zoom, c.h / zoom)],
+        };
+        self.swap(&mut points);
+        self.outer = Some(points);
+        let did = inside(self);
+        if let Some(mut points) = self.outer.take() {
+            self.swap(&mut points);
+        }
+        did
+    }
+
+    /// Nothing `inside` sees the mouse, because something else lies over it.
+    pub fn without_mouse<R>(&mut self, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let mouse = self.input.mouse.take();
+        let did = inside(self);
+        self.input.mouse = mouse;
+        did
+    }
+
+    /// Everything `inside` uses the points of the window again.
+    pub(crate) fn unzoomed<R>(&mut self, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let mut points = self.outer.take();
+        if let Some(points) = &mut points {
+            self.swap(points);
+        }
+        let did = inside(self);
+        if let Some(points) = &mut points {
+            self.swap(points);
+        }
+        self.outer = points;
+        did
+    }
+
+    fn swap(&mut self, with: &mut Points) {
+        use std::mem::swap;
+        swap(&mut self.input.scale, &mut with.scale);
+        swap(&mut self.shift, &mut with.shift);
+        swap(&mut self.input.mouse, &mut with.mouse);
+        swap(&mut self.last_mouse, &mut with.last_mouse);
+        swap(&mut self.start, &mut with.start);
+        swap(&mut self.clip, &mut with.clip);
+    }
+
+    /// A part in the points of the window.
+    pub(crate) fn in_window(&self, r: Rect) -> Rect {
+        let Some(outer) = &self.outer else { return r };
+        let [x, y] = self.pixel([r.x, r.y]).map(|x| x / outer.scale);
+        let by = self.input.scale / outer.scale;
+        rect(x, y, r.w * by, r.h * by)
     }
 
     /// Adds a quad that is already in pixels.
@@ -708,8 +794,7 @@ impl Ui {
     }
 
     pub fn line(&mut self, a: [f32; 2], b: [f32; 2], width: f32, color: Color) {
-        let s = self.input.scale;
-        self.quad(Quad::line(a.map(|x| x * s), b.map(|x| x * s), width * s, color));
+        self.quad(Quad::line(self.pixel(a), self.pixel(b), self.at(width), color));
     }
 
     /// Draws text, its middle line at `y`; gives its width.
@@ -718,8 +803,8 @@ impl Ui {
         let line = self.text.line(text, face, size * s);
         let clip = self.clip_px();
         // The middle of the small letters, which is where the eye sees the middle of a word.
-        let base = y * s + size * s * 0.36;
-        line.draw([x * s, base], color, clip, &mut self.layers[self.layer]);
+        let [x, y] = self.pixel([x, y]);
+        line.draw([x, y + size * s * 0.36], color, clip, &mut self.layers[self.layer]);
         line.width / s
     }
 
@@ -751,10 +836,8 @@ impl Ui {
 
     /// An icon in the middle of a part.
     pub fn icon(&mut self, r: Rect, name: &str, size: f32, color: Color) {
-        let s = self.input.scale;
-        let [x, y] = r.middle();
-        let pixels = (size * s).round();
-        let at = [x * s - pixels / 2.0, y * s - pixels / 2.0];
+        let pixels = self.at(size).round();
+        let at = self.pixel(r.middle()).map(|x| x - pixels / 2.0);
         if let Some(q) = self.text.icon(name, at, pixels as u32, color) {
             self.quad(q);
         }
@@ -770,7 +853,7 @@ impl Ui {
         let draw = Draw::Sheet {
             sheet: sheet.clone(),
             within: self.px(within.both(&self.clipped())),
-            at: at.map(|x| x * self.input.scale),
+            at: self.pixel(at),
             zoom: zoom * self.input.scale,
         };
         self.sheets.push((self.layers[0].len(), draw));
@@ -804,6 +887,7 @@ impl Ui {
 
     /// Opens something over the window, for `by`. Whoever has this id shows it with [`Ui::above`] from now on.
     pub fn open(&mut self, id: Id, by: Rect) {
+        let by = self.in_window(by);
         let back = self.popup.take().map_or(self.focus, |p| p.back);
         self.popup = Some(Popup {
             id,
@@ -931,7 +1015,7 @@ impl Ui {
         let wait = if since - self.tip_seen < 0.4 { 0.2 } else { 0.5 };
         let left = wait - (now - since);
         if left <= 0.0 {
-            self.tip = Some((r, text.to_owned()));
+            self.tip = Some((self.in_window(r), text.to_owned()));
         } else {
             self.again(left);
         }

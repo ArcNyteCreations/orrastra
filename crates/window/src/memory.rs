@@ -8,7 +8,7 @@ use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Face, Id, Rect, Ui, What, rect, theme as t};
 
 use crate::form::{after, middle, numeric};
-use crate::side::{shown_unit, title};
+use crate::side::shown_unit;
 use crate::{Inside, Worked};
 
 const ROWS: usize = 50;
@@ -40,7 +40,7 @@ fn heaviest(scene: &Scene, engine: &Engine) -> Vec<Heavy> {
             0 => String::new(),
             more => format!(" and {more} more"),
         };
-        let made = scene.nodes().get(&big.node).map_or("", |node| title(node));
+        let made = scene.title(&big.node);
         let of = object
             .as_ref()
             .map_or(big.wanted.to_string(), |o| scene.label(o).to_string());

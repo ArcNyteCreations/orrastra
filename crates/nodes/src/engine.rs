@@ -12,9 +12,9 @@ use orrastra_scene::{Frames, Name, Scene};
 use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
 use crate::call::muted;
-use crate::kept::{self, LONG, blocks};
+use crate::kept::{self, LONG, blocks, geometries};
 use crate::plan::{Codes, How, Plan, Spec, Within};
-use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
+use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
 
 /// While someone drags, what an older version asked for may go on for so long after it began, or a node that takes longer than
 /// the hand from one place to the next would never show anything.
@@ -23,6 +23,9 @@ const GRACE: Duration = Duration::from_millis(300);
 const BATCH: usize = 64;
 /// Results that are kept though nobody wants them now, for undo and for going back and forth.
 const SPARE: usize = 20_000;
+/// About what a small geometry takes in memory beside its blocks: names, columns, where its blocks are. Counted, for a zone
+/// can make 100,000 of them.
+const BESIDE: u64 = 2 << 10;
 /// What each thread holds besides blocks when a node goes row by row: a few columns of one block.
 const PIECE: u64 = 2 << 20;
 /// How often something is worked out anew because a result before it was lost on the disk.
@@ -57,6 +60,9 @@ pub struct Outcome {
     /// At these frames of the same scene it is the same one.
     pub frames: Frames,
     pub wrong: Option<Wrong>,
+    /// How long the node took when it was last worked out, with the nodes inside an asset. None when its result was kept on the
+    /// disk.
+    pub took: Option<Duration>,
 }
 
 /// How it stands with everything that somebody wants. It never changes: the next one replaces it.
@@ -118,7 +124,7 @@ pub(crate) struct State {
     count: u64,
     /// The blocks of all results: how many times each is in them, and how long it is.
     blocks: HashMap<Sum, (usize, u64)>,
-    /// All of them together, each counted once.
+    /// All of them together, each counted once, and what the results take beside them.
     bytes: u64,
     /// Not before the count is here, results are thrown away again.
     swept: u64,
@@ -129,10 +135,12 @@ pub(crate) struct State {
 pub(crate) struct Made {
     pub data: Did,
     used: u64,
-    /// How long it took, without what it is made from.
+    /// How long it took, without what it is made from. Nothing when it was read from the disk.
     pub took: Duration,
     /// It is on the disk for the next time, or was looked at for that.
     pub kept: bool,
+    /// What it takes in memory and in blocks, also those that others share.
+    bytes: u64,
 }
 
 pub(crate) type Did = Result<Arc<[Data]>, Broke>;
@@ -308,11 +316,7 @@ impl Engine {
 
     /// Stands for all that a node's result comes from. The same key: the same result. Nothing is worked out for it.
     pub fn key(&self, scene: &Scene, time: Time, node: &Name) -> Key {
-        let within = Within {
-            scene: scene.clone(),
-            time,
-            given: Arc::default(),
-        };
+        let within = Within::new(scene.clone(), time);
         Plan::new(&self.0.codes, within).spec(node).key
     }
 
@@ -363,11 +367,7 @@ impl Engine {
                 plan
             }
             None => {
-                let within = Within {
-                    scene: next.scene.clone(),
-                    time: next.time,
-                    given: Arc::default(),
-                };
+                let within = Within::new(next.scene.clone(), next.time);
                 Plan::new(&self.0.codes, within)
             }
         };
@@ -445,11 +445,12 @@ impl Engine {
         let batch: Vec<_> = batch
             .into_iter()
             .map(|(key, number, spec, inputs)| {
+                let began = Instant::now();
                 let did = inputs.and_then(|i| self.work_out(&spec, &i, &bench));
-                (key, number, Some(did), Duration::ZERO)
+                (key, number, Some(did), began.elapsed())
             })
             .collect();
-        self.done(batch);
+        self.done(batch, Duration::ZERO);
     }
 
     fn start(&self, state: &mut State, key: Key) {
@@ -494,13 +495,11 @@ impl Engine {
     }
 
     /// Takes in what came of these, starts what waited for them, and tells whoever wants to know. Nothing came of one that was
-    /// stopped.
-    fn done(&self, all: Vec<(Key, u64, Option<Did>, Duration)>) {
+    /// stopped. `long` is how long one took that may be worth keeping on the disk.
+    fn done(&self, all: Vec<(Key, u64, Option<Did>, Duration)>, long: Duration) {
         let mut state = self.state();
         let mut whos = HashSet::new();
-        let mut long = Duration::ZERO;
         for (key, number, did, took) in all {
-            long = long.max(took);
             whos.extend(state.done(key, number, did, took));
         }
         self.go_on(&mut state);
@@ -543,8 +542,12 @@ impl Engine {
         made.data.as_ref().ok().cloned()
     }
 
-    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>) {
-        self.state().keep(key, Ok(data.clone()), Duration::ZERO);
+    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>, took: Duration) {
+        let mut state = self.state();
+        state.keep(key, Ok(data.clone()), took);
+        let gone = state.sweep(self.0.store.budget().most()); // a zone makes many before its own job ends
+        drop(state);
+        drop(gone);
     }
 
     /// Works something out in this thread.
@@ -559,6 +562,7 @@ impl Engine {
         let come: Vec<(usize, Data)> = come.collect();
         let did = match &spec.how {
             How::There(data) => Ok(data.clone()),
+            How::Through => Ok(come.into_iter().map(|(_, data)| data).collect()),
             How::Cannot(why) => return Err(Broke::Here(why.clone())),
             How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
             How::Code {
@@ -606,18 +610,36 @@ impl Engine {
     }
 }
 
+/// What there is to tell about a geometry. Anything else is small enough to be told itself.
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
     let (Data::Geometry(geometry) | Data::Objects(geometry)) = data else {
-        return Ok(Data::Nothing);
+        return Ok(data.clone());
     };
     let many = |domain| geometry.rows(domain).many();
-    Ok(Data::Facts(Facts {
+    let mut attributes = vec![];
+    for domain in Domain::ALL {
+        let rows = geometry.rows(domain);
+        let named = rows.attributes.iter().map(|one| (one, false));
+        for ((name, column), group) in named.chain(rows.groups.iter().map(|one| (one, true))) {
+            let sums: Vec<u8> = column.blocks().iter().flat_map(|b| b.sum().0).collect();
+            attributes.push(Attribute {
+                name: name.clone(),
+                domain,
+                kind: column.kind,
+                group,
+                sum: Sum::of(&sums),
+            });
+        }
+    }
+    Ok(Data::Facts(Arc::new(Facts {
         points: many(Domain::Point),
         copies: geometry.copied(bench)?.many(),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
-    }))
+        bytes: geometry.blocks().map(|b| b.len() as u64).sum(),
+        attributes,
+    })))
 }
 
 impl std::fmt::Display for Wrong {
@@ -677,7 +699,8 @@ impl Drop for Ends {
     fn drop(&mut self) {
         if !self.engine.0.jobs.over() {
             let took = self.began.elapsed();
-            self.engine.done(vec![(self.key, self.number, self.did.take(), took)]);
+            self.engine
+                .done(vec![(self.key, self.number, self.did.take(), took)], took);
         }
     }
 }
@@ -941,19 +964,13 @@ impl State {
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let keeps_places = |into: usize| match &spec.how {
-            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
-            _ => false,
-        };
         let made = spec
             .inputs
             .iter()
             .map(|(into, from, out)| match self.made.get(&from.key) {
                 Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
                 // not when it is to be tried again
-                Some(_) if keeps_places(*into) && !self.outside.contains(&from.key) => {
-                    Ok(vec![Data::Lost(from.title.clone()); out + 1].into())
-                }
+                Some(_) if spec.keeps_places(*into) && !self.outside.contains(&from.key) => Ok(from.lost(*out)),
                 _ => Err(Broke::Before),
             });
         made.collect()
@@ -1013,6 +1030,7 @@ impl State {
         self.keep(key, did, took);
         if was_kept && let Some(made) = self.made.get_mut(&key) {
             made.kept = true;
+            made.took = Duration::ZERO; // that was only the reading
         }
         for next in task.after {
             if let Some(next_task) = self.tasks.get_mut(&next) {
@@ -1137,7 +1155,11 @@ impl State {
     }
 
     fn keep(&mut self, key: Key, data: Did, took: Duration) {
+        let beside = beside(&data);
+        let mut bytes = beside;
+        self.bytes += beside;
         for block in data.iter().flat_map(|d| blocks(d)) {
+            bytes += block.len() as u64;
             let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
             if known.0 == 0 {
                 self.bytes += known.1;
@@ -1150,6 +1172,7 @@ impl State {
             used,
             took,
             kept: false,
+            bytes,
         };
         if let Some(old) = self.made.insert(key, made) {
             self.uncount(&old.data);
@@ -1157,6 +1180,7 @@ impl State {
     }
 
     fn uncount(&mut self, data: &Did) {
+        self.bytes -= beside(data);
         for block in data.iter().flat_map(|d| blocks(d)) {
             let known = self.blocks.get_mut(&block.sum()).expect("it was counted");
             known.0 -= 1;
@@ -1183,11 +1207,14 @@ impl State {
             .map(|(_, s)| s.key)
             .chain(inputs)
             .collect();
+        // what has to stay may be more than all we want to hold: the others are not to pay for it
+        let kept = stay.iter().filter_map(|key| self.made.get(key)).map(|made| made.bytes);
+        let goal = 2 * hold + kept.sum::<u64>();
         let mut all: Vec<(u64, Key)> = self.made.iter().map(|(key, made)| (made.used, *key)).collect();
         all.sort_unstable_by_key(|(used, _)| *used);
         let mut gone = vec![];
         for (_, key) in all {
-            if self.made.len() <= many / 2 && self.bytes <= 2 * hold {
+            if self.made.len() <= many / 2 && self.bytes <= goal {
                 break;
             }
             if !stay.contains(&key)
@@ -1245,6 +1272,7 @@ impl State {
                 old: shown.is_some_and(|(_, key, _)| *key != spec.key),
                 frames: spec.frames,
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
+                took: took(&self.made, spec),
             };
             (want.clone(), outcome)
         });
@@ -1259,6 +1287,10 @@ impl State {
         });
         who.results.clone()
     }
+}
+
+fn beside(data: &Did) -> u64 {
+    BESIDE * data.iter().flat_map(|d| geometries(d)).count() as u64
 }
 
 impl Results {
@@ -1296,6 +1328,30 @@ impl Who {
             }
         }
     }
+}
+
+/// How long a node took, whether its results or their facts are asked for. None when it isn't known.
+fn took(made: &HashMap<Key, Made>, spec: &Arc<Spec>) -> Option<Duration> {
+    let spec = match &spec.how {
+        How::Facts => &spec.inputs.first()?.1,
+        _ => spec,
+    };
+    let took = |spec: &Spec| made.get(&spec.key).map(|m| m.took).filter(|t| !t.is_zero());
+    if !matches!(spec.how, How::Through) {
+        return took(spec);
+    }
+    let (mut left, mut seen, mut all) = (vec![spec], HashSet::new(), Duration::ZERO);
+    while let Some(here) = left.pop() {
+        let inside = here.inputs.iter().map(|(_, s, _)| s);
+        let inside = inside.filter(|s| s.node.strip_prefix(&*spec.node).is_some_and(|n| n.starts_with('/')));
+        for one in inside {
+            if seen.insert(one.key) {
+                all += took(one)?;
+                left.push(one);
+            }
+        }
+    }
+    Some(all)
 }
 
 /// Why something has no result. Notes that for every node on the way there.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{
-    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, kind, object_setting,
+    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, object_setting,
 };
 
 use super::{
@@ -25,6 +25,7 @@ pub(super) fn list() -> Vec<Command> {
     let mut all = vec![
         Command {
             keys: &["Shift+D"],
+            at: Where::View, // over the nodes it copies nodes
             words: "copy",
             inputs: vec![objects(), by(), places::orientation(), new()],
             refuses: PICKED,
@@ -142,6 +143,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["F2"],
+            at: Where::View,
             words: "name label",
             inputs: vec![objects(), text("label", "Name", "The new name")],
             refuses: PICKED,
@@ -304,7 +306,10 @@ fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
         .bounds(&node)
         .ok_or_else(|| anyhow!("{id} is no plain shape"))?;
     let [x, y, z] = edit.state.scene.cursor().unwrap_or_default().0;
-    let label = edit.state.scene.free_label(kind(id).map_or(id, |k| &k.name));
+    let label = edit
+        .state
+        .scene
+        .free_label(edit.state.scene.kind_of(id).map_or(id, |k| &k.name));
     let mut record = Object::new(&label, Some(&node));
     record.set("location", [x, y, z - low[2]].into());
     super::collections::into_active(edit, &mut record);
@@ -531,7 +536,7 @@ fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
         .node()
         .cloned()
         .ok_or_else(|| anyhow!("{label} has no shape"))?;
-    let kind = kind(&edit.node(&node)?.kind);
+    let kind = edit.state.scene.kind(&edit.node(&node)?);
     let out = kind.and_then(|k| k.outputs.iter().find(|o| *o.carries == *"field"));
     let out = out.ok_or_else(|| anyhow!("{label} is no solid, so it can't be joined or cut"))?;
     Ok((node, out.id.clone()))

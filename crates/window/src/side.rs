@@ -4,11 +4,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use orrastra_core::{Addon, Args, Ask, Command, PanelRow, STEPS, custom_values, link, with_ids, with_labels};
+use orrastra_core::{
+    Addon, Args, Ask, Command, PanelRow, STEPS, custom_values, link, shown_settings, with_ids, with_labels,
+};
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
-    constraint_of, is_id, kind, lengths, object_settings, unit_settings,
+    constraint_of, is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -196,7 +198,8 @@ pub fn fitted(ui: &mut Ui, text: &str, wide: f32) -> Vec<String> {
     lines
 }
 
-fn size(facts: &Facts, unit: &Unit) -> String {
+/// How many points and faces.
+pub(crate) fn made_of(facts: &Facts) -> String {
     let many = |x: u64, one, more| match x {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
@@ -213,17 +216,19 @@ fn size(facts: &Facts, unit: &Unit) -> String {
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
-    if let Some([low, high]) = facts.bounds {
-        // six digits: the corners of shapes know no more
-        let one = |i: usize| format!("{:.5e}", high[i] - low[i]).parse().unwrap_or_default();
-        let [x, y, z] = std::array::from_fn(|i| exact(&Value::Real(one(i)), *unit));
-        text += &format!(", {x} × {y} × {z}");
-    }
     text
 }
 
+/// How long a box is each way.
+pub(crate) fn lengths_of([low, high]: [[f64; 3]; 2], unit: &Unit) -> String {
+    // six digits: the corners of shapes know no more
+    let one = |i: usize| format!("{:.5e}", high[i] - low[i]).parse().unwrap_or_default();
+    let [x, y, z] = std::array::from_fn(|i| exact(&Value::Real(one(i)), *unit));
+    format!("{x} × {y} × {z}")
+}
+
 /// 1,234,567
-fn grouped(x: u64) -> String {
+pub(crate) fn grouped(x: u64) -> String {
     let digits = x.to_string();
     let start = digits.len() % 3;
     let mut text = digits[..start].to_string();
@@ -319,10 +324,7 @@ impl Inside {
         let (whose, name, icon) = match (object, &node) {
             (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
-            (None, Some(node)) => {
-                let title = scene.nodes().get(node).map(|n| title(n));
-                (node.clone(), title.unwrap_or_default().into(), "nodetree")
-            }
+            (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
         };
         if self.sheet.fields_of != whose {
@@ -415,24 +417,43 @@ impl Inside {
                 self.object_part(&mut lines, id, o, part, all);
             }
         }
+        let group = node.as_ref().and_then(|n| scene.group(n)).filter(|_| object.is_none());
+        let promoted = group.map_or(vec![], |g| promoted(&scene, g));
+        let inner: Vec<Arc<Node>> = promoted
+            .iter()
+            .filter_map(|(id, _)| Some(self.node_now(id, scene.nodes().get(id)?)))
+            .collect();
+        for ((id, setting), node) in promoted.iter().zip(&inner) {
+            lines.all.push(Line::Set(Of::Node(id, node, None), setting, None));
+        }
+        if group.is_some() && promoted.is_empty() {
+            let text = "Right-click a setting inside this group to show it here and on its card";
+            lines.all.push(Line::Note(text.into()));
+        }
         let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
+        let titles: Vec<String> = steps.iter().map(|step| scene.title(step)).collect();
         let whole = steps
             .iter()
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
         for (i, (id, node)) in steps.iter().enumerate() {
-            let known = kind(&node.kind);
+            let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings).collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
-            let open = self.part(&mut lines, of, title(node), all, i < 2);
+            let open = self.part(&mut lines, of, &titles[i], all, i < 2);
             if lines.all.len() > before {
                 let mut about = vec![];
                 if let Some((wrong, why)) = told.wrong.get(*id) {
                     let why = fitted(ui, why, side.w - 36.0);
                     about.extend(why.into_iter().map(|line| Line::Wrong(line, shade(wrong))));
                 } else if let Some(facts) = told.facts.get(*id) {
-                    about.push(Line::Note(size(facts, &self.unit("m"))));
+                    let mut text = made_of(facts);
+                    if let Some(around) = facts.bounds {
+                        let around = around.map(|p| p.map(f64::from));
+                        text += &format!(", {}", lengths_of(around, &self.unit("m")));
+                    }
+                    about.push(Line::Note(text));
                 }
                 lines.all.splice(before + 1..before + 1, about); // under its head
             }
@@ -939,6 +960,12 @@ impl Inside {
         Some(now.unwrap_or(&s.default).clone())
     }
 
+    /// Whether a wire brings what this setting would give.
+    fn wired(&self, of: Of, s: &Setting) -> bool {
+        let Of::Node(id, ..) = of else { return false };
+        self.now.scene.wires_in(id).any(|w| w.into == s.id && !w.muted())
+    }
+
     /// How a setting with this unit is shown and typed.
     pub fn unit<'a>(&'a self, unit: &'a str) -> Unit<'a> {
         shown_unit(&self.units, unit)
@@ -1192,6 +1219,7 @@ impl Inside {
                 Some("An expression says what this is. Right-click it to take that away")
             }
             () if known.is_none() => Some("How big this is isn't known yet"),
+            () if self.wired(of, s) => Some("What is wired into it counts instead"),
             () => None,
         };
         let same = self.same.get();
@@ -1693,6 +1721,28 @@ impl Inside {
             let none = target.is_none().then_some("It names no object that is there");
             add(Do::Jump, "Jump to Target", "Picks the object it names", "", none, true);
         }
+        let group = match of {
+            Of::Node(node, ..) => self.now.scene.group_of(node).and_then(|g| self.now.scene.group(g)),
+            _ => None,
+        };
+        if let Some(group) = group {
+            let shown = promoted(&self.now.scene, group)
+                .iter()
+                .any(|(node, p)| node == of.id() && p.id == s.id);
+            let text = if shown {
+                "Hide on the Group"
+            } else {
+                "Show on the Group"
+            };
+            add(
+                Do::Promote,
+                text,
+                "The card of its group shows this setting too",
+                "",
+                None,
+                true,
+            );
+        }
         let numbers = range(s).is_some() && of.can_have_expressions() && s.id != DIMENSIONS.id;
         if numbers {
             if part.is_some() || s.wide() == 1 {
@@ -1738,6 +1788,10 @@ impl Inside {
                     self.select(&[target.into()], "new");
                 }
             }
+            Do::Promote => {
+                let args = [("node", of.id()), ("param", &s.id)];
+                self.does("promote_param", args.map(|(n, v)| (n, Value::Text(v.clone()))));
+            }
             Do::Link(i) => ui.asks.copy = Some(link(of.id(), &of.channel(s, i))),
             Do::Free(part) => {
                 let has = |i: &usize| part.is_none_or(|p| p == *i) && of.says(&of.channel(s, *i)).is_some();
@@ -1781,6 +1835,7 @@ enum Do {
     Share,
     Lock(bool),
     Jump,
+    Promote,
     Link(usize),
     /// Has no expression from then on.
     Free(Option<usize>),
@@ -1829,9 +1884,15 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// What people call a type of node.
-pub fn title(node: &Node) -> &str {
-    kind(&node.kind).map_or(&node.kind, |k| &k.name)
+/// The settings of nodes inside that a group shows, called as it calls them.
+pub(crate) fn promoted(scene: &Scene, group: &Map) -> Vec<(Name, Setting)> {
+    let one = |(node, setting, label): (Name, Name, Option<Name>)| {
+        let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n))?;
+        let mut setting = kind.setting(&setting)?.clone();
+        setting.name = label.filter(|l| !l.is_empty()).unwrap_or(setting.name);
+        Some((node, setting))
+    };
+    shown_settings(group).into_iter().filter_map(one).collect()
 }
 
 /// What a person calls one number of several.

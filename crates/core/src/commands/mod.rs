@@ -8,6 +8,8 @@ mod constraints;
 mod custom;
 mod expressions;
 mod files;
+mod frames;
+mod groups;
 mod help;
 mod hiding;
 mod history;
@@ -340,7 +342,13 @@ impl Command {
         let args = self.fill(args)?.by_id(state)?;
         let named = |n| args.0.get(n).is_some_and(|v| *v != Value::Null);
         match (self.refuses)(state) {
-            Some(why) if !["objects", "nodes", "collections"].into_iter().any(named) => bail!(why),
+            Some(why)
+                if !["objects", "nodes", "node", "group", "collections"]
+                    .into_iter()
+                    .any(named) =>
+            {
+                bail!(why)
+            }
             _ => Ok(args),
         }
     }
@@ -391,6 +399,9 @@ fn collection(state: &State, name: &Name) -> Result<Name> {
 pub(crate) fn find_node(state: &State, name: &Name) -> Result<Name> {
     if let Some(id) = state.scene.nodes().name(name) {
         return Ok(id.clone());
+    }
+    if crate::graph::item(&state.scene, name).is_some() {
+        return Ok(name.clone()); // a group, a frame or a note
     }
     let id = find_object(state, name).map_err(|_| anyhow!("There is no node {name}"))?;
     let object = state.scene.objects().get(&id);
@@ -455,6 +466,21 @@ fn three(id: &str, name: &str, unit: &str, usual: f64) -> Setting {
             whole: false,
         }),
         default: [0.0; 3].into(),
+    }
+}
+
+fn number(id: &str, name: &str, help: &str, usual: f64) -> Setting {
+    Setting {
+        kind: Kind::Number(Range {
+            min: -1e9,
+            max: 1e9,
+            usual: None,
+            step: 1.0,
+            decimals: 2,
+            whole: false,
+        }),
+        default: usual.into(),
+        ..text(id, name, help)
     }
 }
 
@@ -561,6 +587,8 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        frames::list(),
+        groups::list(),
         custom::list(),
         settings::list(),
         scripts::list(),

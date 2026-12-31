@@ -56,7 +56,8 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 - Kinds: lists (8).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
-- Loops, groups, assets and simulations on `Sort::Upstream` (12, 20). What a node asks for at another frame has to be in its key.
+- The number of the run inside a zone, for expressions (8): it has to go into the key like `Given`.
+- Simulations on `Sort::Upstream` (20). What a node asks for at another frame has to be in its key.
 - A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
 
@@ -158,7 +159,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies: done, see DESIGN.md | | |
 | 11 | Shapes: done, see DESIGN.md | | |
-| 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
+| 12 | Node editor: done, see DESIGN.md | | |
 | 13 | Scripts and AI (done) | `core/python`, `core/ai`, `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
@@ -206,12 +207,6 @@ Done, see DESIGN.md. Still to do: pull the plug of a real PC once, when the owne
 ### 11. Shapes
 
 Done, see DESIGN.md. Speed on the owner's PC is not measured yet.
-
-### 12. Node editor
-
-*A person can* add, wire, cut, insert, swap, mute, group, frame, note, copy and paste nodes, make a group into an asset of their own and open it, run part of a graph for each piece or many times, and look at what any wire carries.
-
-*Passes if* zones, assets and groups give the old answers; pasted nodes keep their expressions and wires between them; 50,000 nodes still pan at the screen's pace at 4K, and how cards look from far away is shown to the owner, who wanted one look at every zoom in the old app; each is one undo step.
 
 ### 13. Scripts and AI
 

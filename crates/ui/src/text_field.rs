@@ -256,8 +256,8 @@ impl Ui {
     fn follow_mouse(&mut self, e: &mut Editing, r: Rect, inner: Rect, pressed: bool, first: bool) {
         let Some(mouse) = self.mouse() else { return };
         let at = self.origin(e, inner);
-        let s = self.input.scale;
-        let p = [mouse[0] * s - at[0], mouse[1] * s - at[1]];
+        let mouse_at = self.pixel(mouse);
+        let p = [mouse_at[0] - at[0], mouse_at[1] - at[1]];
         let times = self.times(Button::Left);
         let extend = self.input.shift;
         // beyond its edge the text goes on by itself
@@ -281,14 +281,14 @@ impl Ui {
 
     /// Where the text's corner is, in pixels.
     fn origin(&mut self, e: &mut Editing, inner: Rect) -> [f32; 2] {
-        let s = self.input.scale;
+        let ([x, top], [_, middle]) = (self.pixel([inner.x, inner.y]), self.pixel(inner.middle()));
         let layout = e.editor.layout(&mut self.text.fonts, &mut self.text.layouts);
         let y = if inner.h > 40.0 {
-            inner.y * s // many lines start at the top
+            top // many lines start at the top
         } else {
-            (inner.middle()[1] * s - layout.height() / 2.0).round()
+            (middle - layout.height() / 2.0).round()
         };
-        [(inner.x * s).round() - e.by[0], y - e.by[1]]
+        [x.round() - e.by[0], y - e.by[1]]
     }
 
     fn type_in(&mut self, e: &mut Editing, event: Event, lines: bool) -> Option<fn(String) -> Typed> {
@@ -475,13 +475,9 @@ impl Ui {
         });
         self.again(0.5 - blink.rem_euclid(0.5));
         let b = e.editor.ime_cursor_area();
-        let area = rect(
-            at[0] + b.x0 as f32,
-            at[1] + b.y0 as f32,
-            (b.x1 - b.x0) as f32,
-            (b.y1 - b.y0) as f32,
-        );
-        self.asks.typing = Some(rect(area.x / s, area.y / s, area.w / s, area.h / s));
+        let [x, y] = [at[0] + b.x0 as f32 - self.shift[0], at[1] + b.y0 as f32 - self.shift[1]];
+        let area = rect(x / s, y / s, (b.x1 - b.x0) as f32 / s, (b.y1 - b.y0) as f32 / s);
+        self.asks.typing = Some(self.in_window(area));
         let text = e.editor.raw_text().to_owned();
         self.say_field(id, r, &text, how, Some((e, &layout, at)));
     }

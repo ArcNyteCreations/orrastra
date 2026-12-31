@@ -12,7 +12,7 @@ use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer};
+use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -1378,7 +1378,7 @@ fn what_is_lost_keeps_its_places() {
         boxes(&before),
         "no place is gone, and the other thing stands where it stood"
     );
-    assert_eq!(lost.all[0].shape.lost[0].0.as_ref(), "box");
+    assert_eq!(lost.all[0].shape.lost[0].0.as_ref(), "Mesh Cube");
     // also after the file is closed
     let read = Scene::read(&edit.state.scene.write()).unwrap();
     assert_eq!(made(&desk, &read, &Parts::default()).0.all[0].shape.lost.len(), 1);
@@ -1400,6 +1400,40 @@ fn what_is_lost_keeps_its_places() {
     // the same when it is there, but fails
     edit.state.scene.set_node("new", shape("line", r#"{"points": 1}"#));
     let failed = made(&desk, &edit.state.scene, &again).0;
-    assert_eq!(failed.all[0].shape.lost[0].0.as_ref(), "new");
+    assert_eq!(failed.all[0].shape.lost[0].0.as_ref(), "Curve Line");
     assert_eq!(boxes(&failed), boxes(&before));
+}
+
+/// The picture on a node's card is made without the graphics card, also of what the view draws as a mesh.
+#[test]
+fn a_card_shows_what_is_bent_too() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let size = r#"{"size": [2.0, 0.4, 0.4]}"#;
+    scene.set_node("box", shape("field_box", size));
+    scene.set_node(
+        "bent",
+        shape("field_simple_deform", r#"{"mode": "bend", "angle": 90.0}"#),
+    );
+    scene.add_wire(Wire::new("box", "field", "bent", "field"));
+    for (node, object) in [("box", "straight"), ("bent", "round")] {
+        scene.set_object(object, Object::new(object, Some(node)));
+    }
+    made(&desk, &scene, &Parts::default());
+    let results = desk.engine().results("view");
+    let pictures = ["box", "bent"].map(|node| {
+        let data = results.all.iter().find(|(want, _)| *want.node == *node).unwrap().1;
+        let data = data.data.as_ref().unwrap()[0].clone();
+        assert!(reach(&data).is_some(), "{node} has a size");
+        let (send, got) = std::sync::mpsc::channel();
+        let work = move |job: &_| small(&data, [80, 60], job);
+        let after = move |made| send.send(made).unwrap();
+        desk.jobs().start("", "Small", Urgency::View, work, after);
+        got.recv().unwrap().unwrap().expect("there is something to see")
+    });
+    for picture in &pictures {
+        let seen = picture.pixels.iter().flatten().count();
+        assert!((400..4400).contains(&seen), "{seen} pixels");
+    }
+    assert!(pictures[0] != pictures[1]);
 }

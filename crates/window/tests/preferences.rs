@@ -56,12 +56,24 @@ fn a_key_is_changed_by_hand_and_shows_everywhere() {
     s.key("Ctrl+,");
     s.click_on("Search preferences and keys");
     s.write("dupl");
-    s.click_on("Shift+D");
+    // Duplicate Nodes has the same key and is the first of the two
+    let of_objects = |s: &mut Stage| {
+        let row = s.find("Keys of Duplicate").unwrap().1.middle();
+        let nodes = &s.tree.as_ref().unwrap().nodes;
+        let keys = nodes.iter().filter(|(_, n)| n.label() == Some("Shift+D"));
+        let spots = keys.map(|(_, n)| n.bounds().unwrap());
+        let spots = spots.map(|b| [(b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0]);
+        let far = |at: &[f32; 2]| (at[1] - row[1]).abs();
+        let at = spots.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        s.click(at);
+        s.step(vec![]);
+    };
+    of_objects(&mut s);
     s.key("Escape");
     assert_eq!(keys(&s, "duplicate"), ["Shift+D"], "Escape is no key");
 
     // a key another tool has is not taken in silence
-    s.click_on("Shift+D");
+    of_objects(&mut s);
     s.key("Ctrl+J");
     assert_eq!(keys(&s, "duplicate"), ["Shift+D"]);
     s.click_on("Swap");

@@ -359,19 +359,7 @@ fn wires_are_pulled_by_hand() {
     s.until(|_| true);
     s.click_on("Frame All");
     s.until(|_| true);
-    let reading = s.window.desk().reading();
-    let names: Vec<_> = reading
-        .cards
-        .iter()
-        .map(|c| format!("{} {}", c.title, c.name))
-        .collect();
-    let plug = |s: &Stage, card: usize, output| {
-        let r = s.find(&names[card]).expect("cards are read aloud").1;
-        let [x, y] = reading.cards[card].plug(output, 0);
-        let zoom = r.w / orrastra_core::CARD_WIDTH;
-        [r.x + x * zoom, r.y + y * zoom]
-    };
-    let (from, to) = (plug(&s, 0, true), plug(&s, 1, false));
+    let (from, to) = (s.plug(0, true, 0), s.plug(1, false, 0));
     s.go(from);
     s.press();
     s.go([(from[0] + to[0]) / 2.0, from[1] + 30.0]);
@@ -394,8 +382,7 @@ fn a_node_says_why_it_has_no_result() {
         s.window.desk().run("add_node", args);
     }
     s.until(|n| n.scene.nodes().len() == 3);
-    let reading = s.window.desk().reading();
-    let [first, second, grid] = [0, 1, 2].map(|i| reading.cards[i].name.clone());
+    let [first, second, grid] = [0, 1, 2].map(|i| s.now().scene.nodes().in_order()[i].0.clone());
     let ends = [
         ("source", &*first),
         ("output", "field"),
@@ -408,17 +395,18 @@ fn a_node_says_why_it_has_no_result() {
     s.until(|n| n.scene.wires().count() == 1);
     s.click_on("Frame All");
     let label = |name: &Name| format!("Transform Shape {name}");
-    s.click_on(&label(&second));
+    s.click(s.head(1));
     s.until(|n| n.nodes.last() == Some(&second));
     let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
     assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
     assert_eq!(why(&s, &label(&second)).unwrap(), "Waits for Transform Shape");
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "why");
-    s.click_on(&format!("Grid {grid}"));
+    s.click(s.head(2));
     s.until(|n| n.nodes.last() == Some(&grid));
     camera.save(&mut s, "facts");
-    assert_eq!(why(&s, &format!("Grid {grid}")), None);
+    let made = why(&s, &format!("Grid {grid}")).unwrap();
+    assert!(made.contains("points"), "its card says what it made: {made}");
 }
 
 /// Every part, drawn by the card. Pictures to look at go into the folder that ORRASTRA_PICTURES names.

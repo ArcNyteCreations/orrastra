@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    DIMENSIONS, Kind, Name, Node, Object, Range, Scene, Setting, Value, constraint_of, kind, neat, object_setting,
+    DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, constraint_of, neat, object_setting,
     object_settings, unit_settings,
 };
 
@@ -113,7 +113,7 @@ pub(super) fn list() -> Vec<Command> {
                     for id in alike_nodes(e, a)?.0 {
                         let mut node = e.node(&id)?;
                         for param in params(a)? {
-                            let known = kind(&node.kind).and_then(|k| k.setting(&param));
+                            let known = e.state.scene.kind(&node).and_then(|k| k.setting(&param));
                             ensure!(known.is_some(), "There is no setting {param}");
                             node.lock(&param, a.is("on"));
                         }
@@ -189,7 +189,7 @@ pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option
             let node = before.scene.nodes().get(args.text("node"));
             let object = || before.scene.objects().get(args.text("object"));
             let setting = match node {
-                Some(node) => kind(&node.kind)?.setting(one),
+                Some(node) => before.scene.kind(node)?.setting(one),
                 None => object_setting(one).or_else(|| described(object()?, one)),
             };
             setting?.name.to_string()
@@ -421,7 +421,7 @@ pub(super) fn give(edit: &mut Edit, of_node: bool, id: &Name, param: &str, value
     let task = Task::of_one(param, How::To(value));
     if of_node {
         let mut node = edit.node(id)?;
-        set_node(&mut node, &task, over)?;
+        set_node(edit.state.scene.kind(&node), &mut node, &task, over)?;
         edit.put_node(id, node);
     } else {
         set_reaching(edit, id, &task, over)?;
@@ -452,7 +452,7 @@ fn set_reaching(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<b
         object.locked(setting) && !over,
         is_said(object.all(), s, setting, task.channel.as_deref()),
     )?;
-    let now = Keyed::get(&object, setting).unwrap_or_else(|| s.default.clone());
+    let now = Keyed::get(&object, &edit.state.scene, setting).unwrap_or_else(|| s.default.clone());
     let (new, stopped) = task.of(s, &now)?;
     if new != now {
         super::objects::set(edit, id, setting, new)?;
@@ -525,7 +525,8 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     let (all, without) = alike_nodes(edit, args)?;
     for id in all {
         let mut node = edit.node(&id)?;
-        count.each(&tasks, |task| set_node(&mut node, task, args.is("override")));
+        let kind = edit.state.scene.kind(&node);
+        count.each(&tasks, |task| set_node(kind, &mut node, task, args.is("override")));
         edit.put_node(&id, node);
     }
     count.say(edit)?;
@@ -537,8 +538,8 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn set_node(node: &mut Node, task: &Task, over: bool) -> Result<bool> {
-    let kind = kind(&node.kind).ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
+fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -> Result<bool> {
+    let kind = kind.ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
     let s = kind.setting(&task.setting);
     let s = s.ok_or_else(|| {
         let have = meant(&task.setting, kind.settings.iter().map(|s| &*s.id));

@@ -280,10 +280,10 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         format!("app.paste(piece='{{\"format\": 1, \"files\": {{{files}}}, \"graph\": {{{graph}}}}}')")
     };
     let node = |path: &str| format!(r#""nodes": {{"a": {{"type": "file_geometry", "path": "{path}"}}}}"#);
-    let group = |path: &str| {
-        let inside = node(path);
+    // `is` stands in the asset's own node, `about` in what the asset is
+    let asset = |name: &str, is: &str, nodes: &str, about: &str| {
         format!(
-            r#""nodes": {{"b": {{"type": "asset.x"}}}}, "assets": {{"asset.x": {{"1": {{"graph": {{{inside}}}}}}}}}"#
+            r#""nodes": {{"b": {{"type": "asset.{name}", "version": 1{is}}}}}, "assets": {{"asset.{name}": {{"1": {{"type": "asset.{name}", "version": 1{about}, "graph": {{{nodes}, "links": []}}}}}}}}"#
         )
     };
     let font = |path: &str| {
@@ -297,7 +297,21 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         (&*secret, false, key(&secret)), // that it only reads at another frame
         // what comes in whole, also in a node made of nodes, and where the way from the scene is another one
         (&*secret, false, paste(&node(&secret), "")),
-        (&*secret, false, paste(&group(&secret), "")),
+        (&*secret, false, paste(&asset("x", "", &node(&secret), ""), "")),
+        // a setting on its card can have a name that says it is no path
+        (
+            &*secret,
+            false,
+            paste(
+                &asset(
+                    "x",
+                    &format!(r#", "params": {{"note": "{secret}"}}"#),
+                    r#""nodes": {"a": {"type": "text_shape"}}"#,
+                    r#", "params": [{"name": "note", "target": "a.bold_font"}]"#,
+                ),
+                "",
+            ),
+        ),
         (
             "../secret.obj",
             false,
@@ -390,6 +404,47 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         let (good, said) = home.script(&code);
         assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
     }
+
+    // nor in or out of a node made of nodes
+    let reader = asset(
+        "reader",
+        "",
+        r#""nodes": {"f": {"type": "text_file"}}"#,
+        r#", "inputs": [{"name": "name", "type": "text", "to": [["f", "file"]]}]"#,
+    );
+    let teller = asset(
+        "teller",
+        "",
+        r#""nodes": {"n": {"type": "text_from_number"}}"#,
+        r#", "outputs": [{"name": "text", "type": "text", "node": "n", "socket": "text"}], "params": [{"name": "value", "target": "n.value"}]"#,
+    );
+    for graph in [&reader, &teller] {
+        let (good, said) = home.script(&paste(graph, ""));
+        assert!(good, "{said}");
+    }
+    let (reader, teller) = (of("asset.reader"), of("asset.teller"));
+    let (good, said) = home.script(&joined(&format!(
+        "app.connect(source=j, output='text', target='{reader}', input='name')"
+    )));
+    assert!(!good && said.contains("comes in by a wire"), "{said}");
+    for (source, target, input) in [(&number, &reader, "name"), (&teller, &file, "file")] {
+        let ends = [
+            ("source", &**source),
+            ("output", "text"),
+            ("target", &**target),
+            ("input", input),
+        ];
+        desk.run("connect", ends.map(|(n, v)| (n, v.into())));
+        home.settled();
+        let wired = desk.now().scene.wires_in(target).any(|w| w.from == *source);
+        assert!(wired, "{source} into {target}");
+        let code = format!("app.set_node_param(node='{source}', param='value', value=8)");
+        let (good, said) = home.script(&code);
+        assert!(!good && said.contains("comes in by a wire"), "{code}: {said}");
+    }
+    // nor in one that nobody can look into
+    let (good, said) = home.script(&paste(r#""nodes": {"b": {"type": "asset.lost", "version": 1}}"#, ""));
+    assert!(!good && said.contains("can't be opened"), "{said}");
 
     // the person can hold it to looking
     desk.ai().set_level("Tester", Level::Look);

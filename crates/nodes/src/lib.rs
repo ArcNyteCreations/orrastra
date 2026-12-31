@@ -16,9 +16,11 @@ mod points;
 mod shapes;
 mod upstream;
 mod values;
+mod zones;
 
 use orrastra_field::Shape;
-use orrastra_geometry::{Formula, Geometry};
+use orrastra_geometry::{ColumnKind, Domain, Formula, Geometry};
+use orrastra_store::Sum;
 use std::sync::Arc;
 
 pub use call::{Call, NodeCode, Reads, Sort};
@@ -31,6 +33,7 @@ pub use key::Key;
 pub use language::Expression;
 pub use orrastra_scene::Time;
 pub use upstream::{Given, Upstream};
+pub use zones::Zone;
 
 /// What runs through a wire.
 #[derive(Clone)]
@@ -46,9 +49,11 @@ pub enum Data {
     Bundle(Arc<Bundle>),
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
-    Facts(Facts),
+    Facts(Arc<Facts>),
     /// What should be here is gone or can't be worked out. It was called so.
     Lost(Arc<str>),
+    /// From the start of a zone to its end.
+    Zone(Zone),
 }
 
 /// Four rows of four numbers.
@@ -64,7 +69,7 @@ impl From<Geometry> for Data {
 }
 
 /// What is told about a geometry without loading it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
     pub points: u64,
     /// So many of the points stand for a copy of something.
@@ -72,10 +77,23 @@ pub struct Facts {
     pub corners: u64,
     pub faces: u64,
     pub bounds: Option<[[f32; 3]; 2]>,
+    pub bytes: u64,
+    pub attributes: Vec<Attribute>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attribute {
+    pub name: Arc<str>,
+    pub domain: Domain,
+    pub kind: ColumnKind,
+    /// Which rows are in a named group.
+    pub group: bool,
+    /// Another one means that it holds something else.
+    pub sum: Sum,
 }
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
-    all.chain([moves::CODES, shapes::CODES]).flatten()
+    all.chain([moves::CODES, shapes::CODES, zones::CODES]).flatten()
 }

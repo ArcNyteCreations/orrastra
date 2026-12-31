@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Frames, Map, Name, Node, NodeKind, Scene, User, Value, kind, still_frames};
+use orrastra_scene::{Frames, Map, Name, NodeKind, Opened, Scene, User, Value, still_frames};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
@@ -52,15 +52,34 @@ pub(crate) enum How {
     There(Vec<Data>),
     /// The facts about each thing that comes in.
     Facts,
+    /// What comes in goes out: an asset gives what the nodes inside it made.
+    Through,
     Cannot(Wrong),
 }
 
 /// The graph a node is in, as it is worked out.
 #[derive(Clone)]
 pub(crate) struct Within {
-    pub scene: Scene,
+    pub opened: Arc<Opened>,
     pub time: Time,
     pub given: Arc<HashMap<Name, Given>>,
+}
+
+impl Within {
+    pub fn new(scene: Scene, time: Time) -> Within {
+        let mut opened = Opened::default();
+        opened.go_to(scene);
+        Within {
+            opened: opened.into(),
+            time,
+            given: Arc::default(),
+        }
+    }
+
+    /// The scene, with its assets opened up.
+    pub fn scene(&self) -> &Scene {
+        self.opened.all()
+    }
 }
 
 impl Spec {
@@ -69,17 +88,31 @@ impl Spec {
         !matches!(self.how, How::Code { within: Some(_), .. })
     }
 
+    /// Whether it goes on without what can't be made and comes into this input, and tells what is missing there.
+    pub fn keeps_places(&self, into: usize) -> bool {
+        match &self.how {
+            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            _ => false,
+        }
+    }
+
+    /// What stands for one of its outputs, and those before it, when it can't be made.
+    pub fn lost(&self, out: usize) -> Arc<[Data]> {
+        vec![Data::Lost((&*self.title).into()); out + 1].into()
+    }
+
     pub fn quick(&self) -> bool {
         match &self.how {
             How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick | Sort::Held(_)),
             How::Code { muted: true, .. } | How::Facts => false, // joining and measuring go through all rows
-            How::There(_) | How::Cannot(_) => true,
+            How::There(_) | How::Cannot(_) | How::Through => true,
         }
     }
 
     pub fn facts(self: &Arc<Spec>) -> Arc<Spec> {
         let outputs = match &self.how {
             How::Code { kind, .. } => kind.outputs.len(),
+            How::Through => self.inputs.len(),
             _ => 0,
         };
         Arc::new(Spec {
@@ -138,7 +171,7 @@ impl Plan {
     }
 
     pub fn scene(&self) -> &Scene {
-        &self.within.scene
+        self.within.opened.own()
     }
 
     pub fn time(&self) -> Time {
@@ -150,37 +183,36 @@ impl Plan {
     }
 
     pub fn go_to(&mut self, scene: Scene, time: Time) {
-        let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
+        let before = self.within.scene().clone();
+        let mut changed = Arc::make_mut(&mut self.within.opened).go_to(scene);
         if self.within.time != time {
             let same_pace = self.within.time.fps == time.fps;
             let others = self.timed.extract_if(|_, frames| !same_pace || !frames.has(time.frame));
             changed.extend(others.map(|(name, _)| name));
             self.held.clear();
         }
-        if camera(&self.within.scene) != camera(&scene) {
+        let scene = self.within.scene();
+        if camera(&before) != camera(scene) {
             changed.extend(self.viewers.drain());
         }
-        if self.within.scene.home() != scene.home() {
+        if before.home() != scene.home() {
             changed.extend(self.named.drain());
         }
         // a wire of a node that is new or of another type now may have led nowhere before
-        let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
-        let other = changed
-            .iter()
-            .filter(|name| kind(&scene, name) != kind(&self.within.scene, name));
+        let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| (n.kind.clone(), n.version()));
+        let other = changed.iter().filter(|name| kind(scene, name) != kind(&before, name));
         let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
         let after: Vec<Name> = after.collect();
         changed.extend(after);
-        let old = &self.within.scene;
-        let other = self.read_by.keys().filter(|read| match read {
-            User::Object(id) => object(old, id) != object(&scene, id),
+        let others = self.read_by.keys().filter(|read| match read {
+            User::Object(id) => object(&before, id) != object(scene, id),
             _ => false, // nodes are among those that differ
         });
-        let other: Vec<User> = other.cloned().collect();
-        for object in other {
+        let others: Vec<User> = others.cloned().collect();
+        for object in others {
             changed.extend(self.read_by.remove(&object).into_iter().flatten());
         }
-        (self.within.scene, self.within.time) = (scene, time);
+        self.within.time = time;
         self.forget(changed);
     }
 
@@ -201,9 +233,22 @@ impl Plan {
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
             if self.found.remove(&name).is_some() || held {
-                changed.extend(self.within.scene.wires_out(&name).map(|w| w.to.clone()));
+                changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
+                changed.extend(self.gives_through(&name));
             }
         }
+    }
+
+    /// The asset that has this node inside and gives on what it makes, without a wire.
+    fn gives_through(&self, name: &str) -> Option<Name> {
+        let (outer, inner) = name.rsplit_once('/')?;
+        let (outer, node) = self.within.scene().nodes().full(outer)?;
+        let asset = self.within.scene().asset(node)?;
+        asset
+            .outputs
+            .iter()
+            .any(|(from, _)| **from == *inner)
+            .then(|| outer.clone())
     }
 
     /// What there is to do for a node.
@@ -252,7 +297,7 @@ impl Plan {
             let Some((here, at, before, _)) = path.pop() else { break };
             on_path.remove(&key(&here, at));
             let spec = if circle.contains(&key(&here, at)) {
-                let title = self.within.scene.title(&here);
+                let title = self.within.scene().title(&here).as_str().into();
                 cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
                 self.make(&here, at, before)
@@ -275,7 +320,7 @@ impl Plan {
     /// What comes into a node, and the frame that is from.
     fn before(&mut self, name: &Name, at: Option<f64>) -> Before {
         let all = self.wired(name);
-        let node = self.within.scene.nodes().get(name);
+        let node = self.within.scene().nodes().get(name);
         let code = node.and_then(|n| self.codes.get(&*n.kind));
         let (
             Some(node),
@@ -287,15 +332,15 @@ impl Plan {
         else {
             return Before { all, at };
         };
-        if is_muted(node) || all.is_empty() {
+        if node.muted() || all.is_empty() {
             return Before { all, at };
         }
         self.timed.insert(name.clone(), Frames::NONE);
         let time = self.time_at(at);
-        let kind = kind(&node.kind).expect("it has code");
+        let kind = self.within.scene().kind(node).expect("it has code");
         let setting = |id: &str| {
             let setting = kind.setting(id).expect("a setting of this type");
-            setting_at(&self.within.scene, name, node, setting, time, None)
+            setting_at(self.within.scene(), name, node, setting, time, None)
         };
         let held = frame(&setting, time);
         let same = held == self.within.time.frame;
@@ -308,22 +353,27 @@ impl Plan {
     /// The inputs of a node that count: which one, the node its wire comes from, and by which output. The first wire of an input
     /// that takes one.
     fn wired(&self, name: &Name) -> Vec<(usize, Name, usize)> {
-        let scene = &self.within.scene;
-        let Some(to) = scene.nodes().get(name).and_then(|n| kind(&n.kind)) else {
+        let scene = self.within.scene();
+        let Some((node, to)) = scene.nodes().get(name).and_then(|n| Some((n, scene.kind(n)?))) else {
             return vec![];
         };
+        if let Some(asset) = self.opened_asset(name) {
+            return asset;
+        }
         let known = self.codes.contains_key(&*to.id);
-        if self.within.given.contains_key(name) || !known && !skips(to) {
+        // one that is left out only hands on
+        let hands_on = !known && node.muted();
+        if self.within.given.contains_key(name) || !known && !hands_on && !skips(to) {
             return vec![];
         }
         let mut all: Vec<(usize, Name, usize)> = vec![];
-        for wire in scene.wires_in(name) {
-            let from = scene.nodes().get(&wire.from).and_then(|n| kind(&n.kind));
+        for wire in scene.wires_in(name).filter(|w| !w.muted()) {
+            let from = scene.nodes().get(&wire.from).and_then(|n| scene.kind(n));
             let out = from.map(|from| from.outputs.iter().position(|o| o.id == wire.out));
             let Some(into) = to.inputs.iter().position(|i| i.id == wire.into) else {
                 continue; // a wire to nowhere: files can hold it
             };
-            if !known && *to.inputs[into].carries != *"field" {
+            if !known && !hands_on && *to.inputs[into].carries != *"field" {
                 continue;
             }
             // of a type that no Orrastra has had, nobody knows the outputs
@@ -340,8 +390,24 @@ impl Plan {
         all
     }
 
+    /// The same for an asset: what comes into it is what its outputs give, from the nodes inside.
+    fn opened_asset(&self, name: &Name) -> Option<Vec<(usize, Name, usize)>> {
+        let scene = self.within.scene();
+        let node = scene.nodes().get(name).filter(|n| !n.muted())?;
+        let asset = scene.asset(node)?;
+        if self.within.opened.shut(name).is_some() {
+            return Some(vec![]);
+        }
+        let from = asset.outputs.iter().enumerate().filter_map(|(i, (inner, out))| {
+            let (id, inner) = scene.nodes().full(&format!("{name}/{inner}"))?;
+            let out = scene.kind(inner)?.outputs.iter().position(|o| o.id == *out)?;
+            Some((i, id.clone(), out))
+        });
+        Some(from.collect())
+    }
+
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
-        let title = self.within.scene.title(name);
+        let title = Name::from(self.within.scene().title(name).as_str());
         let now = self.time_at(at);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
@@ -353,17 +419,44 @@ impl Plan {
                 frames: Frames::ALL,
             };
         }
-        let scene = &self.within.scene;
+        let scene = self.within.scene();
         let Some(node) = scene.nodes().get(name) else {
             // only its wires are left
             let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
             return cannot(name, title, Wrong::Failed("It is not in the scene".into()));
         };
-        let Some(kind) = kind(&node.kind) else {
+        let Some(kind) = scene.kind(node) else {
             return cannot(name, title, Wrong::NotYet(node.kind.clone()));
         };
+        let muted = node.muted();
+        if scene.asset(node).is_some() && !muted {
+            let mut key = KeyMaker::new("asset");
+            let mut inputs = vec![];
+            for (output, _) in kind.outputs.iter().enumerate() {
+                let from = before.all.iter().find(|(i, ..)| *i == output);
+                let Some((_, from, out)) = from else {
+                    let why = self.within.opened.shut(name).unwrap_or("Something in it is missing");
+                    return cannot(name, title, Wrong::Failed(why.into()));
+                };
+                let from = self.known(from, before.at).expect("worked out before").clone();
+                key.key(&from.key).number(*out as u64);
+                inputs.push((output, from, *out));
+            }
+            let frames = inputs
+                .iter()
+                .fold(Frames::ALL, |all, (_, from, _)| all.and(from.frames));
+            return Spec {
+                node: name.clone(),
+                title,
+                key: key.done(),
+                how: How::Through,
+                inputs,
+                frames,
+            };
+        }
         let code = match self.codes.get(&*kind.id) {
             Some(code) => *code,
+            None if muted => &SKIPPED,
             None if skips(kind) => &SKIPPED,
             None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
         };
@@ -373,7 +466,6 @@ impl Plan {
             .iter()
             .map(|s| setting_at(scene, name, node, s, now, Some(&mut reads)));
         let settings: Vec<Value> = settings.collect();
-        let muted = is_muted(node);
         let changes = moves(scene, node);
         let setting = |id: &str| -> &Value {
             let at = kind.settings.iter().position(|s| *s.id == *id);
@@ -532,10 +624,6 @@ struct Before {
     all: Vec<(usize, Name, usize)>,
     /// The frame it is from, when that is not the one that is asked for.
     at: Option<f64>,
-}
-
-fn is_muted(node: &Node) -> bool {
-    node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
 }
 
 const CIRCLE: &str = "Its wires go in a circle";

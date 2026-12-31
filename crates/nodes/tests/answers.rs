@@ -14,12 +14,12 @@ use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
-use orrastra_scene::{Action, Map, Node, Scene, Value, kind};
+use orrastra_scene::{Action, Map, Node, Scene, Value};
 
 use works::{Works, muted, node, want, wire};
 
 const DOMAINS: [&str; 4] = ["point", "vertex", "prim", "detail"];
-const FAMILIES: [&str; 9] = [
+const FAMILIES: [&str; 10] = [
     "curves-and-surfaces",
     "lists-and-functions",
     "moves",
@@ -29,6 +29,7 @@ const FAMILIES: [&str; 9] = [
     "shapes",
     "texts",
     "values",
+    "zones",
 ];
 const BUILD: [&str; 3] = ["vertex_point", "prim_start", "prim_closed"];
 
@@ -215,7 +216,7 @@ fn point_code_does_what_it_did() {
             continue;
         }
         let mut scene = Scene::new();
-        source(&mut scene, "sheet.geometry").unwrap();
+        source(&mut scene, "sheet.geometry", &Map::default()).unwrap();
         let numbers = [("a", 1.5), ("b", 0.25), ("c", -2.0), ("d", 10.0)].map(|(id, x)| (id, Value::from(x)));
         let settings = [("code", Value::from(code))].into_iter().chain(numbers);
         let settings = settings.map(|(id, value)| (id.into(), value)).collect();
@@ -320,13 +321,16 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if !wires.insert((from, to)) {
             continue; // the old app makes no second wire between the same two
         }
-        match source(&mut scene, from) {
+        match source(&mut scene, from, case) {
             Ok(from) => wire(&mut scene, &from, to),
             Err(later) => return Ok(Some(later)),
         }
     }
     let time = Time { frame, fps: 24.0 };
-    let it = want("it");
+    // what comes out of a zone is read at its end
+    let read_at = text(case, "read").filter(|_| text(case, "type").unwrap().ends_with("_begin"));
+    let of = read_at.map_or("it", |read| read.split_once('.').unwrap().0);
+    let it = want(of);
     let results = works.ask_at(&scene, time, vec![it.clone()], Urgency::View);
     let outcome = &results.all[&it];
     let (result, made) = match (case.map("result"), &outcome.wrong) {
@@ -346,7 +350,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         (Some(_), Some(wrong)) => return Err(wrong.to_string()),
         (Some(result), None) => (result, outcome.data.clone().unwrap()),
     };
-    let kind = kind(text(case, "type").unwrap()).unwrap();
+    let kind = scene.kind(scene.nodes().get(of).unwrap()).unwrap();
     for (output, made) in kind.outputs.iter().zip(made.iter()) {
         let Some(want) = result.get(&output.id) else {
             if case.get("read").is_none() && !matches!(made, Data::Nothing) {
@@ -427,8 +431,11 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
 
 /// Puts in the node that a wire comes from, and what that needs. Gives where the wire starts then, or what is not
 /// here yet.
-fn source(scene: &mut Scene, from: &str) -> Result<String, &'static str> {
+fn source(scene: &mut Scene, from: &str, case: &Map) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
+    if case.map("nodes").is_some_and(|nodes| nodes.get(name).is_some()) {
+        return Ok(from.into());
+    }
     let made = SOURCE.get(from);
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) && name != "letters" {
         node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], from.into())]);
@@ -442,7 +449,7 @@ fn source(scene: &mut Scene, from: &str) -> Result<String, &'static str> {
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
             if to.split_once('.').unwrap().0 == name {
-                let from = source(scene, from)?;
+                let from = source(scene, from, case)?;
                 wire(scene, &from, to);
             }
         }

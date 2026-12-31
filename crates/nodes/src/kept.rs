@@ -7,14 +7,14 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use orrastra_geometry::Geometry;
+use orrastra_geometry::{ColumnKind, Domain, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_scene::Name;
-use orrastra_store::{Block, Store};
+use orrastra_store::{Block, Store, Sum};
 
 use crate::engine::{Made, Shared, State};
 use crate::plan::Spec;
-use crate::{Data, Engine, Facts, Key};
+use crate::{Attribute, Data, Engine, Facts, Key, Zone};
 
 /// Nothing is written before the scene was left alone for so long, or a drag would write a result for each place it went by.
 const REST: Duration = Duration::from_secs(2);
@@ -154,25 +154,35 @@ fn in_order(specs: &[Arc<Spec>], mut each: impl FnMut(&Spec)) {
     }
 }
 
+/// The geometries of a result, also those in a bundle or that a zone hands on.
+pub(crate) fn geometries(data: &[Data]) -> Vec<&Arc<Geometry>> {
+    let mut all = vec![];
+    for one in data {
+        match one {
+            Data::Geometry(geometry) | Data::Objects(geometry) | Data::Zone(Zone::Repeat(_, geometry)) => {
+                all.push(geometry);
+            }
+            Data::Zone(Zone::Each(pieces)) => all.extend(pieces.iter()),
+            Data::Bundle(bundle) => {
+                all.extend(bundle.iter().flat_map(|(_, one)| geometries(std::slice::from_ref(one))));
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
 /// All blocks of a result. Some may be there more than once.
 pub(crate) fn blocks(data: &[Data]) -> impl Iterator<Item = &Block> {
-    data.iter().flat_map(blocks_of)
+    geometries(data).into_iter().flat_map(|g| g.blocks())
 }
 
-fn blocks_of(data: &Data) -> Box<dyn Iterator<Item = &Block> + '_> {
-    match data {
-        Data::Geometry(geometry) | Data::Objects(geometry) => geometry.blocks(),
-        Data::Bundle(all) => Box::new(all.iter().flat_map(|(_, data)| blocks_of(data))),
-        _ => Box::new(std::iter::empty()),
-    }
-}
-
-/// Formulas and shapes are not: they are made again quicker than they are read.
+/// What is made again quicker than it is read is not: formulas, shapes, and what a zone hands on.
 fn can_be_kept(data: &[Data]) -> bool {
     data.iter().all(|one| match one {
         Data::Nothing | Data::Geometry(_) | Data::Objects(_) | Data::Facts(_) => true,
         Data::Bundle(all) => all.iter().all(|(_, one)| can_be_kept(std::slice::from_ref(one))),
-        Data::Value(_) | Data::Field(_) | Data::Matrix(_) | Data::Text(_) | Data::Lost(_) => false,
+        Data::Value(_) | Data::Field(_) | Data::Matrix(_) | Data::Text(_) | Data::Lost(_) | Data::Zone(_) => false,
     })
 }
 
@@ -180,7 +190,7 @@ const NOTHING: u8 = 0;
 const GEOMETRY: u8 = 1;
 const OBJECTS: u8 = 2;
 const BUNDLE: u8 = 3;
-const FACTS: u8 = 4;
+const FACTS: u8 = 5; // 4 were facts without attributes
 
 /// Only what can be kept.
 fn write(to: &mut Vec<u8>, data: &[Data]) {
@@ -205,7 +215,7 @@ fn write(to: &mut Vec<u8>, data: &[Data]) {
             }
             Data::Facts(facts) => {
                 to.push(FACTS);
-                for x in [facts.points, facts.copies, facts.corners, facts.faces] {
+                for x in [facts.points, facts.copies, facts.corners, facts.faces, facts.bytes] {
                     to.extend_from_slice(&x.to_le_bytes());
                 }
                 to.push(u8::from(facts.bounds.is_some()));
@@ -214,6 +224,20 @@ fn write(to: &mut Vec<u8>, data: &[Data]) {
                     .as_flattened()
                     .iter()
                     .for_each(|x| to.extend_from_slice(&x.to_le_bytes()));
+                to.extend_from_slice(&(facts.attributes.len() as u64).to_le_bytes());
+                for one in &facts.attributes {
+                    let place = Domain::ALL.iter().position(|d| *d == one.domain);
+                    for x in [
+                        place.expect("one of them") as u64,
+                        one.kind.number(),
+                        u64::from(one.group),
+                        one.name.len() as u64,
+                    ] {
+                        to.extend_from_slice(&x.to_le_bytes());
+                    }
+                    to.extend_from_slice(one.name.as_bytes());
+                    to.extend_from_slice(&one.sum.0);
+                }
             }
             _ => to.push(NOTHING),
         }
@@ -247,7 +271,7 @@ fn read_one(from: &mut &[u8], store: &Store) -> Option<Data> {
             }
             Data::Bundle(all.into())
         }
-        FACTS => Data::Facts(read_facts(from)?),
+        FACTS => Data::Facts(read_facts(from)?.into()),
         _ => return None,
     })
 }
@@ -257,11 +281,26 @@ fn number(from: &mut &[u8]) -> Option<u64> {
 }
 
 fn read_facts(from: &mut &[u8]) -> Option<Facts> {
-    let [points, copies, corners, faces] = [number(from)?, number(from)?, number(from)?, number(from)?];
+    let points = number(from)?;
+    let [copies, corners, faces, bytes] = [number(from)?, number(from)?, number(from)?, number(from)?];
     let has_bounds = *from.split_off_first()? == 1;
     let mut bounds = [[0.0; 3]; 2];
     for x in bounds.as_flattened_mut() {
         *x = f32::from_le_bytes(from.split_off(..4)?.try_into().ok()?);
+    }
+    let mut attributes = vec![];
+    for _ in 0..number(from)? {
+        let domain = *Domain::ALL.get(number(from)? as usize)?;
+        let kind = ColumnKind::from_number(number(from)?)?;
+        let group = number(from)? == 1;
+        let long = usize::try_from(number(from)?).ok()?;
+        attributes.push(Attribute {
+            domain,
+            kind,
+            group,
+            name: std::str::from_utf8(from.split_off(..long)?).ok()?.into(),
+            sum: Sum(from.split_off(..32)?.try_into().ok()?),
+        });
     }
     Some(Facts {
         points,
@@ -269,5 +308,7 @@ fn read_facts(from: &mut &[u8]) -> Option<Facts> {
         corners,
         faces,
         bounds: has_bounds.then_some(bounds),
+        bytes,
+        attributes,
     })
 }

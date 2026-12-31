@@ -335,13 +335,13 @@ impl Inside {
                     return false;
                 };
                 ui.again(0.0);
-                return self.in_a_list(ui, |all, _| {
+                return self.in_one(ui, Editor::Objects, |all, _| {
                     all.reveal(active, Then::Rename);
                     true
                 });
             }
             ("rename_collection", Some(active)) => {
-                return self.in_a_list(ui, |all, ui| {
+                return self.in_one(ui, Editor::Objects, |all, ui| {
                     let mut rows = all.list.shown.rows.iter();
                     let row = rows.find(|r| r.kind == RowKind::Collection && r.id == active);
                     let Some(spot) = row.map(Spot::of) else { return false };
@@ -416,7 +416,7 @@ impl Inside {
         self.list.area = rest;
         self.list_keys(ui);
         self.keep_list_up(ui);
-        let label = format!("Objects, {}", self.reading.objects);
+        let label = format!("Objects, {}", self.now.scene.objects().len());
         ui.group(Id::of("list group"), Role::Tree, &label, rest, |ui| self.rows(ui, rest));
         self.list_menus(ui);
     }

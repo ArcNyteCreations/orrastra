@@ -9,6 +9,7 @@ use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
 use crate::messages::{Help, time};
+use crate::side::grouped;
 
 /// The icon file for a name in the list of tools.
 fn icon(name: &str) -> &'static str {
@@ -104,7 +105,6 @@ const ON_OBJECT: &[&[&str]] = &[
     &["hide", "frame_picked", "add_menu"],
 ];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
-const ON_NODES: &[&[&str]] = &[&["search", "delete_nodes"], &["frame_picked", "frame_all"]];
 
 fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
     let part = |ids: &&[&str]| ids.iter().filter_map(|id| command(id)).collect();
@@ -330,7 +330,6 @@ impl Inside {
             ON_OBJECT
         };
         self.menu_with(ui, object, &parts_of(on), false);
-        self.menu_with(ui, Id::of("node menu"), &parts_of(ON_NODES), false);
         self.own_menu(ui);
         // the same places as in Blender
         const SIDES: [&str; 8] = [
@@ -667,14 +666,14 @@ impl Inside {
 
     /// How much is in the scene.
     fn statistics(&self) -> String {
-        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n), if n == 1 { "" } else { "s" });
+        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" });
         let mut said = vec![];
         if !self.now.picked.is_empty() {
-            said.push(format!("{} picked", grouped(self.now.picked.len())));
+            said.push(format!("{} picked", grouped(self.now.picked.len() as u64)));
             let active = self.now.active.as_ref().filter(|a| self.is_picked.contains(*a));
             said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
         }
-        said.push(count(self.reading.objects, "object"));
+        said.push(count(self.now.scene.objects().len(), "object"));
         said.push(count(self.now.scene.nodes().len(), "node"));
         let told = self.told.get();
         if let Some(facts) = self.now.nodes.last().and_then(|n| told.facts.get(n))
@@ -760,17 +759,4 @@ impl Inside {
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
-}
-
-/// 5,832
-fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }

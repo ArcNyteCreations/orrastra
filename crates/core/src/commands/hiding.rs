@@ -36,6 +36,7 @@ pub(super) fn list() -> Vec<Command> {
     vec![
         Command {
             keys: &["H"],
+            at: Where::View,
             words: "invisible",
             inputs: vec![objects()],
             refuses: PICKED,
@@ -53,6 +54,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Shift+H"],
+            at: Where::View,
             words: "invisible only isolate",
             inputs: vec![objects()],
             refuses: PICKED,

@@ -283,7 +283,7 @@ impl Drop for Over<'_> {
 /// The node that is asked for, and what people call it.
 fn shown(scene: &Scene, args: &Args) -> Result<(Name, Name)> {
     if let Some(node) = args.0.text("node") {
-        let kind = scene.nodes().get(node).and_then(|n| orrastra_scene::kind(&n.kind));
+        let kind = scene.nodes().get(node).and_then(|n| scene.kind(n));
         return Ok((node.clone(), kind.map_or(node.clone(), |k| k.name.clone())));
     }
     let id = args.0.text("object").ok_or_else(|| anyhow!("Which object?"))?;

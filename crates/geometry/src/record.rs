@@ -13,8 +13,6 @@ use crate::geometry::{Domain, Faces, Geometry};
 use crate::rows::{Ids, Rows};
 
 const FORM: u64 = 2;
-/// The kind of a column with text.
-const TEXT: u64 = u64::MAX;
 
 impl Geometry {
     pub fn write(&self, to: &mut Vec<u8>) {
@@ -102,15 +100,7 @@ fn read_named(from: &mut &[u8], store: &Store, cuts: &Cuts) -> Option<Vec<(Arc<s
 
 /// Its kind and its blocks. There are as many as its rows are cut into.
 fn column(to: &mut Vec<u8>, column: &Column) {
-    number(
-        to,
-        match column.kind {
-            ColumnKind::Whole => 0,
-            ColumnKind::Yes => 1,
-            ColumnKind::Text => TEXT,
-            ColumnKind::Real(size) => 1 + size as u64,
-        },
-    );
+    number(to, column.kind.number());
     for block in column.blocks() {
         if column.kind == ColumnKind::Text {
             number(to, block.len() as u64); // its rows don't tell
@@ -120,14 +110,12 @@ fn column(to: &mut Vec<u8>, column: &Column) {
 }
 
 fn read_column(from: &mut &[u8], store: &Store, cuts: &Cuts) -> Option<Column> {
-    let (kind, wide) = match take(from)? {
-        0 => (ColumnKind::Whole, 8),
-        1 => (ColumnKind::Yes, 1),
-        TEXT => (ColumnKind::Text, 0),
-        size => (
-            ColumnKind::Real(usize::try_from(size - 1).ok()?),
-            (size - 1).checked_mul(4)?,
-        ),
+    let kind = ColumnKind::from_number(take(from)?)?;
+    let wide = match kind {
+        ColumnKind::Whole => 8,
+        ColumnKind::Yes => 1,
+        ColumnKind::Text => 0,
+        ColumnKind::Real(size) => (size as u64).checked_mul(4)?,
     };
     let blocks = (0..cuts.blocks()).map(|i| {
         let rows = cuts.of(i);
