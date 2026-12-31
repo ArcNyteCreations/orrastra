@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_core::{Desk, Folders, Start, Urgency, hall};
+use orrastra_core::{Desk, Folders, Job, Start, Urgency, hall};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Time;
 use orrastra_render::trials::look;
@@ -167,11 +167,28 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<Subject> {
         }
         std::thread::sleep(Duration::from_millis(2));
     };
-    let parts = Parts::of(&scene, 1, time, &results, &Surfaces::default(), &Parts::default(), None)?;
+    let (send, made) = std::sync::mpsc::channel();
+    let engine = engine.clone();
+    let work = move |job: &Arc<Job>| {
+        let bench = engine.bench(job);
+        Parts::of(
+            &scene,
+            1,
+            time,
+            &results,
+            &Surfaces::default(),
+            &Parts::default(),
+            &bench,
+        )
+    };
+    let after = move |made| drop(send.send(made));
+    desk.jobs()
+        .start("picture", "Making a picture", Urgency::View, work, after);
+    let parts = made.recv()??;
     let subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
-        ..parts.subject()
+        ..parts.subject()?
     };
     Ok(subject)
 }

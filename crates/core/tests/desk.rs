@@ -442,6 +442,8 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("edit_asset", args([("node", ASSET.into()), ("new", OPENED.into())])),
         ("ungroup_nodes", nodes(&[OPENED])),
         ("create_zone", args([])),
+        ("add_object", args([("type", "field_box".into())])),
+        ("add_step", args([("type", "field_transform".into())])),
         ("duplicate_nodes", nodes(&[BOTH])),
         ("dissolve_nodes", nodes(&[TURN])),
     ]
@@ -1383,8 +1385,9 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            // the end of what "Bake Simulation" began, which nobody asks for by itself
-            matches!(c.run, Run::Answer(_) | Run::Data(_)) || c.id == "keep_bakes",
+            // The end of what "Bake Simulation" began, which nobody asks for by itself; and how every type of node is added,
+            // which are found as nodes.
+            matches!(c.run, Run::Answer(_) | Run::Data(_)) || ["keep_bakes", "add_step", "add_object"].contains(&c.id),
             "{} has no place on screen",
             c.id
         );

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step, Tree, V3};
+use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step, V3};
 
 use crate::plain::{Plain, Point};
 use crate::subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
@@ -46,17 +46,7 @@ pub fn plain<const EACH: usize>(
     corners: &[[u32; EACH]],
 ) -> Result<Form> {
     let points: Vec<Point> = points.iter().map(|(at, up)| Point::new(*at, *up)).collect();
-    let boxes = corners.iter().map(|all| {
-        let all = all.iter().map(|c| points[*c as usize].at);
-        all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
-            [
-                std::array::from_fn(|k| low[k].min(p[k])),
-                std::array::from_fn(|k| high[k].max(p[k])),
-            ]
-        })
-    });
-    let tree = Tree::new(&boxes.collect::<Vec<_>>(), &|| Ok(()))?;
-    Form::plain(kind, &points, corners.as_flattened(), &tree)?.context("nothing of it")
+    Form::plain(kind, &points, corners)?.context("nothing of it")
 }
 
 /// A ball of triangles, `around` of them from one side to the other.

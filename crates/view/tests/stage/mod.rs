@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Small scenes, and working out what they show.
+//! What the tests share: a scene worked out, and a picture of it.
+#![allow(dead_code)] // each uses some of it
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orrastra_core::{Desk, Urgency};
-use orrastra_nodes::Time;
+use anyhow::Result;
+use orrastra_core::{Camera, Desk, Urgency};
+use orrastra_geometry::Bench;
+use orrastra_gpu::Turns;
+use orrastra_nodes::{Results, Time};
 use orrastra_scene::{Node, Object, Scene, Value, Wire};
-use orrastra_view::{Parts, Surfaces};
+use orrastra_view::{Eye, Parts, Shown, Surfaces, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 pub fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -28,7 +32,7 @@ pub fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool)
         let results = engine.results("view");
         if results.done && results.version == version {
             let parts = meshed(desk, finer, |surfaces| {
-                Parts::of(scene, version, time, &results, surfaces, old, None).unwrap()
+                of(desk, scene, version, time, &results, surfaces, old)
             });
             return (parts, results.worked);
         }
@@ -36,8 +40,35 @@ pub fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool)
     }
 }
 
+/// What a job makes.
+pub fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> T {
+    let (send, made) = std::sync::mpsc::channel();
+    let engine = desk.engine().clone();
+    let work = move |job: &_| work(&engine.bench(job));
+    let after = move |made: Result<T>| send.send(made).unwrap();
+    desk.jobs().start("", "Test", Urgency::View, work, after);
+    made.recv().unwrap().unwrap()
+}
+
+/// [`Parts::of`] in a job.
+#[allow(clippy::too_many_arguments)]
+pub fn of(
+    desk: &Desk,
+    scene: &Scene,
+    version: u64,
+    time: Time,
+    results: &Arc<Results>,
+    surfaces: &Arc<Surfaces>,
+    old: &Parts,
+) -> Parts {
+    let (scene, results, surfaces, old) = (scene.clone(), results.clone(), surfaces.clone(), old.clone());
+    in_a_job(desk, move |bench| {
+        Parts::of(&scene, version, time, &results, &surfaces, &old, bench)
+    })
+}
+
 /// The parts once their surfaces have meshes.
-pub fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Surfaces) -> Parts) -> Parts {
+pub fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Arc<Surfaces>) -> Parts) -> Parts {
     thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
     let mut surfaces = LAST.with_borrow(Arc::clone);
     loop {
@@ -45,28 +76,58 @@ pub fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Surfaces) -> Parts) -> P
         if !surfaces.lack(&parts, finer) {
             return parts;
         }
-        let (send, more) = std::sync::mpsc::channel();
-        let work = move |job: &_| surfaces.more(&parts, job);
-        let after = move |made| send.send(made).unwrap();
-        desk.jobs().start("", "Surfaces", Urgency::View, work, after);
-        surfaces = Arc::new(more.recv().unwrap().unwrap());
+        surfaces = Arc::new(in_a_job(desk, move |bench| surfaces.more(&parts, bench)));
         LAST.set(surfaces.clone());
     }
 }
 
-/// Objects by their settings, as a file has them, all of them showing one shape.
-pub fn scene(shape: Node, objects: &[&str]) -> Scene {
-    let mut scene = Scene::new();
-    scene.set_node("shape", shape);
-    for (i, settings) in objects.iter().enumerate() {
-        let mut object = Object::new(&format!("thing {i}"), Some("shape"));
-        let Value::Map(all) = Value::read(settings).unwrap() else {
-            panic!("no settings")
-        };
-        all.iter().for_each(|(name, value)| object.set(name, value.clone()));
-        scene.set_object(&format!("thing{i}"), object);
+/// A scene as a camera sees it.
+pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
+    Shown {
+        parts: parts.clone(),
+        picked: [].into(),
+        active: None,
+        hover: None,
+        eye: Eye {
+            at: camera.eye(),
+            axes: camera.axes(),
+            half: if camera.flat { camera.half() } else { camera.spread },
+            flat: camera.flat,
+            before: camera.before(),
+            side: false,
+        },
+        colors: true,
+        grid: false,
+        axes: false,
+        xray: None,
+        hidden: Arc::default(),
     }
-    scene
+}
+
+pub fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown, size: [u32; 2]) -> Vec<u8> {
+    let mut strip = 0;
+    while strip < strips {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        viewer
+            .draw_part(&mut work, 0, shown, size, [strip, strips], "view")
+            .unwrap();
+        work.send().unwrap();
+        // all strips show the same: the first one waits for what is on its way
+        let begins_anew = strips > 1 && viewer.waits();
+        strip = if begins_anew { 0 } else { strip + 1 };
+    }
+    // until all of it is on the card
+    for _ in 0..1000 {
+        if !viewer.waits() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        viewer.draw(&mut work, 0, shown, size, "view").unwrap();
+        work.send().unwrap();
+    }
+    assert!(!viewer.waits());
+    viewer.picture(0).unwrap().read(turns).unwrap()
 }
 
 pub fn shape(kind: &str, settings: &str) -> Node {
@@ -88,6 +149,21 @@ pub fn wired(nodes: &[(&str, &str, &str)], wires: &[&str]) -> Scene {
         scene.add_wire(Wire::new(from, output, to, input));
     }
     scene.set_object("all", Object::new("all", nodes.last().map(|node| node.0)));
+    scene
+}
+
+/// Objects by their settings, as a file has them, all of them showing one shape.
+pub fn scene(shape: Node, objects: &[&str]) -> Scene {
+    let mut scene = Scene::new();
+    scene.set_node("shape", shape);
+    for (i, settings) in objects.iter().enumerate() {
+        let mut object = Object::new(&format!("thing {i}"), Some("shape"));
+        let Value::Map(all) = Value::read(settings).unwrap() else {
+            panic!("no settings")
+        };
+        all.iter().for_each(|(name, value)| object.set(name, value.clone()));
+        scene.set_object(&format!("thing{i}"), object);
+    }
     scene
 }
 

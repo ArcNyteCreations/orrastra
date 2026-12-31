@@ -9,7 +9,8 @@ use crate::{Map, Name, Object, Scene};
 
 impl Scene {
     /// Every object that is not the same at every frame: by its own keys and expressions, or by what it goes along with. In doubt
-    /// an object is among them.
+    /// an object is among them. For the settings of nodes, [`crate::motion::still_frames`] and those like it say when they stand still: what
+    /// is new and changes with time belongs in one of the two.
     pub fn movers(&self) -> HashSet<Name> {
         let mut movers = HashSet::new();
         // by what an object goes by: those that do. Most of a scene goes by nothing
@@ -50,6 +51,14 @@ impl Scene {
             || says(all).next().is_some()
             || all.get("parent_later").is_some()
             || object.constraints().any(|c| !c.muted() && (c.trails() || c.curve()))
+    }
+
+    /// Whether keys or an expression can change a constraint of an object.
+    pub(crate) fn drives_constraints(&self, object: &Object) -> bool {
+        let all = object.all();
+        let action = all.text("action").and_then(|a| self.actions().get(a));
+        let keyed = action.into_iter().flat_map(|a| a.every_channel()).map(|(path, _)| path);
+        keyed.chain(says(all)).any(|path| path.starts_with("constraints."))
     }
 
     /// Finds out of nodes and objects whether keys or an expression can change one of these settings, none of which has parts. It is

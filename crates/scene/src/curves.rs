@@ -780,6 +780,11 @@ impl Spring {
         }
     }
 
+    /// The same number for two that follow alike.
+    pub fn key(self) -> [u64; 2] {
+        [self.pace.to_bits(), self.damped.to_bits()]
+    }
+
     /// Frames after which it has forgotten where it began.
     pub fn memory(self) -> f64 {
         21.0 / (self.pace * self.damped)

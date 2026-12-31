@@ -543,7 +543,7 @@ impl Inside {
     fn offer(&mut self, ui: &mut Ui, id: Id, before: &str, by: Rect) {
         let (typed, all) = complete(before, &self.now.scene);
         if all.is_empty() {
-            self.desk.tell("Nothing fits here", false);
+            self.desk.note("Nothing fits here");
             return;
         }
         ui.open(id.and("offers"), rect(by.x + 8.0, by.y, 0.0, by.h.min(30.0)));

@@ -18,6 +18,8 @@ pub(crate) struct Running {
     pub drag: Drag,
     /// Whether the mouse was in the view yet. From a button it comes from outside, and the drag starts where it comes in.
     pub inside: bool,
+    /// Where the view looked from when the tool went on last, and where it was in the window.
+    seen: Option<(Camera, Rect)>,
     /// Began with a button held down: it ends when that is let go of.
     pressed: bool,
     typing: Typing,
@@ -160,6 +162,7 @@ impl Inside {
         self.drag = Some(Running {
             drag: Drag::new(tool, hold, handling.local, start, number).giving(command),
             inside: from.is_some(),
+            seen: None,
             pressed: pressed.is_some(),
             typing: Typing::default(),
         });
@@ -181,6 +184,12 @@ impl Inside {
         let mouse = view.and_then(|view| Some((view, ui.mouse()?)));
         let here = mouse.map(|(view, m)| pointer(ui, view, m));
         let mut changed = false;
+        if let (Some((view, _)), Some(to)) = (mouse, here) {
+            let was = run.seen.replace((camera, view));
+            if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {
+                changed |= run.drag.view_jumped(&was, to, place == view) && run.typing.is_empty();
+            }
+        }
         if let Some((view, mouse)) = mouse.filter(|(view, m)| !run.inside && view.has(*m)) {
             let to = pointer(ui, view, mouse);
             let from = pointer(ui, view, view.middle());

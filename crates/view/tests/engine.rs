@@ -2,7 +2,7 @@
 //! The picture engine shows what the view shows. Apart from the view's other tests, because a software driver takes long to make its programs:
 //! beside them a slow machine got nothing done for a minute, which counts as a lost card.
 
-mod scenes;
+mod stage;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -12,7 +12,7 @@ use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View};
 use orrastra_scene::{Object, Wire};
 use orrastra_view::Parts;
 
-use scenes::*;
+use stage::{PLACES, crowd, made, scene, shape, wired};
 
 /// The tests take turns with one.
 fn engine() -> MutexGuard<'static, Option<Tracer>> {
@@ -55,7 +55,7 @@ fn the_picture_engine_shows_the_same() {
         ("dots", points, true),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
-        let subject = parts.subject();
+        let subject = parts.subject().unwrap();
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         assert!(!subject.forms.iter().any(marched), "{name}");
         assert_eq!(subject.forms.len(), if name == "faces" { 2 } else { 1 }, "{name}");
@@ -148,7 +148,7 @@ fn the_picture_engine_takes_a_million_copies() {
     ];
     let scene = wired(&nodes, &["ground.geometry all.points", "box.geometry all.things"]);
     let parts = made(&desk, &scene, &Parts::default()).0;
-    let subject = parts.subject();
+    let subject = parts.subject().unwrap();
     println!("{} things", subject.things.len());
     assert!(subject.things.len() >= 1_000_000);
     assert_eq!(subject.forms.len(), 1);

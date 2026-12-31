@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use orrastra_core::Desk;
 use orrastra_gpu::{Card, Image, Work};
 use orrastra_view::{Shown, Viewer};
 
@@ -26,6 +27,10 @@ struct Kept {
     fewer: u32,
     /// What all pixels would take, in milliseconds.
     whole: f32,
+    /// The same as guessed from a picture with fewer pixels, until one with all of them shows how wrong that was.
+    guess: f32,
+    /// So many times as long as guessed it took. Else a guess that is too good would have it change back and forth.
+    wrong: f32,
     /// What the last picture that made its edges smoother took, all parts together, and those of the next one so far.
     soft: [f32; 2],
     /// The picture may be only a rough one, which is known after so many more.
@@ -38,10 +43,32 @@ struct Last {
     size: [u32; 2],
     since: Instant,
     fewer: u32,
+    /// It is new for its shapes, not for where one looks from: a hand may be dragging a number.
+    changed: bool,
+    /// It was drawn while it moved, with plainer shapes.
+    plain: bool,
     /// How many parts of the whole picture are drawn, and of how many. A long one comes in parts, so keys needn't wait for it.
     parts: Option<(u32, u32)>,
     /// The same of the picture that makes its edges smoother.
     soft: Option<(u32, u32)>,
+}
+
+impl Last {
+    /// How long until it gets its finer shapes, in a window that has asked for nothing new since then.
+    fn finer_in(&self, quiet: Instant) -> Duration {
+        let hand = RESTS.saturating_sub(quiet.elapsed());
+        let still = self.since.elapsed();
+        RESTS.saturating_sub(still).max(hand.min(FINER.saturating_sub(still)))
+    }
+
+    /// How long until it gets all its pixels. Between two values of a dragged number it would jump there and back.
+    fn whole_in(&self, quiet: Instant) -> Duration {
+        if self.changed {
+            self.finer_in(quiet)
+        } else {
+            RESTS.saturating_sub(self.since.elapsed())
+        }
+    }
 }
 
 /// By view and `fewer`, what the card's times are kept under. The first is for the rough picture that comes before.
@@ -61,6 +88,8 @@ const MOVING: f32 = 12.0;
 const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
 const RESTS: Duration = Duration::from_millis(150);
+/// While a hand goes on it gets its finer shapes only after so long: a value that is dragged soon shows the next shape.
+const FINER: Duration = Duration::from_secs(3);
 
 /// So many pictures make one with smooth edges. Not fewer on a slow card: a view at rest looks the same each time.
 const SMOOTH: u32 = 16;
@@ -74,9 +103,9 @@ fn strips(whole: f32) -> u32 {
 }
 
 impl ViewPen {
-    pub fn new(card: &Arc<Card>) -> Result<ViewPen> {
+    pub fn new(card: &Arc<Card>, desk: &Desk) -> Result<ViewPen> {
         Ok(ViewPen {
-            viewer: Viewer::new(card)?,
+            viewer: Viewer::new(card, desk.jobs(), desk.card_memory().share())?,
             views: vec![],
             quiet: Instant::now(),
             softer: None,
@@ -92,6 +121,8 @@ impl ViewPen {
             last: None,
             fewer: 1,
             whole: 0.0,
+            guess: 0.0,
+            wrong: 1.0,
             soft: [0.0; 2],
             unsure: 0,
         };
@@ -114,7 +145,17 @@ impl ViewPen {
                 // the card goes by steps of its own clock: right at the limit it may have drawn either
                 0 if all > never * 0.99 => rough[i] = all,
                 0 => {}
-                n => self.views[i].whole = if rough[i] > 0.0 { rough[i] } else { *took } * (n * n) as f32,
+                n => {
+                    let kept = &mut self.views[i];
+                    kept.whole = if rough[i] > 0.0 { rough[i] } else { *took } * (n * n) as f32;
+                    if n > 1 {
+                        kept.guess = kept.whole;
+                        kept.whole *= kept.wrong;
+                    } else if kept.guess > 0.0 {
+                        kept.wrong = (kept.whole / kept.guess).max(1.0);
+                        kept.guess = 0.0;
+                    }
+                }
             }
         }
         let is_new = |(kept, (shown, size)): (&Kept, &(Shown, [u32; 2]))| {
@@ -136,54 +177,73 @@ impl ViewPen {
         let need = |most| (1..=3).find(|n| enough(*n, most)).unwrap_or(3);
         let (least, most) = (need(MOVING), need(0.7 * MOVING));
         let mut part_drawn = false;
-        let waited = self.viewer.waits(); // then more is drawn now
         for (i, ((kept, moves), (shown, size))) in self.views.iter_mut().zip(moves).zip(views).enumerate() {
+            let other = |l: &&Last| !Arc::ptr_eq(&l.shown.parts.all, &shown.parts.all);
+            let before = kept.last.as_ref().filter(other).map(|l| l.fewer);
             if moves {
                 kept.soft = [0.0; 2];
                 kept.fewer = kept.fewer.clamp(least, most);
+                if let Some(before) = before.filter(|_| most > 1) {
+                    // as the last value was drawn, until the hand rests: each other way is a jump
+                    kept.fewer = kept.fewer.max(before);
+                }
             }
             let mut last = kept.last.take().filter(|_| !moves).unwrap_or_else(|| Last {
                 shown: shown.clone(),
                 size: *size,
                 since: Instant::now(),
                 fewer: kept.fewer,
+                changed: before.is_some(),
+                plain: false,
                 parts: None,
                 soft: None,
             });
             last.shown.hover.clone_from(&shown.hover);
-            if !moves && kept.unsure > 0 {
-                kept.unsure -= 1;
-                if kept.unsure == 0 && rough[i] > 0.0 {
+            if !moves {
+                kept.unsure = kept.unsure.saturating_sub(1);
+                // also later than the first picture of a shape, which may still have shown the one before
+                if kept.unsure == 0 && rough[i] > 0.0 && last.fewer < 3 {
                     self.viewer.forget(i);
                     last.fewer = 3;
                 }
             }
+            if last.plain && last.fewer == 1 && last.finer_in(self.quiet).is_zero() {
+                (last.plain, kept.wrong) = (false, 1.0);
+                self.viewer.forget(i); // it gets its finer shapes
+            }
             // a strip of one view at a time
-            if last.fewer > 1 && last.since.elapsed() >= RESTS && !self.viewer.waits() && !part_drawn {
+            if last.fewer > 1 && last.whole_in(self.quiet).is_zero() && self.viewer.is_whole(i) && !part_drawn {
                 let (part, parts) = last.parts.unwrap_or((0, strips(kept.whole)));
-                work.part("part of the view");
-                self.viewer.draw_part(work, i, shown, *size, part, parts)?;
+                let name = "part of the view";
+                self.viewer.draw_part(work, i, shown, *size, [part, parts], name)?;
                 part_drawn = true;
-                last.parts = Some((part + 1, parts));
-                if part + 1 == parts {
-                    last.fewer = 1;
+                // all of it shows the same shapes: the first one waits for them
+                let waits = part == 0 && self.viewer.waits();
+                last.parts = (!waits).then_some((part + 1, parts));
+                if part + 1 == parts && !waits {
+                    (last.fewer, last.plain, kept.wrong) = (1, false, 1.0);
                 }
             }
             let size = size.map(|s| s.div_ceil(last.fewer));
             let names = &VIEWS[i.min(VIEWS.len() - 1)];
-            if moves && last.fewer < 3 {
+            work.part("window"); // what comes before a view is drawn is none of its time
+            if (moves || last.plain) && last.fewer < 3 {
                 let names = [names[0], names[last.fewer as usize]];
                 self.viewer.draw_quickly(work, i, shown, size, names, never)?;
-                kept.unsure = 2;
+                kept.unsure = if moves { 2 } else { kept.unsure };
+                last.plain = self.viewer.is_plain(i) || !self.viewer.is_whole(i);
             } else {
-                // one that is there already takes no time, which says nothing
-                let timed = moves || waited && !self.viewer.is_whole(i);
-                work.part(if timed { names[last.fewer as usize] } else { "window" });
-                self.viewer.draw(work, i, shown, size)?;
+                // what is drawn finer than while it moves says nothing of that
+                let name = if moves { names[last.fewer as usize] } else { "window" };
+                if last.fewer > 1 {
+                    self.viewer.draw_small(work, i, shown, size, name)?;
+                } else {
+                    self.viewer.draw(work, i, shown, size, name)?;
+                }
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
             // never while anything else goes on: a hand that moves or types waits for no looks
-            let rests = self.quiet.elapsed() >= RESTS && last.fewer == 1 && kept.unsure == 0;
+            let rests = self.quiet.elapsed() >= RESTS && last.fewer == 1 && !last.plain && kept.unsure == 0;
             if rests && !part_drawn && self.viewer.has_steps(i, SMOOTH) {
                 let (part, parts) = last.soft.unwrap_or_else(|| {
                     // the last one tells better than a guess from a rough picture
@@ -226,7 +286,13 @@ impl ViewPen {
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
         let rough = self.views.iter().filter_map(|k| {
             let last = k.last.as_ref()?;
-            (last.fewer > 1 || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
+            if last.fewer > 1 {
+                Some(last.whole_in(self.quiet))
+            } else if k.unsure > 0 {
+                Some(RESTS.saturating_sub(last.since.elapsed()))
+            } else {
+                last.plain.then(|| last.finer_in(self.quiet))
+            }
         });
         rough.min()
     }

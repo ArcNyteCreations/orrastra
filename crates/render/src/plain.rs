@@ -83,18 +83,32 @@ impl Kind {
 }
 
 impl Form {
-    /// Triangles, lines or dots between points, with a tree of the box around each. `kind` is the one of [`Kind`] it is to be. `None`
-    /// when there is nothing of it.
-    pub fn plain(kind: fn(Plain) -> Kind, points: &[Point], corners: &[u32], tree: &Tree) -> Result<Option<Form>> {
-        let (items, boxes) = (tree.items(), tree.steps().collect::<Vec<_>>());
-        let Some(all) = boxes.first() else {
-            ensure!(corners.is_empty(), "the tree is of something else");
-            return Ok(None);
-        };
+    /// Triangles, lines or dots between points, by the points of each. `kind` is the one of [`Kind`] it is to be. `None` when there is
+    /// nothing of it.
+    pub fn plain<const EACH: usize>(
+        kind: fn(Plain) -> Kind,
+        points: &[Point],
+        corners: &[[u32; EACH]],
+    ) -> Result<Option<Form>> {
         ensure!(
-            corners.iter().all(|c| (*c as usize) < points.len()),
+            corners.as_flattened().iter().all(|c| (*c as usize) < points.len()),
             "a corner is at a point that isn't there"
         );
+        ensure!(corners.len() < 1 << 29, "it is too much for one form");
+        let around = corners.iter().map(|all| {
+            let all = all.iter().map(|c| points[*c as usize].at);
+            all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+                [
+                    std::array::from_fn(|k| low[k].min(p[k])),
+                    std::array::from_fn(|k| high[k].max(p[k])),
+                ]
+            })
+        });
+        let tree = Tree::new(&around.collect::<Vec<_>>(), &|| Ok(()))?;
+        let boxes: Vec<_> = tree.steps().collect();
+        let Some(all) = boxes.first() else {
+            return Ok(None);
+        };
         let long = (0..3).map(|k| all.high[k] - all.low[k]).fold(0.0, f32::max);
         if !long.is_finite() {
             return Ok(None);
@@ -123,17 +137,11 @@ impl Form {
             inside[i].outer |= side as u32;
             two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
         }
-        let each = corners.len() / items.len().max(1);
-        ensure!(
-            (1..=3).contains(&each) && corners.len() == each * items.len() && items.len() < 1 << 29,
-            "the tree is of something else"
-        );
-        let sorted = items.iter().flat_map(|i| &corners[*i as usize * each..][..each]);
-        let sorted: Vec<u32> = sorted.copied().collect();
-        if each < 3 {
+        let sorted: Vec<u32> = tree.items().iter().flat_map(|i| corners[*i as usize]).collect();
+        if EACH < 3 {
             let place = |i: u32| {
-                let all = &sorted[i as usize * each..][..each];
-                [points[all[0] as usize].at, points[all[each - 1] as usize].at]
+                let all = &sorted[i as usize * EACH..][..EACH];
+                [points[all[0] as usize].at, points[all[EACH - 1] as usize].at]
             };
             // no part of a line is farther from another one than its ends are
             let far = |from: u32, to: u32| {
@@ -173,7 +181,7 @@ impl Form {
             Kind::Dots(_) => 1,
             _ => 0,
         };
-        ensure!(each == right, "the tree is of something else");
+        ensure!(EACH == right, "one of this kind has {right} corners, not {EACH}");
         Ok(Some(Form {
             kind,
             low: all.low.map(|x| x - more),

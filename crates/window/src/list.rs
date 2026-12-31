@@ -781,31 +781,49 @@ impl Inside {
         } else {
             Face::Plain
         };
-        let w = ui.label(inner, &label, face, t::BODY, color);
         let note = match (object, collection) {
             (Some(o), _) => o.all().get("note"),
             (_, Some(c)) => c.all().get("note"),
             _ => now.scene.top("note").filter(|_| row.kind == RowKind::Scene),
         };
-        let mut after = inner.x + w + 4.0;
-        if let Some(note) = note.and_then(Value::text).filter(|n| !n.is_empty()) {
-            let mark = rect(after, inner.y, 18.0, inner.h);
-            ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
-            ui.tip(id.and("note"), mark, ui.over(mark), note);
-            after += 18.0;
-        }
+        let note = note.and_then(Value::text).filter(|n| !n.is_empty());
         // the switch that says so is among those that are not shown at first
         let locked = match (object, collection) {
             (Some(o), _) => now.scene.is_locked(o),
             (_, Some(_)) => !now.scene.collection_line(&row.id).all(|(_, c)| c.is("selectable")),
             _ => false,
         };
-        if locked
-            && !MARKS
-                .iter()
-                .zip(self.list.marks)
-                .any(|((switch, ..), on)| *switch == "selectable" && on)
-        {
+        let in_sight = MARKS.iter().zip(self.list.marks);
+        let locked = locked
+            && !in_sight
+                .into_iter()
+                .any(|((switch, ..), on)| *switch == "selectable" && on);
+        // locks on its own numbers, that hold it against tools
+        let held = object.map_or(vec![], |o| {
+            let on = |id: &str| {
+                let lock = o.setting(id).and_then(Value::list);
+                lock.is_some_and(|all| all.contains(&Value::Bool(true)))
+            };
+            let all = [
+                ("lock_location", "location"),
+                ("lock_rotation", "rotation"),
+                ("lock_scale", "scale"),
+            ];
+            all.into_iter().filter(|(id, _)| on(id)).map(|(_, name)| name).collect()
+        });
+        // a long name is cut before the marks behind it, not under them
+        let marks = 18.0 * (f32::from(note.is_some()) + f32::from(locked) + f32::from(!held.is_empty()));
+        let gap = if marks > 0.0 { 4.0 } else { 0.0 };
+        let room = rect(inner.x, inner.y, (inner.w - marks - gap).max(0.0), inner.h);
+        let w = ui.label(room, &label, face, t::BODY, color);
+        let mut after = inner.x + w.min(room.w) + 4.0;
+        if let Some(note) = note {
+            let mark = rect(after, inner.y, 18.0, inner.h);
+            ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
+            ui.tip(id.and("note"), mark, ui.over(mark), note);
+            after += 18.0;
+        }
+        if locked {
             let mark = rect(after, inner.y, 18.0, inner.h);
             ui.icon(mark, "locked", 14.0, t::TEXT_FAINT);
             let own = match (object, collection) {
@@ -824,6 +842,21 @@ impl Inside {
                 id.and("is locked"),
                 Role::Label,
                 &format!("Locked, {label}"),
+                mark,
+                |_| (),
+            );
+            after += 18.0;
+        }
+        if !held.is_empty() {
+            let mark = rect(after, inner.y, 18.0, inner.h);
+            ui.icon(mark, "pinned", 14.0, t::AMBER);
+            let what = held.join(", ");
+            let about = format!("Held in place\nIts {what} is locked, all or in part. Locks are in the settings");
+            ui.tip(id.and("held"), mark, ui.over(mark), &about);
+            ui.say(
+                id.and("held"),
+                Role::Label,
+                &format!("Locked {what}, {label}"),
                 mark,
                 |_| (),
             );
@@ -874,7 +907,7 @@ impl Inside {
         }
         if row.kind == RowKind::Light {
             if touch.clicked || touch.right {
-                self.desk.tell(LIGHTS, false);
+                self.desk.note(LIGHTS);
             }
             return;
         }
