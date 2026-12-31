@@ -4,13 +4,13 @@
 mod works;
 
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
-use orrastra_jobs::Urgency;
+use orrastra_jobs::{Job, Urgency};
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
 use orrastra_scene::{Frames, Scene, outside};
 
@@ -576,6 +576,51 @@ fn a_drag_shows_what_is_on_the_way() {
     assert!(shown > 5, "{shown} of 60"); // none, were each stopped for the next
     let results = works.wait();
     assert!(!results.all[&works::want("node")].old);
+}
+
+/// Each move of a drag works out a chain of quick steps anew. No thread is woken for each step, and what earlier moves left
+/// goes a little at a time: both took longer than the steps.
+#[test]
+fn a_long_chain_goes_on_without_a_break() {
+    const STEPS: usize = 500;
+    const MOVES: usize = 60;
+    static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(vec![]);
+    static TEXT: LazyLock<Arc<str>> = LazyLock::new(|| "made".into());
+    static KEPT: Mutex<(usize, usize)> = Mutex::new((0, 0)); // at the last step, and the most that went between two
+    static STEP: &[NodeCode] = &[NodeCode {
+        of: "attribute_create",
+        version: 1,
+        reads: &[],
+        sort: Sort::Quick,
+        work: |call| {
+            JOBS.lock().unwrap().push(call.bench.job.clone());
+            let kept = Arc::strong_count(&TEXT);
+            let mut before = KEPT.lock().unwrap();
+            *before = (kept, before.1.max(before.0.saturating_sub(kept)));
+            Ok(vec![Data::Text(TEXT.clone())])
+        },
+    }];
+    let works = Works::new(4, 1 << 30, STEP);
+    let mut scene = Scene::new();
+    for i in 0..STEPS {
+        node(&mut scene, &format!("s{i}"), "attribute_create", []);
+        if i > 0 {
+            wire(&mut scene, &format!("s{}.geometry", i - 1), &format!("s{i}.geometry"));
+        }
+    }
+    for i in 0..MOVES {
+        let name = format!("a{i}").as_str().into();
+        node(&mut scene, "s0", "attribute_create", [("name", name)]);
+        works.work(&scene, [&*format!("s{}", STEPS - 1)]);
+        let mut jobs = std::mem::take(&mut *JOBS.lock().unwrap());
+        assert_eq!(jobs.len(), STEPS);
+        jobs.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        assert!(jobs.len() < STEPS / 10, "{} jobs", jobs.len());
+    }
+    let (kept, most) = *KEPT.lock().unwrap();
+    println!("{kept} kept of {}, at most {most} went at once", STEPS * MOVES);
+    assert!(kept < STEPS * MOVES * 3 / 4, "{kept} kept");
+    assert!(most < 1_000, "{most} went at once");
 }
 
 #[test]
