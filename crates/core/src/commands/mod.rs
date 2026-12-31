@@ -5,6 +5,7 @@
 mod bring;
 mod collections;
 mod constraints;
+mod custom;
 mod expressions;
 mod files;
 mod help;
@@ -13,27 +14,34 @@ mod history;
 mod keys;
 mod nodes;
 mod objects;
+mod panels;
 mod parents;
 mod places;
 mod scripts;
 mod select;
 mod settings;
+mod tools;
 mod view;
 
+pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub use scripts::{EXAMPLES, help};
+pub use select::{count_pattern, saved};
 
 use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use anyhow::{Result, anyhow, bail};
-use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, new_id};
+use orrastra_scene::{Kind, Map, Name, Range, Scene, Setting, Value, new_id};
 
 pub(crate) use settings::set_name;
 pub use settings::{STEPS, WhichStep};
 
 use crate::look::Look;
+use crate::near::meant;
+use crate::python::Host;
 use crate::{Desk, Edit, State};
 
 /// One thing a person, a script or an AI can do.
@@ -88,8 +96,12 @@ pub enum Run {
     Change(fn(&mut Edit, &Args) -> Result<()>),
     /// Answers a question of a script.
     Answer(fn(&State, &Args) -> Result<Value>),
+    /// The same, for what has to be worked out first. A script waits for it.
+    Data(fn(&Desk, &Scene, &Args, &Host) -> Result<Value>),
     /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
     Outside(fn(&Desk, &State, &Args) -> Result<()>),
+    /// Has the add-on of this id do it.
+    Addon(&'static str),
     /// Changes only what this window shows, on the window's own thread.
     Window(fn(&mut Look, &Args)),
 }
@@ -105,9 +117,9 @@ impl FromIterator<(Name, Value)> for Args {
 }
 
 /// The inputs that name objects, nodes and collections. A person writes names, everything inside goes by ids.
-const OBJECTS: [&str; 4] = ["objects", "object", "to", "before"];
-const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
-const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
+pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
+pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 
 impl Args {
     pub(crate) fn text(&self, name: &str) -> &str {
@@ -129,7 +141,7 @@ impl Args {
         self
     }
 
-    fn is(&self, name: &str) -> bool {
+    pub(crate) fn is(&self, name: &str) -> bool {
         self.0.get(name) == Some(&Value::Bool(true))
     }
 
@@ -176,7 +188,7 @@ impl Args {
     /// The same with ids where names were written, each once.
     fn by_id(mut self, state: &State) -> Result<Args> {
         for input in OBJECTS.iter().chain(&NODES).chain(&COLLECTIONS) {
-            let one = !["objects", "nodes", "collections"].contains(input);
+            let one = !["objects", "among", "nodes", "collections"].contains(input);
             let listed = matches!(self.0.get(input), Some(Value::List(_)));
             if one && !listed && self.text(input).is_empty() {
                 continue;
@@ -218,7 +230,8 @@ impl Command {
     pub fn fill(&self, args: &Args) -> Result<Args> {
         for (name, _) in args.0.iter() {
             if !self.inputs.iter().any(|i| i.id == *name) && **name != *"frame" {
-                bail!("{} has no input {name}", self.name);
+                let have = self.inputs.iter().map(|i| &*i.id);
+                bail!("{} has no input {name}{}", self.name, meant(name, have));
             }
         }
         let fill = |i: &Setting| {
@@ -235,15 +248,21 @@ impl Command {
         Ok(filled.at(args.frame()))
     }
 
-    /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
-    /// picked, because all of it shows or the command is about just that. Says why when nothing is left.
-    pub fn in_view(&self, state: &State) -> Result<Option<Vec<Name>>> {
+    /// The objects it is for when it is asked for in the view, where hidden things and those that can't be picked there are left alone. None: all that is
+    /// picked, because all of it shows or the command is about just that. Says why when nothing is left. `here` says what this
+    /// one view shows.
+    pub fn in_view(&self, state: &State, here: impl Fn(&Name) -> bool) -> Result<Option<Vec<Name>>> {
         let works_on = self.inputs.iter().any(|i| *i.id == *"objects") && self.unseen != Unseen::Changed;
         if !works_on || !matches!(self.run, Run::Change(_)) {
             return Ok(None);
         }
         let scene = &state.scene;
-        let shows = |id: &&Name| scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+        let shows = |id: &&Name| {
+            scene
+                .objects()
+                .get(id)
+                .is_some_and(|o| here(id) && scene.shows(o, "view") && scene.shows(o, "selectable"))
+        };
         let shown: Vec<Name> = state.picked.iter().filter(shows).cloned().collect();
         if shown.len() == state.picked.len() {
             return Ok(None);
@@ -251,10 +270,21 @@ impl Command {
         let by_active = self.unseen == Unseen::NotActive;
         let hidden = state.active.as_ref().filter(|a| by_active && !shows(a));
         if let Some(hidden) = hidden.or(state.picked.first().filter(|_| shown.is_empty())) {
+            let locked = scene
+                .objects()
+                .get(hidden)
+                .is_some_and(|o| here(hidden) && scene.shows(o, "view"));
+            let (why, first) = if locked {
+                ("can't be picked in the view", "Unlock")
+            } else {
+                ("is hidden", "Show")
+            };
             bail!(
-                "{} is hidden, so {} does nothing here. Show it first, or do it over the scene list",
+                "{} {}, so {} does nothing here. {} it first, or do it over the scene list",
                 scene.label(hidden),
-                self.name.trim_end_matches("...")
+                why,
+                self.name.trim_end_matches("..."),
+                first
             );
         }
         Ok(Some(shown))
@@ -297,7 +327,17 @@ fn object(state: &State, name: &Name) -> Result<Name> {
     match (all.next(), all.next()) {
         (Some(id), None) => Ok(id.clone()),
         (Some(_), _) => bail!("Several objects are called {name}. Use the id of the one you mean"),
-        _ => bail!("There is no object {name}"),
+        _ => bail!(
+            "There is no object {name}{}",
+            meant(
+                name,
+                scene
+                    .objects()
+                    .iter()
+                    .take(20_000)
+                    .filter_map(|(_, o)| Some(&**o.label()?))
+            )
+        ),
     }
 }
 
@@ -311,7 +351,10 @@ fn collection(state: &State, name: &Name) -> Result<Name> {
     match (called.next(), called.next()) {
         (Some((id, _)), None) => Ok(id.clone()),
         (Some(_), _) => bail!("Several collections are called {name}. Use the id of the one you mean"),
-        _ => bail!("There is no collection {name}"),
+        _ => {
+            let all = all.iter().filter_map(|(_, c)| Some(&**c.label()?));
+            bail!("There is no collection {name}{}", meant(name, all))
+        }
     }
 }
 
@@ -329,11 +372,32 @@ fn node(state: &State, name: &Name) -> Result<Name> {
 }
 
 pub fn command(id: &str) -> Option<&'static Command> {
-    commands().iter().find(|c| c.id == id)
+    commands().iter().copied().find(|c| c.id == id)
 }
 
-pub fn commands() -> &'static [Command] {
-    &ALL
+/// What to say about a name that no command has.
+pub(crate) fn unknown(id: &str) -> anyhow::Error {
+    anyhow!("There is no command {id}{}", meant(id, commands().iter().map(|c| c.id)))
+}
+
+/// Every tool there is now, those of add-ons last.
+pub fn commands() -> &'static [&'static Command] {
+    *ALL.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The tools that come with Orrastra.
+pub(crate) fn own_commands() -> &'static [Command] {
+    &OWN
+}
+
+/// Takes these in place of the tools add-ons had before. The lists live as long as the app; a new one is only made when the
+/// person changes something about add-ons.
+pub(crate) fn set_more(more: Vec<&'static Command>) {
+    let mut all = ALL.write().unwrap_or_else(PoisonError::into_inner);
+    let same = |a: &[&Command]| a.len() == more.len() && a.iter().zip(&more).all(|(a, b)| std::ptr::eq(*a, *b));
+    if !same(&all[OWN.len()..]) {
+        *all = Box::leak(OWN.iter().chain(more).collect());
+    }
 }
 
 fn text(id: &str, name: &str, help: &str) -> Setting {
@@ -446,13 +510,18 @@ fn plain(id: &'static str, name: &'static str, menu: (&'static str, u8), help: &
     }
 }
 
-static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
+static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
+    LazyLock::new(|| RwLock::new(Box::leak(OWN.iter().collect())));
+
+static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         bring::list(),
         history::list(),
         select::list(),
+        tools::list(),
         view::list(),
+        panels::list(),
         objects::list(),
         places::list(),
         parents::list(),
@@ -462,6 +531,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        custom::list(),
         settings::list(),
         scripts::list(),
         help::list(),

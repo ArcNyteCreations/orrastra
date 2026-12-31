@@ -176,7 +176,7 @@ pub fn open(window: &winit::window::Window) {
         usUsagePage: 1, // things on a desk
         usUsage: 8,     // that have many axes
         dwFlags: 0,
-        hwndTarget: window,
+        hwndTarget: std::ptr::null_mut(), // whichever of our windows has the keyboard
     };
     let name: Vec<u16> = "MicrosoftTabletPenServiceProperty\0".encode_utf16().collect();
     // SAFETY: our own window, which is open; the name ends with 0, and the one device is as long as is said. Each that fails

@@ -6,8 +6,10 @@ mod works;
 use std::collections::HashMap;
 
 use orrastra_geometry::copies::Copy;
+use orrastra_jobs::Urgency;
+use orrastra_nodes::Time;
 use orrastra_scene::{Scene, Value};
-use works::{Works, geometry, node, wire};
+use works::{Works, geometry, node, want, wire};
 
 #[test]
 fn a_copy_is_known_by_its_id_whatever_happens_to_others() {
@@ -81,4 +83,45 @@ fn joined_curves_can_be_resampled_and_sorted_out() {
     let results = works.work(&scene, ["even", "one"]);
     assert_eq!(geometry(&results, "even").faces.many(), 2);
     assert_eq!(geometry(&results, "one").faces.many(), 1);
+}
+
+/// They used to become faces of their own there, in every frame.
+#[test]
+fn copies_stay_copies_when_they_move() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "ground",
+        "grid",
+        [("rows", 4.into()), ("columns", 5.into())],
+    );
+    node(&mut scene, "rock", "box_mesh", [("size", [0.1, 0.2, 0.3].into())]);
+    let turned = [("random_turn", 180.0.into()), ("scale", [1.0, 2.0, 0.5].into())];
+    node(&mut scene, "rocks", "instance_on_points", turned);
+    wire(&mut scene, "ground.geometry", "rocks.points");
+    wire(&mut scene, "rock.geometry", "rocks.things");
+    for name in ["moved", "moved after"] {
+        let way = [("start", [1.0, 2.0, 3.0].into()), ("turn", [20.0, 30.0, 40.0].into())];
+        node(&mut scene, name, "geometry_move", way);
+    }
+    for name in ["real", "real after"] {
+        node(&mut scene, name, "instance_realize", []);
+    }
+    for (from, to) in [
+        ("rocks", "moved"),
+        ("moved", "real after"),
+        ("rocks", "real"),
+        ("real", "moved after"),
+    ] {
+        wire(&mut scene, &format!("{from}.geometry"), &format!("{to}.geometry"));
+    }
+    let time = Time { frame: 12.0, fps: 24.0 };
+    let wants = ["moved", "real after", "moved after"].map(want).into();
+    let results = works.ask_at(&scene, time, wants, Urgency::View);
+    assert_eq!(geometry(&results, "moved").points.many(), 20);
+    let places = |name| geometry(&results, name).points.get("P").unwrap().all::<f32>().unwrap();
+    let (one, other) = (places("real after"), places("moved after"));
+    assert_eq!(one.len(), other.len());
+    assert!(one.iter().zip(&other).all(|(a, b)| (a - b).abs() < 1e-5));
 }

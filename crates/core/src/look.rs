@@ -7,27 +7,85 @@ use std::sync::Arc;
 
 use orrastra_scene::{Map, Name, Value};
 
-use crate::Camera;
+use crate::{Camera, Handling, Pivot, PreferenceChange, Preferences, Tool};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Workspace {
-    Layout,
-    Modeling,
-    Shading,
-}
-
-impl Workspace {
-    pub const ALL: [(Workspace, &str); 3] = [
-        (Workspace::Layout, "Layout"),
-        (Workspace::Modeling, "Modeling"),
-        (Workspace::Shading, "Shading"),
-    ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
+/// What a panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Editor {
+    View,
+    Objects,
+    Settings,
     Nodes,
     Python,
+    Addons,
+}
+
+/// The colors of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Colors {
+    #[default]
+    Dark,
+    Light,
+    Contrast,
+    /// One of the three, as the system is set.
+    System,
+}
+
+impl Colors {
+    /// With the names they have among the preferences.
+    pub const ALL: [(Colors, &str); 4] = [
+        (Colors::Dark, "Dark"),
+        (Colors::Light, "Light"),
+        (Colors::Contrast, "High Contrast"),
+        (Colors::System, "Same as Windows"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Colors::ALL.iter().find(|c| c.0 == self).map_or("", |c| c.1)
+    }
+}
+
+/// What is asked of the panels, the windows and the workspaces. "This" panel is the one the mouse was in last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    /// Shows this editor, or hides it.
+    Toggle(Editor),
+    /// The same for the object list and the settings together.
+    Sidebar,
+    /// This panel shows another editor.
+    Become(Editor),
+    Pin,
+    Maximize,
+    /// `wide`: side by side.
+    Split {
+        wide: bool,
+    },
+    Swap,
+    Close,
+    /// Into a window of its own.
+    Out {
+        copy: bool,
+    },
+    /// The keyboard goes to the next panel, or the one before.
+    Next(bool),
+    /// Every window comes to this screen.
+    Gather,
+    Reset,
+    ResetAll,
+    /// To the workspace of this name.
+    Go(&'static str),
+    /// To the next workspace, or the one before.
+    Along(bool),
+    Add(String),
+    Rename(String),
+    /// The tab goes right, or left.
+    Shift(bool),
+    Delete,
+    /// Larger, smaller, or 0 for as the system has it.
+    Size(i8),
+    Colors(Colors),
+    /// Whether nothing glides.
+    Still,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,18 +95,35 @@ pub enum Shading {
     Color,
 }
 
+/// A line drawn in the view to pick what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outline {
+    Box,
+    Lasso,
+}
+
 /// What one window shows. One value says where the person is.
 #[derive(Clone, Debug)]
 pub struct Look {
-    pub workspace: Workspace,
-    pub panel: Option<Panel>,
-    pub sidebar: bool,
+    /// What the panels and windows are to do; the window does it and clears it.
+    pub arrange: Vec<Arrange>,
     pub tools: bool,
+    /// Nothing glides: the person or the system wants it so.
+    pub still: bool,
     /// The views of all panels. A panel has one, two beside each other, or four: above, one's own, the front and the right.
     pub views: Vec<View>,
     /// The view the mouse is in, or was in last. Keys and menus go to it.
     pub at: usize,
     pub navigation: Navigation,
+    /// The tool the hand holds: what a drag in a view does. None picks.
+    pub tool: Option<Tool>,
+    pub handling: Handling,
+    /// The next drag draws this, wherever it begins.
+    pub outline: Option<Outline>,
+    /// Box and lasso take only what is in them as a whole.
+    pub wholly: bool,
+    /// Pressed keys are shown in the view.
+    pub keys: bool,
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
@@ -67,6 +142,10 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// Tooltips say what scripts call each thing.
+    pub script_names: bool,
+    /// Set to run what is selected in the editor; the window does it and clears it.
+    pub run_selection: bool,
     /// The frame that is shown. It can lie between two. None until a scene is there to say where it starts.
     pub time: Option<f64>,
     pub plays: bool,
@@ -186,7 +265,8 @@ pub enum Ways {
     Houdini,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How the person wants to move in a view: from their preferences.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Navigation {
     pub ways: Ways,
     /// Turns about what is picked, not about what is under the mouse.
@@ -200,19 +280,91 @@ pub struct Navigation {
     pub touchpad: bool,
     /// A new place to look from is glided to.
     pub glides: bool,
+    pub turn_speed: f64,
+    /// How far a key turns, in degrees.
+    pub turn_step: f64,
+    /// Looking from a side has no perspective.
+    pub flat_sides: bool,
+    /// Zooms by dragging to the side, not up and down.
+    pub zoom_sideways: bool,
+    pub zoom_reversed: bool,
+    /// How far a button goes before it is a drag, in points. Less is a click.
+    pub drags: f32,
+    /// The ball and the buttons in the view.
+    pub ball_shown: bool,
+    pub puck: Puck,
 }
 
-impl Default for Navigation {
-    fn default() -> Navigation {
+/// How a 3D mouse moves a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puck {
+    pub speed: f64,
+    /// So little is a cap that rests.
+    pub rests: f64,
+    /// Which axes are turned round: to the side, up, near, tipping, turning.
+    pub reversed: [bool; 5],
+}
+
+const WAYS: [(Ways, &str); 4] = [
+    (Ways::Blender, "Blender"),
+    (Ways::Maya, "Maya"),
+    (Ways::Max, "3ds Max"),
+    (Ways::Houdini, "Houdini"),
+];
+
+impl Navigation {
+    pub fn of(chosen: &Preferences) -> Navigation {
+        let ways = chosen.text("navigation_ways");
+        let reversed = |id: &str, i: usize| {
+            let all = chosen.get(id);
+            all.list().and_then(|l| l.get(i)) == Some(&Value::Bool(true))
+        };
         Navigation {
-            ways: Ways::Blender,
-            about_picked: false,
-            ball: false,
-            zoom_to_mouse: true,
-            digits: false,
-            touchpad: false,
-            glides: true,
+            ways: WAYS.iter().find(|w| *w.1 == *ways).map_or(Ways::Blender, |w| w.0),
+            about_picked: chosen.is("turn_about_picked"),
+            ball: chosen.is("turn_as_ball"),
+            zoom_to_mouse: chosen.is("zoom_to_mouse"),
+            digits: chosen.is("digits_are_pad"),
+            touchpad: chosen.is("two_fingers_turn"),
+            glides: chosen.is("glides"),
+            turn_speed: chosen.number("turn_speed"),
+            turn_step: chosen.number("turn_step"),
+            flat_sides: chosen.is("flat_from_sides"),
+            zoom_sideways: *chosen.text("zoom_drag") == *"To the Side",
+            zoom_reversed: chosen.is("zoom_reversed"),
+            drags: chosen.number("drag_threshold") as f32,
+            ball_shown: chosen.is("navigation_ball"),
+            puck: Puck {
+                speed: chosen.number("puck_speed"),
+                rests: chosen.number("puck_rests"),
+                reversed: std::array::from_fn(|i| match i {
+                    0..3 => reversed("puck_slides_reversed", i),
+                    _ => reversed("puck_turns_reversed", i - 3),
+                }),
+            },
         }
+    }
+
+    /// What a command of the menus changed since, for the person's preferences.
+    pub fn changes(&self, since: &Navigation) -> Vec<PreferenceChange> {
+        let mut all = vec![];
+        if self.ways != since.ways {
+            let name = WAYS.iter().find(|w| w.0 == self.ways).expect("all are there").1;
+            all.push(Preferences::set("navigation_ways", name.into()));
+        }
+        for (id, now, was) in [
+            ("turn_about_picked", self.about_picked, since.about_picked),
+            ("turn_as_ball", self.ball, since.ball),
+            ("zoom_to_mouse", self.zoom_to_mouse, since.zoom_to_mouse),
+            ("glides", self.glides, since.glides),
+            ("digits_are_pad", self.digits, since.digits),
+            ("two_fingers_turn", self.touchpad, since.touchpad),
+        ] {
+            if now != was {
+                all.push(Preferences::set(id, now.into()));
+            }
+        }
+        all
     }
 }
 
@@ -287,7 +439,7 @@ impl View {
     }
 
     /// Looks from this side. From there already: from the opposite one, when `flips`.
-    pub fn look_from(&mut self, side: usize, flips: bool) {
+    fn look_from(&mut self, side: usize, flips: bool) {
         use crate::camera::SIDES;
         let there = self.camera.is_from() == Some(SIDES[side].0);
         let (_, turn, tilt) = SIDES[if there && flips { (side + 3) % 6 } else { side }];
@@ -303,15 +455,6 @@ impl View {
         }
         self.through = None;
         self.jump(to);
-    }
-
-    /// Steps of a key: turns, in steps of 15 degrees.
-    pub fn step(&mut self, side: f64, up: f64) {
-        let angle = 15f64.to_radians();
-        self.through = None;
-        let mut to = self.camera;
-        to.orbit(to.target, [side * angle, up * angle]);
-        self.go(to);
     }
 
     fn write(&self) -> Value {
@@ -371,13 +514,17 @@ pub enum Seen {
 impl Default for Look {
     fn default() -> Look {
         Look {
-            workspace: Workspace::Layout,
-            panel: None,
-            sidebar: true,
+            arrange: vec![],
             tools: true,
+            still: false,
             views: vec![View::default()],
             at: 0,
-            navigation: Navigation::default(),
+            navigation: Navigation::of(&Preferences::default()),
+            tool: None,
+            handling: Handling::default(),
+            outline: None,
+            wholly: false,
+            keys: false,
             task: None,
             search: false,
             history: false,
@@ -388,6 +535,8 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            script_names: false,
+            run_selection: false,
             time: None,
             plays: false,
             go: None,
@@ -398,11 +547,6 @@ impl Default for Look {
 }
 
 impl Look {
-    pub fn go(&mut self, to: Workspace) {
-        self.workspace = to;
-        self.panel = (to == Workspace::Shading).then_some(Panel::Nodes);
-    }
-
     pub fn view(&self) -> &View {
         &self.views[self.at]
     }
@@ -411,17 +555,58 @@ impl Look {
         &mut self.views[self.at]
     }
 
+    /// The person looks from this side. From there already: from the opposite one, when `flips`.
+    pub fn look_from(&mut self, side: usize, flips: bool) {
+        let flat_sides = self.navigation.flat_sides;
+        let view = self.view_mut();
+        let was = view.camera;
+        view.look_from(side, flips);
+        if !flat_sides {
+            (view.camera.flat, view.camera.side) = (was.flat, was.side);
+        }
+    }
+
+    /// Steps of a key: turns to the side and up.
+    pub fn step(&mut self, side: f64, up: f64) {
+        let angle = self.navigation.turn_step.to_radians();
+        let view = self.view_mut();
+        view.through = None;
+        let mut to = view.camera;
+        to.orbit(to.target, [side * angle, up * angle]);
+        view.go(to);
+    }
+
+    /// The same about the line of sight.
+    pub fn roll(&mut self, side: f64) {
+        let angle = self.navigation.turn_step.to_radians();
+        let view = self.view_mut();
+        let mut to = view.camera;
+        to.roll(side * angle);
+        view.go(to);
+    }
+
     /// The views of a panel. A new panel gets one like the one the person is in.
     pub fn views_of(&mut self, panel: u64) -> Vec<usize> {
         if !self.views.iter().any(|v| v.panel == panel) {
             let view = View {
                 panel,
+                locked: false,
                 ..self.view().clone()
             };
             self.views.push(view);
         }
         let all = self.views.iter().enumerate();
         all.filter(|(_, v)| v.panel == panel).map(|(i, _)| i).collect()
+    }
+
+    /// Forgets the views of the other panels, but never the last view.
+    pub fn keep_views(&mut self, keep: impl Fn(u64) -> bool) {
+        if !self.views.iter().any(|v| keep(v.panel)) {
+            return;
+        }
+        self.at = self.views[..self.at].iter().filter(|v| keep(v.panel)).count();
+        self.views.retain(|v| keep(v.panel));
+        self.at = self.at.min(self.views.len() - 1);
     }
 
     /// The locked views of the panel show the same place, as near as the one the person is in, if that is one of them.
@@ -467,25 +652,19 @@ impl Look {
         self.views.extend(views);
     }
 
-    /// For the file of a scene: where its views look, and what is open.
+    /// For the file of a scene: where its views look, and what its tools go by.
     pub fn write(&self) -> Value {
         let views: Vec<Value> = self.views.iter().map(View::write).collect();
-        let panel = match self.panel {
-            Some(Panel::Nodes) => "nodes",
-            Some(Panel::Python) => "python",
-            None => "",
-        };
-        let workspace = Workspace::ALL
+        let pivot = Pivot::ALL
             .iter()
-            .find(|w| w.0 == self.workspace)
-            .map_or("", |w| w.1);
+            .find(|p| p.0 == self.handling.pivot)
+            .map_or("", |p| p.1);
         let all = [
             ("views", Value::List(views.into())),
             ("at", (self.at as i64).into()),
-            ("workspace", workspace.into()),
-            ("panel", panel.into()),
-            ("sidebar", self.sidebar.into()),
-            ("tools", self.tools.into()),
+            ("local", self.handling.local.into()),
+            ("pivot", pivot.into()),
+            ("wholly", self.wholly.into()),
         ];
         let frame = self.time.map(|t| ("frame", t.into()));
         Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
@@ -506,19 +685,13 @@ impl Look {
             let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
             (self.at, self.views) = (at.min(views.len() - 1), views);
         }
-        if let Some(w) = Workspace::ALL
+        if let Some(pivot) = Pivot::ALL
             .iter()
-            .find(|w| all.text("workspace").is_some_and(|t| **t == *w.1))
+            .find(|p| all.text("pivot").is_some_and(|t| **t == *p.1))
         {
-            self.workspace = w.0;
+            self.handling.pivot = pivot.0;
         }
-        match all.text("panel").map(|t| &**t) {
-            Some("nodes") => self.panel = Some(Panel::Nodes),
-            Some("python") => self.panel = Some(Panel::Python),
-            Some(_) => self.panel = None,
-            None => {}
-        }
-        for (name, on) in [("sidebar", &mut self.sidebar), ("tools", &mut self.tools)] {
+        for (name, on) in [("local", &mut self.handling.local), ("wholly", &mut self.wholly)] {
             if let Some(Value::Bool(is)) = all.get(name) {
                 *on = *is;
             }
@@ -537,9 +710,5 @@ impl Look {
             (view.alone, view.through, view.follows, view.glide) = (None, None, None, None);
             view.before.clear();
         }
-    }
-
-    pub fn toggle(&mut self, panel: Panel) {
-        self.panel = if self.panel == Some(panel) { None } else { Some(panel) };
     }
 }

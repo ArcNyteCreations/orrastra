@@ -57,7 +57,7 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["F1"],
             words: "manual documentation explain what is this",
             ..plain(
-                "help",
+                "help_here",
                 "Help",
                 ("Help", 0),
                 "Explains what is under the mouse: a tool, a node or a setting",

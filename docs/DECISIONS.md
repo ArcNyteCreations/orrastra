@@ -61,11 +61,21 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
 - **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
+  installed. What an AI writes gets a real wall (piece 13, second part).
+- **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
+- **Names of tools and inputs stay.** `core/tests/names.txt` lists them, and the test fails when one goes. One that has to change keeps an old name that still works.
+- **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
+- **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
 - **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 - **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
   from outside comes too late or is wrong; a card without a clock draws all of it.
 - **Turning is about what is under the mouse, and zooming goes to it** (stage 2), unlike Blender as it is first installed. Both can be switched.
+- **A click on the same spot goes to what lies behind** (stage 2), also with a quick second click, as in Blender. A box takes also what is hidden behind other things, until stage 4 brings the switch.
+- **Shift and a click has Blender's three cases** (stage 2): picked too, made the active one, or taken out. Ctrl and a click turns one around. Dragging with Ctrl draws a lasso; only a Ctrl pressed after that takes away.
+- **The middle button turns the view while a tool runs** (stage 2). In Blender it also chooses an axis there; X, Y and Z do that here.
+- **While typing, an axis without a number stays where it is** (stage 2), and one number sizes all three.
 - **A change in the settings goes to all picked objects** (stage 2); with Alt held only to the active one. Blender does it the other way round (Alt means all). Ours is what the
   panel says it does: it names how many objects change together and shows "differs" where they do. For the owner to try.
 - **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
@@ -79,6 +89,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
 
 ## Open
+
+- **A window beside the main one has a card of its own** (stage 2, piece 19): `Painter` stays as it is, and one stuck window holds up no other. The price: shapes and letters are on the card twice when two windows
+  show them. To be measured with big scenes (piece 21); the other way is one painter for all windows.
 
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut
@@ -95,8 +108,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
-- **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
-  limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **A picture of a million copies on the software driver takes seconds**, and what it takes on a real card is not measured. Copies far away are drawn in full; simpler ones come with huge scenes (piece 21).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until

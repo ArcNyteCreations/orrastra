@@ -10,7 +10,7 @@ use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, hall as pr
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Time, Wrong};
 use orrastra_scene::{Action, Map, Name, Node, Object, Scene, Value, Wire};
-use orrastra_view::{Eye, Parts, Shown, Viewer};
+use orrastra_view::{Eye, Parts, Region, Shown, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
@@ -42,6 +42,7 @@ fn seen(parts: &Parts, camera: &Camera) -> Shown {
         parts: parts.clone(),
         picked: [].into(),
         active: None,
+        hover: None,
         eye: Eye {
             at: camera.eye(),
             axes: camera.axes(),
@@ -71,10 +72,13 @@ fn in_strips(
     camera: &Camera,
     size: [u32; 2],
 ) -> Vec<u8> {
-    let shown = seen(parts, camera);
+    pixels(strips, turns, viewer, &seen(parts, camera), size)
+}
+
+fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown, size: [u32; 2]) -> Vec<u8> {
     for strip in 0..strips {
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.draw_part(&mut work, 0, &shown, size, strip, strips).unwrap();
+        viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
         work.send().unwrap();
     }
     viewer.picture(0).unwrap().read(turns).unwrap()
@@ -369,6 +373,97 @@ fn a_click_picks_what_is_seen() {
                 "{same} of {all} places, {met} on something"
             );
         }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// What is in a box goes by the shapes: the same as a ray through every spot of it finds.
+#[test]
+fn a_box_takes_what_rays_find_in_it() {
+    let desk = Desk::open(|| {});
+    let mut cut = scene(shape("field_boolean", r#"{"mode": "subtract"}"#), &PLACES);
+    cut.set_node("box", shape("field_box", "{}"));
+    cut.set_node("hole", shape("field_cylinder", r#"{"radius": 0.3, "height": 2}"#));
+    cut.add_wire(Wire::new("box", "field", "shape", "a"));
+    cut.add_wire(Wire::new("hole", "field", "shape", "b"));
+    let cones = scene(shape("field_cone", r#"{"top_radius": 0.1}"#), &PLACES);
+    let faces = scene(shape("box_mesh", "{}"), &PLACES);
+    let leaves = [
+        r#"{"rotation": [209, 197, 13], "scale": [2.57, 6.46, 0.18]}"#,
+        r#"{"rotation": [21, 138, 58], "scale": [0.45, 1.11, 2.42]}"#,
+    ];
+    let leaves = scene(shape("field_sphere", "{}"), &leaves);
+    const SPOTS: usize = 24;
+    let spots = |low: [f64; 2], high: [f64; 2]| {
+        let on = move |i: usize, k: usize| low[i] + (high[i] - low[i]) * k as f64 / SPOTS as f64;
+        (0..=SPOTS).flat_map(move |x| (0..=SPOTS).map(move |y| [on(0, x), on(1, y)]))
+    };
+    let (mut taken, mut left) = (0, 0);
+    for scene in [cut, cones, faces, leaves, crowd()] {
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        for (distance, flat) in [(8.0, false), (3.0, false), (8.0, true)] {
+            let camera = Camera {
+                target: [0.0, 0.0, 0.3],
+                distance,
+                flat,
+                ..Camera::FIRST
+            };
+            let eye = seen(&parts, &camera).eye;
+            for i in 0..60 {
+                let [x, y, w, h] = [0.618, 0.755, 0.57, 0.819].map(|by| (f64::from(i + 1) * by).fract());
+                let low = [x * 3.0 - 1.5, y * 2.0 - 1.0];
+                let long = if i % 3 == 0 { 1.0 } else { 0.3 };
+                let high = [low[0] + w * long + 0.01, low[1] + h * 0.3 + 0.01];
+                let region = Region::square(low, high);
+                for part in parts.all.iter() {
+                    let mut alone = parts.clone();
+                    alone.all = vec![part.clone()].into();
+                    let meets = |[x, y]: [f64; 2]| {
+                        let [from, way] = camera.ray([x, y]);
+                        alone.hit(from, way, [0.0; 2]).is_some()
+                    };
+                    let takes = region.takes(&eye, part, false, 0.002);
+                    let some = spots(low, high).any(meets);
+                    assert!(takes || !some, "a box leaves out what is in it");
+                    // rays may miss what is thinner than the steps between them
+                    let fine = |i: usize| (high[i] - low[i]) / 6.0 + 0.01;
+                    let near = || spots([0, 1].map(|i| low[i] - fine(i)), [0, 1].map(|i| high[i] + fine(i))).any(meets);
+                    let thin = *part.object == *"thing4";
+                    assert!(!takes || some || thin || near(), "a box takes what is not in it");
+                    (taken, left) = (taken + usize::from(takes), left + usize::from(!takes));
+                }
+            }
+        }
+    }
+    assert!(taken > 200 && left > 200, "{taken} taken, {left} left");
+}
+
+/// Without perspective the eye is no place to stand at: zoomed in close, what lies before it is seen as well, as it is picked.
+/// Such things were left out of the picture.
+#[test]
+fn zoomed_in_without_perspective_nothing_goes_missing() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, mut viewer) = (Turns::new(&card).unwrap(), Viewer::new(&card).unwrap());
+    let size = [160, 90];
+    for kind in ["field_box", "box_mesh"] {
+        let parts = made(&desk, &scene(shape(kind, "{}"), &["{}"]), &Parts::default()).0;
+        // the same part of the scene, from far before the cube and from 2 m behind it
+        let [_, _, back] = Camera::FIRST.axes();
+        let looks = [(10.0, 0.036), (1.0, 0.36)].map(|(distance, spread)| Camera {
+            target: back.map(|x| -3.0 * x),
+            distance,
+            spread,
+            flat: true,
+            ..Camera::FIRST
+        });
+        let [far, near] = looks.map(|camera| drawn(&mut turns, &mut viewer, &parts, &camera, size));
+        let [from, way] = looks[1].ray([0.0, 0.0]);
+        assert!(parts.hit(from, way, [0.0; 2]).is_some(), "a click finds the {kind}");
+        let other = far.chunks(4).zip(near.chunks(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(other, 0, "the {kind} looks different from close up");
+        let gray = drawn(&mut turns, &mut viewer, &Parts::default(), &looks[1], size);
+        assert!(near != gray, "the {kind} is not in the picture");
     }
     assert_eq!(card.mistakes(), 0);
 }
@@ -722,6 +817,7 @@ fn lines_and_points_are_picked_where_they_are_seen() {
         &["ground.geometry all.geometry"],
     );
     let size = [600, 340];
+    let mut found = [0; 2];
     for scene in [blades, points] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         // from inside too, where some of it is behind the eye
@@ -732,14 +828,15 @@ fn lines_and_points_are_picked_where_they_are_seen() {
                 flat,
                 ..Camera::FIRST
             };
-            let pixels = drawn(&mut turns, &mut viewer, &parts, &camera, size);
+            let plain = seen(&parts, &camera);
+            let picture = drawn(&mut turns, &mut viewer, &parts, &camera, size);
             let (w, h) = (f64::from(size[0]), f64::from(size[1]));
             let met = |x: u32, y: u32, wide: f64| {
                 let at = [f64::from(x) + 0.5, f64::from(y) + 0.5];
                 let [from, way] = camera.ray([at[0] / h * 2.0 - w / h, 1.0 - at[1] / h * 2.0]);
                 parts.hit(from, way, camera.wide(wide * 2.0 / h)).is_some()
             };
-            let bright = |x: u32, y: u32| pixels[(y * size[0] + x) as usize * 4 + 1] > 100;
+            let bright = |x: u32, y: u32| picture[(y * size[0] + x) as usize * 4 + 1] > 100;
             let all = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| (x, y)));
             let seen: Vec<_> = all.filter(|(x, y)| bright(*x, *y)).collect();
             assert!(seen.len() > 100, "only {} pixels", seen.len());
@@ -750,8 +847,47 @@ fn lines_and_points_are_picked_where_they_are_seen() {
                 .flat_map(|y| (0..size[0]).step_by(2).map(move |x| (x, y)));
             let dark = on.filter(|(x, y)| met(*x, *y, 0.4) && !bright(*x, *y)).count();
             assert_eq!(dark, 0, "{distance} m, flat: {flat}");
+            // a box takes them by the same measure, down to a pixel
+            let eye = &plain.eye;
+            for i in 0..60 {
+                let [x, y, wide, high] = [0.618, 0.755, 0.57, 0.819].map(|by| (f64::from(i + 1) * by).fract());
+                let (x, y) = ((x * w) as u32, (y * h) as u32);
+                let (x1, y1) = (
+                    (x + 1 + (wide * 30.0) as u32).min(size[0]),
+                    (y + 1 + (high * 30.0) as u32).min(size[1]),
+                );
+                let place = |x: u32, y: u32| [f64::from(x) / h * 2.0 - w / h, 1.0 - f64::from(y) / h * 2.0];
+                let region = Region::square(place(x, y), place(x1, y1));
+                let takes = region.takes(eye, &parts.all[0], false, 1.0 / h);
+                let any =
+                    |x0: u32, y0: u32, x1: u32, y1: u32, wide: f64| (y0..y1).any(|y| (x0..x1).any(|x| met(x, y, wide)));
+                if any(x, y, x1, y1, 0.4) {
+                    assert!(
+                        takes,
+                        "a box leaves out what is in it: {x} {y} to {x1} {y1}, {distance} m, flat: {flat}"
+                    );
+                }
+                if !any(x.saturating_sub(2), y.saturating_sub(2), x1 + 2, y1 + 2, 1.5) {
+                    assert!(
+                        !takes,
+                        "a box takes what is not in it: {x} {y} to {x1} {y1}, {distance} m, flat: {flat}"
+                    );
+                }
+                found[usize::from(takes)] += 1;
+            }
+            let pointed = Shown {
+                hover: Some(parts.all[0].object.clone()),
+                ..plain
+            };
+            let around = pixels(1, &mut turns, &mut viewer, &pointed, size);
+            let blue = |p: &[u8]| p[2] > 200 && p[0] < 150;
+            assert!(
+                around.as_chunks::<4>().0.iter().filter(|p| blue(&p[..])).count() > 100,
+                "no line around it"
+            );
         }
     }
+    assert!(found[0] > 20 && found[1] > 20, "{found:?}");
     assert_eq!(card.mistakes(), 0);
 }
 

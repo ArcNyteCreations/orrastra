@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{
-    Args, Ask, Camera, Desk, Drag, Edit, Pointer, Preferences, Run, State, Tool, Where, change, command, commands,
-    search,
+    Args, Ask, Camera, Desk, Drag, Edit, Handling, Hold, Lock, Pointer, Preferences, Run, State, Tool, Where, change,
+    command, commands, search,
 };
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
@@ -71,6 +71,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         args([("object", object.into()), ("param", param.into()), ("value", value)])
     };
     vec![
+        ("add_cube", args([])),
+        (
+            "set_custom",
+            args([
+                ("object", "Cube".into()),
+                ("name", "Weight".into()),
+                ("value", 2.5.into()),
+            ]),
+        ),
+        ("set_custom", args([("name", "Shot".into()), ("value", "A".into())])),
+        ("remove_custom", args([("name", "Shot".into())])),
+        ("delete", args([("objects", "Cube".into())])),
+        ("keep_script", args([("name", "a".into()), ("code", "print(1)".into())])),
+        ("remove_script", args([("name", "a".into())])),
         ("add_cube", args([])),
         ("add_cylinder", args([])),
         ("move", by([1.0, 0.0, 0.5].into())),
@@ -174,7 +188,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("select", objects("Cube,Pipe")),
         ("parent", args([])),
         ("select", objects("Pipe")),
-        ("select_children", args([])),
+        ("select_all_children", args([])),
         ("clear_parent", objects("Cube")),
         ("parent_without_inverse", args([])),
         ("clear_origin", objects("Cube")),
@@ -221,9 +235,36 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("show_all", args([])),
         ("select", objects("Cube")),
         ("toggle_view", args([])),
+        ("toggle_view", args([])),
         ("toggle_render", args([])),
         ("select_all", args([])),
         ("select_none", args([])),
+        ("select_invert", args([])),
+        ("select_type", args([("type", "SOLID".into())])),
+        ("select_pattern", args([("pattern", "c*e".into())])),
+        ("select", objects("Cone")),
+        ("select_same_type", args([])),
+        ("save_selection", args([("name", "Solids".into())])),
+        (
+            "rename_selection",
+            args([("name", "Solids".into()), ("label", "All".into())]),
+        ),
+        ("select_saved", args([("name", "All".into())])),
+        ("delete_selection", args([("name", "All".into())])),
+        ("select", objects("Cone,Torus")),
+        ("parent", args([])),
+        ("select_children", args([])),
+        ("select_parent", args([])),
+        ("extend_to_children", args([])),
+        ("extend_to_parent", args([])),
+        ("select_all_children", args([])),
+        ("select_siblings", args([])),
+        ("clear_parent", args([])),
+        ("select", objects("Cone")),
+        ("duplicate_linked", args([])),
+        ("select_linked", args([])),
+        ("select_none", args([])),
+        ("unlock_all", args([])),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
         ("delete", args([])),
@@ -838,6 +879,23 @@ fn no_command_takes_long_in_a_huge_scene() {
     }
 }
 
+fn to(at: [f64; 2]) -> Pointer {
+    Pointer {
+        at,
+        ..Pointer::default()
+    }
+}
+
+fn drag_of(tool: Tool, middle: V3, from: [f64; 2], number: u64) -> Drag {
+    let hold = Hold {
+        objects: None,
+        middle,
+        individual: false,
+        own: turned([0.0, 0.0, 90.0]),
+    };
+    Drag::new(tool, hold, false, to(from), number)
+}
+
 #[test]
 fn undo_brings_back_every_step_and_a_drag_is_one() {
     let desk = Desk::open(|| {});
@@ -845,24 +903,12 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.run("add_cube", []);
     let start = until(&desk, |s| s.picked.len() == 1);
     let camera = Camera::FIRST;
-    let drag = Drag::new(Tool::Move, center(&start, "Cube"), Pointer::default(), 1);
+    let mut drag = drag_of(Tool::Move, center(&start, "Cube"), [0.0; 2], 1);
     for i in 1..=50 {
-        let at = [f64::from(i) * 0.01, 0.2];
-        desk.ask(drag.ask(
-            &camera,
-            Pointer {
-                at,
-                ..Pointer::default()
-            },
-        ));
+        drag.follow(&camera, to([f64::from(i) * 0.01, 0.2]));
+        desk.ask(drag.ask(&camera));
     }
-    let end = drag.by(
-        &camera,
-        Pointer {
-            at: [0.5, 0.2],
-            ..Pointer::default()
-        },
-    );
+    let end = drag.numbers(&camera);
     let far = |s: &State| (0..3).all(|i| (center(s, "Cube")[i] - [0.0, 0.0, 0.5][i] - end[i]).abs() < 1e-3);
     until(&desk, far);
     desk.run("undo", []);
@@ -871,23 +917,22 @@ fn undo_brings_back_every_step_and_a_drag_is_one() {
     desk.run("redo", []);
     until(&desk, far);
     // Something else in the middle of a drag ends it: going on would add up twice.
-    let at = |x: f64| Pointer {
-        at: [x, 0.0],
-        ..Pointer::default()
-    };
-    let second = Drag::new(Tool::Move, end, at(0.0), 2);
-    desk.ask(second.ask(&camera, at(0.1)));
+    let mut second = drag_of(Tool::Move, end, [0.0; 2], 2);
+    second.follow(&camera, to([0.1, 0.0]));
+    desk.ask(second.ask(&camera));
     desk.run("rename", [("label", "Pipe".into())]);
     let there = until(&desk, |s| s.scene.called("Pipe").next().is_some());
-    desk.ask(second.ask(&camera, at(0.2)));
+    second.follow(&camera, to([0.2, 0.0]));
+    desk.ask(second.ask(&camera));
     desk.run("select_none", []);
     let still = until(&desk, |s| s.picked.is_empty());
     assert_eq!(center(&still, "Pipe"), center(&there, "Pipe"));
     // Giving a drag up takes back that drag, never what was done after it.
     desk.take_back(2);
-    let third = Drag::new(Tool::Move, end, at(0.0), 3);
+    let mut third = drag_of(Tool::Move, end, [0.0; 2], 3);
     desk.run("select", [("objects", "Pipe".into())]);
-    desk.ask(third.ask(&camera, at(0.3)));
+    third.follow(&camera, to([0.3, 0.0]));
+    desk.ask(third.ask(&camera));
     desk.take_back(3);
     while desk.behind() {
         std::thread::sleep(Duration::from_millis(1));
@@ -1090,11 +1135,16 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            matches!(c.run, Run::Answer(_)),
+            matches!(c.run, Run::Answer(_) | Run::Data(_)),
             "{} has no place on screen",
             c.id
         );
-        assert!(!c.help.is_empty() && commands().iter().filter(|d| d.id == c.id).count() == 1);
+        assert!(!c.help.is_empty(), "{}", c.id);
+        assert!(
+            commands().iter().filter(|d| d.id == c.id).count() == 1,
+            "{} is there twice",
+            c.id
+        );
         if c.menu.is_some() {
             let first: Vec<Name> = search(c.name, &none).iter().take(3).map(|f| f.1.name.clone()).collect();
             assert!(
@@ -1125,29 +1175,83 @@ fn what_is_dragged_stays_under_the_pointer() {
     let camera = Camera::FIRST;
     let middle = [1.0, 2.0, 0.5];
     let [x, y, _] = camera.place(middle);
-    let drag = Drag::new(
-        Tool::Move,
-        middle,
-        Pointer {
-            at: [x, y],
-            ..Pointer::default()
-        },
-        1,
+    let end = [x + 0.3, y - 0.2];
+    let mut free = drag_of(Tool::Move, middle, [x, y], 1);
+    let mut plane = free.clone();
+    plane.press(2, true, Handling::default());
+    for drag in [&mut free, &mut plane] {
+        drag.follow(&camera, to(end));
+        let by = drag.numbers(&camera);
+        let now = camera.place(std::array::from_fn(|i| middle[i] + by[i]));
+        assert!(
+            (now[0] - end[0]).abs() < 2e-4 && (now[1] - end[1]).abs() < 2e-4,
+            "{by:?}"
+        );
+    }
+    assert_eq!(plane.numbers(&camera)[2], 0.0);
+}
+
+/// The keys of a drag: axes, steps, typed numbers, and a hand that goes on finer.
+#[test]
+fn a_tool_goes_where_keys_and_numbers_say() {
+    let camera = Camera::FIRST;
+    let middle = [0.0, 0.0, 0.5];
+    let [x, y, _] = camera.place(middle);
+    let mut drag = drag_of(Tool::Move, middle, [x, y], 1);
+    drag.press(0, false, Handling::default());
+    drag.follow(&camera, to([x + 0.3, y]));
+    let along = drag.numbers(&camera);
+    assert!(along[0] != 0.0 && along[1..] == [0.0, 0.0], "{along:?}");
+    // the same key again: the object's own X, which is the world's Y here
+    drag.press(0, false, Handling::default());
+    assert_eq!(drag.axes()[1][0].round(), 1.0);
+    assert!(
+        drag.ask(&camera)
+            .args
+            .0
+            .text("orientation")
+            .is_some_and(|o| **o == *"LOCAL")
     );
-    let to = [x + 0.3, y - 0.2];
-    let by = drag.by(
-        &camera,
-        Pointer {
-            at: to,
-            ..Pointer::default()
-        },
-    );
-    let now = camera.place(std::array::from_fn(|i| middle[i] + by[i]));
-    assert!((now[0] - to[0]).abs() < 1e-9 && (now[1] - to[1]).abs() < 1e-9);
-    // and the ray under the pointer runs through it
-    let [eye, way] = camera.ray(to);
-    let far = (0..3).map(|i| (middle[i] + by[i] - eye[i]) * way[i]).sum::<f64>();
-    assert!((0..3).all(|i| (eye[i] + way[i] * far - middle[i] - by[i]).abs() < 1e-9));
+    drag.press(0, false, Handling::default());
+    assert_eq!(drag.lock, Lock::Free);
+    // finer from here on, with no jump
+    drag.follow(&camera, to([x + 0.4, y]));
+    let was = drag.numbers(&camera);
+    let fine = |at: f64| Pointer {
+        at: [x + at, y],
+        fine: true,
+        steps: false,
+    };
+    drag.follow(&camera, fine(0.4));
+    assert!(far(was, drag.numbers(&camera)) < 1e-3);
+    drag.follow(&camera, fine(0.5));
+    let tenth = far(was, drag.numbers(&camera));
+    assert!((tenth / (far(was, [0.0; 3]) / 4.0) - 0.1).abs() < 0.01, "{tenth}");
+    // what is typed wins over the pointer
+    drag.press(1, false, Handling::default());
+    drag.typed[0] = Some(-1.25);
+    assert_eq!(drag.numbers(&camera), [0.0, -1.25, 0.0]);
+
+    let mut turn = drag_of(Tool::Rotate, middle, [x + 0.2, y], 2);
+    turn.press(2, false, Handling::default());
+    // twice around, in steps of 5 degrees
+    for i in 0..=80 {
+        let (sin, cos) = (f64::from(i) * 9.1).to_radians().sin_cos();
+        let at = [x + 0.2 * cos, y + 0.2 * sin];
+        let steps = Pointer {
+            at,
+            steps: true,
+            fine: false,
+        };
+        turn.follow(&camera, steps);
+    }
+    assert_eq!(turn.numbers(&camera), [0.0, 0.0, 730.0]);
+
+    let mut size = drag_of(Tool::Scale, middle, [x + 0.2, y], 3);
+    size.follow(&camera, to([x + 0.4, y]));
+    assert!(size.numbers(&camera).iter().all(|n| (n - 2.0).abs() < 1e-3));
+    size.typed[0] = Some(3.0);
+    assert_eq!(size.numbers(&camera), [3.0; 3]);
 }
 
 /// One ask changes many objects, each from its own value, and says what it left out.

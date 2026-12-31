@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders, Kept, PreferenceChange, Preferences, command, commands, import, preferences};
+use orrastra_core::{
+    Desk, Folders, Kept, PreferenceChange, Preferences, Start, command, commands, import, preferences,
+};
 use orrastra_scene::Value;
 
 struct Home(PathBuf);
@@ -31,7 +33,7 @@ impl Home {
             person: self.0.join("person"),
             local: self.0.join("local"),
         };
-        Desk::open_in(Some(folders), || {})
+        Desk::open_in(Some(folders), Start::default(), || {})
     }
 }
 
@@ -195,7 +197,7 @@ fn a_key_of_two_places_is_taken_from_both() {
     let desk = Desk::open(|| {});
     // the node editor's Delete is one the person changed, and still has X
     let nodes = command("delete_nodes").unwrap();
-    desk.prefer([desk.preferences().bind(nodes, 2, "F6").unwrap().ok().unwrap()]);
+    desk.prefer([desk.preferences().bind(nodes, 2, "F7").unwrap().ok().unwrap()]);
     let anywhere = command("preferences").unwrap();
     let now = desk.preferences();
     let had = now.key(anywhere).to_owned();

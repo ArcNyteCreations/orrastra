@@ -13,9 +13,9 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, write_whole};
 
-use crate::Folders;
-use crate::commands::{Command, Where, command, commands};
+use crate::commands::{Command, Where, command, commands, own_commands};
 use crate::memory::usual_memory;
+use crate::{Colors, Folders};
 
 /// Counts the changes that make an older file say something else.
 const FORMAT: i64 = 1;
@@ -58,6 +58,51 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         ..switch(id, name, help, true)
     };
     vec![
+        Preference {
+            part: "Interface",
+            words: "theme dark light bright high contrast windows system look accessibility",
+            setting: Setting {
+                kind: Kind::Choice(Colors::ALL.iter().map(|c| c.1.into()).collect()),
+                default: Colors::default().name().into(),
+                ..switch(
+                    "colors",
+                    "Colors",
+                    "The colors of all windows. The 3D view keeps its own",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Interface",
+            words: "ui scale text bigger smaller zoom resolution",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.75,
+                    max: 2.0,
+                    usual: None,
+                    step: 0.05,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch(
+                    "interface_size",
+                    "Interface Size",
+                    "How large everything is, on top of what Windows has set for the screen",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Interface",
+            words: "animation glide smooth accessibility",
+            setting: switch(
+                "reduce_motion",
+                "Reduce Motion",
+                "The view jumps where it would glide. Always so when Windows' own animations are off",
+                false,
+            ),
+        },
         Preference {
             part: "Interface",
             words: "help hover hints popup",
@@ -143,16 +188,6 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         },
         Preference {
             part: "Files",
-            words: "open view camera panels workspace",
-            setting: switch(
-                "load_ui",
-                "Load UI",
-                "Open a scene with the views and panels it was saved with. Otherwise your panels stay, and the view shows everything",
-                true,
-            ),
-        },
-        Preference {
-            part: "Files",
             words: "backup older versions kept save",
             setting: count(
                 "save_versions",
@@ -184,6 +219,263 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                     "Trusted Servers",
                     "Names of servers, with commas between, where Orrastra looks for the files of a scene by itself. Looking \
                      signs in there, and a scene from someone else can name any server",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "keymap preset orbit pan middle button alt",
+            setting: Setting {
+                kind: Kind::Choice(vec![
+                    "Blender".into(),
+                    "Maya".into(),
+                    "3ds Max".into(),
+                    "Houdini".into(),
+                ]),
+                default: "Blender".into(),
+                ..switch(
+                    "navigation_ways",
+                    "Mouse As In",
+                    "Which buttons turn, slide and zoom a view, as people know it from another program",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "cursor wheel",
+            setting: switch(
+                "zoom_to_mouse",
+                "Zoom to Mouse",
+                "Zoom to what is under the mouse, not to the middle",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit selection pivot",
+            setting: switch(
+                "turn_about_picked",
+                "Turn About Selected",
+                "Turn about what is picked, not about what is under the mouse",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "trackball free turntable orbit",
+            setting: switch(
+                "turn_as_ball",
+                "Turn Without Horizon",
+                "The view rolls like a ball under the mouse",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit sensitivity",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.1,
+                    max: 10.0,
+                    usual: None,
+                    step: 0.1,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch(
+                    "turn_speed",
+                    "Turning Speed",
+                    "How far a view turns when it is dragged",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "orbit rotation angle numpad",
+            setting: Setting {
+                unit: "°".into(),
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 90.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 1,
+                    whole: false,
+                }),
+                default: 15.0.into(),
+                ..switch(
+                    "turn_step",
+                    "Turning Step",
+                    "How far the keys that turn or roll a view go each time",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "auto perspective orthographic",
+            setting: switch(
+                "flat_from_sides",
+                "Flat from the Sides",
+                "Looking straight from a side takes the perspective away, and turning on brings it back",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "axis dolly vertical horizontal",
+            setting: Setting {
+                kind: Kind::Choice(vec!["Up and Down".into(), "To the Side".into()]),
+                default: "Up and Down".into(),
+                ..switch("zoom_drag", "Zoom Drag", "Which way to drag to zoom", true)
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "invert dolly",
+            setting: switch(
+                "zoom_reversed",
+                "Zoom Drag Reversed",
+                "Dragging the other way goes nearer. The wheel stays as it is",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "smooth animate transition",
+            setting: switch(
+                "glides",
+                "Gliding Views",
+                "A view glides to a new place in a fifth of a second",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "click distance tablet",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 50.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 0,
+                    whole: true,
+                }),
+                default: Value::Int(3),
+                ..switch(
+                    "drag_threshold",
+                    "Drag Threshold",
+                    "How far the mouse goes with a button down before a click is a drag. More helps an unsteady hand or a pen",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "gizmo navigate axis",
+            setting: switch(
+                "navigation_ball",
+                "Ball and Buttons in the View",
+                "Show the ball with the axes, and the buttons under it",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "emulate numpad laptop",
+            setting: switch(
+                "digits_are_pad",
+                "Digits as Number Pad",
+                "In the view, the digits above the letters look from the sides",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "touchpad trackpad laptop",
+            setting: switch(
+                "two_fingers_turn",
+                "Two Fingers Turn",
+                "Two fingers on a touchpad turn the view; with Shift they slide, with Ctrl or a pinch they zoom",
+                false,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "load ui camera layout",
+            setting: switch(
+                "scene_views",
+                "Open Scenes with Their Views",
+                "A scene opens with the views and at the frame it was saved with. Otherwise the view shows all of it",
+                true,
+            ),
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.1,
+                    max: 10.0,
+                    usual: None,
+                    step: 0.1,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 1.0.into(),
+                ..switch("puck_speed", "3D Mouse Speed", "How fast a 3D mouse moves a view", true)
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof",
+            setting: Setting {
+                kind: Kind::Number(Range {
+                    min: 0.0,
+                    max: 0.5,
+                    usual: None,
+                    step: 0.01,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 0.04.into(),
+                ..switch(
+                    "puck_rests",
+                    "3D Mouse Dead Zone",
+                    "So much of its way the cap can be off the middle before the view moves",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof invert axis",
+            setting: Setting {
+                kind: Kind::Switches,
+                default: Value::List([false.into(), false.into(), false.into()].into()),
+                ..switch(
+                    "puck_slides_reversed",
+                    "3D Mouse Slides Reversed",
+                    "Turned round: X to the side, Y up and down, Z nearer and further",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Navigation",
+            words: "spacemouse 3dconnexion ndof invert axis",
+            setting: Setting {
+                kind: Kind::Switches,
+                default: Value::List([false.into(), false.into()].into()),
+                ..switch(
+                    "puck_turns_reversed",
+                    "3D Mouse Turns Reversed",
+                    "Turned round: X tipping it, Y turning it",
                     true,
                 )
             },
@@ -291,16 +583,16 @@ pub struct Preferences {
     keys: Arc<Keys>,
 }
 
-/// What each command answers to, for those where that is not what comes with Orrastra.
+/// What each command answers to, for those where that is not what comes with Orrastra, and for those of add-ons.
 #[derive(Default)]
 struct Keys {
     own: HashMap<&'static str, Vec<Name>>,
 }
 
-/// What comes with Orrastra.
+/// What comes with Orrastra. The keys of add-ons are in [`Keys`].
 static USUAL: LazyLock<HashMap<&'static str, Vec<Name>>> = LazyLock::new(|| {
     let keys = |c: &Command| c.keys.iter().map(|k| Name::from(*k)).collect();
-    commands().iter().map(|c| (c.id, keys(c))).collect()
+    own_commands().iter().map(|c| (c.id, keys(c))).collect()
 });
 
 impl Preferences {
@@ -434,13 +726,13 @@ impl Preferences {
     fn owners(&self, key: &str, but: &Command) -> impl Iterator<Item = &'static Command> {
         let there = |c: &&Command| c.id != but.id && meet(c.at, but.at);
         let has = |c: &&Command| self.keys(c).iter().any(|k| **k == *key);
-        commands().iter().filter(move |c| there(c) && has(c))
+        commands().iter().copied().filter(move |c| there(c) && has(c))
     }
 
     /// What a person can call the commands with this key.
     pub fn with_key<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'static Command> + 'a {
         let has = move |c: &&Command| self.keys(c).iter().any(|k| **k == *key);
-        commands().iter().filter(has)
+        commands().iter().copied().filter(has)
     }
 
     pub fn is_changed(&self, id: &str) -> bool {
@@ -484,9 +776,8 @@ impl Keys {
     /// The person's keys come before those that come with Orrastra, so a new version never takes one over.
     fn of(own: Option<&Map>, wrong: &mut Vec<String>) -> Keys {
         let mut keys = Keys::default();
-        let Some(own) = own else { return keys };
         let mut taken: HashMap<Name, Vec<&'static Command>> = HashMap::new();
-        for (id, value) in own.iter() {
+        for (id, value) in own.into_iter().flat_map(Map::iter) {
             let Some(command) = command(id) else { continue }; // of a newer Orrastra, or an add-on
             let texts = value
                 .list()
@@ -532,7 +823,7 @@ impl Keys {
                     .get(key)
                     .is_some_and(|all| all.iter().any(|c| meet(c.at, command.at)))
             };
-            if command.keys.iter().any(|k| lost(k)) {
+            if command.keys.iter().any(|k| lost(k)) || !USUAL.contains_key(command.id) {
                 let left = command.keys.iter().map(|k| if lost(k) { "" } else { k });
                 keys.own.insert(command.id, left.map(Name::from).collect());
             }

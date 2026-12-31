@@ -76,7 +76,7 @@ impl Inside {
             };
             let look = self.now.scene.top("window").and_then(|w| w.map()?.map("look"));
             let frame = look.and_then(|l| l.get("frame")?.number()).filter(|f| f.abs() < 1e6);
-            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("load_ui")), false);
+            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
         let ([first, last], fps) = (scene.frames(), scene.fps().max(1e-3));
@@ -133,6 +133,7 @@ impl Inside {
 
     /// Shows a frame. When it plays it goes on from there, at the next picture.
     fn show_frame(&mut self, frame: f64) {
+        self.keeper.changes += u64::from(self.look.time != Some(frame)); // the other windows show it too
         self.look.time = Some(frame);
         self.clock.plays = None;
     }
@@ -424,7 +425,7 @@ impl Inside {
         match of {
             Of::Node(id, node, _) => Some(("node", id.clone(), node.action().cloned())),
             Of::Object(id, object) | Of::Rule(id, object, _) => Some(("object", id.clone(), object.action().cloned())),
-            Of::Scene(_) => None,
+            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => None,
         }
     }
 }

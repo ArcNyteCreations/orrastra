@@ -7,6 +7,8 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Format, How, Image, Paint, Work};
 
+use crate::Theme;
+
 /// A color as on screen, `rgba(0x2b2b2b, 1.0)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 #[repr(transparent)]
@@ -14,6 +16,15 @@ pub struct Color(u32);
 
 impl Color {
     pub const NONE: Color = Color(0);
+
+    /// Its color, and how much of it is there.
+    pub(crate) const fn split(self) -> (u32, u32) {
+        (self.0 & 0x00ff_ffff, self.0 & 0xff00_0000)
+    }
+
+    pub(crate) const fn joined((color, alpha): (u32, u32)) -> Color {
+        Color(color | alpha)
+    }
 
     /// From the way designers write it, red first.
     pub const fn hex(rgb: u32) -> Color {
@@ -126,7 +137,8 @@ pub struct Quad {
     pub radius: f32,
     pub edge: f32,
     pub image: u32,
-    pub _gap: u32,
+    /// 1: its colors are the same in every theme.
+    pub fixed: u32,
 }
 
 pub(crate) const EVERYWHERE: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -222,6 +234,7 @@ pub struct Letter {
 /// One picture of the window's inside, in pixels.
 #[derive(Default)]
 pub struct Frame {
+    pub theme: Theme,
     pub quads: Vec<Quad>,
     pub draws: Vec<Draw>,
 }
@@ -237,6 +250,8 @@ pub struct Brush {
     /// How many letters of which round are in `atlas`.
     has: (usize, u64),
     sheets: Vec<(Arc<Sheet>, Buffer)>,
+    /// What the sheets are colored in.
+    theme: Theme,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -264,6 +279,7 @@ impl Brush {
             letters,
             has: (0, 0),
             sheets: vec![],
+            theme: Theme::default(),
         })
     }
 
@@ -283,7 +299,7 @@ impl Brush {
                 at += letter.bytes.len() as u64;
             }
         }
-        let mut quads = frame.quads.clone();
+        let mut quads = frame.theme.color(&frame.quads);
         for q in quads.iter_mut().filter(|q| q.kind == 3) {
             q.image = pictures.get(q.image as usize).map_or(0, |i| i.number());
         }
@@ -302,13 +318,15 @@ impl Brush {
             let is = |d: &Draw| matches!(d, Draw::Sheet { sheet, .. } if Arc::ptr_eq(sheet, s));
             frame.draws.iter().any(is)
         };
-        self.sheets.retain(|(s, _)| shown(s));
+        let same = std::mem::replace(&mut self.theme, frame.theme) == frame.theme;
+        self.sheets.retain(|(s, _)| same && shown(s));
         for draw in &frame.draws {
             if let Draw::Sheet { sheet, .. } = draw
                 && !sheet.quads.is_empty()
                 && !self.sheets.iter().any(|(s, _)| Arc::ptr_eq(s, sheet))
             {
-                self.sheets.push((sheet.clone(), Buffer::of(&self.card, &sheet.quads)?));
+                self.sheets
+                    .push((sheet.clone(), Buffer::of(&self.card, &frame.theme.color(&sheet.quads))?));
             }
         }
         let (program, sheets) = (&self.program, &self.sheets);

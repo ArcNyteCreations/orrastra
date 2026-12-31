@@ -193,14 +193,12 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
-    /// The same, to stay when what is unused is removed, or not.
-    pub fn kept(&self, keep: bool) -> Node {
-        let mut node = self.clone();
-        match keep {
-            true => node.all.set("keep", true.into()),
-            false => drop(node.all.take("keep")),
+    /// Writes something beside its settings, or takes it away.
+    pub fn keep(&mut self, name: &str, value: Option<Value>) {
+        match value {
+            Some(value) => self.all.set(name, value),
+            None => drop(self.all.take(name)),
         }
-        node
     }
 
     /// Where its card lies in the node editor.

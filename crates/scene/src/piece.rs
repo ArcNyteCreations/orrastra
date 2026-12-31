@@ -150,12 +150,13 @@ impl Scene {
             .collect()
     }
 
-    /// Every id that belongs to something in this piece.
+    /// Every id that belongs to something in this piece, or to what was lost from it: a wire of that must not find another thing.
     pub fn ids(&self) -> BTreeSet<Name> {
         let objects = self.objects().iter().map(|(id, _)| id);
         let all = objects.chain(self.nodes().iter().map(|(id, _)| id));
         let all = all.chain(self.collections().iter().map(|(id, _)| id));
         let all = all.chain(self.actions().iter().map(|(id, _)| id));
+        let all = all.chain(self.wires().filter(|w| w.lost().is_some()).map(|w| &w.from));
         let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
         all.chain(nets.map(|(id, _)| id)).cloned().collect()
     }

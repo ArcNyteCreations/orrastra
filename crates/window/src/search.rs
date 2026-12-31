@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The box that finds everything by name: tools, node types, preferences, objects and the settings of what is picked.
 
+use std::collections::HashSet;
+
 use orrastra_core::{Found, FoundKind, Kept, PreferenceChange, Search, plain_name, search};
 use orrastra_scene::{Value, kind, object_settings};
 use orrastra_ui::accesskit::Role;
@@ -110,8 +112,10 @@ impl Inside {
         if search.is_empty() {
             return all.into_iter().map(|(_, f)| f).collect();
         }
+        // each name once: Location and its delta, or a shape's own Rotation, lead to the same place
+        let mut names = HashSet::new();
         for s in self.picked_settings() {
-            if let Some(rate) = search.rate(&s.name, &s.help) {
+            if let Some(rate) = search.rate(&s.name, &s.help).filter(|_| names.insert(&s.name)) {
                 let name = s.name.clone();
                 all.push((
                     rate + 10,
@@ -231,8 +235,8 @@ impl Inside {
                 self.select(std::slice::from_ref(object), "new");
             }
             FoundKind::Setting(name) => {
-                (self.look.preferences, self.look.sidebar) = (false, true);
-                (self.settings_filter, self.changed_only) = (name.to_string(), false);
+                self.look.preferences = false;
+                self.find_setting(name);
             }
         }
         ui.again(0.0);

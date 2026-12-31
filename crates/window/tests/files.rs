@@ -5,7 +5,7 @@ mod stage;
 
 use std::path::PathBuf;
 
-use orrastra_core::{Desk, Folders, Panel};
+use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{How, Scene, Value};
 use orrastra_window::File;
 
@@ -38,7 +38,7 @@ fn at_home(folder: &Folder) -> Stage {
         person: folder.file("person"),
         local: folder.file("local"),
     };
-    Stage::of(Desk::open_in(Some(folders), || {}))
+    Stage::of(Desk::open_in(Some(folders), Start::default(), || {}))
 }
 
 /// Saves a picture to look at when somebody wants to.
@@ -73,7 +73,6 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
 
     // How it is looked at goes along, and is no change.
     s.window.look().view_mut().camera.distance = 42.0;
-    s.window.look().panel = Some(Panel::Nodes);
     s.window.look().time = Some(12.0);
     s.step(vec![]);
     s.window.desk().run("add_cone", []);
@@ -85,7 +84,6 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.until(|n| n.scene.objects().is_empty());
     assert_ne!(s.window.look().view_mut().camera.distance, 42.0);
     assert_eq!(s.window.look().time, None);
-    s.window.look().panel = None;
 
     s.key("Ctrl+Shift+O");
     s.until(|_| true);
@@ -94,7 +92,6 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.until(|n| n.scene.objects().len() == 2);
     assert!(s.now().scene.nodes().get(&node).is_some());
     assert_eq!(s.window.look().view_mut().camera.distance, 42.0);
-    assert_eq!(s.window.look().panel, Some(Panel::Nodes));
     assert_eq!(s.window.look().time, Some(12.0));
 
     // The version from before the last save, without touching the file.

@@ -4,7 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Command, Job, Notice, Run, plain_name};
+use orrastra_core::{Command, Editor, Job, Notice, Run, Running, plain_name};
+use orrastra_scene::Name;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Color, Face, Id, Rect, Ui, rect, theme as t};
 
@@ -209,10 +210,10 @@ impl Inside {
         let mut jobs = self.desk.jobs().oldest(MOST + 1);
         let more = jobs.len() > MOST;
         jobs.truncate(MOST);
-        let script = self.desk.python().running();
-        let rows = jobs.len() + usize::from(script) + usize::from(more);
+        let scripts = self.running();
+        let rows = jobs.len() + scripts.len() + usize::from(more);
         let area = middle(whole, 560.0, 60.0 + rows.clamp(2, 12) as f32 * 38.0);
-        let mut stop_script = false;
+        let mut stop_script = None;
         let mut stop = None;
         ui.above(area, |ui| {
             let mut inner = head(ui, area, "Running Jobs");
@@ -223,8 +224,12 @@ impl Inside {
             inner.h -= 2.0;
             ui.scroll(id, inner, rows as f32 * 38.0, |ui, top| {
                 let mut rest = rect(inner.x, top, inner.w - 12.0, rows as f32 * 38.0);
-                if script {
-                    stop_script = job_row(ui, id.and("script"), rest.top(38.0), "Script", None, None, true);
+                for (addon, run) in &scripts {
+                    let much = run.progress.filter(|p| p[1] > 0.0).map(|[at, of]| (at / of) as f32);
+                    let (me, since) = (id.and(("script", addon)), Some(run.since.elapsed()));
+                    if job_row(ui, me, rest.top(38.0), &run.name, much, since, true) {
+                        stop_script = Some(addon.clone());
+                    }
                 }
                 for (i, job) in jobs.iter().enumerate() {
                     let r = rest.top(38.0);
@@ -245,11 +250,25 @@ impl Inside {
             });
         });
         ui.again(0.2);
-        if stop_script {
-            self.go(ui, "stop_script");
+        if let Some(addon) = stop_script {
+            self.stop_running(addon.as_deref());
         }
         if let Some(job) = stop {
             self.stop_job(&job);
+        }
+    }
+
+    /// The script and the add-ons that do something now, with the add-on they are of.
+    pub fn running(&self) -> Vec<(Option<Name>, Running)> {
+        let script = self.desk.python().running().map(|r| (None, r));
+        let addons = self.desk.addons().running().into_iter().map(|(id, r)| (Some(id), r));
+        script.into_iter().chain(addons).collect()
+    }
+
+    pub fn stop_running(&self, addon: Option<&str>) {
+        match addon {
+            Some(id) => self.desk.addons().stop(id),
+            None => self.desk.python().stop(),
         }
     }
 
@@ -264,10 +283,16 @@ impl Inside {
         self.help = match (self.over, told) {
             (Some(command), _) => Some(Help::Command(command)),
             (None, Some(text)) => Some(Help::Text(text)),
-            (None, None) => self.node_help(ui).map(Help::Text),
+            (None, None) => {
+                let mut found = None;
+                self.in_each(ui, Editor::Nodes, |all, ui, _| {
+                    found = found.take().or_else(|| all.node_help(ui))
+                });
+                found.map(Help::Text)
+            }
         };
         if self.help.is_some() {
-            ui.open_at_mouse(Id::of("help"));
+            ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("help")));
         } else {
             let key = match self
                 .chosen
@@ -303,6 +328,9 @@ impl Inside {
                     .filter(|k| !k.is_empty())
                     .collect();
                 let mut lines = vec![c.help.to_owned()];
+                if let Run::Addon(id) = c.run {
+                    lines.push(format!("From the add-on {}", self.desk.addons().name(id)));
+                }
                 lines.extend((c.refuses)(&self.now).map(|why| format!("Not now: {why}")));
                 lines.push(match keys.is_empty() {
                     true => "It has no key".to_owned(),
@@ -315,9 +343,7 @@ impl Inside {
                         c.words.split(' ').collect::<Vec<_>>().join(", ")
                     ));
                 }
-                if !matches!(c.run, Run::Window(_)) {
-                    lines.push(format!("In scripts: app.{}()", c.id));
-                }
+                lines.push(format!("In scripts: app.{}()", c.id));
                 (plain_name(c).to_owned(), lines, Some(*c))
             }
         };

@@ -175,7 +175,7 @@ fn transform(call: &Call) -> Result<Vec<Data>> {
 }
 
 /// `new` with the copies of `geometry` turned as `each` says, those that `only` picks. The turns of the others stay.
-fn with_turns(
+pub(crate) fn with_turns(
     call: &Call,
     geometry: &Geometry,
     mut new: Geometry,

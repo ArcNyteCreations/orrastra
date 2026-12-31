@@ -93,7 +93,7 @@ impl ViewPen {
             !kept
                 .last
                 .as_ref()
-                .is_some_and(|l| l.shown.same(shown) && l.size == *size)
+                .is_some_and(|l| l.shown.same_but_hover(shown) && l.size == *size)
         };
         let moves: Vec<bool> = self.views.iter().zip(views).map(is_new).collect();
         let whole: f32 = self
@@ -119,6 +119,7 @@ impl ViewPen {
                 fewer: kept.fewer,
                 parts: None,
             });
+            last.shown.hover.clone_from(&shown.hover);
             if !moves && kept.unsure > 0 {
                 kept.unsure -= 1;
                 if kept.unsure == 0 && rough[i] > 0.0 {

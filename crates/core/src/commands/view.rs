@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Map, Matrix, Value, lengths};
 
 use super::{Args, Command, Run, Where, maybe, plain, text};
-use crate::look::{Look, Panel, Seen, Shading, Task, View, Ways, Workspace};
+use crate::look::{Look, Seen, Shading, Task, Ways};
 use crate::{Camera, Edit, SIDES};
 
 pub(super) fn list() -> Vec<Command> {
@@ -59,17 +59,6 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["N"],
-            words: "properties panel outliner",
-            ..plain(
-                "toggle_sidebar",
-                "Sidebar",
-                ("Window", 0),
-                "Show or hide the object list and settings",
-                window(|l, _| l.sidebar = !l.sidebar),
-            )
-        },
-        Command {
             keys: &["T"],
             words: "tools column",
             ..plain(
@@ -81,33 +70,11 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            keys: &["Shift+F3"],
-            words: "graph network",
-            ..plain(
-                "toggle_nodes",
-                "Node Editor",
-                ("Window", 1),
-                "Show or hide the nodes",
-                window(|l, _| l.toggle(Panel::Nodes)),
-            )
-        },
-        Command {
-            keys: &["Shift+F4"],
-            words: "script console",
-            ..plain(
-                "toggle_python",
-                "Python",
-                ("Window", 1),
-                "Show or hide the place to write scripts",
-                window(|l, _| l.toggle(Panel::Python)),
-            )
-        },
-        Command {
             words: "speed fps measure stop",
             ..plain(
                 "toggle_meter",
                 "Speed",
-                ("Window", 2),
+                ("Window", 6),
                 "Show how fast the window is",
                 window(|l, _| l.meter = !l.meter),
             )
@@ -117,7 +84,7 @@ pub(super) fn list() -> Vec<Command> {
             ..plain(
                 "run_trial",
                 "Speed Trial",
-                ("Window", 2),
+                ("Window", 6),
                 "Play half a minute of work in the storage hall and show how fast the window was",
                 window(|l, _| l.trial = true),
             )
@@ -128,21 +95,6 @@ pub(super) fn list() -> Vec<Command> {
     all.extend(shown());
     all.push(align_to_view());
     all.extend(saved());
-    for (id, name, to) in [
-        ("go_layout", "Layout", |l: &mut Look, _: &Args| l.go(Workspace::Layout)),
-        ("go_modeling", "Modeling", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Modeling)
-        }),
-        ("go_shading", "Shading", |l: &mut Look, _: &Args| {
-            l.go(Workspace::Shading)
-        }),
-    ] as [(_, _, fn(&mut Look, &Args)); 3]
-    {
-        all.push(Command {
-            words: "workspace tab",
-            ..plain(id, name, ("Window", 3), "Go to this workspace", window(to))
-        });
-    }
     all
 }
 
@@ -165,12 +117,12 @@ fn sides() -> Vec<Command> {
         &["Ctrl+Num 7"],
     ];
     let runs: [fn(&mut Look, &Args); 6] = [
-        |l, _| l.view_mut().look_from(0, false),
-        |l, _| l.view_mut().look_from(1, false),
-        |l, _| l.view_mut().look_from(2, false),
-        |l, _| l.view_mut().look_from(3, false),
-        |l, _| l.view_mut().look_from(4, false),
-        |l, _| l.view_mut().look_from(5, false),
+        |l, _| l.look_from(0, false),
+        |l, _| l.look_from(1, false),
+        |l, _| l.look_from(2, false),
+        |l, _| l.look_from(3, false),
+        |l, _| l.look_from(4, false),
+        |l, _| l.look_from(5, false),
     ];
     let help = [
         "Look from the right, without perspective",
@@ -192,7 +144,7 @@ fn sides() -> Vec<Command> {
 }
 
 /// Id, name, keys, other words, place in the menu, help and what it does, of a command of the view under the mouse.
-type Row = (
+pub(super) type Row = (
     &'static str,
     &'static str,
     &'static [&'static str],
@@ -202,7 +154,7 @@ type Row = (
     fn(&mut Look, &Args),
 );
 
-fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
+pub(super) fn rows(menu: &'static str, all: Vec<Row>) -> impl Iterator<Item = Command> {
     all.into_iter()
         .map(move |(id, name, keys, words, group, help, run)| Command {
             at: Where::View,
@@ -372,8 +324,8 @@ fn moves() -> Vec<Command> {
             &["Num 4"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(1.0, 0.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(1.0, 0.0),
         ),
         (
             "turn_right",
@@ -381,8 +333,8 @@ fn moves() -> Vec<Command> {
             &["Num 6"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(-1.0, 0.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(-1.0, 0.0),
         ),
         (
             "turn_up",
@@ -390,8 +342,8 @@ fn moves() -> Vec<Command> {
             &["Num 8"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(0.0, 1.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(0.0, 1.0),
         ),
         (
             "turn_down",
@@ -399,8 +351,8 @@ fn moves() -> Vec<Command> {
             &["Num 2"],
             "orbit step",
             0,
-            "Turn the view by 15 degrees",
-            |l, _| l.view_mut().step(0.0, -1.0),
+            "Turn the view by a step, 15 degrees unless the preferences say otherwise",
+            |l, _| l.step(0.0, -1.0),
         ),
         (
             "roll_left",
@@ -408,8 +360,8 @@ fn moves() -> Vec<Command> {
             &["Shift+Num 4", "Ctrl+Alt+Num 4"],
             "tilt canvas",
             1,
-            "Tip the view by 15 degrees, like a sheet of paper",
-            |l, _| roll(l.view_mut(), -1.0),
+            "Tip the view by a step, like a sheet of paper",
+            |l, _| l.roll(-1.0),
         ),
         (
             "roll_right",
@@ -417,8 +369,8 @@ fn moves() -> Vec<Command> {
             &["Shift+Num 6", "Ctrl+Alt+Num 6"],
             "tilt canvas",
             1,
-            "Tip the view by 15 degrees, like a sheet of paper",
-            |l, _| roll(l.view_mut(), 1.0),
+            "Tip the view by a step, like a sheet of paper",
+            |l, _| l.roll(1.0),
         ),
         (
             "level_view",
@@ -583,12 +535,6 @@ fn moves() -> Vec<Command> {
         ),
     ];
     rows("View", view).chain(rows("Navigate", steps)).collect()
-}
-
-fn roll(view: &mut View, side: f64) {
-    let mut to = view.camera;
-    to.roll(side * 15f64.to_radians());
-    view.go(to);
 }
 
 fn slide(look: &mut Look, by: [f64; 2]) {

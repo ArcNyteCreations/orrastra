@@ -262,6 +262,45 @@ fn what_several_share_is_made_again_for_all() {
     close(&next);
 }
 
+/// A node that fails goes on showing its last good result. When that is lost on the disk, nothing can make it again: it is
+/// no longer shown, where once whoever read it was told again and again that it would come.
+#[test]
+fn a_last_good_result_that_is_lost_is_no_longer_shown() {
+    let works = Works::new(3, 4 << 20, &[]);
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "made",
+        "grid",
+        [("rows", 1000.into()), ("columns", 1000.into())],
+    );
+    assert!(works.work(&scene, ["made"]).wrong.is_empty());
+    node(&mut scene, "made", "shape_sort", []); // nothing is wired into it
+    let results = works.work(&scene, ["made"]);
+    assert!(results.all[&want("made")].old && results.wrong.contains_key("made"));
+    for pack in files(&works.folder, "pack") {
+        let mut bytes = fs::read(&pack).unwrap();
+        bytes.iter_mut().skip(100).step_by(4096).for_each(|b| *b ^= 4);
+        fs::write(&pack, bytes).unwrap();
+    }
+    let began = Instant::now();
+    loop {
+        let results = works.wait();
+        assert!(results.wrong.contains_key("made"));
+        let Some(data) = &results.all[&want("made")].data else {
+            break;
+        };
+        let Some(orrastra_nodes::Data::Geometry(geometry)) = data.first() else {
+            panic!("it showed a grid")
+        };
+        let read = geometry.blocks().try_for_each(|block| block.read().map(drop));
+        let lost = read.expect_err("it was damaged, and more than fits in memory");
+        assert!(works.engine.mend(&lost), "{lost:#}");
+        assert!(began.elapsed() < Duration::from_secs(20), "it stays lost");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// They run at the same time, with so little memory that they count on the disk.
 #[test]
 fn two_share_the_folder_and_go_on_without_it() {

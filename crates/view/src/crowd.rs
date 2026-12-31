@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use orrastra_field::{Tree, V3};
 use orrastra_geometry::copies::{Copy, DEEPEST, LOST, both, for_normals, turned, volume};
 use orrastra_geometry::{ColumnKind, Geometry, Rows};
-use orrastra_scene::lengths;
+use orrastra_scene::{Matrix, lengths};
 
 use crate::mesh::{Mesh, MeshKind, MeshPoint, Ray, nearest};
 
@@ -26,7 +26,7 @@ pub struct Crowd {
     pub high: V3,
     /// How each is turned and sized, by rows, and at the end of each row where it stands from the middle, in millimeters.
     pub spots: Vec<[[f32; 4]; 3]>,
-    tree: Tree,
+    pub(crate) tree: Tree,
 }
 
 /// One copy: its place in meters.
@@ -324,6 +324,15 @@ impl Crowd {
             spots: rows,
             tree: Tree::new(&boxes, stop)?,
         })
+    }
+
+    /// How one of them stands in the shape's space, in meters, when their middle is at `at`.
+    pub(crate) fn place(&self, i: u32, at: [f64; 3]) -> Matrix {
+        let rows = self.spots[i as usize].map(|row| row.map(f64::from));
+        Matrix {
+            turn: rows.map(|[x, y, z, _]| [x, y, z]),
+            at: std::array::from_fn(|k| at[k] + rows[k][3] / MM),
+        }
     }
 
     /// Where a ray meets the first of them, in millimeters. `each` says where one meets the body itself, in its own space.

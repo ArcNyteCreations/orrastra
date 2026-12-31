@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
     DIMENSIONS, Kind, Name, Node, Object, Range, Scene, Setting, Value, constraint_of, kind, neat, object_setting,
-    unit_settings,
+    object_settings, unit_settings,
 };
 
 use super::expressions::is_said;
 use super::{Args, Command, Run, maybe, objects, one_of, plain, switch, text};
 use crate::edit::checked;
 use crate::keyed::Keyed;
+use crate::near::meant;
 use crate::{Edit, State};
 
 /// Steps of a shape that count as an object's own, for whoever changes many objects at once.
@@ -112,7 +113,8 @@ pub(super) fn list() -> Vec<Command> {
                     for id in alike_nodes(e, a)?.0 {
                         let mut node = e.node(&id)?;
                         for param in params(a)? {
-                            known(kind(&node.kind).and_then(|k| k.setting(&param)), &param)?;
+                            let known = kind(&node.kind).and_then(|k| k.setting(&param));
+                            ensure!(known.is_some(), "There is no setting {param}");
                             node.lock(&param, a.is("on"));
                         }
                         e.put_node(&id, node);
@@ -146,7 +148,10 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn known<'a>(setting: Option<&'a Setting>, param: &str) -> Result<&'a Setting> {
-    setting.ok_or_else(|| anyhow!("There is no setting {param}"))
+    setting.ok_or_else(|| {
+        let all = object_settings().flat_map(|(_, all)| all.iter().map(|s| &*s.id));
+        anyhow!("There is no setting {param}{}", meant(param, all))
+    })
 }
 
 /// What is said about a setting of an object, or of one of its constraints.
@@ -535,7 +540,10 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
 fn set_node(node: &mut Node, task: &Task, over: bool) -> Result<bool> {
     let kind = kind(&node.kind).ok_or_else(|| anyhow!("{} is of a type Orrastra doesn't have", node.kind))?;
     let s = kind.setting(&task.setting);
-    let s = s.ok_or_else(|| anyhow!("{} has no setting {}", kind.name, task.setting))?;
+    let s = s.ok_or_else(|| {
+        let have = meant(&task.setting, kind.settings.iter().map(|s| &*s.id));
+        anyhow!("{} has no setting {}{have}", kind.name, task.setting)
+    })?;
     free(
         &kind.name,
         &s.name,

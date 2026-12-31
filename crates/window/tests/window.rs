@@ -113,7 +113,7 @@ fn a_script_without_end_is_stopped_with_the_button() {
     s.key("Ctrl+A");
     s.write("while True: pass");
     s.key("Ctrl+Return");
-    while !s.window.desk().python().running() {
+    while s.window.desk().python().running().is_none() {
         s.step(vec![]);
     }
     // work goes on meanwhile
@@ -121,7 +121,7 @@ fn a_script_without_end_is_stopped_with_the_button() {
     s.until(|n| n.scene.objects().len() == 2);
     s.click_on("Stop");
     let began = std::time::Instant::now();
-    while s.window.desk().python().running() {
+    while s.window.desk().python().running().is_some() {
         s.step(vec![]);
         assert!(began.elapsed().as_secs() < 10);
     }
@@ -466,7 +466,7 @@ fn a_view_that_rests_is_sharp() {
 fn the_picture_is_the_same_on_a_new_card() {
     let mut s = Stage::new();
     s.hall();
-    s.window.look().panel = Some(orrastra_core::Panel::Nodes);
+    s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
     let (picture, size) = (s.step(vec![]), s.size);
     let mut camera = Camera::new(&s);
