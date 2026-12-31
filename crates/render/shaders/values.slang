@@ -4,7 +4,7 @@
 module values;
 import subject;
 
-static const uint SLOTS = 128, INSTRUCTIONS_MOST = 256, OCTAVES_MOST = 8;
+static const uint SLOTS = 256, INSTRUCTIONS_MOST = 256, OCTAVES_MOST = 8;
 
 public static const uint OPEN_PBR = 1;
 public static const uint THIN = 2;
@@ -65,7 +65,7 @@ static const uint RELIEF = 11;
 // The place that is asked, along the form's own axes.
 public struct Here { public float3 place, up, eye; public float wide; };
 
-static float v[SLOTS];
+static float v[SLOTS + 2];               // an instruction with three answers may begin at the last
 
 // Works out all of the material's numbers there, or only what says how open it is. Then `number` has them.
 public void work_out(Material* m, Here here, bool only_open)
@@ -97,8 +97,8 @@ float3 three_at(uint at) { return { v[at], v[at + 1], v[at + 2] }; }
 
 void step_of(uint2 told, Here here)
 {
-    uint does = told.x & 255, into = (told.x >> 8) & 127;
-    uint f0 = (told.x >> 16) & 127, f1 = (told.x >> 24) & 127, f2 = told.y & 127;
+    uint does = told.x & 255, into = (told.x >> 8) & 255;
+    uint f0 = (told.x >> 16) & 255, f1 = (told.x >> 24) & 255, f2 = told.y & 255;
     float a = v[f0], b = v[f1], c = v[f2];
     switch (does)
     {
@@ -115,11 +115,11 @@ void step_of(uint2 told, Here here)
     case NOISE:
     case RELIEF:
         float3 scale = three_at(f1), at = three_at(f0) * scale + three_at(f2);
-        uint octaves = uint(sane(v[(told.y >> 8) & 127], 0.0, float(OCTAVES_MOST)));
+        uint octaves = uint(sane(v[(told.y >> 8) & 255], 0.0, float(OCTAVES_MOST)));
         float3 slope, lost;
-        float high = octaves_of(at, scale, octaves, v[(told.y >> 16) & 127], here, does == RELIEF, slope, lost);
+        float high = octaves_of(at, scale, octaves, v[(told.y >> 16) & 255], here, does == RELIEF, slope, lost);
         if (does == NOISE) { v[into] = high; break; }
-        float much = v[(told.y >> 24) & 127];
+        float much = v[(told.y >> 24) & 255];
         for (uint k = 0; k < 3; k++) { v[into + k] += slope[k] * much; v[LOST + k] += lost[k] * much * much; }
         break;
     default: break;

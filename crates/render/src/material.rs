@@ -196,6 +196,13 @@ impl Material {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot(pub(crate) u8);
 
+impl Slot {
+    /// The second or the third of three.
+    pub fn part(self, k: u8) -> Slot {
+        Slot(self.0 + k)
+    }
+}
+
 /// Both models fill the same list. Where one has a number the other lacks, the other puts what changes nothing.
 macro_rules! slots {
     ($($(#[$about:meta])* $name:ident = $at:literal;)*) => {
@@ -254,7 +261,7 @@ slots! {
 
 pub(crate) const LOOK_SLOTS: usize = 55;
 /// Of the look, constants and what instructions keep.
-pub(crate) const SLOTS: usize = 128;
+pub(crate) const SLOTS: usize = 256;
 pub(crate) const INSTRUCTIONS_MOST: usize = 256;
 pub(crate) const OCTAVES_MOST: usize = 8;
 
@@ -295,6 +302,8 @@ pub struct Instructions {
     pub(crate) list: Vec<Instruction>,
     /// What is in the slots after the look's before the first instruction.
     pub(crate) kept: Vec<f32>,
+    /// Which of them never change: one that is asked for twice is kept once.
+    constant: Vec<Slot>,
     /// It asked for more than the programs have room for.
     pub(crate) too_many: bool,
 }
@@ -345,8 +354,17 @@ impl Instructions {
         self.add(does, into, from)
     }
 
+    /// A number that stays as it is: nothing may be [`Instructions::set`] there.
     pub fn number(&mut self, x: f32) -> Slot {
-        self.keep(&[x])
+        let same = |s: &&Slot| self.kept[s.0 as usize - LOOK_SLOTS].to_bits() == x.to_bits();
+        if let Some(slot) = self.constant.iter().find(same) {
+            return *slot;
+        }
+        let slot = self.keep(&[x]);
+        if !self.too_many {
+            self.constant.push(slot);
+        }
+        slot
     }
 
     pub fn plus(&mut self, a: Slot, b: Slot) -> Slot {
