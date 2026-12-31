@@ -158,6 +158,7 @@ public Asked camera_ray(View v, uint2 size, uint2 pixel, float2 inside, float2 l
     a.grows = v.kind == FLAT ? 0.0 : v.grows;
     a.time = time;
     a.any = false;
+    a.asks = true;
     return a;
 }
 

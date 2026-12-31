@@ -65,7 +65,7 @@ void make(uint i : SV_DispatchThreadID)
     Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
-    p.sample_state = sample;
+    p.sample_state = sample | ASKS;
     p.from = a.from;
     p.way = pack_way(a.way);
     p.near = a.near;
