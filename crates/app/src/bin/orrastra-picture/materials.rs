@@ -28,7 +28,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     };
     let card = Arc::new(Card::open_named(None, &asked.card)?);
     watch(&card, asked);
-    say(&format!("{}, {}\n{HEAD}", card.name(), card.driver()))?;
+    say(&format!("{}, {}\n", card.name(), card.driver()))?;
     let all = looks::many(200);
     let kind = |k: usize| all.iter().skip(k).step_by(5).cloned().collect::<Vec<Material>>();
     let rooms = [
@@ -51,6 +51,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
         "its programs were ready after {:.1} s\n",
         began.elapsed().as_secs_f32()
     ))?;
+    say(HEAD)?;
     // awake first, and then each once in turn and once the other way round
     let order = [0, 0, 1, 2, 3, 4, 5, 5, 4, 3, 2, 1, 0, 6];
     for (i, room) in order.into_iter().enumerate() {
