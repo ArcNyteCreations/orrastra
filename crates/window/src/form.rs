@@ -96,6 +96,7 @@ impl Inside {
         self.collection_box(ui, whole);
         self.color_menu(ui);
         self.report_box(ui, whole);
+        self.memory_box(ui, whole);
         self.messages_box(ui, whole);
         self.jobs_box(ui, whole);
         self.help_box(ui, whole);

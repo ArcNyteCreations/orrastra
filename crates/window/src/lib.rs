@@ -6,6 +6,7 @@ mod bars;
 mod form;
 mod layout;
 mod list;
+mod memory;
 mod messages;
 mod navigate;
 mod nodes;
@@ -41,6 +42,7 @@ use form::Form;
 pub use layout::Spot;
 use layout::{Layout, Placed};
 use list::{Destination, List};
+use memory::Memory;
 pub use messages::Cards;
 use messages::{Help, Said};
 use nodes::{NodeSheet, Nodes};
@@ -200,6 +202,7 @@ struct Inside {
     next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
     /// The list of undo steps is on screen.
     listing: bool,
+    memory: Memory,
     script: String,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
@@ -336,6 +339,8 @@ impl<T: Send + Sync + 'static> Worked<T> {
                         waker.used(old);
                         waker.wake();
                     }
+                    // what was lost on the disk is made again, and then this is done anew
+                    Err(e) if waker.engine().mend(&e) => {}
                     Err(e) => waker.tell(&format!("{e:#}"), true),
                 }
             },
@@ -433,6 +438,7 @@ impl Window {
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
                 listing: false,
+                memory: Memory::default(),
                 script: script::FIRST.into(),
                 leaving: None,
                 closed: false,

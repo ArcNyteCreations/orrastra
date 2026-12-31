@@ -2,15 +2,17 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use orrastra_geometry::{Bench, Domain};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{Name, Scene};
-use orrastra_store::{Block, Store, Sum};
+use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
 use crate::call::muted;
+use crate::kept::{self, LONG, blocks};
 use crate::plan::{Codes, How, Plan, Spec, Within};
 use crate::{Call, Data, Facts, Key, NodeCode, Sort, Time, Upstream};
 
@@ -21,6 +23,10 @@ const GRACE: Duration = Duration::from_millis(300);
 const BATCH: usize = 64;
 /// Results that are kept though nobody wants them now, for undo and for going back and forth.
 const SPARE: usize = 20_000;
+/// What each thread holds besides blocks when a node goes row by row: a few columns of one block.
+const PIECE: u64 = 2 << 20;
+/// How often something is worked out anew because a result before it was lost on the disk.
+const TRIES: u32 = 3;
 
 /// Something to be worked out.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -71,16 +77,18 @@ pub struct Results {
 /// Works out nodes on the workers of [`Jobs`], and keeps what came of them. Whoever wants something has a name, and what it
 /// wants next replaces what it wanted before. A copy is the same engine.
 #[derive(Clone)]
-pub struct Engine(Arc<Shared>);
+pub struct Engine(pub(crate) Arc<Shared>);
 
-struct Shared {
-    jobs: Jobs,
-    store: Store,
+pub(crate) struct Shared {
+    pub jobs: Jobs,
+    pub store: Store,
     codes: Codes,
     news: Box<dyn Fn() + Send + Sync>,
     number: AtomicU64,
     asked: Mutex<HashMap<Name, Asked>>, // held for a moment only, so the window can ask
     state: Mutex<State>,
+    /// To the thread that has results kept: something changed, and whether to do it at once.
+    changed: Sender<bool>,
 }
 
 /// What someone asked for and nobody has looked at yet.
@@ -90,11 +98,11 @@ struct Asked {
     planning: bool,
 }
 
-#[derive(Default)]
-struct State {
+pub(crate) struct State {
+    store: Store,
     whos: HashMap<Name, Who>,
     tasks: HashMap<Key, Task>,
-    made: HashMap<Key, Made>,
+    pub made: HashMap<Key, Made>,
     /// Quick ones that can be done now, by urgency.
     quick: [VecDeque<Key>; 5],
     /// Others that can, and get a job each.
@@ -113,20 +121,70 @@ struct State {
 }
 
 /// A result that is kept.
-struct Made {
-    data: Did,
+pub(crate) struct Made {
+    pub data: Did,
     used: u64,
+    /// How long it took, without what it is made from.
+    pub took: Duration,
+    /// It is on the disk for the next time, or was looked at for that.
+    pub kept: bool,
 }
 
-type Did = Result<Arc<[Data]>, Broke>;
+pub(crate) type Did = Result<Arc<[Data]>, Broke>;
 
-#[derive(Clone)]
-enum Broke {
+#[derive(Clone, Debug)]
+pub(crate) enum Broke {
     Here(Wrong),
     /// Something that comes into it.
     Before,
     /// Not its own fault: the disk was full, or the person stopped it. The next version tries again.
     Outside(Wrong),
+    /// Not over yet: it has to begin once more.
+    Again(Again),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Again {
+    /// This block is not there any more, so all that has it has to be made again.
+    Lost(Sum),
+    /// Once there is room for so many bytes.
+    Room(u64),
+    /// It was not kept after all.
+    Gone,
+}
+
+impl std::fmt::Display for Broke {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Broke::Here(why) | Broke::Outside(why) => why.fmt(f),
+            Broke::Before | Broke::Again(_) => f.write_str("something it needs is not there"),
+        }
+    }
+}
+
+impl std::error::Error for Broke {}
+
+impl Broke {
+    fn of(e: &anyhow::Error) -> Broke {
+        let why = || Wrong::Failed(format!("{e:#}").into());
+        for e in e.chain() {
+            if let Some(Lost(sum)) = e.downcast_ref() {
+                return Broke::Again(Again::Lost(*sum));
+            }
+            if let Some(NoRoom(bytes)) = e.downcast_ref() {
+                return Broke::Again(Again::Room(*bytes));
+            }
+            match e.downcast_ref::<Broke>() {
+                Some(Broke::Again(again)) => return Broke::Again(*again),
+                Some(Broke::Outside(_)) => return Broke::Outside(why()),
+                _ => {}
+            }
+            if e.is::<std::io::Error>() || e.is::<TooMuch>() {
+                return Broke::Outside(why());
+            }
+        }
+        Broke::Here(why())
+    }
 }
 
 /// Something that is not worked out yet.
@@ -139,6 +197,12 @@ struct Task {
     /// What waits for it.
     after: Vec<Key>,
     job: Option<Arc<Job>>,
+    /// It is on the disk and only has to be read, so it waits for no input.
+    kept: bool,
+    /// The memory it turned out to need.
+    asks: u64,
+    /// How often it began anew because something was lost.
+    tries: u32,
     /// When its job ends in any case, because only an old version needs it.
     until: Option<Instant>,
 }
@@ -189,15 +253,20 @@ impl Engine {
         more: &'static [NodeCode],
         news: impl Fn() + Send + Sync + 'static,
     ) -> Engine {
-        Engine(Arc::new(Shared {
+        let (changed, changes) = channel();
+        let engine = Engine(Arc::new(Shared {
             jobs: jobs.clone(),
             store: store.clone(),
             codes: Arc::new(crate::codes().chain(more).map(|c| (c.of, c)).collect()),
             news: Box::new(news),
             number: AtomicU64::new(0),
             asked: Mutex::default(),
-            state: Mutex::default(),
-        }))
+            state: Mutex::new(State::new(store)),
+            changed,
+        }));
+        let mine = Arc::downgrade(&engine.0);
+        std::thread::spawn(move || kept::keeper(&mine, &changes));
+        engine
     }
 
     /// Asks for what `wants` finds in this version of the scene, in place of what `who` wanted before. Takes no time here.
@@ -234,17 +303,12 @@ impl Engine {
         self.0.number.load(Ordering::Acquire)
     }
 
-    /// How many bytes of results are in memory.
-    pub fn held(&self) -> u64 {
-        self.0.store.held()[0]
-    }
-
     /// The newest there is for someone. Goes through all they want, so for jobs.
     pub fn results(&self, who: &str) -> Arc<Results> {
         self.state().results(who)
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.0.state)
     }
 
@@ -287,6 +351,7 @@ impl Engine {
             (want, spec)
         });
         let wants: Vec<_> = specs.collect();
+        self.0.store.look();
         let mut state = self.state();
         let (old, hurry) = state.begin(name, next.version, next.urgency, wants, plan);
         self.0.jobs.hurry(&hurry, next.urgency);
@@ -337,14 +402,18 @@ impl Engine {
                     break;
                 };
                 let inputs = state.inputs(&key);
-                let Some(task) = state.tasks.get(&key) else { continue }; // nobody needs it any more
+                // nobody needs it any more, or something it needs was lost meanwhile
+                let Some(task) = state.tasks.get(&key).filter(|t| t.missing == 0) else {
+                    continue;
+                };
                 batch.push((key, task.number, task.spec.clone(), inputs));
             }
         }
         let batch: Vec<_> = batch
             .into_iter()
             .map(|(key, number, spec, inputs)| {
-                (key, number, Some(inputs.and_then(|i| self.work_out(&spec, &i, &bench))))
+                let did = inputs.and_then(|i| self.work_out(&spec, &i, &bench));
+                (key, number, Some(did), Duration::ZERO)
             })
             .collect();
         self.done(batch);
@@ -359,24 +428,35 @@ impl Engine {
             key,
             number: task.number,
             did: None,
+            began: Instant::now(),
         };
         let name = match &spec.how {
             How::Code { kind, .. } => kind.name.clone(),
             _ => spec.node.clone(),
         };
+        let kept = task.kept;
         let work = move |job: &Arc<Job>| {
             let mut ends = ends;
+            ends.began = Instant::now();
             let bench = Bench {
                 job: job.clone(),
                 store: ends.engine.0.store.clone(),
             };
-            let did = inputs.and_then(|inputs| ends.engine.work_out(&spec, &inputs, &bench));
+            let did = match kept {
+                true => kept::read(&bench.store, &ends.key).map_err(|_| Broke::Again(Again::Gone)),
+                false => inputs.and_then(|inputs| {
+                    bench.store.make_room().map_err(|e| Broke::of(&e))?;
+                    ends.engine.work_out(&spec, &inputs, &bench)
+                }),
+            };
             if did.is_ok() || !job.stopped() {
                 ends.did = Some(did);
             }
             Ok(())
         };
-        let job = self.0.jobs.start("", &name, task.urgency, work, |_| {});
+        let few = (PIECE * self.0.jobs.threads() as u64).min(self.0.store.budget().most() / 4);
+        let asks = if kept { 0 } else { task.asks.max(few) };
+        let job = self.0.jobs.start_asking(asks, &name, task.urgency, work);
         if let Some(until) = task.until {
             job.stop_at(until);
         }
@@ -385,20 +465,37 @@ impl Engine {
 
     /// Takes in what came of these, starts what waited for them, and tells whoever wants to know. Nothing came of one that was
     /// stopped.
-    fn done(&self, all: Vec<(Key, u64, Option<Did>)>) {
+    fn done(&self, all: Vec<(Key, u64, Option<Did>, Duration)>) {
         let mut state = self.state();
         let mut whos = HashSet::new();
-        for (key, number, did) in all {
-            whos.extend(state.done(key, number, did));
+        let mut long = Duration::ZERO;
+        for (key, number, did, took) in all {
+            long = long.max(took);
+            whos.extend(state.done(key, number, did, took));
         }
         self.go_on(&mut state);
         let news = state.news(whos);
-        let gone = state.sweep(self.0.store.hold());
+        let gone = state.sweep(self.0.store.budget().most());
         drop(state);
         drop(gone);
+        if long > Duration::ZERO {
+            let _ = self.0.changed.send(long > LONG);
+        }
         if news {
             self.tell();
         }
+    }
+
+    /// For whoever reads results and got this error. When a block was lost on the disk, it is made again, and there is news once
+    /// it is there. Says whether that was it.
+    pub fn mend(&self, e: &anyhow::Error) -> bool {
+        let Broke::Again(why @ Again::Lost(_)) = Broke::of(e) else {
+            return false;
+        };
+        let mut state = self.state();
+        state.again(None, why);
+        self.go_on(&mut state);
+        true
     }
 
     /// What came of something, if that is kept.
@@ -412,18 +509,11 @@ impl Engine {
     }
 
     pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>) {
-        self.state().keep(key, Ok(data.clone()));
+        self.state().keep(key, Ok(data.clone()), Duration::ZERO);
     }
 
-    /// Works something out in this thread. The error says why not.
-    pub(crate) fn work(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Result<Arc<[Data]>, String> {
-        self.work_out(spec, inputs, bench).map_err(|e| match e {
-            Broke::Here(why) | Broke::Outside(why) => why.to_string(),
-            Broke::Before => String::new(),
-        })
-    }
-
-    fn work_out(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
+    /// Works something out in this thread.
+    pub(crate) fn work_out(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
         let did = catch_unwind(AssertUnwindSafe(|| self.data(spec, inputs, bench)));
         did.unwrap_or_else(|_| Err(Broke::Here(Wrong::Failed("Something in it broke".into()))))
     }
@@ -467,13 +557,7 @@ impl Engine {
                 needs.and_then(|()| if *is_muted { muted(&call) } else { (code.work)(&call) })
             }
         };
-        did.map(Arc::from).map_err(|e| {
-            let why = Wrong::Failed(format!("{e:#}").into());
-            match e.chain().any(|e| e.is::<std::io::Error>()) {
-                true => Broke::Outside(why),
-                false => Broke::Here(why),
-            }
-        })
+        did.map(Arc::from).map_err(|e| Broke::of(&e))
     }
 }
 
@@ -540,17 +624,52 @@ struct Ends {
     key: Key,
     number: u64,
     did: Option<Did>,
+    began: Instant,
 }
 
 impl Drop for Ends {
     fn drop(&mut self) {
         if !self.engine.0.jobs.over() {
-            self.engine.done(vec![(self.key, self.number, self.did.take())]);
+            let took = self.began.elapsed();
+            self.engine.done(vec![(self.key, self.number, self.did.take(), took)]);
         }
     }
 }
 
 impl State {
+    fn new(store: &Store) -> State {
+        State {
+            store: store.clone(),
+            whos: HashMap::new(),
+            tasks: HashMap::new(),
+            made: HashMap::new(),
+            quick: Default::default(),
+            ready: vec![],
+            outside: HashSet::new(),
+            helpers: 0,
+            count: 0,
+            blocks: HashMap::new(),
+            bytes: 0,
+            swept: 0,
+            spent: vec![],
+        }
+    }
+
+    /// What everybody wants now.
+    pub fn wanted(&self) -> impl Iterator<Item = &Arc<Spec>> {
+        let rounds = self.whos.values().filter_map(|who| who.rounds.back());
+        rounds.flat_map(|r| &r.wants).map(|(_, spec)| spec)
+    }
+
+    /// The nodes that someone wants now.
+    pub fn newest(&self, who: &str) -> impl Iterator<Item = (&Name, &Arc<Spec>)> {
+        let round = self.whos.get(who).and_then(|who| who.rounds.back());
+        round
+            .into_iter()
+            .flat_map(|r| &r.wants)
+            .map(|(want, spec)| (&want.node, spec))
+    }
+
     fn next(&mut self) -> u64 {
         self.count += 1;
         self.count
@@ -572,64 +691,7 @@ impl State {
             }
         }
         let number = self.next();
-        let (mut needs, mut order) = (HashSet::new(), vec![]);
-        let mut left: Vec<Arc<Spec>> = wants.iter().map(|(_, s)| s.clone()).collect();
-        while let Some(spec) = left.pop() {
-            if let Some(made) = self.made.get_mut(&spec.key) {
-                made.used = number;
-            } else if needs.insert(spec.key) {
-                left.extend(spec.inputs.iter().filter(|_| spec.waits()).map(|(_, s, _)| s.clone()));
-                order.push(spec);
-            }
-        }
-        let (mut new, mut hurry) = (vec![], vec![]);
-        for spec in &order {
-            if let Some(task) = self.tasks.get_mut(&spec.key) {
-                let more = urgency < task.urgency;
-                (task.until, task.urgency) = (None, task.urgency.min(urgency));
-                match &task.job {
-                    Some(job) => hurry.push(job.clone()),
-                    // it is in a slower line already
-                    None if more && task.missing == 0 && spec.quick() => {
-                        self.quick[urgency as usize].push_back(spec.key)
-                    }
-                    None => {}
-                }
-                continue;
-            }
-            let number = self.next();
-            let task = Task {
-                number,
-                spec: spec.clone(),
-                urgency,
-                missing: 0,
-                after: vec![],
-                job: None,
-                until: None,
-            };
-            self.tasks.insert(spec.key, task);
-            new.push(spec);
-        }
-        for spec in new {
-            let before: HashSet<Key> = spec
-                .inputs
-                .iter()
-                .filter(|_| spec.waits())
-                .map(|(_, s, _)| s.key)
-                .collect();
-            let mut missing = 0;
-            for key in before {
-                if let Some(task) = self.tasks.get_mut(&key) {
-                    task.after.push(spec.key);
-                    missing += 1;
-                }
-            }
-            self.tasks.get_mut(&spec.key).expect("just put in").missing = missing;
-            if missing == 0 {
-                self.can_go(spec.key);
-            }
-        }
-
+        let (needs, hurry) = self.need(wants.iter().map(|(_, s)| s.clone()).collect(), urgency);
         let who = self.whos.entry(name.clone()).or_default();
         let round = Round {
             number,
@@ -655,6 +717,72 @@ impl State {
         old.iter().for_each(|round| self.let_go(round));
         self.limit(name);
         (old, hurry)
+    }
+
+    /// Sees that these are worked out, with all they need: gives the keys of what is not there, and the jobs that someone waits
+    /// for now.
+    fn need(&mut self, mut left: Vec<Arc<Spec>>, urgency: Urgency) -> (HashSet<Key>, Vec<Arc<Job>>) {
+        let number = self.next();
+        let (mut needs, mut order) = (HashSet::new(), vec![]);
+        while let Some(spec) = left.pop() {
+            if let Some(made) = self.made.get_mut(&spec.key) {
+                made.used = number;
+            } else if needs.insert(spec.key) {
+                let kept = match self.tasks.get(&spec.key) {
+                    Some(task) => task.kept,
+                    None => !spec.quick() && self.store.has(spec.key.bytes()),
+                };
+                let waits = spec.waits() && !kept;
+                left.extend(spec.inputs.iter().filter(|_| waits).map(|(_, s, _)| s.clone()));
+                order.push((spec, kept));
+            }
+        }
+        let (mut new, mut hurry) = (vec![], vec![]);
+        for (spec, kept) in &order {
+            if let Some(task) = self.tasks.get_mut(&spec.key) {
+                let more = urgency < task.urgency;
+                (task.until, task.urgency) = (None, task.urgency.min(urgency));
+                match &task.job {
+                    Some(job) => hurry.push(job.clone()),
+                    // it is in a slower line already
+                    None if more && task.missing == 0 && spec.quick() => {
+                        self.quick[urgency as usize].push_back(spec.key)
+                    }
+                    None => {}
+                }
+                continue;
+            }
+            let number = self.next();
+            let task = Task {
+                number,
+                spec: spec.clone(),
+                urgency,
+                missing: 0,
+                after: vec![],
+                job: None,
+                kept: *kept,
+                asks: 0,
+                tries: 0,
+                until: None,
+            };
+            self.tasks.insert(spec.key, task);
+            new.push((spec, spec.waits() && !kept));
+        }
+        for (spec, waits) in new {
+            let before: HashSet<Key> = spec.inputs.iter().filter(|_| waits).map(|(_, s, _)| s.key).collect();
+            let mut missing = 0;
+            for key in before {
+                if let Some(task) = self.tasks.get_mut(&key) {
+                    task.after.push(spec.key);
+                    missing += 1;
+                }
+            }
+            self.tasks.get_mut(&spec.key).expect("just put in").missing = missing;
+            if missing == 0 {
+                self.can_go(spec.key);
+            }
+        }
+        (needs, hurry)
     }
 
     /// What only the older of two versions needs ends when that one's time is over.
@@ -720,7 +848,8 @@ impl State {
     }
 
     fn inputs(&self, key: &Key) -> Result<Vec<Arc<[Data]>>, Broke> {
-        let Some(spec) = self.tasks.get(key).map(|t| &t.spec).filter(|s| s.waits()) else {
+        let task = self.tasks.get(key).filter(|task| task.spec.waits() && !task.kept);
+        let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
         let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
@@ -731,15 +860,26 @@ impl State {
     }
 
     /// Something is done, or was stopped. Gives who hears of it.
-    fn done(&mut self, key: Key, number: u64, did: Option<Did>) -> Vec<Name> {
+    fn done(&mut self, key: Key, number: u64, did: Option<Did>, took: Duration) -> Vec<Name> {
         let Some(task) = self.tasks.get_mut(&key) else {
             if let Some(Ok(data)) = did {
-                self.keep(key, Ok(data)); // nobody waits for it, but it is there
+                self.keep(key, Ok(data), took); // nobody waits for it, but it is there
             }
             return vec![];
         };
         let mine = task.number == number;
+        let was_kept = task.kept;
         let did = match did {
+            Some(Err(Broke::Again(Again::Lost(_)))) if mine && task.tries == TRIES => Err(Broke::Outside(
+                Wrong::Failed("The disk loses results again and again".into()),
+            )),
+            Some(Err(Broke::Again(why))) => {
+                if mine {
+                    let task = self.tasks.remove(&key).expect("it is there");
+                    self.again(Some(task), why);
+                }
+                return vec![];
+            }
             Some(did) if mine || did.is_ok() => did,
             None if mine => {
                 let limited = task.job.take().is_some_and(|job| job.limited());
@@ -770,7 +910,10 @@ impl State {
         if again {
             self.outside.insert(key);
         }
-        self.keep(key, did);
+        self.keep(key, did, took);
+        if was_kept && let Some(made) = self.made.get_mut(&key) {
+            made.kept = true;
+        }
         for next in task.after {
             if let Some(next_task) = self.tasks.get_mut(&next) {
                 next_task.missing -= 1;
@@ -804,6 +947,67 @@ impl State {
         whos
     }
 
+    /// Begins a task anew, with all it needs that is not there any more. Without one, what somebody wants and is lost.
+    fn again(&mut self, mut task: Option<Task>, why: Again) {
+        let mut gone = HashSet::new();
+        match (why, &mut task) {
+            (Again::Gone, Some(task)) => self.store.forget(task.spec.key.bytes()),
+            (Again::Room(bytes), Some(task)) => task.asks = task.asks.max(bytes),
+            (Again::Gone | Again::Room(_), None) => {}
+            (Again::Lost(sum), task) => {
+                task.iter_mut().for_each(|task| task.tries += 1);
+                let has = |made: &Made| {
+                    made.data
+                        .iter()
+                        .any(|d| blocks(d).any(|b| b.sum() == sum || b.is_lost()))
+                };
+                gone.extend(self.made.iter().filter(|(_, made)| has(made)).map(|(key, _)| *key));
+                for key in &gone {
+                    self.store.forget(key.bytes());
+                    let made = self.made.remove(key).expect("just seen");
+                    self.uncount(&made.data);
+                }
+            }
+        }
+        // others that did not begin yet and counted on what is gone
+        let counted = |task: &Task| task.job.is_none() && task.spec.waits() && !task.kept;
+        let mut others: Vec<(Key, HashSet<Key>)> = vec![];
+        let urgency = task.as_ref().map_or(Urgency::View, |task| task.urgency);
+        let mut specs: Vec<Arc<Spec>> = task.iter().map(|task| task.spec.clone()).collect();
+        if let Again::Lost(_) = why {
+            let nowhere = |s: &&Arc<Spec>| !self.made.contains_key(&s.key) && !self.tasks.contains_key(&s.key);
+            specs.extend(self.wanted().filter(nowhere).cloned());
+        }
+        let mut waiting: HashSet<Key> = specs.iter().map(|s| s.key).collect();
+        for (key, other) in self.tasks.iter().filter(|(_, task)| !gone.is_empty() && counted(task)) {
+            let lost = other.spec.inputs.iter().filter(|(_, from, _)| gone.contains(&from.key));
+            let lost: Vec<_> = lost.map(|(_, from, _)| from.clone()).collect();
+            if !lost.is_empty() {
+                waiting.insert(*key);
+                others.push((*key, lost.iter().map(|s| s.key).collect()));
+                specs.extend(lost);
+            }
+        }
+        let (needs, _) = self.need(specs, urgency);
+        if let Some(mut task) = task {
+            let new = self.tasks.get_mut(&task.spec.key).expect("it is needed");
+            (new.asks, new.tries, new.until) = (task.asks, task.tries, task.until);
+            new.after.append(&mut task.after);
+        }
+        for (other, lost) in &others {
+            for from in lost {
+                self.tasks.get_mut(from).expect("it is needed").after.push(*other);
+            }
+            self.tasks.get_mut(other).expect("it waits").missing += lost.len();
+        }
+        for round in self.whos.values_mut().flat_map(|who| &mut who.rounds) {
+            let wanted = round.wants.iter().any(|(_, s)| waiting.contains(&s.key));
+            if wanted || !round.needs.is_disjoint(&waiting) {
+                round.needs.extend(&needs);
+            }
+        }
+    }
+
     /// The versions that needed this and are not the newest end here.
     fn give_up(&mut self, key: &Key) -> Vec<Name> {
         let mut gone = vec![];
@@ -814,8 +1018,8 @@ impl State {
         vec![]
     }
 
-    fn keep(&mut self, key: Key, data: Did) {
-        for block in blocks(&data) {
+    fn keep(&mut self, key: Key, data: Did, took: Duration) {
+        for block in data.iter().flat_map(|d| blocks(d)) {
             let known = self.blocks.entry(block.sum()).or_insert((0, block.len() as u64));
             if known.0 == 0 {
                 self.bytes += known.1;
@@ -823,13 +1027,19 @@ impl State {
             known.0 += 1;
         }
         let used = self.next();
-        if let Some(old) = self.made.insert(key, Made { data, used }) {
+        let made = Made {
+            data,
+            used,
+            took,
+            kept: false,
+        };
+        if let Some(old) = self.made.insert(key, made) {
             self.uncount(&old.data);
         }
     }
 
     fn uncount(&mut self, data: &Did) {
-        for block in blocks(data) {
+        for block in data.iter().flat_map(|d| blocks(d)) {
             let known = self.blocks.get_mut(&block.sum()).expect("it was counted");
             known.0 -= 1;
             if known.0 == 0 {
@@ -921,14 +1131,6 @@ impl State {
         });
         who.results.clone()
     }
-}
-
-fn blocks(data: &Did) -> impl Iterator<Item = &Block> {
-    let geometry = data.iter().flat_map(|d| d.iter()).filter_map(|d| match d {
-        Data::Geometry(geometry) => Some(geometry.blocks()),
-        _ => None,
-    });
-    geometry.flatten()
 }
 
 impl Who {

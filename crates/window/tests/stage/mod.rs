@@ -41,7 +41,11 @@ impl TreeChangeHandler for Quiet {
 
 impl Stage {
     pub fn new() -> Stage {
-        Stage::with(Window::new(Desk::open(|| {})))
+        Stage::of(Desk::open(|| {}))
+    }
+
+    pub fn of(desk: Desk) -> Stage {
+        Stage::with(Window::new(desk))
     }
 
     pub fn with(window: Window) -> Stage {

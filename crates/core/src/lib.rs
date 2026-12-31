@@ -10,6 +10,7 @@ mod edit;
 mod family;
 mod folders;
 mod look;
+mod memory;
 mod outliner;
 mod practice;
 mod preferences;
@@ -29,7 +30,9 @@ pub use folders::Folders;
 pub use look::{
     Alone, Arrange, Colors, Editor, Kinds, Look, Navigation, Opens, Seen, Shading, Task, Through, View, Ways,
 };
+pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
+pub use orrastra_store::size;
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
