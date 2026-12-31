@@ -48,6 +48,7 @@ pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> 
         ColumnKind::Real(n) => ("f", n),
         ColumnKind::Whole => ("q", 1),
         ColumnKind::Yes => ("?", 1),
+        ColumnKind::Text => bail!("{name} holds text, and a script can only read numbers so far"),
     };
     let blocks = column.blocks();
     let rows = shape.rows(kind(domain)).many() as i64;
@@ -89,6 +90,7 @@ fn written_out(column: &Column, rows: i64, size: usize) -> Result<Value> {
                 all.extend(all_of.map(|b| Value::Int(i64::from_ne_bytes(*b))));
             }
             ColumnKind::Yes => all.extend(bytes.iter().map(|b| Value::Bool(*b != 0))),
+            ColumnKind::Text => bail!("It holds text, and a script can only read numbers so far"),
         }
     }
     if size > 1 {
@@ -106,6 +108,7 @@ pub(crate) fn list_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) ->
             ColumnKind::Real(_) => "vector",
             ColumnKind::Whole => "whole number",
             ColumnKind::Yes => "yes or no",
+            ColumnKind::Text => "text",
         };
         let has = columns(&shape, name).into_iter().map(|(n, c)| (n, size(&c).into()));
         let said = [

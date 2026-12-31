@@ -84,10 +84,11 @@ fn look(engine: &Engine, card: &str, shot: &Shot) -> Result<AiPicture> {
         .sqrt()
         .max(1.0);
     let [rows, columns] = RAYS.map(|n| ((n as f64 / less) as usize).max(3));
+    let near = camera.wide(1.0 / rows as f64); // a line or a point is seen from the ray that goes nearest to it
     for (row, column) in (0..rows).flat_map(|r| (0..columns).map(move |c| (r, c))) {
         let [x, y] = [(column, columns), (row, rows)].map(|(i, n)| (i as f64 + 0.5) / n as f64);
         let [from, way] = camera.ray([(x * 2.0 - 1.0) * wide, 1.0 - y * 2.0]);
-        if let Some((_, part)) = parts.hit_of(from, way, |_| true) {
+        if let Some((_, part)) = parts.hit_of(from, way, near, |_| true) {
             let (many, at) = hits.entry(&part.object).or_default();
             *many += 1;
             *at = [at[0] + x, at[1] + y];

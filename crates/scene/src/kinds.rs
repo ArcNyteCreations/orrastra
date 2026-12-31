@@ -27,6 +27,14 @@ pub struct Socket {
     pub many: bool,
 }
 
+impl Socket {
+    /// Whether what is wired in here only stands in places that something else gives. When it is lost the places stay: its wire
+    /// is kept, and a box with its name stands there until something else is wired in.
+    pub fn keeps_places(&self) -> bool {
+        &*self.id == "things"
+    }
+}
+
 /// One setting of a node, or one input of a command.
 #[derive(Clone, Debug)]
 pub struct Setting {

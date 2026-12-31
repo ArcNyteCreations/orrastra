@@ -8,7 +8,7 @@ use orrastra_core::{Addon, Args, Ask, Command, PanelRow, STEPS, custom_values};
 use orrastra_nodes::{Facts, Time, places};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, constraint_of,
-    kind, lengths, object_settings, unit_settings,
+    is_id, kind, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -144,7 +144,15 @@ fn size(facts: &Facts, unit: &Unit) -> String {
         1 => format!("1 {one}"),
         _ => format!("{} {more}", grouped(x)),
     };
-    let mut text = many(facts.points, "point", "points");
+    let mut text = match (facts.points - facts.copies, facts.copies) {
+        (0, copies @ 1..) => many(copies, "copy", "copies"),
+        (points, 0) => many(points, "point", "points"),
+        (points, copies) => format!(
+            "{}, {}",
+            many(copies, "copy", "copies"),
+            many(points, "point", "points")
+        ),
+    };
     if facts.faces > 0 {
         text += &format!(", {}", many(facts.faces, "face", "faces"));
     }
@@ -1648,11 +1656,6 @@ impl<'a> Lines<'a> {
         let same = |l: &&Line| matches!(l, Line::Head { of: Of::Node(other, n, _), .. } if n.kind == node.kind && *other != id);
         self.all.iter().filter(same).count()
     }
-}
-
-/// Whether it was drawn by chance, and so says nothing to a person.
-pub fn is_id(name: &str) -> bool {
-    name.starts_with('~')
 }
 
 /// What people call a type of node.

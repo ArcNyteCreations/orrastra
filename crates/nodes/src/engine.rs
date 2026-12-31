@@ -583,12 +583,13 @@ impl Engine {
 }
 
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
-    let Data::Geometry(geometry) = data else {
+    let (Data::Geometry(geometry) | Data::Objects(geometry)) = data else {
         return Ok(Data::Nothing);
     };
     let many = |domain| geometry.rows(domain).many();
     Ok(Data::Facts(Facts {
         points: many(Domain::Point),
+        copies: geometry.copied(bench)?.many(),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
@@ -882,10 +883,21 @@ impl State {
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
-            Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-            _ => Err(Broke::Before),
-        });
+        let keeps_places = |into: usize| match &spec.how {
+            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            _ => false,
+        };
+        let made = spec
+            .inputs
+            .iter()
+            .map(|(into, from, out)| match self.made.get(&from.key) {
+                Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
+                // not when it is to be tried again
+                Some(_) if keeps_places(*into) && !self.outside.contains(&from.key) => {
+                    Ok(vec![Data::Lost(from.title.clone()); out + 1].into())
+                }
+                _ => Err(Broke::Before),
+            });
         made.collect()
     }
 

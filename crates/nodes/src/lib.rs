@@ -7,6 +7,7 @@ mod channels;
 mod engine;
 mod kept;
 mod key;
+mod language;
 mod moves;
 mod plan;
 mod points;
@@ -23,6 +24,7 @@ pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use kept::Big;
 pub use key::Key;
+pub use language::Expression;
 pub use orrastra_scene::Time;
 pub use upstream::{Given, Upstream};
 
@@ -33,9 +35,23 @@ pub enum Data {
     Nothing,
     Value(Formula),
     Field(Arc<Shape>),
+    /// How to turn and move something: the rows of a matrix, each number a formula.
+    Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
+    Text(Arc<str>),
+    Bundle(Arc<Bundle>),
+    /// Things for the solvers, one for each point: its attributes say what it is.
+    Objects(Arc<Geometry>),
     Facts(Facts),
+    /// What should be here is gone or can't be worked out. It was called so.
+    Lost(Arc<str>),
 }
+
+/// Four rows of four numbers.
+pub type Matrix = [[Formula; 4]; 4];
+
+/// Things by name, in the order they were put in.
+pub type Bundle = Vec<(Arc<str>, Data)>;
 
 impl From<Geometry> for Data {
     fn from(geometry: Geometry) -> Data {
@@ -47,6 +63,8 @@ impl From<Geometry> for Data {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Facts {
     pub points: u64,
+    /// So many of the points stand for a copy of something.
+    pub copies: u64,
     pub corners: u64,
     pub faces: u64,
     pub bounds: Option<[[f32; 3]; 2]>,
@@ -54,7 +72,6 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [moves::CODES, points::CODES, shapes::CODES, values::CODES]
-        .into_iter()
-        .flatten()
+    let all = points::CODES.iter().chain(values::CODES).copied();
+    all.chain([moves::CODES, shapes::CODES]).flatten()
 }

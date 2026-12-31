@@ -2,18 +2,35 @@
 //! Attributes as another part of the geometry sees them, as Blender does it: a face gets the average of its corners, a point
 //! the average of the corners that use it.
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use crate::Bench;
-use crate::column::{Column, Cuts};
+use crate::column::{Column, ColumnKind, Cuts};
 use crate::geometry::{Domain, Geometry};
 
 impl Geometry {
+    /// Whether [`Geometry::seen_from`] gives something.
+    pub(crate) fn has(&self, domain: Domain, name: &str) -> bool {
+        match self.found_from(domain, name) {
+            Some((Domain::Whole, _)) if name == "N" => domain == Domain::Whole || self.faces.many() > 0,
+            Some(_) => true,
+            None => name == "N" && self.faces.many() > 0,
+        }
+    }
+
+    /// An attribute, or a group by its name, and where it is, first here, then elsewhere.
+    fn found_from(&self, domain: Domain, name: &str) -> Option<(Domain, &Column)> {
+        let order = [domain, Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
+        order.into_iter().find_map(|d| {
+            let rows = self.rows(d);
+            Some((d, rows.get(name).or_else(|| rows.group(name).filter(|_| name != "N"))?))
+        })
+    }
+
     /// An attribute for each row of this domain, from there or from where it is. `N`, which way things face, is worked out from
     /// the faces when it is no attribute.
-    pub(crate) fn seen_from(&self, bench: &Bench, domain: Domain, name: &str) -> Result<Option<Column>> {
-        let order = [domain, Domain::Point, Domain::Corner, Domain::Face, Domain::Whole];
-        let known = order.into_iter().find_map(|d| Some((d, self.rows(d).get(name)?)));
+    pub fn seen_from(&self, bench: &Bench, domain: Domain, name: &str) -> Result<Option<Column>> {
+        let known = self.found_from(domain, name);
         if name == "N" {
             return match known.filter(|(d, _)| *d != Domain::Whole || domain == Domain::Whole) {
                 Some((from, column)) => {
@@ -25,10 +42,16 @@ impl Geometry {
             };
         }
         let Some((from, column)) = known else { return Ok(None) };
+        ensure!(
+            column.kind != ColumnKind::Text,
+            "{name} holds text on each {}, not numbers",
+            from.said()
+        );
         self.carried(bench, column, from, domain).map(Some)
     }
 
-    fn carried(&self, bench: &Bench, column: &Column, from: Domain, to: Domain) -> Result<Column> {
+    /// A column of one domain as another sees it.
+    pub fn carried(&self, bench: &Bench, column: &Column, from: Domain, to: Domain) -> Result<Column> {
         if from == to {
             return Ok(column.clone());
         }
@@ -86,7 +109,8 @@ impl Geometry {
         8 * size as u64 * self.rows(domain).many() + 16 * self.corners.many()
     }
 
-    fn face_of_corners(&self) -> Result<Vec<u64>> {
+    /// For each corner its face. Ask [`Bench::needs`] for 8 bytes each first.
+    pub fn face_of_corners(&self) -> Result<Vec<u64>> {
         let starts = self.starts()?;
         let mut all = Vec::with_capacity(self.corners.many() as usize);
         for (face, ends) in starts.windows(2).enumerate() {
@@ -166,7 +190,7 @@ fn facing(bench: &Bench, column: &Column, cuts: &Cuts) -> Result<Column> {
         })?;
         store.put(bytemuck::cast_slice(&new))
     })?;
-    Ok(Column::from_blocks(crate::ColumnKind::Real(3), blocks))
+    Ok(Column::from_blocks(ColumnKind::Real(3), blocks))
 }
 
 /// The average of the rows that go to each place, 0 where none do.

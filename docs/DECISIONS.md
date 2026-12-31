@@ -51,6 +51,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **What is lost stands as a box in its places** (stage 2), 0.2 m high, with its name in the view. Other things keep their places and what they are. Blender drops the copies.
+- **Copies made real are a thousand million points at most** (stage 2). Past that the node says so and asks to keep them as copies, before the disk fills up.
+- **A whole number that goes through a formula has 32 bits as a number with a point** (stage 2), as in the old app: from 16.7 million on, neighbors come out the same. Row numbers of our own and ids have 64 bits.
 - **A scene is readable text, and only big data goes elsewhere** (stage 2). A small change to a scene with 1 GB of data then writes a small file, and older versions cost little.
 - **Data is never deleted by itself** (stage 2). *Clean Up* shows what nothing uses and asks. Blender drops unused things at a save, which has cost people work.
 - **A scene sent as one file is unpacked when it is opened** (stage 2), into a folder beside it, and one goes on there. Saving inside a zip would write all of it each time, and two copies of one picture would go their own ways.
@@ -110,5 +113,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **How "the same" is judged for pictures against the old app's** (stage 3).
+- **A picture of a million copies on the software driver takes seconds**, and what it takes on a real card is not measured. Copies far away are drawn in full; simpler ones come with huge scenes (piece 21).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

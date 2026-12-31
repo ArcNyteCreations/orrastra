@@ -120,7 +120,7 @@ impl Spot {
         empties.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
 
         let [from, way] = self.camera.ray(self.at);
-        let hits = self.parts.hits(from, way, |p| self.counts(p));
+        let hits = self.parts.hits(from, way, self.camera.wide(near), |p| self.counts(p));
         let mut shapes: Vec<(f64, &Name)> = hits.iter().map(|(far, p)| (*far, &p.object)).collect();
         let is_small = |part: &Part| {
             let [low, high] = eye.bounds(part)?;
