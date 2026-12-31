@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Everything that is done to a scene goes to disk while it is done, on a thread of its own, so a crash or a power cut loses
-//! five seconds at most, and mostly far less. The scene's thread only hands over states, which cost nothing to keep. What lies on disk, and how it is
-//! read again, is in `sessions.rs`.
+//! Everything that is done to a scene goes to disk while it is done, on a thread of its own, so a crash or a power cut loses five
+//! seconds at most, and mostly far less. The disk may take 2.4 seconds for each forcing then; a slower one loses more. The scene's
+//! thread only hands over states, which cost nothing to keep. What lies on disk, and how it is read again, is in `sessions.rs`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
@@ -287,6 +287,8 @@ struct Open {
     /// Since when something is with the system and not on the disk itself.
     waits: bool,
     synced: Option<Instant>,
+    /// When that ended the last time, if it took longer than [`SYNC`].
+    was_slow: Option<Instant>,
     /// Up to which journal that is being done.
     syncing: Option<u64>,
     /// The version the disk has when that is done.
@@ -399,7 +401,12 @@ impl Writer {
                 continue;
             }
             if let Some((news, since)) = line.news.front() {
-                let due = if eager || line.news.len() > 1 || !news.goes_on() {
+                // On a slow disk a drag goes with each forcing, or it would wait for the whole of the next. Once for each: more of it can
+                // come while it is written.
+                let with_it = self.open.as_ref().is_some_and(|o| {
+                    o.syncing.is_none() && o.was_slow.is_some_and(|ended| self.spoke.is_none_or(|s| s < ended))
+                });
+                let due = if eager || with_it || line.news.len() > 1 || !news.goes_on() {
                     now
                 } else {
                     let much = self.open.as_ref().is_some_and(|o| o.much > MUCH) && news.moment().step.is_some();
@@ -606,6 +613,7 @@ impl Writer {
             torn: false,
             waits: false,
             synced: None,
+            was_slow: None,
             syncing: None,
             forced: 0,
             drops: None,
@@ -674,7 +682,7 @@ impl Writer {
         let (number, state, line) = (open.session.last, open.state.clone(), self.line.clone());
         let (folder, version) = (open.session.folder.clone(), open.own(state.version));
         std::thread::spawn(move || {
-            pretend_slow(50);
+            pretend_slow(50, Instant::now());
             let write = || {
                 let text = copy_text(&state.scene, version, &state.whole_pick());
                 write_whole(&folder.join(format!("copy-{number}")), text.as_bytes())?;
@@ -906,11 +914,12 @@ impl Open {
         files.push(self.file.clone());
         let (folder, number, shared) = (self.session.folder.clone(), self.number, shared.clone());
         std::thread::spawn(move || {
-            pretend_slow(20);
+            let began = Instant::now();
             let did = files
                 .iter()
                 .try_for_each(|f| f.sync_data())
                 .and_then(|()| settle(&folder));
+            pretend_slow(20, began);
             lock(&shared.0).synced.push((folder, number, did));
             shared.1.notify_one();
         });
@@ -918,6 +927,12 @@ impl Open {
 
     fn synced(&mut self, number: u64, did: io::Result<()>) -> io::Result<()> {
         self.syncing = None;
+        self.was_slow = self
+            .synced
+            .filter(|began| began.elapsed() > SYNC)
+            .map(|_| Instant::now());
+        #[cfg(test)]
+        lock(&sessions::tests::FORCED).push((Instant::now(), self.forced));
         if did.is_err() {
             self.fresh = true; // nobody knows what the disk has now, so it gets all of it again
         } else if self.drops.take_if(|d| *d <= number).is_some() {
@@ -1007,10 +1022,11 @@ fn write_whole(path: &Path, what: &[u8]) -> io::Result<()> {
     path.parent().map_or(Ok(()), settle)
 }
 
-/// Tests ask for a disk that takes so many milliseconds; those in here get this one.
-fn pretend_slow(here: u64) {
+/// Tests ask for a disk that takes so many milliseconds in all; those in here get this one.
+fn pretend_slow(here: u64, began: Instant) {
     let slow = std::env::var("ORRASTRA_SLOW_DISK").ok().and_then(|ms| ms.parse().ok());
-    std::thread::sleep(Duration::from_millis(slow.unwrap_or(if cfg!(test) { here } else { 0 })));
+    let slow = Duration::from_millis(slow.unwrap_or(if cfg!(test) { here } else { 0 }));
+    std::thread::sleep(slow.saturating_sub(began.elapsed()));
 }
 
 /// Forces the names of the files in a folder to the disk, where that is needed.

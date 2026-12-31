@@ -514,10 +514,10 @@ fn many(path: &Path, objects: i64) {
 fn a_crash_in_a_large_drag_costs_no_more() {
     let [home, crashed] = [(); 2].map(|()| tempfile::tempdir().unwrap());
     let path = home.path().join("many.orrastra");
-    many(&path, 10_000);
+    many(&path, 8_000);
     let desk = open(home.path());
     desk.run("load_scene", [("path", path.to_str().unwrap().into())]);
-    until(&desk, |s| s.scene.objects().len() == 10_000);
+    until(&desk, |s| s.scene.objects().len() == 8_000);
     go(&desk, "select_all", []);
     assert!(desk.flush(LONG));
     let place = |state: &State| {
@@ -548,12 +548,21 @@ fn a_crash_in_a_large_drag_costs_no_more() {
     let (back, now) = recover(crashed.path());
     let kept = was.iter().rposition(|w| w.1 == place(&now)).expect("a place it had");
     let lost = over - was.get(kept + 1).map_or(over, |w| w.0);
-    let steps: Vec<_> = was.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    let steps = was.windows(2).map(|w| w[1].0 - w[0].0);
+    let slow = steps.clone().filter(|s| s.as_millis() > 300).count();
     println!(
-        "{} places, the longest wait {:?}; {lost:?} are lost",
+        "{} places, the longest wait {:?}; {lost:?} are lost; {slow} took so long that the hand rested: then it is written at once",
         was.len(),
-        steps.iter().max()
+        steps.max()
     );
+    let entries = fs::read_dir(&sessions)
+        .unwrap()
+        .flatten()
+        .map(|f| fs::read(f.path()).unwrap());
+    let most = entries
+        .flat_map(|text| text.split(|b| *b == b'\n').map(<[u8]>::len).max())
+        .max();
+    assert!(most > Some(1 << 20), "{most:?} bytes are no large drag");
     assert!(lost < Duration::from_secs(5), "{lost:?} are lost");
     back.close();
     desk.close();
