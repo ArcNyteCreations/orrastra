@@ -41,8 +41,8 @@ pub(crate) struct Work {
     /// The line over what it prints, until that is there.
     head: Option<String>,
     tools: u64,
-    /// In all it gave to tools.
-    letters: usize,
+    /// Bytes it gave to tools in all.
+    given: usize,
     idle: HashSet<Name>,
     /// Looks at what a script of an AI does.
     watch: Option<Watch>,
@@ -70,7 +70,7 @@ impl Work {
             who,
             head: None,
             tools: 0,
-            letters: 0,
+            given: 0,
             idle: HashSet::new(),
             watch: None,
         }
@@ -166,11 +166,11 @@ impl Work {
         );
         let command = command(id).ok_or_else(|| unknown(id))?;
         if let Some(watch) = &mut self.watch {
-            args.0.iter().for_each(|(_, value)| self.letters += letters(value));
+            args.0.iter().for_each(|(_, value)| self.given += bytes(value));
             ensure!(
-                self.letters <= crate::ai::LETTERS,
-                "This script gives its tools more text than it may, {} MB in all",
-                crate::ai::LETTERS >> 20
+                self.given <= crate::ai::GIVEN,
+                "This script gives its tools more than it may, {} MB in all",
+                crate::ai::GIVEN >> 20
             );
             watch.may(&self.desk, command, args)?;
         }
@@ -434,13 +434,18 @@ impl Work {
     }
 }
 
-fn letters(value: &Value) -> usize {
-    match value {
+/// About what a value takes in memory.
+fn bytes(value: &Value) -> usize {
+    let inside = match value {
         Value::Text(text) => text.len(),
-        Value::List(all) => all.iter().map(letters).sum(),
-        Value::Map(all) => all.iter().map(|(name, v)| name.len() + letters(v)).sum(),
+        Value::List(all) => all.iter().map(bytes).sum(),
+        Value::Map(all) => all
+            .iter()
+            .map(|(name, v)| size_of::<Name>() + name.len() + bytes(v))
+            .sum(),
         _ => 0,
-    }
+    };
+    size_of::<Value>() + inside
 }
 
 /// What a tool gives back to a script: the id of what it made or picked, or a list when it is more than one.

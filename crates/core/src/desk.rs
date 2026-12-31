@@ -1275,7 +1275,8 @@ impl Desk {
                     written: theirs.written,
                 });
             }
-            orrastra_scene::keep_theirs(to).context("The other file can't be kept, so nothing was saved")?;
+            orrastra_scene::keep_theirs(to, |kept| crate::simulations::copy_frames(to, kept))
+                .context("The other file can't be kept, so nothing was saved")?;
         }
         if let Some(journal) = self.journal() {
             journal.whole(); // it may still start from the file as it was opened, and this is about to be another

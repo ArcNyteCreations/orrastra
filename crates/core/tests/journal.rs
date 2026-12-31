@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orrastra_core::{Ask, Desk, Folders, Session, Start, State};
 use orrastra_scene::{Scene, Value};
+use orrastra_store::{Budget, Shelf, Store};
 
 const LONG: Duration = Duration::from_secs(30);
 
@@ -387,6 +388,13 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     theirs.run("save", []);
     until(&theirs, |s| !s.changed());
     let their_file = fs::read(&path).unwrap();
+    // and a frame they simulated
+    let frames = |file: &str| Shelf::new(&home.path().join(file).join("runs"));
+    let store = Store::new(home.path().join("cache"), false, &Budget::new(1 << 20), 1 << 20, |_| {
+        None
+    });
+    store.use_shelf(Some(frames("shot.orrastra.data")));
+    store.shelve(&[7; 32], b"a frame", std::iter::empty()).unwrap();
 
     go(&mine, "add_cone", []);
     mine.run("save", []);
@@ -401,6 +409,9 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     assert_eq!(fs::read(&kept).unwrap(), their_file);
     orrastra_scene::data::clean_up(&path, false).unwrap();
     assert_eq!(in_file(&kept), text(theirs.now().scene.clone()));
+    let frames = frames("shot (theirs).orrastra.data");
+    frames.look().unwrap();
+    assert_eq!(frames.record(&[7; 32]).as_deref(), Some(&b"a frame"[..]));
     assert_eq!(in_file(&path), text(mine.now().scene.clone()));
 
     // another date alone is no change

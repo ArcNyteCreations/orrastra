@@ -277,7 +277,8 @@ fn bring(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Copies a file that someone else saved and that is about to be replaced to `shot (theirs).orrastra`, with the data beside it.
-pub fn keep_theirs(path: &Path) -> Result<()> {
+/// `beside` is told the new name and brings what else belongs there; the file itself comes last.
+pub fn keep_theirs(path: &Path, beside: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
     let (stem, ending) = (part(path.file_stem()), part(path.extension()));
     let name = |i| match i {
@@ -304,6 +305,7 @@ pub fn keep_theirs(path: &Path) -> Result<()> {
     if bricks(path).is_dir() {
         bring(&bricks(path), &bricks(&free))?;
     }
+    beside(&free)?;
     write_whole(&free, &mut File::open(path)?)
 }
 

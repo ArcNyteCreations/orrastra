@@ -263,7 +263,11 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         // each text is gone in the script, but not in Orrastra
         (
             "n = app.add_node(type='text_text')\nfor i in range(300):\n    app.set_node_param(node=n, param='text', value=str(i) + 'y' * 1000000)",
-            "more text than it may",
+            "more than it may",
+        ),
+        (
+            "v = [1.5] * 1000000\nfor i in range(60):\n    app.set_custom(name='a', value=v)",
+            "more than it may",
         ),
         (
             "app.add_cube()\nfor i in range(40):\n    app.select_all()\n    app.duplicate()",
