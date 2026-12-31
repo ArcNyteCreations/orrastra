@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Ask, Camera, Command, Desk, Pointer, Run, State, Unseen, Where, command};
-use orrastra_scene::{Kind, Map, Range, STILL, Setting, V3, Value};
-use orrastra_tools::{Drag, End, Follows, Held, Hold, Input, Let, Number, Of, Ring, Strip, Told, Tool, Turned};
+use orrastra_scene::{Kind, Map, Range, STILL, Setting, V3, Value, turned};
+use orrastra_tools::{
+    Drag, End, Follows, Held, Hold, Input, Let, Lock, Number, Of, Ring, Strip, Told, Tool, Turned, tool,
+};
 
 fn setting(id: &str, kind: Kind, default: Value) -> Setting {
     let (id, none) = (id.into(), "".into());
@@ -69,6 +71,7 @@ fn put_block() -> Arc<Tool> {
         ],
         keys: vec![("C", "ends"), ("M", "both")],
         keeps: vec!["ends"],
+        leaves: false,
     })
 }
 
@@ -79,6 +82,7 @@ fn hold(middle: V3) -> Hold {
         given: [("node".into(), "plate".into())].into_iter().collect(),
         middle,
         axes: STILL,
+        local: false,
     }
 }
 
@@ -133,7 +137,7 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
     (other.turn, other.distance) = (0.3, 4.0);
     assert!(drag.take(Input::Pointer(seen(&other, corner)), &other).ask.is_none());
     // one axis alone, by round steps, then free again
-    let told = drag.take(Input::Axis(0), &other);
+    let told = drag.take(Input::Lock(Lock::Axis(0)), &other);
     assert!(told.refused.is_none());
     let far = [corner[0] + 0.33, corner[1] + 0.5, corner[2]];
     let steps = Pointer {
@@ -144,7 +148,7 @@ fn the_hand_the_wheel_and_the_keys_give_a_command_its_numbers() {
         given(&drag.take(Input::Pointer(steps), &other)).get("size"),
         &[0.9, 0.4],
     );
-    drag.take(Input::Axis(0), &other);
+    drag.take(Input::Lock(Lock::Axis(0)), &other);
 
     // the click goes on to the height, which starts at nothing
     assert!(drag.take(Input::Next, &other).end.is_none());
@@ -217,9 +221,9 @@ fn a_click_can_be_taken_back_and_a_tool_given_up() {
     assert_eq!(drag.take(Input::Back, &camera).end, Some(End::GivenUp(7)));
     // the arrows alone are enough
     let mut drag = begin(&Map::default(), &camera);
-    drag.take(Input::Nudge([1.0, 0.0]), &camera);
+    drag.take(Input::Nudge([1.0, 0.0], false), &camera);
     let one = drag.numbers(0)[0];
-    drag.take(Input::Nudge([1.0, 0.0]), &camera);
+    drag.take(Input::Nudge([1.0, 0.0], false), &camera);
     assert!(one > 0.0 && (drag.numbers(0)[0] - 2.0 * one).abs() < 1e-9);
 }
 
@@ -255,6 +259,7 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
         }],
         keys: vec![],
         keeps: vec![],
+        leaves: false,
     });
     let before = desk.now().scene.write();
     let use_it = |number: u64, end: Input| {
@@ -316,6 +321,113 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     });
     assert!(strip.set("no such", 1.0.into(), None).is_err());
     desk.close();
+}
+
+/// Of an object that is turned a quarter: its own X is the world's Y.
+fn of_object(id: &str, middle: V3, from: [f64; 2]) -> Drag {
+    let hold = Hold {
+        given: Map::default(),
+        axes: turned([0.0, 0.0, 90.0]),
+        ..hold(middle)
+    };
+    let tool = tool(id).expect("it is a tool");
+    Drag::new(tool, hold, &Map::default(), 1, &Camera::FIRST, at(from))
+}
+
+fn far(a: &[f64], b: &[f64]) -> f64 {
+    let all = a.iter().zip(b).map(|(a, b)| (a - b).powi(2));
+    all.sum::<f64>().sqrt()
+}
+
+#[test]
+fn what_is_dragged_stays_under_the_pointer() {
+    let camera = Camera::FIRST;
+    let middle = [1.0, 2.0, 0.5];
+    let [x, y, _] = camera.place(middle);
+    let end = [x + 0.3, y - 0.2];
+    let free = of_object("move", middle, [x, y]);
+    let mut plane = free.clone();
+    plane.take(Input::Lock(Lock::Plane(2)), &camera);
+    for (mut drag, flat) in [(free, false), (plane, true)] {
+        drag.take(Input::Pointer(at(end)), &camera);
+        let by = drag.numbers(0);
+        let now = camera.place(std::array::from_fn(|i| middle[i] + by[i]));
+        assert!(
+            (now[0] - end[0]).abs() < 2e-4 && (now[1] - end[1]).abs() < 2e-4,
+            "{by:?}"
+        );
+        assert_eq!(by[2] == 0.0, flat);
+        // the view turns: it stays where it is, and goes on from there under the hand
+        let mut other = camera;
+        other.target[0] += 0.4;
+        drag.take(Input::Here(at(end)), &other);
+        assert!(far(&drag.numbers(0), &by) < 1e-3);
+        drag.take(Input::Pointer(at([end[0] + 0.1, end[1]])), &other);
+        let on = drag.numbers(0);
+        let was = other.place(std::array::from_fn(|i| middle[i] + by[i]));
+        let now = other.place(std::array::from_fn(|i| middle[i] + on[i]));
+        assert!((now[0] - was[0] - 0.1).abs() < 1e-3 && (now[1] - was[1]).abs() < 1e-3);
+    }
+}
+
+/// The keys of a drag: axes, steps, typed numbers, and a hand that goes on finer.
+#[test]
+fn move_rotate_and_scale_go_where_keys_and_numbers_say() {
+    let camera = Camera::FIRST;
+    let middle = [0.0, 0.0, 0.5];
+    let [x, y, _] = camera.place(middle);
+    let to = |by: f64| Input::Pointer(at([x + by, y]));
+    let lock = |axis| Input::Lock(Lock::Axis(axis));
+    let mut drag = of_object("move", middle, [x, y]);
+    drag.take(lock(0), &camera);
+    drag.take(to(0.3), &camera);
+    let along = drag.numbers(0);
+    assert!(along[0] != 0.0 && along[1..] == [0.0, 0.0], "{along:?}");
+    // the same key again: the object's own X, which is the world's Y here
+    let told = drag.take(lock(0), &camera);
+    assert_eq!(given(&told).get("orientation"), Some(&"LOCAL".into()));
+    assert_eq!(drag.lock(), (Lock::Axis(0), true));
+    drag.take(lock(0), &camera);
+    assert_eq!(drag.lock().0, Lock::Free);
+    // finer from here on, with no jump
+    drag.take(to(0.4), &camera);
+    let was = drag.numbers(0);
+    let fine = |by: f64| {
+        Input::Pointer(Pointer {
+            at: [x + by, y],
+            fine: true,
+            steps: false,
+        })
+    };
+    drag.take(fine(0.4), &camera);
+    assert!(far(&was, &drag.numbers(0)) < 1e-3);
+    drag.take(fine(0.5), &camera);
+    let tenth = far(&was, &drag.numbers(0));
+    assert!((tenth / (far(&was, &[0.0; 3]) / 4.0) - 0.1).abs() < 0.01, "{tenth}");
+    // what is typed wins over the pointer
+    drag.take(lock(1), &camera);
+    drag.take(Input::Typed(0, Some(-1.25)), &camera);
+    assert_eq!(drag.numbers(0), [0.0, -1.25, 0.0]);
+
+    let mut turn = of_object("rotate", middle, [x + 0.2, y]);
+    turn.take(lock(2), &camera);
+    // twice around, in steps of 5 degrees
+    for i in 0..=80 {
+        let (sin, cos) = (f64::from(i) * 9.1).to_radians().sin_cos();
+        let steps = Pointer {
+            at: [x + 0.2 * cos, y + 0.2 * sin],
+            steps: true,
+            fine: false,
+        };
+        turn.take(Input::Pointer(steps), &camera);
+    }
+    assert_eq!(turn.numbers(0), [0.0, 0.0, 730.0]);
+
+    let mut size = of_object("scale", middle, [x + 0.2, y]);
+    size.take(to(0.4), &camera);
+    assert!(size.numbers(0).iter().all(|n| (n - 2.0).abs() < 1e-3));
+    size.take(Input::Typed(0, Some(3.0)), &camera);
+    assert_eq!(size.numbers(0), [3.0; 3]);
 }
 
 #[test]

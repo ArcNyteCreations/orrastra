@@ -412,7 +412,7 @@ fn an_object_is_placed_by_hand() {
     s.key("Return");
     s.until(|_| true);
     assert_eq!(own(&s, "scale"), [3.0, scale[1], scale[2]]);
-    s.click_on("Done");
+    s.key("Escape");
 
     // a copy follows the mouse at once; without moving it stays where it is
     drag(&mut s, "Shift+D", "Escape");
@@ -940,6 +940,7 @@ fn several_numbers_are_changed_in_one_go() {
     s.until(|n| n.scene.objects().len() == 1);
     let steps = |s: &Stage| s.window.desk().history().done.len();
     let before = steps(&s);
+    s.click_on("Close until something else is done"); // the strip shows the same settings
     // down over the next one, let go, and type for both
     let (_, from) = s.find("Radius").unwrap();
     let (_, to) = s.find("Height").unwrap();

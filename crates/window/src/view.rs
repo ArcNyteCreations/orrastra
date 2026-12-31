@@ -106,6 +106,7 @@ impl Inside {
                 self.puck(ui, *i, *area, parts);
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
+                self.strip(ui, *area);
                 let touch = ui.touch(id, *area);
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
@@ -140,6 +141,7 @@ impl Inside {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
+                self.handles(ui, i, *area, c, parts);
                 if i == self.look.at {
                     self.tool_marks(ui, *area, c);
                     self.pressed_keys(ui, *area);
@@ -157,8 +159,8 @@ impl Inside {
                 active: self.now.active.clone().filter(|a| self.is_picked.contains(a)),
                 hover: self
                     .picking
-                    .hover
-                    .clone()
+                    .lit()
+                    .cloned()
                     .filter(|h| i == self.look.at && !self.is_picked.contains(h)),
                 eye,
                 colors: look.shading == Shading::Color,
@@ -200,7 +202,7 @@ impl Inside {
         };
         ui.asks.cursor = Cursor::Hand;
         let what = &dropper.name;
-        let text = match &self.picking.hover {
+        let text = match self.picking.lit() {
             Some(object) => format!("{what}: {}", self.now.scene.label(object)),
             None => format!("{what}: click an object. Escape leaves it as it is"),
         };

@@ -42,6 +42,18 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            keys: &["Shift+Q"],
+            at: Where::View,
+            words: "new object create primitive pie radial flick",
+            ..plain(
+                "add_ring",
+                "Add Ring",
+                ("Object", 9),
+                "What can be added, round the mouse and always in the same places. Hold the key, flick and let go; or press it and pick one",
+                window(|l, _| l.opens = Some(Opens::AddRing)),
+            )
+        },
+        Command {
             keys: &["`"],
             at: Where::View,
             words: "front side top flick radial",

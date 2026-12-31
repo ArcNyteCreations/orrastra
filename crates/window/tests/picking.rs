@@ -126,6 +126,7 @@ fn every_tool_gives_back_what_was_there() {
         "tool_move",
         "tool_rotate",
         "tool_scale",
+        "tool_shape",
         "select_box",
         "select_lasso",
         "tool_select",
@@ -252,16 +253,16 @@ fn numbers_are_typed_while_dragging() {
     assert!((now - 0.25).abs() < 1e-9, "{now}");
 }
 
-/// Tab, Blender's key for Edit Mode, sends the keys to a button. What was typed for a tool after that was lost without a word.
+/// Tab beside the view sends the keys to a button. What was typed for a tool after that was lost without a word.
 #[test]
 fn numbers_reach_a_tool_after_tab() {
     let mut s = Stage::new();
     cubes(&mut s, &[[0.0, 0.0, 0.0]]);
     s.key("A");
     s.until(|n| n.picked.len() == 1);
-    s.go(view(&s).middle());
-    s.key("Tab");
+    s.key("Shift+Tab");
     assert!(s.window.ui.focus.is_some());
+    s.go(view(&s).middle());
     for key in ["G", "X", "5", "Return"] {
         s.key(key);
     }

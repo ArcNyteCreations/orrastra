@@ -708,7 +708,7 @@ impl Preferences {
         key: &str,
     ) -> Result<Result<PreferenceChange, Vec<&'static Command>>> {
         if !key.is_empty() {
-            can_be_key(key)?;
+            can_be_key(to, key)?;
             let owners: Vec<_> = self.owners(key, to).collect();
             if !owners.is_empty() {
                 return Ok(Err(owners));
@@ -831,7 +831,7 @@ impl Keys {
                         plain_name(other),
                         plain_name(command)
                     )),
-                    None => can_be_key(key).err(),
+                    None => can_be_key(command, key).err(),
                 };
                 if let Some(why) = why {
                     wrong.push(why.to_string());
@@ -874,8 +874,11 @@ pub fn plain_name(command: &Command) -> &'static str {
     command.name.trim_end_matches("...")
 }
 
-/// Why this can't be the key of a command.
-fn can_be_key(key: &str) -> Result<()> {
+/// Why this can't be the key of a command. What a command comes with can always be its key.
+fn can_be_key(of: &Command, key: &str) -> Result<()> {
+    if of.keys.contains(&key) {
+        return Ok(());
+    }
     ensure!(key.len() <= 40, "That is no key");
     let mut bare = key;
     for held in ["Ctrl+", "Shift+", "Alt+"] {

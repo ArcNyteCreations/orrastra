@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Shape tool: points, edges and faces of a shape light up under the pointer, and a click picks them. What is under it and how
+//! it is drawn are worked out in jobs; the window shows what is known.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use orrastra_core::{Camera, Job, SHAPE, command};
+use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
+use orrastra_nodes::Anchor;
+use orrastra_scene::{Name, V3, Value, flipped};
+use orrastra_tools::{Held, Let};
+use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
+use orrastra_view::{Part, Parts};
+
+use crate::Inside;
+use crate::overlays::{HOVER, line_on_screen, on_screen};
+use crate::picking::Spot;
+use crate::side::shown_unit;
+use crate::strip::line_beside;
+use crate::view::pointer;
+
+/// A point or an edge lights up from this far, in points.
+const REACH: f64 = 8.0;
+/// Of so many objects at most in one place, the nearest.
+const OBJECTS: usize = 4;
+/// So many picked parts are drawn. More say nothing more.
+const MARKS: usize = 200;
+/// Between the stripes of a face, in points. More where it fills the view.
+const APART: f64 = 9.0;
+const STRIPED: f64 = 5000.0; // looks
+
+/// What a click can pick.
+#[derive(Clone, Debug)]
+pub(crate) struct Found {
+    pub object: Name,
+    /// The part of it. None: all of it.
+    pub grip: Option<Arc<Grip>>,
+}
+
+/// A point, an edge or a face that can be picked.
+#[derive(Debug)]
+pub(crate) struct Grip {
+    pub anchor: Anchor,
+    /// Of a round wall, in meters.
+    radius: Option<f64>,
+}
+
+impl Found {
+    pub fn whole(object: Name) -> Found {
+        Found { object, grip: None }
+    }
+
+    /// The same thing, wherever on it.
+    fn same(&self, o: &Found) -> bool {
+        let handle = |f: &Found| f.grip.as_ref().map(|g| g.anchor.handle.clone());
+        self.object == o.object && handle(self) == handle(o)
+    }
+}
+
+impl Grip {
+    pub fn icon(&self) -> &'static str {
+        match self.anchor.handle.kind {
+            HandleKind::Point => "vertexsel",
+            HandleKind::Edge => "edgesel",
+            HandleKind::Face => "facesel",
+        }
+    }
+}
+
+fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The shapes that were asked last, made ready to find their handles.
+#[derive(Default)]
+pub(crate) struct Twins(Mutex<VecDeque<Ready>>);
+
+/// A second who asks waits for the first, in place of doing it twice.
+type Ready = (Arc<Shape>, Arc<OnceLock<Twin>>);
+
+impl Twins {
+    const KEPT: usize = 16;
+
+    /// Not on the window's thread: getting a big shape ready takes a while.
+    fn with<T>(&self, shape: &Arc<Shape>, what: impl FnOnce(&Twin) -> T) -> T {
+        let twin = {
+            let mut all = lock(&self.0);
+            let at = all.iter().position(|(s, _)| Arc::ptr_eq(s, shape));
+            let one = at.and_then(|i| all.remove(i));
+            let one = one.unwrap_or_else(|| (shape.clone(), Arc::default()));
+            all.push_front(one.clone());
+            all.truncate(Self::KEPT);
+            one.1
+        };
+        what(twin.get_or_init(|| Twin::new(shape)))
+    }
+}
+
+/// What the Shape tool knows.
+#[derive(Default)]
+pub(crate) struct Grab {
+    pub twins: Arc<Twins>,
+    /// Its key is down, which one it is, and the tool from before.
+    key: Option<(Held, String, Option<&'static str>)>,
+    /// What lit up when the button went down.
+    pub under_hand: Option<Found>,
+    /// What the arrow keys have gone to, as long as the mouse stays there. And what they are about to find.
+    walked: Option<([f32; 2], Found)>,
+    walks: Option<Receiver<Option<Found>>>,
+    /// What is lit or picked, ready to be drawn.
+    marks: Vec<Mark>,
+    coming: Vec<(Asked, Receiver<Mark>)>,
+    /// From where the view looked in the last picture, and how big it was.
+    seen: Option<(Camera, [f32; 2])>,
+}
+
+/// What has to be drawn: a handle of a shape, a face as it is seen from here.
+#[derive(Clone)]
+struct Asked {
+    found: Found,
+    shape: Arc<Shape>,
+    /// For a face. The lines of the others are the same from everywhere.
+    seen: Option<(Camera, [f32; 2])>,
+}
+
+/// How it is drawn, in the space of the shape.
+struct Mark {
+    of: Asked,
+    at: V3,
+    stands: Stands,
+    lines: Vec<Vec<V3>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    Here,
+    /// Something was cut away or joined on there.
+    Covered,
+    Gone,
+}
+
+impl Asked {
+    fn same(&self, o: &Asked) -> bool {
+        self.found.same(&o.found) && Arc::ptr_eq(&self.shape, &o.shape) && self.seen == o.seen
+    }
+
+    /// Works out how it is drawn. `eye` is where it is seen from now.
+    fn work_out(self, twins: &Arc<Twins>, eye: Eye, job: &Arc<Job>) -> anyhow::Result<Mark> {
+        let grip = self.found.grip.clone();
+        let anchor = &grip.as_ref().expect("only parts are asked for").anchor;
+        let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
+        let mark = |at, stands, lines| Mark {
+            of: self.clone(),
+            at,
+            stands,
+            lines,
+        };
+        let reached = match reached {
+            Standing::Here(reached) => *reached,
+            Standing::Several(mut all) => all.swap_remove(0),
+            Standing::Covered(at) => return Ok(mark(at, Stands::Covered, vec![])),
+            Standing::Gone(_) => return Ok(mark(anchor.at, Stands::Gone, vec![])),
+        };
+        let lines = match self.seen {
+            _ if anchor.handle.kind == HandleKind::Edge => {
+                let fine = 0.3 * eye.pixel(reached.at);
+                vec![twins.with(&self.shape, |twin| twin.line(&reached, fine))]
+            }
+            Some((_, size)) => stripes(&self.shape, twins, eye, size, &reached, job)?,
+            None => vec![],
+        };
+        Ok(mark(reached.at, Stands::Here, lines))
+    }
+}
+
+/// Slanted lines over a face where it is seen.
+fn stripes(
+    shape: &Arc<Shape>,
+    twins: &Arc<Twins>,
+    eye: Eye,
+    [w, h]: [f32; 2],
+    face: &Reached,
+    job: &Arc<Job>,
+) -> anyhow::Result<Vec<Vec<V3>>> {
+    // what the view shows of the box around the shape
+    let [low, high] = twins.with(shape, |twin| twin.gauge().size());
+    let (mut least, mut most) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let half = [f64::from(w) / 2.0, f64::from(h) / 2.0];
+    for corner in 0..8 {
+        let p: V3 = std::array::from_fn(|i| if corner >> i & 1 == 0 { low[i] } else { high[i] });
+        let ahead: f64 = (0..3).map(|i| (p[i] - eye.from[i]) * eye.ahead[i]).sum();
+        let seen = eye.sees(p);
+        for i in 0..2 {
+            // a corner behind the person can be seen anywhere
+            let [a, b] = match eye.flat || ahead > 1e-6 {
+                true => [seen[i]; 2],
+                false => [-half[i], half[i]],
+            };
+            (least[i], most[i]) = (least[i].min(a), most[i].max(b));
+        }
+    }
+    let (least, most) = (
+        [0, 1].map(|i| least[i].max(-half[i])),
+        [0, 1].map(|i| most[i].min(half[i])),
+    );
+    let size = [0, 1].map(|i| most[i] - least[i]);
+    if size.iter().any(|s| *s <= 0.0) {
+        return Ok(vec![]);
+    }
+    let apart = APART.max((size[0] * size[1] / STRIPED).sqrt());
+    // each goes up to the right, and begins at the left or the lower side
+    let step = apart * std::f64::consts::SQRT_2;
+    let many = ((size[0] + size[1]) / step).ceil() as usize;
+    let name = face.handle.of[0].clone();
+    let (shape, twins) = (shape.clone(), twins.clone());
+    let all = job.share(many, move |i| {
+        let from = (i as f64 + 0.5) * step - size[1]; // along the lower side, or before it
+        let a = [from.max(0.0), (-from).max(0.0)];
+        let long = (size[0] - a[0]).min(size[1] - a[1]);
+        if long <= 0.0 {
+            return Ok(vec![]);
+        }
+        let a = [least[0] + a[0], least[1] + a[1]];
+        let ends = [a, [a[0] + long, a[1] + long]];
+        Ok(twins.with(&shape, |twin| twin.stripe(&eye, ends, apart, &name)))
+    })?;
+    Ok(all.into_iter().flatten().collect())
+}
+
+/// The eye of a camera in the space of a part, in points of a view this high.
+fn eye_in(camera: &Camera, part: &Part, high: f64) -> Eye {
+    let [right, up, back] = camera.axes();
+    let turn = flipped(&part.place.turn);
+    let size = high / 2.0 / if camera.flat { camera.half() } else { camera.spread };
+    let to = |v: V3, size: f64| orrastra_scene::Matrix { turn, at: [0.0; 3] }.way(v).map(|x| x * size);
+    Eye {
+        from: part.back.point(camera.eye()),
+        right: to(right, size),
+        up: to(up, size),
+        ahead: to(back, -1.0),
+        flat: camera.flat,
+    }
+}
+
+impl Spot {
+    /// In points from the middle of the view.
+    fn pixel(&self, at: [f64; 2]) -> [f64; 2] {
+        at.map(|x| x / self.point)
+    }
+
+    /// The points, edges and faces under the pointer, the likeliest first.
+    pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
+        let [from, to] = self.camera.ray(self.at);
+        let slack = self.camera.wide(REACH * self.point);
+        let near = self.parts.hits(from, to, slack, |p| self.counts(p));
+        let near = &near[..near.len().min(OBJECTS)];
+        let mut all: Vec<(HandleKind, f64, Found)> = vec![];
+        for (_, part) in near {
+            let Some(shape) = part.shape.shape() else { continue };
+            let eye = eye_in(&self.camera, part, 2.0 / self.point);
+            let found = self
+                .twins
+                .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
+            for one in found {
+                let at = part.place.point(one.at);
+                let [x, y, _] = self.camera.place(at);
+                let [from, way] = self.camera.ray([x, y]);
+                let far: f64 = (0..3).map(|i| (at[i] - from[i]) * way[i]).sum();
+                let least = far - 2.0 * self.point * self.camera.half_at(at);
+                let hidden = near.iter().any(|(_, other)| {
+                    !Arc::ptr_eq(other, part) && other.hit(from, way, [0.0; 2]).is_some_and(|hit| hit < least)
+                });
+                if !hidden {
+                    let off = (x - self.at[0]).hypot(y - self.at[1]);
+                    all.push((one.handle.kind, off, found_of(part, one)));
+                }
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        all.into_iter().map(|(.., found)| found).collect()
+    }
+
+    /// The next handle from a place in the view one way: the nearest that lies more that way than aside.
+    fn next(mut self, kinds: Kinds, now: Option<&Found>, [side, up]: [f64; 2]) -> Option<Found> {
+        const STEP: f64 = 12.0;
+        let from = self.at;
+        for i in 1..=80 {
+            let far = f64::from(i) * STEP;
+            let mut best: Option<(f64, Found)> = None;
+            let wide = i.min(5);
+            for k in -wide..=wide {
+                let aside = far * 0.8 * f64::from(k) / f64::from(wide);
+                let by = [side * far + up * aside, up * far + side * aside];
+                self.at = [0, 1].map(|k| from[k] + by[k] * self.point);
+                if self.at[1].abs() > 1.0 {
+                    continue;
+                }
+                let found = self.handles(kinds).into_iter();
+                let mut other = found.filter(|f| now.is_none_or(|now| !f.same(now)));
+                if let Some(found) = other.next()
+                    && best.as_ref().is_none_or(|(b, _)| aside.abs() < *b)
+                {
+                    best = Some((aside.abs(), found));
+                }
+            }
+            if let Some((_, found)) = best {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Part>> {
+    parts.all.get(*parts.places.get(object)? as usize)
+}
+
+fn found_of(part: &Part, one: Reached) -> Found {
+    Found {
+        object: part.object.clone(),
+        grip: Some(Arc::new(Grip {
+            anchor: Anchor {
+                object: Some(part.object.clone()),
+                handle: one.handle,
+                on: one.on,
+                rest: one.rest,
+                at: one.at,
+            },
+            radius: one.radius,
+        })),
+    }
+}
+
+impl Inside {
+    /// Which kinds light up now. None when another tool is in the hand, or a field waits for an object.
+    pub(crate) fn grabs(&self) -> Option<Kinds> {
+        let only = self.look.only;
+        let is = |kind| only.is_none_or(|only| only == kind);
+        let on = self.look.tool == Some(SHAPE) && self.dropper.is_none();
+        on.then(|| Kinds {
+            points: is(HandleKind::Point),
+            edges: is(HandleKind::Edge),
+            faces: is(HandleKind::Face),
+        })
+    }
+
+    /// The key of the Shape tool. Tapped it switches there or back, held it lends the tool until it is let go of.
+    pub(crate) fn shape_key(&mut self, ui: &mut Ui, view: bool) {
+        if let Some((held, key, before)) = self.grab.key.take() {
+            let last = key.rsplit('+').next().unwrap_or(&key);
+            let down = ui.input.down.iter();
+            let is_down = down.map(|k| k.strip_prefix("Digit").unwrap_or(k)).any(|k| k == last);
+            if is_down && !ui.away {
+                self.grab.key = Some((held, key, before));
+            } else if held.let_go(ui.input.time) == Let::Lent && self.look.tool == Some(SHAPE) {
+                self.look.tool = before;
+                ui.again(0.0);
+            }
+        }
+        if !view || ui.focus.is_some() {
+            return;
+        }
+        let Some(command) = command("tool_shape") else { return };
+        let chosen = self.chosen.clone();
+        if let Some(key) = chosen.keys(command).iter().find(|k| !k.is_empty() && ui.key(k)) {
+            let before = self.look.tool;
+            if before == Some(SHAPE) {
+                self.look.tool = None;
+            } else {
+                self.go(ui, command.id);
+                self.grab.key = Some((Held::down(ui.input.time), key.to_string(), before));
+            }
+            ui.again(0.0);
+        }
+        if self.look.tool == Some(SHAPE) {
+            for (key, id) in [("1", "shape_points"), ("2", "shape_edges"), ("3", "shape_faces")] {
+                if ui.key(key) {
+                    self.go(ui, id);
+                    ui.again(0.0);
+                }
+            }
+        }
+    }
+
+    /// Picks what a click has found: a part, or objects as a whole.
+    pub(crate) fn pick_found(&mut self, found: &[Found], how: &str) {
+        if let Some((held, ..)) = &mut self.grab.key {
+            held.used();
+        }
+        let parts = found.iter().filter_map(|f| Some(f.grip.as_ref()?.anchor.write()));
+        let parts: Vec<Value> = parts.collect();
+        if parts.is_empty() {
+            let objects: Vec<Name> = found.iter().map(|f| f.object.clone()).collect();
+            return self.select(&objects, how);
+        }
+        let given = [("parts", Value::List(parts.into())), ("how", how.into())];
+        self.desk.run("select_parts", given);
+    }
+
+    /// A drag that begins on a part. True when it is not for a box.
+    pub(crate) fn pulls(&mut self) -> bool {
+        let part = self.grab.under_hand.take().filter(|f| f.grip.is_some());
+        if part.is_some() {
+            let not = "Pulling points, edges and faces is not here yet. A click picks one, a drag from beside the shape draws a box";
+            self.desk.note(not);
+        }
+        part.is_some()
+    }
+
+    /// Whether the keys chose what is lit, and the mouse is still where it was then.
+    pub(crate) fn walks_handles(&mut self, mouse: [f32; 2]) -> bool {
+        let walked = self.grab.walked.take();
+        self.grab.walked = walked.filter(|(at, _)| *at == mouse && self.look.tool == Some(SHAPE));
+        if let Some((_, found)) = &self.grab.walked {
+            self.picking.hover = Some(found.clone());
+        }
+        self.grab.walked.is_some()
+    }
+
+    /// The arrows go from one part to the next, and Enter picks it.
+    pub(crate) fn walk_handles(&mut self, ui: &mut Ui, view: Rect, mouse: [f32; 2], parts: &Parts) {
+        let Some(kinds) = self.grabs() else {
+            self.grab.walks = None;
+            return;
+        };
+        if let Some(coming) = &self.grab.walks {
+            match coming.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                Ok(found) => {
+                    self.grab.walks = None;
+                    match found {
+                        Some(found) => self.grab.walked = Some((mouse, found)),
+                        None => self.desk.note("There is nothing more to go to that way"),
+                    }
+                    ui.again(0.0);
+                }
+                Err(TryRecvError::Disconnected) => self.grab.walks = None,
+            }
+        }
+        for (key, to) in [
+            ("Right", [1.0, 0.0]),
+            ("Left", [-1.0, 0.0]),
+            ("Up", [0.0, 1.0]),
+            ("Down", [0.0, -1.0]),
+        ] {
+            if ui.key(key) && self.grab.walks.is_none() {
+                let mut spot = self.spot(ui, view, mouse, parts);
+                let now = self.picking.hover.clone().filter(|f| f.grip.is_some());
+                let place = now.as_ref().and_then(|f| self.place_of(f, parts));
+                spot.at = match place {
+                    Some(at) => std::array::from_fn(|i| spot.camera.place(at)[i]),
+                    None => pointer(ui, view, mouse).at,
+                };
+                let walks = self.work_out(move |_| Ok(spot.next(kinds, now.as_ref(), to)));
+                self.grab.walks = Some(walks);
+            }
+        }
+        for (key, how) in [("Return", "new"), ("Shift+Return", "click")] {
+            let lit = self.grab.walked.as_ref().map(|(_, found)| found.clone());
+            if let Some(found) = lit.filter(|_| ui.key(key)) {
+                self.pick_all(std::slice::from_ref(&found), how);
+            }
+        }
+    }
+
+    /// Where a part is in the world, as it was found.
+    fn place_of(&self, found: &Found, parts: &Parts) -> Option<V3> {
+        let part = part_of(parts, &found.object)?;
+        Some(part.place.point(found.grip.as_ref()?.anchor.at))
+    }
+
+    /// Draws what is lit, and the points, edges and faces that are picked.
+    pub(crate) fn handles(&mut self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, parts: &Parts) {
+        let hover = self.picking.hover.clone();
+        let hover = hover.filter(|f| f.grip.is_some() && i == self.look.at);
+        let picked = self.now.parts.clone();
+        if hover.is_none() && picked.is_empty() {
+            if i == self.look.at {
+                self.grab.marks.clear();
+            }
+            return;
+        }
+        let mut coming = std::mem::take(&mut self.grab.coming);
+        coming.retain(|(_, mark)| match mark.try_recv() {
+            Ok(mark) => {
+                // in place of what it was before
+                self.grab.marks.retain(|m| !m.of.found.same(&mark.of.found));
+                self.grab.marks.push(mark);
+                false
+            }
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+        });
+        self.grab.coming = coming;
+        let of = |anchor: &Anchor| Found {
+            object: anchor.object.clone().unwrap_or_default(),
+            grip: Some(Arc::new(Grip {
+                anchor: anchor.clone(),
+                radius: None,
+            })),
+        };
+        let but = self.strips.area.filter(|_| i == self.look.at);
+        let shows = self.shows(i);
+        let picked = picked.iter().rev().take(MARKS).map(of);
+        let picked: Vec<Found> = picked.filter(|f| shows(&f.object)).collect();
+        let mut wanted: Vec<(Found, Color, f32)> = vec![];
+        for (n, found) in picked.into_iter().enumerate() {
+            let last = n == 0; // the active one, as with objects
+            wanted.push((found, if last { t::VALUE } else { t::AMBER }, 2.5));
+        }
+        if let Some(found) = hover {
+            wanted.push((found, HOVER, 2.0));
+        }
+        if i == self.look.at {
+            let needed = |m: &Mark| wanted.iter().any(|(found, ..)| found.same(&m.of.found));
+            self.grab.marks.retain(needed);
+        }
+        // while the view turns the stripes stay on the face as they were
+        let here = (*camera, [view.w, view.h]);
+        let turns = i == self.look.at && self.grab.seen.replace(here) != Some(here);
+        for (found, color, wide) in wanted.iter().rev() {
+            let Some(part) = part_of(parts, &found.object) else {
+                continue;
+            };
+            let Some(shape) = part.shape.shape() else { continue };
+            let eye = eye_in(camera, part, f64::from(view.h));
+            let is_face = found
+                .grip
+                .as_ref()
+                .is_some_and(|g| g.anchor.handle.kind == HandleKind::Face);
+            let asked = Asked {
+                found: found.clone(),
+                shape: shape.clone(),
+                seen: (is_face && i == self.look.at).then_some((*camera, [view.w, view.h])),
+            };
+            let known = self.grab.marks.iter().any(|m| m.of.same(&asked));
+            let on_its_way = self.grab.coming.iter().any(|(a, _)| a.found.same(found));
+            let waits = turns && is_face && self.grab.marks.iter().any(|m| m.of.found.same(found));
+            if waits && !known {
+                ui.again(0.05);
+            }
+            if !known && !waits && !on_its_way && self.grab.coming.len() < 4 && i == self.look.at {
+                let (asks, twins) = (asked.clone(), self.grab.twins.clone());
+                let mark = self.work_out(move |job| asks.work_out(&twins, eye, job));
+                self.grab.coming.push((asked, mark));
+            }
+            let mark = self.grab.marks.iter().find(|m| m.of.found.same(found));
+            draw(ui, view, but, camera, part, found, mark, *color, *wide);
+        }
+    }
+
+    /// What a part is in words: what kind, on which object, and which steps made its sides.
+    pub(crate) fn words_of(&self, found: &Found) -> String {
+        let scene = &self.now.scene;
+        let label = scene.label(&found.object);
+        let Some(grip) = &found.grip else {
+            return label.to_string();
+        };
+        let sides = grip.anchor.handle.of.iter().map(|face| {
+            let side = match face.side.as_str() {
+                "wall" => "round side".to_owned(),
+                axis if axis.starts_with(['+', '-']) => format!("{} side", axis.to_uppercase()),
+                point if point.starts_with('p') => "corner".into(),
+                _ => "side".into(),
+            };
+            format!("{side} of {}", scene.title(&face.by))
+        });
+        let mut sides: Vec<String> = sides.collect();
+        sides.sort(); // their own order goes by ids that nobody sees
+        let kind = match grip.anchor.handle.kind {
+            HandleKind::Point => "Point",
+            HandleKind::Edge => "Edge",
+            HandleKind::Face => "Face",
+        };
+        let round = grip.radius.map_or_else(String::new, |r| {
+            let unit = shown_unit(&self.units, "m");
+            let shown = format!("{:.4}", unit.out(r));
+            let shown = shown.trim_end_matches('0').trim_end_matches('.');
+            format!(", radius {shown} {}", unit.shown)
+        });
+        format!("{kind} on {label}: {}{round}", sides.join(", "))
+    }
+
+    /// What the bar below says with the Shape tool in the hand.
+    pub(crate) fn grab_says(&self) -> Option<[String; 2]> {
+        self.grabs()?;
+        let lit = self.picking.hover.as_ref().map(|f| self.words_of(f));
+        let gone = self.grab.marks.iter().filter(|m| m.stands != Stands::Here).count();
+        let value = match (lit, self.look.only) {
+            (Some(lit), _) => lit,
+            (None, _) if gone > 0 => format!("{gone} of what is picked is no longer there"),
+            (None, Some(HandleKind::Point)) => "Shape: only points".into(),
+            (None, Some(HandleKind::Edge)) => "Shape: only edges".into(),
+            (None, Some(HandleKind::Face)) => "Shape: only faces".into(),
+            (None, None) => "Shape".into(),
+        };
+        let key = command("tool_shape").map_or("", |c| self.chosen.key(c));
+        let keys = format!(
+            "Click: pick, again: what lies behind   Shift: add   Alt+Click: list   Arrows, Enter: by keys   1 2 3: only points, \
+             edges, faces   {key}: done"
+        );
+        Some([value, keys])
+    }
+}
+
+/// Draws one, `but` not over what lies there: its lines when they are known, and until then where it is.
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    ui: &mut Ui,
+    view: Rect,
+    but: Option<Rect>,
+    camera: &Camera,
+    part: &Part,
+    found: &Found,
+    mark: Option<&Mark>,
+    color: Color,
+    wide: f32,
+) {
+    let Some(grip) = &found.grip else { return };
+    let here = mark.is_none_or(|m| m.stands == Stands::Here);
+    let color = if here { color } else { t::TEXT_FAINT };
+    let is_face = grip.anchor.handle.kind == HandleKind::Face;
+    let (wide, line) = if is_face { (1.5, color.thin(0.7)) } else { (wide, color) };
+    for piece in mark.iter().flat_map(|m| &m.lines) {
+        for ends in piece.windows(2) {
+            let ends = [ends[0], ends[1]].map(|p| part.place.point(p));
+            if let Some([a, b]) = line_on_screen(camera, view, ends) {
+                line_beside(ui, but, a, b, wide, line);
+            }
+        }
+    }
+    let has_lines = mark.is_some_and(|m| !m.lines.is_empty());
+    let at = part.place.point(mark.map_or(grip.anchor.at, |m| m.at));
+    if !has_lines
+        && let Some([x, y]) = on_screen(camera, view, at)
+        && !but.is_some_and(|r| r.has([x, y]))
+    {
+        let r = rect(x - 5.0, y - 5.0, 10.0, 10.0);
+        let (fill, edge) = if here { (color, t::APP) } else { (Color::NONE, color) };
+        ui.framed(r, fill, edge, 5.0);
+    }
+}
