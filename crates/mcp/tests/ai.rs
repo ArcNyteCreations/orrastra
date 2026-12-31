@@ -439,3 +439,14 @@ fn both_versions_of_mcp_connect() {
     let said = new.ask("tools/call", &call);
     assert!(said.contains("turn on AI access"), "{said}");
 }
+
+/// Within one sum the language can't look at the time. The clock outside can.
+#[test]
+fn one_endless_sum_ends_too() {
+    let home = Home::new("sum");
+    let began = Instant::now();
+    let (good, said) = home.script("print(10**(10**8) % 7)");
+    assert!(!good && said.contains("longer than the 30 s"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    assert!(home.script("app.add_cube()").0);
+}

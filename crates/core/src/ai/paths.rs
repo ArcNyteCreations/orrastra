@@ -152,6 +152,9 @@ impl Paths {
         {
             return false;
         }
+        if written && ours(rest) {
+            return false; // also the part that is not there yet
+        }
         let text = rest.to_string_lossy();
         if let Some((file, _)) = text.split_once(':')
             && folder.join(file).is_file()
@@ -171,15 +174,16 @@ impl Paths {
         let Some(real) = there.and_then(|p| p.canonicalize().ok()) else {
             return false;
         };
-        let Ok(rest) = real.strip_prefix(folder) else {
-            return false;
-        };
-        // hidden folders hold keys and histories, and a scene and what belongs to it is for Orrastra alone
-        rest.components().all(|c| {
-            let name = c.as_os_str().to_string_lossy().to_lowercase();
-            !name.starts_with('.') && !name.contains(".orrastra") && !name.ends_with(".orrun")
-        })
+        real.strip_prefix(folder).is_ok_and(|rest| !ours(rest))
     }
+}
+
+/// Hidden folders hold keys and histories, and a scene and what belongs to it is for Orrastra alone.
+fn ours(path: &Path) -> bool {
+    path.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy().to_lowercase();
+        name.starts_with('.') && name != "." || name.contains(".orrastra") || name.ends_with(".orrun")
+    })
 }
 
 /// Every text in a value, with the setting it stands in. Settings can hold lists of things written as JSON: those too.
@@ -287,6 +291,9 @@ fn only_what_lies_beside_the_scene_can_be_named() {
         paths.reaches_out("maps", true) && !paths.reaches_out("frames", true),
         "only a new folder is written to"
     );
+    for bad in [".new", "frames/.new", "next.orrastra.data", "./next.orrun/x"] {
+        assert!(paths.reaches_out(bad, true), "{bad}");
+    }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(home.join("secret"), folder.join("way")).unwrap();

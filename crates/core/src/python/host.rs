@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -18,6 +18,8 @@ use crate::{family, lock};
 const CODE: &str = include_str!("host.py");
 /// How long a script has to stop by itself before its process is ended.
 const GRACE: Duration = Duration::from_secs(1);
+/// So much longer than its time an AI's script gets, to say itself that it is over. Within one long sum it can't.
+const LATER: Duration = Duration::from_secs(3);
 /// Bytes of one message. More than this is no message but a mistake, and would fill our own memory.
 const LONGEST: u64 = 64 << 20;
 
@@ -296,10 +298,15 @@ impl Turn {
                 self.0.start()?
             }
         };
+        let clock = self.0.0.walled.map(|seconds| Clock::start(self.0.clone(), seconds));
         send(&process.to, Value::Map(what))?;
         loop {
             let mut line = String::new();
             let read = (&mut process.from).take(LONGEST).read_line(&mut line).unwrap_or(0);
+            if clock.as_ref().is_some_and(Clock::rest) {
+                let seconds = self.0.0.walled.unwrap_or_default();
+                bail!("It took longer than the {seconds} s an AI's script may take");
+            }
             if read as u64 == LONGEST {
                 bail!(Broken("The script handed over more than 64 MB at once"));
             }
@@ -314,6 +321,9 @@ impl Turn {
                 Ok(_) => bail!(Broken("Python says things that make no sense")),
                 // Only a tool can have something in it that JSON has and we don't, such as a number with 400 digits.
                 Err(e) => {
+                    if let Some(clock) = &clock {
+                        clock.go_on();
+                    }
                     write(&process.to, "error", format!("{e:#}").as_str().into())?;
                     continue;
                 }
@@ -330,12 +340,77 @@ impl Turn {
                     _ => None,
                 });
             }
-            match hear(&said)? {
+            let heard = hear(&said)?;
+            if let Some(clock) = &clock {
+                clock.go_on();
+            }
+            match heard {
                 Said::Heard => {}
                 Said::Answer(Ok(answer)) => write(&process.to, "ok", answer)?,
                 Said::Answer(Err(e)) => write(&process.to, "error", format!("{e:#}").as_str().into())?,
             }
         }
+    }
+}
+
+/// Counts the time a script takes for itself, not that of the tools it uses, and ends its process when it is too much.
+struct Clock(Arc<(Mutex<Spent>, Condvar)>);
+
+struct Spent {
+    left: Duration,
+    /// Since when it has been thinking. None: it waits for an answer.
+    since: Option<Instant>,
+    /// Its process was ended for it.
+    out: bool,
+    over: bool,
+}
+
+impl Clock {
+    fn start(host: Host, seconds: f64) -> Clock {
+        let spent = Spent {
+            left: Duration::from_secs_f64(seconds) + LATER,
+            since: Some(Instant::now()),
+            out: false,
+            over: false,
+        };
+        let clock = Arc::new((Mutex::new(spent), Condvar::new()));
+        let beside = clock.clone();
+        std::thread::spawn(move || {
+            let (spent, news) = &*beside;
+            let mut spent = lock(spent);
+            while !spent.over {
+                let left = spent.since.map(|s| spent.left.saturating_sub(s.elapsed()));
+                if left.is_some_and(|l| l.is_zero()) {
+                    spent.out = true;
+                    host.end(); // under the lock, so it can't be the process of the next script
+                    return;
+                }
+                let wait = left.unwrap_or(Duration::MAX);
+                spent = news.wait_timeout(spent, wait).unwrap_or_else(PoisonError::into_inner).0;
+            }
+        });
+        Clock(clock)
+    }
+
+    /// It has said something. True: too late, its process is gone.
+    fn rest(&self) -> bool {
+        let mut spent = lock(&self.0.0);
+        if let Some(since) = spent.since.take() {
+            spent.left = spent.left.saturating_sub(since.elapsed());
+        }
+        spent.out
+    }
+
+    fn go_on(&self) {
+        lock(&self.0.0).since = Some(Instant::now());
+        self.0.1.notify_all();
+    }
+}
+
+impl Drop for Clock {
+    fn drop(&mut self) {
+        lock(&self.0.0).over = true;
+        self.0.1.notify_all();
     }
 }
 
