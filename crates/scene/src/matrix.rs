@@ -65,6 +65,31 @@ pub fn sized(s: V3) -> Turn {
     std::array::from_fn(|r| std::array::from_fn(|c| if r == c { s[r] } else { 0.0 }))
 }
 
+/// Sheared, then scaled along the axes, then turned. Any matrix is one of these, see [`stretch_of`].
+pub fn stretched(degrees: V3, scale: V3, [xy, xz, yz]: V3) -> Turn {
+    let shear = [[1.0, xy, xz], [0.0, 1.0, yz], [0.0, 0.0, 1.0]];
+    after(&turned(degrees), &after(&sized(scale), &shear))
+}
+
+/// The rotation, scale and shear that [`stretched`] makes this of. None when it makes things flat.
+pub fn stretch_of(a: &Turn) -> Option<(Turn, V3, V3)> {
+    back(a)?;
+    let [x, y, _] = flipped(a);
+    let unit = |v: V3| v.map(|k| k / v.iter().map(|k| k * k).sum::<f64>().sqrt());
+    let x = unit(x);
+    let along: f64 = (0..3).map(|i| x[i] * y[i]).sum();
+    let y = unit(std::array::from_fn(|i| y[i] - along * x[i]));
+    let z = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
+    let left = after(&[x, y, z], a);
+    let scale = [left[0][0], left[1][1], left[2][2]];
+    let shear = [left[0][1] / scale[0], left[0][2] / scale[0], left[1][2] / scale[1]];
+    Some((flipped(&[x, y, z]), scale, shear))
+}
+
 pub fn volume(a: &Turn) -> f64 {
     let [x, y, z] = a;
     x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0])
@@ -455,6 +480,17 @@ mod tests {
             &by,
             &after(&turned([50.0, 0.0, 0.0]), &turned([20.0, 30.0, 40.0]))
         ));
+    }
+
+    #[test]
+    fn any_matrix_is_a_stretch() {
+        let leaning = after(&sized([1.0, 2.0, -0.5]), &turned([30.0, 40.0, 50.0]));
+        for a in [leaning, STILL, sized([1.0, 1.0, -3.0]), turned([0.0, 90.0, 0.0])] {
+            let (turn, scale, shear) = stretch_of(&a).unwrap();
+            let degrees = Rotation::Euler(Order::XYZ, [0.0; 3]).with(&turn).degrees().1;
+            assert!(same(&stretched(degrees, scale, shear), &a));
+        }
+        assert!(stretch_of(&sized([1.0, 0.0, 1.0])).is_none());
     }
 
     #[test]
