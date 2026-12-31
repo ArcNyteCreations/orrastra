@@ -10,6 +10,7 @@ mod cameras;
 mod dragging;
 mod files;
 mod form;
+mod gizmo;
 mod grab;
 mod layout;
 mod list;
@@ -31,6 +32,7 @@ mod search;
 mod side;
 mod sight;
 mod simulations;
+mod snapping;
 mod sooner;
 mod strip;
 mod thumbnail;
@@ -213,6 +215,8 @@ struct Inside {
     grab: grab::Grab,
     strips: strip::Strips,
     sooner: sooner::Sooner,
+    snaps: snapping::Snaps,
+    gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
     /// The keys and buttons that were down last, and when.
@@ -540,6 +544,8 @@ impl Window {
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
+                snaps: snapping::Snaps::default(),
+                gizmo: gizmo::Gizmo::default(),
                 ring: orrastra_tools::Ring {
                     places: [
                         Some("add_cube"),
@@ -976,6 +982,11 @@ impl Inside {
                 self.sooner.forget(&self.desk);
                 self.look.only = None;
                 self.message_is_old();
+                self.forget_snaps();
+                (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
+            }
+            if now.picked != self.now.picked {
+                self.look.pivot_at = None;
             }
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();
@@ -1333,6 +1344,12 @@ impl Inside {
             && let Some(among) = self.among()
         {
             args.0.set("among", names(&among));
+        }
+        // the lines a person sees, but for what was typed
+        let grid = |i: &orrastra_scene::Setting| *i.id == *"grid" && i.unit.is_empty();
+        if command.menu.is_some_and(|m| m.0 == "Snap") && command.inputs.iter().any(grid) {
+            let grid = view::eye_of(&self.look.view().camera).grid();
+            args.0.set("grid", grid.into());
         }
         args
     }

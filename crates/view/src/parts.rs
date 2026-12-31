@@ -3,7 +3,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -13,6 +13,7 @@ use orrastra_jobs::Job;
 use orrastra_levels::Levels;
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
+use orrastra_render::{Form, Rows};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
@@ -52,7 +53,9 @@ pub struct Bodies {
     pub wrong: bool,
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
-    from: Source,
+    pub(crate) from: Source,
+    /// The same for the picture engine, once it was asked for.
+    pub(crate) forms: OnceLock<Vec<(Arc<Form>, Vec<Rows>)>>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
@@ -607,17 +610,15 @@ impl Parts {
 
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
-        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
-        let corners = all.flat_map(|(part, ends)| {
-            (0..8).map(move |k| part.place.point(std::array::from_fn(|i| ends[k >> i & 1][i])))
-        });
-        corners.fold(None, |all: Option<(V3, V3)>, c| {
-            let (low, high) = all.unwrap_or((c, c));
-            Some((
-                std::array::from_fn(|i| low[i].min(c[i])),
-                std::array::from_fn(|i| high[i].max(c[i])),
-            ))
-        })
+        parts
+            .flat_map(|part| part.corners())
+            .fold(None, |all: Option<(V3, V3)>, c| {
+                let (low, high) = all.unwrap_or((c, c));
+                Some((
+                    std::array::from_fn(|i| low[i].min(c[i])),
+                    std::array::from_fn(|i| high[i].max(c[i])),
+                ))
+            })
     }
 }
 
@@ -676,6 +677,12 @@ pub(crate) fn enter(from: V3, way: V3, [near, grow]: [f64; 2], [low, high]: [V3;
 }
 
 impl Part {
+    /// The corners of the boxes around its bodies, turned as it is, in the world.
+    pub fn corners(&self) -> impl Iterator<Item = V3> {
+        let boxes = self.shape.bodies.iter().map(|b| b.bounds);
+        boxes.flat_map(move |ends| (0..8).map(move |k| self.place.point(std::array::from_fn(|i| ends[k >> i & 1][i]))))
+    }
+
     /// What of it a ray may meet, from a point in meters: it goes through its box. Lines and dots beside the ray count too: up to
     /// `slack` meters off where it starts, and so much more for each meter along it.
     pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> impl Iterator<Item = Near<'_>> {
@@ -840,6 +847,7 @@ impl Bodies {
             wrong: false,
             lost: vec![],
             from: from.clone(),
+            forms: OnceLock::new(),
             surfaces: vec![],
             later: false,
             number: surfaces.number,

@@ -63,6 +63,14 @@ wrong way costs a reader more than no name at all.
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
+| target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| base, `core::Base` | What of the moved thing lands | |
+| axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
+| gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
+| grip, `tools::Grip` | One arrow, square or ring of the gizmo | `Grip` in `window/grab.rs`, a part of a shape |
+| work plane, `Scene::plane` | Where moves stay and new shapes stand in place of the floor | |
+| course, `field::Course` | An edge from end to end, with its middle or center | |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
@@ -242,6 +250,11 @@ wrong way costs a reader more than no name at all.
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
+| `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
+| cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |
+| in `field/shaders`: `Value`, clear, jump | What a shape's value is at a place, with how far around surely nothing is, and how near it changes at once because something bent meets itself |
+| march | Following a ray through one shape, value by value |
+| `render::trials` | Made-up subjects for tests and for measuring a card |
 | `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::OnCard` | The renderer works on a card as long as this is there |

@@ -2,7 +2,7 @@
 //! What floats over the window: the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, saved as saved_selections};
+use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, kept_planes, saved as saved_selections};
 use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
@@ -45,6 +45,8 @@ impl Form {
             && matches!(command.id, "select_saved" | "rename_selection" | "delete_selection");
         let names: Vec<Name> = if saved {
             saved_selections(&now.scene).into_iter().map(|s| s.0).collect()
+        } else if matches!(command.id, "use_work_plane" | "forget_work_plane") {
+            kept_planes(now)
         } else if command.inputs.iter().any(|i| *i.id == *"material") {
             let mut all: Vec<Name> = now
                 .scene

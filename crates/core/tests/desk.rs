@@ -125,6 +125,28 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
+        ("set_cursor", args([("location", [0.2, 0.0, 1.0].into())])),
+        ("cursor_to_selected", args([])),
+        ("cursor_to_active", args([])),
+        ("cursor_to_grid", args([])),
+        ("selected_to_cursor", args([])),
+        ("selected_together", args([])),
+        ("selected_to_active", args([])),
+        ("selected_to_grid", args([])),
+        ("cursor_to_zero", args([])),
+        (
+            "set_work_plane",
+            args([
+                ("location", [0.0, 0.0, 1.0].into()),
+                ("rotation", [0.0, 30.0, 0.0].into()),
+            ]),
+        ),
+        ("keep_work_plane", args([("name", "Roof".into()), ("new", KEPT.into())])),
+        ("work_plane_to_cursor", args([])),
+        ("work_plane_to_active", args([])),
+        ("use_work_plane", args([("name", "Roof".into())])),
+        ("forget_work_plane", args([("name", "Roof".into())])),
+        ("work_plane_to_floor", args([])),
         ("set_cursor", args([("location", [0.0, 0.0, 1.0].into())])),
         ("origin_to_cursor", args([])),
         ("set_origin", args([("at", [0.0, 0.0, 3.0].into())])),
@@ -516,6 +538,7 @@ const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
+const KEPT: &str = "~00000000000000000000000ac0";
 const NODE: &str = "~00000000000000000000000abc";
 const COPIES: &str = "~00000000000000000000000abf";
 const OTHER: &str = "~00000000000000000000000abd";
@@ -1770,4 +1793,53 @@ fn points_edges_and_faces_are_picked_with_their_object() {
         assert!(why.contains(says), "{why}");
     }
     desk.close();
+}
+
+/// With Y at 90 degrees one place can be said by many numbers: the one that is turned changes, and no other.
+#[test]
+fn a_gimbal_turn_changes_one_number() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let one = id(&edit.state, "Cube");
+    let object = || ("object", one.as_ref().into());
+    let was = [10.0, 90.0, 20.0];
+    go(
+        &mut edit,
+        "set_object_param",
+        args([object(), ("param", "rotation".into()), ("value", was.into())]),
+    );
+    go(
+        &mut edit,
+        "rotate",
+        args([("by", [0.0, 0.0, 400.0].into()), ("orientation", "GIMBAL".into())]),
+    );
+    let now = edit
+        .state
+        .scene
+        .objects()
+        .get(&one)
+        .unwrap()
+        .transform()
+        .rotation
+        .degrees()
+        .1;
+    assert_eq!(now, [10.0, 90.0, 420.0]);
+}
+
+/// What another build wrote stays.
+#[test]
+fn kept_planes_in_an_unknown_form_are_not_written_over() {
+    let mut edit = Edit::new(State::default());
+    let roof = Value::List(vec!["Roof".into()].into());
+    edit.scene().set_top("planes", roof.clone());
+    go(
+        &mut edit,
+        "set_work_plane",
+        args([("location", [0.0, 0.0, 2.0].into())]),
+    );
+    let keep = command("keep_work_plane")
+        .unwrap()
+        .ready(&args([("name", "New".into())]));
+    assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
+    assert_eq!(edit.state.scene.top("planes"), Some(&roof));
 }

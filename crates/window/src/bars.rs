@@ -4,9 +4,11 @@
 use std::time::Duration;
 
 use orrastra_core::{
-    Command, Editor, Look, Opens, Pivot, Run, SHAPE, Shading, Ways, command, commands, of_lights, plain_name,
+    Aim, Axes, Base, CURSOR, Command, Editor, Look, Opens, Pie, Pivot, Run, SHAPE, Shading, Target, Ways, command,
+    commands, of_lights, plain_name,
 };
 use orrastra_field::HandleKind;
+use orrastra_tools::TRANSFORM;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -26,8 +28,10 @@ fn icon(name: &str) -> &'static str {
         "move" => "empty_arrows",
         "rotate" => "con_rotlike",
         "scale" => "con_sizelike",
+        "transform" => "transform",
         "select" => "restrict_select_off",
         "vertexsel" => "vertexsel",
+        "cursor" => "cursor",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
@@ -36,6 +40,7 @@ fn icon(name: &str) -> &'static str {
 
 /// Whether what this command turns on in the view is on.
 fn is_on(look: &Look, id: &str) -> Option<bool> {
+    let pivot = |one| look.handling.pivot == one && look.pivot_at.is_none();
     Some(match id {
         "toggle_tools" => look.tools,
         "toggle_script_names" => look.script_names,
@@ -44,15 +49,43 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "tool_move" => look.tool == Some("move"),
         "tool_rotate" => look.tool == Some("rotate"),
         "tool_scale" => look.tool == Some("scale"),
+        "tool_transform" => look.tool == Some(TRANSFORM),
         "tool_shape" => look.tool == Some(SHAPE),
         "shape_points" => look.only == Some(HandleKind::Point),
         "shape_edges" => look.only == Some(HandleKind::Edge),
         "shape_faces" => look.only == Some(HandleKind::Face),
-        "toggle_local" => look.handling.local,
-        "pivot_median" => look.handling.pivot == Pivot::Median,
-        "pivot_active" => look.handling.pivot == Pivot::Active,
-        "pivot_cursor" => look.handling.pivot == Pivot::Cursor,
-        "pivot_individual" => look.handling.pivot == Pivot::Individual,
+        "tool_cursor" => look.tool == Some(CURSOR),
+        "pivot_median" => pivot(Pivot::Median),
+        "pivot_active" => pivot(Pivot::Active),
+        "pivot_cursor" => pivot(Pivot::Cursor),
+        "pivot_individual" => pivot(Pivot::Individual),
+        "pivot_bounds" => pivot(Pivot::Bounds),
+        "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
+        "work_plane_to_face" => look.aim == Some(Aim::Plane),
+        "toggle_local" => look.handling.axes == Axes::Local,
+        "axes_global" => look.handling.axes == Axes::Global,
+        "axes_normal" => look.handling.axes == Axes::Normal,
+        "axes_gimbal" => look.handling.axes == Axes::Gimbal,
+        "axes_view" => look.handling.axes == Axes::View,
+        "axes_cursor" => look.handling.axes == Axes::Cursor,
+        "axes_parent" => look.handling.axes == Axes::Parent,
+        "axes_plane" => look.handling.axes == Axes::Plane,
+        "toggle_snap" => look.handling.snapping.on,
+        "snap_moves" => look.handling.snapping.moves,
+        "snap_turns" => look.handling.snapping.turns,
+        "snap_sizes" => look.handling.snapping.sizes,
+        "snap_with_closest" => look.handling.snapping.base == Base::Closest,
+        "snap_with_pivot" => look.handling.snapping.base == Base::Pivot,
+        "snap_with_active" => look.handling.snapping.base == Base::Active,
+        "snap_turns_along" => look.handling.snapping.align,
+        "snap_stays_flat" => look.handling.snapping.flat,
+        "snap_on_grid" => look.handling.snapping.grid,
+        _ if let Some((target, _)) = Target::ALL
+            .iter()
+            .find(|(_, name)| id.strip_prefix("snap_") == Some(name)) =>
+        {
+            look.handling.snapping.to.has(*target)
+        }
         "wholly_inside" => look.wholly,
         "toggle_keys" => look.keys,
         "play" => look.plays,
@@ -104,6 +137,62 @@ fn is_on_in_view(look: &Look, id: &str) -> Option<bool> {
 pub fn place_of(c: &Command) -> Option<String> {
     Some(format!("{} > {}", c.menu?.0, plain_name(c)))
 }
+
+/// What lies round the mouse, in the places it has in Blender: left, right, below, above, then the corners.
+const PIES: [(Pie, [&str; 8]); 4] = [
+    (
+        Pie::View,
+        [
+            "view_left",
+            "view_right",
+            "view_bottom",
+            "view_top",
+            "view_front",
+            "view_back",
+            "view_flat",
+            "frame_picked",
+        ],
+    ),
+    (
+        Pie::Snap,
+        [
+            "cursor_to_grid",
+            "selected_to_grid",
+            "cursor_to_selected",
+            "selected_to_cursor",
+            "cursor_to_zero",
+            "selected_together",
+            "cursor_to_active",
+            "selected_to_active",
+        ],
+    ),
+    (
+        Pie::Axes,
+        [
+            "axes_global",
+            "toggle_local",
+            "axes_normal",
+            "axes_view",
+            "axes_gimbal",
+            "axes_cursor",
+            "axes_parent",
+            "axes_plane",
+        ],
+    ),
+    (
+        Pie::Pivot,
+        [
+            "pivot_individual",
+            "pivot_median",
+            "pivot_active",
+            "pivot_bounds",
+            "pivot_here",
+            "pivot_cursor",
+            "",
+            "",
+        ],
+    ),
+];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
@@ -328,8 +417,7 @@ impl Inside {
 
     /// The menus that open where the mouse is.
     pub fn menus_at_mouse(&mut self, ui: &mut Ui) {
-        let [add, favorites, object, pie, ring] =
-            ["add here", "favorites", "object menu", "view pie", "add ring"].map(Id::of);
+        let [add, favorites, object, ring] = ["add here", "favorites", "object menu", "add ring"].map(Id::of);
         if let Some(what) = self.look.opens.take() {
             let whole = Rect::default();
             match what {
@@ -339,7 +427,7 @@ impl Inside {
                 Opens::Help => self.help(ui),
                 Opens::Report => self.copy_report(ui),
                 Opens::Add => ui.open_at_mouse(add),
-                Opens::ViewPie => ui.open_at_mouse(pie),
+                Opens::Pie(pie) => ui.open_at_mouse(Id::of(pie)),
                 Opens::AddRing => ui.open_at_mouse(ring),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
@@ -375,27 +463,18 @@ impl Inside {
             self.menu_with(ui, object, &on, false, false);
         }
         self.own_menu(ui);
-        // the same places as in Blender
-        const SIDES: [&str; 8] = [
-            "view_left",
-            "view_right",
-            "view_bottom",
-            "view_top",
-            "view_front",
-            "view_back",
-            "view_flat",
-            "frame_picked",
-        ];
-        let sides = SIDES.map(|id| command(id).expect("it is in the list"));
-        let items: Vec<Item> = sides
-            .iter()
-            .map(|c| Item {
-                text: c.name,
+        for (pie, ids) in PIES {
+            let all = ids.map(command);
+            let item = |c: &Option<&'static Command>| Item {
+                text: c.map_or("", |c| c.name),
+                off: c.and_then(|c| (c.refuses)(&self.now)),
+                on: c.and_then(|c| self.on(c.id)),
                 ..Item::default()
-            })
-            .collect();
-        if let Some(i) = ui.pie(pie, &items, &[]) {
-            self.go(ui, sides[i].id);
+            };
+            let items: Vec<Item> = all.iter().map(item).collect();
+            if let Some(Some(c)) = ui.pie(Id::of(pie), &items, &[]).map(|i| all[i]) {
+                self.go(ui, c.id);
+            }
         }
         if ui.is_open(ring) {
             self.ring(ui, ring);
@@ -615,7 +694,7 @@ impl Inside {
         left.left(8.0);
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
-        let picking = picking.or_else(|| self.grab_says());
+        let picking = picking.or_else(|| self.places_says()).or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {
             let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
             left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
