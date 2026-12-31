@@ -176,19 +176,19 @@ fn a_flick_looks_from_a_side() {
     s.go([700.0, 340.0]);
     s.step(vec![Event::KeyUp]);
     s.step(vec![]);
-    let top = s.window.look().camera;
+    let top = s.window.look().view().camera;
     assert!(top.flat && top.tilt > 1.5, "{top:?}");
     // a tap leaves it open for a number, and a right click changes nothing
     s.key("`");
     s.step(vec![Event::KeyUp]);
     s.key("6");
-    assert_eq!(s.window.look().camera.tilt, 0.0);
-    let right = s.window.look().camera;
+    assert_eq!(s.window.look().view().camera.tilt, 0.0);
+    let right = s.window.look().view().camera;
     s.key("`");
     s.step(vec![Event::KeyUp]);
     s.go([600.0, 400.0]);
     right_click(&mut s, [600.0, 400.0]);
-    assert_eq!(s.window.look().camera, right);
+    assert_eq!(s.window.look().view().camera, right);
 }
 
 #[test]

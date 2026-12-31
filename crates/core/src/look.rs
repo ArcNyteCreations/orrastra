@@ -2,6 +2,13 @@
 //! What belongs to one window and not to the scene: where the camera stands and what is open. Not undone, and changed on
 //! the window's own thread, so the view follows the hand at once.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use orrastra_scene::{Map, Name, Value};
+
+use crate::Camera;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Workspace {
     Layout,
@@ -37,9 +44,13 @@ pub struct Look {
     pub panel: Option<Panel>,
     pub sidebar: bool,
     pub tools: bool,
-    pub shading: Shading,
-    pub grid: bool,
-    pub camera: Camera,
+    /// The views of all panels. A panel has one, two beside each other, or four: above, one's own, the front and the right.
+    pub views: Vec<View>,
+    /// The view the mouse is in, or was in last. Keys and menus go to it.
+    pub at: usize,
+    pub navigation: Navigation,
+    /// Set when a view is to do this; the window does it and clears it.
+    pub task: Option<Task>,
     pub search: bool,
     /// The list of steps to undo is open.
     pub history: bool,
@@ -75,117 +86,267 @@ pub enum Opens {
     Report,
 }
 
+/// One 3D view: where it looks from and what it shows.
+#[derive(Clone, Debug)]
+pub struct View {
+    /// The panel it is in.
+    pub panel: u64,
+    pub camera: Camera,
+    pub shading: Shading,
+    /// All that lies over the shapes: grid, names, origins, marks. Off, only the shapes are left.
+    pub overlays: bool,
+    pub grid: bool,
+    pub axes: bool,
+    /// The origins of all objects, not only of what is picked.
+    pub origins: bool,
+    pub names: bool,
+    pub counts: bool,
+    /// Shapes let through what is behind them.
+    pub xray: bool,
+    /// How much of that comes through a shape, from 0 to 1.
+    pub clear: f64,
+    /// Which kinds are shown, and which can be picked.
+    pub shows: Kinds,
+    pub picks: Kinds,
+    pub alone: Option<Alone>,
+    /// It looks from this object, along its own axes: down its Z, with Y up.
+    pub through: Option<Through>,
+    /// It goes along with this object, which was here when it was last seen.
+    pub follows: Option<(Name, Option<[f64; 3]>)>,
+    /// Turning is off; it slides and zooms together with the others that are so.
+    pub locked: bool,
+    /// Where it looked from before each jump, the last one last.
+    before: Vec<Camera>,
+    /// Where it comes from while it glides, and since when, in the window's seconds.
+    pub glide: Option<(Camera, Option<f64>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kinds {
+    pub shapes: bool,
+    pub empties: bool,
+}
+
+/// Only some objects are shown, in this view alone.
+#[derive(Clone, Debug)]
+pub struct Alone {
+    /// All the others there were when it began. What is made since is shown.
+    pub others: Arc<HashSet<Name>>,
+    pub before: Camera,
+}
+
+#[derive(Clone, Debug)]
+pub struct Through {
+    pub object: Name,
+    pub before: Camera,
+    /// Moving the view moves the object.
+    pub moves: bool,
+}
+
+/// What a view does that needs the scene or the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    /// Puts what is under the mouse in the middle.
+    Center,
+    /// The next box that is drawn is filled with what is in it.
+    ZoomBox,
+    Walk,
+    Alone,
+    /// Leaves out what is picked.
+    Without,
+    Through,
+    Follow,
+}
+
+/// What the mouse does in a view. The same in all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ways {
+    Blender,
+    Maya,
+    Max,
+    Houdini,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Navigation {
+    pub ways: Ways,
+    /// Turns about what is picked, not about what is under the mouse.
+    pub about_picked: bool,
+    /// Turns without a horizon.
+    pub ball: bool,
+    pub zoom_to_mouse: bool,
+    /// The digits above the letters look from the sides, for keyboards without a number pad.
+    pub digits: bool,
+    /// Two fingers on a touchpad turn the view, and with Ctrl they zoom.
+    pub touchpad: bool,
+    /// A new place to look from is glided to.
+    pub glides: bool,
+}
+
+impl Default for Navigation {
+    fn default() -> Navigation {
+        Navigation {
+            ways: Ways::Blender,
+            about_picked: false,
+            ball: false,
+            zoom_to_mouse: true,
+            digits: false,
+            touchpad: false,
+            glides: true,
+        }
+    }
+}
+
+impl Default for View {
+    fn default() -> View {
+        let all = Kinds {
+            shapes: true,
+            empties: true,
+        };
+        View {
+            panel: 0,
+            camera: Camera::FIRST,
+            shading: Shading::Solid,
+            overlays: true,
+            grid: true,
+            axes: true,
+            origins: false,
+            names: false,
+            counts: false,
+            xray: false,
+            clear: 0.5,
+            shows: all,
+            picks: all,
+            alone: None,
+            through: None,
+            follows: None,
+            locked: false,
+            before: vec![],
+            glide: None,
+        }
+    }
+}
+
+impl View {
+    /// Lets through so many times as much, with X-ray on.
+    pub fn see_through(&mut self, times: f64) {
+        self.xray = true;
+        self.clear = (self.clear * times).clamp(0.1, 0.95);
+    }
+
+    /// Looks from somewhere else, and remembers from where it did.
+    pub fn jump(&mut self, to: Camera) {
+        const MOST: usize = 50;
+        if to == self.camera {
+            return;
+        }
+        if self.before.len() == MOST {
+            self.before.remove(0);
+        }
+        self.before.push(self.camera);
+        self.go(to);
+    }
+
+    /// The same without remembering.
+    pub fn go(&mut self, to: Camera) {
+        self.glide = Some((self.camera, None));
+        self.camera = to;
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(to) = self.before.pop() {
+            self.through = None;
+            self.go(to);
+        }
+    }
+
+    fn side(&mut self, turn: f64, tilt: f64) {
+        self.through = None;
+        let mut to = self.camera;
+        to.from(turn, tilt);
+        self.jump(to);
+    }
+
+    /// Looks from this side. From there already: from the opposite one, when `flips`.
+    pub fn look_from(&mut self, side: usize, flips: bool) {
+        use crate::camera::SIDES;
+        let there = self.camera.is_from() == Some(SIDES[side].0);
+        let (_, turn, tilt) = SIDES[if there && flips { (side + 3) % 6 } else { side }];
+        self.side(turn, tilt);
+    }
+
+    /// Looks from the other end of the line of sight.
+    pub fn turn_round(&mut self) {
+        let mut to = self.camera;
+        match to.is_from() {
+            Some("Top" | "Bottom") => to.tilt = -to.tilt,
+            _ => (to.turn, to.tilt) = (to.turn + std::f64::consts::PI, -to.tilt),
+        }
+        self.through = None;
+        self.jump(to);
+    }
+
+    /// Steps of a key: turns, in steps of 15 degrees.
+    pub fn step(&mut self, side: f64, up: f64) {
+        let angle = 15f64.to_radians();
+        self.through = None;
+        let mut to = self.camera;
+        to.orbit(to.target, [side * angle, up * angle]);
+        self.go(to);
+    }
+
+    fn write(&self) -> Value {
+        // looking through an object ends with the sitting; from where it looked stays
+        let mut all = self.through.as_ref().map_or(self.camera, |t| t.before).write();
+        all.set("panel", (self.panel as i64).into());
+        all.set("clear", self.clear.into());
+        all.set("colors", (self.shading == Shading::Color).into());
+        let on = [
+            ("overlays", self.overlays),
+            ("grid", self.grid),
+            ("axes", self.axes),
+            ("origins", self.origins),
+            ("names", self.names),
+            ("counts", self.counts),
+            ("xray", self.xray),
+            ("locked", self.locked),
+        ];
+        on.into_iter().for_each(|(name, on)| all.set(name, on.into()));
+        if let Some((object, _)) = &self.follows {
+            all.set("follows", Value::Text(object.clone()));
+        }
+        Value::Map(all)
+    }
+
+    fn read(all: &Map) -> Option<View> {
+        let is = |name: &str, usual| match all.get(name) {
+            Some(Value::Bool(on)) => *on,
+            _ => usual,
+        };
+        let color = is("colors", false);
+        Some(View {
+            panel: all.get("panel").and_then(Value::number).unwrap_or(0.0) as u64,
+            camera: Camera::read(all)?,
+            shading: if color { Shading::Color } else { Shading::Solid },
+            overlays: is("overlays", true),
+            grid: is("grid", true),
+            axes: is("axes", true),
+            origins: is("origins", false),
+            names: is("names", false),
+            counts: is("counts", false),
+            xray: is("xray", false),
+            clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
+            locked: is("locked", false),
+            follows: all.text("follows").map(|o| (o.clone(), None)),
+            ..View::default()
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
     All,
     Picked,
-}
-
-/// Turns about a point, as Blender's view does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Camera {
-    pub target: [f64; 3],
-    pub distance: f64,
-    /// Around the vertical, and up from the ground, in radians.
-    pub turn: f64,
-    pub tilt: f64,
-    pub flat: bool, // no perspective
-}
-
-/// Half the height of the picture at distance 1: Blender's 50 mm view.
-const SPREAD: f64 = 0.36;
-
-impl Camera {
-    pub const FIRST: Camera = Camera {
-        target: [0.0, 0.0, 0.5],
-        distance: 6.0,
-        turn: -0.9,
-        tilt: 0.45,
-        flat: false,
-    };
-
-    /// Unit vectors to the right, up and toward the camera.
-    pub fn axes(&self) -> [[f64; 3]; 3] {
-        let ((st, ct), (se, ce)) = (self.turn.sin_cos(), self.tilt.sin_cos());
-        let back = [ct * ce, st * ce, se];
-        let right = [-st, ct, 0.0];
-        let up = [-ct * se, -st * se, ce];
-        [right, up, back]
-    }
-
-    pub fn eye(&self) -> [f64; 3] {
-        let [_, _, back] = self.axes();
-        std::array::from_fn(|i| self.target[i] + back[i] * self.distance)
-    }
-
-    /// Half the height of what is seen at the target.
-    pub fn half(&self) -> f64 {
-        self.distance * SPREAD
-    }
-
-    pub fn spread() -> f64 {
-        SPREAD
-    }
-
-    /// Looks from this side, in degrees, without perspective.
-    pub fn from(&mut self, turn: f64, tilt: f64) {
-        (self.turn, self.tilt, self.flat) = (turn.to_radians(), tilt.to_radians(), true);
-    }
-
-    /// The line into the scene through this place in the view (as [`Camera::place`] gives it): a start and a direction.
-    pub fn ray(&self, [x, y]: [f64; 2]) -> [[f64; 3]; 2] {
-        let ([right, up, back], eye) = (self.axes(), self.eye());
-        let side = |s: f64| std::array::from_fn(|i| (right[i] * x + up[i] * y) * s);
-        if self.flat {
-            let off: [f64; 3] = side(self.half());
-            // without perspective, what is behind the eye is seen as well
-            return [
-                std::array::from_fn(|i| eye[i] + off[i] + back[i] * 100.0),
-                back.map(|b| -b),
-            ];
-        }
-        let off: [f64; 3] = side(SPREAD);
-        let to: [f64; 3] = std::array::from_fn(|i| off[i] - back[i]);
-        let long = to.iter().map(|x| x * x).sum::<f64>().sqrt();
-        [eye, to.map(|x| x / long)]
-    }
-
-    /// Turns by a drag, in parts of the view's height.
-    pub fn orbit(&mut self, by: [f64; 2]) {
-        self.turn -= by[0] * 3.0;
-        self.tilt = (self.tilt + by[1] * 3.0).clamp(-1.5, 1.5);
-        self.flat = false;
-    }
-
-    pub fn pan(&mut self, by: [f64; 2]) {
-        let [right, up, _] = self.axes();
-        let all = self.half() * 2.0;
-        for i in 0..3 {
-            self.target[i] += (up[i] * by[1] - right[i] * by[0]) * all;
-        }
-    }
-
-    pub fn zoom(&mut self, steps: f64) {
-        self.distance = (self.distance * 0.87f64.powf(steps)).clamp(1e-4, 1e7);
-    }
-
-    /// Puts a box in the middle of the view.
-    pub fn frame(&mut self, low: [f64; 3], high: [f64; 3]) {
-        self.target = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
-        let size = (0..3).map(|i| (high[i] - low[i]).powi(2)).sum::<f64>().sqrt();
-        self.distance = (size / 2.0 / SPREAD * 1.1).max(0.01);
-    }
-
-    /// Where a point lies in the view: from -1 to 1 up, and as much times the width's share across. The last is how far.
-    pub fn place(&self, at: [f64; 3]) -> [f64; 3] {
-        let axes = self.axes();
-        let eye = self.eye();
-        let to: [f64; 3] = std::array::from_fn(|i| at[i] - eye[i]);
-        let dot = |a: [f64; 3]| (0..3).map(|i| a[i] * to[i]).sum::<f64>();
-        let far = -dot(axes[2]);
-        let scale = if self.flat { self.half() } else { far.max(1e-9) * SPREAD };
-        [dot(axes[0]) / scale, dot(axes[1]) / scale, far]
-    }
 }
 
 impl Default for Look {
@@ -195,9 +356,10 @@ impl Default for Look {
             panel: None,
             sidebar: true,
             tools: true,
-            shading: Shading::Solid,
-            grid: true,
-            camera: Camera::FIRST,
+            views: vec![View::default()],
+            at: 0,
+            navigation: Navigation::default(),
+            task: None,
             search: false,
             history: false,
             frame: None,
@@ -215,6 +377,139 @@ impl Look {
     pub fn go(&mut self, to: Workspace) {
         self.workspace = to;
         self.panel = (to == Workspace::Shading).then_some(Panel::Nodes);
+    }
+
+    pub fn view(&self) -> &View {
+        &self.views[self.at]
+    }
+
+    pub fn view_mut(&mut self) -> &mut View {
+        &mut self.views[self.at]
+    }
+
+    /// The views of a panel. A new panel gets one like the one the person is in.
+    pub fn views_of(&mut self, panel: u64) -> Vec<usize> {
+        if !self.views.iter().any(|v| v.panel == panel) {
+            let view = View {
+                panel,
+                ..self.view().clone()
+            };
+            self.views.push(view);
+        }
+        let all = self.views.iter().enumerate();
+        all.filter(|(_, v)| v.panel == panel).map(|(i, _)| i).collect()
+    }
+
+    /// The locked views of the panel show the same place, as near as the one the person is in, if that is one of them.
+    pub fn together(&mut self) {
+        let View {
+            camera,
+            panel,
+            locked: true,
+            ..
+        } = *self.view()
+        else {
+            return;
+        };
+        for view in self.views.iter_mut().filter(|v| v.locked && v.panel == panel) {
+            (view.camera.target, view.camera.distance) = (camera.target, camera.distance);
+        }
+    }
+
+    /// So many views in the panel, 1, 2 or 4. The one the person is in stays.
+    pub fn split(&mut self, many: usize) {
+        let one = View {
+            alone: None,
+            ..self.view().clone()
+        };
+        let mut mine = self.views.swap_remove(self.at);
+        let side = |side| {
+            let mut view = one.clone();
+            (view.locked, view.through, view.follows, view.before) = (true, None, None, vec![]);
+            view.look_from(side, false);
+            (view.glide, view.before) = (None, vec![]);
+            view
+        };
+        self.views.retain(|v| v.panel != one.panel);
+        let (views, at) = match many {
+            4 => {
+                mine.locked = false;
+                (vec![side(2), mine, side(4), side(0)], 1)
+            }
+            2 => (vec![mine, one], 0),
+            _ => (vec![mine], 0),
+        };
+        self.at = self.views.len() + at;
+        self.views.extend(views);
+    }
+
+    /// For the file of a scene: where its views look, and what is open.
+    pub fn write(&self) -> Value {
+        let views: Vec<Value> = self.views.iter().map(View::write).collect();
+        let panel = match self.panel {
+            Some(Panel::Nodes) => "nodes",
+            Some(Panel::Python) => "python",
+            None => "",
+        };
+        let workspace = Workspace::ALL
+            .iter()
+            .find(|w| w.0 == self.workspace)
+            .map_or("", |w| w.1);
+        let all = [
+            ("views", Value::List(views.into())),
+            ("at", (self.at as i64).into()),
+            ("workspace", workspace.into()),
+            ("panel", panel.into()),
+            ("sidebar", self.sidebar.into()),
+            ("tools", self.tools.into()),
+        ];
+        Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect())
+    }
+
+    /// Shows what a file says, as far as it makes sense.
+    pub fn read(&mut self, all: &Value) {
+        let Value::Map(all) = all else { return };
+        let views = all.get("views").and_then(Value::list).unwrap_or_default();
+        let view = |v: &Value| match v {
+            Value::Map(v) => View::read(v),
+            _ => None,
+        };
+        let views: Vec<View> = views.iter().filter_map(view).collect();
+        let many = |panel| views.iter().filter(|v| v.panel == panel).count();
+        if !views.is_empty() && views.iter().all(|v| [1, 2, 4].contains(&many(v.panel))) {
+            let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
+            (self.at, self.views) = (at.min(views.len() - 1), views);
+        }
+        if let Some(w) = Workspace::ALL
+            .iter()
+            .find(|w| all.text("workspace").is_some_and(|t| **t == *w.1))
+        {
+            self.workspace = w.0;
+        }
+        match all.text("panel").map(|t| &**t) {
+            Some("nodes") => self.panel = Some(Panel::Nodes),
+            Some("python") => self.panel = Some(Panel::Python),
+            Some(_) => self.panel = None,
+            None => {}
+        }
+        for (name, on) in [("sidebar", &mut self.sidebar), ("tools", &mut self.tools)] {
+            if let Some(Value::Bool(is)) = all.get(name) {
+                *on = *is;
+            }
+        }
+    }
+
+    /// Views as in a new window, for another scene: what was shown of the last one means nothing there.
+    pub fn first(&mut self) {
+        for view in &mut self.views {
+            let side = view.locked.then_some(view.camera);
+            view.camera = Camera::FIRST;
+            if let Some(was) = side {
+                view.camera.from(was.turn.to_degrees(), was.tilt.to_degrees());
+            }
+            (view.alone, view.through, view.follows, view.glide) = (None, None, None, None);
+            view.before.clear();
+        }
     }
 
     pub fn toggle(&mut self, panel: Panel) {

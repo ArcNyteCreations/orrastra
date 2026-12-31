@@ -5,6 +5,7 @@
 
 mod broke;
 mod clipboard;
+mod devices;
 mod hands;
 mod lost;
 mod outside;
@@ -46,8 +47,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let events = EventLoop::with_user_event().build()?;
+    let mut events = EventLoop::with_user_event();
+    #[cfg(windows)]
+    let devices = devices::listen(&mut events);
+    let events = events.build()?;
     let to = events.create_proxy();
+    #[cfg(windows)]
+    let _ = devices.set(to.clone()); // the only time
     let awake = Arc::new(AtomicBool::new(false));
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
@@ -105,6 +111,9 @@ pub enum What {
     Beat,
     Access(accesskit_winit::Event),
     Pasted(String),
+    /// From a 3D mouse.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Puck(devices::Puck),
     /// A file dialog is closed, maybe without a file.
     Chosen(File, Option<std::path::PathBuf>),
 }
@@ -167,6 +176,8 @@ impl App {
             look = look.with_inner_size(TARGET).with_max_inner_size(TARGET);
         }
         let window = Arc::new(events.create_window(look)?);
+        #[cfg(windows)]
+        devices::open(&window);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, self.to.clone());
         let wanted = self.desk.preferences().text("graphics_card");
         let draws = |name: &str| -> Result<_> {
@@ -311,6 +322,8 @@ impl Open {
             let (at, size) = (LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h));
             self.window.set_ime_cursor_area(at, size);
         }
+        self.hands.endless(asks.endless);
+        self.hands.go_round(&self.window);
         if self.cursor != asks.cursor {
             self.cursor = asks.cursor;
             self.window.set_cursor(match asks.cursor {
@@ -431,6 +444,10 @@ impl ApplicationHandler<What> for App {
                 open.hands.add(Event::Paste(text));
                 open.changed(true);
             }
+            What::Puck(said) => {
+                open.hands.puck(said);
+                open.changed(true);
+            }
             What::Chosen(file, path) => {
                 open.asks_file = false;
                 open.inside.chosen(file, path.as_deref());
@@ -476,6 +493,7 @@ impl ApplicationHandler<What> for App {
             event => {
                 let scale = open.window.scale_factor() as f32;
                 if open.hands.take(event, scale) {
+                    open.hands.go_round(&open.window);
                     open.changed(true);
                 }
             }

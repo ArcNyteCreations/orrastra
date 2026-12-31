@@ -2,6 +2,7 @@
 //! Everything between a scene and a window: docs/DESIGN.md. Knows no toolkit and no graphics card, so a test drives
 //! it just as the window does.
 
+mod camera;
 mod clocks;
 mod commands;
 mod desk;
@@ -19,12 +20,13 @@ mod search;
 mod tools;
 mod trial;
 
+pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
 pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands};
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;
-pub use look::{Camera, Look, Opens, Panel, Seen, Shading, Workspace};
+pub use look::{Alone, Kinds, Look, Navigation, Opens, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;

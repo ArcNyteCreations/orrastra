@@ -247,6 +247,25 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
 
+## Looking around
+
+- **A camera is a point it looks at, a distance, and three angles** (`core::Camera`), all in doubles. Turning, sliding and zooming take the
+  point that the hand has hold of, and that point keeps its place in the picture. Everything the card gets is counted from the eye, so a
+  part of 2 mm looks the same 100 km from the origin.
+- **What the hand holds is what is under the mouse.** A job finds it with the same rays as a click. The window's thread waits 4 ms for it at
+  most; an answer that comes later is taken up in mid-drag. Zooming goes a share of that distance with each notch, through a surface once it
+  is right before the eye, and on by the size of the scene where nothing is.
+- **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
+  middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
+  goes into the scene's file as `look` whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
+  saving one is a step.
+- **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
+- **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read
+  raw, without its maker's driver. Both on Windows only.
+- **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
+  9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
+  later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
+
 ## Measuring the window
 
 Three clocks, because a window whose thread always answers can still stand still:
