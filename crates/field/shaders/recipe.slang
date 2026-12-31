@@ -1061,7 +1061,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
         }
         if (doing == NEARS)
         {
-            if (tries < 3 && abs(v) > close && old > v)
+            if (tries < 3 && abs(v) > 1.0e-3 && old > v)
             {
                 on = clamp(v * step / (old - v), -step, 5.0 * close);
                 far += on;

@@ -266,6 +266,7 @@ Tests 1, 2, 3 and 5 ran on December 31, 2026 on the owner's two PCs, an RTX 4090
 | 3 | the same, 256 rows | 136 / 103 / 108; 15.6 / 15.8 / 89 ms | 106 / 78 / 86; 18.0 / 21.0 / 19.6 ms | 0.73 to 0.76 and 0.80 to 0.81 of one program |
 | 5 | a stand-in for the window, 60 small pictures a second beside the render for 3 minutes; from asked to done | | 99 of 100 under 11.1 ms, longest 15.9 ms | passes so far; in a second process 2.5 and 11.2 ms |
 | 5 | the same for an hour, in one program | | 216,001 pictures; 99 of 100 under 11.4 ms, longest 19.9 ms, 8 over 17 ms, none over 33 ms; the render beside it 1386 million rays a second, card at 97 % and at most 71 °C | passes: no gap over 33 ms, no lost card |
+| 5 | an hour with the render in a program of its own | | 216,005 pictures; 99 of 100 under 2.43 ms, longest 12.1 ms; the render 1198 million rays a second, 14 % less; longest send 23.4 ms | passes, and disturbs the window far less than in one program |
 
 What they changed in this file: **one box for each shape** (*Shapes on the card*); **one program for a bounce,** with queues only between bounces and for long work (*Work for the card*); **a creeping ray goes to the queue for long work, and counts as touching sooner in the moving view only** (rule 1); **as few pages as can be** (*Huge scenes*). The format of a path, a shadow ray and a pixel is as it was.
 
@@ -273,7 +274,6 @@ What they did not answer:
 
 - **The longest single send in the bad case under 4 ms.** The test sized its strips for 6 ms and its longest sends were 12 to 21 ms with one box a shape, and 238 to 259 ms for the rules with boxes by blocks on leaves. The size of a work from the worst it can cost is piece 1's, and its check is this number.
 - **Half the lanes busy in shading** was not measured, and the test's materials were stand-ins (4 looks, and 96 for one part in 8). Test 7 measures real ones.
-- **An hour beside a render in a second process** (test 5) is still to run as this is written; the hour in one program passed.
 - **Whether both box layouts give the same hit.** With 6000 looks a ray, one box a shape and boxes by blocks still differ in 0.15 % of the pixels of a picture of leaves (software driver). Piece 3's check against the `Gauge` finds which is right.
 - **Why the plain walk and the walk with the rules differed in 0.15 % of the pixels of the leaves picture,** in 9 of 10 with the rules darker, single pixels in shaded leaves: found on the 4080. A ray that starts on a thin leaf and meets that leaf again would do that. Piece 1's walks have a test that none does (`no_ray_meets_the_thin_plate_it_starts_on`), and both give the same hits.
 - **Why the rules cost so much.** One ray in a thousand needs a second go, yet the walk with the rules gave 0.76 of the plain walk's rays on parts and 0.61 on leaves. The plain walk lets a march that runs out pass through, which is quick and wrong. Piece 1 does without the rules (*Every loop has an end*).
