@@ -22,6 +22,7 @@ use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
+use crate::solid::{Aim, Seen, Solid};
 use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
@@ -378,6 +379,8 @@ pub struct Tracer {
     recipes: Recipes,
     plain: Plains,
     subject: Option<SubjectThere>,
+    /// For [`Tracer::see`], made when that is asked for first.
+    solid: Option<Solid>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
     /// How many pictures were begun here.
@@ -434,6 +437,7 @@ impl Tracer {
             rest,
             pool: Pool::new(card, &mut turns, limits.paths)?,
             subject: None,
+            solid: None,
             pixels: None,
             engine: None,
             picture: 0,
@@ -496,32 +500,7 @@ impl Tracer {
         self.saved = None;
         (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
-        let (mut known, wires) = (same, Wires::of(view, size));
-        let counts = |middle| {
-            if self.moves {
-                view.counts_from(middle)
-            } else {
-                middle == view.middle()
-            }
-        };
-        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
-        if !same || !self.subject.as_ref().is_some_and(fits) {
-            known = false;
-            self.subject = None; // first, or the card has to hold two
-            let (card, recipes) = (&self.card, &mut self.recipes);
-            let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
-            let there = SubjectThere::new(
-                card,
-                &mut self.turns,
-                recipes,
-                &mut self.plain,
-                subject,
-                view.middle(),
-                page,
-                roomy,
-            )?;
-            self.subject = Some(there);
-        }
+        let (known, wires) = self.placed(subject, same, view, size)?;
         self.speed = None;
         for pace in &mut self.pace {
             if known { pace.rested() } else { pace.again() }
@@ -587,6 +566,63 @@ impl Tracer {
             }
         }
         self.glance()
+    }
+
+    /// Has the subject on the card, counted from a point that is good for this eye. Gives whether it was there, and how thick lines are.
+    fn placed(&mut self, subject: &Subject, same: bool, view: &View, size: [u32; 2]) -> Result<(bool, Wires)> {
+        let (mut known, wires) = (same, Wires::of(view, size));
+        let counts = |middle| {
+            if self.moves {
+                view.counts_from(middle)
+            } else {
+                middle == view.middle()
+            }
+        };
+        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
+        if !same || !self.subject.as_ref().is_some_and(fits) {
+            known = false;
+            self.subject = None; // first, or the card has to hold two
+            let (card, recipes) = (&self.card, &mut self.recipes);
+            let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
+            let there = SubjectThere::new(
+                card,
+                &mut self.turns,
+                recipes,
+                &mut self.plain,
+                subject,
+                view.middle(),
+                page,
+                roomy,
+            )?;
+            self.subject = Some(there);
+        }
+        Ok((known, wires))
+    }
+
+    /// Works out what every pixel sees first, `shift` of a pixel beside its middle, and waits for the card. With `same` the subject is still
+    /// the one of before.
+    pub fn see(&mut self, subject: &Subject, same: bool, view: &View, size: [u32; 2], shift: [f32; 2]) -> Result<()> {
+        let (_, wires) = self.placed(subject, same, view, size)?;
+        if self.solid.is_none() {
+            self.solid = Some(Solid::new(&self.card)?);
+        }
+        let (solid, there) = (self.solid.as_mut(), self.subject.as_ref());
+        let (solid, there) = (solid.expect("just made"), there.expect("just made"));
+        let aim = Aim {
+            view,
+            size,
+            shift,
+            wires,
+            own_walk: self.limits.own_walk || !self.card.asks_rays(),
+            work: self.limits.work,
+        };
+        solid.see(&self.card, &mut self.turns, &mut self.load, there, &aim)
+    }
+
+    /// What [`Tracer::see`] found, row by row. Waits for the card.
+    pub fn seen(&mut self) -> Result<Vec<Seen>> {
+        let solid = self.solid.as_ref().context("nothing was seen yet")?;
+        solid.read(&self.card, &mut self.turns, &mut self.load)
     }
 
     /// In strips, as nobody knows yet how long this takes.
@@ -767,7 +803,7 @@ impl Tracer {
     /// Bytes of its memory that the paths, the pixels and the subject take.
     pub fn memory(&self) -> [u64; 3] {
         [
-            self.pool.bytes(),
+            self.pool.bytes() + self.solid.as_ref().map_or(0, Solid::bytes),
             self.pixels.as_ref().map_or(0, PixelsThere::bytes),
             self.recipes.bytes() + self.plain.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
@@ -990,7 +1026,7 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
 }
 
 /// The same for what does not follow paths.
-fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
+pub(crate) fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
     let work = begun(turns)?;
     let took = work.times().iter().map(|t| t.1).sum();
     load.longest_other = load.longest_other.max(took);
@@ -1002,7 +1038,7 @@ fn begun(turns: &mut Turns) -> Result<Work<'_>> {
 }
 
 /// How long the part of this name took in the last work of the same turn.
-fn took(work: &Work, name: &str) -> Option<f32> {
+pub(crate) fn took(work: &Work, name: &str) -> Option<f32> {
     let mut all = work.times().iter().filter(|t| t.0 == name).map(|t| t.1).peekable();
     all.peek()?;
     Some(all.sum())

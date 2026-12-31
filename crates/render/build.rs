@@ -14,6 +14,7 @@ fn main() {
             "shaders/slow.slang",
             "shaders/sort.slang",
             "shaders/screen.slang",
+            "shaders/solid.slang",
             "tests/meet.slang",
             "tests/there_and_back.slang",
         ],

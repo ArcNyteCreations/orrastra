@@ -255,6 +255,46 @@ fn crowd() -> (Subject, View) {
     )
 }
 
+/// Where on the picture the first sample of this pixel lies, with seed 0: shaders/random.slang once more.
+fn first_place(pixel: [u32; 2]) -> [f64; 2] {
+    let mix = |mut x: u32| {
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846c_a68b);
+        x ^ x >> 16
+    };
+    let mix2 = |a: u32, b: u32| mix(a ^ b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15));
+    let scramble = |x: u32, seed: u32| {
+        let mut x = x.reverse_bits();
+        x ^= x.wrapping_mul(0x3d20_adea);
+        x = x.wrapping_add(seed);
+        x = x.wrapping_mul((seed >> 16) | 1);
+        x ^= x.wrapping_mul(0x0552_6c56);
+        x ^= x.wrapping_mul(0x53a2_2864);
+        x.reverse_bits()
+    };
+    let purpose = mix2(0, 0);
+    let mut curve = 0;
+    for bit in 0..16 {
+        curve |= (pixel[0] >> bit & 1) << (2 * bit) | (pixel[1] >> bit & 1) << (2 * bit + 1);
+    }
+    let i = scramble(curve, purpose);
+    // the second row of Sobol's numbers, one bit after the other
+    let (mut y, mut column) = (0u32, 1u32 << 31);
+    for bit in 0..32 {
+        if i >> bit & 1 != 0 {
+            y ^= column;
+        }
+        column ^= column >> 1;
+    }
+    let inside = [
+        scramble(i.reverse_bits(), mix2(purpose, 1)),
+        scramble(y, mix2(purpose, 2)),
+    ];
+    std::array::from_fn(|k| f64::from(pixel[k]) + f64::from(inside[k]) / 4_294_967_296.0)
+}
+
 /// How many pixels meet something else first. Our own walk is another program than the one with the ray hardware, and a card may round
 /// differently in the two: a hit may be off by as much as a march is exact, and at an edge the next thing met.
 fn meet_else([one, two]: [&[Given]; 2], view: &View, high: u32) -> usize {
@@ -434,7 +474,7 @@ fn every_ray_ends_and_meets_what_is_there() {
                 );
                 continue;
             }
-            let wrong = Exact::of(&scene.0).wrong(&scene.1, size, &given);
+            let wrong = Exact::of(&scene.0).wrong(&scene.1, size, &given, first_place);
             first = Some(given);
             assert!(
                 wrong.is_empty(),
@@ -576,7 +616,7 @@ fn every_kind_of_camera_shows_what_is_there() {
         let given = tracer.given().unwrap();
         let shows = given.iter().filter(|g| g.thing != u32::MAX).count();
         assert!(shows > 200, "{view:?} shows only {shows}");
-        let wrong = Exact::of(&subject).wrong(&view, size, &given);
+        let wrong = Exact::of(&subject).wrong(&view, size, &given, first_place);
         assert!(
             wrong.is_empty(),
             "{view:?}: {} pixels are wrong: {:?}",
@@ -592,7 +632,7 @@ fn every_kind_of_camera_shows_what_is_there() {
         tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
         for (i, got) in light(&mut tracer).into_iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
-            let wants = view.ray(size, exact::first_place(pixel)).map_or(0.0, |r| r.share);
+            let wants = view.ray(size, first_place(pixel)).map_or(0.0, |r| r.share);
             assert!(
                 (f64::from(got[0]) - wants).abs() < 1e-3,
                 "{view:?} {pixel:?}: {got:?}, not {wants}"
@@ -692,7 +732,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
             let clip = [6.0 + 0.7 * f64::from(step), 1000.0];
             let kind = Projection::Flat { half: 4.0, before: 3.0 };
             for view in [View { clip, ..eye }, View { clip, kind, ..eye }] {
-                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view));
+                let wrong = Exact::of(&yard).wrong(&view, size, &given(&yard, &view), first_place);
                 assert!(
                     wrong.is_empty(),
                     "{view:?}, own walk {own_walk}: {} pixels are wrong: {:?}",
