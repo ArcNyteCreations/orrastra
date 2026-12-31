@@ -236,7 +236,7 @@ impl Inside {
                     }
                     let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
                     for c in &all {
-                        if ui.button(me.and(&**c), row.left(w), c, now == **c) {
+                        if ui.state_button(me.and(&**c), row.left(w), c, now == **c) {
                             form.values.set(&input.id, Value::Text(c.clone()));
                         }
                         row.left(4.0);

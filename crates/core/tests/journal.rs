@@ -102,6 +102,31 @@ impl Dice {
     }
 }
 
+/// What is killed writes a line this often, whatever else it does.
+const PULSE: Duration = Duration::from_millis(20);
+
+/// How much of this time the machine did not even let a line be written that waits for nothing, and what the disk refused meanwhile.
+fn held_up(home: &Path, from: u64, to: u64) -> (u64, Vec<String>) {
+    let text = fs::read_to_string(home.join("pulse")).unwrap_or_default();
+    let whole = text.rsplit_once('\n').map_or("", |t| t.0);
+    let all: Vec<(u64, &str)> = whole
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(when, trouble)| (when.parse().unwrap(), trouble))
+        .collect();
+    let within = all.iter().map(|p| p.0).filter(|when| (from..to).contains(when));
+    let times: Vec<u64> = [from].into_iter().chain(within).chain([to]).collect();
+    let gaps = times.windows(2).map(|t| t[1].saturating_sub(t[0]));
+    let late = gaps.filter(|gap| *gap > 100).map(|gap| gap - PULSE.as_millis() as u64);
+    let troubles = all.iter().filter(|p| p.0 >= from && !p.1.is_empty());
+    (
+        late.sum(),
+        troubles
+            .map(|p| format!("{} ms before: {}", to.saturating_sub(p.0), p.1))
+            .collect(),
+    )
+}
+
 /// Not a test of its own: what is killed below. It works like a restless person, and writes down when it began each thing and what
 /// the scene was after it.
 #[test]
@@ -118,6 +143,15 @@ fn worker() {
         writeln!(log, "{} {scene} {all} {what}", now_ms()).unwrap();
     };
     say(&desk, "began");
+    let mut pulse = fs::File::create(home.join("pulse")).unwrap();
+    let beside = desk.clone();
+    std::thread::spawn(move || {
+        loop {
+            let trouble = beside.trouble().unwrap_or_default().replace('\n', " ");
+            writeln!(pulse, "{} {trouble}", now_ms()).unwrap();
+            std::thread::sleep(PULSE);
+        }
+    });
     let mut drags = 0;
     for file in 0..u32::MAX {
         for _ in 0..40 + dice.roll(80) {
@@ -189,7 +223,7 @@ fn start(home: &Path, seed: u64) -> std::process::Child {
         .env("ORRASTRA_KILLED", home)
         .env("ORRASTRA_SEED", seed.to_string())
         // for half of them the first whole copy takes long, as that of a big scene does
-        .env("ORRASTRA_SLOW_COPY", (seed % 2 * 400).to_string())
+        .env("ORRASTRA_SLOW_DISK", (seed % 2 * 400).to_string())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -213,6 +247,14 @@ fn kill_once(seed: u64) {
     let Some(last) = log.last() else {
         return; // it was still starting
     };
+    let check = |ended: u64| {
+        let lost = killed.saturating_sub(ended);
+        let (held, troubles) = held_up(home.path(), ended, killed);
+        assert!(
+            lost.saturating_sub(held) <= 1000,
+            "seed {seed}: {lost} ms are lost, and the machine was held up for {held} of them; the disk refused: {troubles:?}"
+        );
+    };
     let desk = open(home.path());
     let Some(one) = sessions(&desk).into_iter().find(|s| s.crashed) else {
         // it had just begun, or saved, or opened what it saved
@@ -222,10 +264,8 @@ fn kill_once(seed: u64) {
         known.insert(log[0][1].into());
         let there = log.iter().rposition(|l| known.contains(l[1]));
         let ended = there.and_then(|i| log.get(i + 1)).map_or(killed, |l| time(l));
-        assert!(
-            there.is_some() && killed.saturating_sub(ended) <= 1000,
-            "seed {seed}: the last scene is nowhere"
-        );
+        assert!(there.is_some(), "seed {seed}: the last scene is nowhere");
+        check(ended);
         return;
     };
     desk.recover(&one.folder, desk.now().version);
@@ -241,11 +281,7 @@ fn kill_once(seed: u64) {
             killed
         }
     };
-    assert!(
-        killed.saturating_sub(ended) <= 1000,
-        "seed {seed}: {} ms are lost",
-        killed - ended
-    );
+    check(ended);
 
     let known: HashSet<&str> = log.iter().map(|l| l[1]).collect();
     let steps = desk.history().done.len();

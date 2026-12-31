@@ -198,4 +198,14 @@ mod tests {
         let why = why.to_string();
         assert!(why.contains("did not open") && why.contains("nowhere"), "{why}");
     }
+
+    /// A slow start took so long that the time for opening the scene was over, and the trial went on without one.
+    #[test]
+    fn the_trial_begins_with_the_first_picture() {
+        let mut window = Window::new(Desk::open(|| {}));
+        let mut player = Player::new(None);
+        std::thread::sleep(Duration::from_millis(4100));
+        player.play(&mut window, &mut Hands::default(), &mut Clocks::start(|| {}));
+        assert_eq!(player.part, Some(Part::Open));
+    }
 }

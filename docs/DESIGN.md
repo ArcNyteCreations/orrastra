@@ -439,11 +439,11 @@ disk. Until the first one is there, the journal starts from the person's file, a
 touched by any of this.
 
 **Coming back.** `sessions::bring_back` takes the newest copy that is sound and goes the way from it to where the scene was. Then it goes on through undo and redo, so the history is there with what was picked. A step that can't be read is
-left out, and the person is told. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
+left out, and the person is told. The same goes for the end of a journal that a power cut kept from the disk while the next one is there. When no journal can be read, the newest copy alone is offered. Old journals go only when what the disk is known to have does without them. The scene opens as unsaved changes of its file, in the same session, so a second crash loses nothing either. A session that was made by an older format comes
 back without its undo history.
 
 **On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says
-so. While the disk takes nothing the window says it, the work goes on, and it is tried again every two seconds.
+so. While the disk takes nothing the window says it, the work goes on, and it is tried again, every two seconds at last. What it refuses for a moment only, as Windows does while a virus scanner looks at a new file, is tried again at once; new steps never wait for a whole copy that is refused. Windows also lets nobody write to a file while it is being forced to the disk, which takes seconds on a busy one: what is done meanwhile goes into the next journal.
 
 **Someone else's changes.** A scene remembers size, date and sum of its file (`scene::Stamp`). When Save finds another one there, it asks; *Save Over* keeps theirs as `shot (theirs).orrastra`.
 

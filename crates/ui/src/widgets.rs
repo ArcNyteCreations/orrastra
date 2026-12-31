@@ -43,11 +43,22 @@ impl Ui {
         }
     }
 
-    pub fn button(&mut self, id: Id, r: Rect, label: &str, on: bool) -> bool {
+    /// Does something when pressed. `main` makes it stand out from those beside it, and is no state: a screen reader on Windows can't
+    /// press a button that says it is on.
+    pub fn button(&mut self, id: Id, r: Rect, label: &str, main: bool) -> bool {
+        self.worded(id, r, label, main, None)
+    }
+
+    /// A button that stays on, until it or another one beside it is pressed.
+    pub fn state_button(&mut self, id: Id, r: Rect, label: &str, on: bool) -> bool {
+        self.worded(id, r, label, on, Some(on))
+    }
+
+    fn worded(&mut self, id: Id, r: Rect, label: &str, bright: bool, on: Option<bool>) -> bool {
         let touch = self.press(id, r);
-        self.key_cap(r, touch, on);
+        self.key_cap(r, touch, bright);
         self.centered(r.shrink(6.0, 0.0), label, Face::Plain, t::BODY, t::TEXT);
-        self.say_button(id, label, r, on.then_some(true));
+        self.say_button(id, label, r, on);
         touch.clicked
     }
 
