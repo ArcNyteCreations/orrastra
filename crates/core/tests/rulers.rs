@@ -8,7 +8,7 @@ use orrastra_core::{
     Among, Args, Body, Desk, Edit, Known, LineKind, Reading, ReadingKind, Ruler, Standpoint, State, Tip, TipSpot,
     change, command,
 };
-use orrastra_field::{Bend, Contour, Ends, HandleKind, NetMaker, Pulled, Shape, ShapeKind, Twin};
+use orrastra_field::{Bend, Contour, Ends, HandleKind, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
 use orrastra_scene::{Matrix, Scene, V3, Value, minus};
 
 struct Dice(u64);
@@ -420,4 +420,155 @@ fn rulers_of_a_newer_build_stay_in_the_file() {
     let (one, end) = (now.map("one").unwrap(), [0.0, 0.0, 5.0].into());
     assert_eq!(one.text("color").map(|c| &**c), Some("red"));
     assert_eq!(one.map("end").unwrap().get("at"), Some(&end));
+}
+
+/// Upright around the origin, with round ends.
+fn round_ends(name: &str, outline: Contour, z: f64, half: f64, tall: f64, round: f64) -> Arc<Shape> {
+    let (none, ends) = (
+        Bend::default(),
+        Bend {
+            size: round,
+            ..Bend::default()
+        },
+    );
+    let solid = Pulled {
+        at: [0.0, 0.0, z],
+        degrees: [0.0; 3],
+        outline,
+        half: [half; 2],
+        tall,
+        corner: none,
+        low: ends,
+        high: ends,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    };
+    Shape::new(ShapeKind::Pulled(solid), &name.into())
+}
+
+/// On a ball and on the round rim of a rod: from the surface that is seen, and through the whole of it.
+#[test]
+fn a_ruler_starts_on_what_is_round() {
+    let ball = round_ends("ball", Contour::Circle, 0.0, 0.5, 0.5, 0.5);
+    let rod = round_ends("rod", Contour::Circle, 0.0, 0.5, 0.5, 0.1);
+    let far: V3 = [5.0, 1.0, 0.0];
+    for (shape, up) in [0.0, 0.3, 0.765, 1.05, 1.57, std::f64::consts::FRAC_PI_2]
+        .into_iter()
+        .map(|up| (&ball, up))
+        .chain([(&rod, std::f64::consts::FRAC_PI_4)])
+    {
+        let twin = Twin::new(shape);
+        let out: V3 = [f64::cos(up), 0.0, f64::sin(up)];
+        // the middle of what is round there, and how round it is
+        let (middle, r) = if Arc::ptr_eq(shape, &ball) {
+            ([0.0; 3], 0.5)
+        } else {
+            ([0.4, 0.0, 0.4], 0.1)
+        };
+        let at: V3 = std::array::from_fn(|k| middle[k] + r * out[k]);
+        let on = Standpoint {
+            twin: Some(&twin),
+            place: Matrix::NONE,
+            origin: [0.0; 3],
+        };
+        let hit = twin.through(middle.map(|x| x * 0.9), out).unwrap();
+        let tip = Tip::of(&"it".into(), &hit, TipSpot::Here, hit.at);
+        let says = |ruler: Ruler| ruler.says(|t| t.stands(Some(&on))).unwrap();
+        let to = says(Ruler {
+            start: tip.clone(),
+            end: Some(Tip::free(far)),
+            corner: None,
+            straight: false,
+        });
+        let start = to.ends[0];
+        assert!(
+            (long(minus(start, middle)) - r).abs() < 1e-8,
+            "{up}: starts at {start:?}, not {at:?}"
+        );
+        assert!((to.value - long(minus(far, start))).abs() < 1e-9, "{up}: to a place");
+        let thick = says(Ruler::through(&tip, &on).unwrap()).value;
+        // straight through the ball, and through the rod from rim to rim
+        let wanted = 2.0 * (long(middle) + r);
+        assert!((thick - wanted).abs() < 1e-8, "{up}: {thick} thick, not {wanted}");
+    }
+}
+
+/// Cubes that stand on each other or side by side are one thing, and a gap between them is none.
+#[test]
+fn a_thickness_goes_through_what_is_joined_flush() {
+    let cube = |name: &str, at: V3| {
+        let shape = round_ends(name, Contour::Box, at[2], 0.5, 0.5, 0.0);
+        match at[0] {
+            0.0 => shape,
+            x => {
+                let ShapeKind::Pulled(solid) = &shape.kind else {
+                    unreachable!()
+                };
+                let mut solid = solid.clone();
+                solid.at[0] = x;
+                Shape::new(ShapeKind::Pulled(solid), &name.into())
+            }
+        }
+    };
+    for (at, from, wanted) in [
+        ([0.0, 0.0, 1.0], [0.2, 0.3, 1.5], 2.0),
+        ([0.0, 0.0, 1.0001], [0.2, 0.3, 1.5001], 1.0),
+        // right on the seam, all the way down
+        ([1.0, 0.0, 0.0], [0.5, 0.1, 0.5], 1.0),
+    ] {
+        let (a, b) = (cube("a", [0.0; 3]), vec![cube("b", at)]);
+        let (how, seam) = (Operation::Union, Seam::SHARP);
+        let twin = Twin::new(&Shape::new(ShapeKind::Joined { a, b, how, seam }, &"both".into()));
+        let end = twin.through(from, [0.0, 0.0, -1.0]).unwrap();
+        assert!(
+            (from[2] - end.at[2] - wanted).abs() < 1e-9,
+            "{at:?}: ends at {:?}",
+            end.at
+        );
+    }
+}
+
+/// What changes only how a scene is written down leaves every ruler as it is, also when a linked copy keeps the old shape.
+#[test]
+fn a_ruler_stays_when_only_the_shape_is_written_another_way() {
+    let desk = Desk::open(|| {});
+    let code = r#"
+def of(face, kind="FACE"):
+    app.parts_all(kind=kind)
+    return next(p for p in app.get_parts() if any(o["face"] == face for o in p["of"]))
+def says():
+    return [(r.get("why"), r.get("value")) + tuple(r.get("from", ())) + tuple(r.get("to", ())) for r in app.get_rulers()]
+def stays(what, do):
+    was = says()
+    do()
+    now = says()
+    same = len(was) == len(now) and all(
+        a == b if isinstance(a, (str, type(None))) else abs(a - b) < 1e-6 for x, y in zip(was, now) for a, b in zip(x, y))
+    assert was and same, (what, was, now)
+
+app.add_cube(); cube = app.get_active()
+app.add_cylinder(); app.scale(by=[.5, .5, 1]); app.move(by=[.1, .1, .7]); rod = app.get_active()
+app.duplicate_linked(); app.move(by=[4, 0, 0]); copy = app.get_active()
+app.select(objects=[copy]); app.add_ruler(start=of("-z"), end=of("+z"))
+app.select(objects=[rod]); app.add_ruler(start=of("-z", "EDGE"))
+stays("single user", lambda: (app.select(objects=[copy]), app.make_single_user()))
+app.select(objects=[rod]); app.duplicate_linked(); app.move(by=[0, 4, 0])
+stays("cut", lambda: (app.select(objects=[rod, cube]), app.cut()))
+
+app.add_cube(); a = app.get_active()
+app.move(by=[1, 2, 3]); app.rotate(by=[0, 0, 90]); app.scale(by=[2, 3, 1.5])
+side = dict(of("+x"))
+side["rest"] = [side["rest"][0], .2, -.1]
+app.add_ruler(start=side, end={"object": a, "at": [.5, .5, .5]}, straight=True)
+for name in ["apply_scale", "apply_rotation", "apply_location", "origin_to_cursor"]:
+    stays(name, lambda: (app.select(objects=[a]), getattr(app, name)()))
+print("all of them")
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    done(&desk);
+    let log: Vec<_> = desk.python().log().0.iter().map(|l| l.text.to_string()).collect();
+    assert!(log.iter().any(|l| l == "all of them"), "{log:#?}");
 }

@@ -11,7 +11,7 @@ use orrastra_scene::{Map, Name, Scene, Setting, Value};
 
 use super::{Args, Command, Run, find_object, maybe, new, plain, switch, text};
 use crate::python::{Host, data::worked_out};
-use crate::rulers::{Ruler, Standpoint, Tip, as_written, put_rulers, rulers};
+use crate::rulers::{Ruler, Standpoint, Tip, as_written, put_rulers, rulers, to_change};
 use crate::{Desk, Edit, State, tools::MEASURE};
 
 const NONE: fn(&State) -> Option<&'static str> = |s| {
@@ -156,7 +156,7 @@ fn put(edit: &mut Edit, all: Map) {
 
 fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     let ruler = given(&edit.state, args)?;
-    let mut all = as_written(&edit.state.scene);
+    let mut all = to_change(&edit.state.scene)?;
     let id = edit.id()?;
     ensure!(all.get(&id).is_none(), "{id} is there already");
     all.set(&id, ruler.write(Map::default()));
@@ -170,7 +170,7 @@ fn known(all: &Map, id: &str) -> Result<Map> {
 }
 
 fn change(edit: &mut Edit, args: &Args) -> Result<()> {
-    let mut all = as_written(&edit.state.scene);
+    let mut all = to_change(&edit.state.scene)?;
     let id = args.text("ruler");
     let was = known(&all, id)?;
     let mut ruler = Ruler::read(&was)?;
@@ -195,7 +195,7 @@ fn change(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 fn remove(edit: &mut Edit, args: &Args) -> Result<()> {
-    let mut all = as_written(&edit.state.scene);
+    let mut all = to_change(&edit.state.scene)?;
     match args.given("rulers")? {
         None => all = Map::default(),
         Some(ids) => {

@@ -2,6 +2,8 @@
 //! Rulers: what lies between two places of the scene, or how long or round one edge is. A ruler holds on to parts of shapes by
 //! their lasting names, so it goes along with them and always says what is true now. Knows no window and no jobs.
 
+use std::collections::HashMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{Bearing, HandleKind, Reached, Standing, Twin};
 use orrastra_nodes::Anchor;
@@ -273,6 +275,15 @@ impl Standpoint<'_> {
     /// A part of its shape as it is in the world: sized and slanted things have other ways out and other middles there.
     fn stood(&self, twin: &Twin, part: &Reached) -> Stood {
         let to = |p: V3| self.place.point(p);
+        if let Some([at, _]) = twin.drawn(part) {
+            // on a round: neither the flat side nor the wall it began as is there
+            return Stood {
+                at: to(at),
+                bearing: Bearing::Place,
+                covered: false,
+                own: None,
+            };
+        }
         let at = to(part.at);
         let line = |way: V3| unit(self.place.way(way));
         let out = |n: V3| {
@@ -353,10 +364,13 @@ impl Ruler {
         };
         // straight in as the world has it: a slanted object has another way there
         let back = on.place.back().context("Its object has no size")?;
-        let out = orrastra_scene::way(&flipped(&back.turn), face.out[0]);
-        let end = twin.through(face.at, back.way(out).map(|x| -x));
+        let [from, out] = twin.drawn(&face).unwrap_or([face.at, face.out[0]]);
+        let end = twin.through(
+            from,
+            back.way(orrastra_scene::way(&flipped(&back.turn), out)).map(|x| -x),
+        );
         let end = end.context("There is no other side here")?;
-        let level = long(cross(face.out[0], end.out[0])) <= NEAR;
+        let level = long(cross(out, end.out[0])) <= NEAR;
         Ok(Ruler {
             end: Some(Tip::of(object, &end, TipSpot::Here, end.at)),
             corner: None,
@@ -565,6 +579,16 @@ pub(crate) fn as_written(scene: &Scene) -> Map {
     }
 }
 
+/// The same, to change them and write them back. Not when there is something else, which that would write over.
+pub(crate) fn to_change(scene: &Scene) -> Result<Map> {
+    let is_map = scene.top(RULERS).is_none_or(|all| all.map().is_some());
+    ensure!(
+        is_map,
+        "A newer version of Orrastra wrote the rulers of this scene, so they can't be changed here"
+    );
+    Ok(as_written(scene))
+}
+
 pub(crate) fn put_rulers(scene: &mut Scene, all: Map) {
     if all.is_empty() {
         scene.take_top(RULERS);
@@ -633,6 +657,31 @@ pub(crate) fn go_over(edit: &mut crate::Edit, from: &Name, to: &Name, place: &Ma
                 ..part
             }),
             at: place.point(tip.at),
+            ..tip.clone()
+        })
+    });
+}
+
+/// This one object got a shape of its own, whose nodes have other ids now. Rulers on others that had the same shape stay on that.
+pub(crate) fn own_copy(edit: &mut crate::Edit, object: &Name, copies: &HashMap<Name, Name>) {
+    let new = |id: &str| copies.get(id).cloned();
+    change_tips(edit, |tip| {
+        let part = tip.part.as_ref().filter(|_| tip.object.as_ref() == Some(object))?;
+        Some(Tip {
+            part: Some(part.renamed(new)?),
+            ..tip.clone()
+        })
+    });
+}
+
+/// A plain solid took a scale into its own numbers, along its own axes: the places on it go along.
+pub(crate) fn resized(edit: &mut crate::Edit, node: &Name, by: V3) {
+    change_tips(edit, |tip| {
+        let mut part = tip.part.clone()?;
+        part.handle.of.get(part.on).filter(|face| *face.by == **node)?;
+        part.rest = std::array::from_fn(|i| part.rest[i] * by[i]);
+        Some(Tip {
+            part: Some(part),
             ..tip.clone()
         })
     });

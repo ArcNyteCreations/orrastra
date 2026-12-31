@@ -461,8 +461,10 @@ pub(super) fn single(edit: &mut Edit, all: &[Name]) -> Result<usize> {
         let mut object = edit.object(id)?;
         let Some(node) = object.node().cloned() else { continue };
         if edit.state.scene.objects_of(&node).nth(1).is_some() {
-            object.set("node", Value::Text(copy_shape(edit, &node, &mut HashMap::new())?));
+            let mut copies = HashMap::new();
+            object.set("node", Value::Text(copy_shape(edit, &node, &mut copies)?));
             edit.put_object(id, object);
+            crate::rulers::own_copy(edit, id, &copies);
             many += 1;
         }
     }
@@ -641,13 +643,17 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
             }
         }
         let label = edit.label(other);
-        crate::rulers::go_over(edit, other, &main, &here.of(&there));
-        edit.remove_object(other);
-        let node = if edit.state.scene.objects_of(&node).next().is_some() {
-            copy_shape(edit, &node, &mut HashMap::new())? // another object goes on using it
+        let node = if edit.state.scene.objects_of(&node).any(|o| o != *other) {
+            // another object goes on using it
+            let mut copies = HashMap::new();
+            let new = copy_shape(edit, &node, &mut copies)?;
+            crate::rulers::own_copy(edit, other, &copies);
+            new
         } else {
             node
         };
+        crate::rulers::go_over(edit, other, &main, &here.of(&there));
+        edit.remove_object(other);
         let put = places::put_shape(edit, &node, &out, &here.of(&there), &label)?;
         edit.connect(&put.0, &put.1, &both, "b")?;
     }
