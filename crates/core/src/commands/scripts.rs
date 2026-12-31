@@ -4,13 +4,13 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_scene::{Kind, Map, Range, Setting, Time, Value};
+use orrastra_scene::{Kind, Map, Range, Setting, Time, Value, kind};
 
-use super::{Args, Command, Run, command, commands, maybe, one_of, plain, switch, text, unknown};
+use super::{Args, Command, Does, Run, command, commands, maybe, objects, one_of, plain, switch, text, unknown};
 use crate::events::{SceneScript, WHEN, scene_scripts};
 use crate::lines::python;
 use crate::near::meant;
-use crate::python::{get_data, list_data};
+use crate::python::{get_data, list_data, measure};
 use crate::{Arrange, Edit, Editor, Script};
 
 pub(super) fn list() -> Vec<Command> {
@@ -123,6 +123,18 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "How many points, corners and faces a shape has, and their attributes",
                 Run::Data(list_data),
+            )
+        },
+        Command {
+            menu: None,
+            words: "size dimensions distance apart gap overlap touch bounds box how big far tall height ground",
+            inputs: vec![objects()],
+            ..plain(
+                "measure",
+                "Measure",
+                ("", 0),
+                "The box around each object in the scene, in meters. For the boxes of every two: how far apart, whether they touch or overlap, and the gap along x, y and z, below 0 where they reach past each other",
+                Run::Data(measure),
             )
         },
         Command {
@@ -361,6 +373,16 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "claude mcp agent assistant chat connect model",
+            ..plain(
+                "toggle_ai",
+                "AI",
+                ("Script", 4),
+                "Let AI programs work on the scene beside you, see what they did, and take it back",
+                Run::Window(|l, _| l.arrange.push(Arrange::Toggle(Editor::Ai))),
+            )
+        },
+        Command {
             words: "plugin extension zip package",
             inputs: vec![text("path", "File", "The .zip, or the folder of an add-on")],
             ..plain(
@@ -463,6 +485,29 @@ fn in_scene(edit: &mut Edit, name: &str, script: Option<Value>) {
     }
 }
 
+/// One input of a tool, or one setting: what it is called, and what it takes.
+pub(crate) fn takes(input: &Setting) -> String {
+    let takes = match &input.kind {
+        Kind::Number(r) if r.whole => "a whole number".into(),
+        Kind::Number(_) => "a number".into(),
+        // only what goes along three axes has no usual value
+        Kind::Numbers(_) => format!("{} numbers", input.default.list().map_or(3, <[_]>::len)),
+        Kind::Color(_) => "red, green and blue, where 1 is white".into(),
+        Kind::Object => "an object, by its id or its name".into(),
+        Kind::Switch => "True or False".into(),
+        Kind::Switches => "3 times True or False".into(),
+        Kind::Choice(all) => all.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(" or "),
+        Kind::Text => String::new(),
+    };
+    let unit = Some(&input.unit).filter(|u| !u.is_empty()).map(|u| format!(" in {u}"));
+    let mut line = format!("  {}: {takes}{}", input.id, unit.unwrap_or_default());
+    if !input.help.is_empty() {
+        line += if takes.is_empty() { "" } else { ". " };
+        line += &input.help;
+    }
+    line
+}
+
 /// What a tool does and takes, for people who write scripts.
 pub fn help(command: &Command) -> String {
     let mut lines = vec![];
@@ -477,29 +522,30 @@ pub fn help(command: &Command) -> String {
         command.name.trim_end_matches("..."),
         command.help.trim_end_matches('.')
     ));
-    for input in inputs {
-        let takes = match &input.kind {
-            Kind::Number(r) if r.whole => "a whole number".into(),
-            Kind::Number(_) => "a number".into(),
-            Kind::Numbers(_) => format!("{} numbers", input.wide()),
-            Kind::Color(_) => "red, green and blue, where 1 is white".into(),
-            Kind::Object => "an object, by its id or its name".into(),
-            Kind::Switch => "True or False".into(),
-            Kind::Switches => "3 times True or False".into(),
-            Kind::Choice(all) => all.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(" or "),
-            Kind::Text => String::new(),
-        };
-        let unit = Some(&input.unit).filter(|u| !u.is_empty()).map(|u| format!(" in {u}"));
-        let mut line = format!("  {}: {takes}{}", input.id, unit.unwrap_or_default());
-        if !input.help.is_empty() {
-            line += if takes.is_empty() { "" } else { ". " };
-            line += &input.help;
-        }
-        lines.push(line);
+    lines.extend(inputs.into_iter().map(takes));
+    let makes = command
+        .inputs
+        .iter()
+        .find(|i| *i.id == *"type")
+        .and_then(|i| kind(i.default.text()?));
+    if let Some(kind) = makes {
+        let sizes = kind.settings.iter().filter(|s| ["m", "mm"].contains(&&*s.unit));
+        let sizes: Vec<_> = sizes
+            .map(|s| format!("{}={} {}", s.id, python(&s.default), s.unit))
+            .collect();
+        lines.push(format!(
+            "It begins with {}, and stands on the ground. These are settings of its node, a {}: \
+             app.get_objects(names=[it])[it]['node'], where it is the id this gives.",
+            sizes.join(", "),
+            kind.id
+        ));
     }
-    if matches!(command.run, Run::Answer(_) | Run::Data(_)) {
-        lines.push("It only answers and changes nothing.".into());
-    } else if let Some((menu, _)) = command.menu {
+    match command.does() {
+        Does::Reads => lines.push("It only answers and changes nothing.".into()),
+        Does::Beyond => lines.push("It does more than change the scene, so an AI can't use it.".into()),
+        Does::Changes | Does::Shows | Does::Addon => {}
+    }
+    if let Some((menu, _)) = command.menu.filter(|(menu, _)| !menu.is_empty()) {
         let key = command.keys.first().map(|k| format!(", {k}")).unwrap_or_default();
         lines.push(format!("In the menu {menu}{key}."));
     }

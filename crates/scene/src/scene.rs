@@ -524,7 +524,7 @@ impl Scene {
 
     /// What the graph has besides nodes, wires, objects and collections: "assets", nodes that are made of nodes, and "nets", the
     /// frames around nodes.
-    pub(crate) fn graph_part(&self, name: &str) -> Option<&Map> {
+    pub fn graph_part(&self, name: &str) -> Option<&Map> {
         self.graph.map(name)
     }
 
@@ -550,7 +550,7 @@ impl Scene {
         Some((get("location"), get("rotation")))
     }
 
-    /// Two scenes with the same stamp have the same nodes, objects and actions, so what was worked out from them still holds.
+    /// Two scenes with the same stamp have the same nodes, wires, objects and actions, so what was worked out from them still holds.
     pub fn stamp(&self) -> u64 {
         self.stamp
     }
@@ -773,6 +773,35 @@ impl Scene {
         apart(ours.into_iter(), theirs.into_iter(), |(node, _)| {
             all.insert(node.clone());
         });
+        all
+    }
+
+    /// The same for objects, collections, the scene's own settings by the names of the file, with the parts of its graph beside the
+    /// nodes, and actions. An object whose keys are others is another one too.
+    pub fn differs_beside(&self, other: &Scene) -> [BTreeSet<Name>; 4] {
+        let mut all = [const { BTreeSet::new() }; 4];
+        apart(self.objects.iter(), other.objects.iter(), |id| {
+            all[0].insert(id.clone());
+        });
+        apart(self.collections.iter(), other.collections.iter(), |id| {
+            all[1].insert(id.clone());
+        });
+        apart(self.actions.iter(), other.actions.iter(), |action| {
+            all[0].extend(self.objects_acting(action).cloned());
+            all[3].insert(action.clone());
+        });
+        let names = self.top.iter().chain(other.top.iter()).map(|(name, _)| name);
+        all[2].extend(
+            names
+                .filter(|n| ***n != *"graph" && self.top(n) != other.top(n))
+                .cloned(),
+        );
+        let parts = ["assets", "nets"].into_iter();
+        all[2].extend(
+            parts
+                .filter(|n| self.graph_part(n) != other.graph_part(n))
+                .map(Name::from),
+        );
         all
     }
 
@@ -1056,6 +1085,7 @@ impl Scene {
 
     pub fn add_wire(&mut self, wire: Wire) {
         self.has("links");
+        self.new_stamp();
         self.touched
             .get_or_insert_default()
             .wires
@@ -1084,6 +1114,7 @@ impl Scene {
             .get_or_insert_default()
             .wires
             .push((wire.to.clone(), place));
+        self.new_stamp();
         self.wires.remove(place, &lost);
         self.wires.put(place, wire);
         true
@@ -1091,6 +1122,7 @@ impl Scene {
 
     /// Removes every wire into this input.
     pub fn unplug(&mut self, node: &str, into: &str) {
+        self.new_stamp();
         let gone: Vec<_> = Wires::of(&self.wires.into, node)
             .filter(|(_, w)| &*w.into == into)
             .map(|(place, w)| (place, w.clone()))
@@ -1111,6 +1143,7 @@ impl Scene {
     }
 
     fn replace_wires_in(&mut self, node: &str, new: Vec<Arc<Wire>>) {
+        self.new_stamp();
         let old: Vec<_> = Wires::of(&self.wires.into, node).map(|(p, w)| (p, w.clone())).collect();
         let touched = &mut self.touched.get_or_insert_default().wires;
         touched.extend(old.iter().map(|(place, wire)| (wire.to.clone(), *place)));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a person does to a scene: it is done once, can be undone, and never keeps the window waiting.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1008,31 +1009,46 @@ fn a_name_for_an_object_that_is_gone_goes_to_no_other() {
 }
 
 /// How long commands take, by how long this machine takes at this moment for work that never changes: some of them are slow, or
-/// busy with other things.
+/// busy with other things. Nothing of ours is in that work, or a mistake there would make the yardstick longer too.
 struct Yardstick {
-    scene: Scene,
+    /// About as spread over the memory as a big scene.
+    things: BTreeMap<u32, String>,
     best: Duration,
 }
 
+/// What may take at most so many yardsticks is a quick command.
+const QUICK: f64 = 3.0;
+
 impl Yardstick {
-    /// To move a thousand objects of a big scene, one by one.
-    fn once(&self) -> Duration {
-        let mut scene = self.scene.clone();
-        let began = Instant::now();
-        for (id, object) in self.scene.objects().iter().take(1000) {
-            let mut object = Object::clone(object);
-            object.set("location", [1.0, 2.0, 3.0].into());
-            scene.set_object(id, object);
+    fn new() -> Yardstick {
+        let thing = |i: u32| (i.wrapping_mul(2_654_435_761), format!("a thing with the number {i}"));
+        Yardstick {
+            things: (0..50_000).map(thing).collect(),
+            best: Duration::MAX,
         }
+    }
+
+    /// To copy some things from here and there into a list of their own: about 1.5 ms on a cloud machine that does nothing else.
+    fn once(&self) -> Duration {
+        let began = Instant::now();
+        let some = (0..2_000_u32).map(|i| i.wrapping_mul(1_000_003) % 50_000);
+        let some = some.map(|i| i.wrapping_mul(2_654_435_761));
+        let copy: BTreeMap<u32, String> = some
+            .map(|key| (key.reverse_bits(), self.things[&key].clone()))
+            .collect();
+        assert_eq!(std::hint::black_box(copy).len(), 2_000);
         began.elapsed()
     }
 
     /// Runs a command until it once took less than so many yardsticks. One that is really slower never does.
+    ///
+    /// There are two rules. A quick command and a yardstick are both over before the machine turns to something else, so the best
+    /// of each count. A long one never gets by without that, so it goes by what the yardsticks right after it took on average, for as
+    /// long as it took itself.
     fn check(&mut self, id: &str, before: &Edit, args: &Args, most: f64) -> Edit {
         let args = command(id).unwrap().ready(args);
-        let mut said = String::new();
-        let mut took = Duration::MAX;
-        for _ in 0..40 {
+        let (first, mut took) = (Instant::now(), Duration::MAX);
+        for tries in 1.. {
             let mut next = Edit::new(before.state.clone());
             let began = Instant::now();
             change(&mut next, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
@@ -1043,17 +1059,20 @@ impl Yardstick {
                 self.best = self.best.min(self.once());
                 many += 1;
             }
-            // what is long is stopped by others now and then, and so are as many yardsticks as take as long
-            let fits = match most < 10.0 {
+            let fits = match most <= QUICK {
                 true => took < self.best.mul_f64(most),
                 false => now < (began.elapsed() / many).mul_f64(most),
             };
             if fits {
                 return next;
             }
-            said = format!("{id} took {took:?}, and may take {most} times {:?}", self.best);
+            assert!(
+                tries < 40 && first.elapsed() < Duration::from_secs(10),
+                "{id} took {took:?} at best of {tries}, and may take {most} times {:?}",
+                self.best
+            );
         }
-        panic!("{said}");
+        unreachable!("it ends after 40 tries")
     }
 }
 
@@ -1073,10 +1092,7 @@ fn no_command_takes_long_in_a_huge_scene() {
         }
         edit.scene().set_object(&name, object);
     }
-    let mut yardstick = Yardstick {
-        scene: edit.state.scene.clone(),
-        best: Duration::MAX,
-    };
+    let mut yardstick = Yardstick::new();
     // These change every object there is.
     let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");
     // Many picked at once: that grows with how many, and no faster.
@@ -1111,7 +1127,7 @@ fn no_command_takes_long_in_a_huge_scene() {
         let most = match id {
             _ if every(id) => 300.0,
             _ if command(id).unwrap().long => 200.0,
-            _ => 3.0,
+            _ => QUICK,
         };
         let next = yardstick.check(id, &edit, &args, most);
         if id != "select_all" {

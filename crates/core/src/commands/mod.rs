@@ -30,6 +30,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub use select::{count_pattern, saved};
 
@@ -107,6 +108,21 @@ pub enum Run {
     Addon(&'static str),
     /// Changes only what this window shows, on the window's own thread.
     Window(fn(&mut Look, &Args)),
+}
+
+/// What a command can do at most. What an AI may use goes by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Only answers.
+    Reads,
+    /// Changes the scene or what is picked, and undo takes it back.
+    Changes,
+    /// Changes what the person sees, and nothing else.
+    Shows,
+    /// What its add-on does, which can be anything the add-on said it uses.
+    Addon,
+    /// Runs scripts, reads or writes files, takes back steps or ends things. Undo doesn't help.
+    Beyond,
 }
 
 /// What a command is given, by the names of its inputs.
@@ -205,8 +221,8 @@ impl Args {
             };
             let Some(names) = names else { continue };
             let find = match () {
-                () if OBJECTS.contains(input) => object,
-                () if NODES.contains(input) => node,
+                () if OBJECTS.contains(input) => find_object,
+                () if NODES.contains(input) => find_node,
                 () => collection,
             };
             let mut seen = HashSet::new();
@@ -229,6 +245,18 @@ impl Args {
 }
 
 impl Command {
+    pub fn does(&self) -> Does {
+        match self.run {
+            Run::Answer(_) | Run::Data(_) => Does::Reads,
+            // a script in the scene is written by one and run by another
+            Run::Change(_) if ["keep_script", "remove_script"].contains(&self.id) => Does::Beyond,
+            Run::Change(_) => Does::Changes,
+            Run::Window(_) => Does::Shows,
+            Run::Addon(_) => Does::Addon,
+            Run::Outside(_) => Does::Beyond,
+        }
+    }
+
     /// The given inputs, checked, with defaults for the rest.
     pub fn fill(&self, args: &Args) -> Result<Args> {
         for (name, _) in args.0.iter() {
@@ -327,7 +355,7 @@ impl Command {
 }
 
 /// The object with this id, or this name. For scripts also the one that shows this node.
-fn object(state: &State, name: &Name) -> Result<Name> {
+pub(crate) fn find_object(state: &State, name: &Name) -> Result<Name> {
     let scene = &state.scene;
     if let Some((id, _)) = scene.objects().full(name) {
         return Ok(id.clone());
@@ -368,14 +396,14 @@ fn collection(state: &State, name: &Name) -> Result<Name> {
 }
 
 /// The node with this id, or the one an object shows.
-fn node(state: &State, name: &Name) -> Result<Name> {
+pub(crate) fn find_node(state: &State, name: &Name) -> Result<Name> {
     if let Some(id) = state.scene.nodes().name(name) {
         return Ok(id.clone());
     }
     if crate::graph::item(&state.scene, name).is_some() {
         return Ok(name.clone()); // a group, a frame or a note
     }
-    let id = object(state, name).map_err(|_| anyhow!("There is no node {name}"))?;
+    let id = find_object(state, name).map_err(|_| anyhow!("There is no node {name}"))?;
     let object = state.scene.objects().get(&id);
     let node = object
         .and_then(|o| o.node())
@@ -482,17 +510,17 @@ fn maybe(input: Setting) -> Setting {
 }
 
 fn objects() -> Setting {
-    let help = "Names or ids with commas between; what is picked when left out";
+    let help = "Names or ids, as a list or with commas between; what is picked when left out";
     maybe(text("objects", "Objects", help))
 }
 
 fn nodes() -> Setting {
-    let help = "Ids with commas between; what is picked in the node editor when left out";
+    let help = "Ids, as a list or with commas between; what is picked in the node editor when left out";
     maybe(text("nodes", "Nodes", help))
 }
 
 fn collections() -> Setting {
-    let help = "Names or ids with commas between; what is picked in the scene list when left out";
+    let help = "Names or ids, as a list or with commas between; what is picked in the scene list when left out";
     maybe(text("collections", "Collections", help))
 }
 

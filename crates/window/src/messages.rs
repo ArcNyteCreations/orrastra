@@ -26,6 +26,14 @@ pub struct Said {
     errors: (Option<Instant>, usize),
 }
 
+/// Whose script runs.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Whose {
+    Person,
+    Addon(Name),
+    Ai,
+}
+
 /// What the box with help is about.
 pub enum Help {
     Command(&'static Command),
@@ -224,11 +232,11 @@ impl Inside {
             inner.h -= 2.0;
             ui.scroll(id, inner, rows as f32 * 38.0, |ui, top| {
                 let mut rest = rect(inner.x, top, inner.w - 12.0, rows as f32 * 38.0);
-                for (addon, run) in &scripts {
+                for (whose, run) in &scripts {
                     let much = run.progress.filter(|p| p[1] > 0.0).map(|[at, of]| (at / of) as f32);
-                    let (me, since) = (id.and(("script", addon)), Some(run.since.elapsed()));
+                    let (me, since) = (id.and(("script", whose)), Some(run.since.elapsed()));
                     if job_row(ui, me, rest.top(38.0), &run.name, much, since, true) {
-                        stop_script = Some(addon.clone());
+                        stop_script = Some(whose.clone());
                     }
                 }
                 for (i, job) in jobs.iter().enumerate() {
@@ -250,25 +258,28 @@ impl Inside {
             });
         });
         ui.again(0.2);
-        if let Some(addon) = stop_script {
-            self.stop_running(addon.as_deref());
+        if let Some(whose) = stop_script {
+            self.stop_running(&whose);
         }
         if let Some(job) = stop {
             self.stop_job(&job);
         }
     }
 
-    /// The script and the add-ons that do something now, with the add-on they are of.
-    pub fn running(&self) -> Vec<(Option<Name>, Running)> {
-        let script = self.desk.python().running().map(|r| (None, r));
-        let addons = self.desk.addons().running().into_iter().map(|(id, r)| (Some(id), r));
-        script.into_iter().chain(addons).collect()
+    /// The scripts and add-ons that do something now.
+    pub fn running(&self) -> Vec<(Whose, Running)> {
+        let script = self.desk.python().running().map(|r| (Whose::Person, r));
+        let ai = self.desk.ai().at_work().map(|r| (Whose::Ai, r));
+        let addons = self.desk.addons().running().into_iter();
+        let addons = addons.map(|(id, r)| (Whose::Addon(id), r));
+        script.into_iter().chain(ai).chain(addons).collect()
     }
 
-    pub fn stop_running(&self, addon: Option<&str>) {
-        match addon {
-            Some(id) => self.desk.addons().stop(id),
-            None => self.desk.python().stop(),
+    pub fn stop_running(&self, whose: &Whose) {
+        match whose {
+            Whose::Person => self.desk.python().stop(),
+            Whose::Addon(id) => self.desk.addons().stop(id),
+            Whose::Ai => self.desk.ai().stop(),
         }
     }
 
@@ -533,7 +544,7 @@ pub fn time(d: Duration) -> String {
     }
 }
 
-fn ago(d: Duration) -> String {
+pub fn ago(d: Duration) -> String {
     match d.as_secs() {
         0..10 => "now".into(),
         s @ 10..60 => format!("{} s ago", s / 10 * 10),

@@ -34,6 +34,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/levels` | Geometry in levels of detail, for the view |
 | `crates/nodes` | What each type of node does, and the engine that works out what is wanted. A new type: `NodeCode` here, its answers in `tests` |
 | `crates/core` | The one list of tools, undo, Python, what the panels read. Knows no toolkit and no graphics card |
+| `crates/mcp` | What stands between an AI and the app: the program AI programs start, and the walled-in Python for their scripts |
 | `crates/view` | The 3D view, drawn into an image. Knows no toolkit |
 | `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
 | `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |

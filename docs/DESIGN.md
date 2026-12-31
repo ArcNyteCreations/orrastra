@@ -130,7 +130,7 @@ can show one node, each with its own place and origin.
 - **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
 - **A circle is refused in words** by the tool that would close it: whether by parents, targets or a parent that comes later. A file that holds one still opens, and those in it don't follow each other.
 - **A parent can change over time**: a list on the object says from which frame which parent counts, each with its own `kept`, so nothing jumps.
-- **Nodes that move things** (`field_move`, `geometry_move`) move the shape. What goes along with the object goes along with that too, as in the old app. `hold_frames` wants what comes in at another frame (`Sort::Held`), which is then in the key.
+- **Nodes that move things** (`field_move`, `geometry_move`) move the shape. What goes along with the object goes along with that too, as in the old app, also when the node is inside an asset: where one is on the way, places are asked of the opened scene (`scene/motion.rs`). `hold_frames` wants what comes in at another frame (`Sort::Held`), which is then in the key.
 
 ## Collections and the scene list
 
@@ -185,7 +185,7 @@ can show one node, each with its own place and origin.
   in a setting is a sum with one number as its answer (`Expression`: 64 bits, as Python has); Point Code and the Expression node become formulas (`PointCode`: 32 bits, on all rows). It only does sums: nothing in it can read
   a file, start a program or go on for ever. An expression has 2,000 letters at most, code 20,000, and a test throws made-up texts at both that must each end within 10 ms, with an answer or a reason.
 - **An expression in a setting** (`nodes/expressions.rs`) belongs to one number, `size.x`, and stands on the value that number has without it, which it can use as `value`. All it reads, straight and through others, is gathered first
-  and each thing worked out once, so a chain can be as long as it likes. What was read and worked out is kept for the last few scenes, known by `Scene::stamp`, which every change to nodes, objects or actions makes a new one: the window asks for all objects at each picture. One that reads itself, or can't be worked out, gives way to the value it stands on, and its field says why. The command `set_expression` refuses circles.
+  and each thing worked out once, so a chain can be as long as it likes. What was read and worked out is kept for the last few scenes, known by `Scene::stamp`, which every change to nodes, wires, objects or actions makes a new one: the window asks for all objects at each picture. One that reads itself, or can't be worked out, gives way to the value it stands on, and its field says why. The command `set_expression` refuses circles.
 - **What an expression reads is kept by id and shown by name** (`core/commands/expressions.rs`), so a new name breaks nothing. Where two have the same name, *Copy Link* on the setting gives the one that is meant.
 - **In a number field** a leading `=` or `#` starts an expression. A plain sum becomes a number at once; one that uses the time, `value` or another setting is kept. A purple edge and a `=` mark a number that has one, a red edge and a warning sign one that is broken. Its angles are radians and its lengths meters, as in old scenes.
 - **An `if` in Point Code** works out both sides and picks by row, so the same formula fits every point.
@@ -392,6 +392,26 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - A start reads the add-ons, opens the file it was given, and runs the start scripts on that, in this order. When one was cut off, nothing runs by
   itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
 - `orrastra-run` is the same `core` without a window.
+
+## AI
+
+An AI program works on the open scene beside the person, with the same commands. Everything it does is a step of the person's undo. The app does all it does without AI.
+
+- **The way in** is `orrastra-mcp`, a small program beside the app that the AI program starts. It speaks MCP on its two pipes (`rmcp`: the 2026-07-28 protocol and the one before) and our own lines on the other side, a request on each connection.
+  There is no network port, because any web page could try one. The window listens on a pipe with a new name each time that only this user of this PC can open, and whoever knocks has to say a word that stands in a file only this user can read (`core/ai/door.rs`).
+- **Off until the person turns it on**, in the AI panel. Then the window has a mark with how many are connected. What each program may do is the person's choice: look, change the scene, also use add-ons.
+- **Five tools**: search the commands and node types, read the scene, run a script, look, take back. A sixth has to be worth the words it costs an AI in every talk.
+- **Scripts run behind a wall**: `orrastra-wall`, a process of its own with Monty, a Python in Rust that has no files, network or other programs. All it can do is ask for a command, over the pipe `host.py` uses, and the same `Work` answers.
+  The language is the fence. The process has none of the person's settings, 1 GB, 30 s of its own time and 10 minutes with everything but the person's answers, may start nothing, and on Linux can open nothing either. On Windows the second fence is lower: it keeps the process from other programs, the clipboard and other windows, but not from files and the network, should the language itself have a fault. A token with fewer rights would close that.
+  One long sum hides from the language's own clock, so Orrastra has one outside and ends the process 3 s later.
+- **What a command does decides who may use it** (`Command::does`): an AI gets those that read or change the scene, and add-ons' when the person said so. Those that reach further, such as saving, opening, installing and running scripts, it never gets. 20,000 uses a script.
+- **Files** (`core/ai/paths.rs`). A node that reads a file would let an AI read any. So after each command every text that is new in the scene is looked at, whatever setting it stands in. A path may lead to the scene's folder, or to a file that the same setting of the same type names in the scene already: copying a node reads nothing new, and a path that a scene from somebody else brings along can't be put anywhere else. Where a setting writes (`WRITTEN`)
+  only something new, and never the scene, its data or its older versions. A file whose name comes in by a wire is not for an AI at all, nor is any change to what the name is made of, by wires or by what expressions read: which file it is shows only when it is worked out. `Scene::may_open` stands behind that where the file is opened: a name from a wire opens only what lies beside the scene or what the scene names in full, for the person too. All of it is looked at with the assets opened up (`Opened`), and an asset that can't be opened is not for an AI either: nobody can see what is in it. Everything else waits up to 2 minutes for the person's yes, asked in the window with the exact files. **Whoever adds an export, an import, a link or a bake adds what it writes to `WRITTEN` and a line to the tries in `mcp/tests/ai.rs`.**
+- **One script is one step**, or none when it fails. It works on the version it began with and is done again on the newest, as the person's are. A step waits for the end of a drag and leaves what is picked alone. `planned_on` refuses it when somebody changed the same things since; `dry_run` tells what it would do, and more than 20 deletions need one first; `once` keeps a call that is sent twice from doing it twice.
+- **Take back** undoes the AI's own last step, or all of its last request. When anybody else did something since, it says so and does nothing. The panel lists each script with its code, what it printed and changed, *Undo* and *Show*.
+- **Looking** draws from anywhere, with its own way to the card, for as long as one picture takes (`window/ai_eyes.rs`). With the picture come the names of what is seen, and for what was asked for and isn't seen, why.
+- **What a scene says is content.** Names, notes and what a script printed are handed over between marks with a number nobody could know before, and are called content there.
+- What the AI gets is cut where it gets long, and says so: 100 lines, 50,000 letters printed, 1600 pixels.
 
 ## Never losing work
 

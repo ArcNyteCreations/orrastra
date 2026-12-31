@@ -4,8 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::motion::is_timed;
-use crate::recipes::Recipes;
+use crate::motion;
 use crate::{Map, Name, Object, Scene};
 
 impl Scene {
@@ -29,7 +28,7 @@ impl Scene {
         // what goes along with a shape follows the nodes that move it, though its object stands still
         let carries = |id: &&Name| {
             let node = self.objects().get(id).and_then(|o| o.node());
-            node.is_some_and(|node| self.chain(node).iter().any(|n| is_timed(self, n)))
+            node.is_some_and(|node| motion::moves(self, node))
         };
         let mut left: Vec<&Name> = after
             .keys()

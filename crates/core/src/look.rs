@@ -18,6 +18,7 @@ pub enum Editor {
     Nodes,
     Python,
     Addons,
+    Ai,
 }
 
 /// The colors of the window.

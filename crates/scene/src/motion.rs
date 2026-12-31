@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the nodes between a shape and its object do to where the shape is, at a moment; and the curve in a chain of nodes.
 
+use std::borrow::Cow;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
+use crate::assets::opened;
 use crate::curves::ease;
 use crate::matrix::{Matrix, V3, across, after, dot, minus, plus, sized, turned, unit};
 use crate::places::Moment;
-use crate::recipes::{MOVES, PLACES, Recipes, put};
-use crate::{CurvePath, Frames, Name, Node, Scene, Time, Value};
+use crate::recipes::{DEEPEST, MOVES, PLACES, Recipes, put};
+use crate::{CurvePath, Frames, Name, Node, Scene, Time, Value, Wire};
 
 /// Turned and sized about a point, then moved.
 pub(crate) fn pivoted(pivot: V3, translate: V3, rotate: V3, scale: V3) -> Matrix {
@@ -205,7 +208,7 @@ fn curve_of(node: &Node) -> Option<CurvePath> {
 }
 
 fn placed(node: &Node, time: Time) -> Option<Matrix> {
-    if node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true)) {
+    if node.muted() {
         return None;
     }
     let kind = crate::kind(&node.kind)?;
@@ -223,26 +226,83 @@ fn placed(node: &Node, time: Time) -> Option<Matrix> {
     PLACES.contains(&&*node.kind).then(|| put(&node.kind, three))
 }
 
-/// Whether a node can take its shape elsewhere in the course of time.
-pub(crate) fn is_timed(scene: &Scene, node: &Name) -> bool {
-    scene
-        .nodes()
-        .get(node)
-        .is_some_and(|n| MOVES.contains(&&*n.kind) || PLACES.contains(&&*n.kind) && !scene.driven(n.all()).is_empty())
+/// The nodes that a shape comes from, the last one first, each by what the one after it is made from first. Those inside an
+/// asset are only in a scene that has it opened up, so that scene comes with them when it takes another one.
+fn chain<'a>(scene: &'a Scene, node: &Name) -> (Cow<'a, Scene>, Vec<Name>) {
+    match chain_in(scene, node, false) {
+        Some(chain) => (Cow::Borrowed(scene), chain),
+        None => {
+            let scene = opened(scene);
+            let chain = chain_in(&scene, node, true).unwrap_or_default();
+            (Cow::Owned(scene), chain)
+        }
+    }
+}
+
+/// None when an asset is on the way and the scene doesn't have it `opened` up. The asset's own node is left out: a shape can come
+/// through it twice, by two of its outputs.
+fn chain_in(scene: &Scene, node: &Name, opened: bool) -> Option<Vec<Name>> {
+    let mut chain: Vec<Name> = vec![];
+    let mut next = Some((node.clone(), None::<Name>));
+    // a file can hold a circle
+    for _ in 0..DEEPEST {
+        let Some((id, out)) = next.take().filter(|(id, _)| !chain.contains(id)) else {
+            break;
+        };
+        let node = scene.nodes().get(&id);
+        let Some((node, kind)) = node.and_then(|n| Some((n, scene.kind(n)?))) else {
+            break;
+        };
+        if let Some(asset) = scene.asset(node).filter(|_| !node.muted()) {
+            if !opened {
+                return None;
+            }
+            // an object shows the first
+            let at = kind
+                .outputs
+                .iter()
+                .position(|o| Some(&o.id) == out.as_ref())
+                .unwrap_or(0);
+            let from = asset.outputs.get(at);
+            next = from.map(|(inner, out)| (format!("{id}/{inner}").into(), Some(out.clone())));
+            continue;
+        }
+        chain.push(id.clone());
+        if *node.kind == *"hang_along" {
+            break;
+        }
+        let place = |w: &&Arc<Wire>| kind.inputs.iter().position(|i| i.id == w.into).unwrap_or(99);
+        let first = scene.wires_in(&id).filter(|w| !w.muted()).min_by_key(place);
+        next = first.map(|w| (w.from.clone(), Some(w.out.clone())));
+    }
+    Some(chain)
+}
+
+/// Whether the nodes of a shape can take it elsewhere in the course of time.
+pub(crate) fn moves(scene: &Scene, node: &Name) -> bool {
+    let (scene, chain) = chain(scene, node);
+    is_timed(&scene, &chain)
+}
+
+fn is_timed(scene: &Scene, chain: &[Name]) -> bool {
+    chain.iter().filter_map(|id| scene.nodes().get(id)).any(|node| {
+        let moves = MOVES.contains(&&*node.kind);
+        !node.muted() && (moves || PLACES.contains(&&*node.kind) && !scene.driven(node.all()).is_empty())
+    })
 }
 
 /// How far the nodes of a chain that change with time have taken their shape from where it is at rest, in the shape's space. What
 /// hangs on the object goes along. None when there are no such nodes.
 pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<Matrix> {
-    let chain = Recipes::chain(scene, node);
-    if !chain.iter().any(|id| is_timed(scene, id)) {
+    let (scene, chain) = chain(scene, node);
+    if !is_timed(&scene, &chain) {
         return None;
     }
     let (mut now, mut rest) = (Matrix::NONE, Matrix::NONE);
     for (id, node) in chain.iter().rev().filter_map(|id| scene.nodes().full(id)) {
-        if let Some(place) = placed(&(moment.node)(scene, id, node, time), time) {
+        if let Some(place) = placed(&(moment.node)(&scene, id, node, time), time) {
             now = place.of(&now);
-            rest = Recipes::moved(scene, id).of(&rest);
+            rest = Recipes::moved(&*scene, id).of(&rest);
         }
     }
     Some(now.of(&rest.back()?))
@@ -250,10 +310,11 @@ pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Tim
 
 /// The curve that a chain of nodes ends in, moved as the nodes after it move it.
 pub(crate) fn curve_in(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<CurvePath> {
+    let (scene, chain) = chain(scene, node);
     let mut after = Matrix::NONE;
-    for id in Recipes::chain(scene, node) {
-        let (id, node) = scene.nodes().full(&id)?;
-        let node = (moment.node)(scene, id, node, time);
+    for id in &chain {
+        let (id, node) = scene.nodes().full(id)?;
+        let node = (moment.node)(&scene, id, node, time);
         if let Some(curve) = curve_of(&node) {
             return curve.placed(&after);
         }

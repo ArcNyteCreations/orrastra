@@ -204,7 +204,7 @@ pub(super) fn list() -> Vec<Command> {
                     let frame = a.frame().unwrap_or(first.frame);
                     let mut places = orrastra_nodes::places(&s.scene, Time { frame, ..first });
                     let ids: Vec<Name> = match a.given("names")? {
-                        Some(names) => names.iter().map(|n| super::object(s, n)).collect::<Result<_>>()?,
+                        Some(names) => names.iter().map(|n| super::find_object(s, n)).collect::<Result<_>>()?,
                         None => s.scene.objects().iter().map(|(id, _)| id.clone()).collect(),
                     };
                     let mut all = vec![];
@@ -223,19 +223,55 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ];
-    for (id, name, icon, help) in [
-        ("add_cube", "Cube", "cube", "field_box"),
-        ("add_cylinder", "Cylinder", "cylinder", "field_cylinder"),
-        ("add_sphere", "Sphere", "sphere", "field_sphere"),
-        ("add_cone", "Cone", "cone", "field_cone"),
-        ("add_torus", "Torus", "torus", "field_torus"),
-        ("add_capsule", "Capsule", "capsule", "field_capsule"),
+    for (id, name, icon, of, words) in [
+        (
+            "add_cube",
+            "Cube",
+            "cube",
+            "field_box",
+            "shape mesh primitive object create box block",
+        ),
+        (
+            "add_cylinder",
+            "Cylinder",
+            "cylinder",
+            "field_cylinder",
+            "shape mesh primitive object create pipe rod",
+        ),
+        (
+            "add_sphere",
+            "Sphere",
+            "sphere",
+            "field_sphere",
+            "shape mesh primitive object create ball",
+        ),
+        (
+            "add_cone",
+            "Cone",
+            "cone",
+            "field_cone",
+            "shape mesh primitive object create",
+        ),
+        (
+            "add_torus",
+            "Torus",
+            "torus",
+            "field_torus",
+            "shape mesh primitive object create ring donut",
+        ),
+        (
+            "add_capsule",
+            "Capsule",
+            "capsule",
+            "field_capsule",
+            "shape mesh primitive object create pill",
+        ),
     ] {
         let mut kind = text("type", "Type", "");
-        kind.default = help.into();
+        kind.default = of.into();
         all.push(Command {
             icon: Some(icon),
-            words: "shape mesh primitive object create",
+            words,
             inputs: vec![kind, new()],
             ..plain(
                 id,
@@ -627,7 +663,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
     match param {
         "parent" => match value.text().filter(|t| !t.trim().is_empty()) {
             Some(parent) => {
-                let parent = super::object(&edit.state, &parent.trim().into())?;
+                let parent = super::find_object(&edit.state, &parent.trim().into())?;
                 return parents::attach(edit, id, &parent);
             }
             None => return parents::let_go(edit, id),
