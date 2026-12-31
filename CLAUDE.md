@@ -10,7 +10,7 @@ cost something, and out when it no longer applies.
   later stage.
 - [docs/STAGE2.md](docs/STAGE2.md): the design and the pieces of the stage we are in, each with how it is checked.
 - [docs/STAGE3.md](docs/STAGE3.md): the design and the pieces of the next stage, the picture engine. Nothing of it is built before the
-  foundation's clean-up pass is merged, but its tests on the owner's PC (piece 0).
+  foundation's clean-up pass is merged, except its tests on the owner's PC (piece 0).
 - [docs/DECISIONS.md](docs/DECISIONS.md): what is settled in the code, and what is still open. Don't settle an open one
   by accident.
 - The old app, [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx), is for reading only: no fixes, branches or issues

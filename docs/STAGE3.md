@@ -8,15 +8,17 @@ Nothing of this is built yet. Building starts when the foundation's last pieces 
 The stage passes when (the plan, section 7, and what the owner said since):
 
 1. the owner can't tell a shortcut from the full version, in blind pairs
-2. finals beat the old app's time at equal grain on the same PC
+2. finals beat the old app's time at equal grain on the same PC (piece 28 says on which scenes and who measures)
 3. in a heavy render the card is kept busy, and the performance log shows it, from the first test build on
 4. forests, jungles and open valleys are test scenes beside the hall and the town, and everything holds at 3840 x 2160
 
 **How point 1 is judged while nobody tries the build.** The owner wants to try the program after stage 4 (December 31, 2026). So looks are judged from samples shown in chat, and work goes on meanwhile.
-A shortcut that only the owner's eye can pass is built and measured, and **stays switched off in finals until the owner has answered**; the view may use it, marked. *Samples for the owner*, below, lists them.
+A shortcut that only the owner's eye can pass is built and measured, and **stays switched off in finals until the owner has answered**; the view may use it, marked. No piece waits for an answer: it passes on its numbers with the samples sent, and piece 28 asks for the answers together. One shortcut can't be switched off, the far average in scenes beyond memory, and there a number stands in (*Huge scenes*). *Samples for the owner*, below, lists them.
 
 **Where it comes from.** The research is in the project's shared files, `orrastra/picture-engine/`: five findings files, five checklists and `00-START-HERE.md`. Where that page and this file differ, this file is asked first and the
 answer goes into both. Speeds named here are goals to measure against, taken from the research; none is a promise.
+
+**Three words, as this file uses them.** A *piece* is one pull request of this stage, and nothing else. A *work* is one batch of steps sent whole to the card (`gpu::Work`, [WORDS.md](WORDS.md)). A *pass* is only Blender's render pass, what a compositor gets; a run of work is called a run.
 
 ## The choices
 
@@ -24,31 +26,84 @@ answer goes into both. Speeds named here are goals to measure against, taken fro
 
 - **There is one way to work out a picture.** One path loop, one way to read a material, one list of what gives light, one set of limits. The 3D view and a final differ only in a named list, the *quality block*: how many paths, the noise limit, the time limit, borrowed light, noise removal, how many pixels. A new setting that differs between the two is a new line in that list, or it is one value for both.
 - **A view at rest is a final.** When camera and scene stop changing, the view drops everything borrowed and adds up the same samples a final would. Left alone it becomes the final of that frame, and a test compares the two.
-- **Solid, clay and the like are the same engine** with a plain material and a studio light, and paths of one step. So there is no second drawing code to keep equal, and what stage 2 drew with (`view.slang`, the meshes that stood in for recipes, the 16 shifted pictures of `ViewPen`) goes in the piece that replaces it.
-- **Render Image is the view's own picture carried on:** same scene on the card, the final's quality block, the output's size. So a still starts at once. **Animations, the queue and the command line run in a process of their own** (`orrastra-run`), the same engine without a window: it outlives the window, goes on after a crash, and takes its share of both budgets.
+- **Solid, clay and the like are the same engine** with a plain material and a studio light, and paths of one step. Their quality block works out every pixel while the view moves, because a path of one step can afford it and a cut has to stay crisp in the drag. So there is no second drawing code to keep equal, and each part of what stage 2 drew with goes in the last piece that needs it (*What changes in the foundation*, below).
+- **Every final runs in a process of its own, a still too,** as the plan says (section 3): the same program started with a word, the way pull request 59 starts simulations (`core/worker.rs`), without a window. It keeps the scene as it was when the render was asked, so editing goes on in the window meanwhile. It outlives the window, goes on after a crash, and is found again at the next start. The first form of this file let a still carry on the view's own picture; that had no answer for an edit or a crash in the middle. What it gave is kept another way: the view at rest already is the final of its frame at the view's size, and *Save the View's Picture* writes it, named as that. Goal for a still: first pixels 2 s after *Render Image* on the hall, measured in piece 23.
+- **The window and a final share the card.** Each has its share of both budgets. While a final runs, the view shows less detail and the render window says so; pausing the view gives the final all of it. A driver gives no promise on how two programs take turns, so the render sends short works and rests when the window tells it a hand is moving (test 5).
+- **A frame whose simulation is not there yet is waited for.** The render asks for it as someone who waits (pull request 59), says so in the render window and the log, and never renders a result that is still coming.
 - **Never a picture that was not worked out:** no frames invented in between.
 
-### Work for the card: small stages, short pieces
+### Work for the card: small stages, short works
 
 The old app's one big program used a fifth of the card (8 to 11 of 32 lanes busy, measured there). Its staged try did no better because a path carried 1.7 KB and the one huge shading program stayed. Both causes are designed out here.
 
 - **Paths wait in queues, one for each stage.** Make paths; find the next box and step the recipe; fill missing swatches; shade (solid, clear, deep); shadow rays; a stretch of smoke; a walk under a surface; add to the picture. Each stage is a small program of its own, and takes the paths that wait for it, side by side.
-- **Work of uneven length gets its own queue.** Our own test on the card: a lamp proof was 1.7 times quicker inside one program and 2.4 to 6.9 times with the unsure pixels in a pass of their own. Long marches, walks and missing swatches are such work.
-- **A path is small:** columns, packed, under 200 bytes (2 million paths are 400 MB). A piece that needs more per path says why in its pull request.
-- **Every loop has an end.** A path that reaches a loop's limit is kept and goes on in the next piece of work. Nothing a scene can hold makes one piece long.
-- **Short pieces, and the card never empty.** The size of a piece comes from the measured time of its stage: under 4 ms while a hand is in the window, as DESIGN.md already says for all work. The render keeps the next pieces waiting on the card, so the card always has work and the painter still gets in between. Where the card offers a second queue the render uses it; whether that or one queue with short pieces keeps the window smoother is test 5.
+- **Work of uneven length gets its own queue.** Our own test on the card: a lamp proof was 1.7 times quicker inside one program and 2.4 to 6.9 times with the unsure pixels in a run of their own. Long marches, walks and missing swatches are such work.
+- **A path is small:** columns, packed, 112 bytes as counted below and never over 200 (2 million paths are 224 MB). Piece 1 puts every column in by name, used or not, so that the pieces after it fill columns and never change the format. A piece that needs more says why in its pull request.
+- **Every loop has an end, and what it leaves always gets further.** A march, a walk under a surface and a stretch of smoke keep how far they got, and go on from there in the next work. The walk through the card's ray hardware can't be kept: its state ends with the program's run, and it hands us boxes in no order. So it has three rules:
+  1. *A march that runs out of steps inside a box leaves a hit for now at the place it reached.* That shortens the ray for the rest of the walk, so the walk still ends with the nearest thing known. If the hit for now is the nearest, the path goes to the queue for long work and marches on in that one box from that place. A march's step is never smaller than the ray's width there, so every work moves the place forward by a known least length.
+  2. *A ray that meets more boxes than its limit, with nothing to shorten it, is cut in half along its length,* and again, until the near part fits. The far part is asked after it, from where the near part ended.
+  3. *Where even the shortest part still has too many boxes* (hundreds of parts through one point), the boxes are taken in the order of their ids over several works, and the path keeps the id it reached. When boxes are made, a place with that many is cut finer, so this is rare; it is there so that nothing can be endless.
+- **Short works, and the card never empty.** The size of a work comes from **the worst it can cost**: paths times the limits of its loops times the cost of one step on this card, which is measured once for a card and driver on a made-up worst case and kept with the stored programs. That, not the average of the scene before, keeps a work under 4 ms while a hand is in the window, as DESIGN.md already says for all work; the first work of a new scene is no exception. The render keeps the next works waiting on the card, so the card always has something and the painter still gets in between. How many paths wait in each queue stays on the card: whoever sends the next work never reads a count back first, sizes are capped there, and the log reads counts a few pictures late. Where the card offers a second queue the render may use it, but no driver promises that two queues run side by side, so everything must hold with one (test 5).
 - **Rays are asked from compute programs** (ray queries). Reordering by the driver is at most an extra on cards that do it; nothing needs it.
 - **Programs are fixed.** No scene makes a program: materials, formulas and recipes are data that fixed programs read. So a new scene or material never waits for a compile. Test 7 measures what that costs; if it is too much, busy materials get a made program in the background, and both must give the same numbers.
-- **The same numbers on every card:** random numbers come from the pixel, the sample and the seed (Owen-scrambled Sobol by hashing, blue noise across pixels for the first samples). A render done twice is the same picture, and fitting lamps to a photo (stage 4) needs that.
-- **The engine has a thread of its own** that feeds the card and owns the engine's things there, as the painter owns the window's. DESIGN.md says today that everything on the card belongs to the painter; piece 1 changes that line. When the card is lost the painter brings a new one, and the engine makes its things again from the scene and the disk.
-- **A final's sums come down from the card** at least every 10 seconds and are written beside the output, without stopping the tracing. A lost card, a crash or a power cut then costs seconds, and *Resume* is the same thing.
+- **A render done twice is the same picture, bit for bit, on the same card, driver and build.** Fitting lamps to a photo (stage 4) needs that. Between two makers' cards it is the same picture within grain, no more: they round differently, and one flipped choice gives a path another sample. Four rules keep the first half true, for finals and for the view at rest (the moving view is free):
+  - random numbers come from the pixel, the sample and the seed (Owen-scrambled Sobol by hashing, blue noise across pixels for the first samples), never from a counter that depends on order;
+  - **sums are whole numbers with a fixed point,** added with the card's own atomic adds, so the order in which samples arrive changes nothing;
+  - what the engine learns as it goes (which lamps arrived, saved light, where a tile stands) is read only as it was at fixed sample counts: 16, 32, 64 and so on. At such a count the paths below it are finished before a path above it is made. That empties the queues a few times in a render, and the log names it;
+  - nothing in a final depends on what happened to be loaded or stored: a path waits for its swatch and for missing detail (below), and which hits are checked comes from their key.
+- **The engine has a thread of its own** that feeds the card and owns the engine's things there, as the painter owns the window's. DESIGN.md says today that everything on the card belongs to the painter; piece 1 changes that line and writes down who may send when (one lock around a send, handed out by `gpu::Turns`, or the second queue), how a finished picture reaches the painter without anyone waiting (the engine draws into images of its own and the painter takes the newest that is done), and the order at a lost card (the engine stops sending and lets go, the painter brings the new card, the engine makes its things again from the scene and the disk).
+- **A final's sums come down from the card** at least every 10 seconds and are written beside the output, without stopping the tracing. In main memory they are folded into wider numbers and the card's start again from zero, so a small light is never lost beside a bright one. A lost card, a crash or a power cut then costs seconds, and *Resume* is the same thing.
+
+#### What a path, a shadow ray and a pixel hold
+
+Counted so that piece 1 can fix the format once. *Needs it* names the first piece that fills the column.
+
+| A path | Bytes | Needs it |
+| --- | --- | --- |
+| Pixel; sample, bounce and flags (a hit too coarse, a swatch missing, a hit for now) | 4 + 4 | 1, 7, 10 |
+| Where the ray starts, in the card's 32 bits around the camera's point | 12 | 1 |
+| Its way, as two numbers | 8 | 1 |
+| From how far to how far it is asked | 8 | 1 |
+| Its width and how fast that grows | 4 | 3, 7, 10 |
+| Its time in the shutter; its wavelength, or none | 2 + 2 | 16, 13 |
+| What the path still lets through, three numbers | 12 | 1 |
+| The chance of the last bounce and the facing it left from | 4 + 4 | 8 |
+| The hit: page, placed thing, box or triangle, the step that owns it | 4 + 4 + 4 + 4 | 1, 3, 10 |
+| What it is inside: four materials with their ranks | 8 | 13 |
+| Where long work stands: a march, the id reached among boxes, a walk under a surface, a stretch of smoke | 8 | 1, 14, 17 |
+| Which of the five sums its light goes to; the link set of the surface it left | 2 + 2 | 19, 8 |
+| The swatch it waits for; its record for learned directions | 4 + 4 | 7, 20 |
+| **Together** | **108**, kept at 112 | |
+
+| A waiting shadow ray | Bytes | Needs it |
+| --- | --- | --- |
+| Pixel; sample, which sum, flags | 4 + 4 | 1, 19 |
+| Start, way, how far | 12 + 8 + 4 | 1 |
+| The light it carries if nothing is in the way, three numbers | 12 | 1 |
+| The lamp, its group and its link set | 4 + 2 + 2 | 8, 18 |
+| Width, time, wavelength | 4 + 2 + 2 | 7, 16, 13 |
+| Where long work stands | 8 | 1, 14 |
+| **Together** | **68** | |
+
+| A pixel | Bytes | Needs it |
+| --- | --- | --- |
+| Five sums (direct, bounced, through glass, under the surface, smoke), each with the sum of half its samples, three whole numbers of 64 bits | 240 | 1, 19 |
+| Samples so far; hits that were too coarse | 4 + 2 | 1, 10 |
+| Depth, facing, both albedos, roughness, motion, the shift inside the pixel | 4 + 4 + 8 + 2 + 4 + 2 | 1 |
+| Ids of the placed thing and the material | 8 | 1 |
+| **Together, without lamp groups** | **278** | |
+| Each group of lamps, while the mixer or a final keeps it | 24 | 18 |
+
+At 3840 x 2160 that is 2.3 GB for the pixels and 0.2 GB for each group of lamps. Piece 1 may pack the sums tighter if the bits stay the same; it may not make them numbers with a floating point.
+
+**The card's memory, as each piece may count on it** (a 24 GB card, the view at 3840 x 2160, to be measured again in piece 1's pull request): pixels 2.3 GB; 16 groups of lamps 3.2 GB while the mixer is open, else none; memory of earlier pictures 0.3 GB; 2 million paths and their shadow rays 0.4 GB; swatches up to test 4's limit, 3 GB; noise removal about 1 GB, not measured; other programs on the PC 1 to 2 GB. That leaves 11 to 15 GB for shapes, boxes, pictures and smoke, and a final beside an open view has about half of it.
 
 ### Keep the card busy
 
 The owner, December 30, 2026: the old app in a render used "maybe 10% of the CPU and 20% of the GPU". So:
 
 - **Every stage is a named part of a `gpu::Work`, and every other long step is a job,** so the performance log sees all of it from the first test build. The log gets what a render adds: paths and samples each second, lanes busy in each stage where the card can tell, how full each queue was, and what the render waited for.
-- **A long idle stretch in a heavy render is a fault.** *Passes if*, for every piece that renders: in its test scenes the card has our work on it at least 90% of the time, by our own clocks, and no second passes below half without the log naming why. The system's own load number only says that something ran, so paths each second count beside it.
+- **A long idle stretch in a heavy render is a fault.** *Passes if*, for every piece that renders: in its test scenes the card has our work on it at least 90% of the time, by our own clocks, no second goes by below half without the log naming why, **and paths each second stay above a floor for that scene:** 0.7 of what tests 2 and 3 gave on the same card for its mix of rays, written into this file with their results. A render that sends small, half-empty works is busy and fails. The system's own load number only says that something ran.
 - **Nothing waits for the card without need:** shapes are made ready on the card and never copied back (measured: copying back was 22.7 of 24.2 s); the next frame is made ready while this one is traced; saving, noise removal and reading back have their own line.
 - **The processor's work is spread over all cores** where there is any: files, pictures, making shapes ready. A render whose only work is on the card leaves the processor idle, and the log says so.
 - **Every speed trial on a PC** reports load of card and processor, memory on both, and what was waited for, each second, as stage 2's do.
@@ -57,55 +112,79 @@ The owner, December 30, 2026: the old app in a render used "maybe 10% of the CPU
 
 - **The recipe is drawn itself.** Space around a shape is cut into cells in two or three levels; each cell keeps the list of steps that matter there, of any length (the 128 steps of today go). Empty cells are not kept. A cell with a long list is cut again.
 - **Made ready on the card, in slices, never copied back,** all shapes of a scene side by side. Until a shape is ready the picture shows the one before.
-- **Boxes that hug the surface go into the card's ray hardware,** grouped in blocks, each a small structure of its own, so an edit rebuilds only its blocks. Which grouping is best (one box an object, a block, a cell) is test 2.
+- **Boxes that hug the surface go into the card's ray hardware,** grouped in blocks, each a small structure of its own, so an edit rebuilds only its blocks. Which grouping is best (one box an object, a block, a cell) is test 2. Each ray has a limit of boxes and of steps in one work (*Every loop has an end*, above).
 - **While a shape is dragged or cut it is one box whose cells are walked,** as the view does today: no structure is built inside a drag. It gets its tight boxes when it rests.
-- **One way to ask what a ray meets, two bodies behind it:** the card's ray hardware, and our own tree of boxes walked in compute for cards without it. The code inside a box is the same in both, and both are tested on every change. The camera's first hit may come from drawing the boxes instead of rays where that is measured quicker (leaves, below); it has to be the same hit.
+- **One way to ask what a ray meets, two bodies behind it:** the card's ray hardware, and our own tree of boxes walked in compute for cards without it. The code inside a box is the same in both, and both are tested on every change. **Where the camera's first hit comes from is a part that can be changed, from piece 1 on:** rays, or drawing the boxes where that is measured quicker (leaves, below). It has to be the same hit.
 - **Numbers.** The scene is in 64 bits. On the card everything is 32 bits around a point near the camera that moves with it, and each shape is worked out in its own space. How far a ray starts off a surface, and when a march stops, come from the shape's size and the ray's width at that place, never from one fixed number.
 - **The hit and its facing come from the same list of steps,** and at a crease from the step that owns the hit, never an average.
 - **A formula or noise inside a shape** is a short list of instructions with bounds over a box (the design of Fidget, which is free), read by the same fixed programs.
-- **What has no recipe** (scans, sculpting, results of simulations) is curved pieces that agree at the borders of their cells; where they miss the tolerance, that cell keeps distances. Meshes that are brought in stay triangles.
-- **One form of an object in one picture.** Camera, shadow and mirror rays meet the same form, or a ray starts on one and lands above or below itself on the other.
+- **What has no recipe** (scans, sculpting, results of simulations) is curved sheets that agree at the borders of their cells; where they miss the tolerance, that cell keeps distances. Meshes that are brought in stay triangles.
+- **One form of an object in one picture.** Camera, shadow and mirror rays meet the same form, or a ray starts on one and lands above or below itself on the other. So the level of detail of a part of the world is picked once for a picture, as the finest that any camera ray or sharp mirror asked for, and every ray meets that. The ray's width picks only what changes no shape: the size of a swatch, the level of a picture, and what is asked to be loaded. A wide bounce ray so meets a form finer than it needs, which costs time and never a wrong shadow.
+
+#### Which shape is drawn how
+
+Every kind of shape, change and seam the scene has today (`field/src/shape.rs`). *Today* is what the card draws from the recipe in stage 2; everything else is drawn there as a mesh made in main memory. Until its piece is in, a kind keeps that mesh, and piece 26 lets the engine draw it as triangles. A kind added later gets its row first, and a test of piece 3 fails when one has none.
+
+| Kind | Today | In stage 3 | Piece |
+| --- | --- | --- | --- |
+| `Pulled`, `Cone`, `Torus`, `Placed`; `Sweep` as a round tube; `Joined` with the seams `Sharp`, `Round`, `Chamfer` | recipe | recipe, any number of steps | 3 |
+| `Joined` that keeps what both have (Intersect) | not there | recipe | 3 |
+| `HalfSpace`, `Revolved`, `Sweep` with any outline, `Edge`, `Rim`, `Lattice`, `Between` | mesh | recipe: each has a formula for its distance | 3 |
+| The seams `Smooth`, `Columns`, `Stairs`, `Pipe`, `Engrave`, `Groove`, `Tongue` | mesh | recipe: each is a formula of the two distances | 3 |
+| The changes `Shell`, `Offset`, `Mirror`, `Array`, `Radial`, `Matrix` | mesh | recipe: a step that folds space or moves the distance | 3 |
+| `Copies` | mesh | each copy is a placed thing with its box; many of them are piece 10's tree | 3, 10 |
+| `Deform` (bend, twist, taper) | mesh | recipe, with steps shortened by how much it stretches; past a named stretch, distances in cells | 3, 11 |
+| `Relief` | mesh | by noise or a formula: the short list of instructions; by a picture: displacement | 3, 11 |
+| `Tiles` (the filters, which keep distances) | mesh | distances in cells | 11 |
+| `Surface` (smooth surfaces) | mesh | curved sheets that agree at their borders | 11 |
+| `Material`, `Inside` | carried along | say which material a hit has, and what is inside | 5, 13 |
+| `Unknown` | nothing, kept in the file | the same | |
 
 ### Huge scenes
 
-- **Copies stay a tree** (town, block, house, board), as the scene keeps them, each placed piece with its lasting id. The card's ray hardware knows two levels, so the tree is flattened by area into pages; ids go beside, in our own tables, because the hardware's are 24 bits.
-- **Loaded by what rays hit,** with the camera only as the first guess. A hit that was coarser than the ray asked for writes a wish; wishes are loaded coarse to fine; the coarsest level of everything is always there, so there is always something to draw. Random bounce rays write no wishes that would keep the far world loaded.
+- **Copies stay a tree** (town, block, house, board), as the scene keeps them, each placed thing with its lasting id. Ids go beside, in our own tables, because the hardware's are 24 bits.
+- **A page is one top structure of the ray hardware,** for one area of the world at one level of detail. Vulkan promises two levels and 16.7 million placed things in one top structure, and the town alone has more. So there are many pages, and **our own tree of areas, walked in compute, leads a ray from page to page, the nearest first.** Inside a page the hardware has its two levels: placed things (a house), and under each its boxes or triangles (the boards, each box naming its shape and its place in our own table, so a third level of copies costs no third level of hardware). A page holds at most 1 million placed things, so making or refitting its top fits in one work (the leaf test: 11 ms for 5.8 million). A far area is one page of merged things or of averages. Because our walk is in order, a ray stops at the first page with a hit, and the page it reached is a column of the path. A small scene is one page and pays nothing; test 2 measures the same scene as one page and as 64.
+- **The third way** is a page whose things are never stored, but worked out from their place when a ray comes by (it held on the 4090: 13 billion things, 26.5 ms a picture at 4K). It is taken for a kind of area if its stored pages at rest need more than the card's share for boxes, or if pages can't be made as fast as a flight turns them over (test 9). It fits behind the same walk, so it changes no other part.
+- **Loaded by what rays hit,** with the camera only as the first guess. A hit that was coarser than the ray asked for writes a request; requests are loaded coarse to fine; the coarsest level of everything is always there, so there is always something to draw. Random bounce rays write no requests that would keep the far world loaded.
 - **A final is not finished while it knows of a hit that was too coarse.** A sample that needed missing data is done again, never added. What doesn't fit at once is rendered in parts; if one thing alone can't fit, the render says so and stops.
 - **One budget for the card,** from what the driver says is free (stage 2, piece 21). Going over means less detail in the view, never a crash. Cells are given up before boxes, boxes before recipes, the finest first, the coarsest never.
-- **Far away, an average with its spread** stands for what is smaller than a pixel: color, facings, how much is covered from which side. Thinned-out pieces change the outline and the light.
-- **Leads, to be measured before they are built on:** a town whose pieces are worked out from their place and never stored held on the 4090 (13 billion pieces, 26.5 ms a picture at 4K), but was never raced against a stored one in ray hardware.
+- **Far away, an average with its spread** stands for what is smaller than a pixel: color, facings, how much is covered from which side. Thinned-out things change the outline and the light.
+- **In a scene beyond memory a final has levels of detail in it, whatever anyone answers.** A valley of 70 billion leaves can't be rendered without. That is the one place where the rule "a shortcut for the eye stays off in finals until the owner has answered" can't be kept, so here **the limit is a number:** piece 12 checks the average against a forest small enough to render with no level of detail at all. An average forgets which leaf hides which, and the fault that follows is a steady one, not grain: wrong light on the ground under layers of canopy (Zhou and others, 2025, in *Looked at*). So the checks are on exactly that, and an average that fails them keeps, for that area, the finer level for shadow rays.
+- **What stage 2's levels keep** (pull request 56, crate `levels`): the trees of patches, their records on disk and the limit for the card stay. Choosing by the camera becomes choosing by requests. The hems at the edges of patches hide cracks from the camera and would throw shadows, so rays other than the camera's don't meet them (a mask) until piece 10 makes neighbors agree at their borders; then they go.
 
 ### Forests and valleys
 
 The owner, December 30, 2026: "There will be ALOT of deep forest and jungle scenes, as well as huge open valleys". A throwaway test on the 4090 held 60 pictures a second at 4K, just about, as a preview: a river with 3.4 billion leaves, a valley with 70 billion. What it showed is the start:
 
 - **The limit was shadows and mirroring water, not the leaves in view.** So the engine's own shadow rays and the lamp choice are measured there first.
-- **Near leaves are the card's own triangles; tiny far ones are drawn by a compute program** (it was quicker below a few pixels). Pictures of twigs on flat pieces looked worst close up and are not used.
+- **Near leaves are the card's own triangles; tiny far ones are drawn by a compute program** (it was quicker below a few pixels). Pictures of twigs on flat sheets looked worst close up and are not used.
 - **Rebuilding the top of the ray structure for 5.8 million plants took 11 ms a picture.** So plants in wind are grouped by area, and only what moves visibly is refitted.
 - **Far trees looked too bare and grass went soft in motion.** The far average above has to fix both, and the owner judges it.
 - **A speed number counts only with materials on** (the owner's question on that test).
+- **What 60 pictures a second can mean, by arithmetic.** That test drew its shadows with shadow maps; with the ray hardware it held 49 and 40. A moving view at a quarter of the pixels with one bounce and two shadow rays needs about 500 million rays a second for 60, which is test 2's best case. So the jungle at 60 with the engine's own shadows will most likely need the way out named under *What could prove this wrong* (coarser leaf shadows while moving, marked; the picture at rest unchanged), and the full picture at 60 while moving is promised nowhere. The owner is told so before piece 12 starts.
 
 ### Materials
 
 The plan calls a material worked out once for a small patch a "material card". In the code a card is the graphics card ([WORDS.md](WORDS.md)), so here and in the code it is a **swatch** (the small square of a color field in `ui` is a color swatch, and stays one).
 
-- **A material says which model it is** (Principled, OpenPBR, nodes) and keeps that model's own numbers and units. One is never turned into the other on opening. Underneath, one set of lobes serves both (OpenPBR's; Adobe's code for it is free and has a Slang form).
+- **One base material for an object, as the owner decided** (the plan, section 5). A material is one record of the scene with four parts: *made of* (the stuff, with real facts: density, and so weight from the object's size); *the look* of that stuff, in one surface model; *finishes* on top (worn, polished, dusty), each a look with where it lies; and *layers* with a real thickness (primer, paint, a film of oil). Nodes are a second way to write the look of the same record, so the simple panel and the node editor always show the same material. Piece 5 makes the whole record and draws stuff and look; piece 17 draws finishes and layers; painting them by hand, smart materials and the table of strengths are stage 4.
+- **The look says which model it is** (Principled, OpenPBR, nodes) and keeps that model's own numbers and units. One is never turned into the other on opening. Underneath, one set of lobes serves both (OpenPBR's; Adobe's code for it is free and has a Slang form).
 - **A material is data.** A list of instructions, read by a few fixed programs: solid, clear, deep, and one for nodes that send rays themselves (Bevel, Ambient Occlusion). The same list is worked out in Rust, and a test holds the two to each other.
 - **A material is split in two.** What does not depend on the ray goes onto a swatch; what does (Fresnel, Layer Weight, Light Path, the camera) is worked out at each hit from it.
 - **A swatch** is found by object, place in the object's own space at rest, size and facing; its key also has the material's version, the cell's version and the frame where time is read. A full key is kept: a swatch is never borrowed from another key. It holds no light. It has as many looks, each with its share, as its format says: a scratch and the paint beside it never average into a third metal.
 - **Its size comes from the ray's width at the hit,** so a mirror or a lens asks for what it can resolve. Detail below that width is folded into the roughness and the shares (our own tests: one folded look was as good as 16 full ones; scratches need shares, not one roughness).
 - **Never blended where the camera sees the surface.** Bounces may pick one neighbor by chance.
-- **Missing swatches are filled in a pass of their own,** sorted by material. A swatch is checked against the full material on a sample of hits; one that doesn't fit is split, or that spot runs the full material. Old ones are forgotten by age, and new ones have a limit a picture.
+- **Missing swatches are filled in a run of their own,** sorted by material. A swatch is checked against the full material on a sample of hits; one that doesn't fit is split, or that spot runs the full material. Old ones are forgotten by age, and new ones have a limit a picture; in a final a path waits for its swatch, so what was stored never changes the picture.
 - **Whether the camera's own hits use swatches is test 4** (4K, moving). Until the owner has seen its pairs, the camera's hits run the full material in finals.
 - **Pictures** (textures) carry the name of their color space, are loaded by need like shapes, and are read at the level the ray's width asks for.
 
 ### Light
 
-- **One list of everything that gives light:** lamps, the sky, glowing surfaces of meshes and of recipes, fire and glowing smoke. A recipe has no triangles and fire no surface, so both enter through something that can be asked like a lamp (swatches with their glow and area; a coarse grid for fire). The old app could not let a recipe glow onto others at all.
+- **One list of everything that gives light:** lamps, the sky, glowing surfaces of meshes and of recipes, fire and glowing smoke. A recipe has no triangles and fire no surface, so both enter through something that can be asked like a lamp (a recipe's surface cells with their area, their glow read from the material, and from swatches once piece 7 is in; a coarse grid for fire). The old app could not let a recipe glow onto others at all.
 - **Which lamp to ask:** a tree over the list on the card, by power, place and facing. It is refitted every frame for what moved or flickered, and rebuilt on the card when the list changes. On top, a table for each region of which lamps really arrived, used only to set chances. Every lamp keeps a share, so none is ever dropped, and a lamp of zero strength still gets its layer.
 - **Links** (which lamp lights and shadows what) are bits in the tree, for at least 128 sets, with room for more.
 - **Saved light only aims.** In finals it sets chances, or gives a first guess that rays correct; it is never seen, so it can't make a picture coarser or leak. Borrowing samples from neighbors and earlier frames is for the moving view only, and marked there. Each such helper gets in only when it is measured to reach equal grain sooner.
-- **Finishing in pieces.** Running sums for direct light, bounced light, through glass, under the surface and smoke, each with a second sum of half the samples. A piece is judged by its share of the error of the whole, after the step to the screen. A tile may stop only when every lamp that the tree says could matter has been hit and settled, or has been tried so often without a hit that what it could still add is under the limit.
+- **Finishing in parts.** Running sums for direct light, bounced light, through glass, under the surface and smoke, each with a second sum of half the samples. A part is judged by its share of the error of the whole, after the step to the screen. A tile may stop only when every lamp that the tree says could matter has been hit and settled, or has been tried so often without a hit that what it could still add is under the limit: after N misses a lamp's share is, with 95 of 100 sureness, under 3/N of what it would give unhidden. Stopping by the same samples that make the picture leans the result a little (known for long; Cycles does the same). It gets ever closer to the right picture, and the render says that it stopped this way.
 - **Colors are three numbers;** a path turns to one wavelength only where something splits light.
 - **Clamping is off in finals** unless switched on, and the render says how much light it took.
 
@@ -119,9 +198,9 @@ The plan calls a material worked out once for a small patch a "material card". I
 
 ### From light to the screen
 
-- **Sums are 32-bit numbers with a point; a bad number is stopped where it starts** and never gets into a sum.
-- **From the first piece the engine gives out** depth, facing, both albedos, roughness, motion, ids, a layer for each group of lamps, and the shift inside the pixel. Picking, outlines, noise removal and mixing all read them.
-- **Noise removal is free software only** (the owner, December 30, 2026): no DLSS, not as an extra. One slot, "guides in, picture out", and the memory of earlier pictures is ours. Behind it, in order: Open Image Denoise 2.5; our own reuse of earlier frames; later a small network of our own, trained on our own renders, switched in only when the owner prefers it blind. **The plain average wins as soon as the view rests,** and a final keeps its raw picture and is cleaned last and little.
+- **Sums are whole numbers with a fixed point** (*Work for the card*, above); **a bad number is stopped where it starts** and never gets into a sum.
+- **From the first piece the engine gives out** depth, facing, both albedos, roughness, motion, ids, a layer for each group of lamps, and the shift inside the pixel. What lies under the mouse, outlines, noise removal and mixing all read them.
+- **Noise removal is free software only** (the owner, December 30, 2026): no DLSS, not as an extra. One slot, "guides in, picture out", and the memory of earlier pictures is ours. Behind it, in order: Open Image Denoise 2.5; our own reuse of earlier frames; later a small network of our own, trained on our own renders, switched in only when the owner prefers it blind. **The plain average wins as soon as the view rests,** and a final keeps its raw picture and is cleaned last and little. Pictures and guides are handed over on the card and never through main memory (Open Image Denoise 2.5 can share them with Vulkan); a copy back at every picture would be the old idle card again.
 - **The moving view** works out a quarter of the pixels, shifted from picture to picture, and fills in from earlier ones. Marks, outlines, the grid and text are drawn at the full size after everything else and never get into that memory.
 - **The view's picture has more than 8 bits,** and the screen's form is chosen: an HDR screen is used when it is there, and 8 bits get a dither.
 - **The step from light to screen is data with a version.** The scene names it, so a better one never changes an old scene. Our own view (skin keeps its color, bright lamps roll off gently) is picked by the owner from samples; AgX, Standard and the others stay as choices.
@@ -131,7 +210,9 @@ The plan calls a material worked out once for a small patch a "material card". I
 
 Every later format has a step that converts (DESIGN.md, *Scene files*). What no step can add afterwards is what a file never knew, so these go in with the piece that first needs them:
 
-- a material's model, with its own numbers and units; a lamp's numbers as they were typed, with their unit
+- a material as one record: what it is made of with its density, its look with the model's own numbers and units, finishes, and layers with their thickness
+- a camera as a record of its own: lens or angle, sensor and how it fits, kind, shift, clip, roll, focus, f-stop, shutter, and the picture's size
+- a lamp's numbers as they were typed, with their unit
 - a picture's color space; the scene's working space; the step to the screen with its version
 - a lamp's lasting id, its group, and its links without a small limit
 - the seed, and whether it changes with the frame
@@ -148,16 +229,16 @@ After the hang of the leaf test (two pictures of 27 s, then most likely a driver
 | | Question | Passes | If it fails | Decides |
 | --- | --- | --- | --- | --- |
 | 1 | The rest of the shape wait: 89 shapes in one go, no waits between them, no small copies. (Run so far: 24.2 s became 1.47 s without the copy back) | all under 1 s | make ready what is in view first | 3 |
-| 2 | Recipes in ray hardware: 500 parts of 50 cuts each, with one box an object, a block, a cell; and our own walk without the hardware | 500 million mixed rays a second with the best; fails under 200. Own walk: a fifth of that | race triangles that keep edges against curved pieces; the owner compares blind | 3 |
-| 3 | Small stages against one program, materials read from swatches | 1.2 times the paths a second, half the lanes busy in shading | one program, reordered where the card can | 1 |
-| 5 | The window beside a heavy render: one queue with short pieces, and two queues | no gap over 33 ms, 99 of 100 under 17 ms, no lost card in an hour | shorter pieces; the render rests while a hand moves | 1 |
+| 2 | Recipes in ray hardware: 500 parts of 50 cuts each, with one box an object, a block, a cell; our own walk without the hardware; the same scene as one page and as 64. Also a case made to be bad: rays that graze thin leaves, and 500 parts side by side through one line, with the three rules for a walk that can't be kept | 500 million mixed rays a second with the best; fails under 200. Own walk: a fifth of that. 64 pages: at most 1.2 times the cost of one. Bad case: the longest single send stays under 4 ms, and every ray ends | race triangles that keep edges against curved sheets; the owner compares blind | 3 |
+| 3 | Small stages against one program, materials read from swatches. The path has its full 112 bytes and the pixel its full sums; some paths do long work (a march that runs out, a walk); also paths of one step at the full 3840 x 2160 against a plain drawn picture | 1.2 times the paths a second, half the lanes busy in shading | one program, reordered where the card can | 1 |
+| 5 | The window beside a heavy render. The main case is the render in a second process; then the view's own engine with one queue and short works, and with two queues. Each also with noise removal running and with test 2's bad case | no gap over 33 ms, 99 of 100 under 17 ms, no lost card in an hour; the longest single send is reported | shorter works; the render rests while a hand moves | 1 |
 | 4 | Swatches at 4K with a moving camera: scratched paint, brushed steel, wood | twice as fast, under 3 GB, and the owner can't tell or see popping | full material where the camera looks, swatches for bounces | 7 |
-| 7 | A material as data against a made program: plain, 60 nodes of rust, wood | data under 2 times slower for the whole picture | busy materials get a made program in the background | 5 |
+| 7 | A material as data against a made program: plain, 60 nodes of rust, wood; and 200 different materials mixed pixel by pixel, where neighbors never run the same list | data under 2 times slower for the whole picture, in the mixed case too | busy materials get a made program in the background | 5 |
 | 6 | Scratches and thin cuts through noise removal | the owner can't tell from a very long render 1 s after stopping | raw sooner; our own network sooner | 21 |
 | 8 | Mixing: one lamp down and one up 2 stops, cleaned before or after the sum | not told from a long render | warn past a limit | 18 |
 | 9 | A town four times the card's memory, with mirrors | no gap over 50 ms, a final with no coarse hit | a bigger always-loaded base; finals in parts | 10 |
 
-The numbers keep those of the research page. **1, 2, 3 and 5 come before piece 1;** their results are written into this file in one small change, with the same reviews as this one. The others run inside the piece they decide, before that piece builds on the answer.
+The numbers keep those of the research page. **Test 2 between 200 and 500 million:** the recipe stays and the base is built on it; the race against triangles is then run as a lead and not as a need, and the first reading against the old app (piece 28) is taken as early as it can be. By arithmetic, at 3840 x 2160 and about 8 rays for a path, 200 million rays a second are 3 paths a pixel each second and 500 million are 7.5. **1, 2, 3 and 5 come before piece 1;** their results are written into this file in one small change, with the same reviews as this one. The others run inside the piece they decide, before that piece builds on the answer.
 On the same runs, as leads: the lamp proof with many lamps, and the never-stored town against a stored one.
 
 ## Samples for the owner
@@ -172,7 +253,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | Far scratches and grain: a calm shine, or sparkles as in Blender | 7 | calm |
 | A stand-in against the recipe, only if test 2 fails | 3, 11 | the recipe |
 | Far leaves, fences and clutter: a steady average, or thin pieces that sparkle | 12 | average |
-| Far trees and grass in the river and the valley | 12 | not passed |
+| Far trees and grass in the river and the valley | 12 | the numbers of piece 12 hold; the owner's answer at the stage's end |
 | A town too big for the card, in the view: coarse for a moment with a sign, or wait | 10 | coarse with a sign; finals always wait |
 | The moving view: borrowed and smooth, or grainy and honest | 4, 21 | smooth while moving, raw at rest, a key for raw |
 | Scratches and thin cuts after noise removal | 21 | the plain average wins at rest |
@@ -180,7 +261,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | Clamping of sparkles in finals | 19 | off, one switch |
 | Our own step from light to screen, against AgX, Standard and the others | 22 | Standard |
 | Mixing lamps after the render against a new render | 18 | mixing warns past 2 stops |
-| Flicker in a moving final with hair and smoke | 21 | more samples, no cleaning of that part |
+| Flicker in a moving final with hair and smoke | 28 | more samples, no cleaning of that part |
 | Wood; then skin, when the owner is ready | 17 | wood as the plan's test; skin parked |
 | Our own network for noise removal, when there is one | after the stage | Open Image Denoise |
 
@@ -195,13 +276,18 @@ The lists are in the shared files: `orrastra/picture-engine/` (E light, G shapes
 | E Light | E-002, E-007, E-009 to E-015, E-049 to E-052, E-055, E-077, E-081, E-084, E-085 to 1; E-016, E-058, E-078 to E-080 to 3; E-001, E-003 to E-006, E-008 to 4; E-060, E-061, E-082 to 5; E-017, E-018, E-020 to E-034 to 8; E-083 to 11; E-056, E-057, E-059, E-062, E-064 to E-066, E-075 to 13; E-019, E-067 to E-070 to 14; E-074 to 15; E-071 to E-073 to 16; E-053, E-054 to 18; E-042 to E-048, E-063 to 19; E-035 to E-041, E-076 to 20 |
 | G Shapes | G-094 to 1; G-001 to G-023, G-025, G-026, G-028 to G-037, G-039, G-042, G-050, G-096, G-098 to 3; G-089 to G-093 to 4; G-038, G-044 to G-046, G-052 to G-068, G-071 to G-074, G-095, G-097 to 10; G-027, G-043, G-047 to G-049, G-051, G-075 to G-077, G-080, G-083 to G-086, G-088 to 11; G-069, G-070, G-087 to 12; G-024 to 13; G-081, G-082 to 14; G-078, G-079 to 15; G-040, G-041 to 16 |
 | K Materials | K-117 to 1; K-001, K-002, K-004 to K-020, K-023, K-077 to K-080, K-082, K-083, K-086, K-116, K-118, K-120 to K-122 to 5; K-027 to K-038, K-040 to K-048, K-051 to K-058, K-064 to K-072, K-130 to K-132 to 6; K-062, K-063, K-075, K-076, K-087 to K-089, K-103 to K-115, K-119 to 7; K-084, K-085 to 8; K-039, K-059 to K-061 to 10; K-073, K-074 to 11; K-100 to 12; K-003, K-024 to K-026, K-081 to 13; K-049 to 14; K-050 to 15; K-021, K-022, K-090 to K-099, K-101, K-102 to 17; K-123 to K-129 to 25 |
-| N Clean picture, color | N-012, N-068, N-071, N-072, N-079, N-088 to 1; N-089 to N-093 to 2; N-001 to N-006, N-008, N-009, N-023 to N-028, N-030, N-033 to N-035, N-037 to N-039, N-073 to N-076, N-080 to 4; N-077, N-081 to 10; N-029 to 18; N-007, N-011, N-036 to 19; N-013 to N-022, N-031, N-032, N-057 to N-067, N-069 to 21; N-040 to N-056 to 22; N-010, N-070, N-078, N-082 to N-087 to 23 |
+| N Clean picture, color | N-012, N-068, N-071, N-072, N-079, N-088 to 1; N-089 to N-093 to 2; N-001 to N-006, N-008, N-009, N-023 to N-028, N-030, N-033 to N-035, N-037 to N-039, N-073 to N-076, N-080 to 4; N-077, N-081 to 10; N-031, N-032 to 16; N-029 to 18; N-007, N-011, N-036 to 19; N-013 to N-022, N-057 to N-067, N-069 to 21; N-040 to N-056 to 22; N-010, N-070, N-078, N-082 to N-087 to 23 |
 | L Lighting tools | L-063 to 1; L-013 to 4; L-025, L-027, L-031 to 8; L-016 to L-021, L-023, L-024, L-026, L-042, L-043 to 9, and L-022 if stage 2 left it; L-028 to 14; L-032, L-033, L-035, L-037, L-040, L-064, L-065 to 18 |
 | 08 Light, camera, rendering | R-177 to 1; R-034, R-037, R-038 to 8; R-002 to R-029, R-046 to R-055, R-186 to 9; R-176 to 14; R-069 to R-074, R-103 to R-105 to 16; R-035, R-036 to 18; R-128, R-129, R-132 to R-137 to 19; R-130, R-131 to 21; R-056 to R-060, R-170 to R-175, R-178, R-183, R-184 to 22; R-088, R-107 to R-121, R-153 to R-169, R-179, R-181, R-182 to 23; R-122 to R-127, R-138 to R-152, R-180, R-185 to 24 |
 | 02 Selecting, undo, numbers | S-006, S-008, S-018, S-036, S-038, S-049, S-093 to 4; S-027 to 5; S-076 to 9 |
 | 03 Files and scene list | F-028, F-088, F-156, F-157 to 23 |
 | 04 View and window | V-031, V-032, V-036, V-060, V-061, V-064, V-065, V-075, V-077, V-078, V-183, V-196 to 4; V-120, V-121, V-182 to 6; V-194 to 22 |
 | 05, 07, 10, 11, 12 | C-190 to C-192, P-174, W-086 to 4; P-175 to 5; T-175 to 16; W-059, W-064, W-138 to 10; W-057 to 11; X-080 to 24 |
+| Handed on by stage 2 | Lines marked stage 2 that the check of the foundation left to this stage: O-007 by density, P-141 (default material) to 5; P-125 (missing picture), V-118 (saved colors), V-119 (eyedropper) to 6; F-099 for materials and pictures nobody uses, to 5 and 6; R-054 (missing sky picture), L-022 (IES files travel with the scene) and lamps in F-155's counts to 9; card memory in F-155's counts to 10; X-030 (scripts at a render and at a frame change) to 23 |
+
+**Cameras.** List 08 marks most camera lines stage 4, while the old app's cameras are due in this stage (`tests/old-app/coming.tsv`), and pieces 16 and 23 can't work without a camera. So: piece 27 makes the camera's record with every setting those lines name, each to be typed as a number, and the old app's camera nodes and commands. The tools around them (focus by a click, a kit of lenses, guides, walking with the camera, moves by hand) stay stage 4 with their lines; the list says so at its camera sections.
+
+**The old app's 80 entries for this stage** in `coming.tsv` (each stage settles its own when it starts): the 14 camera commands and 10 `camera_*` node types to piece 27; `render_takes`, `render_final` and the two render settings commands to 23; the 15 commands for lights and world to 9; the 27 `look_*` node types to 6. Moved by this change: the 8 `photo_*` commands and the node `photo_match` to stage 4, where light from a photo is, and `start_recording` to stage 5, because it saves a simulation.
 
 A list that arrives or changes later gets its line here before the piece it falls to starts.
 
@@ -212,42 +298,64 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | | Piece | Own part | Needs |
 | --- | --- | --- | --- |
 | 0 | Tests on the 4090 | shared files, not this repo | |
-| 1 | The base | new `render` (paths, queues, sums, random numbers); `gpu/card.rs`, `gpu/work.rs`; the log's new columns | 0 |
-| 2 | Judging | `tests/pictures`, `ci`, new `render/judge` | 1 |
+| 1 | The base | new `render` (paths, queues, sums, random numbers, pages); `gpu/card.rs`, `gpu/work.rs`; the log's new columns | 0 |
+| 2 | Judging | `tests/pictures`, `ci`, new `render/judge` | nothing for its measures and pairs; 1 for the picture checks |
 | 3 | Recipes in full | `field` (cells, `field.slang`), `render/shapes` | 1 |
-| 4 | The view is the engine | `view`, `window/view_pen.rs`, `window/overlays.rs` | 3 |
-| 5 | Surface models | new `material`; materials in `scene` | 1 |
+| 4 | The view is the engine | `view`, `window/view_pen.rs`, `window/overlays.rs`, `window/ai_eyes.rs` | 3, 26 |
+| 5 | Surface models | new `material`; materials in `scene`; `window/panels/material.rs` | 1 |
 | 6 | Material nodes and pictures | `material/nodes`, `material/pictures`; their node types | 5 |
-| 7 | Swatches | `render/swatch` | 5 |
-| 8 | Which lamp to ask | `render/lights` | 1 |
-| 9 | Lamps and sky | lamps and world in `scene` and `core`; their panel in `window` | 1 |
-| 10 | Huge scenes | `render/loaded`, `levels` | 3, and stage 2's piece 21 |
-| 11 | Meshes, points, scans, stand-ins | `render/other` | 3, 5 |
-| 12 | Forests and valleys | `render/leaves`; *File > Forest* | 10, 11 |
+| 7 | Swatches | `render/swatch` | 3, 5 |
+| 8 | Which lamp to ask | `render/lights` (the list, the tree, and how each kind of lamp is asked) | 3, 5, 26 |
+| 9 | Lamps and sky | lamps and world in `scene` and `core`; `window/panels/light.rs` | 5, 8 |
+| 10 | Huge scenes | `render/loaded`, `levels` | 3, 5, 6, 26, and stage 2's piece 21 |
+| 11 | Meshes, points, scans, stand-ins | `render/other`; `view/surfaces.rs` and `view/making.rs` go | 3, 5, 26 |
+| 12 | Forests and valleys | `render/leaves`; *File > Forest* | 4, 10, 11 |
 | 13 | Glass and liquids | `render/clear` | 3, 5 |
 | 14 | Smoke, fire and fog | `render/smoke` | 5, 8 |
-| 15 | Hair and curves | `render/hair` | 3, 5 |
-| 16 | Motion blur and the lens | `render/time`, the camera's settings | 4, 11 |
+| 15 | Hair and curves | `render/hair` | 5, 26 |
+| 16 | Motion blur and the lens | `render/time`; blur and focus in `window/panels/camera.rs` after 27 | 4, 11, 27 |
 | 17 | Under the surface, layers, finishes | `material/deep`, `material/layers` | 6, 7 |
-| 18 | Light groups and mixing | `render/layers`, the mixer in `window` | 8 |
-| 19 | Finishing in pieces | `render/finish` | 5, 8 |
+| 18 | Light groups and mixing | `render/layers`, `window/mixer.rs` | 8 |
+| 19 | Finishing in parts | `render/finish` | 5, 8 |
 | 20 | Saved and borrowed light | `render/aim` | 19 |
-| 21 | Clean picture | new `denoise` | 4 |
-| 22 | Light to screen | `gpu/screen.rs`, new `color` | 1 |
-| 23 | A render from start to file | new `output`, `core/render.rs`, `orrastra-run` | 1 |
+| 21 | Clean picture | new `denoise` | 4, 23 |
+| 22 | Light to screen | `gpu/screen.rs`, new `color`; `window/panels/color.rs` | 1 |
+| 23 | A render from start to file | new `output`, `core/render.rs`, the render process; `window/panels/output.rs` | 1, 27 |
 | 24 | Render window, passes, compare | `window/render.rs`, `render/passes` | 23 |
 | 25 | Materials in and out of files | `material/files` | 6 |
+| 26 | Plain geometry | `render/plain` | 1 |
+| 27 | Cameras | cameras in `scene` and `core`; their node types; `window/panels/camera.rs` | 1 |
+| 28 | Against the old app, and the long runs | `tests/old-app/finals`; results in the shared files | 2, 23; its last run needs all |
+
+Numbers are names, not the order; 26 to 28 came in review. **Who writes a panel:** the piece that brings the settings, in a file of its own under `window/panels`, named in its part above; the list that panels hang in has one entry a line.
 
 Lists that many pieces add to (the stages and their queues, what the engine gives out for each pixel, node types, DECISIONS, WORDS, `about.toml`, the names of tools) have one entry a line, sorted.
 
-**Order.** 0 first; its answers are written in here. Then 1 alone: it is the shared interface (what a ray meets, a stage and its queue, what a path carries, what is given out for a pixel, the quality block), and gets the core design review before anything is built on it. When 1 is in: 2, 3, 5, 8, 9, 22 and 23, side by side. Then, each as soon as what it needs is in: 4, 6, 7, 10, 11, 13, 14, 15, 18, 19, 21, 24; then 12, 16, 17, 20, 25. Then the clean-up pass.
-The stage's two checks on the owner's PC (finals against the old app's, and the long runs) come with leave, at the end.
+**Order.** 0 first, and beside it the part of 2 that needs no engine (the measures and the blind pairs), so that tests 3 and 4 can already use them; the tests' answers are written in here. Then 1 alone: it is the shared interface (what a ray meets and how it goes from page to page, where the camera's first hit comes from, a stage and its queue, what a path, a shadow ray and a pixel hold, time in the ray, the quality block), and gets the core design review before anything is built on it. When 1 is in: the rest of 2, and 3, 5, 22, 26 and 27, side by side. Then, each as soon as what it needs is in: 4, 6, 7, 8, 11, 13, 15, 23; then 9, 10, 14, 16, 17, 18, 19, 21, 24, 25; then 12 and 20. Piece 28 takes its first reading as soon as 7, 8 and 23 are in, and its last at the end. Then the clean-up pass.
 
-**Reviews.** Every piece: a fresh Opus session. Second review by Fable for all that touch the card, threads or saved files, which is every piece but 2, 9, 24 and 25; of those four, the parts that change a scene's file.
+**Reviews.** Every piece: a fresh Opus session. Second review by Fable for all that touch the card, threads or saved files, which is every piece but 2, 9, 25, 27 and 28; of those five, the parts that change a scene's file.
 
 **Tests.** All checks on GitHub stay under 10 minutes together. Pictures in the checks are tiny (about 256 x 144), with a fixed seed, on the software driver, one for each behavior, compared with stored ones by FLIP; where a property says it, no stored picture is needed (noise removal off is the raw picture; a region is the same pixels as the whole; the layers add up to the picture; no bad number; the view at rest is the final). A piece that adds more than 30 seconds to a job makes something else quicker or splits the job. Long reference renders and everything about speed run by hand on a real card, at milestones, with leave.
 
-**Test scenes,** all made by code, nothing private: the storage hall of stage 1; the town of stage 2; a bench of materials (scratched paint, brushed steel, wood, wax, a glass of water); a hall of 2,000 lamps, 500 of them moving or flickering; a lamp behind a keyhole; a river in a jungle and an open valley (*File > Forest*).
+**Test scenes,** all made by code, nothing private: the storage hall of stage 1; the town of stage 2; a bench of materials (scratched paint, brushed steel, wood, wax, a glass of water); a hall of 2,000 lamps, 500 of them moving or flickering; a lamp behind a keyhole; a river in a jungle and an open valley (*File > Forest*); a small forest that fits with no level of detail, as the reference for averages; the bad case for rays (grazing thin leaves, 500 parts through one line); a wall of 200 materials mixed pixel by pixel; and the hall written as a scene of the old app, for piece 28.
+
+### What changes in the foundation
+
+What [DESIGN.md](DESIGN.md) says of stage 2 today, and the piece that changes it. Old code goes with the last piece that needs it, never before.
+
+| Today | With stage 3 | Piece |
+| --- | --- | --- |
+| Everything on the card belongs to the painter | The engine's thread owns the engine's things; who sends when, the hand-over and the order at a lost card are written down | 1 |
+| `view::draw(work, image, camera, state)` draws the view inside the painter's work | The engine draws into images of its own; the painter takes the newest finished one and never waits. Stage 2's `draw` stays until 4 | 1, then 4 |
+| Programs are made when the window opens, side by side, while the drawing thread waits | The program for paths of one step is made first and alone gives a picture; the others come behind it, and a way of looking whose program is not ready says so | 1 |
+| The card's memory has one limit and one pool (`card_limit`, `store::CardMemory`, `Pool`) | The same; everything the engine keeps goes through it | 1 |
+| `view.slang` draws shapes, meshes, dots and lines; `ViewPen` adds 16 shifted pictures at rest | The engine draws them; the sum at rest replaces the 16 pictures | 4, when 3 and 26 are in |
+| What the card can't draw from a recipe is a mesh made in main memory (`view/surfaces.rs`, the choice in `view/making.rs`) | Kind by kind it gets its own form (*Which shape is drawn how*); the mesh route goes with the last kind | 3, then 11 |
+| A recipe on the card has at most 128 steps | Any number | 3 |
+| **A click asks the shape itself, never a stand-in** (`view/meet.rs`) | **Stays.** Clicks, the box pick and what is hidden keep asking the scene. The ids the engine gives out are for outlines and for what lies under the mouse in the picture; a test holds the two to each other | 4 |
+| Big geometry is drawn from trees of patches with hems, chosen by the camera (pull request 56) | *What stage 2's levels keep*, above | 26, then 10 |
+| A picture for an AI program opens a card of its own (`window/ai_eyes.rs`) | It asks the running engine for one picture through another camera: same scene on the card, no second copy. With no window, the render process makes it | 4 |
+| The view's picture has 8 bits | More, and the screen's form is chosen | 22 |
 
 ### 0. Tests on the 4090
 
@@ -257,41 +365,41 @@ See *Tests first*. *Passes if* tests 1, 2, 3 and 5 have run with their reports i
 
 *A person can* see the storage hall as a picture made of paths, grainy and getting cleaner, in a test window and from the command line, while the window keeps its pace.
 
-Stages and queues; what a path carries; limits and going on; short pieces and the second way to the card; the engine's thread and what happens at a lost card; random numbers; sums that take no bad number; what is given out for each pixel; the quality block; the log's new columns. Shapes as stage 2 draws them (one box an object, up to 128 steps), one plain material, a sun and an even sky. The 3D view is not changed yet.
+Stages and queues; the path, the shadow ray and the pixel with every column of the tables above; limits, the three rules for the hardware's walk, and going on; the size of a work from the worst it can cost; the engine's thread, the hand-over and what happens at a lost card; pages and our walk between them, with one page; where the camera's first hit comes from, as a part that can be changed; time in every ray; random numbers; whole-number sums that take no bad number; what is given out for each pixel; the quality block; the order in which programs are made at the start; the log's new columns; the table of the card's memory, measured. Shapes as stage 2 draws them (one box an object, up to 128 steps), one plain material, a sun and an even sky. The 3D view is not changed yet.
 
-*Passes if* the same seed gives the same picture twice and on two drivers within the last digit; a scene made to have endless marches ends every piece of work in time; a card lost in the middle goes on from the last sums; on the owner's PC, with leave, the window's gaps stay as test 5 passed them for an hour beside the render, and the card is busy as *Keep the card busy* says, with the log's table in the pull request.
+*Passes if* the same seed gives the same bits twice on the same card and driver, also with the works cut to other sizes and the stages run in another order, and on a second driver the same picture within grain by piece 2's measure; a scene made to have endless marches, and the bad case for rays, end every work in time and every ray in the end; a card lost in the middle goes on from the last sums; the window shows a picture before the last program is made. On the owner's PC, with leave: **cold,** with nothing stored for this build, a picture of one-step paths within 1 s of the window and everything ready within 5 s, and at later starts within 0.5 s; the window's gaps stay as test 5 passed them for an hour beside the render; and the card is busy as *Keep the card busy* says, with the log's table in the pull request.
 
 ### 2. Judging
 
 *A person can* make a very long reference render with one command, compare two pictures with numbers that see what eyes see, and get blind pairs to show.
 
-FLIP for stills (mean, the 99th of 100 and the worst tile, because a lost scratch hardly moves a mean), error in light with the worst pixels named apart, a flicker measure for clips run by hand, the picture checks of the automatic build, and the tool for *Samples for the owner*.
+FLIP for stills (mean, the 99th of 100 and the worst tile, because a lost scratch hardly moves a mean), error in light with the worst pixels named apart, a flicker measure for clips run by hand, the picture checks of the automatic build, and the tool for *Samples for the owner*. It also settles how "the same" is judged against the old app's pictures (open in DECISIONS.md): the nine finals in `tests/old-app/answers/pictures` are not held bit for bit, since the engine is another one; each has a limit by these measures after the same step to the screen, with the list of known differences beside it. A picture whose scene needs a kind of node that does not work out yet waits, and is named. Before piece 4 takes stage 2's drawing away, this piece stores stage 2's pictures of the cutting trial's cases, moving and at rest, for piece 4's check.
 
 *Passes if* two long renders of the same scene with different seeds differ less than any shortcut is allowed to; a picture with one scratch removed fails the check; a set of pairs can be made, answered and opened without the maker seeing the key before.
 
 ### 3. Recipes in full
 
-*A person can* see every shape drawn from its recipe, with any number of steps, exact at any zoom and any distance from the middle of the scene, and cut or drag it without a wait.
+*A person can* see every shape that has a formula drawn from its recipe, with any number of steps, exact at any zoom and any distance from the middle of the scene, and cut or drag it without a wait.
 
-Cells in levels with lists of any length; making ready on the card in slices; tight boxes in blocks; the two bodies; one box while dragged; joins that keep what both have (Intersect) and the rest of the joins; formulas and noise; the numbers. What the card can't draw as a recipe today no longer goes through a mesh: `view/surfaces.rs` and the choice in `view/making.rs` go.
+Cells in levels with lists of any length; making ready on the card in slices; tight boxes in blocks; the two bodies; one box while dragged; joins that keep what both have (Intersect) and the rest of the joins; formulas and noise; the numbers; every row of *Which shape is drawn how* that names this piece. The kinds that wait for piece 11 keep stage 2's mesh, and so do `view/surfaces.rs` and the choice in `view/making.rs`. Until piece 4 the view people work in is still stage 2's; it draws the new kinds as it did.
 
-*Passes if* thousands of chance shapes give the same hit on the card as the `Gauge` gives in Rust, within the tolerance, in both bodies; the painted bench looks the same at 0, 1 km and 100 km from the middle; a shape of 10,000 steps is drawn; on the owner's PC, with leave: the hall's shapes are ready in under 1 s, moving one cut in a part of 500 steps shows a right picture in 16 ms, and rays are as test 2 passed them.
+*Passes if* every kind of shape, change and seam in the code has its row, and each row of this piece its test; thousands of chance shapes give the same hit on the card as the `Gauge` gives in Rust, within the tolerance, in both bodies; the painted bench looks the same at 0, 1 km and 100 km from the middle; a shape of 10,000 steps is drawn; on the owner's PC, with leave: the hall's shapes are ready in under 1 s, moving one cut in a part of 500 steps shows a right picture in 16 ms, and rays are as test 2 passed them.
 
 ### 4. The view is the engine
 
 *A person can* work in the 3D view as before, in Solid and in the full picture, and what rests there is what a final will be.
 
-The view asks the engine; fewer pixels and borrowed light while it moves, the plain sum at rest; what restarts a picture and what must not; picking, outlines, edges of a recipe, X-ray and marks from what the engine gives out, at the full size; a region; pausing. Stage 2's own drawing of shapes goes.
+The view asks the engine; in the full picture fewer pixels and borrowed light while it moves, in Solid every pixel always; the plain sum at rest; what restarts a picture and what must not; outlines, edges of a recipe, X-ray, marks and what lies under the mouse from what the engine gives out, at the full size; a region; pausing; a picture for an AI program from the running engine. Clicks keep asking the shape itself. Stage 2's own drawing (`view.slang`, `ViewPen`'s 16 pictures) goes; nothing a person could see in stage 2's view is missing after it, because meshes, dots, lines, copies and levels come through piece 26.
 
-*Passes if* a view left at rest and a final of that frame agree within grain; exposure, the step to the screen, marks and the mix of lamps never restart a picture, and a changed lamp shows within a few pictures; a click picks exactly what is drawn; on the owner's PC, with leave, every case of the cutting trial at 3840 x 2160 is no slower in Solid than stage 2's view, and the full picture keeps the window's pace.
+*Passes if* a view left at rest and a final of that frame agree within grain; exposure, the step to the screen, marks and the mix of lamps never restart a picture, and a changed lamp shows within a few pictures; what a click picks and what the picture shows there are the same thing, on thousands of chance clicks; every kind of thing stage 2's view drew is in the picture. On the owner's PC, with leave: every case of the cutting trial at 3840 x 2160 is no slower in Solid than stage 2's view, **and its edges while moving are no worse than in the pictures piece 2 stored** (a thin cut stays whole in the drag, by the worst tile); and the full picture keeps the window's pace.
 
 ### 5. Surface models
 
-*A person can* give an object a material of either model, and an old scene's materials look as they did.
+*A person can* give an object its one material, say what it is made of and how it looks in either model, and read its weight.
 
-Materials as records of the scene with their model; the lobes; instructions and the fixed programs, with the same in Rust; alpha and cut-outs as a small program of their own, so a shadow ray never waits; what one-sided and thin mean. Test 7 first.
+The material's record with its four parts (made of, look, finishes, layers), of which this piece draws the first two; weight from density and size; the default material; unused materials found and cleaned up; the lobes; instructions and the fixed programs, with the same in Rust; alpha and cut-outs as a small program of their own, so a shadow ray never waits; what one-sided and thin mean. Test 7 first.
 
-*Passes if* every lobe keeps its energy in a white room (no light made or lost beyond a named limit); every Principled socket and every OpenPBR input has a picture against a reference; card and Rust agree on chance materials; an old scene's defaults are the old app's; no material, however wrong, makes a long piece of work or loses the card.
+*Passes if* every lobe keeps its energy in a white room (no light made or lost beyond a named limit); every Principled socket and every OpenPBR input has a picture against a reference; card and Rust agree on chance materials; an old scene opens with the default look of the old app on every object and with the looks its `look_*` nodes and its shapes' `Material` changes name, as far as piece 6 has brought the node; what the old app's strength table and smart materials said (`field_material`, stage 4) stays in the file untouched; a material saved now still opens when finishes and layers are drawn (a file with all four parts is in the test); no material, however wrong, makes a long work or loses the card.
 
 ### 6. Material nodes and pictures
 
@@ -299,7 +407,9 @@ Materials as records of the scene with their model; the lobes; instructions and 
 
 The node types as instructions; pictures with color space, alpha, tiles and sequences; normals, bump and displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
 
-*Passes if* each node type's answers match a table made from Blender's by script, with every difference in the list of differences that stage 2 began; normal maps of both hands and the same tangents as the bakers; a missing picture shows the missing color and is listed.
+The old app's 27 `look_*` types are node types here. Most are one of Blender's under another name. Four are not, and are built as what they were in the old app: `look_cel` (shading in steps), `look_lines` (drawn outlines, from the ids, depth and facing the engine gives out), `look_room` (a room that is only painted behind a window) and `look_seen` (which kinds of ray see a thing). Saved colors and the eyedropper anywhere on the screen come here too.
+
+*Passes if* each node type's answers match a table made from Blender's by script, with every difference in the list of differences that stage 2 began; each `look_*` type also matches answers taken from the old app, made the way `tests/old-app` makes its others; normal maps of both hands and the same tangents as the bakers; a missing picture shows the missing color and is listed.
 
 ### 7. Swatches
 
@@ -307,15 +417,15 @@ The node types as instructions; pictures with color space, alpha, tiles and sequ
 
 Tests 4 and 7 first. The table, its key, sizes by the ray's width, looks and shares, filling by material, the check against the full material, forgetting, memory shown.
 
-*Passes if* with swatches off the picture is the same within grain; an edit drops only the swatches it touched; a full table never gives a wrong swatch; turning a quarter circle in a second in a big room leaves under 1 hit in 100 without a place; memory stays under its limit; on the owner's PC, with leave, the numbers of test 4, and the owner's answer to its pairs before the camera's hits use them in finals.
+*Passes if* with swatches off the picture is the same within grain; a final gives the same bits whether the table was empty or full before it; an edit drops only the swatches it touched; a full table never gives a wrong swatch; turning a quarter circle in a second in a big room leaves under 1 hit in 100 without a place; memory stays under its limit; on the owner's PC, with leave, the numbers of test 4, and the owner's answer to its pairs before the camera's hits use them in finals.
 
 ### 8. Which lamp to ask
 
 *A person can* light a scene with thousands of lamps, glowing shapes and signs, moving and flickering, and none is forgotten.
 
-The list, the tree and its refit, the table of what arrived, links, the sky as a lamp, lamps touching or inside what they light, zero and huge ones. Leads to try here: one thick ray that proves a ball lamp wholly seen or hidden (it paid only in a pass of its own), and a tree that holds only each house's sum for lit windows.
+The list, the tree and its refit, the table of what arrived, links, how each kind of lamp is asked (point, spot, sun, area in its forms, a sky picture), the sky as a lamp, lamps touching or inside what they light, zero and huge ones. Glowing meshes come through piece 26's triangles and glowing recipes through their cells. Leads to try here: one thick ray that proves a ball lamp wholly seen or hidden (it paid only in a run of its own), and a tree that holds only each house's sum for lit windows.
 
-*Passes if* against a reference: 200 glowing recipes of odd form are within 1.5 times the grain of the same as meshes; the lamp behind the keyhole is never left more than one noise limit dark; a lamp switched on shows in the next picture; links hold on bounced paths; on the owner's PC, with leave, the hall of 2,000 lamps at 4K.
+*Passes if* against a reference: 200 glowing recipes of odd form are within 1.5 times the grain of the same as meshes; behind the keyhole, equal samples give less grain than asking every lamp alike; a lamp switched on shows in the next picture; links hold on bounced paths; on the owner's PC, with leave, the hall of 2,000 lamps at 4K.
 
 ### 9. Lamps and sky
 
@@ -323,21 +433,23 @@ The list, the tree and its refit, the table of what arrived, links, the sky as a
 
 Lamps and the world as things of the scene with all of Blender's settings and names; units as typed; gels, patterns, IES files that travel with the scene, barn doors, flags and bounce cards; the sun by time and place; a sky picture turned in the view; background apart from light. Aiming by result, rigs and light from a photo are stage 4.
 
+The old app's 15 commands for lights and world work. A missing sky picture or IES file is loud and listed, and lamps are in the scene's counts.
+
 *Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say; an old scene's lamps open with the same numbers.
 
 ### 10. Huge scenes
 
 *A person can* render a town that does not fit on the card, with mirrors and shadows right, and fly through it.
 
-Loading by hits, the tree of copies in pages, ids beyond 16 million, the final's count of coarse hits, parts for what doesn't fit, both budgets, values of single copies reaching materials, pictures loaded by need. Test 9 first.
+Loading by hits; many pages and our walk between them, pages made and dropped as the camera flies; ids beyond 16 million; the level of an area picked once for a picture; the final's count of coarse hits; parts for what doesn't fit; both budgets, and the card's memory in the scene's counts; values of single copies reaching materials; pictures loaded by need (piece 6 reads them, this piece decides which are in memory); what stage 2's levels keep, and their hems. Test 9 first. Its pull request gives the counts for the town and the valley: pages at once, placed things in the fullest, and the time to make one.
 
-*Passes if* with 256 MB on the card the picture at rest is the same as without a limit; a final never ends with a coarse hit, and says so when it can't end; a hidden or far thing still throws its shadow and shows in a mirror; editing something not loaded, and editing while a final runs, both work; another program that fills the card costs detail, not the session; on the owner's PC, with leave, test 9's numbers.
+*Passes if* with 256 MB on the card the picture at rest is the same as without a limit; a final never ends with a coarse hit, and says so when it can't end; a hidden or far thing still throws its shadow and shows in a mirror; editing something not loaded, and editing while a final runs, both work; another program that fills the card costs detail, not the session; a ray through 64 pages ends in its works like any other; no shadow or dark line where two levels meet. On the owner's PC, with leave, test 9's numbers.
 
 ### 11. Meshes, points, scans, stand-ins
 
 *A person can* render what was brought in or sculpted beside recipes, cut into it, and never see a stand-in.
 
-Triangles as they come, open and broken ones too; points; curved pieces that agree at their borders; displacement on recipes and on meshes; characters that bend, refitted; a stand-in only with a measured error, dropped at once when its shape changes. A lead for noise on recipes: small blocks of distances, with what the camera sees polished against the exact recipe.
+Meshes in full: open and broken ones, their own materials, bending; points as real things with a look; curved sheets that agree at their borders; displacement on recipes and on meshes; characters that bend, refitted; a stand-in only with a measured error, dropped at once when its shape changes; the rows of *Which shape is drawn how* that name this piece. With the last of them the mesh route of stage 2 goes (`view/surfaces.rs`, the choice in `view/making.rs`). A lead for noise on recipes: small blocks of distances, with what the camera sees polished against the exact recipe.
 
 *Passes if* stray hits on the rough rock are under 5 in 10,000; a mesh with holes and slivers renders without cleaning; no dark specks or leaks where two forms meet; a stand-in is only used in finals after the owner's pairs.
 
@@ -345,9 +457,9 @@ Triangles as they come, open and broken ones too; points; curved pieces that agr
 
 *A person can* fly through a jungle river and an open valley in the view and render them, with far trees that look like trees.
 
-Leaves as cut-outs and as real pieces; the far average with its spread and its covering by direction; plants in wind grouped by area; the two test scenes, made by code.
+Leaves as cut-outs and as real shapes; the far average with its spread and its covering by direction; plants in wind grouped by area; the two test scenes, made by code.
 
-*Passes if* against a reference the valley's brightness from far is within 2 in 100 and steady in motion; on the owner's PC, with leave and with the limits of *Tests first*: river and valley hold 60 pictures a second in the moving view at 3840 x 2160 with materials on, twice the plants costs detail and never the card; the owner's answer on far trees and grass.
+*Passes if,* against the small forest rendered with no level of detail: the valley's brightness from far is within 2 in 100 and steady in motion; the light on the ground under the canopy is within 5 in 100 in every tile; so is the shadow that far trees throw on open ground; far trees in a mirror pass piece 2's limit for a shortcut. On the owner's PC, with leave and with the limits of *Tests first*: river and valley hold 60 pictures a second in the moving view at 3840 x 2160 with materials on, or the way out for leaf shadows is on and marked and the number without it is in the pull request; twice the plants costs detail and never the card. The samples of far trees and grass are sent; the piece does not wait for the answer, which is asked at the stage's end.
 
 ### 13. Glass and liquids
 
@@ -373,6 +485,8 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 
 *A person can* blur what moves, turns, bends or is being cut, and focus as with a camera.
 
+Motion is written for everything that moves, and for what is seen in mirrors and through glass, since noise removal reads it. The ray hardware keeps one place for each placed thing, so a moving mesh gets a box around its whole movement and is asked a second time inside it at the path's time. That costs, and a forest in wind is all moving things: it is measured here before blur is on for plants.
+
 *Passes if* a turning wheel, a moving cut and a bending shape match references of many single moments added up; a moving lamp's shadow blurs; points of a simulation that change in number still blur; the focus is a plane, and the view shows the same blur as the final.
 
 ### 17. Under the surface, layers, finishes
@@ -389,17 +503,17 @@ Walks under the surface that stay inside thin and sharp shapes and inside their 
 
 Test 8 first. *Passes if* the layers add up to the picture; a lamp of strength zero has its layer; mixing never restarts a picture; memory is shown and held.
 
-### 19. Finishing in pieces
+### 19. Finishing in parts
 
 *A person can* set one noise limit and get a picture that is clean everywhere, sooner, with no corner left dark.
 
-*Passes if* no spot is more than the limit from the reference, the keyhole included; a final reaches equal grain sooner than with one count for all, measured on four scenes; the render says where its time went and how noisy each piece still is.
+*Passes if* no spot is more than the limit from the reference, and behind the keyhole nothing is left more than one limit dark; a final reaches equal grain sooner than with one count for all, measured on four scenes; the render says where its time went and how noisy each part still is.
 
 ### 20. Saved and borrowed light
 
 *A person can* get the same final sooner in rooms lit mostly by bounced light, and a smoother moving view.
 
-Each helper is measured alone and gets in only if it pays: learned directions, a first guess that rays correct, borrowing in the view. *Passes if* with each on, the mean stays within 1 in 200 of the reference and equal grain comes in 0.7 of the time or less; switched off and emptied, nothing of it is left in a picture.
+Each helper is measured alone and gets in only if it pays: learned directions, a first guess that rays correct, borrowing in the view. Frames of a shot share only what aims (learned chances, the table of lamps), never light itself: the plan's "frames share what they measured" is kept that far, because light carried over is a picture that was not worked out. *Passes if* with each on, **every tile is within the grain of the reference** by piece 2's worst tile, with no allowance for a leak, and equal grain comes in 0.7 of the time or less; switched off and emptied, nothing of it is left in a picture.
 
 ### 21. Clean picture
 
@@ -407,7 +521,7 @@ Each helper is measured alone and gets in only if it pays: learned directions, a
 
 The slot; Open Image Denoise 2.5 behind it (to check first: what its card parts need on a PC besides the driver, and that all of it may ship under `about.toml`); our own reuse of earlier frames; raw wins at rest; finals over neighboring frames, never across a cut, raw and guides always kept. Test 6 first.
 
-*Passes if* switched off gives the raw picture bit for bit; cleaning never slows the adding up; depth, ids and the like are never cleaned; a big still has no seams; the owner sees no flicker in a moving final with hair and smoke; and the owner's answer to test 6.
+*Passes if* switched off gives the raw picture bit for bit; cleaning never slows the adding up, and no picture goes through main memory on its way to it; depth, ids and the like are never cleaned; a big still has no seams; where no motion is known nothing is borrowed; a moving final of the hall is under the flicker limit of piece 2. Test 6's pairs are sent; until the owner has answered, raw wins at rest and finals are cleaned last and little. The clip with hair and smoke is shown at the stage's end (piece 28).
 
 ### 22. Light to screen
 
@@ -419,9 +533,11 @@ The slot; Open Image Denoise 2.5 behind it (to check first: what its card parts 
 
 *A person can* render a still or an animation, keep working, stop, go on after a crash, and find every frame where it should be.
 
-The render process; start, stop, pause, resume; a region; the queue and the command line; names, formats and layers (EXR by the free crate `exr`); disk full, folder missing and files listed before the start; the PC kept awake. Video is always made from frames, by an encoder that is free and fits our licence, to be named by this piece.
+The render process, started as pull request 59 starts its workers, for stills too; the scene handed over as it stood; its share of both budgets and the word between the two programs when a hand moves; waiting for a frame that is not simulated yet; *Save the View's Picture*; start, stop, pause, resume; a region; takes; the queue and the command line; scripts at a render and at a frame change; names, formats and layers (EXR by the free crate `exr`); disk full, folder missing and files listed before the start; the PC kept awake. Video is always made from frames, by an encoder that is free and fits our licence, to be named by this piece.
 
-*Passes if* killing the render at 10 chance moments loses at most 10 seconds and the picture is the same as without; writing never stops tracing; a full disk loses nothing; an animation of 100 frames has 100 right files.
+The old app's `render_final`, `render_takes` and render settings commands work.
+
+*Passes if* killing the render at 10 chance moments loses at most 10 seconds and the picture is the same as without; closing or killing the window leaves the render running, and the next start finds it; a scene edited during a render gives the picture of the scene as it was; a frame whose simulation is still coming is waited for and never rendered early; on the owner's PC, with leave, a still's first pixels come within 2 s on the hall; writing never stops tracing; a full disk loses nothing; an animation of 100 frames has 100 right files.
 
 ### 24. Render window, passes, compare
 
@@ -435,18 +551,51 @@ The render process; start, stop, pause, resume; a region; the queue and the comm
 
 *Passes if* the Khronos sample materials match their reference pictures; an unknown material stays in the file as it came.
 
+### 26. Plain geometry
+
+*A person can* see in the engine's picture everything stage 2's view draws that is not a recipe: meshes, dots, lines and curves, copies, and big geometry in levels.
+
+Triangles as they come, with one plain material each; dots and lines as thin round segments; copies as placed things, in one page; stage 2's levels as they are, their hems met by camera rays only. This is the least that lets piece 4 take the old drawing away. Pieces 11 and 15 make these things full (their own materials, bending, hair), and 10 the many pages.
+
+*Passes if* for each kind, the engine's picture of stage 2's test scenes shows the same things in the same places as stage 2's view (ids pixel by pixel, but for edges); a million copies are drawn; no hem throws a shadow.
+
+### 27. Cameras
+
+*A person can* add a camera, look through it, set lens, sensor, focus and size by number, save views, and cut between cameras in time.
+
+The camera as a record of the scene (*What the scene must say from the start*); the old app's 10 `camera_*` node types and 14 camera commands, with answers from the old app as `tests/old-app` has them for others; the panel with each setting as a number. Focus and blur are drawn by piece 16; tools by hand around the camera are stage 4 (*Checklists*).
+
+*Passes if* each node type and command gives the old app's answer or is in the list of differences; an old scene's cameras open with their numbers; a change of the picture's size never crops what the fit says to keep; looking through a camera shows what a final of it shows.
+
+### 28. Against the old app, and the long runs
+
+*A person can* read, in one table, how long the old app and Orrastra take for the same picture at equal grain, and what the engine needs for a very large scene.
+
+This piece owns the checks that end the stage.
+- **Finals against the old app.** The scenes: the hall written by script as a scene of the old app, with materials and lamps both can draw, and those of the nine old finals whose nodes work out. Both apps render them on the owner's PC in the same hour, the old one by its own command line, with leave; equal grain means each against its own very long render, by piece 2's measures. The thread that builds this piece measures. A first reading is taken as soon as 7, 8 and 23 are in, so that a miss is known early.
+- **The owner's whole large scene, with memory measured** (the plan's second step, before the town). On the owner's PC only, with leave. Nothing of it comes here: the report gives times, memory on both sides, and counts of what did not work out, never names or pictures.
+- **The long runs:** an hour of render beside the window, a night's animation of the town, each with the log's table.
+- **The owner's answers** that pieces sent samples for and did not wait on (far trees and grass, noise removal, flicker with hair and smoke), asked together.
+
+*Passes if* the table is in the shared files with both readings and the log of each run, the comparison scene and its script are in `tests/old-app/finals`, and every sample has its answer or is listed as still off in finals.
+
 ## What this stage settles of DECISIONS.md
 
-Open there today, and not to be settled by accident: *Is a shape drawn straight from its recipe?* (3, after test 2); *The view's work for the card* (1 and 4); *What people make on the card* (5, after test 7); *How "the same" is judged for pictures against the old app's* (2); *A picture of a million copies* (10); *A window beside the main one has a card of its own* (1 says whether two windows share one engine).
+Open there today, and not to be settled by accident: *Is a shape drawn straight from its recipe?* (3, after test 2); *The view's work for the card* (1 and 4); *What people make on the card* (5, after test 7); *How "the same" is judged for pictures against the old app's* (2); *A picture of a million copies* (10); *A window beside the main one has a card of its own* (1 says whether two windows share one engine); *All images stay in Vulkan's GENERAL layout*, whose cost on a real card was left to this stage (1 measures it); *Programs for the card are made when the window opens* (1, with its order and its cold limit).
+
+**Two ideas of the plan that are not kept as written.** *Frames of a shot share what they measured:* only what aims (piece 20). *Keep the engine able to run backward:* not as a property of every stage. The research found that working backward through the code misses how a shadow's edge moves; what fitting lamps needs from the start is renders that repeat bit for bit and a layer for each lamp, and both are here.
 
 ## What could prove this wrong
 
 | If | Then |
 | --- | --- |
 | Stages are no quicker than one program (test 3) | One program, reordered where the card can; queues stay for walks and missing swatches |
-| Recipes in ray hardware stay too slow (test 2) | Triangles that keep edges for shapes at rest, raced against curved pieces; the recipe stays for edits and for what the camera sees until the owner can't tell |
+| Recipes in ray hardware stay too slow (test 2) | Triangles that keep edges for shapes at rest, raced against curved sheets; the recipe stays for edits and for what the camera sees until the owner can't tell |
 | Paths through the first hit are slower than stage 2's drawing | The camera's hit comes from drawing the boxes; everything after it stays |
-| Short pieces can't keep the window smooth (test 5) | The render rests while a hand moves, and says so |
+| Walking from page to page costs more than 1.2 times one page (test 2) | One page for every scene that fits in 16.7 million placed things with its far areas merged; many pages only beyond that |
+| Whole-number sums with atomic adds slow the adding stage | Samples are added tile by tile in the order of their numbers; the bits stay the same |
+| A final beside the open view has too little of the card | The view drops to its coarsest levels while a final runs, and says so; one click pauses it |
+| Short works can't keep the window smooth (test 5) | The render rests while a hand moves, and says so |
 | Swatches flicker or don't fit at 4K (test 4) | Swatches for bounces only, or only for costly materials |
 | Materials as data cost over 2 times (test 7) | Made programs in the background for busy materials, same numbers |
 | Loading by hits can't keep up | A bigger base that is always loaded; finals in parts |
@@ -459,7 +608,9 @@ Open there today, and not to be settled by accident: *Is a shape drawn straight 
 The sources, with what was read at the source and what only in a summary, are in the findings files. What shaped this file most:
 
 - NVIDIA's RTXDI, NRD, SHaRC, RTXPT, DLSS and neural textures can't go into a GPL program (their licence, clause 4e; not a lawyer's reading). We write our own from the papers.
-- Open Image Denoise 2.5 is free and works on one picture at a time. Its version 3 alpha has memory over time but ran only on Intel's cards when read.
+- Open Image Denoise 2.5 is free and works on one picture at a time; on NVIDIA cards it runs through CUDA beside our Vulkan and can share pictures with it. Its version 3 alpha has memory over time but ran only on Intel's cards when read. A free Vulkan version of its newer network was reported in December 2026 (press only, measured by nobody here): a lead for piece 21.
+- Zhou and others, "Appearance-Preserving Scene Aggregation" (ACM TOG, 2025): what an average of far things gets wrong, named by the second review; not read here beyond its summary.
+- Vulkan's own limits: two levels and 16.7 million placed things in one top structure, and a ray query's state can't leave the run of its program.
 - Lipschitz pruning (2025) and Fidget (free) for recipes on the card; hit-based loading as in NVIDIA's free Vulkan samples; Cycles' source for settings, the light tree, adaptive sampling and what it lacks (ranks for glass, glowing smoke in the tree, layers that are cleaned).
 - Our own tests on the 4090: the copy back in shape preparation; the lamp proof and the never-stored town; leaves at 4K. All in throwaway programs, none in the app.
 - Not checked by a second reader: speeds from papers and makers, often on other cards and at 1080p. Each is measured here before anything is built on it.
