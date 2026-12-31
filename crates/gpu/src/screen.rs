@@ -235,6 +235,9 @@ impl Screen {
             self.format = format;
             self.chain.stale = true;
         }
+        if self.hdr.now.is_none() {
+            self.hdr.program = None; // as large as the window
+        }
         self.hdr.now
     }
 

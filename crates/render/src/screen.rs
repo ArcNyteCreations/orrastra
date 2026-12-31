@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
-use orrastra_color::Colors;
+use orrastra_color::{Colors, Output};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Work};
 
 pub(crate) const SCREEN: Code = orrastra_gpu::code!("screen");
@@ -37,7 +37,7 @@ impl ToScreen {
 
     /// The image colors for this output belong into: more than 8 bits where the screen goes on past white.
     pub fn format(colors: &Colors) -> Format {
-        if colors.output().peak() > 1.0 {
+        if matches!(colors.output(), Output::Bright(_)) {
             Format::Light
         } else {
             Format::Color

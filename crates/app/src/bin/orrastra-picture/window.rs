@@ -103,6 +103,8 @@ struct App {
     subject: Arc<Subject>,
     grade: Grade,
     output: Output,
+    /// Both and what was asked for, worked out.
+    colors: Arc<Colors>,
     /// Whether the window may use an HDR screen.
     bright: Arc<AtomicBool>,
     news: EventLoopProxy<Told>,
@@ -145,7 +147,9 @@ pub fn run(mut asked: Asked) -> Result<()> {
     let subject = Arc::new(subject);
     desk.log_performance(None);
     let events = EventLoop::with_user_event().build()?;
+    let colors = Arc::new(asked.colors(grade.clone(), Output::Srgb, None));
     let mut app = App {
+        colors,
         asked,
         desk,
         subject,
@@ -233,16 +237,17 @@ impl App {
     }
 
     /// Hands the renderer how light is to be shown.
-    fn shows(&self) {
+    fn shows(&mut self) {
+        let colors = self.asked.colors(self.grade.clone(), self.output, Some(&self.colors));
+        self.colors = Arc::new(colors);
         if let Some(open) = &self.open {
-            open.renderer
-                .colors(Arc::new(self.asked.colors(self.grade.clone(), self.output)));
+            open.renderer.colors(self.colors.clone());
         }
     }
 
     /// What the letters do.
     fn key(&mut self, key: &str) {
-        let grade = self.asked.colors(self.grade.clone(), self.output).grade().clone();
+        let grade = self.colors.grade().clone();
         let toggled = |check| if self.asked.check == check { Check::None } else { check };
         match key {
             "v" => {

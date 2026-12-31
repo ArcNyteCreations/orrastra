@@ -61,7 +61,6 @@
     "camera": null,
     "motion_blur": false,
     "shutter": 0.5,
-    "view": "AgX",
     "display": "sRGB",
     "noise_threshold": 0.0,
     "min_samples": 0,

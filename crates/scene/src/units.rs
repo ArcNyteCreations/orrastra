@@ -82,8 +82,7 @@ impl Scene {
     /// nothing we know.
     pub fn own_setting(&self, setting: &Setting) -> Value {
         let said = self.settings().and_then(|s| s.get(&setting.id)).cloned();
-        said.or_else(|| self.old_color(&setting.id))
-            .filter(|v| setting.refuses(v).is_none())
+        said.filter(|v| setting.refuses(v).is_none())
             .unwrap_or_else(|| setting.default.clone())
     }
 

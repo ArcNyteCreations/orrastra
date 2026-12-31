@@ -165,13 +165,13 @@ fn color_view(name: &str) -> Result<&'static View> {
 
 impl Asked {
     /// How the scene wants its light shown, but for what was asked for.
-    fn colors(&self, grade: Grade, output: Output) -> Colors {
+    fn colors(&self, grade: Grade, output: Output, before: Option<&Colors>) -> Colors {
         let grade = Grade {
             view: self.view.unwrap_or(grade.view),
             exposure: self.exposure.unwrap_or(grade.exposure),
             ..grade
         };
-        Colors::new(&grade, output, self.check, None)
+        Colors::new(&grade, output, self.check, before)
     }
 }
 
@@ -246,7 +246,7 @@ fn picture(asked: &Asked) -> Result<()> {
         }
     }
     tracer.show()?;
-    let colors = asked.colors(grade, Output::Srgb);
+    let colors = asked.colors(grade, Output::Srgb, None);
     if let Some(at) = asked.pixel {
         let pixel = tracer.read(at, [1, 1])?[0];
         println!("{}", window::said(at, &pixel, &colors, &subject));

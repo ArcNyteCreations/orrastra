@@ -34,10 +34,11 @@ impl Watch {
         let mine = Arc::downgrade(&now);
         let watches = move || {
             let mut asked: Option<(Instant, system::Monitor)> = None;
+            let mut asks = system::Asks::default();
             while let Some(now) = mine.upgrade() {
                 let on = system::monitor(window);
                 if asked.is_none_or(|(at, last)| last != on || at.elapsed() > CHANGES) {
-                    *lock(&now) = system::ask(on);
+                    *lock(&now) = asks.about(on);
                     asked = Some((Instant::now(), on));
                 }
                 drop(now);
@@ -88,8 +89,25 @@ mod system {
         unsafe { MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST) }.0 as isize
     }
 
-    pub fn ask(monitor: Monitor) -> Option<Bright> {
-        let screen = described(HMONITOR(monitor as *mut _))?;
+    /// The screens as they were listed last. Listing them anew takes long, and is only needed when Windows says that something changed.
+    #[derive(Default)]
+    pub struct Asks {
+        listed: Option<(IDXGIFactory1, Vec<DXGI_OUTPUT_DESC1>)>,
+    }
+
+    impl Asks {
+        pub fn about(&mut self, monitor: Monitor) -> Option<Bright> {
+            // SAFETY: plain use of DXGI, by the one thread that has it
+            let old = |f: &IDXGIFactory1| !unsafe { f.IsCurrent() }.as_bool();
+            if self.listed.as_ref().is_none_or(|(factory, _)| old(factory)) {
+                self.listed = listed();
+            }
+            let (_, screens) = self.listed.as_ref()?;
+            says(screens.iter().find(|d| d.Monitor == HMONITOR(monitor as *mut _))?)
+        }
+    }
+
+    fn says(screen: &DXGI_OUTPUT_DESC1) -> Option<Bright> {
         // the way an HDR screen takes its colors; one with HDR switched off has another
         if screen.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 {
             return None;
@@ -107,19 +125,22 @@ mod system {
         })
     }
 
-    fn described(monitor: HMONITOR) -> Option<DXGI_OUTPUT_DESC1> {
-        // SAFETY: plain use of DXGI. A new factory each time, because an old one doesn't hear of changes.
+    fn listed() -> Option<(IDXGIFactory1, Vec<DXGI_OUTPUT_DESC1>)> {
+        // SAFETY: plain use of DXGI. An old factory doesn't hear of changes, so each list has its own.
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
             let cards = (0..).map_while(|i| factory.EnumAdapters1(i).ok());
             let screens = cards.flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()));
-            let mut all = screens.filter_map(|s| s.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok());
-            all.find(|d| d.Monitor == monitor)
+            let all = screens.filter_map(|s| s.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok());
+            let all = all.collect();
+            Some((factory, all))
         }
     }
 
     /// What the slider for the brightness of ordinary windows stands at, in cd/m².
     fn white(name: &[u16; 32]) -> Option<f32> {
+        // what stands after the end of a name can be anything
+        let same = |other: &[u16; 32]| name.split(|c| *c == 0).next() == other.split(|c| *c == 0).next();
         let header = |kind, size: usize, adapter: LUID, id| DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: kind,
             size: size as u32,
@@ -143,7 +164,7 @@ mod system {
                 let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
                 let (kind, size) = (DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size_of_val(&source));
                 source.header = header(kind, size, path.sourceInfo.adapterId, path.sourceInfo.id);
-                if DisplayConfigGetDeviceInfo(&mut source.header) != 0 || source.viewGdiDeviceName != *name {
+                if DisplayConfigGetDeviceInfo(&mut source.header) != 0 || !same(&{ source.viewGdiDeviceName }) {
                     continue;
                 }
                 let mut level = DISPLAYCONFIG_SDR_WHITE_LEVEL::default();
@@ -175,8 +196,13 @@ mod system {
         0
     }
 
-    pub fn ask(_: Monitor) -> Option<Bright> {
-        None
+    #[derive(Default)]
+    pub struct Asks {}
+
+    impl Asks {
+        pub fn about(&mut self, _: Monitor) -> Option<Bright> {
+            None
+        }
     }
 }
 
@@ -202,7 +228,12 @@ pub(crate) mod system {
         0
     }
 
-    pub fn ask(_: Monitor) -> Option<Bright> {
-        *lock(&SAYS)
+    #[derive(Default)]
+    pub struct Asks {}
+
+    impl Asks {
+        pub fn about(&mut self, _: Monitor) -> Option<Bright> {
+            *lock(&SAYS)
+        }
     }
 }

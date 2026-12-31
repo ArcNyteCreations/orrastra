@@ -105,22 +105,6 @@ pub fn color_settings() -> &'static [Setting] {
 }
 
 impl Scene {
-    /// What a scene of the old app says of its colors, in the words of [`color_settings`].
-    pub(crate) fn old_color(&self, id: &str) -> Option<Value> {
-        let render = self.top("render")?.map()?;
-        match id {
-            "view_transform" => Some(render.get("view").cloned().unwrap_or("AgX".into())),
-            "look" => {
-                let old = render.map("options")?.text("look")?;
-                let new = looks().iter().find(|l| l.name.eq_ignore_ascii_case(old));
-                let gray = (**old == *"greyscale").then_some("Grayscale");
-                new.map(|l| l.name).or(gray).map(Value::from)
-            }
-            "gamma" | "white_balance" | "temperature" | "tint" => render.map("options")?.get(id).cloned(),
-            _ => None,
-        }
-    }
-
     pub fn grade(&self) -> Grade {
         let get = |id: &str| {
             let setting = color_settings().iter().find(|s| *s.id == *id);
