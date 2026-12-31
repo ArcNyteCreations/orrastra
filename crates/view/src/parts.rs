@@ -181,6 +181,8 @@ pub struct Parts {
     pub has: u64,
     /// The same once there is a mesh of each shape that needs one.
     pub(crate) comes: u64,
+    /// Where the objects stood lately whose shape is still to come.
+    pub(crate) stood: Arc<HashMap<Name, Stood>>,
     /// Which results and which meshes it was made from.
     from: [u64; 2],
     /// It waits for none of them.
@@ -197,6 +199,33 @@ pub struct Parts {
     pub waits: Option<Instant>,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+}
+
+/// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
+#[derive(Clone, Default)]
+pub(crate) struct Stood(Vec<(u64, Matrix, V3)>);
+
+impl Stood {
+    /// So many versions, which is more than nodes lie behind a hand.
+    const MOST: usize = 32;
+
+    fn and(&self, now: (u64, Matrix, V3)) -> Stood {
+        let mut all = self.0.clone();
+        if all.last() != Some(&now) {
+            all.push(now);
+        }
+        all.drain(..all.len().saturating_sub(Stood::MOST));
+        Stood(all)
+    }
+
+    /// None when that isn't known: nobody looked at this version, or it moves by keys.
+    fn at(&self, version: u64) -> Option<(Matrix, V3)> {
+        let one = |mut all: Box<dyn Iterator<Item = &(u64, Matrix, V3)> + '_>| {
+            let (_, place, origin) = *all.next()?;
+            all.all(|o| (o.1, o.2) == (place, origin)).then_some((place, origin))
+        };
+        one(Box::new(self.0.iter())).or_else(|| one(Box::new(self.0.iter().filter(move |o| o.0 == version))))
+    }
 }
 
 /// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
@@ -258,8 +287,15 @@ impl Parts {
         };
         let (mut waits, mut settled, mut unmeshed) = (false, true, false);
         let mut less = [0; 2];
-        let (mut behind, mut has) = (HashSet::new(), results.has);
+        // the results can be of a newer scene than this one, and where things stand then is of this one
+        let up_to = results.has.min(version);
+        let (mut behind, mut has) = (HashSet::new(), up_to);
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
+        let mut stood = HashMap::new();
+        let mut stands_at = |id: &Name, place, origin| {
+            let before = old.stood.get(id).cloned().unwrap_or_default();
+            stood.insert(id.clone(), before.and((version, place, origin)));
+        };
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
         let seen = seen(scene, time).map(|(id, object)| {
@@ -325,6 +361,9 @@ impl Parts {
             }) {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
+                if old.stood.contains_key(id) {
+                    stands_at(id, place, origin);
+                }
                 less[0] += usize::from(before.shape.partly);
                 less[1] += usize::from(before.shape.wrong);
                 shapes.entry(node.clone()).or_insert_with(|| before.shape.clone());
@@ -337,13 +376,22 @@ impl Parts {
                 None => true,
             };
             settled &= !comes;
+            // not of all in a large scene that only wait for a word that they are the same
+            let moves = |before: &Arc<Part>| (before.place, before.origin) != (place, origin);
+            let is_old = outcome.is_none_or(|o| o.old) || old.stood.contains_key(id);
+            if comes && before.is_some_and(|before| is_old || moves(before)) {
+                stands_at(id, place, origin);
+            }
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
                 None => {
                     let Some(from) = outcome.and_then(shape_of) else {
                         // until its own shape is there
-                        behind.extend(comes.then(|| id.clone()));
+                        if comes {
+                            behind.insert(id.clone());
+                            has = has.min(old.has);
+                        }
                         all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
@@ -374,17 +422,26 @@ impl Parts {
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
                 behind.insert(id.clone());
+                stands_at(id, place, origin);
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
-                let newer = before.and_then(|before| Some((before, surfaces.since(before.shape.number, node)?)));
-                if let Some((before, (from, of))) = newer.filter(|(before, _)| before.node == *node) {
-                    has = has.min(*of);
+                let newer = before.filter(|before| before.node == *node).and_then(|before| {
+                    let ready = surfaces.since(before.shape.number, node)?;
+                    let (place, origin) = ready.stood.get(id)?.at(ready.of)?;
+                    Some((before, ready, place, place.back()?, origin))
+                });
+                if let Some((before, ready, place, back, origin)) = newer {
+                    has = has.min(ready.of);
                     let shape = match newer_shapes.get(node) {
                         Some(shape) => Arc::clone(shape),
-                        None => Arc::new(Bodies::of(from, &mut HashSet::new(), surfaces, bench)?),
+                        None => Arc::new(Bodies::of(&ready.bodies.from, &mut HashSet::new(), surfaces, bench)?),
                     };
                     newer_shapes.insert(node, shape.clone());
                     all.push(Arc::new(Part {
                         shape,
+                        place,
+                        back,
+                        origin,
+                        alone: None,
                         ..Part::clone(before)
                     }));
                 } else {
@@ -466,7 +523,8 @@ impl Parts {
                 None => old.movers.clone().filter(|_| goes_on),
             },
             has: has.max(old.has), // nothing goes back
-            comes: results.has,
+            comes: up_to,
+            stood: stood.into(),
             from,
             settled,
             behind: behind.into(),
@@ -818,10 +876,6 @@ impl Bodies {
             Source::Shape(shape) => Some(shape),
             Source::Geometry(_) => None,
         }
-    }
-
-    pub(crate) fn source(&self) -> &Source {
-        &self.from
     }
 
     /// What [`Surfaces`] has to get ready for it.
