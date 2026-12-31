@@ -146,6 +146,7 @@ pub fn title(editor: Editor) -> &'static str {
         Editor::Settings => "Settings",
         Editor::Nodes => "Node Editor",
         Editor::Python => "Python",
+        Editor::Addons => "Add-ons",
     }
 }
 
@@ -156,6 +157,7 @@ fn icon(editor: Editor) -> &'static str {
         Editor::Settings => "properties",
         Editor::Nodes => "nodetree",
         Editor::Python => "console",
+        Editor::Addons => "add",
     }
 }
 
@@ -286,6 +288,7 @@ impl Inside {
                 Editor::Settings => self.settings(ui, r),
                 Editor::Nodes => self.node_editor(ui, r),
                 Editor::Python => self.python(ui, r),
+                Editor::Addons => self.addons(ui, r),
             });
             let full = self.layout.room(self.window).is_some_and(|r| r.full.is_some());
             let lit = touch.hover || touch.down || ui.is_open(me);
@@ -890,11 +893,13 @@ impl Inside {
             "toggle_sidebar" => Some(self.layout.shows(Editor::Objects) || self.layout.shows(Editor::Settings)),
             "toggle_nodes" => of(Editor::Nodes),
             "toggle_python" => of(Editor::Python),
+            "toggle_addons" => of(Editor::Addons),
             "panel_view" => here(Editor::View),
             "panel_objects" => here(Editor::Objects),
             "panel_settings" => here(Editor::Settings),
             "panel_nodes" => here(Editor::Nodes),
             "panel_python" => here(Editor::Python),
+            "panel_addons" => here(Editor::Addons),
             // Called while the panel is drawn, when what it remembers is in place.
             "panel_pin" => Some(match last {
                 Some(Editor::Nodes) => self.nodes.pinned,

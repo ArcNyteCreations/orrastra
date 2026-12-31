@@ -115,7 +115,7 @@ fn a_script_without_end_is_stopped_with_the_button() {
     s.key("Ctrl+A");
     s.write("while True: pass");
     s.key("Ctrl+Return");
-    while !s.window.desk().python().running() {
+    while s.window.desk().python().running().is_none() {
         s.step(vec![]);
     }
     // work goes on meanwhile
@@ -123,7 +123,7 @@ fn a_script_without_end_is_stopped_with_the_button() {
     s.until(|n| n.scene.objects().len() == 2);
     s.click_on("Stop");
     let began = std::time::Instant::now();
-    while s.window.desk().python().running() {
+    while s.window.desk().python().running().is_some() {
         s.step(vec![]);
         assert!(began.elapsed().as_secs() < 10);
     }

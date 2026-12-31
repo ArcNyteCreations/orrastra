@@ -55,7 +55,7 @@ pub(crate) enum Conflicted {
 
 impl Inside {
     /// Orrastra has started: offers what a crash left behind.
-    pub fn offer(&mut self) {
+    pub fn offer_sessions(&mut self) {
         self.recover.offers = true;
         self.find_sessions();
     }

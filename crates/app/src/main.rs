@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk, Folders};
+use orrastra_core::{Clocks, Desk, Folders, Start};
 use orrastra_gpu::{Checker, News, Painter};
 use orrastra_ui::Event;
 use orrastra_window::{Cards, File, Picture};
@@ -49,6 +49,20 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
+    // `--factory` starts as if the person had no preferences and never moved a panel, and leaves theirs alone. So does the trial.
+    // `--safe` leaves out add-ons and scripts that run by themselves, `--offline` keeps add-ons from going online.
+    let (options, files): (Vec<_>, Vec<_>) = std::env::args_os()
+        .skip(1)
+        .partition(|a| a.to_string_lossy().starts_with("--"));
+    let has = |option| options.iter().any(|o| o == option);
+    let trial = has("--trial");
+    let factory = trial || has("--factory");
+    let start = Start {
+        safe: has("--safe"),
+        offline: has("--offline"),
+        ..Start::default()
+    };
     let mut events = EventLoop::with_user_event();
     #[cfg(windows)]
     let devices = devices::listen(&mut events);
@@ -57,14 +71,6 @@ fn run() -> Result<()> {
     #[cfg(windows)]
     let _ = devices.set(to.clone()); // the only time
     let awake = Arc::new(AtomicBool::new(false));
-    // `--trial` plays the speed trial, prints how it went and closes. A file after it is played with instead of the hall.
-    // `--factory` starts as if the person had no preferences and never moved a panel, and leaves theirs alone. So does the trial.
-    let (options, files): (Vec<_>, Vec<_>) = std::env::args_os()
-        .skip(1)
-        .partition(|a| a.to_string_lossy().starts_with("--"));
-    let has = |option| options.iter().any(|o| o == option);
-    let trial = has("--trial");
-    let factory = trial || has("--factory");
     // what the trial does is nobody's work, so it is not kept among the person's
     let own = trial && std::env::var_os("ORRASTRA_HOME").is_none();
     let aside = own.then(|| std::env::temp_dir().join(format!("orrastra-trial-{}", std::process::id())));
@@ -78,7 +84,7 @@ fn run() -> Result<()> {
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
         // Many wakes before the window comes round to them are one.
-        Desk::open_in(folders, move || {
+        Desk::open_in(folders, start, move || {
             if !awake.swap(true, Ordering::AcqRel) {
                 let _ = to.send_event(What::Wake); // fails only when the window is gone, as below
             }
@@ -88,8 +94,8 @@ fn run() -> Result<()> {
         desk.use_factory();
     }
     let file = files.first().map(|f| f.to_string_lossy().into_owned());
-    if let Some(file) = file.as_deref().filter(|_| !trial) {
-        desk.run("load_scene", [("path", file.into())]);
+    if !trial {
+        desk.begin(files.first().map(Into::into));
     }
     let layout = Folders::usual().map(|f| f.local.join("layout.json"));
     let mut app = App {
@@ -174,7 +180,7 @@ impl App {
             inside.broke(how);
         }
         if self.trial.is_none() {
-            inside.offer();
+            inside.offer_sessions();
         }
         let to = self.to.clone();
         let now = Instant::now();

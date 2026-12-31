@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use orrastra_core::{Desk, Folders};
+use orrastra_core::{Desk, Folders, Start};
 
 /// The journals of the newest session. The trial goes on meanwhile, so one may be gone again.
 fn journals(home: &Path) -> String {
@@ -101,7 +101,7 @@ fn kill_once(wait: Duration) {
         person: home.path().join("person"),
         local: home.path().join("local"),
     };
-    let desk = Desk::open_in(Some(folders), || {});
+    let desk = Desk::open_in(Some(folders), Start::default(), || {});
     let (to, all) = channel();
     desk.sessions(move |all| to.send(all).unwrap());
     let all = all.recv_timeout(Duration::from_secs(30)).unwrap();

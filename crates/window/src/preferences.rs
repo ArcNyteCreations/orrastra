@@ -218,6 +218,7 @@ impl Inside {
                     let menus: Vec<&str> = commands().iter().filter_map(|c| c.menu.map(|m| m.0)).collect();
                     let mut all: Vec<_> = commands()
                         .iter()
+                        .copied()
                         .filter(|c| c.menu.is_some())
                         .filter(|c| by_key.is_none_or(|k| chosen.keys(c).iter().any(|own| **own == *k)))
                         .filter(|c| fits(c.name, &format!("{} {}", place_of(c).unwrap_or_default(), c.words)))
@@ -362,6 +363,18 @@ impl Inside {
                 new = ui
                     .choice(me, field, &s.name, &items, at)
                     .map(|i| Value::Text(all[i].clone()));
+            }
+            Kind::Switches => {
+                let mut all = now.list().unwrap_or_default().to_vec();
+                let w = (field.w - 8.0) / 3.0;
+                for (i, name) in ["X", "Y", "Z"].into_iter().enumerate().take(all.len()) {
+                    let on = all[i] == Value::Bool(true);
+                    if ui.toggle(me.and(i), field.left(w), name, &format!("{} {name}", s.name), on) {
+                        all[i] = (!on).into();
+                        new = Some(Value::List(all.as_slice().into()));
+                    }
+                    field.left(4.0);
+                }
             }
             _ if *s.id == *"graphics_card" => new = self.card_choice(ui, me, field, now.text().unwrap_or_default()),
             _ => {

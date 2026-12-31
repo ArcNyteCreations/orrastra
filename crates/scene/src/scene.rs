@@ -179,6 +179,14 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
+    /// Writes something beside its settings, or takes it away.
+    pub fn keep(&mut self, name: &str, value: Option<Value>) {
+        match value {
+            Some(value) => self.all.set(name, value),
+            None => drop(self.all.take(name)),
+        }
+    }
+
     /// Where its card lies in the node editor.
     pub fn at(&self) -> [f64; 2] {
         self.all.get("pos").and_then(Value::numbers).unwrap_or_default()

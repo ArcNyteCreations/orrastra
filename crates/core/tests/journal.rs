@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use orrastra_core::{Ask, Desk, Folders, Session, State};
+use orrastra_core::{Ask, Desk, Folders, Session, Start, State};
 use orrastra_scene::Value;
 
 const LONG: Duration = Duration::from_secs(30);
@@ -23,7 +23,7 @@ fn folders(home: &Path) -> Option<Folders> {
 }
 
 fn open(home: &Path) -> Desk {
-    Desk::open_in(folders(home), || {})
+    Desk::open_in(folders(home), Start::default(), || {})
 }
 
 fn until(desk: &Desk, what: impl Fn(&State) -> bool) -> Arc<State> {
@@ -124,9 +124,13 @@ fn worker() {
                 10 => drop(go(&desk, "parent", [])),
                 11 => drop(go(&desk, "rename", [("label", "Ding \"ö\"\n".into())])),
                 12 if desk.now().scene.objects().len() < 200 => {
-                    let code = "for i in range(3):\n    app.add_cube()\n    app.move(by=[i, 0, 0])\n";
-                    go(&desk, "run_script", [("code", code.into())]);
-                    while desk.python().running() {
+                    let mut code = "for i in range(3):\n    app.add_cube()\n    app.move(by=[i, 0, 0])\n".to_owned();
+                    if x > 6.0 {
+                        let path = home.join(format!("shot{file}.orrastra"));
+                        code += &format!("app.save_scene(path={path:?})\napp.add_cone()\n");
+                    }
+                    go(&desk, "run_script", [("code", code.as_str().into())]);
+                    while desk.python().running().is_some() {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                 }
@@ -386,6 +390,25 @@ fn a_file_that_someone_else_changed_is_not_saved_over() {
     let file = fs::File::options().append(true).open(&path).unwrap();
     file.set_modified(SystemTime::now() + Duration::from_secs(9)).unwrap();
     drop(file);
+    go(&mine, "add_cube", []);
+    mine.run("save", []);
+    until(&mine, |s| !s.changed());
+
+    // a script's save is held to the same, and is known to be ours
+    let script = |code: &str| {
+        mine.run("run_script", [("code", code.into())]);
+        until(&mine, |_| mine.python().running().is_none());
+    };
+    go(&mine, "add_cube", []);
+    fs::write(&path, &their_file).unwrap();
+    script("app.save()");
+    assert_eq!(fs::read(&path).unwrap(), their_file);
+    assert!(mine.now().changed());
+    mine.run("save", [("replace", true.into())]);
+    until(&mine, |s| !s.changed());
+    script("app.add_cube()\napp.save()");
+    until(&mine, |s| !s.changed());
+    assert_eq!(orrastra_scene::open(&path).unwrap().write(), mine.now().scene.write());
     go(&mine, "add_cube", []);
     mine.run("save", []);
     until(&mine, |s| !s.changed());

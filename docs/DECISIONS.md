@@ -55,6 +55,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **What a crash could cost is kept beside the person's file, never in it** (stage 2): in the local app folder of their PC, which no cloud folder copies. Closed sessions stay seven days, so *Don't Save* by mistake can be taken back.
 - **A journal of changes in our file's own form** (stage 2), one line of text for each step, and not a database: it can be read by eye, a cut line costs only itself, and it is written by adding to the end.
 - **Orrastra doesn't hold up Windows when it shuts down** (stage 2). It writes for four seconds at most and lets it go on, because nothing is lost and the next start offers it.
+- **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
+  installed. What an AI writes gets a real wall (piece 13, second part).
+- **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
+- **Names of tools and inputs stay.** `core/tests/names.txt` lists them, and the test fails when one goes. One that has to change keeps an old name that still works.
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
 - **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
@@ -98,8 +102,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
-- **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
-  limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

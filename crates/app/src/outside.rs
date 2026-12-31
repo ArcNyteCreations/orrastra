@@ -48,17 +48,20 @@ pub fn ask_file(file: File, name: &str, window: &Window, to: EventLoopProxy<What
     let (what, kinds): (&str, &[&str]) = match file {
         File::Open => ("Scene", &["orrastra", "orrun"]),
         File::Save => ("Scene", &["orrastra"]),
+        File::OpenScript | File::SaveScript => ("Script", &["py"]),
+        File::SaveOutput => ("Text", &["txt"]),
+        File::Addon => ("Add-on", &["zip"]),
         File::Import | File::Export => ("Preferences", &["json"]),
     };
     let dialog = rfd::FileDialog::new().set_parent(window).add_filter(what, kinds);
     let name = match file {
         File::Export => "orrastra-preferences.json".to_owned(),
-        _ => format!("{name}.orrastra"),
+        _ => format!("{name}.{}", kinds[0]),
     };
     std::thread::spawn(move || {
         let path = match file {
-            File::Open | File::Import => dialog.pick_file(),
-            File::Save | File::Export => dialog.set_file_name(name).save_file(),
+            File::Open | File::OpenScript | File::Addon | File::Import => dialog.pick_file(),
+            File::Save | File::SaveScript | File::SaveOutput | File::Export => dialog.set_file_name(name).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
     });

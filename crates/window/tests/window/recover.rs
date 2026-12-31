@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders};
+use orrastra_core::{Desk, Folders, Start};
 
 use crate::stage::{Camera, Stage};
 
@@ -14,8 +14,8 @@ fn start(home: &Path) -> Stage {
         person: home.join("person"),
         local: home.join("local"),
     };
-    let mut stage = Stage::of(Desk::open_in(Some(folders), || {}));
-    stage.window.offer();
+    let mut stage = Stage::of(Desk::open_in(Some(folders), Start::default(), || {}));
+    stage.window.offer_sessions();
     stage
 }
 

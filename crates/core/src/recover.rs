@@ -21,6 +21,18 @@ pub struct Conflict {
     pub written: u64,
 }
 
+impl std::fmt::Display for Conflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "Someone else changed {} since it was opened, so it was not saved",
+            self.file.display()
+        )
+    }
+}
+
+impl std::error::Error for Conflict {}
+
 impl Desk {
     fn root(&self) -> Option<PathBuf> {
         Some(self.folders()?.local.join("sessions"))

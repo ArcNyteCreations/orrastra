@@ -2,7 +2,7 @@
 //! What is left of a session when Orrastra ends in the middle of writing it, made by hand from the files of a whole one.
 
 use super::*;
-use crate::{Desk, Folders};
+use crate::{Desk, Folders, Start};
 
 const LONGEST: Duration = Duration::from_secs(30);
 
@@ -36,7 +36,7 @@ fn open(home: &Path) -> Desk {
         person: home.join("person"),
         local: home.join("local"),
     };
-    Desk::open_in(Some(folders), || {})
+    Desk::open_in(Some(folders), Start::default(), || {})
 }
 
 /// The scene, and the names of the steps to undo and to redo.
