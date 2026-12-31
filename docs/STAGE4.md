@@ -33,10 +33,13 @@ The stage passes when (the plan, section 7), the owner trying it in the program:
 ### The hand
 
 - **The solid itself moves, from the first pixel.** No outline that stands in, no coarse version that is swapped later. What the view shows in a drag is the recipe with the new numbers. The bar is the cutting test's: **at 3840 x 2160 the picture that shows the change comes at most 25 ms after the hand,** in the drag and at the moment of letting go.
-- **One way from the hand to the picture.** A tool gives its whole command anew at each move (DESIGN.md, *Picking and tools*), the scene changes, the nodes work out the recipe, the view draws it. The cutting test measured only the last part, because it had no scene and no nodes. Test 1 measures the whole way. If it is too slow, the tool hands the numbers of the step it holds to the view as well, and the scene follows; that second way is only built if the first one fails.
+- **One way from the hand to the picture.** A tool gives its whole command anew at each move (DESIGN.md, *Picking and tools*), the scene changes, the nodes work out the recipe, the view draws it. The cutting test measured only the last part, because it had no scene and no nodes. Test 1 measures the whole way, and its first half can be measured in today's window.
+- **The 25 ms are divided,** so that a miss has an owner: the command and the scene 1, the nodes 3, the hand-over to the view 1, the view 18; 2 stay free. The bar counts in *Solid*, which works out every pixel while things move (STAGE3.md, *One engine, one path*). In the full picture the edge of a cut may be a quarter as fine while the hand moves, and piece 1 says so on screen.
+- **What follows from a miss.** If scene and nodes are too slow, the tool also hands the numbers of the step it holds to the view, and the scene follows. If the drawing alone takes it all, that way out is no help: then shadows of what moves are left out in the drag, then fewer solids go into a cell. The cutting test's worst, 21 to 23 ms, was turning the view close up on 50 crowded cuts. Turning needs no scene and no nodes, but it shows how little room the view has there.
 - **The third clock learns to measure this.** Today it ends with the first picture after an input, whatever that shows (DESIGN.md, *Measuring the window*). Piece 1 makes it end with the first picture that shows the changed shape, and the speed trial gets a drag of each kind.
 - **What lights up is what a press takes.** Hover, click and drag use one list, as in stage 2, now with parts in it.
-- **There is no edit mode.** With *Select*, a drag on a picked object moves it, as the plan says. *Shape* is a tool like Move: while it is active, or while its key is held, points, edges and faces of what is under the pointer light up and a drag pulls them. Tapping the key makes it stay, holding it lends it for a moment (S-118). Everything else goes on working meanwhile: other objects can be picked, the step list and the cutter are there, and nothing is entered or left. Keys 1, 2 and 3 narrow it to points, edges or faces.
+- **There is no edit mode.** With *Select*, a drag on a picked object moves it, as the plan says. *Shape* is a tool like Move: while it is active, or while its key is held, points, edges and faces of what is under the pointer light up and a drag pulls them. Tapping the key makes it stay, holding it lends it for a moment (S-118). **The plan said "no separate mode to enter: come close" and the handles can be grabbed;** but it also says that a plain drag moves the object, and one drag can't do both. So this is a change of feel, and it is asked (*For the owner*). Everything else goes on working meanwhile: other objects can be picked, the step list and the cutter are there, and nothing is entered or left. Keys 1, 2 and 3 narrow it to points, edges or faces; they show collections today (`core/src/commands/hiding.rs`), and go on doing so while *Shape* is not the tool.
+- **Never more than two keys held.** *Shape* is tapped on for longer work, the fold is turned by a tap during the drag, and snapping can be switched on to stay. That leaves the key for giving, with Shift or Ctrl.
 - **A tool is one drag, one undo step, one line in the list of steps,** with its numbers at the pointer and in *Adjust Last Operation*. Typing works at any moment. Escape and the right button give back exactly what was there, including the thing a tool had just made. The cutting test took a right click as a yes; that changes.
 - **The strip.** Each tool's settings stand in a small strip beside what it works on, a control for each, with its key written on it. It gets out of the way of the hand and comes back on a click on the finished cut. So no key has to be remembered, and none is taken away.
 - **The ring.** A press of the cutter's key opens a ring at the pointer: the outlines, and the last three things used. The same ring serves brushes and Add. Everything in it is a command of the one list, so search and scripts have it too.
@@ -56,9 +59,13 @@ The stage passes when (the plan, section 7), the owner trying it in the program:
 
 Today a seam rounds wherever two surfaces are near each other. That is why a wall thinner than 0.6 of the later cut's round disappears over its whole height (open in DECISIONS.md), and why things swell that only pass close by. The rule from here on:
 
-- **A seam acts only where two surfaces really meet, and is never bigger than the material there.** For a place near a seam: walk to the edge the two faces make. If there is none, nothing is rounded. If there is, take the size asked for, or the largest ball that fits into the material at that edge.
-- **Tried,** on a processor, one made-up case (`orrastra/modeling/experiments/thin_wall.py`): a slot, and beside it a round hole with a 4 mm round. With today's rule a wall of 2 mm and less was gone over its whole height, 19 of 19 mm. With the new one it stood at full height at every thickness tried, from 8 to 0.1 mm; by the rule its edge is then rounded by half of the wall at most. The arc on the far side, where there is room, was the same. The distance stayed smooth from place to place; only where the hole had just broken through the wall was it 5% steeper than a true distance, so rays need that much shorter steps there.
-- **Not tried:** the card, where it costs a few more looks for places near a seam; more than two faces at one corner; faces that are not flat or round; the seams with a profile. That is test 2. If it is too slow on the card, the size that fits is worked out once along each edge when the step changes, and the card reads it.
+- **A seam acts only where two surfaces really meet.** For a place near a seam: walk to the edge the two faces make. If there is none, nothing is rounded.
+- **It is held back where a wall is too thin for it.** Put a ball of the size asked for into the material, touching both faces. Another face counts against it only as far as it looks *the other way* from one of the two, as the far side of a wall does. The face an edge ends in looks along the edge, so it doesn't count, and a bevel keeps its size to its end.
+- **The edge is that of the step; the room is that of the finished part.** Which edge there is follows from the steps up to the seam's own. How big it may be is asked of all faces near it, those of later cuts too, all of them sharp. So two beveled cuts side by side each get half the wall, whichever was made first. What a step was limited to (its *scope*) limits its seam as well, and *Keep Last* changes nothing in it. Moving a late cut makes anew the cells within its seams' and its neighbors' reach, never the list.
+- **Tried,** on a processor, with made-up shapes (`orrastra/modeling/experiments/seam_rule.py`). A slot and a round hole beside each other, both with a 4 mm round: the wall kept its whole height at every thickness from 8 to 0.1 mm; today a wall of 2 mm and less is gone. An edge that ends squarely, or in a face that leans outward, keeps 4.0 mm up to 0.25 mm from its end. The first form of the rule, which counted every face, faded there and is dropped. Values grew at most 4% faster than a true distance.
+- **Known to be left:** where an edge ends in a face that leans in over it, the round still shrinks near the end: with 45 degrees over the last 8 mm. That is a wedge getting thin, but a person may want the round to run out through it. A lead: let a face count only when it looks nearly the other way.
+- **What it costs:** in the trial about 40 questions for a place near one cut and two faces, against 1 today, and each face has to be asked by itself, which the running value of a recipe doesn't give. Only places near a seam pay. If that is too slow on the card, the size is worked out along each edge when a step changes, and read; in a drag that is made anew at every move, so test 2 times both.
+- **Not tried:** the card; more than two rounded faces at one corner; curved faces other than a hole; the seams with a profile. That is test 2, and until it has passed this is a lead and not the rule. **If no form of it passes,** a wall is only promised where there is one cut beside it, and the strip warns about the other.
 - **Nearness stays as a choice,** because a soft join between two shapes that almost touch is something people want: `Smooth` always acts that way, and so does each step of a scene saved before, which has to look as it did. Cuts and bevels made by hand from now on go by the edge.
 - **The typed number is kept.** Where the shape holds it back, the strip says "limited to 1.2 mm", and it comes back when there is room. A switch lets a bevel roll over the next face instead.
 - **What the number means:** the radius for a round, the way back along each face for a chamfer. Two sizes, an angle and a profile are there, and a size that changes along the edge.
@@ -86,9 +93,9 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 5. **A round rim shows no points until one is added,** and the rest of it stays round.
 6. **Pulled through itself is allowed.** The crossing is marked red; the hand is never stopped.
 
-- **Handles are found, not stored.** Rays around the pointer, the faces near where they land, then a walk to where two or three of them meet. In the research 936 of 936 corners were true and none was made up. Under a bevel the recipe is asked with its seams at zero. Copies, mirrors, bends and a hover through the real `Gauge` have not been tried (test 3).
+- **Handles are found, not stored.** Rays around the pointer, the faces near where they land, then a walk to where two or three of them meet. In the research 936 of 936 corners were true and none was made up. That was with flat faces and one round wall, sharp seams, and through the test's own code. Bevels (where the recipe would be asked with its seams at zero), copies, mirrors, bends and the real `Gauge` have not been tried (test 3).
 - **Only the solid that owns the handle becomes a cage,** never the whole object. Cuts before and after stay cuts. So no earlier step can change under a cage; what an earlier cut can lose is its face, and then the rule for red steps holds. When a face folds under a pocket, the pocket goes with the half its middle is on.
-- **A cage's distance is exact,** so cuts and bevels after it are what they say. How it is drawn on the card, and up to how many points, is **open: the test on the owner's 4090 is running** ("Test pulling points on the 4090") and its answer is written in here when it comes. Until then nothing in this file depends on more than 200 triangles.
+- **A cage's distance is exact,** so cuts and bevels after it are what they say. How it is drawn on the card, and up to how many points, is **open: the test on the owner's 4090 is running** ("Test pulling points on the 4090") and its answer is written in here when it comes. Until then this file counts on small cages only: a box, or a part of up to 200 triangles. If even those are too slow, the owner's first build has the first two rows of the ladder, and says for the key for giving that it comes later.
 - **Extrude, inset, loop cut, knife, bridge and merge** are steps on faces while the solid is one of numbers or outlines (an extruded face is a solid joined on, an inset one with a depth is a cut). On a cage they change its points and faces. The same key and the same strip in both cases.
 - **Soft shapes** are the same cage with a switch, smoothed, with a crease on each edge, drawn as stage 3's curved sheets. Fields and smooth cages join and cut like any two solids.
 
@@ -102,10 +109,13 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 ### Sculpting
 
 - **A sculpt is a step like any other.** It holds strokes, as the first file already keeps them: place, pressure, tilt, turn and time, in the shape's own space. The recipe below stays a recipe.
-- **What strokes do is kept as the difference to the shape below,** in tiles near the surface. Where nobody sculpted there is no tile, the recipe is drawn exactly, and its sharp edges stay sharp. A 2026 paper stores its edits the same way, as a difference on a field that stays as it was (*Looked at*); only its summary could be read, so this rests on test 4 and not on the paper.
+- **A tile holds one of two things.** Where the shape below is smooth, the *difference* to it: small numbers, and the recipe stays exact below them. Where a stroke goes over an edge or a seam of the recipe, the *whole distance*: a difference in cells can't take a crease out, and the old edge would show as a line in the shine through any amount of clay (the Opus review measured jumps of 47 to 131 degrees, against 1 to 11 with whole distances). The two meet by a weight that runs from one to the other across a tile, so at the end of a stroke the smoothed edge turns back into the sharp one. Where nobody sculpted there is no tile, and edges are exact.
+- A 2026 paper keeps its edits as a difference too (*Looked at*); only its summary could be read, so this rests on test 4 and not on the paper.
+- **Counted:** a tile is 512 numbers of 2 bytes, 1 KB, with its own scale. A rock of 2 m has some 24 square meters; at cells of 1 mm that is about 1 million tiles, 1 GB; at 0.5 mm 4 GB. So sculpts come under the one limit for the card's memory, are loaded by what is seen like other big things (stage 3's piece 10), and lie packed in main memory and on the disk. STAGE3.md's table of the card's memory gets a line for them.
 - **Tiles have sizes.** The brush chooses how fine: a cell is a small part of its radius, and only where it touches. The old app had one cell size for a whole object (its longest side divided by 256), which made small detail on a big part impossible.
 - **The hand never waits.** A dab changes the tiles on the card at once. The same tiles then come to main memory in the background, for undo, picking and the file. If the difference ever grows steeper than the drawing allows, that tile is evened out behind the hand.
-- **Undo gives back the changed tiles** and plays nothing again. Strokes are played again when a step below changes, when the detail is raised, or when a stroke in the middle is switched off; the last picture stays meanwhile, and the work can be stopped.
+- **Undo gives back the changed tiles** and plays nothing again. Within one build strokes are played again when a step below changes, when the detail is raised, or when a stroke in the middle is switched off; the last picture stays meanwhile, and the work can be stopped.
+- **A stroke keeps the version of the brush's code.** A later build shows the stored tiles as they are, and plays the strokes by its own code only when somebody asks.
 - **When the recipe below changes,** strokes go with the face they are on, as paint does. One whose face is gone stays in the list, marked.
 - **Sculpt layers** are such steps with a strength.
 
@@ -131,6 +141,16 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 
 The plan has two kinds of touch: *Shape it*, clay without marks, and *For real*, where metal dents and wood splinters because of what it is. The second needs the solvers for breaking and bending, which are stage 5. So this stage makes claw, sword, mace, fist and branch as brushes that only shape, along a line drawn by hand, each stroke a step; and stage 5 gives the same brushes the material's answer. **For the owner** (it moves their car door to stage 5). Until they say otherwise, this is what is built.
 
+### Describe it
+
+The owner's own words: ideas come out by describing them, and words and yes-or-no reactions must work as well as hands. Typing what one wants stays an option beside the hands, for shaping as for clothes, and never the only way (the plan's rule that everything can be done by hand).
+
+- Words go to the AI program the person connected in stage 2, with what is picked, by name, and a picture of the view. It answers with ordinary steps through the same commands. Nothing can be made this way that has no control on screen.
+- What it makes is a **suggestion** first: steps drawn in the view but not yet in the scene, one to four of them side by side. The person says yes, no, or more like this one, by a click, a key or a word. A yes is one undo step, and every number in it can be changed.
+- With AI off the same row of variants exists for the numbers of a step: a person spreads one or two settings, looks, and picks.
+
+This is piece 35.
+
 ### What the scene must say from the start
 
 What no later step can add, so it goes in with the piece that first needs it:
@@ -139,7 +159,7 @@ What no later step can add, so it goes in with the piece that first needs it:
 - which way each face folds
 - on what a cut hangs, and whether it stays put; *through* and *up to* as words with the face they mean
 - a bevel's edges by name, its size as typed, and what the number measures
-- a stroke: the brush as it was then, in full, not a link to it; the detail it was made at; the face it began on; which mirror or ring made its copies
+- a stroke: the brush as it was then, in full, not a link to it; the version of the brush's code; the detail it was made at; the face it began on; which mirror or ring made its copies
 - a layer's coverage and thickness as two numbers; whether a smart material is linked
 - a work plane, a measure, a note and a reference picture as things with an id
 - for all that came from a file or the library: which, which version, which of its things, and the options
@@ -148,19 +168,20 @@ A tool that needs something of this kind changes this list first.
 
 ## Tests first
 
-Piece 0. Throwaway programs in the shared files, never here, on made-up shapes. Tests 2 and the first half of 3 run on a processor in the cloud; the others need the owner's PC, with leave, one at a time, with stage 3's limits against a hang (STAGE3.md, *Tests first*).
+Piece 0. Throwaway programs in the shared files, never here, on made-up shapes. Tests 1a, 2 and 3 begin on a processor in the cloud; the others need the owner's PC, with leave, one at a time, with stage 3's limits against a hang (STAGE3.md, *Tests first*).
 
 | | Question | Passes | If it fails | Decides |
 | --- | --- | --- | --- | --- |
-| 1 | The whole way from the hand to the picture, in the real app: a cut dragged in a part of 50 and of 500 steps, through scene, nodes and view, at 3840 x 2160 | the changed shape is on the picture within 25 ms, 99 times of 100, in the drag and after letting go | the tool hands the step's numbers to the view directly, the scene follows | 1, 3 |
-| 2 | Seams that belong to an edge: three and more faces at a corner, round against flat at every angle, copies, 50 cuts crowded together; then on the card | walls stay; the edges the old rule got right are the same within 0.001 mm; no ray goes through; the cutting test's hardest case still within 25 ms | the size that fits is worked out along each edge when a step changes, and read; if the shape is wrong too, seams are held back by thickness only, and said so | 4 |
+| 1a | **Now, in today's window:** command, scene and nodes up to the new recipe, for a cut dragged in a part of 50 and of 500 steps, that part alone, in the hall and in the town | 5 ms, 99 times of 100 | the tool hands the step's numbers to the view directly, the scene follows | 1 |
+| 1b | The whole way to the picture in the real app, at 3840 x 2160 in *Solid*, with stage 3's view: the same drags, also close up on crowded cuts; hover and snapping among everything in the hall and the town | the changed shape is on the picture within 25 ms, 99 times of 100, in the drag and after letting go; a hover or a snap under 4 ms on a worker | as said in *The hand*, by which share was missed | 1, 2, 3 |
+| 2 | Seams that belong to an edge: edges that end, squarely, leaning out and leaning in; two and three beveled cuts beside each other, in every order; three and more faces at a corner, round against flat at every angle; copies; 50 cuts crowded together. Then on the card, worked out at each place and along each edge, at rest and in a drag | walls stand; bevels keep their size to the end of the edge; what the old rule got right is the same within 0.001 mm; no ray goes through; the cutting test's hardest case still within the view's 18 ms, or no slower than it is today | *Seams*, its last two points | 4 |
 | 3 | Handles through the real `Gauge`: with bevels, copies, mirrors and bends, in a part of 50 cuts | no handle that is not there; under 1 in 100 missed; a hover under 2 ms on one thread | keep the faces found in the last picture; fewer rays | 1 |
-| 4 | Sculpting on the card: a 5 mm brush on a 2 m part made of a recipe, 200 dabs a second, until 2 million tiles are there; then undo, and the recipe below changed | the picture within 25 ms of the pen; an undo within one picture; sharp edges beside the stroke untouched; memory as counted before | full distances near the surface instead of a difference; a bigger smallest cell, said on screen | 18 |
+| 4 | Sculpting on the card: a 5 mm brush on a 2 m part made of a recipe, 200 dabs a second, until 1 million tiles are there; **smoothing and clay over a sharp edge and over a bevel;** then undo, and the recipe below changed | the picture within 25 ms of the pen; an undo within one picture; sharp edges beside the stroke untouched, and no crease where it went over one (the normal turns under 12 degrees from cell to cell on a 5 mm round); 1 KB a tile | whole distances in every tile that is touched; a bigger smallest cell, said on screen | 18 |
 | 5 | A thick layer: mud from 0.1 to 20 mm, painted slowly, on a flat face and over an edge; where it changes from thickness to shape | the owner can't point at the change in blind pairs, still and moving | thickness is shape from the start, for layers that can get thick | 22 |
 | 6 | 10,000 strokes on one object, 300 over the same spot: painting on, turning the view | a new dab within 25 ms; no swatch waits over 50 ms | gather in tiles sooner | 17, 20 |
 | 7 | Export: sharp edges, UVs and quads by the free programs named in *Looked at*, against the old app's own, on 20 made-up parts | sharp edges kept on all; fewer pieces and less stretch than the old app's | the old app's way is written anew | 26, 27 |
 
-**A cage on the card is not in this table:** it is being measured now, in a thread of its own. What it decides: how a cage is drawn while it is dragged, and up to how many points. **1, 2 and 3 come before pieces 3 and 4 are built;** 1 needs piece 4 of stage 3. The results are written into this file in one small change with the same reviews.
+**A cage on the card is not in this table:** it is being measured now, in a thread of its own. What it decides: how a cage is drawn while it is dragged, and up to how many points. **1a, 2 on the processor and 3 come first,** before piece 1 is begun. 1b needs piece 4 of stage 3 and comes with piece 1. The results are written into this file in one small change with the same reviews.
 
 ## Feel, and who judges it
 
@@ -181,7 +202,7 @@ The lists are in the shared files, `orrastra/tool-details/` and, for L, `orrastr
 | 03 Files, list, library (54) | F-064 to F-080 to 8; F-094 to 15; F-159, F-162, F-166 to 21; F-003 to F-055, F-100 to F-107, F-110 to F-118, F-163 to F-165 to 24; F-109, F-119 to F-128 to 25; F-131 to F-138, F-160 to 26 |
 | 04 View, nodes (19) | V-193 to 1; V-024 to 2; V-038, V-168, V-189, V-195, V-200 to 6; V-181 to 9; V-062, V-072, V-073, V-197 to 16; V-066 to V-071, V-074, V-199 to 32 |
 | 05 Cutting (212) | C-168, C-193 to 1; C-013 to C-017, C-020, C-021, C-033 to C-036, C-039, C-040 to 2; C-001 to C-012, C-018, C-019, C-022 to C-032, C-037, C-038, C-041 to C-060, C-064 to C-078, C-080 to C-085, C-199, C-200, C-210, C-214, C-218 to 3; C-108 to C-136, C-179 to C-181 to 4; C-161 to C-167, C-213, C-219 to 5; C-089 to C-107, C-182, C-183, C-195 to C-197, C-217 to 6; C-061 to C-063, C-139 to C-147, C-209, C-212 to 10; C-079, C-086, C-087, C-148 to C-157, C-211, C-215, C-216 to 11; C-169 to C-178, C-201 to C-208 to 13; C-158 to C-160 to 14; C-088 to 15; C-185, C-220 to 16; C-189 to 20; C-187, C-188 to 22; C-186 to 23; C-198 to 26 |
-| 06 Points, faces, curves (138) | M-001 to M-003, M-007 to M-011, M-027, M-029 to M-031, M-033 to M-037, M-123 to 1; M-032, M-038 to 2; M-051, M-075 to 4; M-028, M-040, M-043, M-046, M-047, M-052, M-057, M-060, M-065, M-066, M-068, M-071 to M-073, M-080, M-082, M-137 to 5; M-004, M-097 to M-105, M-136 to 6; M-005, M-006, M-041, M-042, M-044, M-045, M-048 to M-050, M-053 to M-056, M-058, M-059, M-061, M-062, M-067, M-069, M-070, M-074, M-076, M-106, M-107 to 7; M-012 to M-026, M-039, M-081, M-124 to 9; M-064 to 10; M-083 to M-094, M-096, M-125 to M-128, M-138 to 12; M-063 to 13; M-095, M-129 to M-131 to 14; M-077 to M-079 to 16; M-119 to 26; M-108 to M-118, M-120 to M-122, M-132 to M-135 to 27 |
+| 06 Points, faces, curves (138) | M-001 to M-003, M-007 to M-011, M-027, M-029 to M-031, M-033 to M-037, M-123 to 1; M-032, M-038 to 2; M-051, M-075 to 4; M-028, M-040, M-043, M-046, M-047, M-052, M-057, M-060, M-065, M-066, M-068, M-071 to M-073, M-080, M-082, M-137 to 5; M-004, M-097 to M-105, M-136 to 6; M-005, M-006, M-041, M-042, M-044, M-045, M-048 to M-050, M-053 to M-056, M-058, M-059, M-061, M-062, M-067, M-070, M-074 to 7; M-069, M-076, M-106, M-107 to 34; M-012 to M-026, M-039, M-081, M-124 to 9; M-064 to 10; M-083 to M-094, M-096, M-125 to M-128, M-138 to 12; M-063 to 13; M-095, M-129 to M-131 to 14; M-077 to M-079 to 16; M-119 to 26; M-108 to M-118, M-120 to M-122, M-132 to M-135 to 27 |
 | 07 Sculpt, paint, materials (169) | P-001 to P-021, P-023 to P-030, P-032 to P-035, P-071, P-074 to P-079, P-152 to P-158, P-163, P-179 to 17; P-022, P-031, P-036 to P-043, P-061, P-062, P-066 to P-068, P-073, P-080, P-164, P-165, P-167, P-168, P-178 to 18; P-044 to P-060, P-063 to P-065, P-166 to 19; P-082 to P-097, P-112, P-151, P-162 to 20; P-098 to P-110, P-159 to P-161, P-170 to P-172, P-176, P-177 to 21; P-142 to P-148 to 22; P-117 to P-140, P-173 to 23; P-111, P-116 to 25; P-113 to P-115, P-180 to 26; P-169 to 27; P-081 to 32 |
 | 08 Light, camera (52) | R-062 to R-092, R-094 to R-106 to 28; R-001 to R-042, R-045, R-061 to 29; R-043, R-044 to 30; R-093 to 31 |
 | L Lighting tools (40) | L-001 to L-029 to 29; L-030 to L-049 to 30; L-050 to L-062 to 31 |
@@ -201,13 +222,13 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | | Piece | Own part | Needs here | Needs of stage 3 |
 | --- | --- | --- | --- | --- |
 | 0 | Tests | shared files, not this repo | | 4, 7, 17 for some |
-| 1 | Handles, and the frame of a tool | new `tools`; `field/handles`; `core/tools.rs`, `window/dragging.rs`, `window/picking.rs`; the strip and the ring in `window` | 0: 1, 3 | 3, 4 |
+| 1 | Handles, and the frame of a tool | new `tools`; `field/handles`; `core/tools.rs`, `window/dragging.rs`, `window/picking.rs`; the strip and the ring in `window` | 0: 1a, 3 | 3, 4 |
 | 2 | Snapping, planes, cursor | `tools/snap`, `tools/plane`, `tools/gizmo` | 1 | |
 | 3 | The cutter | `tools/cut`; `crates/cutting` goes | 1, 2 | 3 |
 | 4 | Bevels and seams | the seams in `field` and `field.slang`; `tools/bevel` | 0: 2; 1 | 3 |
 | 5 | Pulling points, edges, faces | `tools/pull` | 1, 2 | 3 |
 | 6 | The step list | steps in `scene` and `core`; `window/panels/steps.rs` | 1 | 5 for the panels' place |
-| 7 | Cages | `field/cage`, `tools/cage` | 5, the 4090's answer | 3, 11 for soft ones |
+| 7 | Cages | `field/cage`, `tools/cage` | 5, the 4090's answer | 3 |
 | 8 | Origins, copies, order among objects | `core/commands` for objects; `tools/place` | 2 | |
 | 9 | Picking many parts | `core` picks, `tools/pick` | 1 | |
 | 10 | Patterns and mirrors | `tools/pattern` | 3, 6 | 3 |
@@ -233,21 +254,25 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 30 | Rigs and looks | `core/looks` | 24, 29 | 18 |
 | 31 | Light from a photo | new `photo` | 28, 29 | 8, 9, 18, 23 |
 | 32 | Reference pictures, looking at one thing | `window/overlays.rs` after stage 3 | 2 | 4 |
+| 34 | Soft shapes and clay | `field/soft`, `tools/clay` | 7 | 3, 11 |
+| 35 | Describe it, and variants | `core/suggest`, `window/panels/variants.rs` | 1, 3, 5, 6 | |
 | 33 | The owner's three tries | shared files; `tests` | all it tries | 28 |
 
 Numbers are names, not the order. An empty last column means: nothing of stage 3 beyond what the pieces before it already needed. **Who writes a panel** is the piece that brings the settings, in a file of its own under `window/panels`.
 
 Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
+**Until the library (24) is there,** 3 and 17 keep a person's cutters and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
+
 **Order.** Three groups, and the first carries the stage.
 
-- **A, the cube and the panel.** 0 first: tests 2 and 3 now, 1 as soon as stage 3's view is in. Then **1 alone:** handles, names, the frame of a tool, the strip and the ring are what the others build on, and it gets the core design review before that. Then 2, 4, 6 and 9 side by side; then 3 and 5; then 7, 8, 10, 11 and 16. **When 1 to 6, 8 to 11 and 16 are merged there is a build for the owner** with the page of short tries and the panel's race. The offer stands beside the work; nothing waits for it.
+- **A, the cube and the panel.** 0 first: tests 2 and 3 now, 1 as soon as stage 3's view is in. Then **1 alone:** handles, names, the frame of a tool, the strip and the ring are what the others build on, and it gets the core design review before that. Then 2, 4, 6 and 9 side by side; then 3 and 5; then 7, 8, 10, 11 and 16. **When 1 to 11 and 16 are merged there is a build for the owner** with the page of short tries and the panel's race. The offer stands beside the work; nothing waits for it.
 - **B, surfaces.** 17 as soon as 1 is in; then 18 and 20 side by side; 23 when stage 3's materials are there; then 19, 21 and 22. The painted window is tried when 22 is in.
-- **C, around it.** 24, 28, 29 and 32 as soon as what they need of stage 3 is merged; then 12, 13, 14, 15, 25 and 30; then 26, 27 and 31. They share no code with A and B beyond `tools/snap`.
+- **C, around it.** 24, 28, 29 and 32 as soon as what they need of stage 3 is merged; then 12, 13, 14, 15, 25 and 30; then 26, 27, 31, 34 and 35. They share no code with A and B beyond `tools/snap`.
 
 33 comes last and holds nothing of its own back.
 
-**Reviews.** Every piece: a fresh Opus session. A second review by Fable for all that touch the card, threads or saved files: 1, 3 to 7, 10, 13, 17 to 22, 24 to 26 and 31, and the parts of others that change a scene's file.
+**Reviews.** Every piece: a fresh Opus session. A second review by Fable for all that touch the card, threads or saved files: 1, 3 to 7, 10, 13, 17 to 22, 24 to 26, 31 and 34, and the parts of others that change a scene's file.
 
 **Tests.** All checks on GitHub stay under 10 minutes together. What a tool does is tested through `tools` with made-up hands: moves in, scene out, no window. Every new drag is in `every_tool_gives_back_what_was_there`. Chance parts (steps, pulls, cuts, reorders, undos) run through thousands of cases for three rules: undo gives back the same file, nothing is attached by a guess, no ray goes through. The rows of M-004 (which edits survive which change) are one test each. Feel and speed are measured on a real card by hand, with leave.
 
@@ -261,7 +286,7 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 | The third clock ends with the first picture after an input | It ends with the picture that shows the change | 1 |
 | A tool of the view sends a command for objects | Tools of shapes live in `tools` and send commands through the same rule | 1 |
 | A box in the view takes what is behind too | A switch, front only or through | 9 |
-| A seam acts wherever two surfaces are near | Where they meet, and never bigger than the material. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
+| A seam acts wherever two surfaces are near | Where they meet, and held back where a wall is too thin. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
 | `crates/cutting`, a program of its own | Gone; its cases stay in the speed trial | 3 |
 | The list `LATER` of the search says "not here yet" | One line fewer for each tool | each |
 | A scene holds the assets it uses | They can also be files of the library, linked or copied | 24 |
@@ -296,7 +321,7 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 *A person can* bevel any edge, loop or corner they can point at, round or flat, see it grow, and never lose a wall to it.
 
-*Passes if* test 2 holds in the app; a wall between two cuts stands at every thickness; sizes measured on the shape are those typed, within 0.001 mm, or the strip says what they were held to; corners are the same in whichever order they were made; old scenes look as they did.
+*Passes if* test 2 holds in the app; a wall between two beveled cuts stands at every thickness, whichever was made first; a bevel keeps its size to the end of its edge; sizes measured on the shape are those typed, within 0.001 mm, or the strip says what they were held to; corners are the same in whichever order they were made; old scenes look as they did.
 
 ### 5. Pulling points, edges, faces
 
@@ -304,7 +329,7 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 The first two rows of the ladder and all tools on faces of solids: push, inset, extrude, offset several, tilt, replace, remove and heal; exact lengths and angles by typing; pins.
 
-*Passes if* the six choices do what they say, one test each; a box pulled by an edge is the same solid as before at every place but the moved faces; a removed bevel or pocket leaves the face whole; an extrude given up leaves nothing behind; the cube's try is ready for the owner.
+*Passes if* choices 2 (the plain drag), 3, 4 and 5 do what they say, one test each; a box pulled by an edge is the same solid as before at every place but the moved faces; a removed bevel or pocket leaves the face whole; an extrude given up leaves nothing behind; the cube's try is ready for the owner.
 
 ### 6. The step list
 
@@ -314,9 +339,11 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 
 ### 7. Cages
 
-*A person can* pull any corner anywhere, give a part the feel of clay, and build with loop cuts, knife, bridge, fill and merge, sharp or soft.
+*A person can* pull any corner anywhere, and build with loop cuts, knife, bridge, fill and merge.
 
-*Passes if* cuts and bevels after a cage measure what was typed; chance cages with crossings never show a hole or lose a ray, and the crossing is red; every tool leaves a closed solid closed; the bend ends at the surface; a corner dragged in a cage as big as the 4090's answer allows stays within 25 ms.
+Flat cages. The first thing merged into it is one corner with the key for giving, the fold and the red crossing, because the owner's first tries need them.
+
+*Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts and bevels after a cage measure what was typed; chance cages with crossings never show a hole or lose a ray, and the crossing is red; every tool leaves a closed solid closed; a corner dragged in a cage as big as the 4090's answer allows stays within 25 ms.
 
 ### 8. Origins, copies, order among objects
 
@@ -386,7 +413,7 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app's other brushes in the search. Moving and turning a part, whole-shape filters, taking a sculpt off as an object. Claw, sword, mace, fist and branch, shaping only.
 
-*Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp; undo of 100 strokes gives back the same bits; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
+*Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp, and one over it leaves no crease; undo of 100 strokes gives back the same bits; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
 
 ### 19. Masks, groups, sculpt layers
 
@@ -478,6 +505,18 @@ The camera first (the old Camera Match), then a first guess, then the engine's o
 
 *Passes if* what is shown alone comes back exactly as it was, several levels deep; pictures never render unless asked.
 
+### 34. Soft shapes and clay
+
+*A person can* switch a cage to soft, with a crease on any edge, and lean, taper or swell a whole part, round ones too, as if it were clay.
+
+*Passes if* a soft cage drawn at 4K shows no flat pieces; it joins and cuts like any solid; the bend ends at the surface; a bevel made after it is within 1 in 100 of what was typed.
+
+### 35. Describe it, and variants
+
+*A person can* say what they want of what is picked, look at a few suggestions in the view, and answer yes, no or more like this; or spread a setting by hand and pick from the row, with AI off.
+
+*Passes if* a suggestion that is refused leaves the file byte for byte as it was; one that is taken is ordinary steps and one undo; a suggestion that names something that is gone says so.
+
 ### 33. The owner's three tries
 
 The page of short tries, the cube, the panel's race and the painted window, each with its clock and both files kept. The race's other side as said in *Feel, and who judges it*.
@@ -496,6 +535,7 @@ Each has a default that is built until they say otherwise.
 | --- | --- |
 | A wall thinner than the bevel beside it: does it stay, with a smaller bevel, or does the bevel eat it? | It stays |
 | "For real" damage by claw, sword and mace: with the solvers in stage 5, or a first form now? | Stage 5; here the brushes only shape |
+| Do points, edges and faces light up only with *Shape* (a key, tapped or held), or always when the pointer comes close? | With *Shape*, so a plain drag always moves the object |
 | Try the cube and the panel as soon as group A is in, or everything at the end? | As soon as it is in; nothing waits |
 | Who makes the panel in Blender with BoxCutter and MESHmachine for the race? | The owner, if they work with them; else we compare with a published recording of a similar panel, which is weaker |
 
@@ -510,9 +550,9 @@ Each has a default that is built until they say otherwise.
 | Handles light up that nobody wants, or flicker between neighbors | Fewer kinds at once: points only near a point, the rest by the keys 1, 2, 3 |
 | Changing a solid's kind under the hand surprises (box to outline to cage) | The kind is changed only with the key for giving; a plain pull changes numbers only |
 | Playing strokes again after a change below takes minutes | It runs beside the work, the last result stays; *Apply* cuts the tie to what is below |
-| The difference to the shape below gets too steep to draw | Full distances in those tiles |
+| The difference to the shape below gets too steep to draw | Whole distances in those tiles too |
 | The panel is not faster than in BoxCutter | The recording of both hands says where the time went; nothing else of group A counts as done |
-| 34 pieces wait for one another | A is complete without B and C, and each of B and C ends in something that can be tried |
+| 36 pieces wait for one another | A is complete without B and C, and each of B and C ends in something that can be tried |
 
 ## Looked at (December 31, 2026)
 

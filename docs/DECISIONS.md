@@ -129,7 +129,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   picture; more than 128 steps; cuts into shapes that are not recipes.
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
-  thickness of what is between, or let it count only where the two surfaces meet at an angle. [STAGE4.md](STAGE4.md), *Seams*, has a rule that does both, tried in one case on a processor.
+  thickness of what is between, or let it count only where the two surfaces meet at an angle. [STAGE4.md](STAGE4.md), *Seams*, has a rule for it, tried on a processor with a few made-up shapes.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
