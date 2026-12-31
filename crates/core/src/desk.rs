@@ -222,7 +222,8 @@ pub struct Dragged {
     /// The newest of its commands, and which one it is of all that was ever asked for.
     pub ask: Ask,
     pub asked: u64,
-    /// What it began with, and each of its commands works on. None when the scene was changed by something else since.
+    /// What it began with, and each of its commands works on. None before the scene's thread has come to the first of them, and
+    /// when the scene was changed by something else since.
     pub from: Option<Arc<State>>,
 }
 
@@ -820,10 +821,8 @@ impl Desk {
             return self.tell_scene(Message::Ask(ask));
         };
         let mut dragged = lock(&self.shared.dragged);
-        let from = match &*dragged {
-            Some(d) if d.number == number => d.from.clone(),
-            _ => (!self.behind()).then(|| self.now()),
-        };
+        let goes_on = dragged.as_ref().filter(|d| d.number == number);
+        let from = goes_on.and_then(|d| d.from.clone());
         self.tell_scene(Message::Ask(ask.clone()));
         let asked = self.asked();
         let new = Dragged {
@@ -840,6 +839,19 @@ impl Desk {
     /// The last drag, also after its end.
     pub fn dragged(&self) -> Option<Arc<Dragged>> {
         lock(&self.shared.dragged).clone()
+    }
+
+    /// The scene's thread has come to its first command, which works on this.
+    fn drag_begins(&self, number: u64, from: &Arc<State>) {
+        let mut dragged = lock(&self.shared.dragged);
+        if let Some(d) = dragged.as_mut().filter(|d| d.number == number) {
+            *d = Arc::new(Dragged {
+                number,
+                ask: d.ask.clone(),
+                asked: d.asked,
+                from: Some(from.clone()),
+            });
+        }
     }
 
     /// From now on its commands say nothing about the scene as it is.
@@ -1686,6 +1698,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let began = Instant::now();
         let last = now.state.clone();
         let drags = matches!(&message, Message::Ask(ask) if ask.drag.is_some());
+        let gives_up = matches!(message, Message::TakeBack(_));
         let (mut tell, mut told) = (None, None);
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
@@ -1873,7 +1886,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             desk.shared.simulations.look();
             desk.wake();
         }
-        if !drags && now.state.version != last.version {
+        if gives_up || !drags && now.state.version != last.version {
             desk.drag_is_over();
         }
         if asked {
@@ -1943,6 +1956,7 @@ impl Now {
             Some(d) if d.number == number && d.over => return Ok(()),
             Some(d) if d.number == number => {}
             _ => {
+                desk.drag_begins(number, &self.state);
                 self.drag = Some(Going {
                     number,
                     before: self.state.clone(),
@@ -2289,7 +2303,6 @@ impl Now {
         Ok(())
     }
 
-    /// Does the last command again, with what is picked now.
     /// Does the last thing again, or a step of the history, counted from 1.
     fn repeat(&mut self, desk: &Desk, step: Option<usize>) -> Result<()> {
         let last = match step {
@@ -2399,7 +2412,10 @@ impl Now {
             false,
         );
         let (old, new) = (&before.scene, &self.state.scene);
-        let [mut objects, ..] = new.differs_beside(old);
+        let [mut objects, .., materials] = new.differs_beside(old);
+        for material in &materials {
+            objects.extend(new.objects_made_of(material).cloned());
+        }
         let nodes = new.differs(old);
         if !nodes.is_empty() {
             let theirs = new.objects().iter();

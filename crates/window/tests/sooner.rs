@@ -51,7 +51,7 @@ fn hole(camera: &mut Camera, picture: &Picture, s: &Stage) -> Vec<u8> {
 /// Moves the hand until the view is ahead of the scene and has the newest move in it.
 fn ahead(s: &mut Stage, from: [f32; 2], to: f32) -> Picture {
     let began = Instant::now();
-    let (mut by, mut late) = (to, 0);
+    let mut by = to;
     loop {
         // back and forth, as the first moves go the long way
         by = if by == to { to - 1.0 } else { to };
@@ -59,13 +59,14 @@ fn ahead(s: &mut Stage, from: [f32; 2], to: f32) -> Picture {
         for _ in 0..8 {
             let picture = s.step(vec![]);
             let newest = Some(s.window.desk().asked());
-            let has = s.window.answers().has;
-            late += usize::from(Some(has) < newest);
-            if by == to && picture.shown().unwrap().parts.ahead == newest {
-                assert!(
-                    Some(has) >= newest && late > 0,
-                    "the clock goes on until then, and ends here"
-                );
+            let has = Some(s.window.answers().has);
+            let parts = &picture.shown().unwrap().parts;
+            if parts.ahead == newest {
+                assert!(has >= newest, "the clock ends here");
+            } else if !parts.is_settled() {
+                assert!(has < newest, "the clock goes on");
+            }
+            if by == to && parts.ahead == newest {
                 return picture;
             }
             std::thread::sleep(Duration::from_millis(3));

@@ -47,6 +47,15 @@ impl Form {
             saved_selections(&now.scene).into_iter().map(|s| s.0).collect()
         } else if matches!(command.id, "use_work_plane" | "forget_work_plane") {
             kept_planes(now)
+        } else if command.inputs.iter().any(|i| *i.id == *"material") {
+            let mut all: Vec<Name> = now
+                .scene
+                .materials()
+                .iter()
+                .filter_map(|(_, m)| m.label().cloned())
+                .collect();
+            all.sort();
+            all
         } else {
             vec![]
         };
@@ -88,7 +97,7 @@ impl Form {
     fn choices(&self, input: &Setting) -> Option<Vec<Name>> {
         match &input.kind {
             Kind::Choice(all) => Some(all.to_vec()),
-            _ if *input.id == *"name" && !self.names.is_empty() => Some(self.names.clone()),
+            _ if ["name", "material"].contains(&&*input.id) && !self.names.is_empty() => Some(self.names.clone()),
             _ => None,
         }
     }
@@ -206,7 +215,7 @@ impl Inside {
                         let items: Vec<Item> = all
                             .iter()
                             .map(|c| Item {
-                                text: c,
+                                text: crate::material::shown_choice(&input.id, c),
                                 ..Item::default()
                             })
                             .collect();

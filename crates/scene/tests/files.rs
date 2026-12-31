@@ -122,7 +122,7 @@ fn as_it_was(text: &str) -> Vec<Said> {
                         _,
                     ) => {}
                     ("view" | "render", Value::Bool(false)) => {} // a part of another object is hidden now
-                    ("parent_inverse" | "parent_was" | "sets" | "collections", _) => {}
+                    ("parent_inverse" | "parent_was" | "sets" | "collections" | "material", _) => {}
                     _ => pile.set(name, value.clone()),
                 }
             }
@@ -144,6 +144,9 @@ fn as_it_was(text: &str) -> Vec<Said> {
     take(&mut graph, "sets");
     take(&mut graph, "collections");
     graph.take("display");
+    // none of these scenes says how anything looks; `materials.rs` has those that do
+    take(&mut graph, "materials");
+    graph.take("default_material");
     let full = piles.iter().filter(|(_, p)| **p != Value::Map(Map::default()));
     let piles = full.map(|(n, p)| (n.clone(), p.clone())).collect();
     let mut wires: Vec<_> = wires.iter().map(Value::write_short).collect();
@@ -244,7 +247,7 @@ fn every_old_scene_opens_and_nothing_is_lost() {
 
 #[test]
 fn the_unknown_stays() {
-    let text = r#"{"format": {"name": "orrastra-scene", "version": 1}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "new_part": {"x": [1.50, 1e-07, 12345678901234567890]},
         "graph": {"nodes": {"a": {"type": "of_tomorrow", "params": {"é": "\ud83d\ude00"}, "mood": null}},
                   "links": [{"from": "a", "out": "x", "to": "gone", "in": "y", "via": [[1, 2]]}],
                   "objects": {"a": {"node": "a", "wish": [1, {}], "display": {"as": "wire", "in_front": true}}}, "later": 1},
@@ -548,6 +551,12 @@ fn scenes_of_every_format_open() {
             "Table"
         );
         assert_eq!(scene.top("later"), Some(&Value::from("kept")));
+        if format > 2 {
+            let of = |id: &str| scene.material_of(scene.objects().get(id).unwrap()).1;
+            let table = of(scene.objects().get(leg).unwrap().parent().unwrap());
+            assert_eq!((table.density(), of(leg).density()), (750.0, 7850.0));
+            assert_eq!(table.layers().count(), 1);
+        }
     }
 }
 

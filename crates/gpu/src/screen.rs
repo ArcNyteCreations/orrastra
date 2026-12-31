@@ -11,7 +11,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, Raw
 
 use crate::awake::Awake;
 use crate::bright::{Bright, Watch};
-use crate::card::{Checker, STUCK, turn};
+use crate::card::{Checker, turn};
 use crate::{Card, Compute, Format, Image, Work};
 
 /// The longest to wait for the window to give an image, in nanoseconds. A hidden window may give none.
@@ -291,7 +291,7 @@ impl Screen {
             if to.let_go != vk::Fence::null() {
                 let began = Awake::now();
                 while let Err(e) = self.card.ask(|d| d.wait_for_fences(&[to.let_go], true, PATIENCE)) {
-                    if e != vk::Result::TIMEOUT || began.elapsed() > STUCK {
+                    if e != vk::Result::TIMEOUT || began.elapsed() > self.card.stuck {
                         return Err(e).context("the window does not let go of its image");
                     }
                 }

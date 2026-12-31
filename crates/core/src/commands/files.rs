@@ -411,16 +411,19 @@ pub(super) fn list() -> Vec<Command> {
                 "remove_unused",
                 "Remove Unused",
                 ("Files", 0),
-                "Remove the nodes that nothing is made of, but for those marked to keep",
+                "Remove nodes and materials that nothing is made of, but for those marked to keep",
                 change(|e, _| {
                     let (nodes, assets) = unused(&e.state.scene);
-                    ensure!(!nodes.is_empty() || !assets.is_empty(), "Everything here is used");
+                    let materials = e.state.scene.unused_materials();
+                    let many = nodes.len() + assets.len() + materials.len();
+                    ensure!(many > 0, "Everything here is used");
+                    materials.iter().for_each(|id| e.remove_material(id));
                     nodes.iter().for_each(|id| e.remove_node(id));
                     if !assets.is_empty() {
                         e.scene().remove_assets(&assets);
                     }
                     e.pick_what_is_left();
-                    e.say_done(format!("{} removed", things(nodes.len() + assets.len())));
+                    e.say_done(format!("{} removed", things(many)));
                     Ok(())
                 }),
             )

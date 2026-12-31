@@ -94,6 +94,8 @@ pub struct Placed {
     pub bounds: [V3; 2],
     /// What it is a mesh of, and where that stands: a click goes to the shape itself.
     exact: Option<(Arc<Surface>, Spot)>,
+    /// What the shape says this is made of.
+    pub made_of: Option<Arc<str>>,
 }
 
 #[derive(Clone)]
@@ -120,6 +122,7 @@ impl Placed {
             look: Look::Recipe(body, at),
             bounds,
             exact: None,
+            made_of: None,
         }
     }
 
@@ -820,6 +823,7 @@ impl Bodies {
             look: Look::Levels(levels.clone(), None),
             bounds,
             exact: None,
+            made_of: None,
         });
         Ok(Bodies {
             bodies: placed.into_iter().collect(),
@@ -849,6 +853,7 @@ impl Bodies {
         let (mut partly, mut placed) = (making.partly, vec![]);
         for group in groups {
             let at = group[0].at;
+            let made_of = group[0].tag.map(|tag| making.tags[tag as usize].clone());
             let mut made = vec![];
             match group[0].what {
                 What::Round(round) => made.push(Body::round(round)),
@@ -864,6 +869,7 @@ impl Bodies {
                             look: Look::Levels(surface.levels.clone(), Some(Matrix { turn, at })),
                             bounds,
                             exact: Some((surface.clone(), *spot)),
+                            made_of: made_of.clone(),
                         });
                     }
                 }
@@ -877,7 +883,10 @@ impl Bodies {
                 }
             }
             for body in made {
-                placed.push(Placed::recipe(known(body, bodies, &stop)?, at));
+                placed.push(Placed {
+                    made_of: made_of.clone(),
+                    ..Placed::recipe(known(body, bodies, &stop)?, at)
+                });
             }
         }
         Ok(Bodies {
