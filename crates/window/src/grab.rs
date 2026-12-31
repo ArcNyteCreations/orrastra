@@ -6,11 +6,11 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use orrastra_core::{Camera, Job, SHAPE, Target, command, hidden_as_written, read_hidden};
+use orrastra_core::{Camera, Job, SHAPE, command, hidden_as_written, read_hidden};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Turn, V3, Value, flipped, unit, way};
-use orrastra_tools::{Held, Landing, Let, eye_in};
+use orrastra_tools::{Held, Let, eye_in};
 use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
@@ -18,7 +18,6 @@ use crate::Inside;
 use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
-use crate::snapping::axes_of;
 use crate::view::pointer;
 
 /// A point or an edge lights up from this far, in points.
@@ -542,14 +541,7 @@ impl Inside {
         let part = part_of(parts, &mark.of.found.object)?;
         let [out, along] = mark.ways?;
         let square = flipped(&part.back.turn);
-        axes_of(&Landing {
-            at: mark.at,
-            target: Target::Face,
-            out: unit(way(&square, out)),
-            along: Some(part.place.way(along)),
-            object: None,
-            tip: None,
-        })
+        orrastra_tools::plane::axes(way(&square, out), Some(part.place.way(along)))
     }
 
     /// Draws what is lit, and the points, edges and faces that are picked.

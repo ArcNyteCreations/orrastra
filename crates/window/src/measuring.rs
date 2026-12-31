@@ -659,7 +659,7 @@ impl Inside {
             return None;
         }
         let m = &self.measuring;
-        let on = m.shown.as_ref().map_or("", |l| name_of(l.target));
+        let on = m.shown.as_ref().map_or(String::new(), |l| name_of(l));
         let said = m.said.as_ref().and_then(|(_, said)| said.draft.as_ref());
         let said = said
             .filter(|_| m.draft.is_some())

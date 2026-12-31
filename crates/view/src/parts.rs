@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
-use orrastra_jobs::Job;
+use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
@@ -19,7 +19,7 @@ use crate::body::Body;
 use crate::engine::Drawn;
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
-use crate::surfaces::{Surface, Surfaces};
+use crate::surfaces::{AT_ONCE, Surface, Surfaces};
 
 pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
@@ -206,7 +206,7 @@ pub struct Parts {
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
     /// For a render, where other objects can be hidden than in the view and none are unloaded.
-    renders: bool,
+    pub(crate) renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
 }
@@ -267,6 +267,30 @@ impl Parts {
         nodes.into_iter().filter(|node| known.insert(*node)).map(want).collect()
     }
 
+    /// The same as [`Parts::of`] with everything ready: a view shows what there is so far, and a render needs all of it. `surfaces` is
+    /// what was ready before.
+    pub fn whole(
+        scene: &Scene,
+        version: u64,
+        time: Time,
+        results: &Results,
+        mut surfaces: Arc<Surfaces>,
+        old: &Parts,
+        bench: &Bench,
+    ) -> Result<(Parts, Arc<Surfaces>)> {
+        loop {
+            let parts = Parts::of(scene, version, time, results, &surfaces, old, bench)?;
+            if !surfaces.lack(&parts, true) {
+                return Ok((parts, surfaces));
+            }
+            // all these first: to look through a large scene again takes longer than some of them
+            while surfaces.lack(&parts, true) {
+                bench.job.check()?;
+                surfaces = Arc::new(surfaces.more(&parts, bench)?);
+            }
+        }
+    }
+
     /// What this version of a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is
     /// taken from `old`, and for up to [`HOLD`] all of it, see [`Parts::waits`].
     pub fn of(
@@ -278,6 +302,7 @@ impl Parts {
         old: &Parts,
         bench: &Bench,
     ) -> Result<Parts> {
+        let began = Instant::now();
         let from = [results.changes, surfaces.number];
         let goes_on = old.of.0 == version && old.of.1.fps == time.fps;
         let nothing_new = old.settled && old.from == from;
@@ -434,7 +459,9 @@ impl Parts {
                                 });
                                 known.collect::<HashSet<Arc<Body>>>()
                             });
-                            Arc::new(Bodies::of(&from, bodies, surfaces, bench)?)
+                            // while it plays a frame doesn't wait for one more picture, as far as it is soon done
+                            let at_once = bench.job.urgency() == Urgency::Hand && began.elapsed() < AT_ONCE;
+                            Arc::new(Bodies::of(&from, bodies, surfaces, at_once, bench)?)
                         }
                     };
                     shapes.insert(node.clone(), shape.clone());
@@ -458,7 +485,13 @@ impl Parts {
                     has = has.min(ready.of);
                     let shape = match newer_shapes.get(node) {
                         Some(shape) => Arc::clone(shape),
-                        None => Arc::new(Bodies::of(&ready.bodies.from, &mut HashSet::new(), surfaces, bench)?),
+                        None => Arc::new(Bodies::of(
+                            &ready.bodies.from,
+                            &mut HashSet::new(),
+                            surfaces,
+                            false,
+                            bench,
+                        )?),
                     };
                     newer_shapes.insert(node, shape.clone());
                     all.push(Arc::new(Part {
@@ -574,7 +607,7 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, bench).ok()?;
+                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
                     if made.waits() || made.wrong || made.bodies.is_empty() {
                         return None;
                     }
@@ -869,7 +902,7 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.
-fn seen(scene: &Scene, time: Time, renders: bool) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+pub(crate) fn seen(scene: &Scene, time: Time, renders: bool) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
     let (sight, switches) = if renders {
         ("render", &["render"][..])
     } else {
@@ -931,14 +964,18 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
-    /// No mesh in it has a finer one by now, and nothing of it was lost on the disk.
+    /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
     fn is_newest(&self, surfaces: &Surfaces) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
-        let is_lost = |b: &Placed| matches!(&b.look, Look::Levels(levels, _) if levels.is_lost());
+        let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
+        let is_old = |b: &Placed| match &b.look {
+            Look::Levels(levels, _) => levels.is_lost() || levels.moved && (anew.is_some() || surfaces.is_exact()),
+            Look::Recipe(..) => false,
+        };
         let comes = self.waits() && self.later && surfaces.levels(&self.from).is_some();
-        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_lost)
+        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_old)
     }
 
     fn new(from: &Source, surfaces: &Surfaces) -> Bodies {
@@ -956,14 +993,27 @@ impl Bodies {
     }
 
     /// Geometry is ready to be drawn once it is in levels of detail.
-    fn of_geometry(from: &Source, geometry: &Arc<Geometry>, surfaces: &Surfaces, bench: &Bench) -> Result<Bodies> {
+    fn of_geometry(
+        from: &Source,
+        geometry: &Arc<Geometry>,
+        surfaces: &Surfaces,
+        at_once: bool,
+        bench: &Bench,
+    ) -> Result<Bodies> {
         let made = match surfaces.levels(from) {
             Some(made) => made,
             None if !surfaces.is_quick(geometry) => {
-                return Ok(Bodies {
-                    later: true,
-                    ..Bodies::new(from, surfaces)
-                });
+                let moved = at_once
+                    .then(|| surfaces.at_once(geometry, bench))
+                    .transpose()?
+                    .flatten();
+                if moved.is_none() {
+                    return Ok(Bodies {
+                        later: true,
+                        ..Bodies::new(from, surfaces)
+                    });
+                }
+                moved
             }
             None => surfaces.make(geometry, bench)?,
         };
@@ -995,11 +1045,12 @@ impl Bodies {
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
+        at_once: bool,
         bench: &Bench,
     ) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
-            Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, bench),
+            Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, at_once, bench),
         };
         let stop = || bench.job.check();
         let (making, groups) = Making::of(shape);

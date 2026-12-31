@@ -67,6 +67,26 @@ impl Scene {
                 wanted.insert(node);
             }
         }
+        // what they are made of, with what lies on that
+        let mut next: Vec<Name> = piece
+            .objects()
+            .iter()
+            .filter_map(|(_, o)| o.material().cloned())
+            .collect();
+        if let Some((id, _)) = self.default_material().filter(|_| !piece.objects().is_empty()) {
+            next.push(id.clone());
+            piece.set_default_material(Some(id));
+        }
+        let mut made_of = BTreeSet::new();
+        while let Some(id) = next.pop() {
+            if let Some((id, material)) = self.materials().full(&id)
+                && made_of.insert(id.clone())
+            {
+                next.extend(material.layers().cloned());
+                piece.set_material(id, Some(material.clone()));
+            }
+        }
+        wanted.extend(self.nodes_of_materials(piece.materials().iter().map(|(_, m)| &**m)));
         for id in &wanted {
             if let Some(node) = self.nodes().get(id) {
                 piece.set_node(id, Node::clone(node));
@@ -81,25 +101,6 @@ impl Scene {
         let acting: BTreeSet<Name> = acting.cloned().collect();
         for (id, action) in acting.iter().filter_map(|id| self.actions().full(id)) {
             piece.set_action(id, Some(Action::clone(action)));
-        }
-        // what they are made of, with what lies on that
-        let mut next: Vec<Name> = piece
-            .objects()
-            .iter()
-            .filter_map(|(_, o)| o.material().cloned())
-            .collect();
-        if let Some((id, _)) = self.default_material() {
-            next.push(id.clone());
-            piece.set_default_material(Some(id));
-        }
-        let mut made_of = BTreeSet::new();
-        while let Some(id) = next.pop() {
-            if let Some((id, material)) = self.materials().full(&id)
-                && made_of.insert(id.clone())
-            {
-                next.extend(material.layers().cloned());
-                piece.set_material(id, Some(material.clone()));
-            }
         }
         let nets = self.graph_part("nets").cloned().unwrap_or_default();
         let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
@@ -214,7 +215,7 @@ impl Scene {
             scene.set_action(&of(id), Some(action.with_ids(new)));
         }
         for (id, material) in self.materials().in_order() {
-            scene.set_material(id, Some(material.as_ref().clone()));
+            scene.set_material(id, Some(material.with_nodes(new)));
         }
         if let Some((id, _)) = self.default_material() {
             scene.set_default_material(Some(id));
@@ -343,7 +344,11 @@ impl Scene {
         }
         // One that is here already is that one, whatever it is called. A layer names another material, so what one says can change once
         // that has a new id: then they are looked at again.
-        let but_label = |m: &Material| {
+        // Nodes that say how it looks count by what they do, for they have other ids here
+        let but_names = |m: &Material| {
+            let mut m = m.clone();
+            let feeds: Vec<Name> = m.feeds().map(|(to, ..)| to.clone()).collect();
+            feeds.iter().for_each(|to| m.feed(to, None));
             let mut all = m.all().clone();
             all.take("label");
             all
@@ -352,12 +357,12 @@ impl Scene {
         for _ in 0..=piece.materials().len() {
             let before = other.clone();
             for (id, material) in piece.materials().iter() {
-                let is = but_label(&material.with_ids(&other));
+                let is = but_names(&material.with_ids(&other));
                 let names = (2..).map(|n| Name::from(format!("{id}_{n}")));
                 let mut free = std::iter::once(id.clone())
                     .chain(names)
                     .filter(|n| match self.materials().get(n) {
-                        Some(ours) => but_label(ours) == is,
+                        Some(ours) => but_names(ours) == is && self.fed_alike(ours, &piece, material),
                         None => n == id || piece.materials().get(n).is_none(),
                     });
                 other.insert(id.clone(), free.next().expect("numbers don't end"));
@@ -367,9 +372,12 @@ impl Scene {
             }
         }
         let mut labels = self.material_labels();
-        for (id, material) in piece.materials().in_order() {
-            let id = other.get(id).unwrap_or(id);
-            if self.materials().get(id).is_none() {
+        let mut here = vec![];
+        for (old, material) in piece.materials().in_order() {
+            let id = other.get(old).unwrap_or(old);
+            if self.materials().get(id).is_some() {
+                here.push(old.clone());
+            } else {
                 let mut material = material.with_ids(&other);
                 let label = free_label(material.label().map_or("Material", |l| l), &labels);
                 labels.insert(label.as_str().into());
@@ -377,6 +385,7 @@ impl Scene {
                 self.set_material(id, Some(material));
             }
         }
+        piece.leave_nodes_of(&here);
         for (id, object) in piece.clone().objects().iter() {
             if let Some(new) = object.material().and_then(|m| other.get(m)) {
                 let mut object = object.as_ref().clone();
@@ -398,6 +407,28 @@ impl Scene {
         piece
     }
 
+    /// Takes out the nodes that only these materials need, and the materials.
+    fn leave_nodes_of(&mut self, materials: &[Name]) {
+        let all: Vec<_> = materials
+            .iter()
+            .filter_map(|id| self.materials().get(id).cloned())
+            .collect();
+        let mut gone = self.nodes_of_materials(all.iter().map(|m| &**m));
+        materials.iter().for_each(|id| self.set_material(id, None));
+        let kept = self.nodes_of_materials(self.materials().iter().map(|(_, m)| &**m));
+        let made: Vec<Name> = self.objects().iter().filter_map(|(_, o)| o.node().cloned()).collect();
+        let asked = self.nodes().iter().map(|(id, _)| id).filter(|id| !gone.contains(*id));
+        let mut next: Vec<Name> = made.into_iter().chain(kept).chain(asked.cloned()).collect();
+        let mut seen = HashSet::new();
+        while let Some(id) = next.pop() {
+            if seen.insert(id.clone()) {
+                gone.remove(&id);
+                next.extend(self.wires_in(&id).map(|w| w.from.clone()));
+            }
+        }
+        gone.iter().for_each(|id| self.remove_node(id));
+    }
+
     /// What nothing uses: nodes that no object is made of, that nothing looks at and that do nothing by themselves (`does` says
     /// so for a type), and nodes made of nodes that are in no node. What is marked with "keep" stays, with all it is made of.
     pub fn unused(&self, does: impl Fn(&str) -> bool) -> (Vec<Name>, Vec<Name>) {
@@ -409,6 +440,9 @@ impl Scene {
                 None
             });
         }
+        let unused = self.unused_materials();
+        let materials = self.materials().iter().filter(|(id, _)| !unused.contains(id));
+        next.extend(self.nodes_of_materials(materials.map(|(_, m)| &**m)));
         for (id, node) in self.nodes().iter() {
             if does(&node.kind) || node.all().get("keep") == Some(&Value::Bool(true)) {
                 next.push(id.clone());

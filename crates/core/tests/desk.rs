@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, State, Where, change, command, commands, search};
+use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
@@ -121,7 +121,12 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("set_default_material", args([("material", "Oak".into())])),
         ("give_material", args([])),
+        ("use_material_nodes", args([("material", "Oak".into())])),
         ("copy_material", args([])),
+        (
+            "feed_material",
+            args([("material", "Oak".into()), ("param", "surface".into())]),
+        ),
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
@@ -347,6 +352,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
         ("set_unloaded", objects("Sphere")),
+        (
+            "put_down",
+            args([
+                ("objects", "Sphere".into()),
+                ("moves", Value::List([[0.0, 0.0, -1.0].into()].into())),
+            ]),
+        ),
         ("load", objects("Sphere")),
         ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
         (
@@ -1577,13 +1589,14 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
+            // Unload does once it knows the boxes, and a drop once it knows where things land; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
                     "select_parts",
                     "set_unloaded",
+                    "put_down",
                     "add_step",
                     "add_object",
                     "render_final",
@@ -1884,4 +1897,64 @@ fn kept_planes_in_an_unknown_form_are_not_written_over() {
         .ready(&args([("name", "New".into())]));
     assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
     assert_eq!(edit.state.scene.top("planes"), Some(&roof));
+}
+
+/// Drops that take a while, as in a heavy scene. The keys count for what was picked when they were pressed, undo takes back what still falls
+/// and nothing else, and a script that drops things can be stopped.
+#[test]
+fn quick_hands_and_slow_drops() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let desk = Desk::open(|| {});
+    let long = Arc::new(std::sync::atomic::AtomicU64::new(150));
+    let takes = long.clone();
+    desk.drops(move |_, falling| {
+        let began = Instant::now();
+        while began.elapsed().as_millis() < u128::from(takes.load(Relaxed)) && !(falling.given_up)() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let down = Matrix {
+            at: [0.0, 0.0, -1.0],
+            ..Matrix::NONE
+        };
+        Ok(vec![Some(down); falling.groups.len()])
+    });
+    desk.run("add_cube", []);
+    desk.run("add_sphere", []);
+    until(&desk, |s| s.scene.objects().len() == 2);
+    let high = |s: &State, label: &str| world(&s.scene, s.scene.called(label).next().unwrap()).at[2];
+    let start = ["Cube", "Sphere"].map(|label| high(&desk.now(), label));
+    let fell = |s: &State| [0, 1].map(|i| start[i] - high(s, ["Cube", "Sphere"][i]));
+    let pick = |label: &str| desk.run("select", [("objects", label.into()), ("how", "new".into())]);
+
+    pick("Cube");
+    desk.run("drop_onto_below", []);
+    pick("Sphere");
+    desk.run("drop_onto_below", []);
+    pick("Cube");
+    until(&desk, |s| fell(s) == [1.0, 1.0]);
+
+    // the second is taken back, then the first
+    desk.run("drop_onto_below", []);
+    desk.run("drop_to_floor", []);
+    desk.run("undo", []);
+    desk.run("undo", []);
+    desk.run("undo", []); // and now the step before them
+    until(&desk, |s| fell(s) == [1.0, 0.0]);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(fell(&desk.now()), [1.0, 0.0]);
+    assert!(!desk.messages().iter().any(|m| m.bad));
+
+    long.store(60_000, Relaxed);
+    let to = desk.clone();
+    let code = "app.drop_to_floor(objects='Cube')".into();
+    let script = Script {
+        code,
+        ..Script::default()
+    };
+    let runs = std::thread::spawn(move || to.python().wait(&to, script));
+    std::thread::sleep(Duration::from_millis(500));
+    desk.run("stop_script", []);
+    let began = Instant::now();
+    runs.join().unwrap();
+    assert!(began.elapsed().as_secs() < 20 && fell(&desk.now()) == [1.0, 0.0]);
 }

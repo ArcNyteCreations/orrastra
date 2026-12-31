@@ -181,6 +181,11 @@ impl Edit {
         self.state.scene.label(id).clone()
     }
 
+    pub(crate) fn material_label(&self, id: &str) -> String {
+        let material = self.state.scene.materials().get(id);
+        material.and_then(|m| m.label()).map_or("A material", |l| l).to_owned()
+    }
+
     /// Puts in a node as it is to be now. Where a number of it has keys, one of them holds that.
     pub fn put_node(&mut self, id: &str, node: Node) {
         let known = self.state.scene.nodes().get(id);

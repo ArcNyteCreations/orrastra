@@ -3,6 +3,7 @@
 //! plane ask here, so all of them know the same places. It says where they are in the world, worked out from the shape itself.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use orrastra_core::{Camera, Target, Targets, Tip, TipSpot};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Twin};
@@ -27,6 +28,46 @@ pub struct Landing {
     pub object: Option<Name>,
     /// How a ruler holds on to it, when it is on a shape.
     pub tip: Option<Box<Tip>>,
+    /// Where the target itself is, when only its place in the work plane counts.
+    pub beside: Option<V3>,
+    /// What it is in words, when the target alone doesn't say it.
+    pub says: Option<Arc<str>>,
+}
+
+impl Landing {
+    pub fn new(target: Target, at: V3) -> Landing {
+        Landing {
+            at,
+            target,
+            out: None,
+            along: None,
+            object: None,
+            beside: None,
+            says: None,
+            tip: None,
+        }
+    }
+
+    /// The same where it lies in a plane, which faces `out`.
+    pub fn laid(self, plane: V3, out: V3) -> Landing {
+        let off = dot(minus(self.at, plane), out);
+        Landing {
+            at: along(self.at, out, -off),
+            out: Some(out),
+            beside: (off.abs() > 1e-9).then_some(self.at),
+            ..self
+        }
+    }
+}
+
+/// A plane that edges are looked for on.
+#[derive(Clone, Debug)]
+pub struct Plane {
+    pub at: V3,
+    /// Of length 1.
+    pub out: V3,
+    /// What a place is called where an edge goes through it.
+    pub says: Arc<str>,
 }
 
 /// From where it is looked for, and what counts.
@@ -41,6 +82,7 @@ pub struct Search<'a> {
     pub to: Targets,
     /// Where the tool began: what an edge is square to.
     pub from: Option<V3>,
+    pub planes: &'a [Plane],
 }
 
 /// What was found of one shape.
@@ -73,7 +115,13 @@ impl Search<'_> {
         let has = |all: &[Target]| all.iter().any(|t| self.to.has(*t));
         let kinds = Kinds {
             points: has(&[Target::Point]),
-            edges: has(&[Target::Middle, Target::Center, Target::Square, Target::Edge]),
+            edges: has(&[
+                Target::Middle,
+                Target::Center,
+                Target::Square,
+                Target::Crossing,
+                Target::Edge,
+            ]),
             faces: true, // it says which way out is
         };
         let seen = twin.under(&eye, self.at.map(|x| x / self.point), self.reach, kinds);
@@ -101,12 +149,11 @@ impl Search<'_> {
                     _ => TipSpot::Here,
                 };
                 Landing {
-                    at: place.point(at),
-                    target,
                     out,
                     along,
                     object: Some(object.clone()),
                     tip: (target != Target::Square).then(|| Box::new(Tip::of(object, one, spot, at))),
+                    ..Landing::new(target, place.point(at))
                 }
             };
             let out = out_of(one);
@@ -118,7 +165,7 @@ impl Search<'_> {
                     if self.to.has(Target::Edge) {
                         found.near.push(land(Target::Edge, one.at, out, way));
                     }
-                    if edges > EDGES || !has(&[Target::Middle, Target::Center, Target::Square]) {
+                    if edges > EDGES || !has(&[Target::Middle, Target::Center, Target::Square, Target::Crossing]) {
                         continue;
                     }
                     let course = twin.course(one);
@@ -127,6 +174,21 @@ impl Search<'_> {
                     }
                     if let Some(center) = course.center.filter(|_| self.to.has(Target::Center)) {
                         found.known.push(land(Target::Center, center, out, way));
+                    }
+                    for plane in self.planes.iter().filter(|_| self.to.has(Target::Crossing)) {
+                        // the plane as the shape sees it, square to it also when it is sized unevenly
+                        let own = [
+                            back.point(plane.at),
+                            flipped(&place.turn).map(|row| dot(row, plane.out)),
+                        ];
+                        let Some(own) = unit(own[1]).map(|out| [own[0], out]) else {
+                            continue;
+                        };
+                        let all = twin.crossings(one, &course, own);
+                        found.known.extend(all.into_iter().map(|at| Landing {
+                            says: Some(plane.says.clone()),
+                            ..land(Target::Crossing, at, out, way)
+                        }));
                     }
                     if self.to.has(Target::Square)
                         && course.is_straight()
@@ -176,12 +238,10 @@ impl Search<'_> {
         }
         let out = face.map(|(_, n)| n);
         let land = |target, at, along| Landing {
-            at,
-            target,
             out,
             along,
             object: Some(object.clone()),
-            tip: None,
+            ..Landing::new(target, at)
         };
         let key = |p: V3| p.map(|x| (x + 0.0).to_bits());
         let mut points: HashMap<[u64; 3], V3> = HashMap::new();
@@ -225,6 +285,16 @@ impl Search<'_> {
                 let middle = std::array::from_fn(|i| 0.5 * (a[i] + b[i]));
                 found.known.push(land(Target::Middle, middle, way));
             }
+            for plane in self.planes.iter().filter(|_| self.to.has(Target::Crossing)) {
+                let [from, to] = [a, b].map(|p| dot(minus(p, plane.at), plane.out));
+                if from != to && from.min(to) <= 0.0 && from.max(to) >= 0.0 {
+                    let at = along(a, minus(b, a), from / (from - to));
+                    found.known.push(Landing {
+                        says: Some(plane.says.clone()),
+                        ..land(Target::Crossing, at, way)
+                    });
+                }
+            }
             if let Some(at) = self.from.and_then(|from| square_to(from, [a, b]))
                 && self.to.has(Target::Square)
             {
@@ -259,6 +329,8 @@ impl Search<'_> {
                 // an exact place wins over the edge it is on, and a point over a middle that is as near
                 let (rank, off) = match l.target {
                     Target::Point => (0, 0.7 * off),
+                    // often the middle as well: this says more
+                    Target::Crossing => (0, 0.9 * off),
                     Target::Edge => (1, off),
                     Target::Volume => (2, 0.0),
                     Target::Face => (3, 0.0),

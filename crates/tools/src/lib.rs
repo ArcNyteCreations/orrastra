@@ -7,6 +7,7 @@ mod drag;
 mod gizmo;
 mod held;
 mod pick;
+pub mod plane;
 mod ring;
 mod snap;
 mod strip;
@@ -21,7 +22,7 @@ pub use gizmo::{Grip, Shown, TRANSFORM, grip_at, grips};
 pub use held::{Held, Let};
 pub use pick::PART_KEYS;
 pub use ring::Ring;
-pub use snap::{Found, Landing, Search, eye_in};
+pub use snap::{Found, Landing, Plane, Search, eye_in};
 pub use strip::{Control, Of, Strip, Turned};
 
 /// A command that is used with the hand.

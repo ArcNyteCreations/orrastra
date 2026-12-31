@@ -13,7 +13,7 @@ pub(crate) type V3 = [f32; 3];
 #[repr(C)]
 pub struct MeshPoint {
     pub at: V3,
-    normal: u32,
+    pub(crate) normal: u32,
 }
 
 const NONE: u32 = 0x8000_8000;
@@ -49,6 +49,17 @@ impl MeshPoint {
     }
 }
 
+/// A point on its way into a patch, and the row of the geometry's points it is.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct Traced {
+    pub point: MeshPoint,
+    pub from: u32,
+}
+
+/// In place of a row, for a point that is none of the geometry's.
+pub(crate) const NOWHERE: u32 = u32::MAX;
+
 pub(crate) fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -69,6 +80,11 @@ fn cross(a: V3, b: V3) -> V3 {
 #[derive(Clone, Default)]
 pub(crate) struct Part {
     pub points: Vec<MeshPoint>,
+    /// Which row of the geometry's points each is, or [`NOWHERE`].
+    pub from: Vec<u32>,
+    /// Points that became one with another, which has the same place now, when it was last made tidy: which one, and the row
+    /// that is gone.
+    pub merged: Vec<[u32; 2]>,
     /// Where the mesh was cut in two through this point, so on the other side something else may be drawn.
     pub cut: Vec<bool>,
     pub corners: Vec<u32>,
@@ -84,8 +100,9 @@ pub(crate) struct Soup {
 pub(crate) const KINDS: [usize; 3] = [3, 2, 1];
 
 impl Part {
-    fn push(&mut self, point: MeshPoint, cut: bool) -> u32 {
+    fn push(&mut self, Traced { point, from }: Traced, cut: bool) -> u32 {
         self.points.push(point);
+        self.from.push(from);
         self.cut.push(cut);
         self.points.len() as u32 - 1
     }
@@ -102,18 +119,30 @@ impl Part {
                 let point = old.points[i];
                 now[i] = *known.entry(point.bits()).or_insert_with(|| {
                     self.points.push(point);
+                    self.from.push(old.from[i]);
                     self.cut.push(false);
                     self.points.len() as u32 - 1
                 });
+                if self.from[now[i] as usize] != old.from[i] {
+                    self.merged.push([now[i], old.from[i]]);
+                }
             }
             *corner = now[i];
             self.cut[now[i] as usize] |= old.cut[i];
         }
     }
 
+    pub fn traced(&self, i: usize) -> Traced {
+        Traced {
+            point: self.points[i],
+            from: self.from[i],
+        }
+    }
+
     fn add(&mut self, other: &Part) {
         let first = self.points.len() as u32;
         self.points.extend(&other.points);
+        self.from.extend(&other.from);
         self.cut.extend(&other.cut);
         self.corners.extend(other.corners.iter().map(|c| first + c));
     }
@@ -281,7 +310,7 @@ impl Soup {
         let own = |all: &Vec<[u32; 3]>| {
             let mut soup = Soup::default();
             all.iter()
-                .for_each(|t| soup.push(0, &t.map(|i| part.points[i as usize])));
+                .for_each(|t| soup.push(0, &t.map(|i| part.traced(i as usize))));
             soup.parts[0].tidy();
             soup
         };
@@ -293,7 +322,7 @@ impl Soup {
     }
 
     /// `i` says which kind: see [`KINDS`].
-    pub fn push(&mut self, i: usize, points: &[MeshPoint]) {
+    pub fn push(&mut self, i: usize, points: &[Traced]) {
         for point in &points[..KINDS[i]] {
             let corner = self.parts[i].push(*point, false);
             self.parts[i].corners.push(corner);
@@ -411,7 +440,10 @@ impl Soup {
             // lit as the surface is
             let lit = |p: MeshPoint, at: V3| MeshPoint::new(at, p.normal().or(Some(flat)));
             let away = |p: MeshPoint| lit(p, std::array::from_fn(|k| p.at[k] + off[k]));
-            let [a, b, c, d] = [lit(p, p.at), lit(q, q.at), away(p), away(q)].map(|p| part.push(p, false));
+            let [a, b, c, d] = [lit(p, p.at), lit(q, q.at), away(p), away(q)].map(|point| {
+                let from = NOWHERE;
+                part.push(Traced { point, from }, false)
+            });
             part.corners.extend([b, a, c, b, c, d]);
         }
         (part.corners.len() - before) as u32
