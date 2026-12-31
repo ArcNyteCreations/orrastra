@@ -29,6 +29,8 @@ const CELL: f32 = 1024.0; // of the grid that finds what is near
 #[derive(Clone, Default)]
 pub struct Canvas {
     pub version: u64,
+    /// The version since which it looks the same from far away, where cards are only boxes in their colors.
+    pub same_since: u64,
     /// The group that is open. None is the top of the scene.
     pub group: Option<Name>,
     /// The groups around it, the outermost first and itself last: their ids and names.
@@ -40,6 +42,8 @@ pub struct Canvas {
     pub frames: Vec<NodeFrame>,
     pub notes: Vec<CanvasNote>,
     near: Grid,
+    /// What it was made of. None before the first.
+    scene: Option<Scene>,
 }
 
 /// What a card stands for.
@@ -429,14 +433,70 @@ impl Canvas {
         at
     }
 
+    /// The canvas for another version of its scene in which only settings of nodes are others, as at each step of a drag. That
+    /// needs a look at those nodes alone. None when more is.
+    fn with_settings(&self, scene: &Scene, version: u64, group: Option<&Name>) -> Option<Canvas> {
+        let was = self.scene.as_ref().filter(|_| self.group.as_ref() == group)?;
+        let parts = ["assets", "nets", "boxes", "notes", "numbers"];
+        if parts.iter().any(|part| scene.graph(part) != was.graph(part)) {
+            return None;
+        }
+        let (mut cards, mut same_since) = (None, self.same_since);
+        for id in scene.differs(was) {
+            let (now, old) = (scene.nodes().get(&id)?, was.nodes().get(&id)?);
+            let alike = scene.kind(now).map(|k| &*k.id) == was.kind(old).map(|k| &*k.id)
+                && now.kind == old.kind
+                && now.version() == old.version()
+                && now.at() == old.at()
+                && now.muted() == old.muted()
+                && now.all().text(GROUP) == old.all().text(GROUP)
+                && scene.title(&id) == was.title(&id)
+                && wired(scene, &id) == wired(was, &id);
+            if !alike {
+                return None;
+            }
+            // on the card of a group is nothing of a node inside but what was looked at above
+            let Some(place) = self.places.get(&id).map(|i| *i as usize) else {
+                continue;
+            };
+            let card = &self.cards[place];
+            if card.kind != CardKind::Node {
+                continue;
+            }
+            let new = NodeCard::of_node(scene, &card.id, now);
+            let fits = [new.width, new.height] == [card.width, card.height]
+                && new.inputs == card.inputs
+                && new.outputs == card.outputs;
+            if !fits {
+                return None;
+            }
+            if (&new.color, new.folded) != (&card.color, card.folded) {
+                same_since = version;
+            }
+            cards.get_or_insert_with(|| self.cards.to_vec())[place] = new.into();
+        }
+        Some(Canvas {
+            version,
+            same_since,
+            cards: cards.map_or_else(|| self.cards.clone(), Arc::from),
+            scene: Some(scene.clone()),
+            ..self.clone()
+        })
+    }
+
     /// Works out the canvas for a version of a scene. `group` that is gone is the top.
     pub fn of(scene: &Scene, version: u64, group: Option<&Name>, old: &Canvas, job: &Job) -> Result<Canvas> {
         let group = group
             .and_then(|g| scene.groups().find(|(id, _)| *id == g))
             .map(|(id, _)| id);
+        if let Some(new) = old.with_settings(scene, version, group) {
+            return Ok(new);
+        }
         let path = scene.groups_around(group).into_iter().rev();
         let mut new = Canvas {
             version,
+            same_since: version,
+            scene: Some(scene.clone()),
             group: group.cloned(),
             path: path.map(|g| (g.clone(), scene.title(g))).collect(),
             ..Canvas::default()
