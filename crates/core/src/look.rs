@@ -570,10 +570,13 @@ impl Look {
         }
     }
 
-    /// Steps of a key: turns to the side and up.
+    /// Steps of a key: turns to the side and up, unless turning is locked.
     pub fn step(&mut self, side: f64, up: f64) {
         let angle = self.navigation.turn_step.to_radians();
         let view = self.view_mut();
+        if view.locked {
+            return;
+        }
         view.through = None;
         let mut to = view.camera;
         to.orbit(to.target, [side * angle, up * angle]);
@@ -584,6 +587,9 @@ impl Look {
     pub fn roll(&mut self, side: f64) {
         let angle = self.navigation.turn_step.to_radians();
         let view = self.view_mut();
+        if view.locked {
+            return;
+        }
         let mut to = view.camera;
         to.roll(side * angle);
         view.go(to);

@@ -605,3 +605,39 @@ fn keys_that_are_baked_away_leave_no_name() {
     assert_eq!(object(&edit, "Cube").action(), None);
     assert_eq!(edit.state.scene.actions().len(), 0);
 }
+
+/// Trailing trails something that trails: the second one asks for frames the first has to know too. Far enough from the start
+/// that ended the program.
+#[test]
+fn rules_that_trail_can_stand_behind_each_other() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_sphere", args([]));
+    go(
+        &mut edit,
+        0.0,
+        "parent",
+        args([("objects", "Sphere".into()), ("to", "Cube".into())]),
+    );
+    for kind in ["lag", "spring", "lag"] {
+        let of = [
+            ("object", "Sphere".into()),
+            ("type", kind.into()),
+            ("to", "Cube".into()),
+        ];
+        go(&mut edit, 0.0, "add_constraint", args(of));
+        let sphere = id(&edit, "Sphere");
+        let mut played = places(&edit.state.scene, Time::default());
+        for frame in 0..=400 {
+            played.go_to(f64::from(frame));
+            let at = played.frame(&sphere).unwrap().at;
+            if frame % 80 == 0 {
+                let time = Time {
+                    frame: f64::from(frame),
+                    fps: 24.0,
+                };
+                let jumped = places(&edit.state.scene, time).frame(&sphere).unwrap().at;
+                assert_eq!(jumped, at, "frame {frame}, after another {kind}");
+            }
+        }
+    }
+}

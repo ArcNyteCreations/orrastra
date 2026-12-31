@@ -11,7 +11,7 @@ use crate::panels::LEAD;
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
 fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
-    let ([mx, my], half) = (view.middle(), f64::from(view.h) / 2.0);
+    let ([mx, my], half) = (view.middle(), f64::from(view.h.max(1.0)) / 2.0); // a small window can leave it no height
     [f64::from(at[0] - mx) / half, f64::from(my - at[1]) / half]
 }
 
