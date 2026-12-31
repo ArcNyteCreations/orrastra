@@ -945,7 +945,7 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     if !write {
         edit.say_who_reads(&nodes);
     }
-    point_to(edit, &scene, &|id, setting| {
+    point_to(edit, &scene, |id, setting| {
         let (name, ..) = shown.iter().find(|(_, of, s, _)| of == id && **s == *setting)?;
         Some((node.clone(), name.clone()))
     });
@@ -1064,7 +1064,7 @@ fn shows_what_is_read(scene: &Scene, mut group: Map, nodes: &[Name]) -> Map {
 }
 
 /// Has expressions read other settings: what `how` gives for the setting of a node. Their names are those of `scene`.
-fn point_to(edit: &mut Edit, scene: &Scene, how: &dyn Fn(&Name, &str) -> Option<(Name, Name)>) {
+fn point_to(edit: &mut Edit, scene: &Scene, how: impl Fn(&Name, &str) -> Option<(Name, Name)>) {
     let new = |all: &Map| {
         let new = all.map("expr")?.changed(&[], &mut |text| {
             let new = replace_names(text.text()?, &mut |name| {
@@ -1223,7 +1223,7 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
         one.put(GROUP, Value::Text(around));
         with_keys(edit, &renamed(inner), one, keys);
     }
-    point_to(edit, &scene, &|of, setting| {
+    point_to(edit, &scene, |of, setting| {
         let shown = asset
             .kind
             .settings

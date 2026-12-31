@@ -141,11 +141,25 @@ fn another(edit: &mut Edit, id: &str, asset: &Name, chance: &mut Chance) {
     });
 }
 
-/// On a copy, as the desk does it: what fails changes nothing.
+/// On a copy, as the desk does it: what fails changes nothing. What the journal keeps of it brings it back, and takes it back.
 fn go(edit: &mut Edit, id: &str, given: &[(&str, Value)]) -> Result<(), String> {
     let given: Args = given.iter().map(|(n, v)| ((*n).into(), v.clone())).collect();
     let mut next = Edit::new(edit.state.clone());
+    next.state.scene.take_touched();
+    let was = next.state.scene.clone();
     change(&mut next, id, &command(id).unwrap().ready(&given)).map_err(|e| format!("{e:#}"))?;
+    let touched = next.state.scene.take_touched();
+    let kept = was.change_to(&next.state.scene, touched);
+    assert_eq!(
+        was.changed_by(&kept, true).unwrap().write(),
+        next.state.scene.write(),
+        "{id}"
+    );
+    assert_eq!(
+        next.state.scene.changed_by(&kept, false).unwrap().write(),
+        was.write(),
+        "{id}"
+    );
     *edit = Edit::new(next.state.clone());
     Ok(())
 }
