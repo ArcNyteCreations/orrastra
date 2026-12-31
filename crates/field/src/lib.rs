@@ -33,7 +33,7 @@ pub use shape::{
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use sweep::{Profile, Stop, Sweep};
 pub use tiles::{Tiles, Within};
-pub use tree::Tree;
+pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 pub use written::{StepOnCard, Written};
 

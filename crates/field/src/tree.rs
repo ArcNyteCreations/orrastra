@@ -20,6 +20,17 @@ struct Node {
     many: u32,
 }
 
+/// A box of a [`Tree`] as a program on the card walks through it: see [`Tree::steps`].
+#[derive(Clone, Copy, Debug)]
+pub struct TreeStep {
+    pub low: V3,
+    pub high: V3,
+    /// So many of [`Tree::items`], from `first` on. None: there are two boxes in it, the next one and `first`.
+    pub first: u32,
+    pub many: u32,
+}
+
+/// Things in one box, at most.
 const FEW: usize = 4;
 /// Sorting this many takes about a millisecond.
 const MANY: usize = 1 << 16;
@@ -75,6 +86,21 @@ impl Tree {
         self.split(boxes, b, first + half as u32, stop)?;
         (self.nodes[me].first, self.nodes[me].many) = (second, 0);
         Ok(())
+    }
+
+    /// All boxes, each before what is in it.
+    pub fn steps(&self) -> impl ExactSizeIterator<Item = TreeStep> {
+        self.nodes.iter().map(|node| TreeStep {
+            low: node.low,
+            high: node.high,
+            first: node.first,
+            many: node.many,
+        })
+    }
+
+    /// The things, those of one box beside each other.
+    pub fn items(&self) -> &[u32] {
+        &self.items
     }
 
     /// Goes through what may be nearer than `most`, roughly the nearest first. `how_far` says how far a box is away, `look`

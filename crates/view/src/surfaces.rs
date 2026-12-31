@@ -51,7 +51,7 @@ pub struct Surfaces {
 
 /// The mesh of one shape, and the shape itself, to know where it really is.
 pub(crate) struct Surface {
-    shape: Arc<Shape>,
+    pub shape: Arc<Shape>,
     pub gauge: Arc<Gauge>,
     cells: u32,
     /// How many cells it gets in the end.

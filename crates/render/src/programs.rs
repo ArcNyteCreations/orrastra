@@ -6,9 +6,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
 
-use crate::screen::SCREEN;
-
 use crate::recipes;
+use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 const SLOW: Code = orrastra_gpu::code!("slow");
