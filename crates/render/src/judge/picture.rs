@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pictures as the judge reads and writes them.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
@@ -78,28 +79,71 @@ impl Picture {
     }
 }
 
-/// The pictures of a clip in order: those in a folder, by the number at the end of their names. A file is a clip of one.
-pub fn frames(path: &Path) -> Result<Vec<PathBuf>> {
+/// Whether it is a file we read.
+pub(super) fn is_picture(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("exr"))
+}
+
+/// Which frames of two clips belong together: those with the same number. A clip is a folder of pictures, or one picture. One
+/// picture is the reference of every frame.
+pub fn frame_pairs(reference: &Path, test: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let (references, tests) = (frames(reference)?, frames(test)?);
+    if !reference.is_dir() {
+        return Ok(tests
+            .into_iter()
+            .map(|(_, test)| (reference.to_owned(), test))
+            .collect());
+    }
+    let (have, need) = (references.len(), tests.len());
+    ensure!(
+        have == need,
+        "the clips {} and {} have {have} and {need} frames",
+        reference.display(),
+        test.display()
+    );
+    let pair = |((r_number, r), (t_number, t)): ((u64, PathBuf), (u64, PathBuf))| {
+        ensure!(
+            r_number == t_number,
+            "the clips have different frames: {} and {}",
+            r.display(),
+            t.display()
+        );
+        Ok((r, t))
+    };
+    references.into_iter().zip(tests).map(pair).collect()
+}
+
+/// The frames of a clip in order, by the number at the end of their names.
+fn frames(path: &Path) -> Result<Vec<(u64, PathBuf)>> {
     if !path.is_dir() {
         ensure!(path.exists(), "there is no {}", path.display());
-        return Ok(vec![path.to_owned()]);
+        return Ok(vec![(0, path.to_owned())]);
     }
     let mut found = Vec::new();
+    let mut kinds = BTreeSet::new();
     for entry in path.read_dir()? {
         let file = entry?.path();
-        if file
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("exr"))
-        {
+        if is_picture(&file) {
             let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            let name = stem.trim_end_matches(|c: char| c.is_ascii_digit()).to_owned();
-            let number: u64 = stem[name.len()..].parse().unwrap_or(0);
-            found.push((name, number, file));
+            let name = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+            found.push((stem[name.len()..].parse().unwrap_or(0), file.clone()));
+            kinds.insert(format!(
+                "{name}#.{}",
+                file.extension().unwrap_or_default().to_string_lossy()
+            ));
         }
     }
     ensure!(!found.is_empty(), "{} holds no .png or .exr", path.display());
+    let kinds: Vec<String> = kinds.into_iter().collect();
+    ensure!(
+        kinds.len() == 1,
+        "{} is to be one clip, but holds more: {}",
+        path.display(),
+        kinds.join(", ")
+    );
     found.sort();
-    Ok(found.into_iter().map(|(_, _, file)| file).collect())
+    Ok(found)
 }
 
 /// The sRGB curve of a screen, from light to the number in a file.

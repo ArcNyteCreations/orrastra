@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
-use orrastra_render::judge::{Limits, Picture, blind, flicker, flip, frames, light_error, old_pictures, write_png};
+use orrastra_render::judge::{
+    Limits, Picture, blind, flicker, flip, frame_pairs, light_error, old_pictures, write_png,
+};
 
 const HELP: &str = "\
 orrastra-judge compare REFERENCE TEST [--limits MEAN,P99,TILE] [--map FILE.png]
-    Two pictures (.png or .exr), or two folders with the frames of a clip. A clip whose camera and scene stand still can have
+    Two pictures (.png or .exr), or two folders with the numbered frames of a clip. A clip whose camera and scene stand still can have
     one picture as its reference. Ends with 1 when a limit is broken. --map draws where two pictures differ: brighter is more.
 
 orrastra-judge old FOLDER [--answers tests/old-app]
@@ -120,13 +122,11 @@ fn numbers<T: std::str::FromStr>(text: &str) -> Result<Vec<T>> {
 }
 
 fn compare(reference: &Path, test: &Path, limits: Option<Limits>, map: Option<&Path>) -> Result<bool> {
-    let (references, tests) = (frames(reference)?, frames(test)?);
-    let (have, need) = (references.len(), tests.len());
-    ensure!(have == need || have == 1, "the clips have {have} and {need} frames");
+    let pairs = frame_pairs(reference, test)?;
+    let need = pairs.len();
     ensure!(map.is_none() || need == 1, "--map takes two pictures, not clips");
     let mut fits = true;
-    let pairs = || references.iter().cycle().zip(&tests);
-    for (frame, (r, t)) in pairs().enumerate() {
+    for (frame, (r, t)) in pairs.iter().enumerate() {
         let (reference, test) = (Picture::read(r)?, Picture::read(t)?);
         let looks = flip(&reference, &test)?;
         let score = looks.score();
@@ -172,7 +172,7 @@ fn compare(reference: &Path, test: &Path, limits: Option<Limits>, map: Option<&P
         }
     }
     if need > 1 {
-        let found = flicker(pairs().map(|(r, t)| Ok((Picture::read(r)?, Picture::read(t)?))))?;
+        let found = flicker(pairs.iter().map(|(r, t)| Ok((Picture::read(r)?, Picture::read(t)?))))?;
         let [x, y] = found.at;
         println!(
             "flicker: mean {:.4}, 99th of 100 {:.4}, worst tile {:.4} at {x}, {y} when frame {} came",
@@ -184,7 +184,7 @@ fn compare(reference: &Path, test: &Path, limits: Option<Limits>, map: Option<&P
 
 fn old(folder: &Path, answers: &Path) -> Result<bool> {
     ensure!(folder.is_dir(), "there is no folder {}", folder.display());
-    let mut fits = true;
+    let (mut fits, mut judged) = (true, 0);
     for picture in old_pictures(answers)? {
         let name = &picture.name;
         let ours: PathBuf = folder.join(format!("{name}.png"));
@@ -199,6 +199,7 @@ fn old(folder: &Path, answers: &Path) -> Result<bool> {
         .score();
         let broken = picture.limits.broken_by(&score);
         fits &= broken.is_empty();
+        judged += 1;
         println!(
             "{name}: {}",
             if broken.is_empty() {
@@ -208,5 +209,10 @@ fn old(folder: &Path, answers: &Path) -> Result<bool> {
             }
         );
     }
+    ensure!(
+        judged > 0,
+        "{} has none of the old app's pictures, so nothing was judged",
+        folder.display()
+    );
     Ok(fits)
 }

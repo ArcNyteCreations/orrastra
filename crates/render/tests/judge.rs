@@ -212,7 +212,7 @@ fn blind_pairs_are_answered_before_they_are_opened() {
         folder.join(name)
     };
     let (one, other) = (write("with.png", true), write("without.png", false));
-    let wanted = blind::Wanted {
+    let mut wanted = blind::Wanted {
         one,
         other,
         at: vec![],
@@ -266,5 +266,24 @@ fn blind_pairs_are_answered_before_they_are_opened() {
     assert!(
         blind::open(&key, &answers.join(", ")).is_err(),
         "answers can't be given again once it was opened"
+    );
+
+    // a crop that lacks the scratch would count as "can't tell them apart"
+    let wide = |name: &str| {
+        let narrow = picture(wall(name == "wide-with.png")).shown();
+        let rows: Vec<_> = narrow
+            .as_chunks::<{ SIZE[0] }>()
+            .0
+            .iter()
+            .flat_map(|row| [&row[..], &[[90; 3]; 400][..]].concat())
+            .collect();
+        write_png(&folder.join(name), [SIZE[0] + 400, SIZE[1]], &rows).unwrap();
+        folder.join(name)
+    };
+    (wanted.one, wanted.other, wanted.at) = (wide("wide-with.png"), wide("wide-without.png"), vec![[0, 0], [200, 0]]);
+    let refused = format!("{:#}", blind::make(&wanted, &folder.join("wide")).unwrap_err());
+    assert!(
+        refused.contains("in the crop at 200, 0 the two are the same"),
+        "{refused}"
     );
 }

@@ -3,7 +3,7 @@
 //! some show the same picture twice. Who makes them doesn't learn the order either: it hangs on a number drawn by
 //! chance, which lies in the key and is only read once every pair has its answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use super::flip::Map;
-use super::{Picture, flip, frames, write_moving};
+use super::picture::is_picture;
+use super::{Picture, flip, frame_pairs, write_moving};
 
 /// How many times a crop is enlarged.
 const ENLARGED: usize = 3;
@@ -54,7 +55,8 @@ struct Pair {
 /// Whatever is shown, in its order: a picture or clip in both versions, and the corner of the crop.
 struct Shown {
     name: String,
-    files: [Vec<PathBuf>; 2],
+    /// Of each frame, what ONE and OTHER have.
+    frames: Vec<[PathBuf; 2]>,
     at: [usize; 2],
 }
 
@@ -113,12 +115,8 @@ pub fn make(wanted: &Wanted, folder: &Path) -> Result<(PathBuf, usize)> {
     fs::create_dir_all(folder)?;
     for (at, pair) in pairs.iter().enumerate() {
         let thing = &shown[pair.shown];
-        let [left, right] = pair.sides.map(|s| &thing.files[s as usize]);
-        let sheets: Vec<_> = left
-            .iter()
-            .zip(right)
-            .map(|(l, r)| sheet(at + 1, [l, r], thing.at))
-            .collect::<Result<_>>()?;
+        let frame = |files: &[PathBuf; 2]| sheet(at + 1, pair.sides.map(|s| &files[s as usize]), thing.at);
+        let sheets: Vec<_> = thing.frames.iter().map(frame).collect::<Result<_>>()?;
         let size = sheets[0].0;
         ensure!(
             sheets.iter().all(|s| s.0 == size),
@@ -151,16 +149,14 @@ fn find(wanted: &Wanted) -> Result<Vec<Shown>> {
     ensure!(one.is_dir() == other.is_dir(), "one is a folder and the other a file");
     let mut names: Vec<(String, [PathBuf; 2])> = Vec::new();
     if one.is_dir() {
-        for entry in one.read_dir()? {
-            let name = entry?.file_name();
-            let is_picture = Path::new(&name).extension().is_some_and(|e| e == "png" || e == "exr");
-            if is_picture || one.join(&name).is_dir() {
-                let there = other.join(&name);
-                ensure!(there.exists(), "there is no {}", there.display());
-                names.push((name.to_string_lossy().into_owned(), [one.join(&name), there]));
-            }
-        }
-        names.sort();
+        let (in_one, in_other) = (things_in(one)?, things_in(other)?);
+        let alone: Vec<&str> = in_one.symmetric_difference(&in_other).map(String::as_str).collect();
+        ensure!(alone.is_empty(), "only one of the two folders has {}", alone.join(", "));
+        names.extend(
+            in_one
+                .into_iter()
+                .map(|name| (name.clone(), [one.join(&name), other.join(&name)])),
+        );
     } else {
         names.push((
             one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -168,18 +164,15 @@ fn find(wanted: &Wanted) -> Result<Vec<Shown>> {
         ));
     }
     let mut shown = Vec::new();
-    for (name, both) in names {
-        let files = [frames(&both[0])?, frames(&both[1])?];
-        ensure!(
-            files[0].len() == files[1].len(),
-            "the clips {name} have {} and {} frames",
-            files[0].len(),
-            files[1].len()
-        );
-        for at in places(wanted, &files).with_context(|| name.clone())? {
+    for (name, [one, other]) in names {
+        let frames: Vec<[PathBuf; 2]> = frame_pairs(&one, &other)?
+            .into_iter()
+            .map(|(one, other)| [one, other])
+            .collect();
+        for at in places(wanted, &frames).with_context(|| name.clone())? {
             shown.push(Shown {
                 name: name.clone(),
-                files: files.clone(),
+                frames: frames.clone(),
                 at,
             });
         }
@@ -188,44 +181,73 @@ fn find(wanted: &Wanted) -> Result<Vec<Shown>> {
     Ok(shown)
 }
 
-/// The corners of the crops: as asked, or where the pictures differ most, over all frames of a clip.
-fn places(wanted: &Wanted, files: &[Vec<PathBuf>; 2]) -> Result<Vec<[usize; 2]>> {
+/// The names of the pictures and clips in a folder.
+fn things_in(folder: &Path) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for entry in folder.read_dir()? {
+        let entry = entry?;
+        if is_picture(&entry.path()) || entry.path().is_dir() {
+            names.insert(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    Ok(names)
+}
+
+/// The corners of the crops: as asked, or where the pictures differ most, over all frames of a clip. In each of them something
+/// differs: otherwise the answers would say of two versions what is only true of the same picture twice.
+fn places(wanted: &Wanted, frames: &[[PathBuf; 2]]) -> Result<Vec<[usize; 2]>> {
     let mut sum: Option<Map> = None;
-    for (one, other) in files[0].iter().zip(&files[1]) {
-        let map = flip(&Picture::read(one)?, &Picture::read(other)?)?;
+    let mut differs: Vec<bool> = Vec::new();
+    for [one, other] in frames {
+        let (one, other) = (Picture::read(one)?, Picture::read(other)?);
+        let map = flip(&one, &other)?;
+        let now = one
+            .shown()
+            .into_iter()
+            .zip(other.shown())
+            .map(|(one, other)| one != other);
         match &mut sum {
-            None => sum = Some(map),
+            None => (sum, differs) = (Some(map), now.collect()),
             Some(sum) => {
                 ensure!(sum.size == map.size, "the frames have different sizes");
                 sum.values.iter_mut().zip(&map.values).for_each(|(sum, v)| *sum += v);
+                differs.iter_mut().zip(now).for_each(|(differs, now)| *differs |= now);
             }
         }
     }
     let map = sum.context("there are no frames")?;
-    ensure!(map.values.iter().any(|v| *v > 0.0), "the two are the same");
+    ensure!(differs.contains(&true), "the two are the same");
+    let [width, height] = map.size;
+    // by the pixels that are shown, not by the map, which reaches a little beyond them
+    let differs_in = |at: [usize; 2]| {
+        let mut rows = at[1]..(at[1] + CROP).min(height);
+        rows.any(|y| differs[y * width + at[0]..y * width + (at[0] + CROP).min(width)].contains(&true))
+    };
     if !wanted.at.is_empty() {
-        let is_in = |at: &[usize; 2]| at[0] < map.size[0] && at[1] < map.size[1];
-        ensure!(
-            wanted.at.iter().all(is_in),
-            "a crop starts outside the picture, which is {} x {}",
-            map.size[0],
-            map.size[1]
-        );
-        // moved in from the edge, so that every crop is whole
-        return Ok(wanted
-            .at
-            .iter()
-            .map(|at| [0, 1].map(|i| at[i].min(map.size[i].saturating_sub(CROP))))
-            .collect());
+        let whole = |asked: &[usize; 2]| {
+            let [x, y] = *asked;
+            ensure!(
+                x < width && y < height,
+                "a crop starts outside the picture, which is {width} x {height}"
+            );
+            // moved in from the edge, so that every crop is whole
+            let at = [x.min(width.saturating_sub(CROP)), y.min(height.saturating_sub(CROP))];
+            ensure!(differs_in(at), "in the crop at {x}, {y} the two are the same");
+            Ok(at)
+        };
+        return wanted.at.iter().map(whole).collect();
     }
-    let mut taken = Vec::new();
-    while taken.len() < wanted.crops.max(1) {
-        match map.worst([CROP; 2], 16, &taken) {
-            Some((worst, at)) if worst > 0.0 => taken.push(at),
-            _ => break,
+    let (mut taken, mut found) = (Vec::new(), Vec::new());
+    while found.len() < wanted.crops.max(1) {
+        let Some((_, at)) = map.worst([CROP; 2], 16, &taken).filter(|w| w.0 > 0.0) else {
+            break;
+        };
+        taken.push(at);
+        if differs_in(at) {
+            found.push(at);
         }
     }
-    Ok(taken)
+    Ok(found)
 }
 
 type Sheet = ([usize; 2], Vec<[u8; 3]>);

@@ -13,4 +13,4 @@ pub use flicker::{Flicker, flicker};
 pub use flip::{Limits, Map, Score, flip};
 pub use light::{LightError, Stray, light_error};
 pub use old::{OldPicture, old_pictures};
-pub use picture::{Picture, frames, write_moving, write_png};
+pub use picture::{Picture, frame_pairs, write_moving, write_png};
