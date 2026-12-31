@@ -289,6 +289,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("show_all", args([])),
         ("hide_others", args([])),
         ("show_all", args([])),
+        (
+            "bevel",
+            args([
+                ("parts", Value::List([part("Cube", &["+x", "+z"]).write()].into())),
+                ("size", 0.1.into()),
+            ]),
+        ),
         ("select", objects("Cube")),
         ("toggle_view", args([])),
         ("toggle_view", args([])),
@@ -361,6 +368,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "set_units",
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
         ),
+        (
+            "set_render_settings",
+            args([
+                ("spp", 64.into()),
+                ("output", "shot_####.exr".into()),
+                ("region", true.into()),
+            ]),
+        ),
+        ("clear_render_region", args([])),
         (
             "set_colors",
             args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
@@ -1407,6 +1423,47 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.close();
 }
 
+/// A turn goes about the middle of what was picked. Done again it goes about the middle of what is picked now, and one about the 3D
+/// cursor goes about that again.
+#[test]
+fn a_turn_done_again_goes_about_what_is_picked_now() {
+    let desk = Desk::open(|| {});
+    for (name, x) in [("Cube", 1.5), ("Cube.001", 0.0), ("Cube.002", 4.0)] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+        desk.run("move", [("by", [x, 0.0, 0.0].into())]);
+    }
+    let pick = |all: &[&str]| {
+        let all = all.iter().map(|n| Value::from(*n)).collect();
+        desk.run("select", [("objects", Value::List(all))]);
+    };
+    let turn = |about: [f64; 3]| {
+        let by = [0.0, 0.0, 90.0].into();
+        desk.run("rotate", [("by", by), ("about", about.into())]);
+    };
+    let turned = |name: &str, times: usize| {
+        let there = until(&desk, |_| {
+            desk.history().done.iter().filter(|s| s.0.starts_with("Rotate")).count() == times
+        });
+        center(&there, name).map(|x| (x * 1e6).round() / 1e6)
+    };
+    pick(&["Cube"]);
+    let z = center(&until(&desk, |s| s.picked.len() == 1), "Cube")[2];
+    turn([1.5, 0.0, z]);
+    pick(&["Cube.001"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.001", 2), [0.0, 0.0, z]);
+    pick(&["Cube.001", "Cube.002"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.002", 3), [2.0, 2.0, z], "about the middle of the two");
+    pick(&["Cube"]);
+    turn([0.0, 0.0, 0.0]);
+    assert_eq!(turned("Cube", 4), [0.0, 1.5, z]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube", 5), [-1.5, 0.0, z], "a point of its own stays");
+    desk.close();
+}
+
 /// Each time a step further back, and forward again. What is gone is said.
 #[test]
 fn what_steps_used_is_picked_again() {
@@ -1505,9 +1562,18 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes.
+            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
+            // the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
-                || ["keep_bakes", "select_parts", "set_unloaded", "add_step", "add_object"].contains(&c.id),
+                || [
+                    "keep_bakes",
+                    "select_parts",
+                    "set_unloaded",
+                    "add_step",
+                    "add_object",
+                    "render_final"
+                ]
+                .contains(&c.id),
             "{} has no place on screen",
             c.id
         );
@@ -1801,4 +1867,60 @@ fn kept_planes_in_an_unknown_form_are_not_written_over() {
         .ready(&args([("name", "New".into())]));
     assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
     assert_eq!(edit.state.scene.top("planes"), Some(&roof));
+}
+
+/// An edge belongs to one bevel at a time, whichever way it is picked again, and all of it comes back with the file and with undo.
+#[test]
+fn an_edge_is_in_one_bevel_only() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let edges = [["+x", "+z"], ["+y", "+z"], ["-x", "+z"]].map(|sides| part("Cube", &sides));
+    let ask = |parts: &[Anchor], size: f64, copies: bool| {
+        let parts = Value::List(parts.iter().map(Anchor::write).collect());
+        args([("parts", parts), ("size", size.into()), ("copies", copies.into())])
+    };
+    // each step in the order of its size, with how many edges it has
+    let steps = |scene: &Scene| {
+        let mut all: Vec<_> = scene
+            .nodes()
+            .iter()
+            .filter(|(_, n)| *n.kind == *"field_edge_bevel")
+            .map(|(id, n)| {
+                let edges = n.setting("edges").and_then(Value::list).unwrap_or_default();
+                (
+                    n.setting("size").and_then(Value::number).unwrap(),
+                    edges.len(),
+                    id.clone(),
+                )
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all
+    };
+    let seen = |edit: &Edit| steps(&edit.state.scene).iter().map(|s| (s.0, s.1)).collect::<Vec<_>>();
+    go(&mut edit, "bevel", ask(&edges, 0.1, true));
+    assert_eq!(seen(&edit), [(0.1, 3)]);
+    let first = steps(&edit.state.scene)[0].2.clone();
+    // one of them alone leaves the others where they are
+    go(&mut edit, "bevel", ask(&edges[..1], 0.2, true));
+    assert_eq!(seen(&edit), [(0.1, 2), (0.2, 1)]);
+    let old = edit.state.scene.write();
+    // a face that a bevel made stands for all of its edges, and no step is added
+    let mut round = part("Cube", &["round"]);
+    round.handle.of[0].by = first.to_string().into();
+    go(&mut edit, "bevel", ask(&[round.clone()], 0.3, true));
+    assert_eq!(seen(&edit), [(0.2, 1), (0.3, 2)]);
+    assert_eq!(steps(&edit.state.scene)[1].2, first);
+    // every copy means this one too
+    let one = &edges[0];
+    go(&mut edit, "bevel", ask(std::slice::from_ref(one), 0.4, false));
+    let alone = steps(&edit.state.scene);
+    assert!(alone.iter().any(|s| (s.0, s.1) == (0.4, 1)), "{alone:?}");
+    let copy = Scene::read(&edit.state.scene.write()).unwrap();
+    assert_eq!(steps(&copy), alone);
+    assert_ne!(old, edit.state.scene.write());
+    // only edges, and only of something
+    let face = part("Cube", &["+z"]);
+    let why = refused(&mut edit, "bevel", ask(&[face], 0.1, true));
+    assert!(why.contains("Only edges"), "{why}");
 }

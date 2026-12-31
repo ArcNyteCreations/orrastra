@@ -4,7 +4,7 @@
 
 mod bevels;
 mod bring;
-mod cameras;
+pub(crate) mod cameras;
 mod collections;
 mod constraints;
 mod custom;
@@ -25,6 +25,7 @@ mod panels;
 mod parents;
 mod places;
 mod planes;
+mod renders;
 mod scripts;
 mod select;
 mod settings;
@@ -90,6 +91,8 @@ pub struct Command {
 pub enum Where {
     Anywhere,
     View,
+    /// The view while the Shape tool is on, for what works on points, edges and faces. Goes before what the key does in the view.
+    Parts,
     Nodes,
 }
 
@@ -635,6 +638,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         custom::list(),
         settings::list(),
         simulations::list(),
+        renders::list(),
         scripts::list(),
         help::list(),
     ]

@@ -753,7 +753,25 @@ fn a_view_through_a_camera_shows_its_picture_and_cuts_with_it() {
     let (view, (_, frame)) = (middle(&s), s.find("The camera's picture").unwrap());
     assert!((frame.h / frame.w - 2.0).abs() < 1e-2, "{frame:?}");
     assert!((frame.middle()[1] - view[1]).abs() < 1.0 && frame.y > 0.0, "{frame:?}");
+
+    // renders make only what is in a box, until it is taken away
+    let at = |x: f32, y: f32| [frame.x + frame.w * x, frame.y + frame.h * y];
+    s.go(view);
+    s.key("Ctrl+B");
+    s.drag(at(0.25, 0.5), at(1.2, 0.75));
+    s.until(|n| *n.scene.render_setting("region") == true.into());
+    for (id, wants) in [
+        ("region_x0", 0.25),
+        ("region_y0", 0.5),
+        ("region_x1", 1.0),
+        ("region_y1", 0.75),
+    ] {
+        let is = s.now().scene.render_setting(id).number().unwrap();
+        assert!((is - wants).abs() < 0.01, "{id} {is}");
+    }
     Camera::new(&s).save(&mut s, "camera");
+    s.key("Ctrl+Alt+B");
+    s.until(|n| *n.scene.render_setting("region") == false.into());
 }
 
 #[test]

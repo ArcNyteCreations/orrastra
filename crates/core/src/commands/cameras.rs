@@ -67,7 +67,11 @@ pub(super) fn list() -> Vec<Command> {
     let shots: Vec<&str> = READY_SHOTS.iter().map(|shot| shot.id).collect();
     let used = Setting {
         default: true.into(),
-        ..switch("use", "Look Through It", "Renders and the view go by it")
+        ..switch(
+            "use",
+            "Use It",
+            "Renders go by it from now on. View > Look Through Object shows what it sees",
+        )
     };
     vec![
         Command {
@@ -296,7 +300,7 @@ fn put_render(edit: &mut Edit, name: &str, value: Value) {
 }
 
 /// The camera that is meant: by its node, its object or its name. The picked one when none is named, else the one in use.
-fn find(state: &State, name: &str, frame: f64) -> Result<Name> {
+pub(crate) fn find(state: &State, name: &str, frame: f64) -> Result<Name> {
     let scene = &state.scene;
     let known = camera::cameras(scene);
     if name.is_empty() {

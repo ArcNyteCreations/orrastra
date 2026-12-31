@@ -226,6 +226,12 @@ impl Stage {
         Some((node, bounds(node)?))
     }
 
+    /// Whether a screen reader finds something with these words in it.
+    pub fn says(&self, words: &str) -> bool {
+        let mut all = self.tree.iter().flat_map(|t| &t.nodes);
+        all.any(|(_, n)| n.label().is_some_and(|l| l.contains(words)))
+    }
+
     /// The card of this node.
     pub fn card(&self, id: &str) -> (&Node, Rect) {
         let mut all = self.tree.iter().flat_map(|t| &t.nodes).map(|n| &n.1);

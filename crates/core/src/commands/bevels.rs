@@ -10,18 +10,13 @@ use orrastra_scene::{Kind, Name, Range, Scene, Setting, Value, kind};
 
 use super::nodes::STEP;
 use super::steps::put_on;
-use super::{Args, Command, Run, find_object, maybe, new, plain, switch, text};
-use crate::{Edit, State};
+use super::{Args, Command, Run, Where, find_object, maybe, new, plain, switch, text};
+use crate::Edit;
 
 /// The type of node that has them.
 pub const BEVEL: &str = "field_edge_bevel";
 /// What it is told of how they look.
 const LOOKS: [&str; 4] = ["size", "style", "ratio", "held"];
-
-const PARTS: fn(&State) -> Option<&'static str> = |s| {
-    (s.parts.is_empty())
-        .then_some("Pick an edge first: with the Shape tool (Tab), edges light up and a click picks them")
-};
 
 pub(super) fn list() -> Vec<Command> {
     let of_step = |id: &str| -> Setting {
@@ -40,7 +35,7 @@ pub(super) fn list() -> Vec<Command> {
     vec![Command {
         keys: &["Ctrl+B"],
         words: "round chamfer fillet edge corner width soften",
-        refuses: PARTS,
+        at: Where::Parts,
         inputs: vec![
             maybe(text(
                 "parts",
@@ -149,6 +144,10 @@ fn bevel(edit: &mut Edit, args: &Args) -> Result<()> {
             }
         }
     }
+    ensure!(
+        !parts.is_empty(),
+        "Pick an edge first: with the Shape tool (Tab), edges light up and a click picks them"
+    );
     let mut on: BTreeMap<Name, Vec<Anchor>> = BTreeMap::new();
     // what a bevel made stands for the edges that it has
     for part in parts {

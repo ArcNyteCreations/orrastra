@@ -3,7 +3,7 @@
 //! for a finished step. It knows which of them it is of, so nobody else has to.
 
 use orrastra_core::{Ask, State, is_left_over, names_things};
-use orrastra_scene::{Map, Name, Setting, Value};
+use orrastra_scene::{Kind, Map, Name, Setting, Value};
 
 use crate::Input;
 
@@ -58,14 +58,35 @@ impl Control {
     }
 }
 
+/// Whether an input holds what nodes and constraints are told by in a script. Nobody types these.
+fn is_inner(input: &Setting) -> bool {
+    const INNER: [&str; 10] = [
+        "type",
+        "group",
+        "input",
+        "output",
+        "source",
+        "target",
+        "socket",
+        "constraint",
+        "at",
+        "rect",
+    ];
+    matches!(input.kind, Kind::Text) && INNER.contains(&&*input.id)
+}
+
 impl Strip {
     /// Of the last thing done. None when it can't be done over.
     pub fn of_last(state: &State) -> Option<Strip> {
         let last = state.last.as_ref()?;
+        // a setting was set where it shows, and the rest are the file's own names of things
+        if last.command.inputs.iter().any(|s| *s.id == *"param") {
+            return None;
+        }
         let control = |setting: &Setting| {
             // what was left out has nothing to go on from
             let value = last.args.0.get(&setting.id).filter(|v| **v != Value::Null)?;
-            (!names_things(setting)).then(|| Control::plain(setting, value.clone()))
+            (!names_things(setting) && !is_inner(setting)).then(|| Control::plain(setting, value.clone()))
         };
         Some(Strip {
             of: Of::Last(state.version),

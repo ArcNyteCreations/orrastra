@@ -797,13 +797,7 @@ impl Scene {
         if steps.any(|n| !scene.driven(n.all()).is_empty()) {
             return None;
         }
-        let own = object.transform();
-        let turn = own.from_shape().turn;
-        let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
-        Some(std::array::from_fn(|i| {
-            let along: f64 = (0..3).map(|k| (turn[i][k] * half[k]).abs()).sum();
-            crate::neat(2.0 * along * (own.scale[i] * own.delta.scale[i]).abs())
-        }))
+        Some(object.size_of((low, high)))
     }
 
     /// Every wire. For jobs.
