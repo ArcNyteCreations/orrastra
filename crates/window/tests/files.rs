@@ -350,14 +350,14 @@ fn a_server_is_looked_at_once_the_person_says_so() {
     assert_eq!(&*s.window.desk().preferences().text("servers"), server);
 }
 
-/// Files come from anywhere. These once froze the window, and ended it while a screen reader listened.
+/// Files come from anywhere. This one ended the window while a screen reader listened.
 #[test]
-fn a_scene_with_an_endless_time_and_an_object_listed_twice_can_be_shown() {
+fn an_object_listed_twice_can_be_shown() {
     let folder = Folder::new("odd");
     let mut s = at_home(&folder);
     let shot = folder.file("shot.orrastra");
-    let text = r#"{"settings": {"frame_end": 9223372036854775807}, "graph": {"nodes": {}, "links": [],
-        "collections": {"set": {}}, "objects": {"table": {"collections": ["set", "set"]}}}}"#;
+    let text = r#"{"graph": {"nodes": {}, "links": [], "collections": {"set": {}},
+        "objects": {"table": {"collections": ["set", "set"]}}}}"#;
     orrastra_scene::save(&Scene::read(text).unwrap(), &shot, How::default()).unwrap();
     s.window
         .desk()

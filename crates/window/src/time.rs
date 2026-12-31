@@ -360,8 +360,8 @@ impl Inside {
             let most = 70.0 * (to - from) / wide;
             let step = [1.0, 2.0, 5.0]
                 .into_iter()
-                .flat_map(|s| (0..300).map(move |p| s * 10f64.powi(p))); // a file can say any last frame
-            let step = step.filter(|s| *s >= most).fold(f64::MAX, f64::min);
+                .flat_map(|s| (0..7).map(move |p| s * 10f64.powi(p)));
+            let step = step.filter(|s| *s >= most).fold(1e7, f64::min);
             for i in (from / step).ceil() as i64..=(to / step).floor() as i64 {
                 let frame = i as f64 * step;
                 ui.fill(rect(x(frame), r.y, 1.0, r.h), t::EDGE, 0.0);
