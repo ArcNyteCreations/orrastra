@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::{Collection, Map, Name, Node, Object, Scene, Value};
+use crate::{Action, Collection, Map, Name, Node, Object, Scene, Value};
 
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
-const POINTS: [&str; 4] = ["node", "parent", "net", "collections"];
+const POINTS: [&str; 5] = ["node", "parent", "net", "collections", "action"];
 
 /// Where a piece says what could not come with it.
 const LEFT_OUT: &str = "left_out";
@@ -70,6 +70,13 @@ impl Scene {
                     piece.add_wire(wire.as_ref().clone());
                 }
             }
+        }
+        // the keys of all that comes
+        let objects = piece.objects().iter().filter_map(|(_, o)| o.action());
+        let acting = objects.chain(piece.nodes().iter().filter_map(|(_, n)| n.action()));
+        let acting: BTreeSet<Name> = acting.cloned().collect();
+        for (id, action) in acting.iter().filter_map(|id| self.actions().full(id)) {
+            piece.set_action(id, Some(Action::clone(action)));
         }
         let nets = self.graph_part("nets").cloned().unwrap_or_default();
         let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
@@ -148,6 +155,7 @@ impl Scene {
         let objects = self.objects().iter().map(|(id, _)| id);
         let all = objects.chain(self.nodes().iter().map(|(id, _)| id));
         let all = all.chain(self.collections().iter().map(|(id, _)| id));
+        let all = all.chain(self.actions().iter().map(|(id, _)| id));
         let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
         all.chain(nets.map(|(id, _)| id)).cloned().collect()
     }
@@ -160,6 +168,9 @@ impl Scene {
         scene.set_graph_part("assets", self.graph_part("assets").cloned().unwrap_or_default());
         for (id, collection) in self.collections().in_order() {
             scene.set_collection(&of(id), Some(Collection::read(renamed(collection.all(), new))));
+        }
+        for (id, action) in self.actions().in_order() {
+            scene.set_action(&of(id), Some(Action::read(renamed(action.all(), new))));
         }
         for (id, node) in self.nodes().in_order() {
             scene.set_node(&of(id), Node::of(renamed(node.all(), new)));
@@ -259,6 +270,12 @@ impl Scene {
             if does(&node.kind) || node.all().get("keep") == Some(&Value::Bool(true)) {
                 next.push(id.clone());
             }
+        }
+        for (_, action) in self.actions().iter() {
+            action.all().changed(&["label"], &mut |v| {
+                next.extend(v.text().and_then(|t| self.nodes().name(t)).cloned());
+                None
+            });
         }
         // other parts of the file may name a node
         self.each_text(&["format", "window", "files", "info"], &mut |text| {

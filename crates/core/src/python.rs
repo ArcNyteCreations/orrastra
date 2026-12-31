@@ -141,6 +141,7 @@ impl Python {
         };
         let from = desk.now();
         let mut edit = Edit::new(State::clone(&from));
+        edit.frame = desk.frame();
         let mut asked = Asked {
             picked: from.all_picked(),
             commands: vec![],
@@ -262,6 +263,7 @@ fn call(edit: &mut Edit, id: &Name, args: &Args, asked: &mut Asked) -> Result<Va
     let command = command(id).ok_or_else(|| anyhow!("There is no command {id}"))?;
     match command.run {
         Run::Answer(_) => {
+            let args = &args.clone().at(edit.frame);
             let said = answer(&edit.state, id, args)?;
             asked
                 .questions
@@ -269,13 +271,14 @@ fn call(edit: &mut Edit, id: &Name, args: &Args, asked: &mut Asked) -> Result<Va
             Ok(said)
         }
         Run::Change(_) => {
-            let args = command.ready(args);
+            let args = command.ready(args).at(edit.frame);
             let mut next = Edit::new(edit.state.clone());
             crate::change(&mut next, id, &args)?;
             let picked = !Arc::ptr_eq(&edit.state.picked, &next.state.picked);
             let made = args.0.get("new").cloned();
             next.changed |= edit.changed;
             next.bytes += edit.bytes;
+            next.frame = edit.frame;
             *edit = next;
             asked.commands.push((id.clone(), args));
             let last = |all: &[Name]| all.last().map_or(Value::Null, |n| Value::Text(n.clone()));

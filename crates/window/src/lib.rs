@@ -13,10 +13,12 @@ mod nodes;
 mod overlays;
 mod pen;
 mod preferences;
+mod rules;
 mod same;
 mod script;
 mod search;
 mod side;
+mod time;
 mod view;
 mod view_pen;
 
@@ -26,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Job, Look, Panel, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Where,
+    Args, Command, Desk, Drag, Job, Look, Panel, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
     command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
@@ -116,8 +118,9 @@ struct Inside {
     now: Arc<State>,
     reading: Arc<Reading>,
     parts: Worked<Parts>,
-    /// The version that was asked for last, and the node.
-    wanted: (u64, Option<Name>),
+    /// The version that was asked for last, its moment, and the node.
+    wanted: (u64, Time, Option<Name>),
+    clock: time::Clock,
     told: Worked<Told>,
     nodes: Nodes,
     hand: navigate::Hand,
@@ -150,7 +153,7 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
-    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    same_for: (u64, Option<same::Asked>),
     /// The objects a field that takes one offers, for a version and a query.
     named: Worked<Named>,
     named_for: (u64, (u64, String)),
@@ -169,6 +172,8 @@ struct Inside {
     list: List,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
+    /// A constraint is on its way to this object, which had so many: the settings go to it once it is there.
+    adding: Option<(Name, usize)>,
     picked: Arc<[orrastra_scene::Name]>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
@@ -211,8 +216,8 @@ enum At {
 
 /// Something a job works out from the scene, a moment behind it.
 struct Worked<T> {
-    /// Of the scene, and what else it is made from.
-    version: (u64, u64),
+    /// Of the scene, what else it is made from, and the frame.
+    version: (u64, u64, u64),
     done: Arc<Mutex<Arc<T>>>,
     /// A job holds this too until it is over.
     works: Arc<()>,
@@ -271,7 +276,7 @@ impl Told {
 impl<T: Default + Send + Sync + 'static> Default for Worked<T> {
     fn default() -> Self {
         Worked {
-            version: (0, 0),
+            version: (0, 0, 0),
             done: Arc::default(),
             works: Arc::default(),
         }
@@ -284,7 +289,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
     }
 
     /// Whether what is there is of this version.
-    fn is_done(&self, version: (u64, u64)) -> bool {
+    fn is_done(&self, version: (u64, u64, u64)) -> bool {
         self.version == version && Arc::strong_count(&self.works) == 1
     }
 
@@ -294,7 +299,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         &mut self,
         desk: &Desk,
         name: &str,
-        version: (u64, u64),
+        version: (u64, u64, u64),
         work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
@@ -348,7 +353,8 @@ impl Window {
                 look: Look::default(),
                 reading: desk.reading(),
                 parts: Worked::default(),
-                wanted: (0, None),
+                wanted: (0, Time::default(), None),
+                clock: time::Clock::default(),
                 told: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
@@ -384,6 +390,7 @@ impl Window {
                 mirrors: false,
                 list: List::default(),
                 folded: Default::default(),
+                adding: None,
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
@@ -530,22 +537,26 @@ impl Inside {
         if !Arc::ptr_eq(&reading, &self.reading) {
             self.desk.used(std::mem::replace(&mut self.reading, reading));
         }
+        self.keep_time(ui);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
-        let (number, time) = (self.now.version, Time::first(&scene));
-        if self.wanted.0 != number {
+        let (number, time) = (self.now.version, self.time());
+        let new = (self.wanted.0, self.wanted.1) != (number, time);
+        if new {
             let held = ui.held(Button::Left);
             let urgency = if held { Urgency::Hand } else { Urgency::View };
-            engine.want("view", number, &scene, time, urgency, Parts::wants);
+            engine.want("view", number, &scene, time, urgency, move |scene| {
+                Parts::wants(scene, time)
+            });
         }
         let last = self.now.nodes.last();
-        if self.wanted.0 != number || self.wanted.1.as_ref() != last {
+        if new || self.wanted.2.as_ref() != last {
             let node = last.cloned();
             engine.want("picked", number, &scene, time, Urgency::Panel, |_| {
                 node.map(|node| Want { node, facts: true }).into_iter().collect()
             });
         }
-        self.wanted = (number, last.cloned());
-        let version = (number, engine.number());
+        self.wanted = (number, time, last.cloned());
+        let version = (number, engine.number(), time.frame.to_bits());
         let of = (scene.clone(), engine.clone());
         let held = self.parts.get().waits.map(|since| HOLD.saturating_sub(since.elapsed()));
         if let Some(left) = held.filter(|left| !left.is_zero()) {
@@ -553,9 +564,13 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let version = (number, version.1 * 2 + u64::from(held == Some(Duration::ZERO)));
+        let version = (
+            number,
+            version.1 * 2 + u64::from(held == Some(Duration::ZERO)),
+            version.2,
+        );
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
@@ -590,6 +605,8 @@ impl Inside {
             self.leave(ui, whole);
             return vec![]; // no view
         }
+        self.time_bar(ui, rest.cut_bottom(40.0));
+        rest.cut_bottom(3.0);
         self.side_area = Rect::default();
         if self.look.sidebar {
             self.side = self.side.clamp(220.0, (w - 400.0).max(220.0));
@@ -742,8 +759,14 @@ impl Inside {
             if numbers && digits {
                 continue; // they turn the view
             }
-            let mut pressed =
-                |k: &str| !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            // in the Houdini way Space and a button turn the view
+            let turns = at == Where::View && self.look.navigation.ways == Ways::Houdini;
+            let mut pressed = |k: &str| {
+                if turns && k == "Space" {
+                    return false;
+                }
+                !k.is_empty() && ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""))
+            };
             let Some(key) = chosen.keys(command).iter().position(|k| here && pressed(k)) else {
                 continue;
             };

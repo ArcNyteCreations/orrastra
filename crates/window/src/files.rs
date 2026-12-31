@@ -392,7 +392,7 @@ impl Inside {
         };
         self.files
             .listed
-            .keep_up(&self.desk, "Files", (self.files.times, version), work);
+            .keep_up(&self.desk, "Files", (self.files.times, version, 0), work);
     }
 
     fn recent_box(&mut self, ui: &mut Ui, whole: Rect, id: Id) {
@@ -414,7 +414,7 @@ impl Inside {
                 did = Some(Row::Other);
             }
             if all.is_empty() {
-                let text = if self.files.listed.is_done((self.files.times, 0)) {
+                let text = if self.files.listed.is_done((self.files.times, 0, 0)) {
                     "The scenes you open and save are listed here"
                 } else {
                     "Looking..."
@@ -467,7 +467,7 @@ impl Inside {
 
     fn older_box(&mut self, ui: &mut Ui, whole: Rect, id: Id) {
         let listed = self.files.listed.get();
-        let done = self.files.listed.is_done((self.files.times, 0));
+        let done = self.files.listed.is_done((self.files.times, 0, 0));
         let area = middle(whole, WIDE, 92.0 + lines(listed.older.len()) * LINE);
         let mut did = None;
         ui.above(area, |ui| {
@@ -592,7 +592,7 @@ impl Inside {
                 });
             }
             if many == 0 {
-                let done = self.files.listed.is_done((self.files.times, self.now.version));
+                let done = self.files.listed.is_done((self.files.times, self.now.version, 0));
                 let text = if done {
                     "This scene uses no other files"
                 } else {
@@ -667,7 +667,7 @@ impl Inside {
     /// Someone else may have made the scene, and it can name any file of this computer. So the person sees what would come along.
     fn along_box(&mut self, ui: &mut Ui, whole: Rect, id: Id, go: &'static str) {
         let listed = self.files.listed.get();
-        let done = self.files.listed.is_done((self.files.times, 0));
+        let done = self.files.listed.is_done((self.files.times, 0, 0));
         if done && !self.files.began {
             self.files.began = true;
             let likely = listed.along.iter().filter(|a| a.read);
@@ -777,7 +777,7 @@ impl Inside {
         let mut did = None;
         ui.above(area, |ui| {
             let mut inner = head(ui, area, "Clean Up");
-            let done = self.files.listed.is_done((self.files.times, self.now.version));
+            let done = self.files.listed.is_done((self.files.times, self.now.version, 0));
             let text = match many {
                 0 if !done => "Looking...",
                 0 => "Everything in this scene is used",
@@ -908,7 +908,7 @@ impl Inside {
                     });
                 }
             } else {
-                let done = self.files.listed.is_done((self.files.times, 0));
+                let done = self.files.listed.is_done((self.files.times, 0, 0));
                 let text = match &listed.why {
                     Some(why) => why.as_str(),
                     None if done => "That scene is empty",
@@ -1060,10 +1060,10 @@ impl Inside {
     pub fn file_bars(&mut self, ui: &mut Ui, at: &mut Rect) {
         // looked at when a scene is opened, when a box about files is closed, and while some are missing after each change
         let again = match self.files.lacks {
-            [0, 0, 0] => self.files.looked,
-            _ => self.files.looked + (self.now.version << 20),
+            [0, 0, 0] => 0,
+            _ => self.now.version,
         };
-        let of = (self.now.opened, again);
+        let of = (self.now.opened, self.files.looked, again);
         if self.now.opened > 0 {
             let scene = self.now.scene.clone();
             self.files
@@ -1119,8 +1119,8 @@ impl Inside {
         let engine = self.desk.engine();
         let made = engine.results("view");
         let there = made.done && made.version == self.now.version;
-        let of = (self.now.version, engine.number() * 2);
-        let shown = self.parts.is_done(of) || self.parts.is_done((of.0, of.1 + 1));
+        let of = (self.now.version, engine.number() * 2, self.wanted.1.frame.to_bits());
+        let shown = self.parts.is_done(of) || self.parts.is_done((of.0, of.1 + 1, of.2));
         let now = there && shown;
         if now {
             self.files.frames = None;

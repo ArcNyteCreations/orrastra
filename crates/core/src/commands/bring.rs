@@ -118,6 +118,9 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     let piece = piece.with_ids(&new);
     edit.scene().add_groups(&piece);
 
+    for (id, action) in piece.actions().in_order() {
+        edit.put_action(id, action.as_ref().clone());
+    }
     let corner = piece
         .nodes()
         .iter()

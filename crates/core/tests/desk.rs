@@ -8,6 +8,7 @@ use orrastra_core::{
     Args, Ask, Camera, Desk, Drag, Edit, Pointer, Preferences, Run, State, Tool, Where, change, command, commands,
     search,
 };
+use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
 fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
@@ -52,9 +53,14 @@ fn id(state: &State, label: &str) -> Name {
         .clone()
 }
 
+/// From an object's shape to the world, at the first frame.
+fn world(scene: &Scene, id: &str) -> Matrix {
+    places(scene, Time::first(scene)).world(id).unwrap()
+}
+
 /// Where an object stands: the middle of a plain solid, in meters.
 fn center(state: &State, label: &str) -> V3 {
-    state.scene.world(&id(state, label)).unwrap().at
+    world(&state.scene, &id(state, label)).at
 }
 
 /// Everything a change is asked with, enough to run each command once.
@@ -85,6 +91,45 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("apply_rotation_scale", args([])),
         ("apply_all", args([])),
         ("geometry_to_origin", args([])),
+        ("set_frames", args([("start", 1.into()), ("end", 12.into())])),
+        ("insert_key", args([("frame", 1.0.into())])),
+        ("set_key", of("Pipe", "location.x", 2.0.into())),
+        ("set_in_between", args([("in_between", "bounce".into())])),
+        ("extend_keys", args([("how", "cycle".into())])),
+        ("shift_time", by(2.5.into())),
+        (
+            "delete_setting_key",
+            args([
+                ("object", "Pipe".into()),
+                ("param", "location.x".into()),
+                ("frame", 3.5.into()),
+            ]),
+        ),
+        ("delete_key", args([("frame", 3.5.into())])),
+        (
+            "set_channel",
+            args([
+                ("object", "Pipe".into()),
+                ("param", "scale.x".into()),
+                ("keys", "[[1, 1], [5, 2]]".into()),
+            ]),
+        ),
+        ("clear_keys", args([])),
+        ("add_empty", args([])),
+        ("select", objects("Empty,Pipe")),
+        ("add_constraint", args([("type", "child_of".into())])),
+        ("add_constraint", args([("type", "limit_location".into())])),
+        ("move_constraint", args([])),
+        ("mute_constraint", args([])),
+        ("clear_inverse", args([("constraint", "2".into())])),
+        ("set_inverse", args([("constraint", "2".into())])),
+        ("apply_constraint", args([("bake_keys", true.into())])),
+        ("remove_constraint", args([])),
+        ("parent_from_here", args([("frame", 4.0.into())])),
+        ("clear_parent_from_here", objects("Empty")),
+        ("bake_motion", args([])),
+        ("clear_constraints", args([])),
+        ("clear_keys", args([])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
@@ -272,7 +317,7 @@ fn corners(state: &State, object: &str) -> Vec<V3> {
     let scene = &state.scene;
     let id = id(state, object);
     let mut node = scene.objects().get(&id).unwrap().node().unwrap().clone();
-    let mut way = scene.world(&id).unwrap();
+    let mut way = world(scene, &id);
     loop {
         let now = scene.nodes().get(&node).unwrap();
         let three = |name: &str| now.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
@@ -409,7 +454,7 @@ fn origins_apply_and_parents_move_nothing() {
     assert!(why.contains("Pick the children first"), "{why}");
     go(&mut edit, "parent", under("Leaf", "Top"));
     let why = refused(&mut edit, "parent", under("Top", "Leaf"));
-    assert!(why.contains("Leaf is under Top"), "{why}");
+    assert!(why.contains("Leaf goes by Top"), "{why}");
 }
 
 /// Apply and Geometry to Origin on what isn't one plain solid of its own: joined, shared, and with keys on its size.
@@ -426,18 +471,12 @@ fn any_shape_takes_a_turn_and_an_even_scale() {
     go(&mut edit, "duplicate_linked", on("Cube"));
     let cube = edit.object(&id(&edit.state, "Cube.001")).unwrap();
     let keyed = cube.node().unwrap().clone();
-    let mut node = edit.node(&keyed).unwrap().all().clone();
-    node.set("anim", Value::read(r#"{"size.0": [[0, 1.0], [24, 2.0]]}"#).unwrap());
-    let text = edit.state.scene.write();
-    let Value::Map(mut top) = Value::read(&text).unwrap() else {
-        panic!()
-    };
-    let mut graph = top.map("graph").unwrap().clone();
-    let mut nodes = graph.map("nodes").unwrap().clone();
-    nodes.set(&keyed, Value::Map(node));
-    graph.set("nodes", Value::Map(nodes));
-    top.set("graph", Value::Map(graph));
-    *edit.scene() = Scene::read(&Value::Map(top).write()).unwrap();
+    let keys = [
+        ("node", Value::Text(keyed.clone())),
+        ("param", "size.x".into()),
+        ("keys", "[[0, 1.0], [24, 2.0]]".into()),
+    ];
+    go(&mut edit, "set_channel", args(keys));
     let all = ["Cube", "Cube.001", "Cube.002"];
     for (what, by) in [
         ("move", [2.0, 1.0, 0.0]),
@@ -547,7 +586,7 @@ fn tools_work_in_the_world_whatever_the_parent_is() {
         args([("by", [90.0, 0.0, 0.0].into()), ("about", [0.0, 1.0, 0.5].into())]),
     );
     // Worked out by hand: its X goes to Y and then up, its Y goes up and then to -Y.
-    let turn = edit.state.scene.world(&id(&edit.state, "Cube")).unwrap().turn;
+    let turn = world(&edit.state.scene, &id(&edit.state, "Cube")).turn;
     let by_hand = [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]];
     assert!(
         (0..9).all(|i| (turn[i / 3][i % 3] - by_hand[i / 3][i % 3]).abs() < 1e-9),
@@ -660,7 +699,7 @@ fn copies_and_joins_do_just_what_they_say() {
     go(&mut edit, "join", args([]));
     let solid = edit.node(&other).unwrap();
     let three = |name: &str| solid.setting(name).and_then(Value::numbers::<3>).unwrap();
-    let way = edit.state.scene.world(&into).unwrap();
+    let way = world(&edit.state.scene, &into);
     let own = Matrix {
         turn: turned(three("rotation")),
         at: three("center"),

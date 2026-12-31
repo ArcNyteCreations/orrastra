@@ -11,7 +11,7 @@ use anyhow::{Result, bail, ensure};
 use orrastra_geometry::{Domain, Evaluator, Formula, Ids, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, Given, Key, NodeCode, Reads, Sort, Time, Want, Wrong};
-use orrastra_scene::Scene;
+use orrastra_scene::{Scene, outside};
 
 use works::{Works, bytes, geometry, node, want, wire};
 

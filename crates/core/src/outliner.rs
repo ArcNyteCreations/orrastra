@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{Collection, Name, Object, Scene, Table, Value};
 
 use crate::{Job, State};
@@ -120,7 +121,8 @@ impl Filter {
             let shows = |what| object.is_some_and(|o| scene.shows(o, what));
             let animated = |o: &Object| {
                 let node = o.node().and_then(|n| scene.nodes().get(n));
-                o.moves() || node.is_some_and(|n| n.driven())
+                let driven = |all| !scene.driven(all).is_empty();
+                driven(o.all()) || node.is_some_and(|n| driven(n.all()))
             };
             let colored = |color: &Name| {
                 let mut line = scene.collection_line(if line.kind == RowKind::Collection {
@@ -525,11 +527,12 @@ impl std::fmt::Display for Hides {
     }
 }
 
-/// Every reason why an object is not seen in the view, the first to put right first.
-pub fn hidden_by(scene: &Scene, id: &Name) -> Vec<Hides> {
+/// Every reason why an object is not seen in the view at this moment, the first to put right first.
+pub fn hidden_by(scene: &Scene, time: Time, id: &Name) -> Vec<Hides> {
     let Some(object) = scene.objects().get(id) else {
         return vec![];
     };
+    let object = (at(time).object)(scene, id, object, time);
     let mut all = vec![];
     if !object.is("view") {
         all.push(Hides::Hidden);
@@ -554,7 +557,7 @@ pub fn hidden_by(scene: &Scene, id: &Name) -> Vec<Hides> {
     {
         all.push(first);
     }
-    if scene.world(id).is_some_and(|w| w.back().is_none()) {
+    if places(scene, time).world(id).is_some_and(|w| w.back().is_none()) {
         all.push(Hides::Flat);
     }
     all

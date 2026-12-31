@@ -129,7 +129,7 @@ impl Inside {
             self.objects_for = (self.objects_for.0 + 1, wanted);
             self.objects_found = Default::default();
             self.objects_found
-                .keep_up(&self.desk, "Search", (self.objects_for.0, 0), move |_, job| {
+                .keep_up(&self.desk, "Search", (self.objects_for.0, 0, 0), move |_, job| {
                     Named::find(&scene, query, job)
                 });
         }

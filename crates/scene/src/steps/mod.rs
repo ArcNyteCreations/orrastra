@@ -2,6 +2,7 @@
 //! One file for each time the form of a scene file changed. Each makes the form after it from the one before, on plain data, and
 //! never changes again: the scenes that were saved don't either.
 
+mod keys;
 mod old_app;
 
 pub(crate) use old_app::from_old_app;
@@ -10,7 +11,7 @@ use crate::{FORMAT, Map};
 
 /// From each form to the one after it, the first from 1 to 2. For each there is a scene in `tests/scenes`.
 const STEPS: [fn(Map) -> Map; FORMAT as usize - 1] = [
-    |scene| scene, // 2 only adds: big texts beside the file (`data`), a table of outside files (`outside`)
+    keys::from_1, // big texts beside the file (`data`) and the table of outside files (`outside`) came with 2 too, and only add
 ];
 
 /// Makes the newest form from an older one. One that is newer than ours stays as it is.

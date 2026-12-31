@@ -65,6 +65,7 @@ pub struct Results {
     /// The version of the scene they are for.
     pub version: u64,
     pub scene: Scene,
+    pub time: Time,
     /// Nothing more will come for this version.
     pub done: bool,
     pub all: HashMap<Want, Outcome>,
@@ -237,6 +238,7 @@ struct Round {
     number: u64,
     version: u64,
     scene: Scene,
+    time: Time,
     began: Instant,
     wants: Vec<(Want, Arc<Spec>)>,
     /// How much had to be worked out for it, and what of that is not done.
@@ -701,6 +703,7 @@ impl State {
             number,
             version,
             scene: plan.scene().clone(),
+            time: plan.time(),
             wants,
             began: Instant::now(),
             worked: needs.len(),
@@ -1128,6 +1131,7 @@ impl State {
             number: who.number,
             version: round.version,
             scene: round.scene.clone(),
+            time: round.time,
             done: round.needs.is_empty(),
             all,
             wrong,

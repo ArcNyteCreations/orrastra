@@ -9,7 +9,8 @@ use std::process::Command;
 use anyhow::Result;
 use orrastra_scene::data::{self, Data, clean_up};
 use orrastra_scene::{
-    FORMAT, How, Map, Name, Node, OLD_APP, Object, Scene, Value, Wire, kind, new_id, older, one_file, outside,
+    FORMAT, How, Map, Moment, Name, Node, OLD_APP, Object, Places, Scene, Time, Value, Wire, kind, new_id, node_at,
+    object_at, older, one_file, outside,
 };
 
 fn open(path: &Path) -> Result<Scene> {
@@ -82,6 +83,18 @@ fn as_it_was(text: &str) -> Vec<Said> {
         _ => Map::default(),
     };
     let (mut nodes, mut piles) = (take(&mut graph, "nodes"), Map::default());
+    // keys go back to the nodes they were on, and to the scene those of constraints
+    let actions = take(&mut graph, "actions");
+    let channels = |all: &Map| actions.map(all.text("action")?)?.map("channels").cloned();
+    for (id, node) in nodes.clone().iter() {
+        let Value::Map(mut node) = node.clone() else { panic!() };
+        if let Some(keys) = channels(&node) {
+            node.take("action");
+            node.set("anim", Value::Map(keys));
+            nodes.set(id, Value::Map(node));
+        }
+    }
+    let mut ruling = vec![];
     let mut wires = graph
         .take("links")
         .and_then(|l| Some(l.list()?.to_vec()))
@@ -90,6 +103,11 @@ fn as_it_was(text: &str) -> Vec<Said> {
         for (id, object) in take(&mut graph, part).iter() {
             let Value::Map(object) = object else { panic!() };
             let mut pile = piles.map(id).cloned().unwrap_or_default();
+            for (path, keys) in channels(object).iter().flat_map(|c| c.iter()) {
+                if let Some(path) = path.strip_prefix("constraints.") {
+                    ruling.push((format!("constraint:{id}/{path}").into(), keys.clone()));
+                }
+            }
             for (name, value) in object.iter() {
                 match (&**name, value) {
                     ("from", Value::Map(from)) => {
@@ -99,7 +117,10 @@ fn as_it_was(text: &str) -> Vec<Said> {
                         wires.extend(from.get("links").and_then(Value::list).unwrap_or_default().to_vec());
                     }
                     // what the place is made of is checked against the old app's own answers; the rest is new
-                    ("node" | "location" | "rotation" | "scale" | "origin" | "origin_rotation" | "label", _) => {}
+                    (
+                        "node" | "location" | "rotation" | "scale" | "origin" | "origin_rotation" | "label" | "action",
+                        _,
+                    ) => {}
                     ("view" | "render", Value::Bool(false)) => {} // a part of another object is hidden now
                     ("parent_inverse" | "parent_was" | "sets" | "collections", _) => {}
                     _ => pile.set(name, value.clone()),
@@ -107,6 +128,12 @@ fn as_it_was(text: &str) -> Vec<Said> {
             }
             piles.set(id, Value::Map(pile));
         }
+    }
+    if !ruling.is_empty() {
+        let keys = Value::Map(ruling.into_iter().collect());
+        let layers = Value::List([].into());
+        let keys = [("channels".into(), keys), ("layers".into(), layers)];
+        top.set("anim", Value::Map(keys.into_iter().collect()));
     }
     take(&mut graph, "sets");
     take(&mut graph, "collections");
@@ -126,6 +153,15 @@ fn as_it_was(text: &str) -> Vec<Said> {
     .iter()
     .map(said)
     .collect()
+}
+
+/// In the middle of what moves, without expressions.
+fn moment() -> Moment {
+    Moment {
+        time: Time { frame: 7.5, fps: 24.0 },
+        object: |scene, _, object, time| object_at(scene, object, time.frame, &mut |_, _, _| None),
+        node: |scene, _, node, time| node_at(scene, node, time.frame, &mut |_, _, _| None),
+    }
 }
 
 fn said_by(scene: &Scene) -> Said {
@@ -182,8 +218,9 @@ fn every_old_scene_opens_and_nothing_is_lost() {
             "{path:?}"
         );
         assert_eq!(said_by(&other.with_ids(&back)), said_by(&piece), "{path:?}");
+        let (mut here, mut there) = (Places::new(&scene, moment()), Places::new(&other, moment()));
         for id in &objects {
-            assert_eq!(other.world(&new[id]), scene.world(id), "{path:?}: {id}");
+            assert_eq!(there.world(&new[id]), here.world(id), "{path:?}: {id}");
         }
         for (name, node) in scene.nodes().iter() {
             if node.kind.is_empty() || node.kind.starts_with("asset.") {

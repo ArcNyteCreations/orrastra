@@ -7,7 +7,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_core::{Job, State, WhichStep};
+use orrastra_nodes::{Time, at};
 use orrastra_scene::{DIMENSIONS, Name, Object, Scene, Setting, Value, kind, object_settings};
+
+/// What it was worked out for: the version, the moment, the active object, and where the list of what is picked lies.
+pub type Asked = (u64, Time, Option<Name>, usize);
 
 /// How the settings of the active object compare with those of all others that are picked.
 #[derive(Default)]
@@ -36,15 +40,23 @@ impl Same {
         self.have.get(step).copied().unwrap_or(1)
     }
 
-    pub fn of(state: &State, job: &Job) -> Result<Same> {
-        let scene = &state.scene;
+    pub fn of(state: &State, time: Time, job: &Job) -> Result<Same> {
+        let (scene, at) = (&state.scene, at(time));
+        let object_now = |id: &Name| {
+            let (id, object) = scene.objects().full(id)?;
+            Some((at.object)(scene, id, object, time))
+        };
+        let node_now = |id: &Name| {
+            let (id, node) = scene.nodes().full(id)?;
+            Some((at.node)(scene, id, node, time))
+        };
         let mut new = Same {
             active: state.active.clone(),
             picked: state.picked.clone(),
             ..Same::default()
         };
-        let first = state.active.as_ref().and_then(|a| scene.objects().get(a));
-        let Some(first) = first else { return Ok(new) };
+        let first = state.active.as_ref().and_then(&object_now);
+        let Some(first) = first.as_deref() else { return Ok(new) };
         let steps = first.node().map_or(vec![], |n| WhichStep::all(scene, n));
         new.have = steps.iter().map(|(_, id)| (id.clone(), 1)).collect();
         let settings: Vec<&Setting> = object_settings()
@@ -56,9 +68,10 @@ impl Same {
             if i % 256 == 0 {
                 job.check()?;
             }
-            let seen = scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+            let other = object_now(id);
+            let seen = other.as_ref().is_some_and(|o| scene.shows(o, "view"));
             new.hidden += usize::from(!seen);
-            let Some(other) = scene.objects().get(id).filter(|_| Some(id) != state.active.as_ref()) else {
+            let Some(other) = other.as_deref().filter(|_| Some(id) != state.active.as_ref()) else {
                 continue;
             };
             for (s, own) in settings.iter().zip(&own) {
@@ -83,6 +96,9 @@ impl Same {
                 if Arc::ptr_eq(a, b) {
                     continue;
                 }
+                let (Some(a), Some(b)) = (node_now(mine), node_now(theirs)) else {
+                    continue;
+                };
                 for s in kind(&a.kind).iter().flat_map(|k| &k.settings) {
                     let of = |v: Option<&Value>| Some(v.unwrap_or(&s.default).clone());
                     new.compare(

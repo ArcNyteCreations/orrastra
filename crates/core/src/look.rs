@@ -67,10 +67,25 @@ pub struct Look {
     /// Set to play the speed trial; the window does it and clears it.
     pub trial: bool,
     pub quit: bool,
+    /// The frame that is shown. It can lie between two. None until a scene is there to say where it starts.
+    pub time: Option<f64>,
+    pub plays: bool,
+    /// Set to go to another frame; the window does it and clears it.
+    pub go: Option<Go>,
     /// The preferences are shown, in place of the scene.
     pub preferences: bool,
     /// Set to open one of these over the window; the window does it and clears it.
     pub opens: Option<Opens>,
+}
+
+/// Where in time to go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Go {
+    First,
+    Last,
+    By(f64),
+    /// To the next key of what is picked, or to the one before.
+    Key(bool),
 }
 
 /// What a command opens over the window.
@@ -373,6 +388,9 @@ impl Default for Look {
             trial: false,
             meter: false,
             quit: false,
+            time: None,
+            plays: false,
+            go: None,
             preferences: false,
             opens: None,
         }
@@ -469,7 +487,8 @@ impl Look {
             ("sidebar", self.sidebar.into()),
             ("tools", self.tools.into()),
         ];
-        Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect())
+        let frame = self.time.map(|t| ("frame", t.into()));
+        Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
     }
 
     /// Shows what a file says, as far as it makes sense. Whether it said where the views look.

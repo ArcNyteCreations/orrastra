@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Working on things that move: what a tool does shows at the frame the person is at, and nothing jumps at any other.
+
+use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_nodes::{Time, places};
+use orrastra_scene::{Matrix, Name, Object, Value};
+
+const LAST: i64 = 24;
+
+fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
+    all.into_iter().map(|(n, v)| (n.into(), v)).collect()
+}
+
+fn tried(edit: &mut Edit, frame: f64, id: &str, mut args: Args) -> Result<(), String> {
+    args.0.set("frame", frame.into());
+    let args = command(id).unwrap_or_else(|| panic!("no {id}")).ready(&args);
+    let before = edit.state.clone();
+    change(edit, id, &args).map_err(|e| {
+        edit.state = before;
+        format!("{e:#}")
+    })
+}
+
+fn go(edit: &mut Edit, frame: f64, id: &str, args: Args) {
+    tried(edit, frame, id, args).unwrap_or_else(|e| panic!("{id}: {e}"));
+}
+
+fn id(edit: &Edit, label: &str) -> Name {
+    edit.state.scene.called(label).next().unwrap().clone()
+}
+
+fn object(edit: &Edit, label: &str) -> Object {
+    Object::clone(edit.state.scene.objects().get(&id(edit, label)).unwrap())
+}
+
+/// Where a corner of an object's shape is at every frame: the shape's own steps count too.
+fn corner(edit: &Edit, label: &str) -> Vec<[f64; 3]> {
+    let (scene, id) = (&edit.state.scene, id(edit, label));
+    let node = object(edit, label).node().cloned();
+    let half = |frame: i64| {
+        let time = Time {
+            frame: frame as f64 / 2.0,
+            fps: 24.0,
+        };
+        let world = places(scene, time).world(&id).unwrap();
+        world.point(node.as_ref().map_or([0.0; 3], |node| in_shape(edit, node)))
+    };
+    (-6..=2 * LAST + 6).map(half).collect()
+}
+
+/// The corner of a Cube, through the steps that Apply put behind it.
+fn in_shape(edit: &Edit, node: &Name) -> [f64; 3] {
+    let scene = &edit.state.scene;
+    let (mut now, mut all) = (node.clone(), Matrix::NONE);
+    loop {
+        let one = scene.nodes().get(&now).unwrap();
+        let three = |s: &str| one.setting(s).and_then(Value::numbers::<3>).unwrap();
+        if &*one.kind == "field_box" {
+            let turn = Matrix {
+                turn: orrastra_scene::turned(three("rotation")),
+                at: three("center"),
+            };
+            return all.of(&turn).point(three("size").map(|x| x / 2.0));
+        }
+        let size = one.setting("scale").and_then(Value::number).unwrap();
+        let turn = orrastra_scene::turned(three("rotate")).map(|r| r.map(|x| x * size));
+        all = all.of(&Matrix {
+            turn,
+            at: three("translate"),
+        });
+        let before = scene.wires_in(&now).next().unwrap().from.clone();
+        now = before;
+    }
+}
+
+fn same(a: &[[f64; 3]], b: &[[f64; 3]], what: &str) {
+    for (i, (a, b)) in a.iter().zip(b).enumerate() {
+        let far = (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f64::max);
+        assert!(far < 1e-5, "{what}: {far} away at frame {}", i as f64 / 2.0 - 3.0);
+    }
+}
+
+/// A Cube that goes from here to there, turns about Z and grows, with an Empty that goes along.
+fn moving() -> Edit {
+    let mut edit = Edit::new(State::default());
+    let of = |param: &str, value: Value| args([("object", "Cube".into()), ("param", param.into()), ("value", value)]);
+    go(&mut edit, 0.0, "add_cube", args([]));
+    go(&mut edit, 0.0, "insert_key", args([]));
+    go(
+        &mut edit,
+        10.0,
+        "set_object_param",
+        of("location", [2.0, 1.0, 0.5].into()),
+    );
+    go(
+        &mut edit,
+        24.0,
+        "set_object_param",
+        of("rotation", [0.0, 0.0, 270.0].into()),
+    );
+    go(&mut edit, 24.0, "set_object_param", of("scale", [2.0, 2.0, 2.0].into()));
+    go(&mut edit, 0.0, "add_empty", args([]));
+    go(
+        &mut edit,
+        5.0,
+        "parent",
+        args([("objects", "Empty".into()), ("to", "Cube".into())]),
+    );
+    edit
+}
+
+#[test]
+fn what_is_done_at_a_frame_becomes_a_key_there() {
+    let mut edit = moving();
+    let before = corner(&edit, "Cube");
+    let bare = object(&edit, "Cube");
+    go(
+        &mut edit,
+        10.0,
+        "move",
+        args([("objects", "Cube".into()), ("by", [0.0, 0.0, 3.0].into())]),
+    );
+    let after = corner(&edit, "Cube");
+    assert!(
+        (after[26][2] - before[26][2] - 3.0).abs() < 1e-9,
+        "it is where it was put, at frame 10"
+    );
+    assert_eq!(after[6], before[6], "the key at 0 is as it was");
+    assert_eq!(object(&edit, "Cube"), bare, "what is typed is left alone");
+}
+
+/// Layers lie over the keys: what the hand does has to show through them, or it is refused.
+#[test]
+fn a_change_under_a_layer_ends_where_it_was_put() {
+    let mut base = moving();
+    let cube = id(&base, "Cube");
+    let action = object(&base, "Cube").action().unwrap().clone();
+    let layers = |mode: &str, weight: f64| {
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 2}}, "graph": {{"actions": {{"a": {{"layers": [{{"id": "l",
+            "mode": "{mode}", "weight": {weight}, "channels": {{"location.x": [[0, 4.0, "linear"]], "delta_scale.x": [[0, 0.5, "linear"]]}}}}]}}}}}}}}"#
+        );
+        let scene = orrastra_scene::Scene::read(&text).unwrap();
+        scene.actions().get("a").unwrap().all().get("layers").unwrap().clone()
+    };
+    let now = |edit: &Edit, frame: f64, setting: &str| {
+        let scene = &edit.state.scene;
+        let time = Time { frame, fps: 24.0 };
+        let object =
+            (orrastra_nodes::at(time).object)(scene, &cube, scene.objects().get(&cube).unwrap(), time).into_owned();
+        object.setting(setting).and_then(Value::numbers::<3>).unwrap()
+    };
+    let of = |param: &str, value: Value| args([("object", "Cube".into()), ("param", param.into()), ("value", value)]);
+    let bare = Object::clone(&object(&base, "Cube"));
+    for (mode, weight) in [("add", 0.5), ("replace", 0.25), ("replace", 1.0)] {
+        let mut all = base.state.scene.actions().get(&action).unwrap().all().clone();
+        all.set("layers", layers(mode, weight));
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 2}}, "graph": {{"actions": {{"a": {}}}}}}}"#,
+            Value::Map(all).write_short()
+        );
+        let read = orrastra_scene::Scene::read(&text).unwrap();
+        let new = orrastra_scene::Action::clone(read.actions().get("a").unwrap());
+        base.scene().set_action(&action, Some(new));
+        // with keys below the layer, and without any
+        for (setting, to) in [("location", [7.0, 1.0, 2.0]), ("delta_scale", [3.0, 1.0, 2.0])] {
+            let mut edit = Edit::new(base.state.clone());
+            let did = tried(&mut edit, 5.0, "set_object_param", of(setting, to.into()));
+            if weight == 1.0 {
+                assert!(did.unwrap_err().contains("A layer takes the place"));
+                continue;
+            }
+            did.unwrap();
+            let is = now(&edit, 5.0, setting);
+            assert!(
+                (0..3).all(|i| (is[i] - to[i]).abs() < 1e-9),
+                "{mode} {weight} {setting}: {is:?}"
+            );
+            // a key where there was none changes nothing
+            go(
+                &mut edit,
+                5.0,
+                "set_key",
+                args([("object", "Cube".into()), ("param", setting.into())]),
+            );
+            let is = now(&edit, 5.0, setting);
+            assert!(
+                (0..3).all(|i| (is[i] - to[i]).abs() < 1e-9),
+                "key: {mode} {weight} {setting}: {is:?}"
+            );
+        }
+    }
+    assert_eq!(object(&base, "Cube"), bare);
+}
+
+#[test]
+fn a_new_origin_or_apply_moves_nothing_at_any_frame() {
+    let on = |what: &str| args([("objects", "Cube".into()), ("bake_keys", (what == "bake").into())]);
+    for id in [
+        "apply_scale",
+        "apply_rotation",
+        "apply_rotation_scale",
+        "apply_all",
+        "to_deltas",
+        "set_origin",
+    ] {
+        let mut edit = moving();
+        let (cube, empty) = (corner(&edit, "Cube"), corner(&edit, "Empty"));
+        let mut given = on("");
+        if id == "set_origin" {
+            given.0.set("at", [0.5, 0.0, 0.0].into());
+        }
+        // moving the keys along is enough where the origin stays; elsewhere it says so, and asks for one on each frame
+        if let Err(why) = tried(&mut edit, 7.0, id, given.clone()) {
+            assert!(["apply_all", "set_origin"].contains(&id), "{id}: {why}");
+            assert!(
+                why.contains("Cube has keys on its") && why.contains("A Key on Each Frame"),
+                "{why}"
+            );
+            given.0.set("bake_keys", true.into());
+            go(&mut edit, 7.0, id, given);
+            // between two keys it is a hair off, so whole frames are looked at
+            let whole = |all: &[[f64; 3]]| all.iter().skip(6).step_by(2).take(25).copied().collect::<Vec<_>>();
+            same(&whole(&cube), &whole(&corner(&edit, "Cube")), id);
+            same(&whole(&empty), &whole(&corner(&edit, "Empty")), id);
+        } else {
+            same(&cube, &corner(&edit, "Cube"), id);
+            same(&empty, &corner(&edit, "Empty"), id);
+        }
+        if id == "apply_rotation_scale" {
+            let time = Time { frame: 7.0, fps: 24.0 };
+            let cube = self::id(&edit, "Cube");
+            let now = places(&edit.state.scene, time).object(&cube).unwrap().transform();
+            assert!(
+                now.scale.iter().all(|x| (x - 1.0).abs() < 1e-9),
+                "applied where the person is"
+            );
+        }
+    }
+}
+
+#[test]
+fn who_goes_by_whom_in_a_circle_is_refused_in_words() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_sphere", args([]));
+    let to = |object: &str, to: &str| {
+        args([
+            ("object", object.into()),
+            ("type", "track_to".into()),
+            ("to", to.into()),
+        ])
+    };
+    go(&mut edit, 0.0, "add_constraint", to("Sphere", "Empty"));
+    let why = tried(&mut edit, 0.0, "add_constraint", to("Cube", "Sphere")).unwrap_err();
+    assert_eq!(
+        why,
+        "Cube can't go by Sphere, which goes by it already: Sphere goes by Empty goes by Cube"
+    );
+    let parent = |object: &str, to: &str| args([("objects", object.into()), ("to", to.into())]);
+    let why = tried(&mut edit, 0.0, "parent", parent("Cube", "Sphere")).unwrap_err();
+    assert!(why.contains("Sphere goes by Empty goes by Cube"), "{why}");
+    assert!(tried(&mut edit, 9.0, "parent_from_here", parent("Cube", "Sphere")).is_err());
+}
+
+#[test]
+fn constraints_can_be_let_go_without_a_jump() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_sphere", args([]));
+    go(
+        &mut edit,
+        0.0,
+        "move",
+        args([("objects", "Sphere".into()), ("by", [0.0, 3.0, 0.0].into())]),
+    );
+    let still = corner(&edit, "Empty")[20];
+    let at = |edit: &Edit, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        places(&edit.state.scene, time).frame(&id(edit, "Sphere")).unwrap().at
+    };
+    let before = at(&edit, 7.0);
+    let of = [
+        ("object", "Sphere".into()),
+        ("type", "child_of".into()),
+        ("to", "Cube".into()),
+    ];
+    go(&mut edit, 7.0, "add_constraint", args(of));
+    let now = at(&edit, 7.0);
+    assert!(
+        (0..3).all(|k| (now[k] - before[k]).abs() < 1e-9),
+        "it goes along from where it is"
+    );
+    let goes: Vec<_> = (0..=LAST).map(|f| at(&edit, f as f64)).collect();
+    assert!((0..3).any(|k| (goes[0][k] - goes[24][k]).abs() > 0.5));
+    // let go for good, every frame as it was
+    let mut free = Edit::new(edit.state.clone());
+    go(
+        &mut free,
+        7.0,
+        "set_frames",
+        args([("start", 0.into()), ("end", LAST.into())]),
+    );
+    go(
+        &mut free,
+        7.0,
+        "apply_constraint",
+        args([("object", "Sphere".into()), ("bake_keys", true.into())]),
+    );
+    assert!(object(&free, "Sphere").constraints().next().is_none());
+    same(
+        &goes,
+        &(0..=LAST).map(|f| at(&free, f as f64)).collect::<Vec<_>>(),
+        "each frame has a key",
+    );
+    // a parent that lets go on the way: before it as it was, after it still
+    go(
+        &mut edit,
+        7.0,
+        "clear_parent_from_here",
+        args([("objects", "Empty".into())]),
+    );
+    let empty = corner(&edit, "Empty");
+    assert_eq!(empty[20], empty[50], "still from frame 7 on");
+    same(&[empty[20]], &[still], "let go where it was");
+}
+
+#[test]
+fn keys_go_with_what_has_them() {
+    let mut edit = moving();
+    let before = corner(&edit, "Cube");
+    go(&mut edit, 3.0, "duplicate", args([("objects", "Cube".into())]));
+    same(&before, &corner(&edit, "Cube.001"), "a copy moves the same way");
+    go(
+        &mut edit,
+        3.0,
+        "move",
+        args([("objects", "Cube.001".into()), ("by", [5.0, 0.0, 0.0].into())]),
+    );
+    same(&before, &corner(&edit, "Cube"), "and has keys of its own");
+    go(&mut edit, 3.0, "shift_time", args([("by", 1.5.into())]));
+    let later = corner(&edit, "Cube");
+    same(&before[..40], &later[3..43], "all of it later, also between frames");
+    go(&mut edit, 3.0, "delete", args([("objects", "Cube.001".into())]));
+    assert_eq!(edit.state.scene.actions().len(), 1, "its keys went with it");
+    // a node's number too
+    let node = object(&edit, "Cube").node().cloned().unwrap();
+    let key = |value: f64| {
+        args([
+            ("node", Value::Text(node.clone())),
+            ("param", "corner_radius".into()),
+            ("value", value.into()),
+        ])
+    };
+    go(&mut edit, 0.0, "set_key", key(0.1));
+    go(&mut edit, 8.0, "set_node_param", key(0.3));
+    let at = |edit: &Edit, frame: f64| {
+        let scene = &edit.state.scene;
+        let (kind, node) = (
+            orrastra_scene::kind("field_box").unwrap(),
+            scene.nodes().get(&node).unwrap(),
+        );
+        let time = Time { frame, fps: 24.0 };
+        orrastra_nodes::setting_at(scene, node, kind.setting("corner_radius").unwrap(), time, &mut vec![]).number()
+    };
+    assert_eq!([0.0, 4.0, 8.0].map(|f| at(&edit, f)), [Some(0.1), Some(0.2), Some(0.3)]);
+    let why = tried(
+        &mut edit,
+        4.0,
+        "set_key",
+        args([("node", Value::Text(node.clone())), ("param", "nothing".into())]),
+    );
+    assert_eq!(why.unwrap_err(), "There is no setting nothing here");
+}
+
+/// Whatever way a setting is changed, a number of it that has keys gets one. Scripts call the numbers what the panel calls them.
+#[test]
+fn many_change_at_once_with_keys_or_without() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_cube", args([]));
+    let (one, other) = (id(&edit, "Cube"), id(&edit, "Cube.001"));
+    let both = || Value::List([Value::Text(one.clone()), Value::Text(other.clone())].into());
+    let of = |object: Value, param: &str, value: Value, how: &str| {
+        args([
+            ("object", object),
+            ("param", param.into()),
+            ("value", value),
+            ("how", how.into()),
+        ])
+    };
+    let at = |edit: &Edit, id: &Name, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        places(&edit.state.scene, time).world(id).unwrap().at
+    };
+    let before = [at(&edit, &one, 0.0), at(&edit, &other, 0.0)];
+    go(
+        &mut edit,
+        10.0,
+        "set_object_param",
+        of(both(), "location.z", 1.0.into(), "add"),
+    );
+    assert_eq!(at(&edit, &one, 10.0), [2.0, 1.0, 1.5]);
+    assert_eq!(at(&edit, &one, 0.0), before[0], "its key at 0 is as it was");
+    assert_eq!(
+        at(&edit, &other, 0.0)[2],
+        before[1][2] + 1.0,
+        "it has no keys and gets none"
+    );
+
+    // a turn is written with W first, and so its first number is W
+    let turn = |edit: &Edit, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        let object = object(edit, "Cube.001");
+        let now = (orrastra_nodes::at(time).object)(&edit.state.scene, &other, &object, time);
+        now.setting("rotation_quaternion").unwrap().numbers::<4>().unwrap()
+    };
+    let other_one = || Value::Text(other.clone());
+    go(
+        &mut edit,
+        0.0,
+        "set_object_param",
+        of(other_one(), "rotation_mode", "QUATERNION".into(), "set"),
+    );
+    for (frame, x) in [(0.0, 0.0), (10.0, 0.5)] {
+        let key = args([
+            ("object", other_one()),
+            ("param", "rotation_quaternion.x".into()),
+            ("value", x.into()),
+        ]);
+        go(&mut edit, frame, "set_key", key);
+    }
+    assert_eq!(turn(&edit, 0.0), [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(turn(&edit, 10.0), [1.0, 0.5, 0.0, 0.0]);
+    let mode = of(other_one(), "rotation_mode", "XYZ".into(), "set");
+    let no = tried(&mut edit, 0.0, "set_object_param", mode).unwrap_err();
+    assert!(no.contains("keys on its rotation"), "{no}");
+
+    // a constraint's settings go the same way
+    let limit = args([("object", other_one()), ("type", "limit_location".into())]);
+    go(&mut edit, 0.0, "add_constraint", limit);
+    let constraint = object(&edit, "Cube.001").constraints().next().unwrap().id().to_string();
+    let influence = format!("constraints.{constraint}.influence");
+    go(
+        &mut edit,
+        0.0,
+        "set_object_param",
+        of(other_one(), &influence, 0.5.into(), "times"),
+    );
+    let now = object(&edit, "Cube.001").constraints().next().unwrap();
+    assert_eq!(now.setting("influence"), Some(&Value::Real(0.5)));
+
+    // a lock holds, for keys too
+    let lock = args([("object", Value::Text(one.clone())), ("param", "location".into())]);
+    go(&mut edit, 0.0, "lock_object_param", lock);
+    let key = args([
+        ("object", Value::Text(one.clone())),
+        ("param", "location.x".into()),
+        ("value", 9.0.into()),
+    ]);
+    let no = tried(&mut edit, 5.0, "set_key", key).unwrap_err();
+    assert!(no.contains("locked"), "{no}");
+}
+
+/// What stands still and is not what was typed under the keys has to be kept too.
+#[test]
+fn baking_keeps_a_turn_that_stands_still() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, 0.0, "add_cube", args([]));
+    go(&mut edit, 0.0, "insert_key", args([]));
+    let turn = args([
+        ("object", "Cube".into()),
+        ("param", "rotation".into()),
+        ("value", [0.0, 0.0, 60.0].into()),
+    ]);
+    go(&mut edit, 0.0, "set_object_param", turn);
+    let before = corner(&edit, "Cube");
+    go(&mut edit, 0.0, "bake_motion", args([]));
+    same(&before, &corner(&edit, "Cube"), "baked");
+}

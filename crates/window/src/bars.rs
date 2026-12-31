@@ -36,6 +36,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_nodes" => look.panel == Some(Panel::Nodes),
         "toggle_python" => look.panel == Some(Panel::Python),
         "toggle_meter" => look.meter,
+        "play" => look.plays,
         _ => return is_on_in_view(look, id),
     })
 }
