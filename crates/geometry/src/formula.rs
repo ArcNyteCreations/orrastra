@@ -355,11 +355,19 @@ impl Formula {
 
     /// What a look at the whole geometry gives, a formula for each of its columns. It gets `asks` to read.
     pub fn look<const N: usize>(how: impl Look + 'static, asks: Vec<Formula>, kinds: [ValueKind; N]) -> [Formula; N] {
+        let mut all = Formula::looks(how, asks, &kinds).into_iter();
+        std::array::from_fn(|_| all.next().expect("one for each kind"))
+    }
+
+    /// The same for a number of columns that isn't known before.
+    pub fn looks(how: impl Look + 'static, asks: Vec<Formula>, kinds: &[ValueKind]) -> Vec<Formula> {
         let asked = Shared(Arc::new(Asked {
             how: Arc::new(how),
             asks,
         }));
-        std::array::from_fn(|i| Formula::new(Step::Look(asked.clone(), i), kinds[i].size(), kinds[i]))
+        let each = kinds.iter().enumerate();
+        each.map(|(i, kind)| Formula::new(Step::Look(asked.clone(), i), kind.size(), *kind))
+            .collect()
     }
 
     pub fn kind(&self) -> ValueKind {
@@ -368,6 +376,14 @@ impl Formula {
 
     pub fn size(&self) -> usize {
         self.term.size
+    }
+
+    /// Its name, when it is an attribute as it is.
+    pub fn is_attribute(&self) -> Option<&str> {
+        match &self.term.step {
+            Step::Attribute(name, _) => Some(name),
+            _ => None,
+        }
     }
 
     /// Fails when it can't be worked out, or has become too long to work with.

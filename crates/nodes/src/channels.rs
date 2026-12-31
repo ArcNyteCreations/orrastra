@@ -3,32 +3,36 @@
 
 use std::borrow::Cow;
 
-use orrastra_scene::{Channel, Kind, Map, Moment, Name, Node, Places, Range, Scene, Setting, Value, kind, value_at};
+use orrastra_scene::{Channel, Kind, Moment, Node, Places, Range, Scene, Setting, User, Value, kind, value_at};
 
 use crate::Time;
+use crate::expressions::{Thing, said};
 
-/// What a setting of a node is at this moment. `reads` gets the other nodes an expression looked at: when one of them changes,
+/// What a setting of a node is at this moment. `id` is what the scene calls it. `reads` gets the nodes and objects an expression looked at: when one of them changes,
 /// this is asked again, though no wire joins the two. The key of a result holds the values, and so all they came from.
-pub fn setting_at(scene: &Scene, node: &Node, setting: &Setting, time: Time, reads: &mut Vec<Name>) -> Value {
+pub fn setting_at(
+    scene: &Scene,
+    id: &str,
+    node: &Node,
+    setting: &Setting,
+    time: Time,
+    mut reads: Option<&mut Vec<User>>,
+) -> Value {
     let typed = node.setting(&setting.id).unwrap_or(&setting.default);
     let action = node.action().and_then(|a| scene.actions().get(a));
     if action.is_none() && node.all().map("expr").is_none() {
         return typed.clone();
     }
-    let mut says =
-        |channel: &str, frame: f64, value: f64| said(scene, node.all(), channel, Time { frame, ..time }, value, reads);
+    let mut says = |channel: &str, frame: f64, value: f64| {
+        let time = Time { frame, ..time };
+        said(scene, id, Thing::Node(node), channel, time, value, reads.as_deref_mut())?.ok()
+    };
     let now = value_at(action.map(|a| &**a), &setting.id, typed, time.frame, &mut says);
     fitted(setting, now, typed)
 }
 
-/// What the expression of a channel makes of the value it has without. None when it has none.
-fn said(_scene: &Scene, all: &Map, channel: &str, _time: Time, _value: f64, _reads: &mut Vec<Name>) -> Option<f64> {
-    let _text = all.map("expr")?.text(channel)?;
-    None // piece 8 works it out
-}
-
 /// A curve can swing over what a setting takes: it stops there, as a hand does.
-fn fitted(setting: &Setting, now: Value, typed: &Value) -> Value {
+pub(crate) fn fitted(setting: &Setting, now: Value, typed: &Value) -> Value {
     let one = |r: &Range, v: &Value| {
         let x = v.number().unwrap_or_default().clamp(r.min, r.max.max(r.min));
         if r.whole {
@@ -62,20 +66,21 @@ pub(crate) fn moves(scene: &Scene, node: &Node) -> bool {
 pub fn at(time: Time) -> Moment {
     Moment {
         time,
-        object: |scene, _, object, time| {
+        object: |scene, id, object, time| {
             let mut says = |channel: &str, frame: f64, value: f64| {
-                said(scene, object.all(), channel, Time { frame, ..time }, value, &mut vec![])
+                let time = Time { frame, ..time };
+                said(scene, id, Thing::Object(object), channel, time, value, None)?.ok()
             };
             orrastra_scene::object_at(scene, object, time.frame, &mut says)
         },
-        node: |scene, _, node, time| {
+        node: |scene, id, node, time| {
             let driven = scene.driven(node.all());
             let Some(kind) = kind(&node.kind).filter(|_| !driven.is_empty()) else {
                 return Cow::Borrowed(node);
             };
             let mut now = node.clone();
             for setting in driven.iter().filter_map(|s| kind.setting(s)) {
-                now.set(&setting.id, setting_at(scene, node, setting, time, &mut vec![]));
+                now.set(&setting.id, setting_at(scene, id, node, setting, time, None));
             }
             Cow::Owned(now)
         },

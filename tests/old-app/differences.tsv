@@ -5,6 +5,34 @@ value_curve	wired with whole numbers	A half yes is no yes and 0.1 is no whole nu
 value_curve	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 value_mix	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
 value_mix	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+text_names	wired	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	of = attributes	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	on = anything	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	on = point	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = anything	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = number	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	type = vector	Attributes are kept by name, so a list of their names goes by the alphabet
+text_names	frames	Attributes are kept by name, so a list of their names goes by the alphabet
+text_format	frames	The sine of 1 is 0.84147098: ours is the nearest number of 32 bits, the old one the next
+near_blur	wired with matrices	The old app made each row of a mixed matrix as long as 1, as if it were a rotation
+near_ray	wired with matrices	The old app made each row of a mixed matrix as long as 1, as if it were a rotation
+near_surface	wired with matrices	The old app made each row of a mixed matrix as long as 1, as if it were a rotation
+near_on	wired with yes or no	Half a yes counts as yes, and a whole number stays whole
+near_on	wired with whole numbers	Half a yes counts as yes, and a whole number stays whole
+near_neighbour	frames	All rows ask for the same place, so all are as near: ours takes the first
+near_uv	wired with matrices	The old app made each row of a mixed matrix as long as 1, as if it were a rotation
+near_element	on = vertex	The nearest place is on the edge of two faces: ours takes the first of them
+near_element	on = prim	The nearest place is on the edge of two faces: ours takes the first of them
+curve_sample	wired with matrices	The old app made each row of a mixed matrix as long as 1, as if it were a rotation
+edge_paths	nothing wired in	Two ways cost the same: ours takes the one by the lower point
+material_info	wired	The number of a material is whole: on a point between two materials ours is one of them, not their mean
+material_info	something wired in	The number of a material is whole: on a point between two materials ours is one of them, not their mean
+material_info	material = glass	The number of a material is whole: on a point between two materials ours is one of them, not their mean
+material_info	material = nobody	The number of a material is whole: on a point between two materials ours is one of them, not their mean
+material_info	frames	The number of a material is whole: on a point between two materials ours is one of them, not their mean
+curve_sample	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+curve_sample	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+volume_slope	frames	What is 0 across is 0.0000005 beside 3.3 the other ways, as numbers of 32 bits have it
 field_filter	filter = smooth	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
 field_filter	steps = 3	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
 field_filter	filter = laplacian	Close to a cut the old app's distances are a little short, and the blur spreads that.

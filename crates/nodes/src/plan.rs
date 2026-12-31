@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Frames, Name, Node, NodeKind, Scene, Value, kind, still_frames};
+use orrastra_scene::{Frames, Map, Name, Node, NodeKind, Scene, User, Value, kind, still_frames};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
@@ -42,6 +42,9 @@ pub(crate) enum How {
         id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
+        camera: Option<Map>,
+        /// When the name of a file comes in by a wire.
+        names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
     },
@@ -112,8 +115,12 @@ pub(crate) struct Plan {
     held: HashMap<Name, Vec<(u64, Arc<Spec>)>>,
     /// Those that change with the frame, and the frames at which they are as they were found.
     timed: HashMap<Name, Frames>,
-    /// By node: whose expressions read its settings.
-    read_by: HashMap<Name, HashSet<Name>>,
+    /// Those that see through the camera.
+    viewers: HashSet<Name>,
+    /// Those that get the name of a file by a wire.
+    named: HashSet<Name>,
+    /// By node or object: whose expressions read its settings, or looked for it in vain.
+    read_by: HashMap<User, HashSet<Name>>,
 }
 
 impl Plan {
@@ -124,6 +131,8 @@ impl Plan {
             found: HashMap::new(),
             held: HashMap::new(),
             timed: HashMap::new(),
+            viewers: HashSet::new(),
+            named: HashSet::new(),
             read_by: HashMap::new(),
         }
     }
@@ -148,6 +157,12 @@ impl Plan {
             changed.extend(others.map(|(name, _)| name));
             self.held.clear();
         }
+        if camera(&self.within.scene) != camera(&scene) {
+            changed.extend(self.viewers.drain());
+        }
+        if self.within.scene.home() != scene.home() {
+            changed.extend(self.named.drain());
+        }
         // a wire of a node that is new or of another type now may have led nowhere before
         let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
         let other = changed
@@ -156,6 +171,15 @@ impl Plan {
         let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
         let after: Vec<Name> = after.collect();
         changed.extend(after);
+        let old = &self.within.scene;
+        let other = self.read_by.keys().filter(|read| match read {
+            User::Object(id) => object(old, id) != object(&scene, id),
+            _ => false, // nodes are among those that differ
+        });
+        let other: Vec<User> = other.cloned().collect();
+        for object in other {
+            changed.extend(self.read_by.remove(&object).into_iter().flatten());
+        }
         (self.within.scene, self.within.time) = (scene, time);
         self.forget(changed);
     }
@@ -172,7 +196,7 @@ impl Plan {
     /// Looks at these and all that hangs on them anew, the next time somebody asks.
     fn forget(&mut self, mut changed: Vec<Name>) {
         while let Some(name) = changed.pop() {
-            let readers = self.read_by.remove(&name).into_iter().flatten();
+            let readers = self.read_by.remove(&User::Node(name.clone())).into_iter().flatten();
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
@@ -271,7 +295,7 @@ impl Plan {
         let kind = kind(&node.kind).expect("it has code");
         let setting = |id: &str| {
             let setting = kind.setting(id).expect("a setting of this type");
-            setting_at(&self.within.scene, node, setting, time, &mut vec![])
+            setting_at(&self.within.scene, name, node, setting, time, None)
         };
         let held = frame(&setting, time);
         let same = held == self.within.time.frame;
@@ -347,7 +371,7 @@ impl Plan {
         let settings = kind
             .settings
             .iter()
-            .map(|s| setting_at(scene, node, s, now, &mut reads));
+            .map(|s| setting_at(scene, name, node, s, now, Some(&mut reads)));
         let settings: Vec<Value> = settings.collect();
         let muted = is_muted(node);
         let changes = moves(scene, node);
@@ -368,8 +392,13 @@ impl Plan {
                     let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
                     time = Some(now.at(frame.unwrap_or(now.frame)));
                 }
-                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) => {}
+                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera => {}
             }
+        }
+        let sees = !muted && code.reads.contains(&Reads::Camera);
+        let camera = if sees { camera(scene) } else { None };
+        if sees {
+            self.viewers.insert(name.clone());
         }
         let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
@@ -406,10 +435,14 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if let Some(camera) = &camera {
+            key.text(&Value::Map(camera.clone()).write_short());
+        }
         if let Some(id) = &id {
             key.text(id);
         }
         if by_wire {
+            self.named.insert(name.clone());
             // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
             static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -441,6 +474,8 @@ impl Plan {
             id,
             frame: now.frame,
             files,
+            camera,
+            names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
                 Box::new(Within {
                     time: now,
@@ -470,6 +505,26 @@ impl Plan {
             frames,
         }
     }
+}
+
+/// An object and its keys, by address: other ones may say something else.
+fn object(scene: &Scene, id: &Name) -> [Option<*const ()>; 2] {
+    let object = scene.objects().get(id);
+    let action = object.and_then(|o| scene.actions().get(o.action()?));
+    [
+        object.map(|o| Arc::as_ptr(o).cast()),
+        action.map(|a| Arc::as_ptr(a).cast()),
+    ]
+}
+
+/// The camera of the render settings, with the size of the picture it makes.
+fn camera(scene: &Scene) -> Option<Map> {
+    let render = scene.top("render")?.map()?;
+    let mut camera = render.map("camera")?.clone();
+    for size in ["width", "height"] {
+        camera.set(size, render.get(size)?.clone());
+    }
+    Some(camera)
 }
 
 /// What comes into a node: which input, the node its wire comes from, and by which output.

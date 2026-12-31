@@ -6,6 +6,8 @@
 mod expression;
 mod point_code;
 mod reader;
+#[cfg(test)]
+mod tests;
 mod words;
 
 pub use expression::Expression;

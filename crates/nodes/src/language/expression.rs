@@ -114,6 +114,17 @@ impl Expression {
         Ok(made)
     }
 
+    /// The settings it reads, as `ch("...")` names them.
+    pub fn looks_at(&self) -> impl Iterator<Item = &str> {
+        self.pieces.iter().filter_map(|(piece, _)| match piece {
+            Piece::Call(name, parts) if name == "ch" => match &self.pieces[parts[0]].0 {
+                Piece::Text(name) => Some(&**name),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
     /// Whether it gives something else at another time by itself. What the settings do that it looks at is not counted.
     pub fn moves(&self) -> bool {
         let timed = |piece: &Piece| matches!(piece, Piece::Name(name) if name == "F" || name == "T");

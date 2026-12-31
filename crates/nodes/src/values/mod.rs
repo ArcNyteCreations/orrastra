@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Nodes that make values. Each gives formulas; the numbers come when somebody uses them.
 
+mod bundles;
 mod choices;
 mod code;
 mod colors;
+mod curves;
+mod functions;
+mod lists;
 mod maths;
+mod near;
+mod pictures;
 mod rotations;
+mod scene;
+mod sounds;
 mod sources;
+mod surfaces;
+mod texts;
 mod textures;
+mod volumes;
+mod writing;
 
 use anyhow::Result;
 use orrastra_geometry::{Compare, Formula, ValueKind};
@@ -17,13 +29,24 @@ use crate::{Call, Data, NodeCode, Reads, Sort};
 pub(crate) use rotations::{identity, taken_apart};
 
 pub(crate) const CODES: &[&[NodeCode]] = &[
+    bundles::CODES,
     choices::CODES,
     code::CODES,
     colors::CODES,
+    curves::CODES,
+    functions::CODES,
+    lists::CODES,
     maths::CODES,
+    near::CODES,
+    pictures::CODES,
     rotations::CODES,
+    scene::CODES,
+    sounds::CODES,
     sources::CODES,
+    surfaces::CODES,
+    texts::CODES,
     textures::CODES,
+    volumes::CODES,
 ];
 
 type Work = fn(&Call) -> Result<Vec<Data>>;

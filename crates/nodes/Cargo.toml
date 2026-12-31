@@ -12,6 +12,7 @@ blake3 = "1"
 bytemuck.workspace = true
 harfrust = "0.16" # fonts
 i_triangle = "0.54" # flat areas
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 libm = "0.2" # the same digits on every system
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
