@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the programs share with us, byte for byte: the other half of shaders/paths.slang, subject.slang, camera.slang and engine.slang.
+
+use bytemuck::{Pod, Zeroable};
+use orrastra_field::V3;
+
+/// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
+pub(crate) const PATH: u64 = 112;
+pub(crate) const SHADOW_RAY: u64 = 68;
+pub(crate) const SUM: u64 = 48;
+pub(crate) const GIVEN: u64 = 32;
+
+/// The sums of a pixel: light from a lamp or the sky, light that came over other surfaces, and three that nothing gives yet.
+pub(crate) const SUMS: usize = 5;
+pub(crate) const USED: [usize; 2] = [0, 1];
+
+macro_rules! shared {
+    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty,)* }) => {
+        $(#[$of])*
+        #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+        #[repr(C)]
+        pub(crate) struct $name { $($(#[$about])* pub $field: $kind,)* }
+    };
+}
+
+shared!(Field {
+    steps: u64,
+    cells: u64,
+    low: V3,
+    size: f32,
+    count: [u32; 3],
+    many: u32,
+});
+
+shared!(FormOnCard {
+    field: Field,
+    low: V3,
+    kind: u32,
+    high: V3,
+    spare: u32,
+});
+
+shared!(ThingOnCard {
+    back: [V3; 3],
+    at: V3,
+    least: f32,
+    form: u32,
+    material: u32,
+    id: u32,
+});
+
+shared!(Page {
+    low: V3,
+    first_thing: u32,
+    high: V3,
+    spare: u32,
+    tree: u64,
+});
+
+shared!(SubjectOnCard {
+    forms: u64,
+    things: u64,
+    nodes: u64,
+    pages: u64,
+    materials: u64,
+    pages_many: u32,
+    nodes_many: u32,
+    sun: V3,
+    sun_wide: f32,
+    sunlight: V3,
+    spare: u32,
+    sky: V3,
+    spare2: u32,
+});
+
+shared!(ViewOnCard {
+    at: V3,
+    half: f32,
+    right: V3,
+    flat: u32,
+    up: V3,
+    before: f32,
+    back: V3,
+    spare: u32,
+});
+
+shared!(Pixels {
+    size: [u32; 2],
+    spare: [u32; 2],
+    sums: [u64; SUMS],
+    samples: u64,
+    coarse: u64,
+    given: u64,
+});
+
+shared!(Engine {
+    subject: SubjectOnCard,
+    view: ViewOnCard,
+    pixels: Pixels,
+    paths: u64,
+    shadows: u64,
+    ready: u64,
+    slow: u64,
+    free: u64,
+    counts: u64,
+    paths_most: u32,
+    bounces_most: u32,
+    seed: u32,
+    picture: u32,
+});
+
+shared!(Counts {
+    ready: [u32; 2],
+    slow: [u32; 2],
+    free: [u32; 2],
+    begun: u64,
+    many: [u32; 3],
+    from: [u32; 3],
+    make_first: u64,
+    /// Of new paths, of bounces, of slow rays.
+    groups: [[u32; 3]; 3],
+    ended: u32,
+    bounces: u32,
+    shadows: u32,
+    slowed: u32,
+    slowed_shadows: u32,
+    goes: u32,
+    bad: u32,
+    capped: u32,
+    solids: u32,
+});
+
+shared!(Told {
+    engine: u64,
+    most: u32,
+    most_slow: u32,
+    until: u64,
+    into: u32,
+    bright: f32,
+    rows: [u32; 2],
+    solids_most: u32,
+    at_once: u32,
+});

@@ -5,6 +5,7 @@
 //! - [`Turns`] hand out [`Work`] to fill with steps. Every step sees what the ones before it wrote.
 //! - All drawing goes into an [`Image`]. A [`Screen`] shows one in a window, and [`Image::read`] gives its pixels, so
 //!   the same drawing works with and without a window.
+//! - A [`PlacedTree`] is what the card's ray hardware walks through, where it has that.
 //! - A [`Painter`] does all this on a thread of its own.
 //!
 //! Programs are Slang files, compiled when Orrastra is built (`crates/slang`). Each is told up to 128 bytes, finds buffers
@@ -17,6 +18,7 @@ mod card;
 mod kept;
 mod painter;
 mod program;
+mod rays;
 mod screen;
 mod table;
 mod things;
@@ -25,6 +27,7 @@ mod work;
 pub use card::{Card, Checker};
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
+pub use rays::{BoxTree, Placed, PlacedTree};
 pub use screen::{Place, Screen};
 pub use things::{Buffer, Format, Image, Memory};
 pub use work::{Painting, Turns, Work};

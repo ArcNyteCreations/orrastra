@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
+use orrastra_render::{Form, Kind};
 
 use crate::mesh::{Mesh, MeshKind, Ray};
 
@@ -168,6 +169,26 @@ impl Body {
             Shape::Mesh(mesh) => mesh.data(),
             _ => [bytemuck::cast_slice(&self.packed), &[]],
         }
+    }
+
+    /// The same for the picture engine. `None` for a mesh.
+    pub(crate) fn form(&self) -> Option<Form> {
+        let kind = match &self.shape {
+            Shape::Recipe(_) => Kind::Recipe,
+            Shape::Round(round) => match round.kind {
+                RoundKind::Cone(_) => Kind::Cone,
+                RoundKind::Torus(_) => Kind::Torus,
+            },
+            Shape::Mesh(_) => return None,
+        };
+        Some(Form {
+            kind,
+            steps: self.packed.as_slice().into(),
+            many: self.many,
+            cells: self.cells,
+            low: self.low,
+            high: self.high,
+        })
     }
 
     pub(crate) fn mesh_kind(&self) -> Option<MeshKind> {

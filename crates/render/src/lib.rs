@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The picture engine: a picture from paths of light, and the only way there is to work one out. It knows shapes, materials and light as
+//! plain numbers ([`Subject`]), and nothing of scenes, windows or the 3D view.
+//!
+//! - A [`Tracer`] makes one picture on one card, work by work. Paths wait in queues on the card between their bounces; each work brings
+//!   as many of them to their next surface as fit its time.
+//!
+//! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
+
+mod pace;
+mod paths;
+mod placed;
+mod programs;
+mod subject;
+mod tracer;
+mod tree;
+pub mod trials;
+
+pub use subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
+pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};

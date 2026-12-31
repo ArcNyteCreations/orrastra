@@ -1,0 +1,19 @@
+[package]
+name = "orrastra-render"
+description = "The picture engine: pictures from paths of light"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+orrastra-field = { path = "../field" }
+orrastra-gpu = { path = "../gpu" }
+
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
+
+[lints]
+workspace = true

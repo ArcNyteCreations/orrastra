@@ -5,6 +5,7 @@
 
 mod body;
 mod crowd;
+mod engine;
 mod making;
 mod mesh;
 mod parts;
