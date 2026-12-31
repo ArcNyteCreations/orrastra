@@ -41,7 +41,7 @@ use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
-use orrastra_view::{HOLD, Parts, Shown};
+use orrastra_view::{HOLD, Parts, Shown, Surfaces};
 
 use crate::nodes::in_words;
 
@@ -145,6 +145,7 @@ struct Inside {
     look: Look,
     now: Arc<State>,
     parts: Worked<Parts>,
+    surfaces: Worked<Surfaces>,
     /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
     window: u32,
     front: u32,
@@ -355,7 +356,18 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk: &Desk,
         name: &str,
         version: (u64, u64, u64),
-        work: impl FnOnce(&T, &Job) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&T, &Arc<Job>) -> Result<T> + Send + 'static,
+    ) {
+        self.keep_up_at(Urgency::Window, desk, name, version, work);
+    }
+
+    fn keep_up_at(
+        &mut self,
+        urgency: Urgency,
+        desk: &Desk,
+        name: &str,
+        version: (u64, u64, u64),
+        work: impl FnOnce(&T, &Arc<Job>) -> Result<T> + Send + 'static,
     ) {
         if self.version == version || Arc::strong_count(&self.works) > 1 {
             return;
@@ -365,7 +377,7 @@ impl<T: Send + Sync + 'static> Worked<T> {
         desk.jobs().start(
             name,
             name,
-            Urgency::Window,
+            urgency,
             move |job| work(&old, job),
             move |new| {
                 let new = new.map(|new| {
@@ -439,6 +451,7 @@ impl Window {
                 objects_for: (0, (0, String::new())),
                 parts: Worked::default(),
                 wanted: Wanted::default(),
+                surfaces: Worked::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -763,10 +776,10 @@ impl Window {
 }
 
 impl Inside {
-    /// What the 3D view is worked out for: the scene, these results, whether shapes were held back long enough, the node on show,
-    /// and the frame.
-    fn parts_version(&self, results: u64, held: bool) -> (u64, u64, u64) {
-        let of = version_of((results, held, &self.wanted.preview));
+    /// What the 3D view is worked out for: the scene, these results and meshes, whether shapes were held back long
+    /// enough, the node on show, and the frame.
+    fn parts_version(&self, results: u64, surfaces: u64, held: bool) -> (u64, u64, u64) {
+        let of = version_of((results, surfaces, held, &self.wanted.preview));
         (self.now.version, of, self.wanted.time.frame.to_bits())
     }
 
@@ -840,9 +853,19 @@ impl Inside {
         }
         self.told
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
-        let version = self.parts_version(version.1, held == Some(Duration::ZERO));
+        let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
+        let finer = !ui.held(Button::Left);
+        if surfaces.lack(&parts, finer) {
+            let urgency = if finer { Urgency::View } else { Urgency::Hand };
+            let next = (surfaces.number + 1, 0, 0);
+            self.surfaces
+                .keep_up_at(urgency, &self.desk, "Surfaces", next, move |old, job| {
+                    old.more(&parts, job)
+                });
+        }
+        let version = self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO));
         self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            Parts::of(&scene, time, &engine.results("view"), old, || job.check())
+            Parts::of(&scene, time, &engine.results("view"), &surfaces, old, || job.check())
         });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();

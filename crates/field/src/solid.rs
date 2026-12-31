@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::vec3::Real;
 use crate::{V3, add, cross, dot, scale, sub, unit};
 
 /// Where a solid stands: `out` is the way it was pulled, `x` and `y` are the directions of its outline. All of
@@ -68,13 +69,7 @@ impl Edge {
 
     /// What is inside both `a` and `b`.
     pub(crate) fn both(self, a: f32, b: f32) -> f32 {
-        let r = self.size;
-        if self.flat {
-            a.max(b).max((a + b + r) * std::f32::consts::FRAC_1_SQRT_2)
-        } else {
-            let (x, y) = ((a + r).max(0.0), (b + r).max(0.0));
-            a.max(b).min(-r) + (x * x + y * y).sqrt()
-        }
+        both(a, b, self.size, self.flat)
     }
 }
 
@@ -147,7 +142,7 @@ impl Solid {
             Outline::Box => self.corner.both(sides[0], sides[1]),
             Outline::Circle => (x * x + y * y).sqrt() - self.half[0],
             Outline::Sides(n) => regular(x, y, n.clamp(3, 64), self.half[0], self.corner.size),
-            _ => drawn([x, y], self.points(points)),
+            _ => drawn([x, y], self.points(points).iter().map(|&[x, y, ..]| [x, y])),
         };
         if self.wall > 0.0 {
             side = side.abs() - 0.5 * self.wall;
@@ -199,20 +194,33 @@ impl Solid {
     }
 }
 
+/// What is inside both `a` and `b`, with an edge of this size where they meet.
+pub(crate) fn both<T: Real>(a: T, b: T, r: T, flat: bool) -> T {
+    let none = T::of(0.0);
+    if flat {
+        a.max(b).max((a + b + r) * T::of(std::f64::consts::FRAC_1_SQRT_2))
+    } else {
+        let (x, y) = ((a + r).max(none), (b + r).max(none));
+        a.max(b).min(none - r) + (x * x + y * y).sqrt()
+    }
+}
+
 /// A closed line through these points.
-pub(crate) fn drawn([x, y]: [f32; 2], points: &[Point]) -> f32 {
-    let (mut near, mut inside) = (f32::MAX, false);
-    let mut from = points[points.len() - 1];
-    for &to in points {
+pub(crate) fn drawn<T: Real>([x, y]: [T; 2], points: impl DoubleEndedIterator<Item = [T; 2]> + Clone) -> T {
+    let (none, one) = (T::of(0.0), T::of(1.0));
+    let (mut near, mut inside) = (T::of(f64::from(f32::MAX)), false);
+    let mut from = points.clone().next_back().expect("an outline has points");
+    for to in points {
         let (e, w) = ([from[0] - to[0], from[1] - to[1]], [x - to[0], y - to[1]]);
-        let on = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1.0e-12)).clamp(0.0, 1.0);
+        let long = (e[0] * e[0] + e[1] * e[1]).max(T::of(1.0e-24));
+        let on = ((w[0] * e[0] + w[1] * e[1]) / long).max(none).min(one);
         let (a, b) = (w[0] - e[0] * on, w[1] - e[1] * on);
         near = near.min(a * a + b * b);
         // whether a line straight along x crosses this side
-        inside ^= (to[1] > y) != (from[1] > y) && (w[0] * e[1] < w[1] * e[0]) == (e[1] > 0.0);
+        inside ^= (to[1] > y) != (from[1] > y) && (w[0] * e[1] < w[1] * e[0]) == (e[1] > none);
         from = to;
     }
-    near.sqrt() * if inside { -1.0 } else { 1.0 }
+    near.sqrt() * if inside { none - one } else { one }
 }
 
 fn tube(p: V3, points: &[Point]) -> f32 {
@@ -230,18 +238,18 @@ fn tube(p: V3, points: &[Point]) -> f32 {
 }
 
 /// A regular shape with `n` sides whose corners are `r` from the middle, rounded by `round`.
-fn regular(x: f32, y: f32, n: u32, r: f32, round: f32) -> f32 {
-    let slice = std::f32::consts::PI / n as f32;
+pub(crate) fn regular<T: Real>(x: T, y: T, n: u32, r: T, round: T) -> T {
+    let slice = T::of(std::f64::consts::PI / f64::from(n));
     // the middle of a side, less the rounding, and half the side that is left
     let deep = r * slice.cos();
-    let round = round.min(deep * 0.999);
-    let (deep, side) = (deep - round, (deep - round) * slice.tan());
+    let round = round.min(deep * T::of(0.999));
+    let (deep, side) = (deep - round, (deep - round) * slice.sin() / slice.cos());
     // folded into one slice, so the nearest side lies ahead
-    let angle = x.abs().atan2(y);
-    let off = angle - (angle / (2.0 * slice)).floor() * 2.0 * slice - slice;
+    let (angle, two) = (x.abs().atan2(y), slice + slice);
+    let off = angle - (angle / two).floor() * two - slice;
     let long = (x * x + y * y).sqrt();
     let (ahead, across) = (long * off.cos() - deep, (long * off.sin()).abs() - side);
-    if across <= 0.0 {
+    if across <= T::of(0.0) {
         ahead - round
     } else {
         (ahead * ahead + across * across).sqrt() - round

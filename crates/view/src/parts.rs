@@ -7,17 +7,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{
-    Bend, Contour, Edge, Join, Outline, Place, Point, Pulled, Recipe, Shape, ShapeKind, Solid, Step, turned,
-};
+use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::Geometry;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
 use orrastra_store::Lost;
 
-use crate::body::{Body, Round, RoundKind};
+use crate::body::Body;
 use crate::crowd::{Crowd, looks};
+use crate::making::{Making, What, plain, shorter};
 use crate::mesh::Ray;
+use crate::surfaces::{Surface, Surfaces};
 
 pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
@@ -46,6 +46,8 @@ pub struct Bodies {
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
     from: Source,
+    /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
+    surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
 }
 
 /// What came out of the node.
@@ -72,12 +74,31 @@ pub struct Placed {
     pub body: Arc<Body>,
     /// All its places around `at`, if it is there more than once.
     pub(crate) crowd: Option<Arc<Crowd>>,
+    /// What it is a mesh of, and where that stands: a click goes to the shape itself.
+    exact: Option<(Arc<Surface>, Spot)>,
 }
 
 impl Placed {
     /// How often it is there.
     pub fn many_times(&self) -> usize {
         self.crowd.as_ref().map_or(1, |crowd| crowd.spots.len())
+    }
+
+    /// How far away a ray meets the shape itself, not the mesh of it, from where it comes into its box on. In the space of
+    /// this and in meters. What isn't shown of a shape without an end is not met.
+    fn exactly(&self, (surface, spot): &(Arc<Surface>, Spot), from: V3, way: V3, enter: f64) -> Option<f64> {
+        let room = surface.cell * spot.size;
+        let first = (enter - room).max(0.0);
+        let start = spot.inside(std::array::from_fn(|k| from[k] + way[k] * first));
+        let along = unit(spot.axes.map(|axis| dot(axis, way)));
+        let found = surface.gauge.probe().hit(start, along, f64::INFINITY)?;
+        let far = first + found.far * spot.size;
+        let [low, high] = self.bounds();
+        let is_shown = (0..3).all(|k| {
+            let at = from[k] + way[k] * far - self.at[k];
+            f64::from(low[k]) / MM - room <= at && at <= f64::from(high[k]) / MM + room
+        });
+        is_shown.then_some(far)
     }
 
     /// The box around it, from `at`, in millimeters.
@@ -111,6 +132,8 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
+    /// The shapes that [`Surfaces`] has to have a mesh of.
+    pub(crate) surfaces: Arc<[Arc<Shape>]>,
     /// How many objects are drawn in part, and how many not at all because what was made can't be read.
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
@@ -134,6 +157,7 @@ impl Parts {
         scene: &Scene,
         time: Time,
         results: &Results,
+        surfaces: &Surfaces,
         old: &Parts,
         stop: impl Fn() -> Result<()>,
     ) -> Result<Parts> {
@@ -180,14 +204,20 @@ impl Parts {
                         continue;
                     };
                     let before = old.shapes.get(node).filter(|s| s.from.same(&from));
+                    let before = before.filter(|s| s.is_newest(surfaces));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(&from, &mut bodies, &stop)?),
+                        None => Arc::new(Bodies::of(&from, &mut bodies, surfaces, &stop)?),
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
                 }
             };
+            if shape.waits() && before.is_some() {
+                waits |= before.is_some_and(|before| before.place != place);
+                all.extend(before.cloned());
+                continue;
+            }
             less[1] += usize::from(shape.wrong);
             if shape.bodies.is_empty() {
                 continue;
@@ -214,10 +244,14 @@ impl Parts {
                 selectable,
             }));
         }
+        let needs = shapes.values().flat_map(|shape| shape.needs());
+        let needs: HashMap<_, _> = needs.map(|shape| (Arc::as_ptr(shape), shape.clone())).collect();
+        let surfaces: Arc<[Arc<Shape>]> = needs.into_values().collect();
         let since = waits.then(|| old.waits.unwrap_or_else(Instant::now));
         if since.is_some_and(|since| since.elapsed() < HOLD) {
             return Ok(Parts {
                 waits: since,
+                surfaces,
                 ..old.clone()
             });
         }
@@ -227,6 +261,7 @@ impl Parts {
             all: all.into(),
             empties: empties.into(),
             shapes: Arc::new(shapes),
+            surfaces,
             less,
             waits: since,
         })
@@ -294,12 +329,21 @@ pub(crate) struct Near<'a> {
     /// The ray from there, in millimeters, and how many meters one of them is.
     ray: Ray,
     meters: f64,
+    /// Where all of it starts and which way it goes in the space of the shape, in meters.
+    own: [V3; 2],
 }
 
 impl Near<'_> {
     /// Where the ray meets the body, in meters from where it starts.
     pub fn hit(&self) -> Option<f64> {
         let body = &self.placed.body;
+        if let Some(exact) = &self.placed.exact {
+            let [from, way] = self.own;
+            // meters of the world for each of its own
+            let size = self.meters * MM;
+            let far = self.placed.exactly(exact, from, way, self.enter / size)?;
+            return Some(far * size);
+        }
         let far = match &self.placed.crowd {
             Some(crowd) => crowd.hit(self.ray, |ray| body.hit(ray)),
             None => body.hit(self.ray),
@@ -316,6 +360,7 @@ impl Part {
         let (from, way) = (self.back.point(from), self.back.way(way));
         let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
         let way = way.map(|x| x / long);
+        let own = [from, way];
         let (near, grow) = (slack[0] * long * MM, slack[1]);
         self.shape.bodies.iter().filter_map(move |placed| {
             let from: V3 = std::array::from_fn(|i| (from[i] - placed.at[i]) * MM);
@@ -344,6 +389,7 @@ impl Part {
                     grow: grow as f32,
                 },
                 meters,
+                own,
             })
         })
     }
@@ -378,7 +424,28 @@ pub(crate) fn source_of(data: &Data) -> Option<Source> {
 }
 
 impl Bodies {
-    pub(crate) fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Result<()>) -> Result<Bodies> {
+    /// The shapes in it that are drawn as a mesh.
+    pub(crate) fn needs(&self) -> impl Iterator<Item = &Arc<Shape>> {
+        self.surfaces.iter().map(|(shape, _)| shape)
+    }
+
+    /// Some of it has no mesh yet.
+    fn waits(&self) -> bool {
+        self.surfaces.iter().any(|(_, made)| made.is_none())
+    }
+
+    /// No mesh in it has a finer one by now.
+    fn is_newest(&self, surfaces: &Surfaces) -> bool {
+        let mut all = self.surfaces.iter();
+        all.all(|(shape, made)| surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr))
+    }
+
+    pub(crate) fn of(
+        from: &Source,
+        bodies: &mut HashSet<Arc<Body>>,
+        surfaces: &Surfaces,
+        stop: &dyn Fn() -> Result<()>,
+    ) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => {
@@ -395,6 +462,7 @@ impl Bodies {
                             wrong: true,
                             lost: vec![],
                             from: from.clone(),
+                            surfaces: vec![],
                         });
                     }
                 };
@@ -404,7 +472,8 @@ impl Bodies {
                     let at = crowd.as_ref().map_or(look.middle, |crowd| crowd.middle);
                     for body in look.meshes.into_iter().filter_map(Body::mesh) {
                         let (body, crowd) = (known(body, bodies, stop)?, crowd.clone());
-                        placed.push(Placed { at, body, crowd });
+                        let exact = None;
+                        placed.push(Placed { at, body, crowd, exact });
                     }
                 }
                 return Ok(Bodies {
@@ -413,42 +482,60 @@ impl Bodies {
                     wrong: false,
                     lost: looks.lost,
                     from: from.clone(),
+                    surfaces: vec![],
                 });
             }
         };
-        let mut making = Making {
-            left: VISITS,
-            partly: false,
-            points: vec![],
-        };
-        let mut placed = vec![];
-        for group in making.groups(shape, &Frame::NONE, 0) {
+        let (making, groups) = Making::of(shape);
+        let meshes = making.surfaces.iter();
+        let meshes: Vec<_> = meshes
+            .map(|(shape, _)| (shape.clone(), surfaces.get(shape).cloned()))
+            .collect();
+        let (mut partly, mut placed) = (making.partly, vec![]);
+        for group in groups {
             let at = group[0].at;
             let mut made = vec![];
-            if let What::Round(round) = group[0].what {
-                making.partly |= group.len() > 1;
-                made.push(Some(Body::round(round)));
-            } else {
-                making.partly |= group.iter().any(|p| matches!(p.what, What::Round(_)));
-                let steps: Vec<Step> = group.iter().filter_map(|p| p.step(at)).flat_map(shorter).collect();
-                let apart = plain(&group);
-                making.partly |= steps.len() > Recipe::MOST && !apart;
-                for steps in steps.chunks(Recipe::MOST).take(if apart { usize::MAX } else { 1 }) {
-                    made.push(Body::recipe(making.recipe(steps))?);
+            match group[0].what {
+                What::Round(round) => made.push(Body::round(round)),
+                What::Surface(i) => {
+                    let (Some(surface), spot) = (&meshes[i].1, &making.surfaces[i].1) else {
+                        continue;
+                    };
+                    partly |= surface.partly;
+                    if let Some((body, at)) = surface.body(spot) {
+                        placed.push(Placed {
+                            at,
+                            body: known(body, bodies, stop)?,
+                            crowd: None,
+                            exact: Some((surface.clone(), *spot)),
+                        });
+                    }
+                }
+                What::Solid(_) => {
+                    let steps: Vec<Step> = group.iter().filter_map(|p| p.step(at)).collect();
+                    let short: Vec<Step> = steps.iter().copied().flat_map(shorter).collect();
+                    let fits = plain(&group) || short.len() <= Recipe::MOST;
+                    for steps in if fits { short } else { steps }.chunks(Recipe::MOST) {
+                        made.extend(Body::recipe(making.recipe(steps))?);
+                    }
                 }
             }
-            for body in made.into_iter().flatten() {
-                let body = known(body, bodies, stop)?;
-                let crowd = None;
-                placed.push(Placed { at, body, crowd });
+            for body in made {
+                placed.push(Placed {
+                    at,
+                    body: known(body, bodies, stop)?,
+                    crowd: None,
+                    exact: None,
+                });
             }
         }
         Ok(Bodies {
             bodies: placed,
-            partly: making.partly,
+            partly,
             wrong: false,
             lost: vec![],
             from: from.clone(),
+            surfaces: meshes,
         })
     }
 }
@@ -464,23 +551,6 @@ fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Res
     Ok(body)
 }
 
-/// A long tube as many short ones, so the card can sort them into its cells and look at the near ones only.
-fn shorter(step: Step) -> Vec<Step> {
-    const LONG: u32 = 9; // points
-    match step.solid.outline {
-        Outline::Tube { first, many } if many > LONG && step.seam.size == 0.0 => (0..many - 1)
-            .step_by(LONG as usize - 1)
-            .map(|i| {
-                let (first, many) = (first + i, LONG.min(many - i));
-                let outline = Outline::Tube { first, many };
-                let solid = Solid { outline, ..step.solid };
-                Step { solid, ..step }
-            })
-            .collect(),
-        _ => vec![step],
-    }
-}
-
 /// A color of its own for each object, always the same one.
 fn color(name: &str) -> [f32; 3] {
     let hash = name
@@ -492,262 +562,4 @@ fn color(name: &str) -> [f32; 3] {
         0.42 + 0.38 * (2.0 - (k - 3.0).abs()).clamp(0.0, 1.0)
     };
     [one(3.0), one(1.0), one(5.0)]
-}
-
-/// Joined and cut one after the other. Nothing in it is ever empty.
-type Group = Vec<Piece>;
-
-/// Whether it is only solids beside each other, or into each other without a seam.
-fn plain(group: &[Piece]) -> bool {
-    group.iter().all(|p| p.join == Join::Add) && group.iter().skip(1).all(|p| p.seam.size == 0.0)
-}
-
-/// Makes one of all that are plain, for the card looks up many solids in one recipe quicker than in many.
-fn gather(groups: Vec<Group>) -> Vec<Group> {
-    let mut all: Vec<Group> = vec![];
-    let mut first = None;
-    for mut group in groups {
-        let solid = group.iter().all(|p| matches!(p.what, What::Solid(_)));
-        match first {
-            Some(i) if solid && plain(&group) => {
-                let known: &mut Group = &mut all[i];
-                known.append(&mut group);
-            }
-            _ => {
-                if solid && plain(&group) {
-                    first = Some(all.len());
-                }
-                all.push(group);
-            }
-        }
-    }
-    all
-}
-
-#[derive(Clone, Copy)]
-struct Piece {
-    what: What,
-    at: [f64; 3],
-    join: Join,
-    seam: Edge,
-}
-
-#[derive(Clone, Copy)]
-enum What {
-    Solid(Solid), // but for where it stands
-    Round(Round),
-}
-
-impl Piece {
-    fn step(&self, middle: [f64; 3]) -> Option<Step> {
-        let What::Solid(mut solid) = self.what else { return None };
-        // Without the last digits, so the same bolt in two places is the same body.
-        solid.place.at = std::array::from_fn(|i| (((self.at[i] - middle[i]) * MM * 1e4).round() / 1e4) as f32);
-        let (join, seam) = (self.join, self.seam);
-        Some(Step { solid, join, seam })
-    }
-}
-
-/// Where a shape's own axes and middle lie in the world.
-#[derive(Clone, Copy)]
-struct Frame {
-    axes: [[f64; 3]; 3],
-    at: [f64; 3],
-    size: f64,
-}
-
-impl Frame {
-    const NONE: Frame = Frame {
-        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        at: [0.0; 3],
-        size: 1.0,
-    };
-
-    fn out(&self, p: [f64; 3]) -> [f64; 3] {
-        let turned = self.turn(p);
-        std::array::from_fn(|i| self.at[i] + turned[i] * self.size)
-    }
-
-    fn turn(&self, p: [f64; 3]) -> [f64; 3] {
-        std::array::from_fn(|i| (0..3).map(|k| self.axes[k][i] * p[k]).sum())
-    }
-
-    /// One inside this one: scaled, turned about X, then Y, then Z, then moved.
-    fn then(&self, at: [f64; 3], degrees: [f64; 3], size: f64) -> Frame {
-        Frame {
-            axes: turned(degrees).map(|a| self.turn(a)),
-            at: self.out(at),
-            size: self.size * size,
-        }
-    }
-}
-
-/// How many shapes one object is looked through for. A shape can be used twice by a shape that is used twice, and so on: far
-/// more of it than [`Recipe::MOST`] would ever be drawn.
-const VISITS: usize = 16 * Recipe::MOST;
-const DEEPEST: usize = 200;
-
-struct Making {
-    left: usize,
-    partly: bool,
-    points: Vec<Point>,
-}
-
-impl Making {
-    /// What a shape is made of: all of these together.
-    fn groups(&mut self, shape: &Shape, frame: &Frame, deep: usize) -> Vec<Group> {
-        self.partly |= shape.partly;
-        if self.left == 0 || deep == DEEPEST {
-            self.partly = true;
-            return vec![];
-        }
-        self.left -= 1;
-        let mm = |x: f64| (x * frame.size * MM) as f32;
-        let round = |at: [f64; 3], degrees, kind| {
-            let axes = frame.then(at, degrees, 1.0).axes.map(|a| a.map(|x| x as f32));
-            (What::Round(Round { axes, kind }), at)
-        };
-        let (what, at) = match &shape.kind {
-            ShapeKind::Unknown => return vec![],
-            ShapeKind::Placed { at, degrees, size, of } => {
-                return self.groups(of, &frame.then(*at, *degrees, *size), deep + 1);
-            }
-            ShapeKind::Joined { a, b, how, seam } => return self.joined(a, b, *how, *seam, frame, deep),
-            ShapeKind::Cone { at, degrees, size } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
-            ShapeKind::Torus { at, degrees, size } => round(*at, *degrees, RoundKind::Torus(size.map(mm))),
-            ShapeKind::Pulled(pulled) => self.pulled(pulled, frame),
-        };
-        vec![vec![Piece {
-            what,
-            at: frame.out(at),
-            join: Join::Add,
-            seam: Edge::SHARP,
-        }]]
-    }
-
-    fn pulled(&mut self, pulled: &Pulled, frame: &Frame) -> (What, [f64; 3]) {
-        let f = frame.then(pulled.at, pulled.degrees, 1.0);
-        let mm = |x: f64| (x * f.size * MM) as f32;
-        let edge = |bend: Bend| Edge {
-            size: mm(bend.size),
-            flat: bend.flat,
-        };
-        let (first, mut at) = (self.points.len() as u32, pulled.at);
-        let outline = match &pulled.outline {
-            Contour::Box => Outline::Box,
-            Contour::Circle => Outline::Circle,
-            Contour::Sides(many) => Outline::Sides(*many),
-            Contour::Drawn(points) => {
-                let points = points.iter().map(|[x, y]| [mm(*x), mm(*y), 0.0, 0.0]);
-                self.points.extend(points);
-                let many = self.points.len() as u32 - first;
-                Outline::Drawn { first, many }
-            }
-            Contour::Tube(points) => {
-                let middle = points[0].0;
-                at = middle;
-                let points = points.iter().map(|(at, r)| {
-                    let [x, y, z] = std::array::from_fn(|k| mm(at[k] - middle[k]));
-                    [x, y, z, mm(*r)]
-                });
-                self.points.extend(points);
-                let many = self.points.len() as u32 - first;
-                Outline::Tube { first, many }
-            }
-        };
-        let [x, y, out] = f.axes.map(|a| a.map(|x| x as f32));
-        let place = Place {
-            at: [0.0; 3],
-            x,
-            y,
-            out,
-        };
-        let solid = Solid {
-            place: if pulled.turn == 0.0 {
-                place
-            } else {
-                place.turned(pulled.turn as f32)
-            },
-            outline,
-            half: pulled.half.map(mm),
-            corner: edge(pulled.corner),
-            low: -mm(pulled.tall),
-            high: mm(pulled.tall),
-            low_edge: edge(pulled.low),
-            high_edge: edge(pulled.high),
-            wall: 0.0,
-            copies: 1,
-            spacing: 0.0,
-            block: pulled.block,
-        };
-        (What::Solid(solid), at)
-    }
-
-    fn joined(&mut self, a: &Shape, b: &[Arc<Shape>], how: Join, seam: Bend, frame: &Frame, deep: usize) -> Vec<Group> {
-        let mut made = self.groups(a, frame, deep + 1);
-        let seam = Edge {
-            size: (seam.size * frame.size * MM) as f32,
-            flat: seam.flat,
-        };
-        for b in b {
-            let other = self.groups(b, frame, deep + 1);
-            match how {
-                Join::Add if seam.size > 0.0 => made = self.seamed(made, other, seam),
-                Join::Add => {
-                    made.extend(other);
-                    made = gather(made);
-                }
-                Join::Cut => {
-                    let cuts: Vec<_> = other.iter().flatten().filter(|p| p.join == Join::Add).collect();
-                    self.partly |= !other.iter().all(|g| plain(g)) || seam.size > 0.0 && cuts.len() > 1;
-                    let join = Join::Cut;
-                    for group in &mut made {
-                        let room = (Recipe::MOST + 1).saturating_sub(group.len()); // one too many is noticed later
-                        group.extend(cuts.iter().take(room).map(|p| Piece { join, seam, ..**p }));
-                    }
-                }
-            }
-        }
-        made
-    }
-
-    /// These steps with the points they use.
-    fn recipe(&self, steps: &[Step]) -> Recipe {
-        let (mut steps, mut points) = (steps.to_vec(), vec![]);
-        for step in &mut steps {
-            if let Outline::Drawn { first, many } | Outline::Tube { first, many } = &mut step.solid.outline {
-                let own = &self.points[*first as usize..][..*many as usize];
-                *first = points.len() as u32;
-                points.extend(own);
-            }
-        }
-        Recipe { steps, points }
-    }
-
-    /// Joins all of `a` to all of `b` with a seam. The seam of a few shapes together with another is all of their seams with it
-    /// together, so each two can be looked at alone.
-    fn seamed(&mut self, a: Vec<Group>, b: Vec<Group>, seam: Edge) -> Vec<Group> {
-        const MANY: usize = 64;
-        let mut all = vec![];
-        for (g, h) in a.iter().flat_map(|g| b.iter().map(move |h| (g, h))) {
-            let (to, add) = if plain(h) && (!plain(g) || h.len() <= g.len()) {
-                (g, h)
-            } else {
-                (h, g)
-            };
-            if !plain(add) || all.len() + add.len() > MANY || to.len() > Recipe::MOST {
-                self.partly = true;
-                return gather(a.into_iter().chain(b).collect());
-            }
-            for piece in add {
-                let piece = Piece { seam, ..*piece };
-                all.push(to.iter().copied().chain([piece]).collect());
-            }
-        }
-        if a.is_empty() || b.is_empty() {
-            gather(a.into_iter().chain(b).collect())
-        } else {
-            all
-        }
-    }
 }

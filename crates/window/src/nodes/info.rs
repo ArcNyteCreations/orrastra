@@ -176,7 +176,7 @@ impl Infos {
                     let same = |d: &Data| matches!(d, Data::Field(s) if Arc::ptr_eq(s, shape));
                     around = match old.boxes.get(&card.id).filter(|(d, _)| same(d)) {
                         Some((_, known)) => *known,
-                        None => reach(data, &|| job.check())?,
+                        None => reach(data),
                     };
                     new.boxes.insert(card.id.clone(), (data.clone(), around));
                 }
@@ -418,7 +418,7 @@ impl Pictures {
         self.0.get(node).map(|t| t.sheet.as_ref())
     }
 
-    pub fn of(results: &Results, cards: &[Arc<NodeCard>], old: &Pictures, job: &Job) -> Result<Pictures> {
+    pub fn of(results: &Results, cards: &[Arc<NodeCard>], old: &Pictures, job: &Arc<Job>) -> Result<Pictures> {
         let mut new = Pictures::default();
         let shown = cards
             .iter()
@@ -448,7 +448,7 @@ impl Pictures {
                 None => Taken {
                     of: data.clone(),
                     wide,
-                    sheet: small(data, [wide, tall], &|| job.check())?.map(|s| Arc::new(sheet(&s))),
+                    sheet: small(data, [wide, tall], job)?.map(|s| Arc::new(sheet(&s))),
                 },
             };
             new.0.insert(card.id.clone(), taken);

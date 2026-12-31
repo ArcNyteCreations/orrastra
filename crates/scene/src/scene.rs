@@ -928,11 +928,7 @@ impl Scene {
 
     /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.
     pub fn remove_node(&mut self, name: &str) {
-        let labelled = self.nodes.get(name).is_some_and(|n| n.all.text("label").is_some());
-        let title = match labelled || crate::is_id(name) {
-            true => self.title(name),
-            false => name.to_owned(), // the name an old file gave it
-        };
+        let title = self.title(name);
         if let Some((name, node)) = self.nodes.full(name) {
             let name = name.clone();
             if let Some(action) = node.action() {

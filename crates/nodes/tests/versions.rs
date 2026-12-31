@@ -61,6 +61,10 @@ fn answers(works: &Works, of: &str) -> String {
     }
     let mut text = String::new();
     for settings in tries {
+        let mut settings: Map = settings;
+        if of == "field_filter" {
+            settings.set("cell", 0.1.into()); // with its own it takes a minute here
+        }
         let mut scene = Scene::new();
         node(&mut scene, "field", "field_box", []);
         node(

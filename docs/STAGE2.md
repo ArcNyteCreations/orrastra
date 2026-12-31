@@ -20,7 +20,6 @@ dropped, and a test fails when one is missing from it, so none is forgotten.
 
 Built in piece 1: [DESIGN.md](DESIGN.md), *Objects*. What later pieces add to it:
 
-- **Apply's general step** (piece 11). A plain solid takes a turn and any scale into its own numbers, and any shape takes a turn with an even scale. The rest is refused in words until a shape has a step that holds a full matrix. That step also takes in what is in `slant`. Origin to Center of Mass and to the median of a shape's points come with it, because both need the worked-out shape.
 - **Zero scale and uneven scale** for whoever needs a distance from outside: the smallest scale is the factor. The view follows its rays in the shape's own space and needs none.
 - **A picked thing can have a part** (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it.
 - A shape's own numbers are 32-bit around its own middle. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
@@ -176,7 +175,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies: done, see DESIGN.md | | |
-| 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
+| 11 | Shapes: done, see DESIGN.md | | |
 | 12 | Node editor: done, see DESIGN.md | | |
 | 13 | Scripts and AI (scripts and add-ons: done) | `core/python`, new `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
@@ -236,11 +235,7 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 
 ### 11. Shapes
 
-*A person can* use the 45 shape, curve and surface nodes, and pick and measure what they make.
-
-`field` grows from a list of solids to a full recipe (bend, repeat, mirror, shell, joins of joins), exact where it can be. The card draws what stage 1 draws; the rest shows through a simple mesh of its surface until stage 3 draws recipes in full.
-
-*Passes if* all answers are the same; moving, turning and mirroring keep it exact; the distance never says more than the true one, so no ray can jump through a wall; the cutting test keeps its speed.
+Done, see DESIGN.md. Speed on the owner's PC is not measured yet.
 
 ### 13. Scripts and AI
 

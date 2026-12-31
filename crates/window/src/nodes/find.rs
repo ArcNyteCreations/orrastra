@@ -196,7 +196,7 @@ impl Inside {
             What::Node => {
                 let (scene, text) = (scene.clone(), finder.text.clone());
                 let hash = Id::of(&text).0;
-                let work = move |_: &Found, job: &orrastra_core::Job| {
+                let work = move |_: &Found, job: &Arc<orrastra_core::Job>| {
                     let lines = nodes(&scene, &text, job)?.into();
                     Ok(Found { text, lines })
                 };

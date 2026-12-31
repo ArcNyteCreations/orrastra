@@ -341,7 +341,7 @@ impl Inside {
             _ => 0,
         };
         let (desk, now, what) = (self.desk.clone(), self.now.clone(), what.clone());
-        let work = move |_: &Listed, job: &Job| {
+        let work = move |_: &Listed, job: &Arc<Job>| {
             let mut listed = Listed::default();
             match &what {
                 Boxed::Recent => listed.recent = desk.home().map(|h| h.recent()).unwrap_or_default(),
@@ -1118,8 +1118,9 @@ impl Inside {
         let engine = self.desk.engine();
         let made = engine.results("view");
         let there = made.done && made.version == self.now.version;
-        let shown = [false, true].map(|held| self.parts_version(engine.number(), held));
-        let shown = shown.iter().any(|of| self.parts.is_done(*of));
+        let surfaces = self.surfaces.get();
+        let shown = [false, true].map(|held| self.parts_version(engine.number(), surfaces.number, held));
+        let shown = shown.iter().any(|of| self.parts.is_done(*of)) && !surfaces.lack(&self.parts.get(), false);
         let now = there && shown;
         if now {
             self.files.frames = None;

@@ -5,18 +5,33 @@
 //! working the steps out at that point. `shaders/field.slang` does the same on the graphics card, where a grid of
 //! cells first notes which few steps matter where. Lengths are millimeters around the part's own middle.
 
+mod deform;
+mod gauge;
 mod grid;
+mod leaf;
+mod mesh;
+pub mod nurbs;
 mod shape;
 mod solid;
+mod sweep;
+mod tiles;
 mod tree;
 mod vec3;
 
 use anyhow::{Result, ensure};
 
-pub use shape::{Bend, Contour, Pulled, Shape, ShapeKind, turned};
+pub use deform::{Deform, Heights};
+pub use gauge::{Face, Found, Gauge, Owner, Probe};
+pub use mesh::{Crossing, Meshed, Mesher};
+pub use shape::{
+    Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
+    ShapeKind, Spot, turned,
+};
 pub use solid::{Edge, Outline, Place, Point, Solid};
+pub use sweep::{Profile, Stop, Sweep};
+pub use tiles::{Tiles, Within};
 pub use tree::Tree;
-pub use vec3::{V3, add, cross, dot, scale, sub, unit};
+pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 
 /// How a step meets what the steps before it made.
 #[derive(Clone, Copy, Debug, PartialEq)]

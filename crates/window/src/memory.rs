@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What Orrastra uses of memory and disk: a word in the bar at the bottom, and a box to see more, set limits and clear.
 
-use orrastra_core::{Job, Preferences, preferences, size};
+use orrastra_core::{Preferences, preferences, size};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Kind, Name, Scene};
 use orrastra_ui::accesskit::Role;
@@ -106,7 +106,7 @@ impl Inside {
         ui.again(0.5);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
         let version = (self.now.version, engine.number(), 0);
-        let work = move |_: &_, _: &Job| Ok(heaviest(&scene, &engine));
+        let work = move |_: &_, _: &_| Ok(heaviest(&scene, &engine));
         self.memory.heavy.keep_up(&self.desk, "Biggest results", version, work);
         let heavy = self.memory.heavy.get();
         let used = self.desk.use_now();

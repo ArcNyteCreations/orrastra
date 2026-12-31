@@ -5,10 +5,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
+use orrastra_field::Gauge;
+use orrastra_jobs::Job;
 use orrastra_nodes::Data;
 use orrastra_scene::{Matrix, V3};
 
-use crate::parts::{Bodies, Part, Parts, source_of};
+use crate::Surfaces;
+use crate::parts::{Bodies, Part, Parts, Source, source_of};
 
 /// What a node made, as a picture: rows of pixels from top to bottom, none where nothing is.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,18 +25,32 @@ const MOST: u64 = 2_000_000;
 /// Points without faces are drawn as dots; no more of them than this.
 const DOTS: usize = 20_000;
 
-/// The box around a shape, in meters. None for what has none, and for a geometry, whose facts say it.
-pub fn reach(data: &Data, stop: &dyn Fn() -> Result<()>) -> Result<Option<[V3; 2]>> {
-    if !matches!(data, Data::Field(_)) {
-        return Ok(None);
+/// The box around a shape, in meters. None for what has none or goes on without an end, and for a geometry, whose facts say it.
+pub fn reach(data: &Data) -> Option<[V3; 2]> {
+    let Data::Field(shape) = data else { return None };
+    let gauge = Gauge::new(shape);
+    (!gauge.is_empty() && !gauge.is_endless()).then(|| gauge.size())
+}
+
+/// What is drawn of a result. Shapes that need a mesh get one that is fine enough for a card.
+fn part_of(from: &Source, job: &Arc<Job>) -> Result<Arc<Part>> {
+    let mut surfaces = Surfaces::default();
+    loop {
+        let bodies = Bodies::of(from, &mut HashSet::new(), &surfaces, &|| job.check())?;
+        let mut parts = Parts::default();
+        parts.surfaces = bodies.needs().cloned().collect();
+        if !surfaces.lack(&parts, false) {
+            return Ok(alone(bodies));
+        }
+        while surfaces.lack(&parts, false) {
+            job.check()?;
+            surfaces = surfaces.more(&parts, job)?;
+        }
     }
-    let Some(from) = source_of(data) else { return Ok(None) };
-    let part = alone(Bodies::of(&from, &mut HashSet::new(), stop)?);
-    Ok(Parts::bounds(std::iter::once(&part)).map(|(low, high)| [low, high]))
 }
 
 /// Seen from the front, a little from the right and above.
-pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()>) -> Result<Option<Small>> {
+pub fn small(data: &Data, [wide, tall]: [usize; 2], job: &Arc<Job>) -> Result<Option<Small>> {
     let mut pixels = vec![None; wide * tall];
     let (back, right, up) = ([0.48, -0.72, 0.5], [0.832, 0.555, 0.0], [-0.2775, 0.416, 0.866]);
     let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
@@ -55,7 +72,7 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
             let blocks = place.blocks().len().max(1);
             let mut dots: Vec<[f32; 3]> = vec![];
             for i in 0..place.blocks().len() {
-                stop()?;
+                job.check()?;
                 place.block(i, |rows: &[f32]| {
                     let rows = rows.as_chunks::<3>().0;
                     let step = (rows.len() * blocks).div_ceil(DOTS).max(1);
@@ -80,7 +97,7 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
             return Ok((!dots.is_empty()).then_some(Small { wide, pixels }));
         }
     }
-    let part = alone(Bodies::of(&from, &mut HashSet::new(), stop)?);
+    let part = part_of(&from, job)?;
     let Some((low, high)) = Parts::bounds(std::iter::once(&part)) else {
         return Ok(None);
     };
@@ -96,7 +113,7 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
         parts.hit(from, way, [size / 2.0, 0.0]).map(|(far, _)| far)
     };
     for y in 0..tall {
-        stop()?;
+        job.check()?;
         for x in 0..wide {
             let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
             let Some(here) = hit(px, py) else { continue };
