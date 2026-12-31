@@ -48,6 +48,9 @@ impl Brush {
     /// All of it, also what is as it comes: then a later build, where that may be something else, changes nothing.
     pub fn write(&self) -> Map {
         let mut all: Map = SETTINGS.iter().map(|s| (s.id.clone(), self.get(&s.id))).collect();
+        for (curve, _) in CURVES {
+            all.set(curve, self.curve(curve).write());
+        }
         for (id, value) in self.0.iter() {
             all.set(id, value.clone());
         }

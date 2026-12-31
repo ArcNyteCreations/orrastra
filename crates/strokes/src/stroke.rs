@@ -68,6 +68,8 @@ pub struct Point {
     pub out: V3,
     /// The brush's radius here in the world, before pressure and chance.
     pub radius: f64,
+    /// How far the next one was to lie from here, in meters of the world: what one pass does goes by it.
+    pub apart: f64,
     /// From 0 to 1. A mouse presses fully.
     pub pressure: f64,
     /// How far the pen leans to the right and away on the screen, in degrees.
@@ -82,7 +84,7 @@ pub struct Point {
 const GRID: f64 = (1_u64 << 30) as f64;
 /// Beyond this from the zero point the grid is finer than the numbers: 1,000 km.
 const FAR: f64 = 1e6;
-const BYTES: usize = 32;
+const BYTES: usize = 36;
 
 pub(crate) fn on_grid(at: V3) -> V3 {
     at.map(|x| (x * GRID).round() / GRID)
@@ -103,6 +105,7 @@ impl Point {
             all.extend(whole(x).to_le_bytes());
         }
         all.extend((self.radius as f32).to_le_bytes());
+        all.extend((self.apart as f32).to_le_bytes());
         let pressure = self.pressure.clamp(0.0, 1.0) * f64::from(u16::MAX);
         all.extend((pressure.round() as u16).to_le_bytes());
         for tilt in self.tilt {
@@ -121,10 +124,11 @@ impl Point {
             at: on_grid(plus(first, [real(0), real(4), real(8)])),
             out: unfolded([short(12), short(14)]),
             radius: real(16),
-            pressure: f64::from(u16::from_le_bytes([all[20], all[21]])) / f64::from(u16::MAX),
-            tilt: [short(22) * 90.0, short(24) * 90.0],
-            turn: short(26) * 180.0,
-            time: real(28),
+            apart: real(20),
+            pressure: f64::from(u16::from_le_bytes([all[24], all[25]])) / f64::from(u16::MAX),
+            tilt: [short(26) * 90.0, short(28) * 90.0],
+            turn: short(30) * 180.0,
+            time: real(32),
         }
     }
 
@@ -132,6 +136,8 @@ impl Point {
         self.at.iter().all(|x| x.abs() <= FAR)
             && self.radius.is_finite()
             && self.radius > 0.0
+            && self.apart.is_finite()
+            && self.apart > 0.0
             && self.time.is_finite()
             && self.time >= 0.0
     }
@@ -215,7 +221,14 @@ impl Stroke {
             all.set("points", base64(&bytes).as_str().into());
         }
         for (name, value) in self.more.iter() {
-            all.set(name, value.clone());
+            match (all.map(name).cloned(), value) {
+                // what we don't know of something that we know
+                (Some(mut known), Value::Map(more)) => {
+                    more.iter().for_each(|(n, v)| known.set(n, v.clone()));
+                    all.set(name, Value::Map(known));
+                }
+                _ => all.set(name, value.clone()),
+            }
         }
         all
     }
@@ -235,24 +248,25 @@ impl Stroke {
             let at = value.numbers().filter(|v: &V3| v.iter().all(|x| x.abs() <= FAR));
             at.context("A place of the stroke is not three numbers")
         };
-        let one_long = |value: Option<&Value>| {
-            let way: Option<V3> = value.and_then(Value::numbers);
+        let one_long = |value: Option<Value>| {
+            let way: Option<V3> = value.as_ref().and_then(Value::numbers);
             // as it stands when it is: made so once more, it could change in the last digit
             way.filter(|w| (w.iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-6)
                 .context("The stroke doesn't say from where it was drawn")
         };
         let eye = take("eye");
-        let eye = eye.as_ref().and_then(Value::map).cloned().unwrap_or_default();
+        let mut unknown = eye.as_ref().and_then(Value::map).cloned().unwrap_or_default();
+        let mut part = |name: &str| unknown.take(name);
         let eye = Eye {
-            at: match eye.get("at") {
+            at: match part("at") {
                 None => None,
                 Some(at) => {
                     let at = at.numbers().filter(|v: &V3| v.iter().all(|x| x.is_finite()));
                     Some(at.context("The stroke doesn't say from where it was drawn")?)
                 }
             },
-            toward: one_long(eye.get("toward"))?,
-            right: one_long(eye.get("right"))?,
+            toward: one_long(part("toward"))?,
+            right: one_long(part("right"))?,
         };
         let world = match take("world") {
             None => STILL,
@@ -264,7 +278,10 @@ impl Stroke {
                 world.context("The stroke lies on an object without a size")?
             }
         };
-        let symmetry = take("symmetry").map(|s| Symmetry::read(&s)).transpose()?;
+        let symmetry = take("symmetry");
+        let symmetry = symmetry.map(|s| s.map().cloned().context("The symmetry of a stroke is a map"));
+        let mut unknown_too = symmetry.transpose()?.unwrap_or_default();
+        let symmetry = Symmetry::take(&mut unknown_too)?;
         let first = take("first").map(place).transpose()?;
         let points = match (first, take("points")) {
             (None, None) => vec![],
@@ -280,9 +297,13 @@ impl Stroke {
             }
             _ => bail!("The points of the stroke are damaged"),
         };
-        Ok(Stroke {
+        let mut stroke = Stroke {
             brush: Brush::read(brush)?,
-            invert: take("invert") == Some(Value::Bool(true)),
+            invert: match take("invert") {
+                None => false,
+                Some(Value::Bool(invert)) => invert,
+                _ => bail!("A stroke is inverted or it isn't"),
+            },
             seed: match take("seed") {
                 None => 0,
                 Some(seed) => match seed {
@@ -291,12 +312,19 @@ impl Stroke {
                 }
                 .context("The seed of a stroke is a whole number")?,
             },
-            symmetry: symmetry.unwrap_or_default(),
+            symmetry,
             eye,
             world,
             points,
-            more,
-        })
+            more: Map::default(),
+        };
+        for (name, unknown) in [("eye", unknown), ("symmetry", unknown_too)] {
+            if !unknown.is_empty() {
+                more.set(name, Value::Map(unknown));
+            }
+        }
+        stroke.more = more;
+        Ok(stroke)
     }
 }
 
@@ -304,12 +332,13 @@ impl Stroke {
 const MOST_AROUND: i64 = 1000;
 
 impl Symmetry {
-    fn read(value: &Value) -> Result<Symmetry> {
-        let all = value.map().context("The symmetry of a stroke is a map")?;
-        let mirror = all.get("mirror").and_then(Value::list).unwrap_or_default();
-        let whole = |name: &str| match all.get(name) {
+    /// Takes what it knows out of the map.
+    fn take(all: &mut Map) -> Result<Symmetry> {
+        let mirror = all.take("mirror");
+        let mirror = mirror.as_ref().and_then(Value::list).unwrap_or_default();
+        let mut whole = |name: &str| match all.take(name) {
             None => Ok(0),
-            Some(Value::Int(i)) => Ok(*i),
+            Some(Value::Int(i)) => Ok(i),
             _ => bail!("The {name} of a symmetry is a whole number"),
         };
         let (axis, count) = (whole("axis")?, whole("count")?);
@@ -318,7 +347,7 @@ impl Symmetry {
             (0..=MOST_AROUND).contains(&count),
             "A stroke has at most {MOST_AROUND} copies round an axis"
         );
-        let origin = match all.get("origin") {
+        let origin = match all.take("origin") {
             None => Some([0.0; 3]),
             Some(at) => at.numbers(),
         };

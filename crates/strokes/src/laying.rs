@@ -86,6 +86,9 @@ enum Method {
 /// edge to what lies behind.
 const GAP: f64 = 12.0;
 
+/// A hand that wasn't seen anywhere new for so long rests, in seconds. Pens and mice tell of themselves far oftener.
+const RESTS: f64 = 0.05;
+
 /// So many dabs an airbrush lays in one place. A PC that slept in the middle of a stroke wakes up hours later.
 const MOST_AT_REST: u32 = 10_000;
 
@@ -160,7 +163,7 @@ impl Laying {
             time: (sample.time - began).max(last),
             ..sample
         };
-        let from = self.rest(sample.time);
+        let from = self.rest(sample.time, surface);
         self.lately.push(sample);
         if self.lately.len() > self.average {
             self.lately.remove(0);
@@ -170,10 +173,7 @@ impl Laying {
             Method::Space | Method::Airbrush => {
                 let rested = self.stroke.points.len();
                 self.pull(middle, surface);
-                if self.stroke.points.len() > rested {
-                    // from now on an airbrush counts anew
-                    (self.laid, self.rested) = (sample.time, 0);
-                }
+                self.moved(rested, sample.time);
                 from
             }
             Method::Dots => {
@@ -190,53 +190,79 @@ impl Laying {
         }
     }
 
-    /// It is this late, and nothing newer came from the hand: an airbrush goes on. Gives the same as [`Laying::hand`].
-    pub fn until(&mut self, time: f64) -> usize {
+    /// It is this late, and nothing newer came from the hand: the brush gets to where the hand rests, and an airbrush goes on. To
+    /// be said with each picture. Gives the same as [`Laying::hand`].
+    pub fn until(&mut self, time: f64, surface: &mut impl Surface) -> usize {
         match self.began {
-            Some(began) if time.is_finite() => self.rest(time - began),
+            Some(began) if time.is_finite() => self.rest(time - began, surface),
             _ => self.stroke.points.len(),
         }
     }
 
     /// The hand let go: what of the way is still to come, and the stroke.
     pub fn let_go(mut self, surface: &mut impl Surface) -> Stroke {
-        if matches!(self.method, Method::Space | Method::Airbrush) {
+        if self.goes_on() {
             if let Some(hand) = self.lately.last().copied()
                 && (self.string == 0.0 || self.catch_up)
             {
                 self.lead(hand, surface);
             }
-            if let [.., a, b] = self.path[..] {
-                let before = self.path.len().checked_sub(3).map(|i| self.path[i]);
-                self.bend([before, Some(a), Some(b), None], surface);
-            }
+            self.end(surface);
         }
         self.stroke
     }
 
-    fn rest(&mut self, time: f64) -> usize {
+    /// Time goes by. Once the hand has rested a moment, the brush goes the last bit of the way too.
+    fn rest(&mut self, time: f64, surface: &mut impl Surface) -> usize {
         let from = self.stroke.points.len();
+        let moment = self.lately.last().map_or(f64::INFINITY, |s| s.time) + RESTS;
+        if self.path.len() > 1 && time >= moment && self.goes_on() {
+            self.spray(moment);
+            let before = self.stroke.points.len();
+            self.end(surface);
+            self.path.drain(..self.path.len() - 1);
+            self.moved(before, moment);
+        }
+        self.spray(time);
+        from
+    }
+
+    /// Dabs of an airbrush where it is, up to this time.
+    fn spray(&mut self, time: f64) {
         let each = 1.0 / self.rate;
         if self.method == Method::Airbrush
             && let Some((sample, touch)) = self.now
         {
             while self.rested < MOST_AT_REST {
                 // from the last one of the moving hand, or pictures at other moments would add up to other times
-                let time_of_next = self.laid + each * f64::from(self.rested + 1);
-                if time_of_next > time {
+                let next = self.laid + each * f64::from(self.rested + 1);
+                if next > time {
                     break;
                 }
                 self.rested += 1;
-                self.lay(
-                    Sample {
-                        time: time_of_next,
-                        ..sample
-                    },
-                    touch,
-                );
+                self.lay(Sample { time: next, ..sample }, touch);
             }
         }
-        from
+    }
+
+    /// If the moving brush laid dabs since this point, an airbrush counts anew from now on.
+    fn moved(&mut self, from: usize, time: f64) {
+        if self.stroke.points.len() > from {
+            (self.laid, self.rested) = (time, 0);
+        }
+    }
+
+    /// The last bit of the way, which nothing comes after.
+    fn end(&mut self, surface: &mut impl Surface) {
+        if let [.., a, b] = self.path[..] {
+            let before = self.path.len().checked_sub(3).map(|i| self.path[i]);
+            self.bend([before, Some(a), Some(b), None], surface);
+        }
+    }
+
+    /// Whether it is laid along the way of the hand.
+    fn goes_on(&self) -> bool {
+        matches!(self.method, Method::Space | Method::Airbrush)
     }
 
     /// The hand pulls the brush on its string.
@@ -415,6 +441,7 @@ impl Laying {
             at,
             out: orrastra_scene::unit(touch.out).unwrap_or([0.0, 0.0, 1.0]),
             radius: self.radius(&touch),
+            apart: self.next(&sample, &touch),
             pressure: sample.pressure,
             tilt: sample.tilt,
             turn: sample.turn,

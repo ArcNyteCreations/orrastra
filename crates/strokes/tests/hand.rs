@@ -2,7 +2,7 @@
 //! Made-up hands lead brushes over made-up surfaces.
 
 use orrastra_scene::{Map, STILL, V3, Value};
-use orrastra_strokes::{Brush, Dab, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch, brush_settings};
+use orrastra_strokes::{Brush, CURVES, Dab, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch, brush_settings};
 
 /// A millimeter a pixel.
 const PIXEL: f64 = 0.001;
@@ -127,7 +127,7 @@ fn draw(stroke: &Stroke, hand: &[Sample], pictures: f64, mut on: impl Surface) -
             same = same.min(laying.hand(*sample, &mut on));
             next += 1;
         }
-        same = same.min(laying.until(now.min(hand[hand.len() - 1].time)));
+        same = same.min(laying.until(now.min(hand[hand.len() - 1].time), &mut on));
         assert_eq!(before[..same], laying.stroke().points[..same], "it said these stay");
         assert!(laying.ready() >= laid, "what is laid can't be taken back");
         let ready = laying.ready();
@@ -169,6 +169,9 @@ fn how_quick_pictures_are_makes_no_difference_and_a_file_gives_back_the_same() {
         start.eye.toward = [lean.sin(), 0.0, lean.cos()];
         start.eye.right = [lean.cos(), 0.0, -lean.sin()];
         start.more.set("face", "kept as it is".into());
+        let unknown = || Value::Map([("later".into(), 5.into())].into_iter().collect());
+        start.more.set("eye", unknown());
+        start.more.set("symmetry", unknown());
         let hand = scribble(&mut dice);
         let (slow, dabs) = draw(&start, &hand, 30.0, ball);
         for pictures in [240.0, 0.5] {
@@ -184,6 +187,11 @@ fn how_quick_pictures_are_makes_no_difference_and_a_file_gives_back_the_same() {
         let back = Stroke::read(Value::read(&text).unwrap().map().unwrap()).unwrap();
         assert!(back.dabs(0) == dabs && back.points == slow.points, "case {case}");
         assert_eq!(back.write(), slow.write());
+        assert!(
+            ["eye", "symmetry"]
+                .iter()
+                .all(|n| back.write().map(n).unwrap().get("later").is_some())
+        );
         for dab in &dabs {
             let numbers = dab.at.into_iter().chain(dab.frame.into_iter().flatten());
             assert!(numbers.chain([dab.radius, dab.share]).all(f64::is_finite));
@@ -270,6 +278,7 @@ fn a_brush_changed_later_changes_no_old_stroke() {
     let brush = saved.map("brush").unwrap();
     // in full, also what the person never touched, and what only others know
     assert!(brush_settings().iter().all(|s| brush.get(&s.id).is_some()));
+    assert!(CURVES.iter().all(|(curve, _)| brush.get(curve).is_some()));
     assert_eq!(brush.get("smears"), Some(&0.7.into()));
 }
 
@@ -299,6 +308,16 @@ fn spacing_does_not_change_how_much_a_stroke_does() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_brush_small_on_the_screen_does_as_much() {
+    for (pixels, spacing) in [10.0, 2.0, 1.0].into_iter().flat_map(|p| [0.2, 0.02].map(|s| (p, s))) {
+        let settings = [("radius", (pixels * PIXEL).into()), ("spacing", spacing.into())];
+        let dabs = drawn(&settings, &straight(60.0), ground).dabs(0);
+        let whole: f64 = dabs.iter().map(|d| d.share * d.reaches([0.03, 0.0, 0.0])).sum();
+        assert!((whole - 1.0).abs() < 0.03, "{pixels} {spacing}: {whole}");
     }
 }
 
@@ -338,6 +357,10 @@ fn tips_have_the_shape_that_was_set() {
     assert!(in_it(&rounded, 0.999, 0.45));
     let chisel = one(&[("flatness", 0.2.into()), ("angle", 90.0.into())]);
     assert!(in_it(&chisel, 0.0, 0.9) && in_it(&chisel, 0.19, 0.0) && !in_it(&chisel, 0.21, 0.0));
+    // a dash too short for a whole dab
+    let short = [("dash", 4.into()), ("dash_share", 0.1.into())];
+    let dabs = drawn(&short, &straight(400.0), ground).dabs(0);
+    assert!(dabs.len() > 5 && dabs.iter().all(|d| d.point % 4 == 0));
     let deep = |reach: &str| one(&[("reach", reach.into())]).reaches([0.5, 0.0, -3.0]);
     assert_eq!((deep("ball"), deep("through")), (0.0, 1.0));
     let front = one(&[("front_only", true.into()), ("front_angle", 60.0.into())]);
@@ -440,6 +463,14 @@ fn each_type_of_stroke_does_what_it_says() {
     let bent = [&hand[..], &[mouse([0.0, 100.0], 0.2)]].concat();
     let line = of("line", &bent);
     assert!(line.len() == 26 && line.iter().all(|p| p.at[0].abs() < 1e-9));
+    // a hand that stops short: what an airbrush lays at rest lies where it is
+    let stops: Vec<Sample> = [0.0, 40.0, 80.0, 80.0]
+        .iter()
+        .zip([0.0, 0.004, 0.008, 1.0])
+        .map(|(x, t)| mouse([*x, 0.0], t))
+        .collect();
+    let there = of("airbrush", &stops).iter().filter(|p| p.at[0] > 0.0799).count();
+    assert!((45..=50).contains(&there), "{there}");
     // a hand that rests for a second
     let rests = [&hand[..], &[mouse([100.0, 0.0], 1.08)]].concat();
     let [still, sprays] = ["space", "airbrush"].map(|m| of(m, &rests).len());

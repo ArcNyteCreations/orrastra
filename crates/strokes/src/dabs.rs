@@ -237,7 +237,8 @@ impl Stroke {
         let shares = brush.is("even") && ["space", "airbrush", "line"].iter().any(|m| brush.has("method", m));
         let per_stroke = brush.has("random_per", "stroke");
         let (dash, drawn) = (number("dash") as usize, number("dash_share"));
-        let drawn = (dash as f64 * drawn).round() as usize;
+        // a short one draws something too
+        let drawn = ((dash as f64 * drawn).round() as usize).max(usize::from(drawn > 0.0));
         let world_back = back(&self.world).expect("a stroke lies on something with a size");
         let facing = flipped(&world_back);
         let copies = self.copies();
@@ -293,7 +294,7 @@ impl Stroke {
                     1.0 / tip.out([x, y])
                 });
                 let over = 2.0 * long * (hardness + (1.0 - hardness) * whole);
-                (rules.apart(pressure) / over).min(1.0)
+                (point.apart / radius / over).min(1.0)
             } else {
                 1.0
             };
@@ -365,10 +366,13 @@ impl Stroke {
 
     fn copies(&self) -> Vec<Copy> {
         let (axis, count) = self.symmetry.around;
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        let count = count.max(1);
+        // two mirrors along the axis are half a turn: where that is there too, half the turns lay everything once
+        let halves = self.symmetry.mirror[a] && self.symmetry.mirror[b] && count.is_multiple_of(2);
         let mut all: Vec<Copy> = vec![];
-        for k in 0..count.max(1) {
-            let (sin, cos) = (TAU * f64::from(k) / f64::from(count.max(1))).sin_cos();
-            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        for k in 0..if halves { count / 2 } else { count } {
+            let (sin, cos) = (TAU * f64::from(k) / f64::from(count)).sin_cos();
             let mut turn = STILL;
             if k > 0 {
                 (turn[a][a], turn[a][b], turn[b][a], turn[b][b]) = (cos, -sin, sin, cos);
@@ -378,19 +382,11 @@ impl Stroke {
                 if (0..3).any(|i| flips[i] && !self.symmetry.mirror[i]) {
                     continue;
                 }
-                let new = Copy {
+                all.push(Copy {
                     turn,
                     flips,
                     origin: on_grid(self.symmetry.origin),
-                };
-                // half a turn is the same as two mirrors: it is laid once
-                let same = |old: &Copy| {
-                    let (old, new) = (old.back(), new.back());
-                    (0..9).all(|i| (old[i / 3][i % 3] - new[i / 3][i % 3]).abs() < 1e-9)
-                };
-                if !all.iter().any(same) {
-                    all.push(new);
-                }
+                });
             }
         }
         all
