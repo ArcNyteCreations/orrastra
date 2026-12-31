@@ -637,10 +637,11 @@ impl Plan {
                 },
             )
             .into(),
+            first: first.clone(),
             from: vec![],
             many: 0,
         });
-        if taken.from.is_empty() || taken.many < many {
+        if taken.from.is_empty() || taken.many < many || taken.first != first {
             let start = taken.waits.spec_at(&first, Some(frames[0].frame));
             let still = start.frames == Frames::ALL;
             taken.from = vec![(start, out)];
@@ -649,7 +650,7 @@ impl Plan {
                 let rest = rest.map(|time| (taken.waits.spec_at(&first, Some(time.frame)), out));
                 taken.from.extend(rest);
             }
-            taken.many = many;
+            (taken.many, taken.first) = (many, first);
         }
         let mut from = taken.from.clone();
         from.truncate(many);
@@ -995,6 +996,8 @@ impl Seen {
 struct Taken {
     /// A plan of its own, which knows the nodes before it at every frame.
     waits: Box<Plan>,
+    /// The node that is wired in.
+    first: Name,
     from: Vec<(Arc<Spec>, usize)>,
     /// Those are for so many frames.
     many: usize,

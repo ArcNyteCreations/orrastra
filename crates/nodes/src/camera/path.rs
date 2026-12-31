@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_geometry::vector::{Vector, cross, dot, less, long, plus, times};
-use orrastra_scene::{Map, Matrix, Name, NodeKind, STILL, Value, stretch_of};
+use orrastra_scene::{Map, Matrix, Name, NodeKind, STILL, Turn, Value, stretch_of};
 
 use super::optics::{Lens, parts};
 use super::rigs::{self, Axes, Jolt, Operator, Thump, about_z, eased, from_own, sprung, unit};
@@ -181,6 +181,13 @@ impl Shot {
             up: turn.way(self.up),
             ..self.clone()
         }
+    }
+
+    /// Its own axes as a rotation: X to its right, Y up, and it looks along -Z.
+    pub fn turn(&self) -> Turn {
+        let back = unit(less(self.eye, self.target));
+        let right = unit(cross(self.up, back));
+        std::array::from_fn(|k| [right[k], self.up[k], back[k]])
     }
 
     /// As the render settings write a camera down.

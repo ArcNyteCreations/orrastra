@@ -58,6 +58,27 @@ pub(crate) const CODES: &[NodeCode] = &[
     stage("camera_stereo"),
 ];
 
+/// Where the body of a camera stands by itself, without a lens or anything that moves it.
+pub fn body(node: &Node) -> Result<Shot> {
+    let kind = orrastra_scene::kind("camera_body").context("There is no Camera Body")?;
+    let settings = kind
+        .settings
+        .iter()
+        .map(|s| node.setting(&s.id).unwrap_or(&s.default).clone());
+    let stage = Stage {
+        kind,
+        settings: settings.collect(),
+        track: None,
+    };
+    let set = path::Set {
+        many: 2,
+        aspect: 1.0,
+        fps: 24.0,
+        places: &|_| None,
+    };
+    Ok(path::path(&[[stage].into()], &set)?.at(FIRST as f64))
+}
+
 /// Puts a node behind those that come in.
 fn staged(call: &Call) -> Result<Vec<Data>> {
     let mut all = vec![];
