@@ -22,6 +22,7 @@ from pathlib import Path
 os.environ.setdefault("ORRUNFX_ASSET_DIR", "/tmp/old-app-assets")
 
 import export
+import orrunfx_core  # noqa: F401, without it the old app goes on, and every case of Point Code would become a refusal
 import numpy as np
 from export import answer, number, write
 from objects import rays
@@ -640,6 +641,45 @@ EXTRA: dict[str, list[dict]] = {
     "value_store": [{"name": f"on {on}", "settings": {"on": on, "name": "own"}, "wires": {"geometry": ["parts.geometry"], "value": [v]}} for on in ("point", "vertex", "prim", "detail") for v in ("pos.position", "pos.normal", "pos.index", "yes.value", "mat.matrix")],
     "near_ray": [{"name": "from above", "wires": {"target": ["ball.geometry"], "position": ["three.value"]}, "settings": {"direction": [-0.3, 0.2, -1.0], "length": 5.0}}],
 }  # fmt: skip
+
+
+def every_part(round_hull: bool) -> str:
+    """Panels, ribs, bolts and hinges of every kind, on a box or on a ball."""
+    def on(x, y):
+        if not round_hull:
+            return [x, y, 0.15]
+        far = math.sqrt(x * x + y * y + 0.04)
+        return [0.3 + 0.2 * x / far, 0.1 + 0.2 * y / far, 0.15 + 0.2 * 0.2 / far]
+
+    size = 0.6 if round_hull else 1.0
+    corners = lambda x0, y0, x1, y1: [on(size * x, size * y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    hinge = {} if round_hull else {"hinge": {"edge": 0, "limit": 90.0, "with": ""}, "open": 25.0}
+    panels = [{"id": "p1", "name": "Door", "corners": corners(-0.22, -0.15, -0.02, 0.0), "slope": 20.0, "edge": 0.002, "material": "oak", **hinge},
+              {"id": "p2", "corners": corners(-0.02, -0.15, 0.2, 0.0), "style": "flat", "side": "centre", "t": 0.008},
+              {"id": "p3", "corners": corners(-0.05, -0.02, 0.1, 0.12), "side": "out", "lift": 0.008, "corner": 0.0, "edge": 0.0},
+              {"id": "p4", "corners": corners(-0.22, 0.02, -0.07, 0.14), "off": True}]
+    ribs = [{"id": "r1", "a": on(-0.2 * size, -0.07 * size), "b": on(0.18 * size, -0.07 * size)}, {"id": "r2", "a": on(0.1 * size, -0.12 * size), "b": on(0.1 * size, 0.1 * size), "w": 0.02, "depth": 0.03}]
+    places = [((0.05, -0.07), "M6", "countersunk", 0.0, 0.0), ((-0.1, -0.07), "M4", "socket", 0.002, 0.0), ((0.1, -0.1), "M8", "socket", 0.0, 0.03), ((0.03, 0.06), "M3", "hex", 0.001, 0.0),
+              ((0.15, -0.07), "M6", "countersunk", 0.0, 0.0), ((0.0, -0.01), "M5", "countersunk", 0.0, 0.0), ((-0.15, 0.08), "M10", "hex", 0.0, 0.0)]
+    bolts = [{"id": f"b{i + 1}", "at": on(size * x, size * y), "size": m, "head": head, "sink": sink, "length": length} for i, ((x, y), m, head, sink, length) in enumerate(places)]
+    return json.dumps({"fit": "free", "gap": 0.003, "panels": panels, "ribs": ribs, "bolts": bolts})
+
+
+def other_bevels() -> str:
+    """A rim, and an edge written down as it was, without its faces' names."""
+    s = math.sqrt(0.5)
+    faces = [{"kind": "halfspace", "normal": n, "offset": o} for n, o in (([0.0, 0.0, 1.0], 0.15), ([0.0, 1.0, 0.0], 0.2))]
+    frozen = {"face0": faces[0], "face1": faces[1], "wedge": {"kind": "intersect", "children": ["face0", "face1"]},
+              "soft": {"kind": "intersect", "children": ["face0", "face1"], "blend": "round", "radius": 0.03},
+              "sliver": {"kind": "subtract", "children": ["wedge", "soft"]},
+              "extent": {"kind": "box", "size": [0.4, 0.12, 0.12], "transform": {"translate": [0.1, 0.2, 0.15], "rotate": [45.0, 0.0, 0.0]}},
+              "bevel": {"kind": "intersect", "children": ["sliver", "extent"], "edge": {"point": [0.0, 0.2, 0.15], "direction": [1.0, 0.0, 0.0], "length": 0.4, "s": s}}}
+    rim = {"bevel": {"kind": "edge", "faces": [{"shape": "fpost", "face": "wall", "inside": True}, {"shape": "plain", "face": "+z"}], "radius": 0.02, "mode": "round", "convex": True}}
+    return json.dumps([{"part": "bevel", "convex": True, "nodes": n} for n in (frozen, rim)])
+
+
+EXTRA["field_parts"] = [{"name": "every part", "settings": {"parts": every_part(False)}}, {"name": "every part on a ball", "settings": {"parts": every_part(True)}, "wires": {"field": ["fball.field"]}}]
+EXTRA["field_edge_bevel"] = [{"name": "a rim, and an edge without names", "settings": {"edits": other_bevels()}, "wires": {"field": ["notch.field"]}}]
 
 
 def made_settings() -> None:

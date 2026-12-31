@@ -426,7 +426,8 @@ pub(crate) struct Shared {
     over: AtomicBool,
     window: Mutex<Option<Vec<(&'static Command, Args)>>>,
     saves: Mutex<Saves>,
-    used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
+    recent: Mutex<HashMap<PathBuf, u64>>, // the latest turn of each file noted for Open Recent
+    used: Mutex<Sender<Box<dyn Send>>>,   // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
     journal: Option<Journal>,
     pub conflict: Mutex<Option<Conflict>>,
@@ -500,6 +501,7 @@ impl Desk {
                 over: AtomicBool::new(false),
                 window: Mutex::default(),
                 saves: Mutex::default(),
+                recent: Mutex::default(),
                 used: Mutex::new(used),
                 wake,
                 journal,
@@ -903,7 +905,7 @@ impl Desk {
                     let objects = scene.objects().len();
                     let (file, beside) = if older { (None, Some(from)) } else { (Some(from), None) };
                     if let Some(file) = &file {
-                        desk.remember(file, objects);
+                        desk.remember(file, objects, desk.turn());
                     }
                     let put = Put {
                         scene,
@@ -954,9 +956,14 @@ impl Desk {
         self.prefer([Preferences::set("servers", format!("{known}{server}").as_str().into())]);
     }
 
-    fn remember(&self, file: &Path, objects: usize) {
+    /// Notes an opened or saved file for Open Recent.
+    fn remember(&self, file: &Path, objects: usize, turn: u64) {
         let file = file.to_owned();
-        self.quietly(move |desk| desk.home().map_or(Ok(()), |home| home.remember(&file, objects)));
+        self.quietly(move |desk| {
+            let mut turns = lock(&desk.shared.recent);
+            desk.home()
+                .map_or(Ok(()), |home| home.remember(&file, objects, turn, &mut turns))
+        });
     }
 
     /// Does something small outside the scene, on another thread. Only an error is told.
@@ -1002,7 +1009,7 @@ impl Desk {
         *lock(&self.shared.conflict) = None;
         let (desk, from) = (self.clone(), state.source().map(Path::to_owned));
         let (scene, version, opened) = (self.whole(state), state.version, state.opened);
-        let (going, all) = (self.turn(), self.clone());
+        let (going, all) = (self.begin_save(), self.clone());
         let turn = going.1;
         let objects = scene.objects().len();
         let work = move || {
@@ -1019,7 +1026,7 @@ impl Desk {
                     desk.tell(&format!("Saved a copy, {name}"), false);
                     return;
                 }
-                desk.remember(&path, objects);
+                desk.remember(&path, objects, turn);
                 let _ = desk.to.send(Message::Saved(Saved {
                     opened,
                     version,
@@ -1126,12 +1133,17 @@ impl Desk {
         scene
     }
 
-    /// The place of a save among all of them.
-    fn turn(&self) -> Turn {
+    /// The place of a save or an opened file among all of them.
+    fn turn(&self) -> u64 {
         let mut saves = lock(&self.shared.saves);
         saves.turns += 1;
-        let turn = saves.turns;
-        saves.going.insert(turn);
+        saves.turns
+    }
+
+    /// The turn of a save. What is opened after it waits until it is over.
+    fn begin_save(&self) -> Turn {
+        let turn = self.turn();
+        lock(&self.shared.saves).going.insert(turn);
         Turn(self.clone(), turn)
     }
 
@@ -1203,7 +1215,7 @@ impl Desk {
         from: Option<&Path>,
         opened: Option<u64>,
     ) -> Result<(u64, Wrote)> {
-        let turn = self.turn();
+        let turn = self.begin_save();
         let _one = lock(&WRITES);
         Ok((turn.1, self.write(scene, to, from, opened, turn.1, false)?))
     }

@@ -206,6 +206,16 @@ impl Value {
         list.try_into().ok()
     }
 
+    /// A point of an outline: `[x, y]`, or `[x, y, "id"]` when it has a lasting name.
+    pub fn outline_point(&self) -> Option<([f64; 2], Option<Arc<str>>)> {
+        let (id, at) = match self.list()? {
+            [x, y, id] => (Some(id.text()?.into()), [x, y]),
+            [x, y] => (None, [x, y]),
+            _ => return None,
+        };
+        Some(([at[0].number()?, at[1].number()?], id))
+    }
+
     pub fn read(text: &str) -> Result<Value> {
         let mut r = Reader {
             all: text.as_bytes(),

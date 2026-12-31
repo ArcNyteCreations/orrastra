@@ -27,6 +27,14 @@ pub struct Socket {
     pub many: bool,
 }
 
+impl Socket {
+    /// Whether what is wired in here only stands in places that something else gives. When it is lost the places stay: its wire
+    /// is kept, and a box with its name stands there until something else is wired in.
+    pub fn keeps_places(&self) -> bool {
+        &*self.id == "things"
+    }
+}
+
 /// One setting of a node, or one input of a command.
 #[derive(Clone, Debug)]
 pub struct Setting {
@@ -149,8 +157,11 @@ pub fn kinds() -> &'static [NodeKind] {
 static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(|| {
     // What the old app declares, written down in stage 0. A type moves out of it when Rust declares it.
     let table = include_str!("../../../tests/old-app/answers/node-types.jsonl");
+    // and the types that came after it
+    let own = include_str!("own-types.jsonl");
     let all: Vec<_> = table
         .lines()
+        .chain(own.lines())
         .map(|line| read(&Value::read(line).expect("our own file")).expect("our own file"))
         .collect();
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();

@@ -73,6 +73,8 @@ wrong way costs a reader more than no name at all.
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
+| face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
 | session, `core::Session` | The folder with all that a crash would lose of one open scene | |
@@ -84,6 +86,11 @@ wrong way costs a reader more than no name at all.
 | stamp, `scene::Stamp` | Size, date and sum of a file, to see that it is another one now | |
 | conflict, `core::Conflict` | The file on the disk is not the one that was opened or saved here | |
 | thumbnail | A small picture of the 3D view, kept in a session | A picture, which is the whole window |
+| copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
+| thing, `Geometry::things` | What copies are copies of | An object of the scene |
+| real | Of copies: as points and faces of their own (Blender's Realize) | |
+| lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
+| crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
@@ -144,6 +151,10 @@ wrong way costs a reader more than no name at all.
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
 | `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
+| `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |
+| `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
+| `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
+| `field::Tiles` | Distances near a surface that no formula describes: what a filter made |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `gpu::Screen` | The window's surface: shows finished pictures |
 | `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
@@ -157,6 +168,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
 | `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |

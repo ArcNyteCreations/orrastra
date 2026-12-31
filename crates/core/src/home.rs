@@ -2,6 +2,7 @@
 //! What Orrastra keeps for the person and not in a scene: the files they had open, and the scene that New starts with. It is in
 //! their own folder on this computer. Several Orrastras share it, so each change reads what is there now.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -102,9 +103,20 @@ impl Home {
         all.iter().filter_map(one).collect()
     }
 
-    /// Puts a file first.
-    pub(crate) fn remember(&self, path: &Path, objects: usize) -> Result<()> {
+    /// Puts a file first, or behind those of later turns: jobs don't end in the order they were asked for. `turns` has the
+    /// latest turn of each file so far.
+    pub(crate) fn remember(
+        &self,
+        path: &Path,
+        objects: usize,
+        turn: u64,
+        turns: &mut HashMap<PathBuf, u64>,
+    ) -> Result<()> {
         let path = std::path::absolute(path)?;
+        let later = |path: &Path| turns.get(path).is_some_and(|t| *t > turn);
+        if later(&path) {
+            return Ok(());
+        }
         let now = Recent {
             path: path.clone(),
             when: seconds(),
@@ -113,9 +125,12 @@ impl Home {
         };
         self.change(|all| {
             all.retain(|r| r.path != path);
-            all.insert(0, now);
+            let at = all.iter().rposition(|r| later(&r.path)).map_or(0, |i| i + 1);
+            all.insert(at, now);
             all.truncate(self.1);
-        })
+        })?;
+        turns.insert(path, turn);
+        Ok(())
     }
 
     /// Takes one out of the list, or all.
@@ -141,5 +156,26 @@ impl Home {
         std::fs::create_dir_all(&self.0.local).with_context(|| format!("{} can't be made", self.0.local.display()))?;
         write_whole(&self.list(), &mut Value::Map(text).write_short().as_bytes())
             .map_err(|e| anyhow!("The list of recent files was not written: {e:#}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_that_is_noted_late_does_not_go_before_a_later_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let folders = Folders {
+            person: at("home"),
+            local: at("here"),
+        };
+        let (home, mut turns) = (Home(folders, 10), HashMap::new());
+        for (name, objects, turn) in [("b", 3, 3), ("b", 2, 2), ("a", 1, 1), ("c", 4, 4)] {
+            home.remember(&at(name), objects, turn, &mut turns).unwrap();
+        }
+        let all: Vec<_> = home.recent().into_iter().map(|r| (r.path, r.objects)).collect();
+        assert_eq!(all, [(at("c"), 4), (at("b"), 3), (at("a"), 1)]);
     }
 }

@@ -1,0 +1,12 @@
+type	case	why ours is another
+value_clamp	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_clamp	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_curve	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_curve	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_mix	wired with whole numbers	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+value_mix	wired with yes or no	A half yes is no yes and 0.1 is no whole number: ours says it is a number, so nothing rounds it later
+field_filter	filter = smooth	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
+field_filter	steps = 3	Halfway between two faces the old app took points for its surface that are nowhere near it, and measured from them.
+field_filter	filter = laplacian	Close to a cut the old app's distances are a little short, and the blur spreads that.
+field_filter	radius = 0.0353	Close to a cut the old app's distances are a little short, and the blur spreads that.
+field_filter	cell = 0.04	Close to a cut the old app's distances are a little short, and the blur spreads that.

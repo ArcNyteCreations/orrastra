@@ -144,6 +144,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("bake_motion", args([])),
         ("clear_constraints", args([])),
         ("clear_keys", args([])),
+        ("set_origins", args([("points", "0.1, 0, -0.2".into())])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
@@ -321,6 +322,9 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
 const NODE: &str = "~00000000000000000000000abc";
+const COPIES: &str = "~00000000000000000000000abf";
+const OTHER: &str = "~00000000000000000000000abd";
+const THIRD: &str = "~00000000000000000000000abe";
 
 /// What scripts and recorded sessions rest on: a command is data, and gives the same again.
 #[test]
@@ -382,7 +386,25 @@ fn every_change_can_be_written_down_and_taken_back() {
         ("change_paths", args([("paths", paths)])),
         ("set_note", args([("note", "For the hall".into())])),
     ];
-    for (id, args) in some_of_each().into_iter().chain(again).chain(files) {
+    // what is copied is deleted, which keeps its place, and another gets that place
+    let node = |kind: &str, new: &str| args([("type", kind.into()), ("new", new.into())]);
+    let copied = |from: &str| {
+        args([
+            ("source", from.into()),
+            ("output", "geometry".into()),
+            ("target", COPIES.into()),
+            ("input", "things".into()),
+        ])
+    };
+    let lost = [
+        ("add_node", node("instance_on_points", COPIES)),
+        ("add_node", node("scatter", OTHER)),
+        ("connect", copied(OTHER)),
+        ("delete_nodes", args([("nodes", OTHER.into())])),
+        ("add_node", node("scatter", THIRD)),
+        ("connect", copied(THIRD)),
+    ];
+    for (id, args) in some_of_each().into_iter().chain(again).chain(files).chain(lost) {
         let mut edit = Edit::new(now.clone());
         go(&mut edit, id, args);
         let (old, touched) = (now.scene, edit.state.scene.take_touched());
@@ -398,6 +420,11 @@ fn every_change_can_be_written_down_and_taken_back() {
         now = edit.state;
     }
     assert!(now.scene.outside().contains_key("C:/new/a.png"));
+    let wires: Vec<_> = now.scene.wires_in(COPIES).collect();
+    assert!(
+        wires.len() == 1 && &*wires[0].from == THIRD,
+        "it took the lost one's place"
+    );
 }
 
 /// The corners of a cube in the world, whatever steps its shape has.

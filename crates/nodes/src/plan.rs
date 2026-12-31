@@ -22,6 +22,8 @@ pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
+    /// What a person knows it by.
+    pub title: Name,
     pub key: Key,
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
@@ -35,6 +37,7 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
         /// For a type that has what comes before it worked out itself.
@@ -76,6 +79,7 @@ impl Spec {
         };
         Arc::new(Spec {
             node: self.node.clone(),
+            title: self.title.clone(),
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
@@ -219,7 +223,8 @@ impl Plan {
             let Some((here, at, before, _)) = path.pop() else { break };
             on_path.remove(&key(&here, at));
             let spec = if circle.contains(&key(&here, at)) {
-                cannot(&here, Wrong::Failed(CIRCLE.into()))
+                let title = self.within.scene.title(&here);
+                cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
                 self.make(&here, at, before)
             };
@@ -296,7 +301,7 @@ impl Plan {
             let out = match out {
                 Some(None) => continue,
                 Some(Some(out)) => out,
-                None if scene.nodes().get(&wire.from).is_none() => continue,
+                None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
@@ -307,10 +312,12 @@ impl Plan {
     }
 
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
+        let title = self.within.scene.title(name);
         let now = self.time_at(at);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
                 node: name.clone(),
+                title,
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
@@ -318,15 +325,17 @@ impl Plan {
         }
         let scene = &self.within.scene;
         let Some(node) = scene.nodes().get(name) else {
-            return cannot(name, Wrong::Failed("It is not in the scene".into()));
+            // only its wires are left
+            let title = scene.wires_out(name).find_map(|w| w.lost()).unwrap_or(name).clone();
+            return cannot(name, title, Wrong::Failed("It is not in the scene".into()));
         };
         let Some(kind) = kind(&node.kind) else {
-            return cannot(name, Wrong::NotYet(node.kind.clone()));
+            return cannot(name, title, Wrong::NotYet(node.kind.clone()));
         };
         let code = match self.codes.get(&*kind.id) {
             Some(code) => *code,
             None if skips(kind) => &SKIPPED,
-            None => return cannot(name, Wrong::NotYet(kind.name.clone())),
+            None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind
@@ -336,7 +345,16 @@ impl Plan {
         let settings: Vec<Value> = settings.collect();
         let muted = is_muted(node);
         let changes = moves(scene, node);
-        let time = (!muted && code.reads.contains(&Reads::Time)).then_some(now);
+        let timed = code.reads.iter().any(|reads| match reads {
+            Reads::Time => true,
+            Reads::Id | Reads::File(_) => false,
+            Reads::TimeUnless0(id) => {
+                let i = kind.settings.iter().position(|s| *s.id == **id);
+                settings[i.expect("a setting of this type")].number() != Some(0.0)
+            }
+        });
+        let time = (!muted && timed).then_some(now);
+        let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
         let mut by_wire = false;
         for read in code.reads.iter().filter(|_| !muted) {
@@ -373,6 +391,9 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if let Some(id) = &id {
+            key.text(id);
+        }
         if by_wire {
             // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
             static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
@@ -402,6 +423,7 @@ impl Plan {
             settings,
             muted,
             time,
+            id,
             frame: now.frame,
             files,
             within: within.then(|| {
@@ -419,6 +441,7 @@ impl Plan {
         }
         Spec {
             node: name.clone(),
+            title,
             key: key.done(),
             how,
             inputs,
@@ -439,14 +462,16 @@ fn is_muted(node: &Node) -> bool {
 
 const CIRCLE: &str = "Its wires go in a circle";
 
-fn cannot(node: &Name, why: Wrong) -> Spec {
+fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
     let mut key = KeyMaker::new("cannot");
     match &why {
         Wrong::Failed(text) => key.number(0).text(text),
         Wrong::NotYet(name) | Wrong::Waits(name) => key.number(1).text(name),
     };
+    key.text(&title);
     Spec {
         node: node.clone(),
+        title,
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],

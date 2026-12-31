@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::value::{group, quoted};
-use crate::{Action, Collection, Map, Name, Object, Table, Touched, V3, Value, actions, steps};
+use crate::{Action, Collection, Map, Name, Object, Table, Touched, V3, Value, actions, is_id, kind, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
 pub const FORMAT: i64 = 2;
@@ -235,6 +235,11 @@ impl Wire {
             into: end("in")?,
             all,
         })
+    }
+
+    /// What the node was called that it came from, when that was deleted.
+    pub fn lost(&self) -> Option<&Name> {
+        self.all.text("lost")
     }
 
     /// The same wire, with all the file said about it, between other nodes.
@@ -926,8 +931,9 @@ impl Scene {
         self.top.set(name, value);
     }
 
-    /// Removes a node with its wires.
+    /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.
     pub fn remove_node(&mut self, name: &str) {
+        let title = self.title(name);
         self.touched.get_or_insert_default().nodes.push(name.into());
         self.acts_for(name, None);
         self.nodes.remove(name);
@@ -941,6 +947,11 @@ impl Scene {
                 .wires
                 .push((wire.to.clone(), place));
             self.wires.remove(place, &wire);
+            if self.keeps_places(&wire) {
+                let mut lost = (*wire).clone();
+                lost.all.set("lost", Value::Text(title.clone()));
+                self.wires.put(place, lost);
+            }
         }
         if self.display().is_some_and(|d| &**d == name) {
             self.graph.take("display");
@@ -954,6 +965,35 @@ impl Scene {
             .wires
             .push((wire.to.clone(), self.wires.next + 1));
         self.wires.add(wire);
+    }
+
+    /// Whether a wire goes to something that keeps the places of what comes in there when it is lost.
+    fn keeps_places(&self, wire: &Wire) -> bool {
+        let to = self.nodes.get(&wire.to).and_then(|to| kind(&to.kind));
+        to.is_some_and(|to| to.inputs.iter().any(|i| i.id == wire.into && i.keeps_places()))
+    }
+
+    /// What a person knows a node by: the name an old file gave it, or its type.
+    pub fn title(&self, node: &str) -> Name {
+        match self.nodes.get(node) {
+            Some(found) if is_id(node) => kind(&found.kind).map_or_else(|| found.kind.clone(), |k| k.name.clone()),
+            _ => node.into(),
+        }
+    }
+
+    /// Puts a wire in the place of the first one into the same input whose start is lost. Says whether there was one.
+    pub fn replace_lost(&mut self, wire: Wire) -> bool {
+        let lost = Wires::of(&self.wires.into, &wire.to)
+            .find(|(_, w)| w.into == wire.into && self.nodes.get(&w.from).is_none())
+            .map(|(place, w)| (place, w.clone()));
+        let Some((place, lost)) = lost else { return false };
+        self.touched
+            .get_or_insert_default()
+            .wires
+            .push((wire.to.clone(), place));
+        self.wires.remove(place, &lost);
+        self.wires.put(place, wire);
+        true
     }
 
     /// Removes every wire into this input.
