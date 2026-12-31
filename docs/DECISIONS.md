@@ -101,6 +101,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Cards hold all settings, and the sidebar the same once more** (stage 2, the owner's wish): the old app had them only beside the canvas.
 - **The small picture is off until it is switched on for a node** (stage 2). It needs the whole result, where the counts need only its facts.
 - **Node cards keep their body and colored head at every zoom.** Words turn into lines when they are too small to read (owner, 2026-12-30, from pictures).
+- **"The same" as a picture of the old app is a limit on how different the two look** (stage 3), by FLIP: its mean, its 99th of 100 and its worst tile.
+  Not pixel for pixel, for the engine is another one. Each of the nine finals has its own limits, from its own grain (`tests/old-app/README.md`).
+- **FLIP is written here, in Rust** (stage 3), and a test holds it to the numbers of NVIDIA's own program. The bindings to that program need a C++
+  compiler, and the flicker measure needs what lies inside.
 - **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
@@ -115,6 +119,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
 - **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
 - **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
+- **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
+  folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
+  until one is added; pulled through itself is allowed and marked red.
+- **What stage 4's hands do, by the owner's word** (December 31, 2026; built by its pieces, [STAGE4.md](STAGE4.md)). A wall thinner than the bevel beside it stays, and the bevel gets smaller there: a seam goes by the edge two faces make, not by nearness (*Seams*; until piece 4 a wall under 0.6 of a round bevel's size still goes). Points, edges and faces light up only with *Shape* on, so a plain drag moves the object. Claws, swords and maces only carve in stage 4; real damage comes with the solvers in stage 5. The panel's race is run against a published recording.
 
 ## Open
 
@@ -128,9 +136,6 @@ What is settled in the code and why, newest last, and what is still open. Change
   3840 x 2160. The hardest, turning the view close up on 50 crowded cuts at 3840 x 2160, trails 21 to 23 ms behind the hand, where 25 is the limit, so there is
   little to spare. Not settled: slower cards; one picture is one piece of work for the card and doesn't always fit 4 ms slices (up to 10 ms); many such parts in one
   picture; more than 128 steps; cuts into shapes that are not recipes.
-- **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
-  cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
-  thickness of what is between, or let it count only where the two surfaces meet at an angle.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. At most 16 MB go to the card for one picture.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.

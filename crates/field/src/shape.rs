@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use crate::deform::Deform;
 use crate::nurbs::Surface;
@@ -10,13 +11,14 @@ use crate::vec3::{add, dot, long, scale, sub};
 /// What runs through a wire that carries a shape: how it is made, step by step, in meters and 64 bits. Nothing is worked out
 /// here and nothing has a limit. A [`crate::Gauge`] measures it, and what the card can draw is made into
 /// [`crate::Recipe`]s.
-#[derive(Debug)]
 pub struct Shape {
     pub kind: ShapeKind,
     /// The id of the node that made it. Its faces go by this name.
     pub by: Arc<str>,
     /// What its node does is not here yet, and left out.
     pub partly: bool,
+    /// [`crate::Gauge::whole`], once somebody asked: of many parts along a curve it takes half a second.
+    pub(crate) whole: OnceLock<[[f64; 3]; 2]>,
 }
 
 #[derive(Debug)]
@@ -337,6 +339,15 @@ pub struct Bend {
     pub flat: bool,
 }
 
+impl fmt::Debug for Shape {
+    /// Without `whole`, which is there or not and says nothing new.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut all = f.debug_struct("Shape");
+        all.field("kind", &self.kind).field("by", &self.by);
+        all.field("partly", &self.partly).finish()
+    }
+}
+
 impl Shape {
     /// How many solids it is made of, those that cut too. Counts no further than a million.
     pub fn many(self: &Arc<Shape>) -> u64 {
@@ -350,11 +361,21 @@ impl Shape {
     }
 
     pub fn new(kind: ShapeKind, by: &Arc<str>) -> Arc<Shape> {
+        Shape::made(kind, by, false)
+    }
+
+    /// Stands for what a node makes that is not here yet.
+    pub fn partly(kind: ShapeKind, by: &Arc<str>) -> Arc<Shape> {
+        Shape::made(kind, by, true)
+    }
+
+    fn made(kind: ShapeKind, by: &Arc<str>, partly: bool) -> Arc<Shape> {
         let by = by.clone();
         Arc::new(Shape {
             kind,
             by,
-            partly: false,
+            partly,
+            whole: OnceLock::new(),
         })
     }
 

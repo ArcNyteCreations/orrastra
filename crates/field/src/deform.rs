@@ -94,6 +94,12 @@ fn others(axis: usize) -> [usize; 2] {
     [(axis + 1) % 3, (axis + 2) % 3]
 }
 
+/// How far from this axis something in a box can be.
+fn off_axis(axis: usize, low: P3, high: P3) -> f64 {
+    let [u, v] = others(axis).map(|k| low[k].abs().max(high[k].abs()));
+    long([u, v, 0.0])
+}
+
 /// How much the slope `c` across a plane can lengthen something in it.
 fn sheared(c: f64) -> f64 {
     0.5 * (c.abs() + (c * c + 4.0).sqrt())
@@ -227,6 +233,34 @@ impl Deformed {
             Deform::Noise { height, .. } | Deform::Picture { height, .. } => 1.0 + height.abs() * self.much,
             _ => 1.0,
         }
+    }
+
+    /// How many times farther than the value says the surface of a shape in this box may move when it is made thicker: the value is
+    /// for the way that got shortest, and others got longer. Round the middle of a bend that never ends, so this stops somewhere.
+    pub fn slows_in(&self, [low, high]: [P3; 2]) -> f64 {
+        if let Deform::Curve { axis, .. } = &self.of {
+            // the outside of a turn is longer, and around a corner it goes on until it meets the next leg
+            let off = 1.25 * off_axis(*axis, low, high);
+            return (1.0 + self.much * off) / ((1.0 - self.much * off).max(0.1) * libm::cos(self.corner).max(0.05));
+        }
+        const MANY: usize = 4;
+        let (mut most, mut longer) = (1f64, 1f64);
+        for i in 0..(MANY + 1).pow(3) {
+            let part = [i % (MANY + 1), i / (MANY + 1) % (MANY + 1), i / (MANY + 1).pow(2)];
+            let q: P3 = std::array::from_fn(|k| low[k] + part[k] as f64 / MANY as f64 * (high[k] - low[k]));
+            let grows = self.grows(q);
+            longer = longer.max(grows);
+            most = most.max(self.back(self.there(q), 0.0, &mut |_, _| {})[1] * grows);
+        }
+        if let Deform::Bend { toward, radius, .. } = &self.of {
+            // it gets slower toward the middle, and what is made thicker grows that way
+            let past = 0.25 * (high[*toward] - low[*toward]);
+            let far = (low[*toward] - past - radius)
+                .max(radius - high[*toward] - past)
+                .max(0.0);
+            most = most.max(radius.abs() / far * longer);
+        }
+        most.min(1e3)
     }
 
     /// From where the places at most `d` away from `p` come: calls `each` with places and how far around them the rest lies.
@@ -519,11 +553,55 @@ impl Deformed {
         // the farthest place on a side is half a square of the samples away from one
         let mut sure = pad.max(0.75 * long(size) / MANY as f64 * grows);
         if let Deform::Curve { axis, .. } = &self.of {
-            let [u, v] = others(*axis);
-            let off = long([low[u].abs().max(high[u].abs()), low[v].abs().max(high[v].abs()), 0.0]);
+            let off = off_axis(*axis, low, high);
             sure += off * (1.0 / libm::cos(0.5 * self.corner).max(0.05) - 1.0) + off * self.corner.min(2.0);
         }
         [pad, sure].map(|by| [from.map(|x| x - by), to.map(|x| x + by)])
+    }
+
+    /// The box to look for the surface in: along a curve what lies along each leg and around each corner, else what
+    /// [`Deformed::bounds`] guesses. `hold` surely has all of it.
+    pub fn whole(&self, low: P3, high: P3, hold: [P3; 2]) -> [P3; 2] {
+        let Deform::Curve { axis, .. } = &self.of else {
+            return self.bounds(low, high)[0];
+        };
+        let [u, v] = others(*axis);
+        let (first, last) = (low[*axis], high[*axis]);
+        // a corner just past an end counts too: what is made thicker is around it at once
+        let soon = 0.1 * (last - first);
+        let [mut from, mut to] = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for (i, leg) in self.legs.iter().enumerate() {
+            let next = self.legs.get(i + 1);
+            let corner = leg.before + leg.long;
+            let begin = if i == 0 { first } else { first.max(leg.before) };
+            let end = if next.is_none() { last } else { last.min(corner) };
+            let turns = next.filter(|_| (first - soon..=last + soon).contains(&corner));
+            for k in 0..4 {
+                let off = add(
+                    scale(leg.axes[1], [low, high][k % 2][u]),
+                    scale(leg.axes[2], [low, high][k / 2][v]),
+                );
+                let mut take = |on: f64| {
+                    let p = add(leg.at, add(scale(leg.axes[0], on - leg.before), off));
+                    from = std::array::from_fn(|k| from[k].min(p[k]));
+                    to = std::array::from_fn(|k| to[k].max(p[k]));
+                };
+                if begin <= end {
+                    take(begin);
+                    take(end);
+                }
+                if let Some(next) = turns {
+                    // on the outside both legs are as near, and the first one counts
+                    let past = (-dot(off, next.axes[0])).max(0.0) / dot(leg.axes[0], next.axes[0]).max(1e-3);
+                    take(corner);
+                    take(corner + past);
+                }
+            }
+        }
+        [
+            std::array::from_fn(|k| from[k].max(hold[0][k])),
+            std::array::from_fn(|k| to[k].min(hold[1][k])),
+        ]
     }
 
     /// How much longer things can get around a place of the straight shape.
@@ -533,7 +611,7 @@ impl Deformed {
             (q[u] * q[u] + q[v] * q[v]).sqrt()
         };
         match &self.of {
-            Deform::Bend { toward, radius, .. } => ((radius - q[*toward]) / radius).abs(),
+            Deform::Bend { toward, radius, .. } => ((radius - q[*toward]) / radius).abs().max(1.0),
             Deform::Twist { axis, rate } => sheared(rate * across(*axis)),
             Deform::Taper { axis, rate } => sheared(rate * across(*axis)) * (1.0 + rate * q[*axis]).max(1.0),
             Deform::Stretch { along, across, .. } => along.max(*across),

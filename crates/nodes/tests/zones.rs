@@ -10,7 +10,7 @@ use orrastra_jobs::Urgency;
 use orrastra_nodes::{Time, Wrong};
 use orrastra_scene::{Node, Scene, Value};
 
-use works::{Works, bytes, geometry, node, want, wire};
+use works::{Works, asset, bytes, geometry, node, want, wire, with_assets};
 
 /// Each piece of a grid and a line goes up twice by `up`. The zone goes from `a` to `b`, the one inside from `c` to `d`.
 fn zones(scene: &mut Scene, from: &str, up: f64) {
@@ -82,47 +82,18 @@ fn many_small_runs_are_quick() {
     assert!(began.elapsed() < Duration::from_secs(20));
 }
 
-/// The nodes of a scene as an asset with one input, one output and one setting, all of nodes in it.
-fn asset(id: &str, inside: &Scene, input: &str, output: &str, setting: &str) -> Value {
-    let Value::Map(file) = Value::read(&inside.write()).unwrap() else {
-        panic!()
-    };
-    let graph = file.map("graph").unwrap();
-    let graph = ["nodes", "links"].map(|n| format!("{n:?}: {}", graph.get(n).unwrap().write_short()));
-    let ends = |end: &str| end.split_once('.').map(|(a, b)| format!("{a:?}, {b:?}")).unwrap();
-    let (node, socket) = output.split_once('.').unwrap();
-    let text = format!(
-        r#"{{"1": {{"format": "orrun-asset", "type": "asset.{id}", "label": "{id}", "version": 1,
-        "graph": {{{}}},
-        "inputs": [{{"name": "geometry", "type": "geometry", "to": [[{}]]}}],
-        "outputs": [{{"name": "geometry", "type": "geometry", "node": "{node}", "socket": "{socket}"}}],
-        "params": [{{"name": "up", "target": "{setting}", "label": "Up"}}]}}}}"#,
-        graph.join(", "),
-        ends(input),
-    );
-    Value::read(&text).unwrap()
-}
-
-fn with_assets(mut scene: Scene, all: &[(&str, Value)]) -> Scene {
-    let all = all
-        .iter()
-        .map(|(id, v)| (format!("asset.{id}").as_str().into(), v.clone()));
-    scene.set_graph("assets", Value::Map(all.collect()));
-    scene
-}
-
 #[test]
 fn an_asset_is_worked_out_as_the_nodes_in_it() {
     let works = Works::new(4, 1 << 30, &[]);
     let mut inner = Scene::new();
     zones(&mut inner, "", 0.25);
-    let lifted = asset("lifted", &inner, "a.geometry", "b.geometry", "lift.offset");
+    let lifted = asset("lifted", &inner, &["a.geometry"], &["b.geometry"], "lift.offset");
     let mut outer = Scene::new();
     outer = with_assets(outer, &[]);
     node(&mut outer, "one", "asset.lifted", [("up", [0.0, 0.0, 1.0].into())]);
     node(&mut outer, "two", "asset.lifted", []);
     wire(&mut outer, "one.geometry", "two.geometry");
-    let twice = asset("twice", &outer, "one.geometry", "two.geometry", "one.up");
+    let twice = asset("twice", &outer, &["one.geometry"], &["two.geometry"], "one.up");
 
     let all = [("twice", twice), ("lifted", lifted)]; // the one inside comes later in the file
     let mut scene = with_assets(things(), &all);
@@ -144,11 +115,36 @@ fn an_asset_is_worked_out_as_the_nodes_in_it() {
 }
 
 #[test]
+fn a_zone_can_begin_in_an_asset_and_end_outside() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut flat = things();
+    zones(&mut flat, "both.geometry", 0.5);
+    let mut inner = Scene::new();
+    node(&mut inner, "a", "foreach_begin", []);
+    let begin = asset("begin", &inner, &["a.geometry"], &["a.zone", "a.piece"], "a.copies");
+    let mut scene = with_assets(flat.clone(), &[("begin", begin)]);
+    scene.remove_node("a");
+    node(&mut scene, "it", "asset.begin", []);
+    scene.set_wires_in("b", vec![]);
+    scene.set_wires_in("c", vec![]);
+    for (from, to) in [
+        ("both.geometry", "it.geometry"),
+        ("it.piece", "c.geometry"),
+        ("d.geometry", "b.piece"),
+        ("it.zone", "b.zone"),
+    ] {
+        wire(&mut scene, from, to);
+    }
+    let [ours, plain] = [&scene, &flat].map(|scene| bytes(&geometry(&works.work(scene, ["b"]), "b")));
+    assert!(ours == plain);
+}
+
+#[test]
 fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
     let works = Works::new(2, 1 << 30, &[]);
     let mut inner = Scene::new();
     node(&mut inner, "again", "asset.snake", []);
-    let snake = asset("snake", &inner, "again.geometry", "again.geometry", "again.up");
+    let snake = asset("snake", &inner, &["again.geometry"], &["again.geometry"], "again.up");
     let mut scene = with_assets(things(), &[("snake", snake)]);
     node(&mut scene, "it", "asset.snake", []);
     wire(&mut scene, "both.geometry", "it.geometry");
@@ -169,7 +165,7 @@ fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
             .map_or("asset.none".into(), |i| format!("asset.{}", ids[i]));
         node(&mut inner, "one", &kind, []);
         node(&mut inner, "two", &kind, []);
-        asset(&ids[i], &inner, "one.geometry", "two.geometry", "one.up")
+        asset(&ids[i], &inner, &["one.geometry"], &["two.geometry"], "one.up")
     };
     let all: [(&str, Value); 19] = std::array::from_fn(|i| (&*ids[i], twice(i)));
     let mut scene = with_assets(things(), &all);
@@ -184,7 +180,7 @@ fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
     wire(&mut scene, "both.geometry", "a.geometry");
     let results = works.work(&scene, ["it", "a"]);
     assert!(matches!(&results.wrong["it"], Wrong::Failed(why) if why.contains("more than 100,000 nodes")));
-    assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("is the most")));
+    assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("at most")));
 }
 
 /// A node inside reads its neighbor there, which gets its setting from outside, by an expression too.
@@ -204,7 +200,7 @@ fn expressions_reach_into_assets_and_out() {
     node(&mut inner, "lift", "value_position_set", []);
     wire(&mut inner, "base.geometry", "lift.geometry");
     say(&mut inner, "lift", "offset.z", "ch('base.offset.z') * 10 + F");
-    let part = asset("part", &inner, "base.geometry", "lift.geometry", "base.offset");
+    let part = asset("part", &inner, &["base.geometry"], &["lift.geometry"], "base.offset");
     let mut scene = with_assets(things(), &[("part", part)]);
     // it has the name of the one inside, and is another one
     node(

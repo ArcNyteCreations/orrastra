@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A seam between two boxes whose tops are level bulges past both. What bulged was cut off, and left a hole.
+//! A seam bulges past what it joins, and what is bent or stretched moves far when it is made thicker. It was cut off, and left a hole.
 
 mod works;
 
 use orrastra_scene::Scene;
 use works::{Works, geometry, node, wire};
+
+/// Fails when the mesh of this node has a side with a face on one side only.
+fn no_hole(works: &Works, scene: &Scene, mesh: &str) {
+    let made = geometry(&works.work(scene, [mesh]), mesh).held_now().unwrap();
+    let mut sides: Vec<_> = (0..made.faces())
+        .flat_map(|i| made.sides(i).collect::<Vec<_>>())
+        .collect();
+    assert!(!sides.is_empty(), "{mesh}: nothing was made");
+    sides.sort_unstable();
+    let open = sides.iter().filter(|[a, b]| sides.binary_search(&[*b, *a]).is_err());
+    assert_eq!(open.count(), 0, "{mesh}: open sides");
+}
 
 #[test]
 fn a_seam_between_level_sides_leaves_no_hole() {
@@ -23,16 +35,37 @@ fn a_seam_between_level_sides_leaves_no_hole() {
         wire(&mut scene, &format!("{seam}.field"), &format!("{mesh}.field"));
     }
     for seam in seams {
-        let mesh = format!("{seam} mesh");
-        let results = works.work(&scene, [&*mesh]);
-        let made = geometry(&results, &mesh).held_now().unwrap();
-        let mut sides: Vec<_> = (0..made.faces())
-            .flat_map(|i| made.sides(i).collect::<Vec<_>>())
-            .collect();
-        assert!(!sides.is_empty(), "{seam}: nothing was made");
-        sides.sort_unstable();
-        let open = sides.iter().filter(|[a, b]| sides.binary_search(&[*b, *a]).is_err());
-        assert_eq!(open.count(), 0, "{seam}: open sides");
+        no_hole(&works, &scene, &format!("{seam} mesh"));
+    }
+}
+
+#[test]
+fn what_is_stretched_or_bent_and_then_thicker_has_no_hole() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "box", "field_box", [("rotation", [35.0, 0.0, 0.0].into())]);
+    let all = ["stretched", "bent", "twisted", "tapered", "along"];
+    let scale = ("scale", [0.4, 1.0, 1.9].into());
+    node(&mut scene, "stretched", "field_stretch", [scale]);
+    for (bent, mode) in [("bent", "bend"), ("twisted", "twist"), ("tapered", "taper")] {
+        let settings = [("mode", mode.into()), ("angle", 110.0.into()), ("factor", 0.5.into())];
+        node(&mut scene, bent, "field_simple_deform", settings);
+    }
+    let points = "[[0, 0, 0], [0.2, 0, 0], [0.7, 0.7, 0.1], [1.4, 0.5, 0.3]]";
+    let settings = [("points", points.into()), ("type", "poly".into())];
+    node(&mut scene, "curve", "field_spline", settings);
+    node(&mut scene, "along", "field_curve_deform", []);
+    wire(&mut scene, "curve.field", "along.curve");
+    for made in all {
+        let (thick, mesh) = (format!("{made} thick"), format!("{made} mesh"));
+        node(&mut scene, &thick, "field_offset", [("amount", 0.1.into())]);
+        node(&mut scene, &mesh, "field_to_mesh", [("resolution", 48.0.into())]);
+        wire(&mut scene, "box.field", &format!("{made}.field"));
+        wire(&mut scene, &format!("{made}.field"), &format!("{thick}.field"));
+        wire(&mut scene, &format!("{thick}.field"), &format!("{mesh}.field"));
+    }
+    for made in all {
+        no_hole(&works, &scene, &format!("{made} mesh"));
     }
 }
 

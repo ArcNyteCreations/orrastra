@@ -1287,7 +1287,8 @@ impl Desk {
                     written: theirs.written,
                 });
             }
-            keep_theirs(to)?;
+            orrastra_scene::keep_theirs(to, |kept| crate::simulations::copy_frames(to, kept))
+                .context("The other file can't be kept, so nothing was saved")?;
         }
         if let Some(journal) = self.journal() {
             journal.whole(); // it may still start from the file as it was opened, and this is about to be another
@@ -1377,19 +1378,6 @@ impl Desk {
         }
         Ok(())
     }
-}
-
-/// Copies a file that is about to be replaced to `shot (theirs).orrastra`.
-fn keep_theirs(path: &Path) -> Result<()> {
-    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, ending) = (part(path.file_stem()), part(path.extension()));
-    let name = |i| match i {
-        1 => format!("{stem} (theirs).{ending}"),
-        _ => format!("{stem} (theirs {i}).{ending}"),
-    };
-    let free = (1..).map(|i| path.with_file_name(name(i))).find(|p| !p.exists());
-    std::fs::copy(path, free.expect("one is free")).context("The other file can't be kept, so nothing was saved")?;
-    Ok(())
 }
 
 /// Opens a scene file, and says what it was like.

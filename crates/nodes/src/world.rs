@@ -410,12 +410,15 @@ impl Plan {
         let wired: Vec<_> = wired.collect();
         wired
             .into_iter()
-            .map(|(into, from, out)| (into - 1, self.spec(&from), out))
+            .map(|(into, from, out)| {
+                let (from, out) = self.source(from, out);
+                (into - 1, self.spec(&from), out)
+            })
             .collect()
     }
 
     /// The node and its output that a wire really comes from: one inside, where it leaves an asset.
-    fn source(&self, mut from: Name, mut out: usize) -> (Name, usize) {
+    pub(crate) fn source(&self, mut from: Name, mut out: usize) -> (Name, usize) {
         while let Some((_, inner, i)) = self
             .opened_asset(&from)
             .and_then(|all| all.into_iter().find(|(i, ..)| *i == out))
@@ -436,14 +439,16 @@ impl Plan {
         self.is(&from, START).then_some(from)
     }
 
-    /// Everything before a node, but not what is before these.
+    /// Everything before a node, but not what is before these. Of an asset only what the output that is used hangs on: others in it
+    /// may be of other simulations.
     fn upstream(&self, of: &Name, stop: &[&Name]) -> HashSet<Name> {
         let (mut left, mut all) = (vec![of.clone()], HashSet::new());
         while let Some(node) = left.pop() {
             if stop.contains(&&node) {
                 continue;
             }
-            for (_, from, _) in self.wired(&node) {
+            for (_, from, out) in self.wired(&node) {
+                let (from, _) = self.source(from, out);
                 if all.insert(from.clone()) {
                     left.push(from);
                 }

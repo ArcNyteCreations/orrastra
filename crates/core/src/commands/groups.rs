@@ -740,6 +740,27 @@ fn edge(edit: &Edit, group: &Map, nodes: &[Name]) -> (Vec<Input>, Vec<Output>) {
     (inputs, outputs)
 }
 
+/// An asset is worked out as one node, so nothing outside can stand between two nodes inside: its wires would go in a circle.
+fn nothing_between(scene: &Scene, nodes: &[Name]) -> Result<()> {
+    let inside: HashSet<&Name> = nodes.iter().collect();
+    let after = |id: &Name| scene.wires_out(id).map(|w| &w.to).collect::<Vec<_>>();
+    // each with the node by which the way left the group
+    let left = nodes.iter().flat_map(after).filter(|to| !inside.contains(to));
+    let mut next: Vec<(&Name, &Name)> = left.map(|to| (to, to)).collect();
+    let mut seen = HashSet::new();
+    while let Some((id, first)) = next.pop() {
+        ensure!(
+            !inside.contains(id),
+            "{} is outside this group, between two nodes in it, so an asset of it would feed itself. Put it into the group first",
+            scene.title(first)
+        );
+        if seen.insert(id) {
+            next.extend(after(id).into_iter().map(|to| (to, first)));
+        }
+    }
+    Ok(())
+}
+
 /// An asset has one shape for objects, so they can't show different nodes in it.
 fn one_is_shown(scene: &Scene, nodes: &[Name]) -> Result<()> {
     let shown = nodes.iter().filter_map(|id| scene.objects_of(id).next());
@@ -788,6 +809,7 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     let known = |id: &Name| scene.nodes().get(id);
     let within = holds(&scene, nodes.iter().filter_map(known).map(|n| &n.kind), asset.id);
     ensure!(!within, "{} can't have itself inside", asset.name);
+    nothing_between(&scene, &nodes)?;
     let of = if write {
         shows_what_is_read(&scene, of, &nodes)
     } else {

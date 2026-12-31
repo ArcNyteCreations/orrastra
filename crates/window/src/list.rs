@@ -781,16 +781,57 @@ impl Inside {
         } else {
             Face::Plain
         };
-        let w = ui.label(inner, &label, face, t::BODY, color);
         let note = match (object, collection) {
             (Some(o), _) => o.all().get("note"),
             (_, Some(c)) => c.all().get("note"),
             _ => now.scene.top("note").filter(|_| row.kind == RowKind::Scene),
         };
-        if let Some(note) = note.and_then(Value::text).filter(|n| !n.is_empty()) {
-            let mark = rect(inner.x + w + 4.0, inner.y, 18.0, inner.h);
+        let note = note.and_then(Value::text).filter(|n| !n.is_empty());
+        // the switch that says so is among those that are not shown at first
+        let locked = match (object, collection) {
+            (Some(o), _) => now.scene.is_locked(o),
+            (_, Some(_)) => !now.scene.collection_line(&row.id).all(|(_, c)| c.is("selectable")),
+            _ => false,
+        };
+        let in_sight = MARKS.iter().zip(self.list.marks);
+        let locked = locked
+            && !in_sight
+                .into_iter()
+                .any(|((switch, ..), on)| *switch == "selectable" && on);
+        // a long name is cut before the marks behind it, not under them
+        let marks = 18.0 * (f32::from(note.is_some()) + f32::from(locked));
+        let gap = if marks > 0.0 { 4.0 } else { 0.0 };
+        let room = rect(inner.x, inner.y, (inner.w - marks - gap).max(0.0), inner.h);
+        let w = ui.label(room, &label, face, t::BODY, color);
+        let mut after = inner.x + w.min(room.w) + 4.0;
+        if let Some(note) = note {
+            let mark = rect(after, inner.y, 18.0, inner.h);
             ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
             ui.tip(id.and("note"), mark, ui.over(mark), note);
+            after += 18.0;
+        }
+        if locked {
+            let mark = rect(after, inner.y, 18.0, inner.h);
+            ui.icon(mark, "locked", 14.0, t::TEXT_FAINT);
+            let own = match (object, collection) {
+                (Some(o), _) => !o.is("selectable"),
+                (_, Some(c)) => !c.is("selectable"),
+                _ => false,
+            };
+            let how = if own {
+                "Right-click: Unlock"
+            } else {
+                "A collection around it is locked"
+            };
+            let about = format!("Locked: clicks in the view go through it, and Delete leaves it\n{how}");
+            ui.tip(id.and("locked"), mark, ui.over(mark), &about);
+            ui.say(
+                id.and("is locked"),
+                Role::Label,
+                &format!("Locked, {label}"),
+                mark,
+                |_| (),
+            );
         }
         ui.say(id, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);

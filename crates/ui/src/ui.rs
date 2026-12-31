@@ -3,7 +3,7 @@
 //! every picture, so what is shown can't differ from the data; only what a person is in the middle of is kept here.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -290,6 +290,7 @@ pub struct Ui {
     /// A screen reader is listening.
     pub access_on: bool,
     nodes: Vec<(NodeId, Node)>,
+    said: HashSet<Id>,
     parents: Vec<Vec<NodeId>>,
     actions: Vec<ActionRequest>,
 }
@@ -348,6 +349,7 @@ impl Ui {
             told: None,
             access_on: false,
             nodes: vec![],
+            said: HashSet::new(),
             parents: vec![],
             actions: vec![],
         }
@@ -412,6 +414,7 @@ impl Ui {
             popup.fresh = false;
         }
         self.nodes.clear();
+        self.said.clear();
         self.parents = vec![vec![]];
         for a in &self.actions {
             if a.action == Action::Focus {
@@ -1189,6 +1192,11 @@ impl Ui {
             p.bottom().into(),
         ));
         more(&mut node);
+        // A scene can show one thing twice, and a screen reader's library ends the program over two of the same name.
+        let mut id = id;
+        while !self.said.insert(id) {
+            id = id.and("again");
+        }
         self.nodes.push((NodeId(id.0), node));
         if let Some(parent) = self.parents.last_mut() {
             parent.push(NodeId(id.0));

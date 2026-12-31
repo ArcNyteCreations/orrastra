@@ -386,9 +386,13 @@ fn the_menu_of_a_row_copies_locks_and_writes_a_note() {
     s.right_click(s.place("Leg B"));
     s.click_on("Lock");
     s.until(|n| !object(n, "Leg B").is("selectable"));
+    s.step(vec![]);
+    assert!(s.find("Locked, Leg B").is_some(), "the row shows that it is locked");
     s.right_click(s.place("Leg B"));
     s.click_on("Unlock");
     s.until(|n| object(n, "Leg B").is("selectable"));
+    s.step(vec![]);
+    assert!(s.find("Locked, Leg B").is_none());
     s.right_click(s.place("Leg B"));
     s.click_on("Note...");
     s.write("Sand this one");

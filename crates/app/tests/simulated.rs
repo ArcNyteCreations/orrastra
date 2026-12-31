@@ -94,6 +94,7 @@ fn main() -> ExitCode {
         return simulate_here();
     }
     killed_at_any_moment_it_goes_on_with_the_same_bytes();
+    a_bake_is_made_whatever_is_done_meanwhile();
     ExitCode::SUCCESS
 }
 
@@ -207,6 +208,31 @@ print(bad, *look())"
     let healed = look();
     println!("{:?} frames were damaged", healed.0);
     assert!(healed.0 > Some(0) && healed.1 == right.1, "{healed:?}");
+}
+
+/// Saved under another name while one is made and one waits, and Simulate is chosen too.
+fn a_bake_is_made_whatever_is_done_meanwhile() {
+    let home = tempfile::tempdir().unwrap();
+    let [shot, other] = ["shot", "other"].map(|name| home.path().join(name).with_extension("orrastra"));
+    write_scene(&shot, -0.5);
+    let mut scene = Scene::read(&fs::read_to_string(&shot).unwrap()).unwrap();
+    for id in ["a push", "b push"] {
+        // so they are two runs
+        scene.set_node(id, Node::new("transform_geometry", Map::default(), [0.0; 2]));
+    }
+    fs::write(&shot, scene.write()).unwrap();
+    let desk = desk(home.path(), &shot);
+    desk.run("bake_simulation", []);
+    until("one at work", || {
+        let all = desk.simulating();
+        all.waiting == 1 && all.now.is_some_and(|now| now.frame.is_some())
+    });
+    desk.run("simulate", []);
+    desk.run("save_scene", [("path", other.to_str().unwrap().into())]);
+    let baked = |end: &str| desk.now().scene.nodes().get(end).unwrap().all().get("baked").is_some();
+    until("the bake", || baked("a end") && baked("b end"));
+    assert_eq!(desk.now().file.as_ref(), Some(&other));
+    desk.close();
 }
 
 fn all_there(desk: &Desk) -> bool {

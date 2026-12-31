@@ -17,15 +17,45 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0  # its files only help a second build in the same place
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only  # enough for the places in a failure, and quicker to build and link
 
-# All of it together takes 10 minutes at most. When a job nears that, split it into two side by side.
+# All of it together takes 10 minutes at most, also on GitHub's slow machines. When a job nears 8, split it into two side by
+# side.
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
 # code changes. A pull request takes the nearest there is, and saves only when it brings outside code of its own, also when
 # a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
 jobs:
+  # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
+  # several merges.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2  # a pull request is checked out joined with main, and the first parent is main
+      - id: look
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            code=false
+            while read -r file; do
+              echo "$file"
+              # some docs are part of a test
+              if ! [[ $file =~ ^(docs/.*|[^/]*)\.md$ ]] || git grep -hE 'include_(str|bytes)' -- crates | grep -qF "$(basename "$file")"; then
+                code=true
+              fi
+            done < <(git diff --name-only --no-renames HEAD^1 HEAD)
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   # The program people download, built, looked at and tried out.
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 25  # 5 to 10, but once 16 when the outside code is new. Stopped before it could save that, it would take as long each time
     steps:
@@ -42,7 +72,14 @@ jobs:
             target
           key: deps-windows-app-${{ steps.outside.outputs.sum }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
+      # The licences of everything inside take over a minute to gather, and change only with these files.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: licences
+        with:
+          path: licences
+          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.hbs', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.licences.outputs.cache-hit != 'true'
         with:
           path: ~/.cargo/bin/cargo-about.exe
           key: cargo-about-0.9.3
@@ -53,14 +90,23 @@ jobs:
         run: cargo build --release --locked
       - name: Open the window and look at it
         run: ci/see-window.ps1 target/release/orrastra.exe pictures
-      - name: Pack, with the licences of everything inside
+      - name: Gather the licences of everything inside
+        if: steps.licences.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo about --version 2>/dev/null | grep -q 0.9.3 || cargo install cargo-about --version 0.9.3 --locked --features cli
-          mkdir -p dist
-          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/app/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES.txt
+          mkdir -p licences
+          for part in app mcp cutting; do
+            cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/$part/Cargo.toml ci/licences.hbs -o licences/$part.txt
+          done
+      - name: Pack
+        shell: bash
+        run: |
+          mkdir -p dist cutting
+          cp licences/app.txt dist/THIRD_PARTY_LICENCES.txt
+          cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
+          cp licences/cutting.txt cutting/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
-          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/mcp/Cargo.toml ci/licences.hbs -o dist/THIRD_PARTY_LICENCES_AI.txt
           cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
           cp target/release/orrastra-mcp.exe target/release/orrastra-wall.exe dist/
@@ -72,8 +118,6 @@ jobs:
           echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
           tar -xzf python.tar.gz -C dist
           # the cutting test of stage 1, beside it until stage 4 builds the real tool
-          mkdir -p cutting
-          cargo about generate --locked --fail --target x86_64-pc-windows-msvc --manifest-path crates/cutting/Cargo.toml ci/licences.hbs -o cutting/THIRD_PARTY_LICENCES.txt
           cp dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-cutting.exe LICENSE cutting/
           printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
           echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
@@ -125,6 +169,8 @@ jobs:
   # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the crates that
   # ask most of it are apart from the others; a new crate lands in the rest by itself.
   windows-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: windows-tests (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 15
@@ -133,9 +179,11 @@ jobs:
       matrix:
         include:
           - part: shapes
-            crates: -p orrastra-field -p orrastra-cutting
+            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
           - part: window
-            crates: -p orrastra-window -p orrastra-view
+            crates: -p orrastra-window --lib --test 'w*'
+          - part: panels  # every other file of the window's tests
+            crates: -p orrastra-window --test '[!w]*'
           - part: program  # started, used from outside, and killed
             crates: -p orrastra -p orrastra-mcp
           - part: rest
@@ -152,8 +200,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: deps-windows-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-windows-{0}-', matrix.part) || '' }}
+          key: deps-2-windows-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.part) || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -178,6 +226,8 @@ jobs:
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: linux (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -186,10 +236,13 @@ jobs:
       matrix:
         include:
           - part: window
-          - part: view tests  # apart from the others: the software driver takes long for them, and twice as long on a slow machine
-            crates: -p orrastra-window -p orrastra-view
+          # apart from the others: the software driver takes long for them, and twice as long on a slow machine
+          - part: shapes
+            crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
+          - part: window tests
+            crates: -p orrastra-window
           - part: tests
-            crates: --workspace --exclude orrastra-window --exclude orrastra-view
+            crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
     steps:
@@ -204,10 +257,18 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: deps-linux-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-linux-{0}-', matrix.part) || '' }}
-      # without what is only recommended: Ubuntu's servers can be slow, and once took 15 minutes over it
-      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev ${{ matrix.part == 'window' && 'xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1' || '' }}
+          key: deps-2-linux-${{ matrix.part }}-${{ steps.outside.outputs.sum }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.part) || '' }}
+      - name: Which Linux packages
+        id: packages
+        run: |
+          echo "list=mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev ${{ matrix.part == 'window' && 'xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1' || '' }}" >> "$GITHUB_OUTPUT"
+          echo "machine=$ImageVersion" >> "$GITHUB_OUTPUT"  # what is missing depends on what GitHub puts on it
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/linux-packages
+          key: linux-packages-${{ steps.packages.outputs.machine }}-${{ steps.packages.outputs.list }}
+      - run: ci/linux-packages.sh ~/linux-packages ${{ steps.packages.outputs.list }}
       - run: cargo fmt --check
         if: matrix.part == 'window'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

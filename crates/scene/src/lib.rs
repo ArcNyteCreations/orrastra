@@ -37,7 +37,7 @@ pub use collections::{COLORS, Collection};
 pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_kind, constraint_kinds};
 pub use curve_path::CurvePath;
 pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};
-pub use files::{How, next_name, older, open, save, write_whole};
+pub use files::{How, keep_theirs, next_name, older, open, save, write_whole};
 pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};

@@ -60,3 +60,19 @@ fn far_too_much_is_said_in_words() {
         );
     }
 }
+
+#[test]
+fn a_count_that_nobody_can_type_is_refused() {
+    let works = Works::new(4, 1 << 28, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "most", "sphere_mesh", [("rows", i64::MAX.into())]);
+    node(&mut scene, "least", "sphere_mesh", [("rows", i64::MIN.into())]);
+    let results = works.work(&scene, ["most", "least"]);
+    for (name, words) in [("most", "at most"), ("least", "at least")] {
+        let wrong = &results.all[&want(name)].wrong;
+        assert!(
+            matches!(wrong, Some(Wrong::Failed(why)) if why.contains(words)),
+            "{name}: {wrong:?}"
+        );
+    }
+}

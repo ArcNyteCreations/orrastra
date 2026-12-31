@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use orrastra_scene::{Map, Name, ON_CANVAS, Scene, Value};
 
 use super::collections::{free_label, into_active};
@@ -96,7 +96,10 @@ pub(super) fn list() -> Vec<Command> {
                 "Put in what was copied, in the same place, into the active collection",
                 Run::Change(|e, a| {
                     ensure!(!a.text("piece").is_empty(), "Nothing was copied");
-                    let piece = Scene::read(a.text("piece")).context("What was copied is nothing from Orrastra")?;
+                    // where a text that is no scene stops being one says nothing to a person
+                    let Ok(piece) = Scene::read(a.text("piece")) else {
+                        bail!("What was copied is nothing from Orrastra, so there is nothing to paste");
+                    };
                     if let Some(format) = piece.newer() {
                         e.say(format!(
                             "This was copied in a newer Orrastra (format {format}). What this one doesn't know is kept, but not shown"

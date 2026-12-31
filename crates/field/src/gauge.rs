@@ -31,6 +31,7 @@ const MOST: u32 = 1 << 22;
 /// A shape made ready to be measured, however many steps it has.
 #[derive(Debug)]
 pub struct Gauge {
+    shape: Arc<Shape>,
     nodes: Vec<Node>,
     /// How many use each.
     users: Vec<u32>,
@@ -178,9 +179,25 @@ struct Known {
     grows: f64,
     /// The same close to it, also where it is bent, for the room a seam needs.
     near: f64,
+    /// How far along each axis the surface may move out for each meter the value drops, as long as it stays within `hold`.
+    far: P3,
+    /// The same in the direction in which it is the most.
+    farthest: f64,
 }
 
 impl Known {
+    /// `seams` when the value drops by this much. The value of what is bent is right again outside of `hold`, so the surface moves
+    /// no farther past that than the value says.
+    fn seams_after(&self, by: f64) -> Box3 {
+        common(self.out(self.seams, by), grown(self.hold, self.room(by)))
+    }
+
+    /// This box with what the surface may move along each axis.
+    fn out(&self, [low, high]: Box3, by: f64) -> Box3 {
+        let far = self.far.map(|far| if by > 0.0 { (by * far).min(ENDLESS) } else { 0.0 });
+        [sub(low, far), add(high, far)]
+    }
+
     /// How far the surface may move out when the value drops by this much.
     fn room(&self, by: f64) -> f64 {
         match by / self.near {
@@ -226,6 +243,7 @@ fn round_all(points: impl Iterator<Item = P3>) -> Box3 {
 impl Gauge {
     pub fn new(shape: &Arc<Shape>) -> Gauge {
         let mut gauge = Gauge {
+            shape: shape.clone(),
             nodes: vec![],
             users: vec![],
             root: 0,
@@ -328,10 +346,24 @@ impl Gauge {
         grown(self.said, 0.01 * long)
     }
 
-    /// [`Gauge::bounds`], larger where a seam bulges past the parts it joins. For whoever goes through all of the shape: what is
-    /// outside is cut off.
+    /// [`Gauge::bounds`], larger where the surface is past it: a seam that bulges, or something bent and then made thicker. For
+    /// whoever goes through all of the shape: what is outside is cut off.
+    /// The first time it can take half a second for a large shape, so not on the window's thread.
     pub fn whole(&self) -> Box3 {
-        round_both(self.bounds(), self.seams)
+        *self.shape.whole.get_or_init(|| self.look_around())
+    }
+
+    /// Works [`Gauge::whole`] out.
+    fn look_around(&self) -> Box3 {
+        let (small, large) = (self.bounds(), round_both(self.bounds(), self.seams));
+        let size = |[low, high]: Box3| long(sub(high, low));
+        if size(large) <= 1.2 * size(small) || size(large) >= ENDLESS {
+            return large;
+        }
+        // It can be far too large, and then a mesh has few faces where the shape is. So look where there surely is nothing.
+        let mut found = small;
+        self.probe().search(large, 5, &mut found);
+        found
     }
 
     /// A box that surely holds all of it. Of what is bent it can be far too large.
@@ -366,6 +398,8 @@ impl Gauge {
             hold: EMPTY,
             grows: 1.0,
             near: 1.0,
+            far: [1.0; 3],
+            farthest: 1.0,
         }
     }
 
@@ -392,6 +426,8 @@ impl Gauge {
                 hold: there(hold),
                 grows,
                 near: grows,
+                far: [(1.0 / grows).min(ENDLESS); 3],
+                farthest: (1.0 / grows).min(ENDLESS),
             }
         };
         match &shape.kind {
@@ -461,6 +497,7 @@ impl Gauge {
                     said: there(a.said),
                     seams: there(a.seams),
                     hold: there(a.hold),
+                    far: [a.farthest; 3],
                     ..a
                 }
             }
@@ -485,13 +522,21 @@ impl Gauge {
                     return if *amount > 0.5 { b } else { a };
                 }
                 let near = a.near.min(b.near);
+                let both = Known {
+                    seams: round_both(a.seams, b.seams),
+                    hold: round_both(a.hold, b.hold),
+                    near,
+                    far: larger(a.far, b.far),
+                    farthest: a.farthest.max(b.farthest),
+                    ..a
+                };
                 Known {
                     node: self.put(Node::Between(a.node, b.node, *amount, *g)),
                     said: grown(round_both(a.said, b.said), g.max(0.0)),
-                    seams: grown(round_both(a.seams, b.seams), g.max(0.0)),
-                    hold: grown(round_both(a.hold, b.hold), Known { near, ..a }.room(g.max(0.0))),
+                    seams: both.seams_after(g.max(0.0)),
+                    hold: grown(both.hold, both.room(g.max(0.0))),
                     grows: a.grows.min(b.grows),
-                    near,
+                    ..both
                 }
             }
             ShapeKind::Changed { of: a, change } => {
@@ -516,6 +561,7 @@ impl Gauge {
         let sharp = seam.kind == SeamKind::Sharp || seam.size <= 0.0;
         let r = if sharp { 0.0 } else { seam.size };
         let near = a.near.min(b.near);
+        let (far, farthest) = (larger(a.far, b.far), a.farthest.max(b.farthest));
         let pad = r * match seam.kind {
             SeamKind::Sharp => 0.0,
             SeamKind::Round => 1.0 - std::f64::consts::FRAC_1_SQRT_2,
@@ -523,7 +569,7 @@ impl Gauge {
             SeamKind::Smooth => 0.25,
             _ => 1.0,
         };
-        let tongue = if seam.kind == SeamKind::Tongue { a.room(r) } else { 0.0 };
+        let tongue = if seam.kind == SeamKind::Tongue { r } else { 0.0 };
         let made = Known {
             node: 0,
             said: match how {
@@ -538,21 +584,21 @@ impl Gauge {
                 Operation::Union => {
                     // it bulges only where both are within the size of the seam: a rivet on one side doesn't make all sides larger.
                     // The boxes that surely hold them, for beside a bend the value grows slower than the distance
-                    let (all, past) = (round_both(a.seams, b.seams), Known { near, ..a });
+                    let (all, past) = (round_both(a.seams, b.seams), Known { near, far, ..a });
                     let [a, b] = [a.hold, b.hold].map(|one| grown(one, past.room(r)));
                     match (0..3).all(|i| a[0][i].max(b[0][i]) <= a[1][i].min(b[1][i])) {
-                        true => round_both(all, common(common(a, b), grown(all, past.room(pad)))),
+                        true => round_both(all, common(common(a, b), past.out(all, pad))),
                         false => all,
                     }
                 }
-                Operation::Subtract => grown(a.seams, tongue),
-                Operation::Intersect if marks => grown(a.seams, tongue), // the second surface cuts nothing off
+                Operation::Subtract => a.seams_after(tongue),
+                Operation::Intersect if marks => a.seams_after(tongue), // the second surface cuts nothing off
                 Operation::Intersect => common(a.seams, b.seams),
             },
             hold: match how {
                 Operation::Union => grown(round_both(a.hold, b.hold), Known { near, ..a }.room(pad)),
-                Operation::Subtract => grown(a.hold, tongue),
-                Operation::Intersect if marks => grown(a.hold, tongue),
+                Operation::Subtract => grown(a.hold, a.room(tongue)),
+                Operation::Intersect if marks => grown(a.hold, a.room(tongue)),
                 Operation::Intersect => common(a.hold, b.hold),
             },
             grows: match how {
@@ -561,6 +607,12 @@ impl Gauge {
                 Operation::Intersect => a.grows.min(b.grows) * std::f64::consts::FRAC_1_SQRT_2,
             },
             near: if how == Operation::Subtract { a.near } else { near },
+            far: if how == Operation::Subtract { a.far } else { far },
+            farthest: if how == Operation::Subtract {
+                a.farthest
+            } else {
+                farthest
+            },
         };
         let item = |k: &Known| Item {
             node: k.node,
@@ -631,6 +683,7 @@ impl Gauge {
             said,
             seams,
             hold,
+            far: [a.farthest; 3],
             ..a
         }
     }
@@ -640,7 +693,7 @@ impl Gauge {
         let mut more = |node: Node, by: f64| Known {
             node: self.put(node),
             said: grown(a.said, by),
-            seams: grown(a.seams, by),
+            seams: a.seams_after(by),
             hold: grown(a.hold, a.room(by)),
             ..a
         };
@@ -703,16 +756,20 @@ impl Gauge {
             Change::Deform(deform) => {
                 let made = Deformed::new(deform);
                 if let Deform::Noise { height, .. } | Deform::Picture { height, .. } = deform {
-                    let near = a.near / made.slows();
+                    let slows = made.slows();
                     let made = Node::Deform(of, Box::new(made), [[f64::NEG_INFINITY; 3], [f64::INFINITY; 3]]);
                     return Known {
                         grows: 0.0,
-                        near,
+                        near: a.near / slows,
+                        far: a.far.map(|far| far * slows),
+                        farthest: a.farthest * slows,
                         ..more(made, height.abs())
                     };
                 }
+                let farthest = a.farthest * made.slows_in(a.seams);
                 let hold = made.bounds(a.hold[0], a.hold[1])[1];
-                let [said, seams] = [a.said, a.seams].map(|[low, high]| made.bounds(low, high)[0]);
+                let said = made.bounds(a.said[0], a.said[1])[0];
+                let seams = made.whole(a.seams[0], a.seams[1], hold);
                 Known {
                     node: self.put(Node::Deform(of, Box::new(made), hold)),
                     said,
@@ -720,6 +777,8 @@ impl Gauge {
                     hold,
                     grows: 1.0,
                     near: 1.0,
+                    far: [farthest; 3],
+                    farthest,
                 }
             }
             Change::Matrix([x, y, z, at]) => {
@@ -730,6 +789,11 @@ impl Gauge {
                 }
                 let back = [cross(*y, *z), cross(*z, *x), cross(*x, *y)].map(|v| scale(v, 1.0 / all));
                 let (least, most) = (1.0 / longest(back), longest([*x, *y, *z]));
+                // How far it goes along each axis has two limits: the box and the ball that hold it before.
+                let far = |row: P3| {
+                    let of_box: f64 = (0..3).map(|k| (row[k] * a.far[k]).abs()).sum();
+                    of_box.min(long(row) * a.farthest) / least
+                };
                 let there = |b: Box3| {
                     round_all(corners(b).map(|c| {
                         let turned = add(add(scale(*x, c[0]), scale(*y, c[1])), scale(*z, c[2]));
@@ -743,6 +807,8 @@ impl Gauge {
                     hold: there(a.hold),
                     grows: a.grows * least / most,
                     near: a.near * least / most,
+                    far: std::array::from_fn(|i| far([x[i], y[i], z[i]])),
+                    farthest: a.farthest * most / least,
                 }
             }
             Change::Tiles { all, room: by } => {
@@ -763,6 +829,11 @@ impl Gauge {
             }
         }
     }
+}
+
+/// The larger number along each axis.
+fn larger(a: P3, b: P3) -> P3 {
+    std::array::from_fn(|i| a[i].max(b[i]))
 }
 
 /// What is in both boxes. Where they are apart, the middle between them.
@@ -881,6 +952,32 @@ impl<'a> Probe<'a> {
     pub fn look(&mut self, p: P3, d: f64) -> [f64; 2] {
         let Seen { low, high, .. } = self.ask(p, d);
         [low, high]
+    }
+
+    /// Makes a box hold all of the shape that is in another one, which is halved this many times.
+    fn search(&mut self, [low, high]: Box3, halve: u32, found: &mut Box3) {
+        if (0..3).all(|i| found[0][i] <= low[i] && high[i] <= found[1][i]) {
+            return;
+        }
+        let middle = scale(add(low, high), 0.5);
+        if self.look(middle, 0.5 * long(sub(high, low)))[0] > 0.0 {
+            return;
+        }
+        if halve == 0 {
+            *found = round_both(*found, [low, high]);
+            return;
+        }
+        for i in 0..8 {
+            let part = std::array::from_fn(|k| {
+                if i >> k & 1 == 0 {
+                    [low[k], middle[k]]
+                } else {
+                    [middle[k], high[k]]
+                }
+            });
+            let [x, y, z]: [[f64; 2]; 3] = part;
+            self.search([[x[0], y[0], z[0]], [x[1], y[1], z[1]]], halve - 1, found);
+        }
     }
 
     /// Fails when a question took too long to answer it well.

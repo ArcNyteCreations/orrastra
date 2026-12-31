@@ -345,3 +345,48 @@ fn a_canvas_that_goes_on_from_the_last_is_the_same() {
     }
     assert!(quick >= 10, "{quick} times only what changed was looked at");
 }
+
+#[test]
+fn a_bake_is_kept_for_what_is_left_and_freed_by_either_end() {
+    let text = r#"{"format": "orrun", "version": 69, "graph": {"nodes": {
+        "start": {"type": "sim_begin"}, "step": {"type": "particle_step"}, "end": {"type": "sim_end"}},
+        "links": [{"from": "step", "out": "geometry", "to": "end", "in": "geometry"},
+        {"from": "start", "out": "zone", "to": "end", "in": "zone"}]}}"#;
+    let mut edit = Edit::new(State {
+        scene: Scene::read(text).unwrap(),
+        ..State::default()
+    });
+    let bakes = |ends: &[&str]| Value::Map(ends.iter().map(|end| ((*end).into(), "ab".into())).collect());
+    let baked = |edit: &Edit| {
+        edit.state
+            .scene
+            .nodes()
+            .get("end")
+            .unwrap()
+            .all()
+            .get("baked")
+            .is_some()
+    };
+    refused(&edit, "keep_bakes", args([("bakes", bakes(&["gone"]))]));
+    for by in ["start", "end"] {
+        go(&mut edit, "keep_bakes", args([("bakes", bakes(&["gone", "end"]))]));
+        assert!(baked(&edit));
+        refused(&edit, "free_bake", args([("nodes", "step".into())]));
+        go(&mut edit, "free_bake", args([("nodes", by.into())]));
+        assert!(!baked(&edit), "{by}");
+    }
+}
+
+/// Its wires would go in a circle, and what it shows would be gone.
+#[test]
+fn an_asset_is_not_made_around_a_node_that_stays_outside() {
+    let mut edit = scene();
+    go(&mut edit, "group_nodes", args([("nodes", "join,last".into())]));
+    let name = || args([("name", "Around".into())]);
+    let why = refused(&edit, "create_asset", name());
+    assert!(why.contains(edit.state.scene.title("mesh").as_str()), "{why}");
+    let group = Value::Text(edit.state.nodes[0].clone());
+    go(&mut edit, "ungroup_nodes", args([("nodes", group)]));
+    go(&mut edit, "group_nodes", args([("nodes", "join,mesh,last".into())]));
+    go(&mut edit, "create_asset", name());
+}

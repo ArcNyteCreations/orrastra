@@ -248,7 +248,8 @@ public void sort_cell(Field f, uint3 at)
 }
 
 // Which way the surface faces at p, from four values round it. All four in one go over the steps, so the card can read each once.
-float3 slope(Field f, Cell* cell, float3 p)
+// Where they are the same, as on a sheet without thickness, it faces the eye.
+float3 slope(Field f, Cell* cell, float3 p, float3 way)
 {
     const float H = 0.02;
     float2 k = float2(1.0, -1.0);
@@ -264,7 +265,8 @@ float3 slope(Field f, Cell* cell, float3 p)
             c = join(s, c, solid(f, s, p + k.yxy * H));
             d = join(s, d, solid(f, s, p + k.xxx * H));
         }
-    return normalize(k.xyy * a.x + k.yyx * b.x + k.yxy * c.x + k.xxx * d.x);
+    float3 up = k.xyy * a.x + k.yyx * b.x + k.yxy * c.x + k.xxx * d.x;
+    return dot(up, up) > 1.0e-8 ? normalize(up) : -way;
 }
 
 public struct Hit
@@ -365,7 +367,7 @@ public bool march_on(Field f, float3 from, float3 way, float begin, float most, 
                 }
                 hit.far = far;
                 hit.step = owner;
-                hit.normal = slope(f, cell, from + way * far);
+                hit.normal = slope(f, cell, from + way * far, way);
                 return far < leave;
             }
             old = v;

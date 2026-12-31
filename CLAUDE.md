@@ -11,6 +11,7 @@ cost something, and out when it no longer applies.
 - [docs/STAGE2.md](docs/STAGE2.md): the design and the pieces of the stage we are in, each with how it is checked.
 - [docs/STAGE3.md](docs/STAGE3.md): the design and the pieces of the next stage, the picture engine. Nothing of it is built before the
   foundation's clean-up pass is merged, except its tests on the owner's PC (piece 0).
+- [docs/STAGE4.md](docs/STAGE4.md): the same for the stage after, making things by hand. Its pieces wait for the parts of stage 3 they name, except its tests.
 - [docs/DECISIONS.md](docs/DECISIONS.md): what is settled in the code, and what is still open. Don't settle an open one
   by accident.
 - The old app, [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx), is for reading only: no fixes, branches or issues
@@ -38,6 +39,7 @@ build files. Test scenes are made for testing. When unsure, leave it out and ask
 | `crates/core` | The one list of tools, undo, Python, what the panels read. Knows no toolkit and no graphics card |
 | `crates/mcp` | What stands between an AI and the app: the program AI programs start, and the walled-in Python for their scripts |
 | `crates/view` | The 3D view, drawn into an image. Knows no toolkit |
+| `crates/render` | The picture engine. So far only `judge`: compares pictures by numbers, and makes blind pairs (`orrastra-judge`) |
 | `crates/ui` | Our own toolkit: text, fields, menus, icons. Knows nothing of scenes |
 | `crates/window` | Everything inside our window. Tests use it without a screen (`tests/stage`) |
 | `assets` | Fonts and icons, with their licences |
@@ -72,6 +74,15 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt
 ```
+
+Builds go quicker so (4 cores, measured Dec 31):
+
+- In a fresh cloud machine, before the first build: `/mnt/project-files/orrastra/ready-builds/ready-builds.sh take`. The outside code is then
+  built already.
+- One set of tests: `cargo test --workspace --test window`, not `-p orrastra-window --test window`. With `-p`, outside code gets other
+  features and is built a second time: 76 seconds the first time, instead of 3.
+- Leave `CARGO_INCREMENTAL` and the debug settings alone. Without the first, a small change in `crates/scene` takes 96 seconds instead of 36, and
+  changing the second builds everything anew.
 
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
 `apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use

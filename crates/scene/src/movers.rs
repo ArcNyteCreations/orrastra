@@ -53,6 +53,14 @@ impl Scene {
             || object.constraints().any(|c| !c.muted() && (c.trails() || c.curve()))
     }
 
+    /// Whether keys or an expression can change a constraint of an object.
+    pub(crate) fn drives_constraints(&self, object: &Object) -> bool {
+        let all = object.all();
+        let action = all.text("action").and_then(|a| self.actions().get(a));
+        let keyed = action.into_iter().flat_map(|a| a.every_channel()).map(|(path, _)| path);
+        keyed.chain(says(all)).any(|path| path.starts_with("constraints."))
+    }
+
     /// Finds out of nodes and objects whether keys or an expression can change one of these settings, none of which has parts. It is
     /// given what the file says about them. For many: every action is looked at once.
     pub fn all_driven(&self, settings: &'static [&str]) -> impl Fn(&Map) -> bool {

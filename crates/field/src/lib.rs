@@ -133,15 +133,18 @@ impl Recipe {
         (v, clear, owner)
     }
 
-    /// Which way the surface faces at `p`.
-    pub fn normal(&self, p: V3) -> V3 {
+    /// Which way the surface faces at `p`. Where all sides are the same, as on a sheet without thickness, against `way`.
+    fn normal(&self, p: V3, way: V3) -> V3 {
         const H: f32 = 0.02;
         let corners = [[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]];
-        unit(
-            corners
-                .iter()
-                .fold([0.0; 3], |n, &c| add(n, scale(c, self.value(add(p, scale(c, H))).0))),
-        )
+        let up = corners
+            .iter()
+            .fold([0.0; 3], |n, &c| add(n, scale(c, self.value(add(p, scale(c, H))).0)));
+        if dot(up, up) > 1.0e-8 {
+            unit(up)
+        } else {
+            scale(way, -1.0)
+        }
     }
 
     /// The first spot where a ray meets the surface from outside. `way` has length 1.
@@ -167,7 +170,7 @@ impl Recipe {
             let at = add(from, scale(way, far));
             let (v, clear, step) = self.look(at);
             if v < 5.0e-4 {
-                let normal = self.normal(at);
+                let normal = self.normal(at, way);
                 return Some(Hit { far, at, normal, step });
             }
             far += clear.max(v / grows);

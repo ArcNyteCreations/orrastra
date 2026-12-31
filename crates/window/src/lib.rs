@@ -1060,7 +1060,7 @@ impl Inside {
             self.over_everything(ui, whole);
             self.recover_box(ui, whole);
         }
-        if !self.view_is_here() && !self.on_page() && ui.focus.is_none() && !ui.something_open() {
+        if !self.view_is_here() && !self.on_page() && !ui.is_typing() && !ui.something_open() {
             self.run_tool(ui, None);
         }
         self.shortcuts(ui);
