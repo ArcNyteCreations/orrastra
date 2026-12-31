@@ -117,6 +117,7 @@ impl Inside {
             self.view_does(ui, areas[n], &parts);
             views = self.look.views_of(panel);
         }
+        let asked = views.clone();
         let views: Vec<(usize, Rect)> = views.into_iter().zip(areas).collect();
         for (n, (_, area)) in views.iter().enumerate() {
             ui.picture(*area, (self.drawn.len() + n) as u32);
@@ -157,6 +158,14 @@ impl Inside {
             });
         }
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
+            // a menu or a button of this picture can have split the panel anew: the numbers are other views then, or none.
+            // Each place still gets its picture, of the view the person is in, and the next picture has them all right.
+            let i = if self.look.views_of(panel) == asked {
+                i
+            } else {
+                ui.again(0.0);
+                self.look.at
+            };
             let camera = self.drawn_from(ui, i);
             let c = &camera;
             let eye = Eye {

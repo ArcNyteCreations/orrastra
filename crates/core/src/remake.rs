@@ -182,6 +182,9 @@ impl Edit {
             ),
         };
         self.put_action(&action_id, action);
+        if self.state.scene.actions().get(&action_id).is_none() {
+            new.take("action"); // no key was left, so the record is gone
+        }
         Ok(new)
     }
 

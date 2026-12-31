@@ -804,6 +804,10 @@ pub(crate) fn roll(text: &str, cursor: usize, up: bool) -> Option<(String, usize
         .map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
     let end = text[at..].find(|c| !part(c)).map_or(text.len(), |i| at + i);
     let number = &text[start..end];
+    // "1..5" and "1.5.2" are no numbers
+    if number.matches(['.', ',']).count() > 1 {
+        return None;
+    }
     let point = number.find(['.', ',']).unwrap_or(number.len());
     let places = number.len().saturating_sub(point + 1);
     let mut minus = text[..start].ends_with('-')
@@ -1011,5 +1015,9 @@ mod tests {
             assert_eq!(roll(text, cursor, up), Some((new.into(), then)), "{text}");
         }
         assert_eq!(roll("pi", 1, true), None);
+        // with two points it is no number, and rolling it once ended the program
+        for (text, cursor) in [("1...", 0), ("8,,", 1), (".,0", 1), ("1.5.2", 0)] {
+            assert_eq!(roll(text, cursor, false), None, "{text}");
+        }
     }
 }
