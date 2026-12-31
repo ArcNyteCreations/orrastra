@@ -198,8 +198,7 @@ struct Settles {
     coarse: u32,
     /// Anything finer doesn't fit.
     least: u32,
-    /// When the shapes changed last, and how much plainer they are for that. See [`SOON`].
-    changed: Instant,
+    /// How much plainer the shapes are while they change. See [`SOON`].
     plainer: u32,
     /// All of what is drawn is there.
     whole: bool,
@@ -341,11 +340,10 @@ const MOVING: u32 = 3;
 const PLAINER: u32 = 5;
 
 /// A shape that changes under the hand, and of which more is missing than this, comes in plainer: by so many steps of
-/// [`Chooser::STEP`] more at most, which is three pixels off. That is at once and all over the view, and what is finer comes when no
-/// new one did for a while.
+/// [`Chooser::STEP`] more at most, which is three pixels off. That is at once and all over the view, and it stays so until the hand
+/// rests.
 const SOON: u64 = 48 << 20;
 const PLAINEST: u32 = 5;
-const PAUSE: Duration = Duration::from_millis(700);
 
 /// What was before is shown for so long at most.
 const LONGEST: Duration = Duration::from_secs(3);
@@ -485,9 +483,30 @@ impl Viewer {
         self.images.get(view)?.last().map(|h| &h.done)
     }
 
-    /// Draws a view, for [`Viewer::picture`]. It costs nothing while the picture would be the same as the last one of this size.
-    pub fn draw(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2]) -> Result<()> {
-        self.draw_part(work, view, shown, size, 0, 1)
+    /// Draws a view, for [`Viewer::picture`]. It costs nothing while the picture would be the same as the last one of this size,
+    /// and then there is no time under `name` either: it would look as if the view were quick to draw.
+    pub fn draw(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        name: &'static str,
+    ) -> Result<()> {
+        self.draw_part(work, view, shown, size, [0, 1], name)
+    }
+
+    /// The same for a view that moves, with fewer pixels than it has: its shapes are as fine as those can show, and while they
+    /// change they come as in [`Viewer::draw_quickly`].
+    pub fn draw_small(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        name: &'static str,
+    ) -> Result<()> {
+        self.draw_rows(work, view, shown, size, [0, 1], name, Some(0))
     }
 
     /// Draws part `part` of `parts`, rows from the top down. The picture is whole after the last one, if all showed the same.
@@ -497,18 +516,33 @@ impl Viewer {
         view: usize,
         shown: &Shown,
         size: [u32; 2],
-        part: u32,
-        parts: u32,
+        part: [u32; 2],
+        name: &'static str,
+    ) -> Result<()> {
+        self.draw_rows(work, view, shown, size, part, name, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rows(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        [part, parts]: [u32; 2],
+        name: &'static str,
+        moves: Option<u32>,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
             let before = (held.coarse, held.plain);
-            let (list, shown) = me.list(work, view, shown, held, size, 0, rows(size, part, parts))?;
+            let (list, shown) = me.list(work, view, shown, held, size, moves, rows(size, part, parts))?;
             if parts > 1 {
                 held.has = None;
             } else if me.stays(view, held, &shown, before) {
                 return Ok(true);
             }
             held.gate = None;
+            work.part(name);
             me.paint(work, &shown, held, &list, part, parts)?;
             Ok(part + 1 == parts)
         })
@@ -528,13 +562,14 @@ impl Viewer {
         self.held(work, view, shown, size, |me, work, held| {
             let all = 0..size[1].max(1);
             let before = (held.coarse, held.plain);
-            let (list, shown) = &me.list(work, view, shown, held, size, MOVING, all.clone())?;
+            let (list, shown) = &me.list(work, view, shown, held, size, Some(MOVING), all.clone())?;
             if me.stays(view, held, shown, before) {
                 return Ok(true);
             }
             // as much plainer as its pixels are larger: the same shapes twice would cost a large scene twice as much
             let sight = Sight::new(&shown.eye, size);
-            let mut choice = Chooser::new(&mut me.pool, &sight, held.coarse + PLAINER, None);
+            let coarse = held.coarse + PLAINER - me.settles[view].plainer; // which are plainer for that already
+            let mut choice = Chooser::new(&mut me.pool, &sight, coarse, None);
             choice.thin = shown.xray.is_some();
             choice.all(shown, |_| true);
             let plain = Self::listed(work, shown, size, false, all, choice.done().0)?;
@@ -602,7 +637,7 @@ impl Viewer {
         }
         let mut held = self.images[view].pop().expect("it is there");
         let (size, coarse) = (held.color.size(), held.coarse);
-        let (list, _) = self.list(work, view, &shown, &mut held, size, 0, rows(size, part, parts))?;
+        let (list, _) = self.list(work, view, &shown, &mut held, size, None, rows(size, part, parts))?;
         if self.settles[view].waits || held.coarse != coarse {
             if held.coarse != coarse {
                 held.shows = None; // the pictures of a mean have to show the same shapes
@@ -733,8 +768,16 @@ impl Viewer {
         }
     }
 
-    /// What to draw for a camera, after the card got of it what was at hand. So many steps `plainer` than it could be.
-    fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2], plainer: u32) -> Result<Chosen> {
+    /// What to draw for a camera, after the card got of it what was at hand. While it `moves`, so many steps plainer than it could
+    /// be.
+    fn choose(
+        &mut self,
+        work: &mut Work,
+        view: usize,
+        shown: &Shown,
+        size: [u32; 2],
+        moves: Option<u32>,
+    ) -> Result<Chosen> {
         const ROUNDS: usize = 3;
         let sight = Sight::new(&shown.eye, size);
         let room = self.pool.room() / self.images.len().max(1) as u64;
@@ -747,7 +790,6 @@ impl Viewer {
                 next: None,
                 coarse: 0,
                 least: 0,
-                changed: Instant::now(),
                 plainer: 0,
                 whole: false,
                 waits: false,
@@ -760,14 +802,13 @@ impl Viewer {
             (settles.eye, settles.size) == (shown.eye, size) && Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
         if !rests {
             if !Arc::ptr_eq(&settles.parts.all, &shown.parts.all) {
-                settles.changed = Instant::now();
                 self.past.push(replace(&mut settles.parts, shown.parts.clone()));
             }
             (settles.eye, settles.size) = (shown.eye, size);
             settles.least = 0;
         }
         settles.wait_for(&shown.parts);
-        if settles.next.is_none() && settles.changed.elapsed() > PAUSE {
+        if moves.is_none() {
             settles.plainer = 0;
         }
         let (mut round, mut filled) = (0, false);
@@ -775,7 +816,7 @@ impl Viewer {
         self.pool.arrive(work);
         loop {
             let is_last = settles.coarse >= COARSEST;
-            let coarse = settles.coarse + if plainer > 0 { plainer + settles.plainer } else { 0 };
+            let coarse = settles.coarse + settles.plainer + moves.unwrap_or(0);
             let room = (!is_last).then_some(room);
             let now = self.pool.choice + 1;
             let (mut lacks, mut over, mut softer) = (vec![], false, false);
@@ -790,7 +831,7 @@ impl Viewer {
                 over = choice.over;
                 (_, lacks) = choice.done();
                 let lack: u64 = lacks.iter().map(Wanted::bytes).sum();
-                if !over && lack > SOON && plainer > 0 && settles.plainer < PLAINEST {
+                if !over && lack > SOON && moves.is_some() && settles.plainer < PLAINEST {
                     // as many bytes as pixels, and there are fewer by the square
                     let steps = (lack as f64 / SOON as f64).log(Chooser::STEP * Chooser::STEP).ceil();
                     settles.plainer = (settles.plainer + steps as u32).min(PLAINEST);
@@ -807,7 +848,7 @@ impl Viewer {
                 continue;
             }
             // nobody turns the view of a picture at rest: it gets more at once
-            let most = if plainer > 0 { AT_ONCE } else { 4 * AT_ONCE };
+            let most = if moves.is_some() { AT_ONCE } else { 4 * AT_ONCE };
             let drawn = &Shown {
                 parts: settles.drawn.clone(),
                 ..shown.clone()
@@ -869,10 +910,10 @@ impl Viewer {
         shown: &Shown,
         held: &mut Held,
         size: [u32; 2],
-        plainer: u32,
+        moves: Option<u32>,
         rows_now: Range<u32>,
     ) -> Result<(Listed, Shown)> {
-        let chosen = self.choose(work, view, shown, size, plainer)?;
+        let chosen = self.choose(work, view, shown, size, moves)?;
         let shown = Shown {
             parts: self.settles[view].drawn.clone(),
             ..shown.clone()

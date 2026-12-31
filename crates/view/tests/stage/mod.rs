@@ -108,7 +108,9 @@ pub fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown
     let mut strip = 0;
     while strip < strips {
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.draw_part(&mut work, 0, shown, size, strip, strips).unwrap();
+        viewer
+            .draw_part(&mut work, 0, shown, size, [strip, strips], "view")
+            .unwrap();
         work.send().unwrap();
         // all strips show the same: the first one waits for what is on its way
         let begins_anew = strips > 1 && viewer.waits();
@@ -121,7 +123,7 @@ pub fn pixels(strips: u32, turns: &mut Turns, viewer: &mut Viewer, shown: &Shown
         }
         std::thread::sleep(Duration::from_millis(1));
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-        viewer.draw(&mut work, 0, shown, size).unwrap();
+        viewer.draw(&mut work, 0, shown, size, "view").unwrap();
         work.send().unwrap();
     }
     assert!(!viewer.waits());

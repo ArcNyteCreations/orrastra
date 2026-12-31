@@ -366,7 +366,7 @@ fn a_dragged_shape_is_there_after_a_few_pictures() {
     let mut viewer = Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
     let mut camera = Camera::FIRST;
     (camera.distance, camera.tilt) = (600.0, 0.8);
-    let mut many = vec![];
+    let (mut many, mut horizon) = (vec![], vec![]);
     for i in [13, 14] {
         let shown = seen(&value(&desk, i, true), &camera); // a million copies
         many.push(0);
@@ -382,8 +382,15 @@ fn a_dragged_shape_is_there_after_a_few_pictures() {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        // in the rough picture and at rest: it was 16 pixels higher, and jumped
+        horizon.push(top(&viewer.picture(0).unwrap().read(&mut turns).unwrap()));
+        viewer.forget(0);
+        horizon.push(top(&pixels(1, &mut turns, &mut viewer, &shown, [3840, 2160])));
     }
     assert!(many[1] <= 5, "{many:?}");
+    // three pixels, and one of the rough picture, which is three as well
+    let [.., rough, rests] = horizon[..] else { panic!() };
+    assert!(rough.abs_diff(rests) <= 6, "{horizon:?}");
 }
 
 /// How far two pictures are apart where they are farthest, each seen so roughly that it doesn't matter how fine they are.
@@ -398,4 +405,9 @@ fn off(a: &[u8], b: &[u8], size: [u32; 2]) -> u64 {
     }
     let off = sums.iter().map(|[a, b]| a.abs_diff(*b) / (4 * CELL * CELL) as u64);
     off.max().unwrap()
+}
+
+/// Where the shape begins in the middle of a picture at 4K, in pixels from the top.
+fn top(picture: &[u8]) -> usize {
+    (0..2160).find(|y| picture[(y * 3840 + 1920) * 4] > 110).unwrap()
 }

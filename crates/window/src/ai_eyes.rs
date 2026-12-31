@@ -252,7 +252,7 @@ fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), 
     let (began, mut strip) = (Instant::now(), 0);
     while strip < STRIPS {
         let mut work = turns.begin(PATIENCE)?.context("The graphics card is too busy")?;
-        viewer.draw_part(&mut work, 0, &shown, size, strip, STRIPS)?;
+        viewer.draw_part(&mut work, 0, &shown, size, [strip, STRIPS], "part of the view")?;
         work.send()?;
         // the first one is drawn again until all shapes are on the card
         if strip > 0 || !viewer.waits() || began.elapsed() > PATIENCE {

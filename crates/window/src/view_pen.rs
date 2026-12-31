@@ -43,6 +43,8 @@ struct Last {
     size: [u32; 2],
     since: Instant,
     fewer: u32,
+    /// It is new for its shapes, not for where one looks from: a hand may be dragging a number.
+    changed: bool,
     /// It was drawn while it moved, with plainer shapes.
     plain: bool,
     /// How many parts of the whole picture are drawn, and of how many. A long one comes in parts, so keys needn't wait for it.
@@ -57,6 +59,15 @@ impl Last {
         let hand = RESTS.saturating_sub(quiet.elapsed());
         let still = self.since.elapsed();
         RESTS.saturating_sub(still).max(hand.min(FINER.saturating_sub(still)))
+    }
+
+    /// How long until it gets all its pixels. Between two values of a dragged number it would jump there and back.
+    fn whole_in(&self, quiet: Instant) -> Duration {
+        if self.changed {
+            self.finer_in(quiet)
+        } else {
+            RESTS.saturating_sub(self.since.elapsed())
+        }
     }
 }
 
@@ -167,23 +178,31 @@ impl ViewPen {
         let (least, most) = (need(MOVING), need(0.7 * MOVING));
         let mut part_drawn = false;
         for (i, ((kept, moves), (shown, size))) in self.views.iter_mut().zip(moves).zip(views).enumerate() {
+            let other = |l: &&Last| !Arc::ptr_eq(&l.shown.parts.all, &shown.parts.all);
+            let before = kept.last.as_ref().filter(other).map(|l| l.fewer);
             if moves {
                 kept.soft = [0.0; 2];
                 kept.fewer = kept.fewer.clamp(least, most);
+                if let Some(before) = before.filter(|_| most > 1) {
+                    // as the last value was drawn, until the hand rests: each other way is a jump
+                    kept.fewer = kept.fewer.max(before);
+                }
             }
             let mut last = kept.last.take().filter(|_| !moves).unwrap_or_else(|| Last {
                 shown: shown.clone(),
                 size: *size,
                 since: Instant::now(),
                 fewer: kept.fewer,
+                changed: before.is_some(),
                 plain: false,
                 parts: None,
                 soft: None,
             });
             last.shown.hover.clone_from(&shown.hover);
-            if !moves && kept.unsure > 0 {
-                kept.unsure -= 1;
-                if kept.unsure == 0 && rough[i] > 0.0 {
+            if !moves {
+                kept.unsure = kept.unsure.saturating_sub(1);
+                // also later than the first picture of a shape, which may still have shown the one before
+                if kept.unsure == 0 && rough[i] > 0.0 && last.fewer < 3 {
                     self.viewer.forget(i);
                     last.fewer = 3;
                 }
@@ -193,10 +212,10 @@ impl ViewPen {
                 self.viewer.forget(i); // it gets its finer shapes
             }
             // a strip of one view at a time
-            if last.fewer > 1 && last.since.elapsed() >= RESTS && self.viewer.is_whole(i) && !part_drawn {
+            if last.fewer > 1 && last.whole_in(self.quiet).is_zero() && self.viewer.is_whole(i) && !part_drawn {
                 let (part, parts) = last.parts.unwrap_or((0, strips(kept.whole)));
-                work.part("part of the view");
-                self.viewer.draw_part(work, i, shown, *size, part, parts)?;
+                let name = "part of the view";
+                self.viewer.draw_part(work, i, shown, *size, [part, parts], name)?;
                 part_drawn = true;
                 // all of it shows the same shapes: the first one waits for them
                 let waits = part == 0 && self.viewer.waits();
@@ -207,6 +226,7 @@ impl ViewPen {
             }
             let size = size.map(|s| s.div_ceil(last.fewer));
             let names = &VIEWS[i.min(VIEWS.len() - 1)];
+            work.part("window"); // what comes before a view is drawn is none of its time
             if (moves || last.plain) && last.fewer < 3 {
                 let names = [names[0], names[last.fewer as usize]];
                 self.viewer.draw_quickly(work, i, shown, size, names, never)?;
@@ -214,8 +234,12 @@ impl ViewPen {
                 last.plain = self.viewer.is_plain(i) || !self.viewer.is_whole(i);
             } else {
                 // what is drawn finer than while it moves says nothing of that
-                work.part(if moves { names[last.fewer as usize] } else { "window" });
-                self.viewer.draw(work, i, shown, size)?;
+                let name = if moves { names[last.fewer as usize] } else { "window" };
+                if last.fewer > 1 {
+                    self.viewer.draw_small(work, i, shown, size, name)?;
+                } else {
+                    self.viewer.draw(work, i, shown, size, name)?;
+                }
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
             // never while anything else goes on: a hand that moves or types waits for no looks
@@ -262,9 +286,10 @@ impl ViewPen {
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
         let rough = self.views.iter().filter_map(|k| {
             let last = k.last.as_ref()?;
-            let rests = RESTS.saturating_sub(last.since.elapsed());
-            if last.fewer > 1 || k.unsure > 0 {
-                Some(rests)
+            if last.fewer > 1 {
+                Some(last.whole_in(self.quiet))
+            } else if k.unsure > 0 {
+                Some(RESTS.saturating_sub(last.since.elapsed()))
             } else {
                 last.plain.then(|| last.finer_in(self.quiet))
             }
