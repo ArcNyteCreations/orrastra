@@ -72,7 +72,7 @@ those the window has read, are sent to a worker to be dropped.
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
   Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
-- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. It knows whether a person or a script made it.
+- A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. *Repeat Step*, or the arrow beside a step in the list, does an older one again. *What the Last Step Used* picks what was picked when a step was done. It knows whether a person or a script made it.
 - Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
 
 ## Scene files
@@ -596,6 +596,10 @@ So far `orrastra-picture` alone uses this step, and only its window goes to an H
 - **By keys alone:** the arrows go to the next handle that way, Enter picks it. It stays lit until the mouse moves.
 - **The strip** (`window/strip.rs`) lies at the lower left of the view and is made anew for each picture from `tools::Strip`: of the tool that runs, else with a part picked of the step that made it, else of the last thing done (F9 brings that to the mouse).
   So it can't show what is no longer there. Lines over the view leave it free (`line_beside`).
+- **A dragged number is seen before the scene has it** (`window/sooner.rs`). The desk keeps what is dragged now (`core::Dragged`): the newest command and the state the drag began with. A job runs the command on a copy of that state. When it changes one node,
+  and all from there to the view is quick, the job makes an `Ahead` for each shape the view shows of it, at most four. From then on each move goes straight to the view (`Parts::ahead`), and the scene, the results and the journal follow. When the hand rests for 0.1 s or lets go, the view
+  goes back to what the results say, as soon as they are there; the shape is the same, so nothing jumps. The long way stays for all else: a node on show in the editor, playing, shapes that are drawn as a mesh, moved objects.
+- **Whatever else changes the scene ends the drag** (`Dragged::from` is None then), so an `Ahead` never outlives the scene it was made of.
 - *Handling* (own axes, pivot) counts for all tools and is kept with the look.
 - **The active tool** is one value, `Look::tool`, the id of its command or `SHAPE`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
 - **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
@@ -614,10 +618,10 @@ Three clocks, because a window whose thread always answers can still stand still
 
 1. **Longest stop.** A thread asks the window's thread for a sign of life every 5 ms, through the toolkit's own way to wake it.
 2. **Longest gap between two pictures** reaching the screen while something changes. Counted when the card has finished one.
-3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in.
+3. **From an input to the first picture that shows it.** A picture knows when the first input it answers came in. An input that drags something is answered only by a picture whose shapes have that change (`core::Answers`): commands are counted
+   (`Desk::asked`), and what the view shows knows up to which one it goes. While anything in the view still waits for a result or a mesh, only the short way for drags counts as there.
 
-What they do not say: the third ends with the first picture made after the input. The panels and the 3D view follow a changed scene a moment later, so
-there the hand can be ahead of what it changes. And a finished picture still waits for the screen's next refresh.
+What they do not say: the panels follow a changed scene a moment later, and so does the view after a change that is no drag. And a finished picture still waits for the screen's next refresh.
 
 **One picture at a time.** The next one is begun when the last is on the screen (`VK_KHR_present_wait`), so it shows the newest input and never stands in a line. A picture
 that takes the card longer than a refresh is followed as soon as the card is done, and so is every picture where the driver can't tell.
