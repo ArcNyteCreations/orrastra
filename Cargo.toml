@@ -32,3 +32,7 @@ opt-level = 1 # checking the Slang compiler's sum takes seconds without
 # Shapes are worked out number by number: without this its tests take a minute.
 [profile.dev.package.orrastra-field]
 opt-level = 2
+
+# The same for where objects stand: 5,000 of them at once took 0.9 seconds in the tests, and 0.1 in the real build.
+[profile.dev.package.orrastra-scene]
+opt-level = 1
