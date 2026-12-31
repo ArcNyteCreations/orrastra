@@ -110,7 +110,7 @@ impl News {
         }
     }
 
-    /// Whether more of the same is likely to come at once: then only the newest is written, once a second.
+    /// Whether more of the same is likely to come at once: then only the newest is written, now and then.
     fn goes_on(&self) -> bool {
         match self {
             News::Scene(..) => false,

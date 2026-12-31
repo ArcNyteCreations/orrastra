@@ -222,7 +222,7 @@ what a command touches while it is made (`scene::Touched`), so writing costs by 
 found from any other by going down and up its branches. A text of more than 64 KB goes into a file of its own, named by its sum.
 
 **When.** The scene's thread hands each step to the journal's thread and goes on. That one hands it to the system at once, so a crash of the app loses nothing, and has it forced to the disk
-once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, once a second too, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
+once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, every 0.7 seconds, so with the rest of the way no more than a second is lost, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the
