@@ -38,6 +38,7 @@ pub struct Gauge {
     leaves: Vec<Arc<str>>,
     materials: Vec<Arc<Material>>,
     said: Box3,
+    seams: Box3,
     hold: Box3,
 }
 
@@ -170,8 +171,9 @@ struct Joined {
 #[derive(Clone, Copy)]
 struct Known {
     node: usize,
-    /// The box the old app gives, which people see, and one that surely holds it.
+    /// The box the old app gives, which people see, the same with what seams add past it, and one that surely holds it.
     said: Box3,
+    seams: Box3,
     hold: Box3,
     grows: f64,
     /// The same close to it, also where it is bent, for the room a seam needs.
@@ -230,6 +232,7 @@ impl Gauge {
             leaves: vec![],
             materials: vec![],
             said: EMPTY,
+            seams: EMPTY,
             hold: EMPTY,
         };
         let key = |s: &Arc<Shape>| Arc::as_ptr(s) as usize;
@@ -254,8 +257,14 @@ impl Gauge {
             let made = gauge.add(shape, &of);
             known.insert(key(shape), made);
         }
-        let Known { node, said, hold, .. } = known[&key(shape)];
-        (gauge.root, gauge.said, gauge.hold) = (node, said, hold);
+        let Known {
+            node,
+            said,
+            seams,
+            hold,
+            ..
+        } = known[&key(shape)];
+        (gauge.root, gauge.said, gauge.seams, gauge.hold) = (node, said, seams, hold);
         let mut users = vec![0; gauge.nodes.len()];
         for node in &mut gauge.nodes {
             node.finish();
@@ -319,7 +328,13 @@ impl Gauge {
         grown(self.said, 0.01 * long)
     }
 
-    /// A box that surely holds all of it.
+    /// [`Gauge::bounds`], larger where a seam bulges past the parts it joins. For whoever goes through all of the shape: what is
+    /// outside is cut off.
+    pub fn whole(&self) -> Box3 {
+        round_both(self.bounds(), self.seams)
+    }
+
+    /// A box that surely holds all of it. Of what is bent it can be far too large.
     pub fn hold(&self) -> Box3 {
         self.hold
     }
@@ -347,6 +362,7 @@ impl Gauge {
         Known {
             node: self.put(Node::Nothing),
             said: EMPTY,
+            seams: EMPTY,
             hold: EMPTY,
             grows: 1.0,
             near: 1.0,
@@ -372,6 +388,7 @@ impl Gauge {
             Known {
                 node,
                 said: there(said),
+                seams: there(said),
                 hold: there(hold),
                 grows,
                 near: grows,
@@ -442,6 +459,7 @@ impl Gauge {
                 Known {
                     node: self.put(Node::Placed(*f, a.node)),
                     said: there(a.said),
+                    seams: there(a.seams),
                     hold: there(a.hold),
                     ..a
                 }
@@ -451,7 +469,7 @@ impl Gauge {
                 let said = b.iter().fold(of(a).0.said, |all, (b, _)| round_both(all, b.said));
                 let mut made = b.into_iter().fold(of(a), |a, b| (self.join(a, b, *how, *seam), true)).0;
                 if *how == Operation::Union && !self.is_nothing(&made) {
-                    // only a smooth one bulges past its parts
+                    // others bulge too where two sides are level, but people read this one as the size: `seams` has them
                     let smooth = if seam.kind == SeamKind::Smooth {
                         0.25 * seam.size
                     } else {
@@ -470,6 +488,7 @@ impl Gauge {
                 Known {
                     node: self.put(Node::Between(a.node, b.node, *amount, *g)),
                     said: grown(round_both(a.said, b.said), g.max(0.0)),
+                    seams: grown(round_both(a.seams, b.seams), g.max(0.0)),
                     hold: grown(round_both(a.hold, b.hold), Known { near, ..a }.room(g.max(0.0))),
                     grows: a.grows.min(b.grows),
                     near,
@@ -515,10 +534,16 @@ impl Gauge {
                     std::array::from_fn(|i| a.said[1][i].min(b.said[1][i])),
                 ],
             },
+            seams: match how {
+                Operation::Union => grown(round_both(a.seams, b.seams), Known { near, ..a }.room(pad)),
+                Operation::Subtract => grown(a.seams, tongue),
+                Operation::Intersect if marks => grown(a.seams, tongue), // the second surface cuts nothing off
+                Operation::Intersect => common(a.seams, b.seams),
+            },
             hold: match how {
                 Operation::Union => grown(round_both(a.hold, b.hold), Known { near, ..a }.room(pad)),
                 Operation::Subtract => grown(a.hold, tongue),
-                Operation::Intersect if marks => grown(a.hold, tongue), // the second surface cuts nothing off
+                Operation::Intersect if marks => grown(a.hold, tongue),
                 Operation::Intersect => common(a.hold, b.hold),
             },
             grows: match how {
@@ -576,10 +601,11 @@ impl Gauge {
     }
 
     fn copies(&mut self, a: Known, spots: Vec<Spot>, said: Box3, by: &str) -> Known {
-        let mut hold = EMPTY;
+        let (mut hold, mut seams) = (EMPTY, EMPTY);
         let items = (0..).zip(spots).map(|(i, f)| {
-            let own = round_all(corners(a.hold).map(|c| f.outside(c)));
-            hold = round_both(hold, own);
+            let there = |b: Box3| round_all(corners(b).map(|c| f.outside(c)));
+            let own = there(a.hold);
+            (hold, seams) = (round_both(hold, own), round_both(seams, there(a.seams)));
             let around = Known { hold: own, ..a }.around();
             Item {
                 node: a.node,
@@ -594,6 +620,7 @@ impl Gauge {
         Known {
             node: self.put(Node::Least(Group::of(items))),
             said,
+            seams,
             hold,
             ..a
         }
@@ -604,6 +631,7 @@ impl Gauge {
         let mut more = |node: Node, by: f64| Known {
             node: self.put(node),
             said: grown(a.said, by),
+            seams: grown(a.seams, by),
             hold: grown(a.hold, a.room(by)),
             ..a
         };
@@ -632,6 +660,7 @@ impl Gauge {
                 Known {
                     node: self.put(Node::Mirror(of, *axis, nth(by, 1))),
                     said: both(a.said),
+                    seams: both(a.seams),
                     hold: both(a.hold),
                     ..a
                 }
@@ -674,10 +703,11 @@ impl Gauge {
                     };
                 }
                 let hold = made.bounds(a.hold[0], a.hold[1])[1];
-                let said = made.bounds(a.said[0], a.said[1])[0];
+                let [said, seams] = [a.said, a.seams].map(|[low, high]| made.bounds(low, high)[0]);
                 Known {
                     node: self.put(Node::Deform(of, Box::new(made), hold)),
                     said,
+                    seams,
                     hold,
                     grows: 1.0,
                     near: 1.0,
@@ -700,6 +730,7 @@ impl Gauge {
                 Known {
                     node: self.put(Node::Matrix(of, *at, back, least)),
                     said: there(a.said),
+                    seams: there(a.seams),
                     hold: there(a.hold),
                     grows: a.grows * least / most,
                     near: a.near * least / most,
@@ -715,6 +746,7 @@ impl Gauge {
                 Known {
                     node: self.put(Node::Tiles(of, all.clone())),
                     said: grown(a.said, *by),
+                    seams: grown(a.seams, *by),
                     hold: room,
                     grows: 0.0,
                     ..a

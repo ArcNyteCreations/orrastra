@@ -415,7 +415,7 @@ impl Inside {
                 .keys()
                 .any(|k| (k.frame - frame).abs() < SAME_FRAME);
         }
-        let me = Id::of(("key", &*id, &*param));
+        let me = Id::of(("key", owner, &*id, &*param));
         let touch = ui.touch(me, r);
         let over = ui.over(row);
         let color = match () {

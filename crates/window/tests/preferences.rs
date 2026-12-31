@@ -172,6 +172,12 @@ fn menus_go_by_drag_by_arrows_and_by_letters() {
     assert!(s.find("Open...").is_some());
     s.key("Right");
     assert!(s.find("Open...").is_none());
+    // letters no line has: the lit line was still meant, and the program ended
+    s.key("Down");
+    s.key("Down");
+    s.write("zz");
+    s.key("Return");
+    s.key("Ctrl+A");
     s.write("repeat");
     s.key("Return");
     s.until(|n| n.scene.objects().len() == 2);

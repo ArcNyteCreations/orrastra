@@ -682,6 +682,8 @@ fn outline(call: &Call) -> Result<Option<(Vec<[f64; 2]>, bool)>> {
     Ok(Some((flat.collect(), round)))
 }
 
+const MOST: u64 = 1_000_000_000; // points of a tube
+
 /// A surface round each curve, or a flat outline carried along it.
 fn tube(call: &Call) -> Result<Vec<Data>> {
     let (geometry, lines) = curves(call)?;
@@ -699,12 +701,17 @@ fn tube(call: &Call) -> Result<Vec<Data>> {
             (call.number("radius"), circle.collect())
         }
     };
+    let many = outline.len() as u64;
+    let all = lines.place.len() as u64 * many;
+    ensure!(
+        all <= MOST,
+        "This tube would get {all} points, and {MOST} is the most. Use fewer points on the curve or its outline"
+    );
     let twist = call.number("twist").to_radians();
     let rows = &geometry.points;
     let real = |name: &str, size| rows.get(name).filter(|c| c.kind == ColumnKind::Real(size));
     let normal = real("N", 3).map(Column::all::<f32>).transpose()?;
     let scale = rows.get("pscale").map(Column::all_reals).transpose()?;
-    let many = outline.len() as u64;
     // a frame for each step, that is carried along without turning
     let mut frames: Vec<[Vector; 2]> = Vec::with_capacity(lines.place.len());
     let (mut sizes, mut far, mut steps) = (vec![], vec![], vec![]);
@@ -742,7 +749,7 @@ fn tube(call: &Call) -> Result<Vec<Data>> {
             }
         }
     }
-    let cuts = Cuts::even(lines.place.len() as u64 * many);
+    let cuts = Cuts::even(all);
     let (centers, from) = (lines.place, Arc::new(lines.point));
     let u = Arc::new(far);
     let three = ColumnKind::Real(3);
