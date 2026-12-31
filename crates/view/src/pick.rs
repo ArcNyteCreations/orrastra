@@ -9,8 +9,8 @@ use orrastra_scene::{Matrix, V3};
 use crate::Eye;
 use crate::body::{Beam, Body};
 use crate::choose::stretch;
-use crate::meet;
-use crate::parts::{Look, MM, Part, Parts};
+use crate::meet::{self, Facet, facets};
+use crate::parts::{Look, MM, Part, Parts, Placed};
 
 fn dot(a: V3, b: V3) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
@@ -436,5 +436,26 @@ impl Parts {
         let mut near: Vec<_> = all.filter_map(|p| Some((first(p)?, p))).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter().map(|(_, part)| part).collect()
+    }
+}
+
+impl Part {
+    /// The triangles, lines and dots of geometry around a ray, in the world. None of a shape, which has points and edges of its own.
+    /// `slack` is as for [`Parts::hit`].
+    pub fn facets(&self, from: V3, way: V3, slack: [f64; 2]) -> Vec<Facet> {
+        let (from, way) = (self.back.point(from), self.back.way(way));
+        let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let way = way.map(|x| x / long);
+        let mut all = vec![];
+        for levels in self
+            .shape
+            .bodies
+            .iter()
+            .filter(|_| self.shape.shape().is_none())
+            .filter_map(Placed::levels)
+        {
+            facets(levels, &self.place, from, way, [slack[0] * long, slack[1]], &mut all);
+        }
+        all
     }
 }

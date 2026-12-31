@@ -387,35 +387,65 @@ fn a_late_answer_changes_nothing_newer() {
     done(&desk);
     shown(&desk);
     let from = desk.now();
-    let side = |face: &str| {
-        let of = format!(r#"{{"shape": "a", "face": "{face}"}}"#);
-        let text = format!(
-            r#"{{"object": "{}", "kind": "face", "of": [{of}], "rest": [0, 0, 0]}}"#,
-            from.picked[0]
-        );
-        Anchor::read(&Value::read(&text).unwrap()).unwrap()
-    };
-    // the workers are busy, so the rule comes back after the click
-    let held = Arc::new(std::sync::Mutex::new(()));
-    let hold = held.lock().unwrap();
-    for _ in 0..64 {
-        let held = held.clone();
-        let wait = move |_: &_| {
-            drop(held.lock());
-            Ok(())
-        };
-        desk.jobs()
-            .start("", "busy", orrastra_core::Urgency::Hand, wait, |_| {});
-    }
     desk.run("parts_all", [("kind", "FACE".into())]);
-    desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));
-    while desk.behind() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(!desk.jobs().now().is_empty(), "the rule still waits");
-    drop(hold);
     done(&desk);
-    assert_eq!(desk.now().parts[..], [side("+x")], "the click came last");
+    let faces = desk.now().parts.clone();
+    let side = |face: &str| {
+        let is = |p: &&Anchor| format!("{:?}", p.write()).contains(&format!("{face:?}"));
+        faces.iter().find(is).unwrap().clone()
+    };
+    // the workers are busy, so what is asked of a rule comes back after all this was asked
+    let asked = |what: &dyn Fn()| {
+        let held = Arc::new(std::sync::Mutex::new(()));
+        let hold = held.lock().unwrap();
+        for _ in 0..64 {
+            let held = held.clone();
+            let wait = move |_: &_| {
+                drop(held.lock());
+                Ok(())
+            };
+            desk.jobs()
+                .start("", "busy", orrastra_core::Urgency::Hand, wait, |_| {});
+        }
+        desk.run("parts_all", [("kind", "FACE".into())]);
+        what();
+        while desk.behind() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!desk.jobs().now().is_empty(), "the rule still waits");
+        drop(hold);
+        done(&desk);
+        let now = desk.now();
+        let hidden = orrastra_core::hidden_parts(&now.scene).len();
+        desk.run("show_parts", []);
+        desk.run(
+            "select_parts",
+            [("parts", Value::List([].into())), ("stay", true.into())],
+        );
+        done(&desk);
+        (now.parts.clone(), hidden)
+    };
+    let click = |how| desk.pick(PickParts::new(vec![side("+y")].into(), how, true, from.clone()));
+    let (parts, _) = asked(&|| click("new"));
+    assert_eq!(parts[..], [side("+y")], "the click came last");
+    let (parts, _) = asked(&|| {
+        desk.run("parts_grow", []);
+        click("new");
+    });
+    assert_eq!(parts[..], [side("+y")], "nothing grows from a click after it");
+    let (parts, hidden) = asked(&|| {
+        desk.run("hide_parts", []);
+        click("new");
+    });
+    assert_eq!(
+        (parts.len(), hidden),
+        (0, 6),
+        "what was there first is hidden, and nothing hidden is picked"
+    );
+    assert_eq!(asked(&|| click("less")).0.len(), 5, "one of them all is taken out");
+    desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));
+    done(&desk);
+    assert_eq!(desk.now().parts.len(), 1);
 
     desk.run("delete", []);
     desk.pick(PickParts::new(vec![side("+x")].into(), "new", true, from.clone()));

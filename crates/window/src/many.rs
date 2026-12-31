@@ -15,9 +15,10 @@ use orrastra_ui::{Ui, theme as t};
 use orrastra_view::{Part, Parts, Region};
 
 use crate::Inside;
-use crate::grab::{Found, anchor_of, eye_in, part_of};
+use crate::grab::{Found, anchor_of, part_of};
 use crate::picking::Spot;
 use crate::view::eye_of;
+use orrastra_tools::eye_in;
 
 /// So many edges or points in one piece of the work, and so many faces.
 const LINES: usize = 1000;
@@ -228,7 +229,7 @@ impl Spot {
             }
             let others = here.iter().filter(|o| !through && !Arc::ptr_eq(o, part));
             let sweep = Arc::new(Sweep {
-                eye: eye_in(&self.camera, part, 2.0 / self.point),
+                eye: eye_in(&self.camera, [&part.place, &part.back], 2.0 / self.point),
                 others: others.cloned().collect(),
                 away: {
                     let all = self.away_on(&part.object).into_iter();
@@ -361,11 +362,12 @@ impl Inside {
             return self.desk.pick(what);
         };
         let (desk, nets) = (self.desk.clone(), self.desk.nets().clone());
-        self.work_out(move |job| {
+        // what was asked after it waits for it
+        self.picking.telling = Some(self.work_out(move |job| {
             what.on = vec![(object, nets.of(&shape, job)?)];
             desk.pick(what);
             Ok(())
-        });
+        }));
     }
 
     pub(crate) fn objects_stay(&self) -> bool {

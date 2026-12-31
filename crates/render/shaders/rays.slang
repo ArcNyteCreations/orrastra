@@ -2,7 +2,7 @@
 // What a ray meets among all things, by the card's ray hardware. It finds the boxes, in no order that is known, and can't be stopped and
 // taken up again. So a ray that is too much for one go starts anew in our own walk.
 module rays;
-import field;
+import recipe;
 import cost;
 import paths;
 import shapes;

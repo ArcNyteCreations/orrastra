@@ -191,6 +191,33 @@ fn the_brush_paints_and_stays_in_the_hand() {
     assert_eq!((s.window.look().outline, s.window.look().tool), (None, Some(SHAPE)));
 }
 
+/// A place that is chosen by a click goes past the brush, and leaves what is picked alone.
+#[test]
+fn places_are_chosen_with_the_brush_in_the_hand() {
+    let mut s = Stage::new();
+    block(&mut s);
+    let [face, corner] = [[0.4, -0.5, 0.3], [0.5, -0.5, 1.0]].map(|p| at(&mut s, p));
+    s.key("3");
+    s.click(face);
+    s.until(|n| many(n) == [0, 0, 1]);
+    s.key("C");
+    s.hold("Shift");
+    s.go(corner);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    s.hold("");
+    let is_there = |at: [f64; 3]| (0..3).all(|i| (at[i] - [0.5, -0.5, 1.0][i]).abs() < 1e-9);
+    s.until(|n| n.scene.cursor().is_some_and(|(at, _)| is_there(at)));
+    s.key("Alt+.");
+    s.click(corner);
+    s.until(|_| true);
+    assert!(s.window.look().pivot_at.is_some_and(is_there));
+    assert_eq!(many(&s.now()), [0, 0, 1], "nothing was painted");
+    assert_eq!(s.window.look().outline, Some(Outline::Brush));
+    s.key("Escape");
+    assert_eq!((s.window.look().outline, s.window.look().tool), (None, Some(SHAPE)));
+}
+
 /// A block with a notch over the middle of its upper front edge. The halves of that edge have one name.
 #[test]
 fn the_halves_of_a_cut_edge_are_two() {

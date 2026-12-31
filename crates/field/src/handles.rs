@@ -97,6 +97,25 @@ pub struct Reached {
     sides: Vec<Side>,
 }
 
+/// An edge as a whole, with the places on it and beside it that mean something.
+#[derive(Clone, Debug, Default)]
+pub struct Course {
+    /// From one end to the other. Closed, the last is the first.
+    pub line: Vec<P3>,
+    /// None when it goes round.
+    pub ends: Option<[P3; 2]>,
+    /// Halfway along it. None when it goes round.
+    pub middle: Option<P3>,
+    /// Of an edge that is a circle or a part of one.
+    pub center: Option<P3>,
+}
+
+impl Course {
+    pub fn is_straight(&self) -> bool {
+        self.ends.is_some() && self.center.is_none() && self.line.len() == 2
+    }
+}
+
 /// What a name comes to in a shape.
 #[derive(Clone, Debug)]
 pub enum Standing {
@@ -545,6 +564,101 @@ impl Twin {
         }
         all
     }
+
+    /// Where an edge goes, its ends, its middle, and the center when it is round, all exactly.
+    pub fn course(&self, edge: &Reached) -> Course {
+        let [a, b] = &edge.sides[..] else {
+            return Course::default();
+        };
+        let two = [a, b];
+        let fine = 1e-3 * self.real.long();
+        let mut line = self.line(edge, fine);
+        let find = self.finder(1e-3 * fine);
+        let round = line.len() > 3 && line.first() == line.last();
+        if !round {
+            // where it ends another side crosses it
+            for i in [0, line.len() - 1] {
+                let p = line[i];
+                let others = find.near(p, 4.0 * find.fine);
+                let ends = others.iter().filter(|s| !two.contains(s)).filter_map(|s| {
+                    let end = find.meet(&[a, b, s], p, 10.0 * find.fine)?;
+                    Some((long(sub(end, p)), end))
+                });
+                if let Some((_, end)) = ends.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                    line[i] = end;
+                }
+            }
+        }
+        let (first, last) = (line[0], line[line.len() - 1]);
+        if line.len() < 2 {
+            return Course::default();
+        }
+        let whole = sub(last, first);
+        let is_straight = !round
+            && line.iter().all(|p| {
+                let off = cross(sub(*p, first), whole);
+                long(off) <= 1e-7 * self.real.long() * long(whole)
+            });
+        if is_straight {
+            return Course {
+                line: vec![first, last],
+                ends: Some([first, last]),
+                middle: Some(scale(add(first, last), 0.5)),
+                center: None,
+            };
+        }
+        let center = center_of(&line, 1e-7 * self.real.long());
+        let steps: Vec<f64> = line.windows(2).map(|w| long(sub(w[1], w[0]))).collect();
+        let mut left = 0.5 * steps.iter().sum::<f64>();
+        let half = steps.iter().zip(line.windows(2)).find_map(|(step, w)| {
+            left -= step;
+            (left <= 0.0).then(|| add(w[1], scale(sub(w[0], w[1]), (-left / step.max(1e-300)).min(1.0))))
+        });
+        Course {
+            middle: half
+                .filter(|_| !round)
+                .map(|p| find.meet(&two, p, 0.1 * self.real.long()).unwrap_or(p)),
+            ends: (!round).then_some([first, last]),
+            center,
+            line,
+        }
+    }
+
+    /// The middle of a flat side of a solid, as the solid has it: what is cut out of the side doesn't move it. None when the side
+    /// is round, or something was joined on there.
+    pub fn middle(&self, face: &Reached) -> Option<P3> {
+        let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
+        let find = Finder {
+            of: &self.real,
+            probe: self.real.probe(),
+            fine: 1e-6 * self.real.long(),
+            asked: Cell::new(0),
+        };
+        let own = self.real.leaf(&side.route).middle(side.side)?;
+        // through the faces of a shell and an offset it lies beside the side itself
+        let there = find.forth(&side.route, own)?;
+        let at = find.meet(&[side], there, self.real.long())?;
+        (self.real.probe().value(at) > -find.fine).then_some(at)
+    }
+}
+
+/// The center of the circle that all of these lie on.
+fn center_of(line: &[P3], fine: f64) -> Option<P3> {
+    if line.len() < 4 {
+        return None;
+    }
+    let (a, b, c) = (line[0], line[line.len() / 3], line[2 * line.len() / 3]);
+    let (u, v) = (sub(b, a), sub(c, a));
+    let out = cross(u, v);
+    let much = 2.0 * dot(out, out);
+    if much <= 1e-24 * dot(u, u) * dot(v, v) {
+        return None;
+    }
+    let to = add(scale(cross(v, out), -dot(u, u)), scale(cross(u, out), dot(v, v)));
+    let center = sub(a, scale(to, 1.0 / much));
+    let radius = long(sub(a, center));
+    let on = |p: &P3| (long(sub(*p, center)) - radius).abs() <= fine.max(1e-6 * radius);
+    line.iter().all(on).then_some(center)
 }
 
 /// How far a ray goes until it is within so many pixels of the surface. None when that is not before `most`.

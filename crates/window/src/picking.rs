@@ -11,6 +11,7 @@ use orrastra_core::{Camera, Job, Nets, Outline, PickParts, SHAPE, Urgency, comma
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Value};
+use orrastra_tools::TRANSFORM;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
@@ -41,9 +42,13 @@ pub(crate) struct Picking {
     by_ctrl: bool,
     /// What was asked, in this order. The first is worked out, or about to be.
     asked: VecDeque<Asked>,
+    /// A click that is still being told apart from what is picked. Nothing more is done before it.
+    pub telling: Option<Receiver<()>>,
     /// What is under the pointer, as it was found last, and what is being found.
     under: Option<(Spot, Arc<[Found]>)>,
     finds: Option<(Spot, Receiver<Vec<Found>>)>,
+    /// Where the button went down with nothing else held. A drag from there moves what is picked, when it is on that.
+    pressed: Option<Spot>,
     /// The last plain click, and how many things it went behind the first.
     pub deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
@@ -105,7 +110,7 @@ pub(crate) struct Spot {
 }
 
 impl Spot {
-    fn same_place(&self, o: &Spot) -> bool {
+    pub fn same_place(&self, o: &Spot) -> bool {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
@@ -132,6 +137,10 @@ impl Spot {
 
     pub fn is_shown(&self, part: &Part) -> bool {
         self.shapes && !self.hidden.contains(&part.object)
+    }
+
+    pub fn is_hidden(&self, object: &Name) -> bool {
+        self.hidden.contains(object)
     }
 
     pub fn counts(&self, part: &Part) -> bool {
@@ -383,6 +392,11 @@ impl Inside {
             if asked.window != self.window && self.layout.room(asked.window).is_some() {
                 return;
             }
+            let telling = self.picking.telling.take();
+            if let Some(answer) = telling.filter(|a| a.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty)) {
+                self.picking.telling = Some(answer);
+                return;
+            }
             let known = self.picking.under.as_ref().filter(|u| u.0.same(&asked.spot));
             let known = known.filter(|_| !matches!(asked.what, What::Region(..)));
             let found = match (known, &asked.answer) {
@@ -542,6 +556,20 @@ impl Inside {
         }
     }
 
+    /// The tool that a drag in the view begins. Without one in the hand, a drag on what is picked moves it.
+    fn dragged_by(&self) -> Option<&'static str> {
+        match self.look.tool {
+            Some(TRANSFORM) => Some("move"),
+            Some(tool) => Some(tool).filter(|t| *t != SHAPE),
+            None => {
+                // until it is known what was there it is a box
+                let pressed = self.picking.pressed.as_ref()?;
+                let (_, found) = self.picking.under.as_ref().filter(|(spot, _)| spot.same(pressed))?;
+                self.is_picked.contains(&found.first()?.object).then_some("move")
+            }
+        }
+    }
+
     /// What the mouse picks in the view, when no tool runs and nothing moves the view.
     pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
         if ui.ids_of(0, |ui| self.list(ui)) {
@@ -578,6 +606,15 @@ impl Inside {
         if touch.pressed && ui.held(Button::Left) {
             self.grab.under_hand = self.picking.hover.clone();
             self.picking.start = Some(mouse);
+            let alone = !ui.input.ctrl && !ui.input.shift && self.look.tool.is_none();
+            self.picking.pressed = alone.then(|| self.spot(ui, view, mouse, parts));
+            if let Some(spot) = self.picking.pressed.clone()
+                && !self.picking.under.as_ref().is_some_and(|(known, _)| known.same(&spot))
+            {
+                let asked = spot.clone();
+                let answer = self.work_out(move |_| Ok(spot.under()));
+                self.picking.finds = Some((asked, answer));
+            }
             self.picking.line = vec![mouse];
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
         }
@@ -605,7 +642,7 @@ impl Inside {
         if went
             && !self.hand.zooms
             && self.look.outline.is_none()
-            && let Some(tool) = self.look.tool.filter(|t| *t != SHAPE)
+            && let Some(tool) = self.dragged_by()
         {
             self.picking.start = None;
             // what isn't seen stays where it is

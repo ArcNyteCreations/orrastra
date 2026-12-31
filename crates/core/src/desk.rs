@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The scene's own thread: the one place where the scene changes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -18,10 +18,12 @@ use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
 use crate::commands::{
-    Args, Command, HIDE_OTHERS, Run, command, own_commands, pick_by, pick_these, switched, these, unknown,
+    Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
+    switched, these, unknown,
 };
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
+use crate::picks::same;
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
@@ -237,10 +239,12 @@ pub(crate) struct ByRule {
     pub args: Args,
     /// What was picked when it was first asked.
     pub began: Arc<[Anchor]>,
+    /// Which one it is, as they were asked.
+    pub number: u64,
 }
 
 /// Goes with the job of a rule. However that ends, the next rule can begin then.
-pub(crate) struct Under(Desk, u64);
+pub(crate) struct Under(Desk, pub u64);
 
 impl Drop for Under {
     fn drop(&mut self) {
@@ -1721,8 +1725,8 @@ struct Now {
     /// The rule that is being worked out, and how many there were.
     rule: Option<u64>,
     rules: u64,
-    /// What goes on from what that rule finds.
-    waits: VecDeque<Ask>,
+    /// What goes on from what that rule finds, and the picks after it.
+    waits: VecDeque<Message>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -1803,7 +1807,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 (ask.id, did)
             }
             Message::Pick(what) => {
-                let did = catch_unwind(AssertUnwindSafe(|| now.pick(desk, what)));
+                let did = catch_unwind(AssertUnwindSafe(|| now.pick_or_wait(desk, what)));
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the pick is as it was")));
                 ("select_parts".into(), did)
             }
@@ -1813,10 +1817,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                     // in the order they were asked, and before all that came since
                     let waited = std::mem::take(&mut now.waits);
                     desk.shared.behind.fetch_add(waited.len() as u64, Ordering::AcqRel);
-                    waited
-                        .into_iter()
-                        .rev()
-                        .for_each(|ask| line.push_front(Message::Ask(ask)));
+                    waited.into_iter().rev().for_each(|message| line.push_front(message));
                 }
                 ("select_parts".into(), Ok(()))
             }
@@ -2143,18 +2144,45 @@ impl Now {
             Some(given.map()?.iter().map(|(name, _)| name.clone()).collect())
         };
         let new = which(ask);
-        self.waits.pop_back_if(|last| new.is_some() && which(last) == new);
-        self.waits.push_back(ask.clone());
+        self.waits
+            .pop_back_if(|last| new.is_some() && matches!(last, Message::Ask(last) if which(last) == new));
+        self.waits.push_back(Message::Ask(ask.clone()));
         true
     }
 
-    fn pick(&mut self, desk: &Desk, what: PickParts) -> Result<()> {
-        let (from, now) = (&what.from, &self.state);
+    /// A pick by hand that goes on from what is picked waits for the rule before it, and all do when something else waits. A new pick
+    /// alone takes its place at once.
+    fn pick_or_wait(&mut self, desk: &Desk, what: PickParts) -> Result<()> {
+        if self.rule.is_some() && what.rule.is_none() {
+            if what.how != "new" || !self.waits.is_empty() {
+                self.waits.push_back(Message::Pick(what));
+                return Ok(());
+            }
+            self.rule = None;
+        }
+        self.pick(desk, what)
+    }
+
+    /// The rule comes to nothing, and so does what was to go on from it. The next pick begins anew.
+    fn drop_waiting(&mut self) {
+        let pick = self.waits.iter().position(|m| matches!(m, Message::Pick(_)));
+        self.waits.drain(..pick.unwrap_or(self.waits.len()));
+    }
+
+    fn pick(&mut self, desk: &Desk, mut what: PickParts) -> Result<()> {
+        let state = self.state.clone();
+        let (from, now) = (&what.from, &state);
         if from.opened != now.opened {
             return Ok(()); // it was about the scene before
         }
-        if what.rule.is_some() && (from.parts != now.parts || from.picked != now.picked) {
-            return Ok(()); // the person has picked something else meanwhile
+        if let Some(rule) = &what.rule {
+            if self.rule != Some(rule.number) {
+                return Ok(()); // a click has taken its place
+            }
+            if from.parts != now.parts || from.picked != now.picked {
+                self.drop_waiting();
+                return Ok(()); // something else was picked meanwhile
+            }
         }
         let on: BTreeSet<&Name> = what.parts.iter().filter_map(|p| p.object.as_ref()).collect();
         let others = (from.version != now.version).then(|| now.scene.differs(&from.scene));
@@ -2165,10 +2193,21 @@ impl Now {
             let same = |others: &BTreeSet<Name>| !steps().iter().any(|step| others.contains(step));
             is.is_some() && is == node(from, object) && others.as_ref().is_none_or(same)
         };
-        ensure!(
-            on.iter().all(is_as_before),
-            "The shape changed before it was known what to pick there, so nothing was picked. Pick again"
-        );
+        if !on.iter().all(is_as_before) {
+            if what.rule.is_some() {
+                self.drop_waiting();
+            }
+            bail!("The shape changed before it was known what to pick there, so nothing was picked. Pick again");
+        }
+        let (hidden, before) = (hidden_as_written(&now.scene), hidden_as_written(&from.scene));
+        if !Arc::ptr_eq(&hidden, &before) && !hidden.is_empty() {
+            // some may have been hidden since
+            let hidden = read_hidden(&hidden);
+            let which = |p| (Anchor::name(p), same(&what.on, p));
+            let hidden: HashSet<_> = hidden.iter().map(which).collect();
+            let left = what.parts.iter().filter(|p| !hidden.contains(&which(p)));
+            what.parts = left.cloned().collect();
+        }
         if let Some(rule) = what.rule.as_ref().filter(|r| r.command.id == HIDE_OTHERS) {
             let hide = command("hide_parts").ok_or_else(|| unknown(rule.command.id))?;
             let args = hide.inputs(now, &hide.ready(&these(&what.parts)))?;

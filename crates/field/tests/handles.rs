@@ -622,6 +622,50 @@ fn an_edge_is_drawn_from_end_to_end() {
 
 /// An offset rounds the outside edges, and a round is no side: edges end where it begins, and a face goes on over it.
 #[test]
+fn the_middles_and_centers_of_edges_and_faces_are_exact() {
+    let hole = pulled(Contour::Circle, [0.05, 0.02, 0.04], 0.0, [0.03, 0.03], 0.02);
+    let part = cut(
+        &shape(
+            ShapeKind::Pulled(pulled(Contour::Box, [0.0; 3], 30.0, [0.2, 0.13], 0.04)),
+            "plate",
+        ),
+        shape(ShapeKind::Pulled(hole), "hole"),
+        "cut",
+    );
+    let near = |a: P3, b: P3| long(sub(a, b)) < 1e-9;
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let at = |x: f64, y: f64, z: f64| [x * cos - y * sin, x * sin + y * cos, z];
+    let twin = Twin::new(&part);
+    let course = twin.course(&grab(&twin, HandleKind::Edge, at(0.12, 0.13, 0.04)));
+    assert!(
+        course.is_straight() && near(course.middle.unwrap(), at(0.0, 0.13, 0.04)),
+        "{course:?}"
+    );
+    for end in [at(0.2, 0.13, 0.04), at(-0.2, 0.13, 0.04)] {
+        assert!(course.ends.unwrap().iter().any(|p| near(*p, end)), "{course:?}");
+    }
+    for (rim, middle) in [
+        ([0.08, 0.02, 0.04], [0.05, 0.02, 0.04]),
+        ([0.05, 0.05, 0.02], [0.05, 0.02, 0.02]),
+    ] {
+        let course = twin.course(&grab(&twin, HandleKind::Edge, rim));
+        assert!(
+            course.ends.is_none() && near(course.center.unwrap(), middle),
+            "{:?}",
+            course.center
+        );
+    }
+    // a hole in the face doesn't move its middle
+    let top = twin.middle(&grab(&twin, HandleKind::Face, at(-0.1, 0.0, 0.04)));
+    assert!(near(top.unwrap(), [0.0, 0.0, 0.04]), "{top:?}");
+    let on = at(0.1, 0.13, 0.01);
+    let beside = eye(at(0.1, 0.8, 0.1), on);
+    let side = twin.under(&beside, beside.sees(on), 1.0, Kinds::ALL).pop().unwrap();
+    let side = twin.middle(&side);
+    assert!(near(side.unwrap(), at(0.0, 0.13, 0.0)), "{side:?}");
+}
+
+#[test]
 fn a_part_made_thicker_keeps_its_edges_and_faces() {
     let half = [0.1, 0.1, 0.04];
     let thick = changed(&block("plate", [0.0; 3], half), Change::Offset(0.003), "thick");

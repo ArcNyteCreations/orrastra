@@ -601,7 +601,15 @@ pub(crate) fn start(
             let (parts, note) = work_out(all, &began, &hidden, rule, &args, |shape| nets.of(shape, job))?;
             // the objects stay picked, as a rule goes over several of them
             let mut what = PickParts::new(parts.into(), "new", true, from);
-            (what.note, what.rule) = (note, Some(ByRule { command, args, began }));
+            (what.note, what.rule) = (
+                note,
+                Some(ByRule {
+                    command,
+                    args,
+                    began,
+                    number: under.1,
+                }),
+            );
             to.pick(what);
             drop(under);
             Ok(())

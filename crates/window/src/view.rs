@@ -115,7 +115,13 @@ impl Inside {
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
                 }
-                self.run_tool(ui, Some(*area));
+                self.run_tool(ui, Some((*area, parts)));
+                if !dragged && self.places(ui, *area, &touch, parts) {
+                    return;
+                }
+                if !dragged && self.gizmo(ui, *area, &touch, parts) {
+                    return;
+                }
                 let asks = touch.pressed && ui.pressed(Button::Right);
                 let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
                 if asks && menu && !dragged && self.dropper.is_none() {
@@ -141,6 +147,7 @@ impl Inside {
             let eye = eye_of(c);
             ui.within(*area, |ui| {
                 self.camera_frame(ui, i, *area);
+                self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
@@ -148,6 +155,7 @@ impl Inside {
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
                 if i == self.look.at {
+                    self.gizmo_marks(ui, *area, c, parts);
                     self.tool_marks(ui, *area, c);
                     self.pressed_keys(ui, *area);
                 }
@@ -169,7 +177,8 @@ impl Inside {
                     .filter(|h| i == self.look.at && !self.is_picked.contains(h)),
                 eye,
                 colors: look.shading == Shading::Color,
-                grid: look.grid && look.overlays,
+                // the grid of the work plane is in its place
+                grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
                 xray: look.xray.then_some(look.clear as f32),
             };
@@ -186,6 +195,7 @@ impl Inside {
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
             ("toggle_grid", "grid"),
+            ("toggle_snap", "magnet"),
         ] {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
@@ -196,7 +206,7 @@ impl Inside {
         }
         // in what is left; they fold up when that is little
         let menus = [
-            "View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object", "Camera",
+            "View", "Navigate", "Overlays", "Select", "Tools", "Snap", "Add", "Object", "Camera",
         ];
         self.menus(ui, &mut bar, &menus);
     }

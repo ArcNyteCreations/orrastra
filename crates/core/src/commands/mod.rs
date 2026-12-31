@@ -24,6 +24,7 @@ mod panels;
 mod parents;
 mod parts;
 mod places;
+mod planes;
 mod scripts;
 mod select;
 mod settings;
@@ -38,6 +39,7 @@ pub use files::unused;
 pub(crate) use hiding::switched;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
+pub use planes::kept_planes;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub(crate) use select::pick_these;
@@ -624,6 +626,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         panels::list(),
         objects::list(),
         places::list(),
+        planes::list(),
         loading::list(),
         origins::list(),
         parents::list(),

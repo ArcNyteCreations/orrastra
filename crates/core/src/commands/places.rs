@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
     Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
-    after, flipped, neat, stretch_of, turned,
+    after, flipped, neat, plus, sized, stretch_of, turned, unit, way,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -58,7 +58,14 @@ pub(super) fn list() -> Vec<Command> {
     };
     vec![
         Command {
-            inputs: vec![objects(), three("by", "By", "m", 2.0), orientation()],
+            inputs: vec![
+                objects(),
+                three("by", "By", "m", 2.0),
+                orientation(&["GLOBAL", "LOCAL", "AXES"]),
+                axes(),
+                facing(),
+                base(),
+            ],
             keys: &["G"],
             at: Where::View,
             words: "translate location",
@@ -66,7 +73,13 @@ pub(super) fn list() -> Vec<Command> {
             ..plain("move", "Move", ("Object", 0), "Move what is picked", change(moved))
         },
         Command {
-            inputs: vec![objects(), three("by", "By", "°", 180.0), orientation(), about()],
+            inputs: vec![
+                objects(),
+                three("by", "By", "°", 180.0),
+                orientation(&["GLOBAL", "LOCAL", "AXES", "GIMBAL"]),
+                axes(),
+                about(),
+            ],
             keys: &["R"],
             at: Where::View,
             words: "turn",
@@ -74,7 +87,18 @@ pub(super) fn list() -> Vec<Command> {
             ..plain("rotate", "Rotate", ("Object", 0), "Turn what is picked", change(rotate))
         },
         Command {
-            inputs: vec![objects(), factor("by", "By"), about()],
+            inputs: vec![
+                objects(),
+                factor("by", "By"),
+                Setting {
+                    help: "Global: the places go along the world's axes, each size along the object's own. Local: the place goes \
+                           along those too. Axes: all along those given as axes, which can slant what is turned"
+                        .into(),
+                    ..orientation(&["GLOBAL", "LOCAL", "AXES"])
+                },
+                axes(),
+                about(),
+            ],
             keys: &["S"],
             at: Where::View,
             words: "size bigger smaller mirror",
@@ -83,7 +107,7 @@ pub(super) fn list() -> Vec<Command> {
                 "scale",
                 "Scale",
                 ("Object", 0),
-                "Size what is picked along its own axes. -1 mirrors",
+                "Size what is picked. -1 mirrors",
                 change(scale),
             )
         },
@@ -223,34 +247,50 @@ pub(super) fn list() -> Vec<Command> {
                 })
             },
         ),
-        Command {
-            words: "3d cursor place",
-            inputs: vec![
-                three("location", "Location", "m", 10.0),
-                three("rotation", "Rotation", "°", 180.0),
-            ],
-            ..plain(
-                "set_cursor",
-                "Set 3D Cursor...",
-                ("View", 3),
-                "Put the 3D cursor somewhere: new objects start there",
-                change(|e, a| {
-                    let new = [("location", a.three("location")), ("rotation", a.three("rotation"))];
-                    let new = Value::Map(new.into_iter().map(|(n, v)| (n.into(), v.into())).collect());
-                    if e.state.scene.top("cursor") != Some(&new) {
-                        e.scene().set_top("cursor", new);
-                    }
-                    Ok(())
-                }),
-            )
-        },
     ]
 }
 
 /// Along which axes the numbers of a tool go.
-pub(super) fn orientation() -> Setting {
-    let help = "Global: along the world's axes. Local: each object along its own";
-    one_of("orientation", "Orientation", help, &["GLOBAL", "LOCAL"])
+pub(super) fn orientation(all: &[&str]) -> Setting {
+    let help = "Global: along the world's axes. Local: each object along its own. Axes: along those given as axes. Gimbal: the \
+                three numbers of its rotation, one by one";
+    one_of("orientation", "Orientation", help, all)
+}
+
+/// Axes of any kind, as a rotation of the world's.
+pub(super) fn axes() -> Setting {
+    maybe(Setting {
+        help: "How the axes are turned that the numbers go along, for the orientation Axes".into(),
+        ..three("axes", "Axes", "°", 180.0)
+    })
+}
+
+pub(super) fn facing() -> Setting {
+    maybe(Setting {
+        help: "Turned too, the shortest way, so that the own Z of each points this way in the world".into(),
+        ..three("facing", "Facing", "", 1.0)
+    })
+}
+
+pub(super) fn base() -> Setting {
+    maybe(Setting {
+        help: "The point it turns about when it is to face a way, as it stood before; its origin when left out".into(),
+        ..three("base", "Base", "m", 10.0)
+    })
+}
+
+/// The axes the numbers go along, the same ones for all objects. None: each its own.
+fn axes_of(args: &Args) -> Option<Turn> {
+    match args.text("orientation") {
+        "GLOBAL" => Some(Matrix::NONE.turn),
+        "AXES" => Some(
+            args.0
+                .get("axes")
+                .and_then(Value::numbers)
+                .map_or(Matrix::NONE.turn, turned),
+        ),
+        _ => None,
+    }
 }
 
 pub(super) fn bake() -> Setting {
@@ -355,14 +395,43 @@ fn moved(edit: &mut Edit, args: &Args) -> Result<()> {
 
 /// Moves these by what the inputs say.
 pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<()> {
-    let (by, local) = (args.three("by"), args.text("orientation") == "LOCAL");
+    let (by, axes) = (args.three("by"), axes_of(args));
+    let numbers = |name| args.0.get(name).and_then(Value::numbers::<3>);
+    let (facing, base) = (numbers("facing").and_then(unit), numbers("base"));
     let mut held = 0;
     for id in tops(&edit.state.scene, all) {
-        let by = if local { along_own(edit, &id, by) } else { by };
-        held += usize::from(shift(edit, &id, by, |t| t)?);
+        let by = way(&axes.unwrap_or_else(|| own_axes(edit, &id)), by);
+        let Some(facing) = facing else {
+            held += usize::from(shift(edit, &id, by, |t| t)?);
+            continue;
+        };
+        let (at, own) = (edit.frame_of(&id).at, own_axes(edit, &id));
+        let turn = onto(own.map(|row| row[2]), facing);
+        let from = base.map_or([0.0; 3], |base| less(at, base));
+        let turned = less(way(&turn, from), from);
+        held += usize::from(turn_by(edit, &id, &turn, Numbers::Any, plus(by, turned))?);
     }
     say_held(edit, held);
     Ok(())
+}
+
+/// The shortest turn from one way to another, both of length 1.
+fn onto(from: V3, to: V3) -> Turn {
+    let across =
+        |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+    let half = unit(plus(from, to)).unwrap_or_else(|| {
+        // half a turn, about any way across
+        let least = (0..3)
+            .min_by(|a, b| from[*a].abs().total_cmp(&from[*b].abs()))
+            .unwrap_or(0);
+        let one = std::array::from_fn(|i| f64::from(u8::from(i == least)));
+        unit(across(from, one)).unwrap_or(from)
+    });
+    // two mirrors make a turn: across the first way, then across the one halfway
+    let mirror = |n: V3| -> Turn {
+        std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)) - 2.0 * n[r] * n[c]))
+    };
+    after(&mirror(half), &mirror(from))
 }
 
 /// The axes an object's own numbers go along, in the world.
@@ -371,12 +440,7 @@ fn own_axes(edit: &Edit, id: &Name) -> Turn {
     apart.map_or(Matrix::NONE.turn, |a| a.0)
 }
 
-fn along_own(edit: &Edit, id: &Name, by: V3) -> V3 {
-    let turn = own_axes(edit, id);
-    Matrix { turn, at: [0.0; 3] }.way(by)
-}
-
-fn say_held(edit: &mut Edit, held: usize) {
+pub(super) fn say_held(edit: &mut Edit, held: usize) {
     match held {
         0 => {}
         1 => edit.say("One object is locked, so it stayed or went only part of the way".into()),
@@ -387,7 +451,7 @@ fn say_held(edit: &mut Edit, held: usize) {
 }
 
 /// Moves an object in the world, after `more` was done to its place. Locks are minded: true when one held it back.
-fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transform) -> Result<bool> {
+pub(super) fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transform) -> Result<bool> {
     let mut object = edit.object(id)?;
     let was = object.transform();
     let mut to = more(was);
@@ -417,69 +481,112 @@ fn less(a: V3, b: V3) -> V3 {
 
 fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
-    let local = args.text("orientation") == "LOCAL";
-    let world = turned(by);
-    let locked = Cell::new(0);
+    let (axes, world) = (axes_of(args), turned(by));
+    let mut locked = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
-        let held = edit.carried(&id);
-        let apart = held.apart().ok_or_else(|| parent_flat(edit, &id))?;
         let at = edit.frame_of(&id).at;
-        let object = edit.object(&id)?;
-        let turn = if local {
-            let own = own_axes(edit, &id);
-            after(&own, &after(&world, &flipped(&own)))
-        } else {
-            world
+        let (turn, numbers) = match (args.text("orientation"), edit.object(&id)?.transform().rotation) {
+            ("GIMBAL", Rotation::Euler(order, degrees)) => {
+                let to = Rotation::Euler(order, plus(degrees, by).map(neat));
+                (gimbal(edit, &id, &to)?, Numbers::These(to))
+            }
+            (orientation, _) => {
+                let own = axes.unwrap_or_else(|| own_axes(edit, &id));
+                let turn = after(&own, &after(&world, &flipped(&own)));
+                let is_world = orientation == "GLOBAL";
+                (turn, if is_world { Numbers::On(by) } else { Numbers::Any })
+            }
         };
-        let turn = Matrix { turn, at: [0.0; 3] };
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
-            less(turn.point(from), from)
+            less(way(&turn, from), from)
         });
-        let straight = apart.0 == Matrix::NONE.turn;
-        shift(edit, &id, shift_by, |was| {
-            let delta = turned(was.delta.rotation);
-            let plain = straight && !local && was.delta.rotation == [0.0; 3];
-            // as the parent, and what is added on top, see this turn
-            let seen = after(&flipped(&apart.0), &after(&turn.turn, &apart.0));
-            let own = after(&flipped(&delta), &after(&seen, &delta));
-            let rotation = if plain {
-                was.rotation.on(by)
-            } else {
-                was.rotation.with(&after(&own, &was.rotation.turn()))
-            };
-            let mut to = object.unlocked(&was, Transform { rotation, ..was });
-            if to.rotation != rotation {
-                locked.set(locked.get() + 1);
-            }
-            // what is slanted turns along, by as much as the locks let it
-            let went = after(
-                &delta,
-                &after(
-                    &after(&to.rotation.turn(), &flipped(&was.rotation.turn())),
-                    &flipped(&delta),
-                ),
-            );
-            to.slant = after(&went, &after(&was.slant, &flipped(&went)));
-            to
-        })?;
+        locked += usize::from(turn_by(edit, &id, &turn, numbers, shift_by)?);
     }
-    say_held(edit, locked.get());
+    say_held(edit, locked);
     Ok(())
+}
+
+/// The turn in the world that gives an object this rotation.
+fn gimbal(edit: &Edit, id: &Name, to: &Rotation) -> Result<Turn> {
+    let was = edit.object(id)?.transform();
+    let parent = edit.carried(id).apart().ok_or_else(|| parent_flat(edit, id))?.0;
+    let before = after(&parent, &turned(was.delta.rotation));
+    let own = after(&to.turn(), &flipped(&was.rotation.turn()));
+    Ok(after(&before, &after(&own, &flipped(&before))))
+}
+
+/// How a turn is to be written in an object. One place can be said by many numbers.
+enum Numbers {
+    /// The nearest to those it had.
+    Any,
+    /// With these degrees about the world's axes added, as they were typed where that can be.
+    On(V3),
+    These(Rotation),
+}
+
+/// Turns an object about its origin and moves it, both in the world. True when a lock held it back.
+fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, numbers: Numbers, by: V3) -> Result<bool> {
+    let locked = Cell::new(false);
+    let held = edit.carried(id);
+    let apart = held.apart().ok_or_else(|| parent_flat(edit, id))?;
+    let object = edit.object(id)?;
+    let straight = apart.0 == Matrix::NONE.turn;
+    let moves = shift(edit, id, by, |was| {
+        let delta = turned(was.delta.rotation);
+        // as the parent, and what is added on top, see this turn
+        let seen = after(&flipped(&apart.0), &after(turn, &apart.0));
+        let own = after(&flipped(&delta), &after(&seen, &delta));
+        let rotation = match numbers {
+            Numbers::These(rotation) => rotation,
+            Numbers::On(by) if straight && was.delta.rotation == [0.0; 3] => was.rotation.on(by),
+            _ => was.rotation.with(&after(&own, &was.rotation.turn())),
+        };
+        let mut to = object.unlocked(&was, Transform { rotation, ..was });
+        locked.set(to.rotation != rotation);
+        // what is slanted turns along, by as much as the locks let it
+        let went = after(
+            &delta,
+            &after(
+                &after(&to.rotation.turn(), &flipped(&was.rotation.turn())),
+                &flipped(&delta),
+            ),
+        );
+        to.slant = after(&went, &after(&was.slant, &flipped(&went)));
+        to
+    })?;
+    Ok(moves || locked.get())
 }
 
 fn scale(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
+    let places = axes_of(args);
+    let axes = places.filter(|_| args.text("orientation") != "GLOBAL");
     let mut held = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
         let at = edit.frame_of(&id).at;
+        let own = places.unwrap_or_else(|| own_axes(edit, &id));
+        // along these axes, as the world sees it
+        let much = after(&own, &after(&sized(by), &flipped(&own)));
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
-            std::array::from_fn(|i| from[i] * (by[i] - 1.0))
+            match by[0] == by[1] && by[1] == by[2] {
+                true => from.map(|x| x * (by[0] - 1.0)),
+                false => less(way(&much, from), from),
+            }
         });
-        held += usize::from(shift(edit, &id, shift_by, |was| Transform {
-            scale: std::array::from_fn(|i| neat(was.scale[i] * by[i])),
-            ..was
+        let parent = edit.carried(&id);
+        let back = parent.back().ok_or_else(|| parent_flat(edit, &id))?;
+        held += usize::from(shift(edit, &id, shift_by, |was| {
+            let frame = was.frame();
+            let other = axes.and_then(|_| {
+                let turn = after(&back.turn, &after(&much, &after(&parent.turn, &frame.turn)));
+                was.at(&Matrix { turn, at: frame.at })
+            });
+            other.unwrap_or_else(|| Transform {
+                scale: std::array::from_fn(|i| neat(was.scale[i] * by[i])),
+                ..was
+            })
         })?);
     }
     say_held(edit, held);
