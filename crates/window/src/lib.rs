@@ -8,12 +8,14 @@ mod ai_eyes;
 mod bars;
 mod cameras;
 mod dragging;
+pub mod drops;
 mod files;
 mod form;
 mod gizmo;
 mod grab;
 mod layout;
 mod list;
+mod many;
 mod material;
 mod memory;
 mod messages;
@@ -40,6 +42,7 @@ mod thumbnail;
 mod time;
 mod view;
 mod view_pen;
+mod worked_out;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -52,10 +55,10 @@ use orrastra_core::{
     Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{Name, Scene, V3, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
-use orrastra_view::{HOLD, Parts, Shown, Surfaces};
+use orrastra_view::{HOLD, Parts, Shown, Surfaces, reach};
 
 use crate::nodes::in_words;
 use crate::simulations::Simulation;
@@ -271,6 +274,8 @@ struct Inside {
     next: Option<&'static str>,
     /// The list of undo steps is on screen.
     listing: bool,
+    /// That list is there to do one of its steps again.
+    repeats: bool,
     memory: Memory,
     scripting: script::Scripting,
     ai: ai::Page,
@@ -347,6 +352,8 @@ struct Told {
     wrong: HashMap<Name, (Wrong, String)>,
     /// What the nodes made whose settings are shown.
     facts: HashMap<Name, Arc<Facts>>,
+    /// How big they came out, where the scene alone doesn't say it.
+    sizes: HashMap<Name, [V3; 2]>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
     /// That is only because frames are not simulated yet.
@@ -369,7 +376,17 @@ impl Told {
                 });
             Some((want.node.clone(), facts?))
         });
-        let facts = facts.collect();
+        let facts: HashMap<Name, Arc<Facts>> = facts.collect();
+        let sizes = picked.all.iter().filter_map(|(want, outcome)| {
+            let known = facts.get(&want.node).and_then(|f| f.bounds);
+            let known = known.map(|b| b.map(|p| p.map(f64::from)));
+            let shape = || {
+                let asked = scene.bounds_here(&want.node).is_none();
+                outcome.data.as_ref().filter(|_| asked)?.iter().find_map(reach)
+            };
+            Some((want.node.clone(), known.or_else(shape)?))
+        });
+        let sizes = sizes.collect();
         let wrong = view.wrong.iter().chain(picked.wrong.iter());
         let wrong = wrong
             .map(|(node, wrong)| (node.clone(), (wrong.clone(), in_words(scene, wrong))))
@@ -388,6 +405,7 @@ impl Told {
             version: view.version,
             wrong,
             facts,
+            sizes,
             objects,
             waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
             simulations: simulations::simulations(scene, desk),
@@ -476,6 +494,12 @@ impl Window {
         if let Some(trouble) = trouble {
             desk.tell(&trouble, true);
         }
+        let (surfaces, parts) = (Worked::<Surfaces>::default(), Worked::<Parts>::default());
+        let known = drops::Known {
+            surfaces: surfaces.done.clone(),
+            parts: parts.done.clone(),
+        };
+        drops::open(&desk, known);
         Window {
             ui: Ui::new(),
             beside: BTreeMap::new(),
@@ -515,10 +539,10 @@ impl Window {
                 opens_files: None,
                 objects_found: Worked::default(),
                 objects_for: (0, (0, String::new())),
-                parts: Worked::default(),
+                parts,
                 wanted: Wanted::default(),
                 cameras_wanted: None,
-                surfaces: Worked::default(),
+                surfaces,
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -580,6 +604,7 @@ impl Window {
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
                 listing: false,
+                repeats: false,
                 memory: Memory::default(),
                 scripting: Default::default(),
                 ai: ai::Page::new(&desk),
@@ -965,6 +990,8 @@ impl Inside {
                 // they keep shapes of the scene from before
                 self.desk.used(std::mem::take(&mut self.grab));
                 self.sooner.forget(&self.desk);
+                self.look.only = None;
+                self.message_is_old();
                 self.forget_snaps();
                 (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
             }
@@ -1056,7 +1083,7 @@ impl Inside {
             self.parts_version(version.1, surfaces.number, held == Some(Duration::ZERO)),
             self.shown_version(),
         );
-        self.sooner.is_done(shown, done);
+        self.sooner.is_done([shown, number], done);
         let short = self.short_way(ui, time);
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
@@ -1244,6 +1271,11 @@ impl Inside {
                 ui.again(0.0);
             }
             ("adjust_last", _) => self.strip_at_mouse(ui),
+            // the list has what there is to choose from
+            ("repeat_step" | "go_to_step", _) => {
+                (self.look.history, self.repeats) = (true, command.id == "repeat_step");
+                ui.again(0.0);
+            }
             ("bookmark_nodes", _) => {
                 self.in_one(ui, Editor::Nodes, |all, ui| {
                     all.keep_place(ui);
@@ -1263,6 +1295,19 @@ impl Inside {
             // where the panel is that was used last
             ("add_note", _) => {
                 self.form = Some(Form::with(command, &self.now, [("group", self.group_shown())]));
+                ui.again(0.0);
+            }
+            ("create_asset", _) => {
+                let mut picked = self.now.nodes.iter().rev();
+                match picked.find(|n| self.now.scene.group(n).is_some()) {
+                    Some(group) => {
+                        let group = ("group", Value::Text(group.clone()));
+                        self.form = Some(Form::with(command, &self.now, [group]));
+                    }
+                    None => self
+                        .desk
+                        .note("Pick a group in the Node Editor first. Node > Group makes one"),
+                }
                 ui.again(0.0);
             }
             _ if command.name.ends_with("...") => {
@@ -1310,6 +1355,15 @@ impl Inside {
             && let Some(among) = self.among()
         {
             args.0.set("among", names(&among));
+        }
+        if command.inputs.iter().any(|i| *i.id == *"seen_from") {
+            let camera = &self.look.view().camera;
+            let (way, at) = if camera.flat {
+                ("seen_along", camera.axes()[2].map(|x| -x))
+            } else {
+                ("seen_from", camera.eye())
+            };
+            args.0.set(way, at.into());
         }
         // the lines a person sees, but for what was typed
         let grid = |i: &orrastra_scene::Setting| *i.id == *"grid" && i.unit.is_empty();

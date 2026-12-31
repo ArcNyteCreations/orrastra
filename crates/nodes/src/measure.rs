@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! How much space a shape takes and how much skin it has, for its weight.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{Gauge, add, cross, dot, long, scale, sub, unit};
-use orrastra_geometry::Bench;
+use orrastra_geometry::copies::{DEEPEST, MOST, NO_TURN, both, turned};
+use orrastra_geometry::{Bench, Geometry, Held, Reader};
 use orrastra_scene::{Object, STILL, Scene, Turn, Value, matter, volume};
 
 use crate::Data;
@@ -110,35 +112,24 @@ impl Measure {
     pub fn of(data: &Data, turn: &Turn, bench: &Bench) -> Result<Measure> {
         match data {
             Data::Geometry(geometry) => {
-                let held = geometry.real(bench)?.held(bench)?;
-                let mut open = None;
-                let edges = held.edges();
-                let mut around = vec![0u32; edges.ends.len()];
-                let faces = edges.sides.iter().filter(|[_, face]| held.closed[*face]);
-                faces.for_each(|[edge, _]| around[*edge] += 1);
-                if held.faces() == 0 {
-                    bail!("it has no faces");
-                }
-                if around.iter().any(|many| many % 2 != 0) {
-                    open = Some("its faces don't close".into());
-                }
-                let mut one = Portion::default();
-                let first = held.place.first().copied().unwrap_or_default();
-                let put = |p: P3| turned(turn, sub(p, first));
-                for face in 0..held.faces() {
-                    held.triangles(face, &mut |corners| {
-                        let [a, b, c] = corners.map(|c| put(held.place[held.point[c]]));
-                        let part = dot(a, cross(b, c)) / 6.0;
-                        one.volume += part;
-                        one.area += long(cross(sub(b, a), sub(c, a))) / 2.0;
-                        one.moment = add(one.moment, scale(add(a, add(b, c)), part / 4.0));
-                    });
-                }
+                let mut walk = Walk {
+                    bench,
+                    known: HashMap::new(),
+                    may_go_through: geometry.real_rows(bench)?.into_iter().max() <= Some(MOST),
+                };
+                let mut skin = walk.skin(geometry, turn, DEEPEST)?;
+                ensure!(skin.has_faces, "it has no faces");
                 // faces that look inwards, or a mirrored object
-                if one.volume < 0.0 {
-                    (one.volume, one.moment) = (-one.volume, scale(one.moment, -1.0));
+                if skin.volume < 0.0 {
+                    skin = skin.inside_out();
                 }
-                one.moment = add(one.moment, scale(turned(turn, first), one.volume));
+                let open = skin.is_open.then(|| "its faces don't close".into());
+                let one = Portion {
+                    volume: skin.volume,
+                    area: skin.area,
+                    moment: skin.moment,
+                    ..Portion::default()
+                };
                 Ok(Measure {
                     portions: vec![one],
                     open,
@@ -194,8 +185,186 @@ impl Measure {
     }
 }
 
-fn turned(turn: &Turn, p: P3) -> P3 {
-    turn.map(|row| dot(row, p))
+/// What the faces of a geometry come to.
+#[derive(Clone, Copy, Default)]
+struct Skin {
+    /// Below 0 when they look inwards.
+    volume: f64,
+    area: f64,
+    /// The volume times where its middle is.
+    moment: P3,
+    has_faces: bool,
+    /// Some side of a face has no other face beside it.
+    is_open: bool,
+}
+
+impl Skin {
+    fn inside_out(self) -> Skin {
+        Skin {
+            volume: -self.volume,
+            moment: scale(self.moment, -1.0),
+            ..self
+        }
+    }
+
+    fn moved(self, by: P3) -> Skin {
+        Skin {
+            moment: add(self.moment, scale(by, self.volume)),
+            ..self
+        }
+    }
+
+    fn with(self, other: Skin) -> Skin {
+        Skin {
+            volume: self.volume + other.volume,
+            area: self.area + other.area,
+            moment: add(self.moment, other.moment),
+            has_faces: self.has_faces || other.has_faces,
+            is_open: self.is_open || other.is_open,
+        }
+    }
+}
+
+/// Goes through the faces of a geometry and of its copies block by block, so a mesh of any size needs next to no memory.
+struct Walk<'a> {
+    bench: &'a Bench,
+    /// By where a thing lies in memory, and how deep its copies count: what it comes to as it is, for its copies that are only turned and sized.
+    known: HashMap<(usize, usize), Skin>,
+    /// The faces of all copies are few enough to look at each.
+    may_go_through: bool,
+}
+
+impl Walk<'_> {
+    /// All of it when it is turned and sized like this, with copies of copies so `deep`.
+    fn skin(&mut self, geometry: &Arc<Geometry>, turn: &Turn, deep: usize) -> Result<Skin> {
+        let mut all = self.own(geometry, turn)?;
+        if deep == 0 || !geometry.may_have_copies() {
+            return Ok(all);
+        }
+        for i in 0..geometry.points.cuts.blocks() {
+            self.bench.job.check()?;
+            for copy in geometry.copies_in(i)? {
+                let Some(thing) = copy.thing.map(|thing| &geometry.things[thing]) else {
+                    continue;
+                };
+                let whole = both(turn, &copy.turn);
+                let one = match size_of_all(&whole) {
+                    Some(size) => {
+                        let key = (Arc::as_ptr(thing).addr(), deep);
+                        let plain = match self.known.get(&key) {
+                            Some(plain) => *plain,
+                            None => {
+                                let plain = self.skin(thing, &NO_TURN, deep - 1)?;
+                                self.known.insert(key, plain);
+                                plain
+                            }
+                        };
+                        let bigger = volume(&whole);
+                        Skin {
+                            volume: plain.volume * bigger,
+                            area: plain.area * size * size,
+                            moment: scale(turned(&whole, plain.moment), bigger),
+                            ..plain
+                        }
+                    }
+                    None => {
+                        ensure!(
+                            self.may_go_through,
+                            "its copies have more than {MOST} points or corners, and are too many to measure when they are stretched"
+                        );
+                        self.skin(thing, &whole, deep - 1)?
+                    }
+                };
+                // a mirrored copy goes round its faces the other way, so that they still look out
+                let one = if volume(&copy.turn) < 0.0 {
+                    one.inside_out()
+                } else {
+                    one
+                };
+                all = all.with(one.moved(turned(turn, copy.place)));
+            }
+        }
+        Ok(all)
+    }
+
+    /// Its own faces.
+    fn own(&self, geometry: &Arc<Geometry>, turn: &Turn) -> Result<Skin> {
+        if geometry.faces.many() == 0 {
+            return Ok(Skin::default());
+        }
+        let place = geometry.points.get("P").context("points without a place")?;
+        let place_of = |reader: &mut Reader, row: i64| -> Result<P3> {
+            let row = u64::try_from(row).context("a face goes through a point that isn't there")?;
+            Ok(reader.row::<[f32; 3]>(row)?.map(f64::from))
+        };
+        let first = place_of(&mut Reader::new(place, &geometry.points.cuts), 0)?;
+        let (of, turn) = (geometry.clone(), *turn);
+        let parts = geometry.each_faces(self.bench, move |from, starts, points| {
+            let closed = &of.build.closed;
+            let closed = closed.block(of.faces.cuts.block_of(from), |all: &[u8]| all.to_vec())?;
+            let place = of.points.get("P").context("points without a place")?;
+            let mut reader = Reader::new(place, &of.points.cuts);
+            let (mut skin, mut sides) = (Skin::default(), 0);
+            let mut face = Held {
+                place: vec![],
+                point: vec![],
+                start: vec![0, 0],
+                closed: vec![true],
+            };
+            for (ends, _) in starts.windows(2).zip(closed).filter(|(_, closed)| *closed != 0) {
+                let own = &points[(ends[0] - starts[0]) as usize..(ends[1] - starts[0]) as usize];
+                for (k, a) in own.iter().enumerate() {
+                    sides ^= side(*a, own[(k + 1) % own.len()]);
+                }
+                face.place.clear();
+                for row in own {
+                    let at = sub(place_of(&mut reader, *row)?, first);
+                    face.place.push(turned(&turn, at));
+                }
+                face.point.clear();
+                face.point.extend(0..own.len());
+                face.start[1] = own.len();
+                face.triangles(0, &mut |corners| {
+                    let [a, b, c] = corners.map(|c| face.place[c]);
+                    let part = dot(a, cross(b, c)) / 6.0;
+                    skin.volume += part;
+                    skin.area += long(cross(sub(b, a), sub(c, a))) / 2.0;
+                    skin.moment = add(skin.moment, scale(add(a, add(b, c)), part / 4.0));
+                });
+            }
+            Ok((skin, sides))
+        })?;
+        let sides = parts.iter().fold(0, |all, (_, sides)| all ^ sides);
+        let all = parts.into_iter().fold(Skin::default(), |all, (skin, _)| all.with(skin));
+        Ok(Skin {
+            has_faces: true,
+            is_open: sides != 0,
+            ..all
+        }
+        .moved(turned(&turn, first)))
+    }
+}
+
+/// Stands for the side of a face between two points, whichever comes first. Two that are the same cancel out, so when all sides are
+/// taken together nothing is left exactly where each has another face beside it. That chance makes it so is out of the question.
+fn side(a: i64, b: i64) -> u128 {
+    let mixed = |start: u64| {
+        let mix = |x: u64| {
+            let x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+            x ^ x >> 31
+        };
+        mix(mix(start.wrapping_add(a.min(b) as u64)).wrapping_add(a.max(b) as u64))
+    };
+    u128::from(mixed(0x9e37_79b9_7f4a_7c15)) << 64 | u128::from(mixed(0xd1b5_4a32_d192_ed03))
+}
+
+/// How many times as long everything gets, when that is the same in all directions.
+fn size_of_all(turn: &Turn) -> Option<f64> {
+    let size = volume(turn).abs().cbrt();
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-5 * size * size;
+    let is_even = (0..3).all(|i| (0..=i).all(|k| near(dot(turn[i], turn[k]), if i == k { size * size } else { 0.0 })));
+    is_even.then_some(size)
 }
 
 struct Try {

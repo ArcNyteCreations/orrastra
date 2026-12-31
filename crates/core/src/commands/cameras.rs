@@ -67,7 +67,11 @@ pub(super) fn list() -> Vec<Command> {
     let shots: Vec<&str> = READY_SHOTS.iter().map(|shot| shot.id).collect();
     let used = Setting {
         default: true.into(),
-        ..switch("use", "Look Through It", "Renders and the view go by it")
+        ..switch(
+            "use",
+            "Use It",
+            "Renders go by it from now on. View > Look Through Object shows what it sees",
+        )
     };
     vec![
         Command {

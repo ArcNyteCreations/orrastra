@@ -235,13 +235,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes  # as the view draws them: every file of its tests that is not in the next two parts
-            crates: -p orrastra-view --lib --test '[!dp]*'
+          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
+            crates: -p orrastra-view --lib --test '[!dep]*'
           - part: shapes in detail
             crates: -p orrastra-view --test 'd*'
             pack: shapes
           - part: shapes seen  # whole pictures of them
             crates: -p orrastra-view --test 'p*'
+            pack: shapes
+          - part: render view  # what the picture engine gets of the view
+            crates: -p orrastra-view --test 'e*'
             pack: shapes
           - part: field
             crates: -p orrastra-field -p orrastra-cutting
@@ -260,13 +263,17 @@ jobs:
           # two such cards. A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip triangles'
           - part: render parts  # everything but the pictures; a new file of tests has to fit one of these names
             crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
             pack: render
           - part: render checks
             crates: -p orrastra-render --test pictures
             later: '-- checks:: on_another_card'
+            pack: render
+          - part: render triangles
+            crates: -p orrastra-render --test pictures
+            later: triangles
             pack: render
           - part: render thread
             crates: -p orrastra-render --test pictures
@@ -280,14 +287,14 @@ jobs:
           # most. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip cuts_and --skip a_region --skip killed_again --skip pause_stop'
+            later: '-- --skip cuts_and --skip a_region_and --skip a_simulation_is --skip killed_again --skip pause_stop'
           - part: files cameras
             crates: -p orrastra-output --test finals
             later: cuts_and
             pack: files
           - part: files region
             crates: -p orrastra-output --test finals
-            later: a_region
+            later: '-- a_region_and a_simulation_is'
             pack: files
           - part: files killed
             crates: -p orrastra-output --test finals

@@ -4,18 +4,19 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
 use orrastra_nodes::places;
-use orrastra_scene::{Matrix, Name, V3, Value};
+use orrastra_scene::{Matrix, Name, V3, Value, turned};
 use orrastra_tools::Input;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts};
 
 use crate::Inside;
+use crate::cameras::camera_of;
 use crate::overlays::{X, Y, Z, lines_of, shows_empty};
 use crate::view::pointer;
 
@@ -82,6 +83,8 @@ pub(crate) struct Walk {
     /// Meters a second.
     speed: f64,
     at: f64,
+    /// A jump to what this ray meets, for as long as nobody knows what that is.
+    jump: Option<([V3; 2], Receiver<Reach>)>,
 }
 
 /// What a ray into the scene found.
@@ -297,6 +300,7 @@ impl Inside {
         if let Some(task) = self.look.task.take() {
             self.do_task(ui, task, at, area, parts);
         }
+        self.lay_plane(ui, at);
         if self.frames_opened() {
             self.look.frame = Some(Seen::All);
         }
@@ -436,6 +440,7 @@ impl Inside {
                     before,
                     speed: 2.0,
                     at: ui.input.time,
+                    jump: None,
                 });
             }
             Task::Alone => {
@@ -475,23 +480,12 @@ impl Inside {
                     before,
                 });
             }
-            Task::Through => {
-                let used = self.camera_in_use(self.time());
-                let look = &mut self.look.views[i];
-                if let Some(through) = look.through.take() {
-                    look.go(through.before);
-                } else if let Some(object) = active.or(used.clone()) {
-                    look.through = Some(Through {
-                        cuts: used.as_ref() == Some(&object),
-                        object,
-                        before: look.camera,
-                        moves: false,
-                    });
-                    look.glide = None;
-                } else {
-                    self.desk.tell("Pick an object to look through, or add a camera", true);
-                }
+            Task::Through => self.look_through(i, active),
+            Task::OntoPlane => {
+                let (at, degrees) = self.now.scene.plane().unwrap_or_default();
+                self.look.views[i].onto_plane(at, &turned(degrees));
             }
+            Task::PlaneToPicks { looks } => self.lay_by_picks(looks, parts),
             Task::Follow => {
                 let time = self.time();
                 let look = &mut self.look.views[i];
@@ -731,12 +725,44 @@ impl Inside {
             self.tool_button(ui, r, command, icon);
         }
         let Some(r) = next(ui) else { return };
+        let on = self.look.views[view].through.is_some();
+        let help = if on {
+            "Leave the Camera\nBack to where you looked from before"
+        } else {
+            "Look Through the Camera\nThe one that is picked, or else the one in use"
+        };
+        if ui.tool(Id::of(("camera view", view)), r, "view_camera", help, on, None) {
+            let picked = self.now.active.clone();
+            let picked = picked.filter(|a| camera_of(&self.now.scene, a).is_some());
+            self.look_through(view, picked);
+            ui.again(0.0);
+        }
+        let Some(r) = next(ui) else { return };
         let list = Id::of(("saved views", view));
         let help = "Saved Views\nPlaces to look from that are kept with the scene";
-        if ui.tool(list.and("button"), r, "view_camera", help, ui.is_open(list), None) {
+        if ui.tool(list.and("button"), r, "pinned", help, ui.is_open(list), None) {
             ui.open(list, r);
         }
         self.saved_list(ui, list);
+    }
+
+    /// Goes to what an object sees, or without one the camera in use, and back.
+    fn look_through(&mut self, view: usize, object: Option<Name>) {
+        let used = self.camera_in_use(self.time());
+        let look = &mut self.look.views[view];
+        if let Some(through) = look.through.take() {
+            look.go(through.before);
+        } else if let Some(object) = object.or(used.clone()) {
+            look.through = Some(Through {
+                cuts: used.as_ref() == Some(&object),
+                object,
+                before: look.camera,
+                moves: false,
+            });
+            look.glide = None;
+        } else {
+            self.desk.tell("Pick an object to look through, or add a camera", true);
+        }
     }
 
     // What moves a view
@@ -902,7 +928,10 @@ impl Inside {
             let (way, held) = (grip.way, grip.held);
             let holds = ui.held(grip.button);
             if !holds && !grip.began && grip.button == Button::Left {
-                self.list_under(ui, view, parts);
+                match self.rule_of_click(ui) {
+                    Some((rule, how)) => self.ask_rule(ui, view, rule, how, parts),
+                    None => self.list_under(ui, view, parts),
+                }
             }
             if !holds
                 && !grip.began
@@ -938,6 +967,10 @@ impl Inside {
         if wheel != [0.0; 2]
             && let Some(mouse) = ui.mouse()
         {
+            if self.has_brush() {
+                self.size_brush(ui, wheel[1]);
+                return true;
+            }
             if ui.input.time - self.hand.step.1 > 0.5 {
                 ui.drag += 1;
                 self.hand.step.0 = (1 << 62) + ui.drag;
@@ -1065,13 +1098,22 @@ impl Inside {
             let by: V3 = std::array::from_fn(|i| (right[i] * side - back[i] * ahead) * pace);
             c.go([by[0], by[1], by[2] + high * pace]);
         });
-        if ui.key("Space")
-            && let Ok(Reach { far: Some(far), .. }) = self.reach_at(i, parts, [0.0; 2])
-        {
-            let c = &mut self.look.views[i].camera;
-            let ([from, way], eye) = (c.ray([0.0; 2]), c.eye());
-            let to = along(from, way, far);
-            c.go(std::array::from_fn(|i| to[i] - eye[i] + [0.0, 0.0, 1.6][i])); // as high as eyes are
+        let jumps = ui.key("Space") && walk.jump.is_none();
+        if jumps {
+            let ray = self.look.views[i].camera.ray([0.0; 2]);
+            walk.jump = Some((ray, self.ask_reach(i, parts, ray)));
+        }
+        // in a large scene the answer comes some pictures later
+        if let Some(([from, way], asked)) = walk.jump.take() {
+            match asked.recv_timeout(if jumps { PATIENCE } else { Duration::ZERO }) {
+                Ok(Reach { far: Some(far), .. }) => {
+                    let c = &mut self.look.views[i].camera;
+                    let (to, eye) = (along(from, way, far), c.eye());
+                    c.go(std::array::from_fn(|i| to[i] - eye[i] + [0.0, 0.0, 1.6][i])); // as high as eyes are
+                }
+                Err(RecvTimeoutError::Timeout) => walk.jump = Some(([from, way], asked)),
+                Ok(_) | Err(RecvTimeoutError::Disconnected) => {}
+            }
         }
         ui.asks.endless = true;
         ui.again(0.0);

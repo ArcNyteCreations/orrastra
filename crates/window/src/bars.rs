@@ -62,6 +62,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "pivot_bounds" => pivot(Pivot::Bounds),
         "pivot_here" => look.aim == Some(Aim::Pivot) || look.pivot_at.is_some(),
         "work_plane_to_face" => look.aim == Some(Aim::Plane),
+        "work_plane_facing" => look.aim == Some(Aim::PlaneFacing),
         "toggle_local" => look.handling.axes == Axes::Local,
         "axes_global" => look.handling.axes == Axes::Global,
         "axes_normal" => look.handling.axes == Axes::Normal,
@@ -79,6 +80,7 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "snap_with_active" => look.handling.snapping.base == Base::Active,
         "snap_turns_along" => look.handling.snapping.align,
         "snap_stays_flat" => look.handling.snapping.flat,
+        "snap_onto_plane" => look.handling.snapping.laid,
         "snap_on_grid" => look.handling.snapping.grid,
         _ if let Some((target, _)) = Target::ALL
             .iter()
@@ -87,6 +89,9 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
             look.handling.snapping.to.has(*target)
         }
         "wholly_inside" => look.wholly,
+        "stay_on_object" => look.stays,
+        "lock_pick" => look.locked_pick,
+        "see_through" => look.see_through || look.view().xray,
         "toggle_keys" => look.keys,
         "play" => look.plays,
         _ => return is_on_in_view(look, id),

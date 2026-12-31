@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Ends, Eye, Face, Gone, HandleKind, Kinds, Operation, Pulled, Reached, Seam,
-    SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, sub, unit,
+    Bend, Change, Contour, Deform, Ends, Eye, Face, Gone, HandleKind, Kinds, Net, NetMaker, Operation, Pulled, Reached,
+    Seam, SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -84,7 +84,7 @@ impl Truth {
     fn around(&self, p: P3, ways: u32) -> Vec<P3> {
         let mut all: Vec<P3> = vec![];
         for w in self.solids.iter().flat_map(|s| &s.walls) {
-            if w.value(p).abs() > 1e-9 {
+            if w.value(p).abs() > 1e-8 {
                 continue;
             }
             let n = w.out(p);
@@ -665,6 +665,46 @@ fn the_middles_and_centers_of_edges_and_faces_are_exact() {
     assert!(near(side.unwrap(), at(0.0, 0.13, 0.0)), "{side:?}");
 }
 
+/// Where an edge goes through a plane is known to the last digit: a round one through any plane, and a straight one through the mirror
+/// that it ends at.
+#[test]
+fn an_edge_crosses_a_plane_exactly() {
+    let near = |a: P3, b: P3| long(sub(a, b)) < 1e-12;
+    let hole = pulled(Contour::Circle, [0.15, 0.02, 0.04], 0.0, [0.03, 0.03], 0.02);
+    let half = cut(
+        &block("plate", [0.05, 0.0, 0.0], [0.2, 0.13, 0.04]),
+        shape(ShapeKind::Pulled(hole), "hole"),
+        "cut",
+    );
+    let spot = Spot::new([0.3, -0.1, 0.02], [0.0, 0.0, 25.0], 2.0);
+    let whole = changed(&half, Change::Mirror(0), "mirror");
+    let whole = shape(ShapeKind::Placed(spot, whole), "put");
+    let twin = Twin::new(&whole);
+    let [[at, out]] = whole.mirrors()[..] else {
+        panic!("one mirror")
+    };
+    assert!(near(at, spot.at) && dot(out, spot.axes[0]).abs() > 1.0 - 1e-15);
+    let meets = |on: P3, plane: [P3; 2]| {
+        let edge = grab(&twin, HandleKind::Edge, spot.outside(on));
+        let mut all = twin.crossings(&edge, &twin.course(&edge), plane);
+        all.sort_by(|a, b| spot.inside(*a)[1].total_cmp(&spot.inside(*b)[1]));
+        all
+    };
+    let front = meets([0.03, 0.13, 0.04], [at, out]);
+    assert!(
+        front.len() == 1 && near(front[0], spot.outside([0.0, 0.13, 0.04])),
+        "{front:?}"
+    );
+    let through = [spot.outside([0.16, 0.0, 0.0]), out];
+    let rim = meets([0.18, 0.02, 0.04], through);
+    let high = (0.03f64.powi(2) - 0.01f64.powi(2)).sqrt();
+    let both = [0.02 - high, 0.02 + high].map(|y| spot.outside([0.16, y, 0.04]));
+    assert!(
+        rim.len() == 2 && near(rim[0], both[0]) && near(rim[1], both[1]),
+        "{rim:?}"
+    );
+}
+
 #[test]
 fn a_part_made_thicker_keeps_its_edges_and_faces() {
     let half = [0.1, 0.1, 0.04];
@@ -709,4 +749,161 @@ fn a_wheel_of_many_bars_takes_no_longer() {
     assert!(took.as_millis() < 500, "{took:?}");
     let end = grab(&twin, HandleKind::Edge, [0.15, 0.0, 0.01]);
     assert_eq!(end.handle.of.len(), 2);
+}
+
+fn net(shape: &Arc<Shape>) -> Net {
+    let make = NetMaker::new(&Arc::new(Twin::new(shape)));
+    let all = (0..make.many()).map(|i| make.piece(i)).collect();
+    make.join(all)
+}
+
+fn far_from(p: P3, line: &[P3]) -> f64 {
+    let ways = line.windows(2).map(|w| {
+        let to = sub(w[1], w[0]);
+        let on = (dot(sub(p, w[0]), to) / dot(to, to)).clamp(0.0, 1.0);
+        long(sub(p, add(w[0], scale(to, on))))
+    });
+    ways.fold(f64::MAX, f64::min)
+}
+
+/// Every point is there with the edges that leave it, every rim, and nothing that isn't there.
+fn look_through(seed: u64) {
+    let kind = seed % 4;
+    let (many, low) = if kind > 1 { (9, 0.01) } else { (18, -0.18) };
+    let (mut all, solids) = part(seed, many, if kind == 0 { 0.0 } else { 0.002 }, low);
+    let mut truth = vec![Truth { solids, half: None }];
+    if kind > 1 {
+        all = changed(&all, Change::Mirror(0), "mirror");
+        let mut solids = truth[0].solids.clone();
+        for w in solids.iter_mut().flat_map(|s| &mut s.walls) {
+            *w = w.mirrored();
+        }
+        truth[0].half = Some(1.0);
+        let half = Some(-1.0);
+        truth.push(Truth { solids, half });
+    }
+    type Way = fn(P3) -> P3;
+    let (mut forth, mut back): (Way, Way) = (|p| p, |p| p);
+    if kind == 3 {
+        let bend = Deform::Bend {
+            axis: 0,
+            toward: 2,
+            radius: RADIUS,
+        };
+        all = changed(&all, Change::Deform(bend), "bend");
+        (forth, back) = (bent, straight);
+    }
+    let net = net(&all);
+    let is_real = |p: P3, many| truth.iter().any(|t| t.is_real(back(p), many));
+    for p in &net.points {
+        assert!(is_real(p.is.at, 3), "part {seed}: no such point {:?}", p.is);
+    }
+    for e in &net.edges {
+        assert!(is_real(e.is.at, 2), "part {seed}: no such edge {:?}", e.is);
+        assert!(
+            e.line.iter().all(|p| is_real(*p, 2)),
+            "part {seed}: {:?} goes too far",
+            e.is
+        );
+    }
+    for t in &truth {
+        let corners = t.corners();
+        for p in corners.iter().copied() {
+            // steps of a few thousandths of a millimeter are too fine for it
+            if corners.iter().any(|q| *q != p && long(sub(*q, p)) < 1e-4) {
+                continue;
+            }
+            let there = net.points.iter().find(|q| long(sub(q.is.at, forth(p))) < 1e-6);
+            let there = there.unwrap_or_else(|| panic!("part {seed}: no point at {p:?}"));
+            // the edges that leave it
+            let out = t.around(p, 40);
+            let mut leave = 0;
+            for (i, a) in out.iter().enumerate() {
+                for b in &out[i + 1..] {
+                    let along = unit(cross(*a, *b));
+                    // a round wall leaves the straight way at once
+                    let beside = |by: f64| {
+                        let mut q = add(p, scale(along, by));
+                        let near = t.solids.iter().flat_map(|s| &s.walls);
+                        let near = near.filter(|w| w.value(p).abs() < 1e-9);
+                        for w in
+                            near.filter(|w| dot(w.out(p), *a).abs() > 0.999_999 || dot(w.out(p), *b).abs() > 0.999_999)
+                        {
+                            q = sub(q, scale(w.out(q), w.value(q)));
+                        }
+                        q
+                    };
+                    leave += [1e-4, -1e-4].iter().filter(|by| t.is_real(beside(**by), 2)).count();
+                }
+            }
+            // beside a wedge as thin as a blade the way to the count is wider than the wedge
+            let blade = out
+                .iter()
+                .enumerate()
+                .any(|(i, a)| out[..i].iter().any(|b| dot(*a, *b).abs() > 0.9));
+            assert!(
+                blade || there.edges.len() == leave,
+                "part {seed} at {p:?}: {:?}, not {leave}",
+                there.edges
+            );
+        }
+        // rims without any point
+        let round = t.solids.iter().flat_map(|s| &s.walls);
+        for w in round {
+            let Wall::Round([x, y], r) = *w else { continue };
+            for z in t.solids.iter().flat_map(|s| &s.walls) {
+                let Wall::Flat([0.0, 0.0, up], d) = *z else { continue };
+                for i in 0..40 {
+                    let turn = (f64::from(i) + 0.3) * TAU / 40.0;
+                    let p = [x + r * turn.cos(), y + r * turn.sin(), up * d];
+                    if t.is_real(p, 2) && t.half.is_none_or(|h| p[0] * h > 1e-6) {
+                        let p = forth(p);
+                        let off = net.edges.iter().map(|e| far_from(p, &e.line)).fold(f64::MAX, f64::min);
+                        assert!(off < 0.02 * r, "part {seed}: no edge at {p:?}, {off} away");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What rules pick by.
+#[test]
+fn a_net_has_all_points_and_edges_of_a_part() {
+    let first: u64 = std::env::var("ORRASTRA_SEED").map_or(1, |s| s.parse().unwrap());
+    std::thread::scope(|s| {
+        for lane in 0..4 {
+            s.spawn(move || (first..first + 16).skip(lane).step_by(4).for_each(look_through));
+        }
+    });
+}
+
+/// What a box takes that doesn't see through: a place counts as hidden when a ray to it goes through material, step by step.
+#[test]
+fn what_is_hidden_is_not_seen() {
+    let eye = from_above();
+    let mut told = [0, 0];
+    for seed in 1..9 {
+        let (all, solids) = part(seed, 18, 0.0, -0.18);
+        let truth = Truth { solids, half: None };
+        let net = net(&all);
+        let twin = Twin::new(&all);
+        let mut sight = twin.sight();
+        let points = net.points.iter().map(|p| p.is.at);
+        for p in points.chain(net.edges.iter().map(|e| e.is.at)) {
+            let to = sub(p, eye.from);
+            let (far, px) = (dot(to, to).sqrt(), eye.pixel(p));
+            // from three pixels before the place on
+            let depth = (0..3000).map(|i| truth.value(add(eye.from, scale(to, 1.0 - (3.0 + f64::from(i)) * px / far))));
+            let deepest = depth.fold(f64::MAX, f64::min) / px;
+            let sees = sight.sees(&eye, p);
+            // a ray that only touches something may go either way
+            assert!(
+                if sees { deepest > -0.5 } else { deepest < 0.5 },
+                "part {seed}: {p:?}, sees: {sees}, {deepest} pixels deep"
+            );
+            told[usize::from(sees)] += 1;
+        }
+    }
+    assert!(told[0] > 300 && told[1] > 300, "{told:?}");
 }

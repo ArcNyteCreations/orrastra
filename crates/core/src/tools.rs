@@ -85,6 +85,8 @@ pub enum Target {
     Center,
     /// Of a face.
     FaceMiddle,
+    /// Where an edge goes through a mirror or the work plane.
+    Crossing,
     Origin,
     /// Where an edge is square to the way from where the tool began.
     Square,
@@ -95,11 +97,12 @@ pub enum Target {
 }
 
 impl Target {
-    pub const ALL: [(Target, &str); 9] = [
+    pub const ALL: [(Target, &str); 10] = [
         (Target::Point, "point"),
         (Target::Middle, "middle"),
         (Target::Center, "center"),
         (Target::FaceMiddle, "face_middle"),
+        (Target::Crossing, "crossing"),
         (Target::Origin, "origin"),
         (Target::Square, "square"),
         (Target::Edge, "edge"),
@@ -113,7 +116,7 @@ impl Target {
 pub struct Targets(u16);
 
 impl Targets {
-    pub const ALL: Targets = Targets(0x1ff);
+    pub const ALL: Targets = Targets(0x3ff);
 
     pub fn of(all: &[Target]) -> Targets {
         Targets(all.iter().fold(0, |set, t| set | 1 << *t as u16))
@@ -161,6 +164,8 @@ pub struct Snapping {
     pub align: bool,
     /// What is moved stays in the work plane, or in the plane of the view, and lands beside its target.
     pub flat: bool,
+    /// While there is a work plane, what is landed on counts where it lies straight above or below it in that plane.
+    pub laid: bool,
     /// Round steps count from the zero point of the world, not from where it was.
     pub grid: bool,
     /// The steps of lengths in meters. 0 goes by how much is seen, as the grid does.
@@ -171,16 +176,17 @@ pub struct Snapping {
 
 impl Default for Snapping {
     fn default() -> Snapping {
-        use Target::{Center, Edge, FaceMiddle, Middle, Point};
+        use Target::{Center, Crossing, Edge, FaceMiddle, Middle, Point};
         Snapping {
             on: false,
             moves: true,
             turns: false,
             sizes: false,
-            to: Targets::of(&[Point, Middle, Center, FaceMiddle, Edge]),
+            to: Targets::of(&[Point, Middle, Center, FaceMiddle, Crossing, Edge]),
             base: Base::Closest,
             align: false,
             flat: false,
+            laid: false,
             grid: false,
             length: 0.0,
             angle: 5.0,
@@ -214,7 +220,7 @@ impl Handling {
         let s = &self.snapping;
         let to = Target::ALL.iter().filter(|(t, _)| s.to.has(*t));
         let to: Vec<Value> = to.map(|(_, name)| (*name).into()).collect();
-        let snapping: [(&str, Value); 11] = [
+        let snapping: [(&str, Value); 12] = [
             ("on", s.on.into()),
             ("moves", s.moves.into()),
             ("turns", s.turns.into()),
@@ -223,6 +229,7 @@ impl Handling {
             ("base", name_of(&Base::ALL, &s.base).into()),
             ("align", s.align.into()),
             ("flat", s.flat.into()),
+            ("laid", s.laid.into()),
             ("grid", s.grid.into()),
             ("length", s.length.into()),
             ("angle", s.angle.into()),
@@ -253,6 +260,7 @@ impl Handling {
             ("sizes", &mut s.sizes),
             ("align", &mut s.align),
             ("flat", &mut s.flat),
+            ("laid", &mut s.laid),
             ("grid", &mut s.grid),
         ] {
             if let Some(Value::Bool(is)) = all.get(name) {

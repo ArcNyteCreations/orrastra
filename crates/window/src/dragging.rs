@@ -15,7 +15,6 @@ use crate::Inside;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
-use crate::strip::line_beside;
 use crate::view::pointer;
 
 const LETTERS: [&str; 3] = ["X", "Y", "Z"];
@@ -286,7 +285,10 @@ impl Inside {
                 return true;
             }
         };
-        let (landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
+        let (mut landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
+        if run.chooses.is_none() {
+            landing = landing.map(|landing| self.onto_work_plane(landing));
+        }
         self.told(run, Input::Snap(landing), &camera);
         fresh
     }
@@ -574,7 +576,7 @@ impl Inside {
             };
             for ends in lines {
                 if let Some([a, b]) = line_on_screen(camera, area, ends) {
-                    line_beside(ui, self.strips.area, a, b, 1.5, color.thin(0.8));
+                    ui.line(a, b, 1.5, color.thin(0.8));
                 }
             }
         }
@@ -694,7 +696,7 @@ impl Inside {
                 .into()
         };
         let on = run.drag.guides().into_iter().find_map(|guide| match guide {
-            Guide::Landing(landing) => Some(format!("   {}", name_of(landing.target))),
+            Guide::Landing(landing) => Some(format!("   {}", name_of(&landing))),
             _ => None,
         });
         Some([format!("{name}   {numbers}{}", on.unwrap_or_default()), keys])
@@ -702,7 +704,7 @@ impl Inside {
 }
 
 /// A dotted line.
-fn dots(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {
+pub(crate) fn dots(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {
     const APART: f32 = 7.0;
     let (x, y) = (b[0] - a[0], b[1] - a[1]);
     let long = x.hypot(y);

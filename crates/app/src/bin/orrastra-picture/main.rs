@@ -14,7 +14,7 @@ use orrastra_core::{Desk, Folders, Job, Start, Urgency, hall};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Time;
 use orrastra_render::trials::look;
-use orrastra_render::{Limits, Quality, Subject, Sun, Tracer};
+use orrastra_render::{Limits, Material, Quality, Subject, Sun, Tracer};
 use orrastra_view::{Parts, Surfaces};
 
 mod materials;
@@ -197,6 +197,7 @@ fn subject_of(scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
 }
 
 fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
+    let of_hall = scene.is_none();
     let scene = match scene {
         Some(path) => {
             let path = std::path::absolute(path)?;
@@ -237,11 +238,17 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     desk.jobs()
         .start("picture", "Making a picture", Urgency::View, work, after);
     let parts = made.recv()??;
-    let subject = Subject {
+    let mut subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
         ..parts.subject(&scene)?
     };
+    if of_hall {
+        // Chalk in the colors it always had, whatever new objects are made of: a paler hall has longer paths, and its speeds are held
+        // against older ones
+        subject.materials = parts.all.iter().map(|p| Material::plain(p.color)).collect();
+        subject.things.iter_mut().for_each(|t| t.material = t.id);
+    }
     Ok((subject, grade))
 }
 

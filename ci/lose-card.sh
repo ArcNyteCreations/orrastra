@@ -23,10 +23,10 @@ start() {
     xdotool mousemove 5 5
 }
 
-# The window's pixels, as a sum.
+# The window's pixels, as a sum. But for the bar at the bottom: it says what is held of memory, and that never rests.
 seen() {
     xwd -silent -id "$window" -out "$work/seen"
-    tail -c $((900 * 600 * 4)) "$work/seen" | md5sum
+    head -c -$((900 * 40 * 4)) "$work/seen" | tail -c $((900 * 560 * 4)) | md5sum
 }
 
 # Whether the cube is on the screen: 50 pixels in a row on its front are all light. One is not enough: a letter of the search is light too.

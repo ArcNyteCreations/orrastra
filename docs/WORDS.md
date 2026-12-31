@@ -65,6 +65,10 @@ wrong way costs a reader more than no name at all.
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
 | target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| crossing | A target: where an edge goes through a mirror of its shape or the work plane | Two crossing outlines |
+| laid, `Landing::laid`, `Snapping::laid` | Taken to where it lies in the work plane | |
+| side, `tools::plane::Side` | A picked point, edge or face as a work plane goes by it | `field`'s side of a solid |
+| drop, `view::Fall` | Things go one way until they rest on something: `Faller` is what goes together, `Rest` how far, `Toward` which way | Dropping a file or a card with the mouse |
 | base, `core::Base` | What of the moved thing lands | |
 | axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
 | gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
@@ -110,6 +114,8 @@ wrong way costs a reader more than no name at all.
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
+| held, `Budget::held` | All memory that counts in the budget: blocks, shares and what is beside them | `History::marks`: a scene that is held |
+| short, `store::Short` | Why the view shows less detail: the limit, the card, or so that it stays quick | |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
@@ -134,6 +140,10 @@ wrong way costs a reader more than no name at all.
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
+| net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
+| sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
+| rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
+| among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |

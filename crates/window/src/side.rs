@@ -8,7 +8,7 @@ use orrastra_core::{
     Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, output_now,
     shown_settings, view_settings, with_ids, with_labels,
 };
-use orrastra_nodes::camera::CAMERA;
+use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User,
@@ -189,6 +189,15 @@ impl Line<'_> {
             Line::Gap => 8.0,
         }
     }
+}
+
+/// What a new Bevel says of itself: edges can't be picked for it by hand yet.
+const NO_EDGES: &str = "It has no edges yet, so it changes nothing. Giving it edges by hand comes later. Until then, Corner Radius \
+                        of a Cube or Cylinder rounds all of its edges";
+
+/// Whether a setting that tools fill has nothing in it.
+fn is_empty_list(value: &Value) -> bool {
+    value.text().is_some_and(|t| *t == *"[]") || value.list().is_some_and(<[_]>::is_empty)
 }
 
 /// A text in lines no wider than this.
@@ -543,6 +552,9 @@ impl Inside {
                 } else if known.is_some_and(|k| k.settings.is_empty()) {
                     lines.all.push(Line::Note("It has no settings".into()));
                 }
+                if *node.kind == *"field_edge_bevel" && node.setting("edits").is_none_or(is_empty_list) {
+                    lines.all.push(Line::Note(NO_EDGES.into()));
+                }
             }
             if i == 0 && lines.all() {
                 let shapes = object.map(|(object, _)| shared(&scene, self.time(), object, id, &self.unit("m")));
@@ -605,7 +617,17 @@ impl Inside {
                 ui.again(0.0);
             }
         }
-        let lines = lines.all;
+        let mut all = Vec::with_capacity(lines.all.len());
+        for line in lines.all {
+            match line {
+                Line::Note(text) if ui.width(&text, Face::Plain, t::SMALL) > side.w - 36.0 => {
+                    let text = fitted(ui, &text, side.w - 36.0).into_iter();
+                    all.extend(text.map(|line| Line::Wrong(line, t::TEXT_FAINT)));
+                }
+                line => all.push(line),
+            }
+        }
+        let lines = all;
         let height = lines.iter().map(Line::height).sum();
         let me = Id::of(("settings", &*whose));
         if self.sheet.adding.as_ref().is_some_and(|(_, had)| rules.len() > *had) {
@@ -1022,7 +1044,7 @@ impl Inside {
         }
     }
 
-    fn fits(&self, lines: &Lines, of: Of, title: &str, s: &Setting) -> bool {
+    pub(crate) fn fits(&self, lines: &Lines, of: Of, title: &str, s: &Setting) -> bool {
         let wanted = &lines.wanted;
         let named = |t: &str| t.to_lowercase().contains(wanted);
         (wanted.is_empty() || named(&s.name) || named(title) || named(&s.help))
@@ -1040,11 +1062,12 @@ impl Inside {
     ) {
         // an empty has no shape its origin could be a point of
         let empty = object.node().is_none();
-        if part == "Empty" && !empty || part == "Origin" && empty {
+        let shapeless = empty || camera_of(&self.now.scene, id).is_some();
+        if part == "Empty" && !empty || part == "Origin" && shapeless {
             return;
         }
         let mut all: Vec<&Setting> = all.iter().filter(|s| of_use(object, s)).collect();
-        if part == "Transform" && !empty {
+        if part == "Transform" && !shapeless {
             all.push(&DIMENSIONS);
         }
         let before = lines.all.len();
@@ -1075,6 +1098,44 @@ impl Inside {
             Of::Material(_, material) => material.setting(&s.id),
         };
         Some(now.unwrap_or(&s.default).clone())
+    }
+
+    /// How big an object with worked out steps came out. None until that is known.
+    fn measured(&self, object: &Object) -> Option<Value> {
+        let [low, high] = *self.told.get().sizes.get(object.node()?)?;
+        Some(object.size_of((low, high)).into())
+    }
+
+    /// What a setting comes to when another one says it, and which: a lens is as long, or sees as wide, as the other makes it.
+    fn follows(&self, of: Of, s: &Setting) -> Option<(Value, &'static str)> {
+        let Of::Node(id, node, object) = of else { return None };
+        if *node.kind != *"camera_lens" || !["focal", "angle"].contains(&&*s.id) {
+            return None;
+        }
+        let scene = &self.now.scene;
+        // the sensor is a setting of the body, a step before the lens
+        let steps = scene.steps(id, STEPS).into_iter().rev();
+        let steps = steps.filter_map(|step| Some(self.node_now(&step, scene.nodes().get(&step)?)));
+        let steps: Vec<Arc<Node>> = steps.collect();
+        let settings = steps.iter().filter_map(|n| n.all().map("params"));
+        let mut lens = Lens::of(settings.flat_map(|all| all.iter()));
+        // a number that comes by a wire is only in what was worked out
+        if scene.wires_in(id).any(|w| *w.into != *"camera" && !w.muted())
+            && let Some(shot) = object.and_then(|o| self.shot_of(o, self.time()))
+        {
+            lens = shot.lens;
+        }
+        match (&*s.id, lens.word("lens_unit") == "angle") {
+            ("focal", true) => Some((
+                lens.focal(1.0).into(),
+                "Field of View says it. To set it here, choose millimetres as Lens Unit",
+            )),
+            ("angle", false) => Some((
+                lens.spread(1.0).into(),
+                "Focal Length says it. To set it here, choose angle as Lens Unit",
+            )),
+            _ => None,
+        }
     }
 
     /// Whether a wire brings what this setting would give.
@@ -1310,7 +1371,15 @@ impl Inside {
     /// so that the same setting can show in two places.
     pub fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
         let known = self.value(of, s);
-        let now = known.clone().unwrap_or(s.default.clone());
+        let follows = self.follows(of, s);
+        let measured = || match of {
+            Of::Object(_, object) if s.id == DIMENSIONS.id => self.measured(object),
+            _ => None,
+        };
+        let now = follows.as_ref().map(|f| f.0.clone());
+        let now = now.or(known.clone()).or_else(measured);
+        let is_measured = known.is_none() && now.is_some();
+        let now = now.unwrap_or(s.default.clone());
         let id = at.and(("set", std::mem::discriminant(&of), of.id(), &*of.path(&s.id), n));
         let mut row = r.shrink(6.0, 1.0);
         if let Of::Custom(object, _) = of {
@@ -1331,7 +1400,7 @@ impl Inside {
             Some(0) => format!("{} {}", s.name, axis(s, 0)),
             Some(i) => axis(s, i),
         };
-        if now != s.default && s.id != DIMENSIONS.id {
+        if known.as_ref().is_some_and(|k| *k != s.default) && s.id != DIMENSIONS.id {
             ui.fill(rect(r.x, r.y + 5.0, 2.0, r.h - 10.0), t::TEXT, 1.0);
         }
         ui.label(title, &text, Face::Plain, t::BODY, t::TEXT_SOFT);
@@ -1347,8 +1416,10 @@ impl Inside {
             {
                 Some("An expression says what this is. Right-click it to take that away")
             }
+            () if is_measured => Some("Its steps make it this big. Change them, or Scale"),
             () if known.is_none() => Some("How big this is isn't known yet"),
             () if self.wired(of, s) => Some("What is wired into it counts instead"),
+            () if follows.is_some() => follows.map(|f| f.1),
             () => None,
         };
         let same = self.same.get();
@@ -1584,7 +1655,10 @@ impl Inside {
                 let written = if differs(0) {
                     "differs".into()
                 } else {
-                    self.words_for(s, now)
+                    match self.words_for(s, now) {
+                        none if none == "[]" => "None yet".into(), // tools fill it
+                        words => words,
+                    }
                 };
                 let how = TextField {
                     label,
@@ -2085,10 +2159,10 @@ pub struct Dropper {
 
 /// What the settings panel shows, from top to bottom.
 pub(crate) struct Lines<'a> {
-    wanted: String,
-    changed: bool,
+    pub(crate) wanted: String,
+    pub(crate) changed: bool,
     /// How many settings the filter leaves out.
-    hidden: usize,
+    pub(crate) hidden: usize,
     pub(crate) all: Vec<Line<'a>>,
 }
 
