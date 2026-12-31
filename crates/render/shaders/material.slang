@@ -44,7 +44,8 @@ public struct Looks { public float3 color, shine; public float rough; };
 
 public Looks given_of(Surface m, Spot spot) { return { m.color, 0.0, 1.0 }; }
 
-// The light it gives by itself toward the eye.
+// The light it gives by itself toward the eye. The path counts it whole, which is right as long as no lamp that is asked is a thing: the first
+// that is one has to be weighed here as the sun is, and `lamp_chance` then needs to know what was met and how far.
 public float3 glows(Surface m, Spot spot) { return 0.0; }
 
 // The chance of a way that is the only one, as in a mirror or through clear glass, or toward a lamp without size. `gives` and `chance_to`
