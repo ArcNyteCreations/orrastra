@@ -5,6 +5,7 @@
 mod bring;
 mod collections;
 mod constraints;
+mod expressions;
 mod files;
 mod help;
 mod hiding;
@@ -19,6 +20,7 @@ mod select;
 mod settings;
 mod view;
 
+pub use expressions::{link, with_ids, with_labels};
 pub(crate) use hiding::switched;
 
 use std::collections::HashSet;
@@ -455,6 +457,7 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parents::list(),
         constraints::list(),
         keys::list(),
+        expressions::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

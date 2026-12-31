@@ -3,16 +3,16 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Ask, STEPS};
-use orrastra_nodes::{Facts, Time, places};
+use orrastra_core::{Ask, STEPS, link, with_ids, with_labels};
+use orrastra_nodes::{Facts, Thing, Time, places, try_at};
 use orrastra_scene::{
-    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, Range, STILL, Scene, Setting, Units, Value, constraint_of,
-    is_id, kind, lengths, object_settings, unit_settings,
+    Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, Value,
+    constraint_of, is_id, kind, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
-    Button, Change, Color, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, half_width, rect,
-    theme as t,
+    Button, Change, Color, Face, Id, Item, Numeric, Rect, Says, TextField, Tried, Typed, Ui, Unit, What, half_width,
+    rect, theme as t,
 };
 
 use crate::Inside;
@@ -69,6 +69,64 @@ impl<'a> Of<'a> {
             Of::Rule(_, o, _) => o.has_expression(&self.path(setting)),
             Of::Scene(_) => false,
         }
+    }
+
+    /// The channel of one number of a setting, as files have it.
+    fn channel(self, s: &Setting, i: usize) -> String {
+        let setting = self.path(&s.id);
+        match PARTS.get(i).filter(|_| s.wide() > 1) {
+            Some(part) => format!("{setting}.{part}"),
+            None => setting.to_string(),
+        }
+    }
+
+    /// The expression on a channel.
+    fn says(self, channel: &str) -> Option<&'a Name> {
+        let all = match self {
+            Of::Node(_, node, _) => node.all(),
+            Of::Object(_, object) | Of::Rule(_, object, _) => object.all(),
+            Of::Scene(_) => return None,
+        };
+        all.map("expr")?.text(channel)
+    }
+}
+
+/// The expression of one number, as a person reads it, and what there is to know to try another.
+struct Driven {
+    scene: Scene,
+    time: Time,
+    id: Name,
+    is_node: bool,
+    channel: String,
+    /// As the file has it.
+    now: Option<Name>,
+    wrong: Option<String>,
+}
+
+impl Driven {
+    fn on(&self) -> Option<&Name> {
+        self.is_node.then_some(&self.id)
+    }
+
+    fn shown(&self) -> String {
+        let text = self.now.as_deref().unwrap_or_default();
+        with_labels(&self.scene, self.on(), text)
+    }
+
+    fn tries(&self, text: &str) -> Tried {
+        let text = with_ids(&self.scene, self.on(), text).map_err(|e| e.to_string())?;
+        Ok(self.gives(&text))
+    }
+
+    fn gives(&self, text: &str) -> Result<f64, String> {
+        // as the file has it: what is shown has its keys and expressions worked out
+        let thing = if self.is_node {
+            self.scene.nodes().get(&self.id).map(|n| Thing::Node(n))
+        } else {
+            self.scene.objects().get(&self.id).map(|o| Thing::Object(o))
+        };
+        let thing = thing.ok_or("It is gone")?;
+        try_at(&self.scene, thing, &self.channel, text, self.time).map_err(|e| e.to_string())
     }
 }
 
@@ -781,12 +839,22 @@ impl Inside {
     /// Does what the person did to one number of a setting.
     fn change(&mut self, ui: &mut Ui, id: Id, of: Of, s: &Setting, i: usize, change: Change) {
         let mut params = vec![of.path(&s.channel(i))];
+        if matches!(s.kind, Kind::Color(_)) {
+            params.clear(); // the number of it that was typed in says which
+        }
         for id in &change.also {
             params.extend(self.fields.get(id).filter(|p| !params.contains(p)).cloned());
         }
         let all = !ui.input.alt;
         let several = params.len() > 1 || all && self.many() && !matches!(of, Of::Scene(_) | Of::Rule(..));
         let drag = change.drag;
+        let driven = of.says(&of.channel(s, i)).is_some();
+        match &change.what {
+            What::Says(text) => return self.set_expression(of, &params, text, Value::Null, all),
+            What::To(x) if driven => return self.set_expression(of, &params, "", (*x).into(), all),
+            What::Default if driven => return self.set_expression(of, &params, "", Value::Null, all),
+            _ => {}
+        }
         let set = |params: &[Name], value: Value, how: &str| self.set(of, params, value, how, drag, all);
         match change.what {
             What::To(x) => set(&params, x.into(), "set"),
@@ -818,7 +886,49 @@ impl Inside {
                 set(&params, Value::List(all.into_iter().map(Value::from).collect()), "set");
             }
             What::Back => drag.into_iter().for_each(|d| self.desk.take_back(d)),
+            What::Says(_) => {} // done above
         }
+    }
+
+    /// Gives numbers an expression, or with an empty one takes it away.
+    fn set_expression(&self, of: Of, params: &[Name], text: &str, value: Value, all: bool) {
+        let one = |n: &Name| Value::Text(n.clone());
+        let many = all && self.many();
+        let whose = match of {
+            Of::Scene(_) => return,
+            Of::Object(..) if many => vec![("object", names(&self.now.picked))],
+            Of::Object(id, _) | Of::Rule(id, ..) => vec![("object", one(id))],
+            Of::Node(id, _, Some(_)) if many => vec![("node", one(id)), ("objects", names(&self.now.picked))],
+            Of::Node(id, ..) => vec![("node", one(id))],
+        };
+        let what = [("param", names(params)), ("text", text.into()), ("value", value)];
+        let args = whose.into_iter().chain(what).map(|(n, v)| (n.into(), v)).collect();
+        self.desk.ask(Ask {
+            id: "set_expression".into(),
+            args,
+            drag: None,
+        });
+    }
+
+    fn driven(&self, of: Of, s: &Setting, i: usize) -> Option<Driven> {
+        if matches!(of, Of::Scene(_)) || s.id == DIMENSIONS.id || range(s).is_none() {
+            return None;
+        }
+        let channel = of.channel(s, i);
+        let mut driven = Driven {
+            scene: self.now.scene.clone(),
+            time: self.time(),
+            id: of.id().clone(),
+            is_node: matches!(of, Of::Node(..)),
+            now: None,
+            wrong: None,
+            channel,
+        };
+        if let Some(text) = of.says(&driven.channel) {
+            driven.wrong = driven.gives(text).err();
+            driven.now = Some(text.clone());
+        }
+        Some(driven)
     }
 
     /// One row: a setting with its name, its field and its menu, in any rectangle. `at` is what the rectangle is part of,
@@ -849,7 +959,11 @@ impl Inside {
         let locked = of.locked(&s.id);
         let off = match () {
             () if locked => Some("It is locked. Right-click it to unlock it"),
-            () if of.has_expression(&s.id) => Some("It has an expression, which would change it back"),
+            () if of.has_expression(&s.id)
+                && (s.id == DIMENSIONS.id || !matches!(s.kind, Kind::Number(_) | Kind::Numbers(_))) =>
+            {
+                Some("An expression says what this is. Right-click it to take that away")
+            }
             () if known.is_none() => Some("How big this is isn't known yet"),
             () => None,
         };
@@ -865,12 +979,44 @@ impl Inside {
         let unit = shown_unit(&units, &s.unit);
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
-            ui.tip(id.and("tip"), r, true, &tip(of, s, part, &now, unit, any, off));
+            ui.tip(
+                id.and("tip"),
+                r,
+                true,
+                &tip(
+                    of,
+                    s,
+                    part,
+                    &now,
+                    unit,
+                    any,
+                    off,
+                    self.driven(of, s, part.min(s.wide().saturating_sub(1))),
+                ),
+            );
         }
         let on_title = ui.over(title);
         self.setting_menu(ui, r, id, of, s, n, &now, off, unit);
 
+        let driven: Vec<Option<Driven>> = (0..s.wide().min(PARTS.len())).map(|i| self.driven(of, s, i)).collect();
+        let shown: Vec<_> = driven
+            .iter()
+            .map(|d| move || d.as_ref().map_or(String::new(), Driven::shown))
+            .collect();
+        let tries: Vec<_> = driven
+            .iter()
+            .map(|d| move |text: &str| d.as_ref().map_or(Err(String::new()), |d| d.tries(text)))
+            .collect();
+        let says = |i: usize| {
+            let driven = driven.get(i)?.as_ref()?;
+            Some(Says {
+                now: driven.now.as_ref().map(|_| &shown[i] as &dyn Fn() -> String),
+                wrong: driven.wrong.as_deref(),
+                tries: &tries[i],
+            })
+        };
         let numeric = |range: &'_ Range, i: usize| Numeric {
+            says: says(i),
             mixed: differs(i) || any && matches!(s.kind, Kind::Color(_)),
             off,
             group: Some(Id::of((of.id(), &*s.unit))),
@@ -926,6 +1072,9 @@ impl Inside {
             }
             (Kind::Color(range), _) => {
                 let rgb = now.numbers().unwrap_or_default();
+                for (i, name) in ["Red", "Green", "Blue"].into_iter().enumerate() {
+                    self.fields.insert(id.and(name), of.path(&s.channel(i)));
+                }
                 if let Some(change) = ui.color(id, row, &label, rgb, &numeric(range, 0)) {
                     match change.what {
                         // one color for all of them, not one number for each
@@ -939,6 +1088,7 @@ impl Inside {
                             self.set(of, ids, Value::Null, "default", None, !ui.input.alt);
                         }
                         What::Back => change.drag.into_iter().for_each(|d| self.desk.take_back(d)),
+                        What::Says(_) => self.change(ui, id, of, s, 0, change),
                         _ => {}
                     }
                 }
@@ -1313,6 +1463,17 @@ impl Inside {
             let none = target.is_none().then_some("It names no object that is there");
             add(Do::Jump, "Jump to Target", "Picks the object it names", "", none, true);
         }
+        let numbers = range(s).is_some() && !matches!(of, Of::Scene(_)) && s.id != DIMENSIONS.id;
+        if numbers {
+            if part.is_some() || s.wide() == 1 {
+                let help = "Paste it into another number, and that one follows this";
+                add(Do::Link(part.unwrap_or(0)), "Copy Link", help, "", None, true);
+            }
+            if of.has_expression(&s.id) {
+                let help = "The setting stays as it is now";
+                add(Do::Free(part), "Take the Expression Away", help, "", None, false);
+            }
+        }
         add(Do::Script, "Copy Script Name", "What a script calls it", "", None, true);
         let shown: Vec<Item> = items.iter().map(|(_, i)| i.clone()).collect();
         let Some(chosen) = ui.menu(menu, &shown) else { return };
@@ -1345,6 +1506,14 @@ impl Inside {
             Do::Jump => {
                 if let Some(target) = target {
                     self.select(&[target.into()], "new");
+                }
+            }
+            Do::Link(i) => ui.asks.copy = Some(link(of.id(), &of.channel(s, i))),
+            Do::Free(part) => {
+                let has = |i: &usize| part.is_none_or(|p| p == *i) && of.says(&of.channel(s, *i)).is_some();
+                let params: Vec<Name> = (0..s.wide()).filter(has).map(|i| of.path(&s.channel(i))).collect();
+                if !params.is_empty() {
+                    self.set_expression(of, &params, "", Value::Null, all);
                 }
             }
             Do::Script => ui.asks.copy = Some(of.path(&part.map_or(s.id.clone(), |i| s.channel(i))).to_string()),
@@ -1382,6 +1551,9 @@ enum Do {
     Share,
     Lock(bool),
     Jump,
+    Link(usize),
+    /// Has no expression from then on.
+    Free(Option<usize>),
     Script,
 }
 
@@ -1480,7 +1652,17 @@ fn exact(value: &Value, unit: Unit) -> String {
 }
 
 /// All there is to say about a setting.
-fn tip(of: Of, s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool, off: Option<&str>) -> String {
+#[allow(clippy::too_many_arguments)] // all of it is about one setting
+fn tip(
+    of: Of,
+    s: &Setting,
+    part: usize,
+    now: &Value,
+    unit: Unit,
+    differs: bool,
+    off: Option<&str>,
+    driven: Option<Driven>,
+) -> String {
     let mut lines = vec![s.name.to_string()];
     lines.extend(s.help.lines().map(str::to_owned));
     if differs {
@@ -1508,6 +1690,14 @@ fn tip(of: Of, s: &Setting, part: usize, now: &Value, unit: Unit, differs: bool,
         s.id.clone()
     };
     lines.push(format!("In scripts: {}", of.path(&part)));
+    if let Some(driven) = driven.filter(|d| d.now.is_some()) {
+        lines.push(format!("= {}", driven.shown()));
+        lines.extend(
+            driven
+                .wrong
+                .map(|why| format!("The expression can't be used: {why}\nThe value it has without stays")),
+        );
+    }
     lines.extend(off.map(str::to_owned));
     lines.join("\n")
 }

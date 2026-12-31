@@ -198,6 +198,7 @@ impl Inside {
             stops: true,
             mixed: false,
             off: None,
+            says: None,
             name: None,
             along: &[],
             group: None,

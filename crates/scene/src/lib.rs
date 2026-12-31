@@ -36,6 +36,7 @@ pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds};
 pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};
 pub use motion::{curve_shape, held_frame, motion};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
+pub use piece::replace_names;
 pub use places::{Moment, Places, keep};
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};
 pub use table::Table;

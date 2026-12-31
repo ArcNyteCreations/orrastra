@@ -28,6 +28,8 @@ pub const AMBER: Color = c(0xff9f2e);
 pub const LATCH: Color = c(0x4a3b28);
 /// Live data only, never a control.
 pub const CYAN: Color = c(0x38e0ff);
+/// What an expression works out.
+pub const DRIVEN: Color = c(0xc09bff);
 pub const WARNING: Color = c(0xffd23f);
 pub const ERROR: Color = c(0xff8f8f);
 pub const GOOD: Color = c(0x41e29a);

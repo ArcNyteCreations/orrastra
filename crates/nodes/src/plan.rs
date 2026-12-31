@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Map, Name, Node, NodeKind, Scene, Value, kind};
+use orrastra_scene::{Map, Name, Node, NodeKind, Scene, User, Value, kind};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
@@ -111,8 +111,8 @@ pub(crate) struct Plan {
     timed: HashSet<Name>,
     /// Those that see through the camera.
     viewers: HashSet<Name>,
-    /// By node: whose expressions read its settings.
-    read_by: HashMap<Name, HashSet<Name>>,
+    /// By node or object: whose expressions read its settings, or looked for it in vain.
+    read_by: HashMap<User, HashSet<Name>>,
 }
 
 impl Plan {
@@ -157,6 +157,15 @@ impl Plan {
         let after = other.flat_map(|name| scene.wires_out(name).map(|w| w.to.clone()));
         let after: Vec<Name> = after.collect();
         changed.extend(after);
+        let old = &self.within.scene;
+        let other = self.read_by.keys().filter(|read| match read {
+            User::Object(id) => object(old, id) != object(&scene, id),
+            _ => false, // nodes are among those that differ
+        });
+        let other: Vec<User> = other.cloned().collect();
+        for object in other {
+            changed.extend(self.read_by.remove(&object).into_iter().flatten());
+        }
         (self.within.scene, self.within.time) = (scene, time);
         self.forget(changed);
     }
@@ -173,7 +182,7 @@ impl Plan {
     /// Looks at these and all that hangs on them anew, the next time somebody asks.
     fn forget(&mut self, mut changed: Vec<Name>) {
         while let Some(name) = changed.pop() {
-            let readers = self.read_by.remove(&name).into_iter().flatten();
+            let readers = self.read_by.remove(&User::Node(name.clone())).into_iter().flatten();
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
@@ -453,6 +462,16 @@ impl Plan {
             inputs,
         }
     }
+}
+
+/// An object and its keys, by address: other ones may say something else.
+fn object(scene: &Scene, id: &Name) -> [Option<*const ()>; 2] {
+    let object = scene.objects().get(id);
+    let action = object.and_then(|o| scene.actions().get(o.action()?));
+    [
+        object.map(|o| Arc::as_ptr(o).cast()),
+        action.map(|a| Arc::as_ptr(a).cast()),
+    ]
 }
 
 /// The camera of the render settings, with the size of the picture it makes.

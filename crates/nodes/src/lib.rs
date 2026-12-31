@@ -5,6 +5,7 @@
 mod call;
 mod channels;
 mod engine;
+mod expressions;
 mod key;
 mod language;
 mod moves;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 pub use call::{Call, NodeCode, Reads, Sort};
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
+pub use expressions::{Thing, in_circle, looked_at, try_at};
 pub use key::Key;
 pub use language::Expression;
 pub use orrastra_scene::Time;

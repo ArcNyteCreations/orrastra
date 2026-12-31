@@ -421,7 +421,7 @@ pub fn after(x: f64, default: f64, change: Change) -> f64 {
         What::Times(by) => x * by,
         What::Default => default,
         What::Row(all) => all.first().copied().unwrap_or(x),
-        What::Back => x,
+        What::Back | What::Says(_) => x,
     }
 }
 
@@ -439,6 +439,7 @@ pub fn numeric<'a>(r: &orrastra_scene::Range, unit: Unit<'a>) -> Numeric<'a> {
         unit,
         mixed: false,
         off: None,
+        says: None,
         name: None,
         along: &[],
         group: None,

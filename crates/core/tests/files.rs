@@ -94,7 +94,8 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
             .world(leg)
             .unwrap()
             .at,
-        [11.0, 0.0, -1.0]
+        [11.0, 0.0, 0.0],
+        "it follows the table that came along"
     );
     let [table_is, leg_is] = [table, leg].map(|id| scene.objects().get(id).unwrap());
     assert_eq!((table_is.parent(), leg_is.parent()), (None, Some(table)));

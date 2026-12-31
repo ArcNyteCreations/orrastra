@@ -417,7 +417,11 @@ fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static 
     let made = SOURCE.get(from);
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) {
         let at = format!("{from} at {frame}");
-        let which = if SOURCE.contains_key(&at) { &at } else { from };
+        let which = if from != MOVING && SOURCE.contains_key(&at) {
+            &at
+        } else {
+            from
+        };
         node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], which.into())]);
         return Ok(format!("{name}.geometry"));
     }

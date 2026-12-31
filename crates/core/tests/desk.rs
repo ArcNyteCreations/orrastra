@@ -238,6 +238,14 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             ]),
         ),
         (
+            "set_expression",
+            args([
+                ("object", "Sphere".into()),
+                ("param", "location.x".into()),
+                ("text", "=ch(\"Cube.scale.x\") + F".into()),
+            ]),
+        ),
+        (
             "lock_node_param",
             args([("node", "Sphere".into()), ("param", "radius".into())]),
         ),

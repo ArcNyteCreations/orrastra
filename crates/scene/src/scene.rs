@@ -45,7 +45,7 @@ pub struct Scene {
 }
 
 /// Where in a scene something is said.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum User {
     Object(Name),
     Node(Name),
