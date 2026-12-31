@@ -255,8 +255,8 @@ fn window_goes(home: &Path) {
 
 fn paused(home: &Path) {
     let scene = scene(&[
-        ("width", 192.into()),
-        ("height", 108.into()),
+        ("width", 96.into()),
+        ("height", 54.into()),
         ("spp", 4000.into()),
         ("time_limit", 3.0.into()),
         ("metadata", false.into()),
@@ -281,6 +281,8 @@ fn paused(home: &Path) {
     let log = finals(home).log_file(&now().unwrap().of.id);
     let log = fs::read_to_string(log).unwrap();
     assert!(log.contains("goes on after"), "{log}");
+    let made = log.split(" samples in").next().unwrap().rsplit(' ').next().unwrap();
+    assert!(made.parse::<f64>().unwrap() < 4000.0, "the limit ended it: {log}");
     read(home.join("a.exr"));
     desk.close();
 }

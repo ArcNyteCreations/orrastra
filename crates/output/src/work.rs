@@ -40,9 +40,29 @@ const LOSSES: usize = 5;
 const ROOM: Duration = Duration::from_secs(5);
 
 /// Why it ends before its last picture.
+#[derive(Clone, Copy, Debug)]
 enum Break {
     Paused,
     Stopped,
+}
+
+impl std::fmt::Display for Break {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("Somebody asked for it")
+    }
+}
+
+/// The writer waited for room when it was asked.
+impl std::error::Error for Break {}
+
+impl Break {
+    fn wanted(wanted: Wanted) -> Option<Break> {
+        match wanted {
+            Wanted { stop: true, .. } => Some(Break::Stopped),
+            Wanted { pause: true, .. } => Some(Break::Paused),
+            _ => None,
+        }
+    }
 }
 
 struct Work<'a> {
@@ -59,6 +79,8 @@ struct Work<'a> {
     looked: Instant,
     /// How long the pictures took that were made here, all together, and how many they are.
     took: (Duration, u32),
+    /// How many pictures there were when this process began.
+    there: usize,
     writer: Writer,
     sums: SumsWriter,
     saves: Duration,
@@ -123,6 +145,7 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
             said: Instant::now(),
             looked: Instant::now(),
             took: (Duration::ZERO, 0),
+            there: made.len(),
             notes: vec![],
             now: now.clone(),
         };
@@ -392,7 +415,6 @@ impl Work<'_> {
                             saved: new,
                             spent: time,
                             done: tracer.done().since(&from),
-                            quality,
                             view: *view,
                             camera: ready.shot.as_ref().map(|(_, name)| name.clone()),
                         }));
@@ -533,7 +555,7 @@ impl Work<'_> {
             &self.one.id,
             &format!(
                 "Frame {frame}: {} samples in {}",
-                made.quality.samples,
+                made.samples(),
                 long(made.spent.as_secs_f64())
             ),
         );
@@ -574,7 +596,7 @@ impl Work<'_> {
                 ("Scene", self.one.title.to_string()),
                 ("Frame", frame.to_string()),
                 ("Size", format!("{width} x {height}")),
-                ("Samples", made.quality.samples.to_string()),
+                ("Samples", made.samples().to_string()),
                 ("RenderTime", long(made.spent.as_secs_f64())),
             ];
         }
@@ -596,12 +618,7 @@ impl Work<'_> {
         self.looked = Instant::now();
         self.writer.check()?;
         self.does(does);
-        let wanted = self.finals.wanted(&self.one.id);
-        Ok(match wanted {
-            Wanted { stop: true, .. } => Some(Break::Stopped),
-            Wanted { pause: true, .. } => Some(Break::Paused),
-            _ => None,
-        })
+        Ok(Break::wanted(self.finals.wanted(&self.one.id)))
     }
 
     /// Unless the writer waits for room: that is what a person needs to hear.
@@ -653,6 +670,8 @@ impl Work<'_> {
     /// Waits for what is still being written, and says how it all went.
     fn end(mut self, did: Result<Option<Break>>) -> Progress {
         let wrote = self.writer.finish();
+        let did = did.and_then(|d| wrote.map(|()| d));
+        let did = did.or_else(|e| e.downcast::<Break>().map(Some));
         self.sums.finish();
         self.now.kept = self.sums.wrote();
         self.say();
@@ -667,17 +686,23 @@ impl Work<'_> {
         if !matches!(did, Ok(Some(Break::Paused))) {
             self.leave_places();
         }
+        let lost = (self.there + self.took.1 as usize).saturating_sub(self.now.done);
+        match did {
+            Ok(Some(ends)) if lost > 0 => {
+                let after = match ends {
+                    Break::Paused => ", so they are rendered again. Make room without a pause to keep them",
+                    Break::Stopped => "",
+                };
+                self.note(format!("There was no room for {lost} finished pictures{after}"));
+            }
+            _ => {}
+        }
         self.now.why = self.notes.join(". ");
         self.now.left = None;
-        self.now.stage = match did.and_then(|d| wrote.map(|()| d)) {
+        self.now.stage = match did {
             Err(e) => {
-                self.now.why = format!("{e:#}");
-                // on a full drive nothing but an error ends the waiting
-                match self.finals.wanted(&self.one.id) {
-                    Wanted { stop: true, .. } => Stage::Stopped,
-                    Wanted { pause: true, .. } => Stage::Paused,
-                    _ => Stage::Failed,
-                }
+                self.now.why = words(&e);
+                Stage::Failed
             }
             Ok(Some(Break::Stopped)) => Stage::Stopped,
             Ok(Some(Break::Paused)) => Stage::Paused,
@@ -717,10 +742,17 @@ struct Made {
     saved: Arc<Saved>,
     spent: Duration,
     done: Done,
-    quality: Quality,
     view: View,
     /// Its name.
     camera: Option<Name>,
+}
+
+impl Made {
+    /// For each pixel, on the whole. A time limit can end it before all that were asked for.
+    fn samples(&self) -> f64 {
+        let pixels = self.saved.size().iter().map(|s| f64::from(*s)).product::<f64>();
+        (self.saved.samples() as f64 / pixels * 100.0).round() / 100.0
+    }
 }
 
 struct Next {
@@ -737,6 +769,8 @@ struct Next {
 #[derive(Default)]
 struct WriterSays {
     failed: Option<String>,
+    /// Somebody asked while it waited for room.
+    asked: Option<Break>,
     waits: Option<String>,
     newest: Option<PathBuf>,
     dark: Vec<i64>,
@@ -761,7 +795,11 @@ impl Writer {
         let run = move || {
             for next in from {
                 if let Err(e) = write(&finals, &one, next, &mine) {
-                    lock(&mine).failed = Some(words(&e));
+                    let mut says = lock(&mine);
+                    match e.downcast_ref::<Break>() {
+                        Some(asked) => says.asked = Some(*asked),
+                        None => says.failed = Some(words(&e)),
+                    }
                     return; // whoever hands over the next one hears of it
                 }
             }
@@ -788,7 +826,11 @@ impl Writer {
     }
 
     fn check(&self) -> Result<()> {
-        lock(&self.says).failed.clone().map_or(Ok(()), |why| Err(anyhow!(why)))
+        let says = lock(&self.says);
+        if let Some(asked) = says.asked {
+            return Err(asked.into());
+        }
+        says.failed.clone().map_or(Ok(()), |why| Err(anyhow!(why)))
     }
 
     fn waits(&self) -> Option<String> {
@@ -851,9 +893,8 @@ fn with_room(
         }
         let until = Instant::now() + ROOM;
         while Instant::now() < until {
-            let wanted = finals.wanted(&one.id);
-            if wanted.stop || wanted.pause {
-                return Err(e);
+            if let Some(asked) = Break::wanted(finals.wanted(&one.id)) {
+                return Err(asked.into());
             }
             std::thread::sleep(Duration::from_millis(100));
         }

@@ -2,7 +2,7 @@
 //! Pictures as files. What is put in place is whole: it is written beside its place, and moved there only once the disk has all of it.
 
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,6 +16,32 @@ use orrastra_color::{Check, Colors, Output};
 use orrastra_core::Format;
 use orrastra_render::{Given, Part};
 use orrastra_scene::Scene;
+
+/// Keeps the error of a write as it was: not every format hands it on, and a full drive is waited for.
+struct Watched<W> {
+    to: W,
+    broke: Option<io::Error>,
+}
+
+impl<W: Write> Write for Watched<W> {
+    fn write(&mut self, what: &[u8]) -> io::Result<usize> {
+        self.to.write(what).map_err(|e| {
+            let same = io::Error::new(e.kind(), e.to_string());
+            self.broke = Some(e);
+            same
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.to.flush()
+    }
+}
+
+impl<W: Seek> Seek for Watched<W> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.to.seek(to)
+    }
+}
 
 /// A finished picture. Rows from the top.
 pub struct Picture {
@@ -144,12 +170,21 @@ impl Picture {
         Ok(())
     }
 
-    fn encode(&self, file: &File, place: &Path, format: Format, how: &How) -> Result<()> {
-        let mut to = BufWriter::with_capacity(1 << 20, file);
+    fn encode(&self, file: impl Write + Seek, place: &Path, format: Format, how: &How) -> Result<()> {
+        let mut to = BufWriter::with_capacity(1 << 20, Watched { to: file, broke: None });
+        let did = self.encode_to(&mut to, place, format, how);
+        let did = did.and_then(|()| Ok(to.flush()?));
+        match to.get_mut().broke.take() {
+            Some(e) if did.is_err() => Err(e.into()),
+            _ => did,
+        }
+    }
+
+    fn encode_to(&self, mut to: &mut (impl Write + Seek), place: &Path, format: Format, how: &How) -> Result<()> {
         match format {
-            Format::Exr => self.exr(&mut to, place, how)?,
-            Format::Png => self.png(&mut to, place, how)?,
-            Format::Tiff => self.tiff(&mut to, place, how)?,
+            Format::Exr => self.exr(to, place, how)?,
+            Format::Png => self.png(to, place, how)?,
+            Format::Tiff => self.tiff(to, place, how)?,
             Format::Jpeg => {
                 let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut to, how.quality);
                 let [width, height] = self.wide_and_high();
@@ -161,7 +196,7 @@ impl Picture {
                 )?;
             }
         }
-        Ok(to.flush()?)
+        Ok(())
     }
 
     fn png(&self, to: &mut impl Write, place: &Path, how: &How) -> Result<()> {
@@ -470,6 +505,52 @@ mod tests {
         assert_eq!(read(&place, "ViewLayer.Depth.Z").len(), 160);
         let read = exr::prelude::read_all_flat_layers_from_file(&place).unwrap();
         assert_eq!(read.layer_data[0].attributes.layer_position, (10, 5).into());
+    }
+
+    /// A full drive is waited for, and that has to be heard whatever the format makes of it.
+    #[test]
+    fn every_format_says_that_the_drive_is_full() {
+        struct Full(io::Cursor<Vec<u8>>);
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Seek for Full {
+            fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+                self.0.seek(to)
+            }
+        }
+        let size = [1600, 900];
+        let mut x = 1_u32;
+        // noise, so that the file is larger than what is gathered before a write
+        let light = (0..size[0] * size[1]).map(|_| {
+            [(); 3].map(|()| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as f32 / 255.0
+            })
+        });
+        let picture = Picture {
+            size,
+            part: Part {
+                whole: size,
+                begin: [0; 2],
+            },
+            light: light.collect(),
+            given: vec![],
+            ..picture()
+        };
+        let how = How::of(&Scene::new());
+        for name in ["a.exr", "a.png", "a.tif", "a.jpg"] {
+            let place = Path::new(name);
+            let to = Full(io::Cursor::default());
+            let e = picture.encode(to, place, Format::of(place).unwrap(), &how).unwrap_err();
+            let of = e.downcast_ref::<io::Error>().map(io::Error::kind);
+            assert_eq!(of, Some(io::ErrorKind::StorageFull), "{name}: {e:#}");
+        }
     }
 
     /// Read back by other code than ours.
