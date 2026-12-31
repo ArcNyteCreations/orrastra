@@ -227,7 +227,7 @@ impl Edit {
             self.scene().unplug(to, into);
         }
         let wire = Wire::new(from, out, to, into);
-        if !self.scene().replace_lost(wire.clone()) {
+        if !(end.keeps_places() && self.scene().replace_lost(wire.clone())) {
             self.scene().add_wire(wire);
         }
         Ok(())

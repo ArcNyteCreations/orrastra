@@ -200,7 +200,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if !wires.insert((from, to)) {
             continue; // the old app makes no second wire between the same two
         }
-        match source(&mut scene, from, frame, case) {
+        match source(&mut scene, from, frame) {
             Ok(from) => wire(&mut scene, &from, to),
             Err(later) => return Ok(Some(later)),
         }
@@ -311,7 +311,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
 
 /// Puts in the node that a wire comes from, and what that needs. Gives where the wire starts then, or what is not
 /// here yet.
-fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<String, &'static str> {
+fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     let made = SOURCE.get(from);
     if name == "fog" {
@@ -331,7 +331,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64, case: &Map) -> Result<Strin
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
             if to.split_once('.').unwrap().0 == name {
-                let from = source(scene, from, frame, case)?;
+                let from = source(scene, from, frame)?;
                 wire(scene, &from, to);
             }
         }
@@ -409,7 +409,7 @@ fn read(bench: &Bench, name: &str) -> Result<Geometry> {
         }
         // white noise needs the very last digit: how far the old app's z is from the true one, in the smallest steps
         const STEPS: [i32; 12] = [-3, 0, 1, 0, -1, -1, 1, 0, -1, 0, 1, 0];
-        let mut places: Vec<f32> = all(&made.points.get("P").unwrap()).iter().map(|x| *x as f32).collect();
+        let mut places: Vec<f32> = all(made.points.get("P").unwrap()).iter().map(|x| *x as f32).collect();
         for (place, steps) in places.chunks_mut(3).zip(STEPS) {
             let [x, y] = [place[0], place[1]].map(|x| (f64::from(x) * 1e6).round() / 1e6);
             let z = (0.2 + 0.15 * (x * 5.0).sin() + 0.1 * y) as f32;
