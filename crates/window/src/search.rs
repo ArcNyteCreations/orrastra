@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use orrastra_core::{Found, FoundKind, Kept, PreferenceChange, Search, plain_name, search};
-use orrastra_scene::{Value, object_settings};
+use orrastra_core::{Adding, Found, FoundKind, Kept, PreferenceChange, Search, adding, plain_name, search, zone_of};
+use orrastra_scene::{Name, Value, object_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, half_width, rect, theme as t};
 
@@ -32,6 +32,7 @@ impl Inside {
                 return;
             }
             self.searching = true;
+            self.search_in_nodes = self.frames_nodes(ui);
             self.search.clear();
             self.found = 0;
             ui.open(id, whole);
@@ -126,6 +127,15 @@ impl Inside {
                 ));
             }
         }
+        for one in self.now.scene.assets() {
+            if let Some(rate) = search.rate(&one.kind.name, &format!("add node asset {}", one.help)) {
+                let found = Found {
+                    what: FoundKind::Asset(one.kind.id.clone()),
+                    name: format!("Add {}", one.kind.name).into(),
+                };
+                all.push((rate + 40, found));
+            }
+        }
         // a huge scene takes longer to go through than a picture may
         let wanted = (self.now.version, query.trim().to_owned());
         if self.objects_for.1 != wanted {
@@ -181,6 +191,13 @@ impl Inside {
                 "",
                 (!ready).then_some(""),
             ),
+            FoundKind::Asset(of) => (
+                Id::of(("found node", &**of)),
+                "",
+                "Asset of this scene".into(),
+                "",
+                None,
+            ),
             FoundKind::Later(why) => (
                 Id::of(("found later", &*f.name)),
                 "",
@@ -222,6 +239,31 @@ impl Inside {
         touch.clicked
     }
 
+    /// Adds a node of this type. In the node editor it is just that. Elsewhere a step goes on the object that is picked, and what
+    /// makes a shape becomes an object.
+    pub fn add_type(&mut self, of: &Name, in_nodes: bool) {
+        self.look.preferences = false;
+        let how = if in_nodes { Adding::Loose } else { adding(&self.now, of) };
+        let kind = ("type", Value::Text(of.clone()));
+        let active = || self.now.active.clone().map_or(Value::Null, Value::Text);
+        match (how, zone_of(of)) {
+            (Adding::Step, Some((zone, _))) => self
+                .desk
+                .run("create_zone", [("kind", zone.into()), ("object", active())]),
+            (_, Some((zone, _))) => self.desk.run("create_zone", [("kind", zone.into())]),
+            (Adding::Step, None) => self.desk.run("add_step", [kind, ("object", active())]),
+            (Adding::Object, None) => self.desk.run("add_object", [kind]),
+            (Adding::Loose, None) => self.desk.run("add_node", [kind]),
+        }
+        if how == Adding::Loose && !in_nodes {
+            let scene = &self.now.scene;
+            let name = scene.kind_of(of).map_or(of, |k| &k.name);
+            self.desk.note(&format!(
+                "{name} is in the Node Editor, and wired to nothing yet. To put a step on an object, pick the object first"
+            ));
+        }
+    }
+
     fn take_found(&mut self, ui: &mut Ui, f: &Found) {
         match &f.what {
             FoundKind::Command(c) => {
@@ -229,6 +271,10 @@ impl Inside {
                 self.desk.prefer([recent]);
                 match (c.refuses)(&self.now) {
                     Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(c)), true),
+                    None if c.id == "create_zone" => {
+                        self.look.preferences = false;
+                        self.zone_form(self.search_in_nodes);
+                    }
                     None => self.go(ui, c.id),
                 }
             }
@@ -237,9 +283,9 @@ impl Inside {
                 self.desk.tell(&text, true);
             }
             FoundKind::Node { kind, .. } => {
-                self.look.preferences = false;
-                self.desk.run("add_node", [("type", Value::Text(kind.id.clone()))]);
+                self.add_type(&kind.id, self.search_in_nodes);
             }
+            FoundKind::Asset(of) => self.add_type(of, self.search_in_nodes),
             FoundKind::Later(why) => self.desk.tell(&format!("{} is not here yet. {why}", f.name), true),
             FoundKind::Preference(p) => self.page_for(ui, &p.setting.name),
             FoundKind::Object(object) => {

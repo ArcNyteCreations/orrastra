@@ -40,8 +40,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency, Ways,
-    Where, command, commands, plain_name,
+    Adding, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency,
+    Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -215,6 +215,8 @@ struct Inside {
     pastes: bool,
     /// The search is on screen, not only asked for.
     searching: bool,
+    /// It was opened over the node editor.
+    search_in_nodes: bool,
     search: String,
     found: usize,
     /// The panel that is being drawn.
@@ -512,6 +514,7 @@ impl Window {
                 files: Files::default(),
                 pastes: false,
                 searching: false,
+                search_in_nodes: false,
                 search: String::new(),
                 found: 0,
                 sheet: SettingsSheet::default(),
@@ -1097,7 +1100,7 @@ impl Inside {
                 1 => "1 object that is hidden or can't be picked here is".to_owned(),
                 many => format!("{many} objects that are hidden or can't be picked here are"),
             };
-            self.desk.tell(&format!("{what} left alone"), false);
+            self.desk.note(&format!("{what} left alone"));
             names(&shown)
         }))
     }
@@ -1152,8 +1155,18 @@ impl Inside {
                     true
                 });
             }
+            // by its name, among all types
+            ("add_node", _) => {
+                ui.shut();
+                (self.look.search, self.searching) = (true, false);
+                ui.again(0.0);
+            }
+            ("create_zone", _) => {
+                self.zone_form(self.frames_nodes(ui));
+                ui.again(0.0);
+            }
             // where the panel is that was used last
-            ("add_node" | "create_zone" | "add_note", _) => {
+            ("add_note", _) => {
                 self.form = Some(Form::with(command, &self.now, [("group", self.group_shown())]));
                 ui.again(0.0);
             }
@@ -1163,6 +1176,19 @@ impl Inside {
             }
             _ => self.run_on(command.id),
         }
+    }
+
+    /// Asks which zone. Outside the node editor it goes on the object that is picked.
+    fn zone_form(&mut self, in_nodes: bool) {
+        let command = command("create_zone").expect("it is in the list");
+        let step = !in_nodes && adding(&self.now, "sim_begin") == Adding::Step;
+        let object = self.now.active.clone().filter(|_| step);
+        let known = [
+            ("group", self.group_shown()),
+            ("object", object.map_or(Value::Null, Value::Text)),
+        ];
+        let ends = ["source", "output", "target", "input"].map(|end| (end, Value::Null));
+        self.form = Some(Form::with(command, &self.now, known.into_iter().chain(ends)));
     }
 
     /// Runs a command on what [`Inside::go_for`] was told.
@@ -1203,7 +1229,7 @@ impl Inside {
             // the scene that is there stays
             if self.desk.jobs().stop("open") {
                 ui.key("Escape");
-                self.desk.tell("Not opened. This is the scene from before", false);
+                self.desk.note("Not opened. This is the scene from before");
             }
         }
         // a key that is held down does again only what is done step by step
@@ -1267,7 +1293,7 @@ impl Inside {
             .map(|k| k.name())
             .find_map(|k| Some((blender_key(&k)?, k)));
         if let Some((what, key)) = missed.filter(|_| at == Where::View) {
-            self.desk.tell(&format!("{key}: {what}"), false);
+            self.desk.note(&format!("{key}: {what}"));
         }
     }
 

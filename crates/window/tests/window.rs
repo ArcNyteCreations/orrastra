@@ -59,6 +59,120 @@ fn a_tool_is_found_by_name_and_its_settings_are_typed() {
     assert_eq!(setting(&s, "radius"), 0.75.into());
 }
 
+/// What the object that is picked shows: the type of the node.
+fn shows(s: &Stage) -> String {
+    let now = s.now();
+    let object = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap();
+    now.scene.nodes().get(object.node().unwrap()).unwrap().kind.to_string()
+}
+
+/// From the search over the 3D view.
+fn searched(s: &mut Stage, text: &str) {
+    s.go(s
+        .find("3D view, 0 objects")
+        .or(s.find("3D view, 1 object"))
+        .unwrap()
+        .1
+        .middle());
+    s.key("F3");
+    s.write(text);
+    s.key("Return");
+    s.until(|_| true);
+}
+
+/// A bevel that was searched for lay in the node editor, wired to nothing, and no simulation could be made without scripts.
+#[test]
+fn steps_and_a_simulation_are_built_without_the_node_editor() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    searched(&mut s, "bevel edges");
+    assert_eq!(shows(&s), "field_edge_bevel");
+    assert_eq!(s.now().scene.wires().count(), 1);
+
+    s.window.desk().run("undo", []);
+    s.window.desk().run("undo", []);
+    s.until(|n| n.scene.objects().is_empty() && n.scene.nodes().is_empty());
+    searched(&mut s, "add grid");
+    s.until(|n| n.scene.objects().len() == 1);
+    searched(&mut s, "simulation zone");
+    s.click_on("simulation");
+    s.click_on("Zone");
+    s.until(|n| n.scene.wires().count() == 3);
+    searched(&mut s, "step particles");
+    s.until(|n| n.scene.wires().count() == 4);
+    assert_eq!(shows(&s), "sim_end");
+}
+
+/// A node added after the one an object shows changed nothing in the view, and nothing said why.
+#[test]
+fn a_last_node_that_is_not_shown_yet_says_so() {
+    let mut s = Stage::new();
+    s.size = [1600.0, 1200.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let first = s.now().nodes[0].clone();
+    let on = [("type", "field_transform"), ("source", &*first), ("output", "field")];
+    s.window
+        .desk()
+        .run("add_node", on.map(|(name, value)| (name, value.into())));
+    s.until(|n| n.scene.wires().count() == 1);
+    s.key("Shift+F3");
+    s.click_on("Frame All");
+    s.until(|_| true);
+    Camera::new(&s).save(&mut s, "not-shown-yet");
+    s.click_on("Show Transform Shape on Cube");
+    s.until(|_| true);
+    assert_eq!(shows(&s), "field_transform");
+    assert!(s.find("Transform Shape is shown by Cube").is_some());
+}
+
+/// An asset of the scene could only be added in the node editor.
+#[test]
+fn an_asset_is_added_from_the_view() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    s.window.desk().run("add_node", [("type", "field_box".into())]);
+    s.until(|n| n.scene.nodes().len() == 1);
+    let first = s.now().nodes[0].clone();
+    let on = [("type", "field_transform"), ("source", &*first), ("output", "field")];
+    s.window
+        .desk()
+        .run("add_node", on.map(|(name, value)| (name, value.into())));
+    s.until(|n| n.scene.wires().count() == 1);
+    s.window.desk().run("group_nodes", [("nodes", (&*first).into())]);
+    s.until(|n| n.scene.groups().count() == 1);
+    s.window.desk().run("create_asset", [("name", "Brick".into())]);
+    s.until(|n| n.scene.assets().len() == 1);
+    let view = s.find("3D view, 0 objects").unwrap().1.middle();
+    s.go(view);
+    s.key("Shift+A");
+    s.write("brick");
+    s.key("Return");
+    s.until(|n| n.scene.objects().len() == 1);
+    assert_eq!(shows(&s), *s.now().scene.assets()[0].kind.id);
+}
+
+/// Nothing said that an object is locked but its settings, and Undo was read as usable with nothing to undo.
+#[test]
+fn a_lock_and_an_empty_undo_are_read_aloud() {
+    let mut s = Stage::new();
+    s.step(vec![]);
+    assert!(s.find("Undo   Ctrl+Z").unwrap().0.is_disabled());
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    assert!(!s.find("Undo   Ctrl+Z").unwrap().0.is_disabled());
+    assert!(s.find("Locked location, Cube").is_none());
+    let on = Value::List([true, false, false].map(Value::Bool).into());
+    let object = Value::Text(s.now().active.clone().unwrap());
+    let lock = [("object", object), ("param", "lock_location".into()), ("value", on)];
+    s.window.desk().run("set_object_param", lock);
+    s.until(|_| true);
+    assert!(s.find("Locked location, Cube").is_some());
+    Camera::new(&s).save(&mut s, "locked");
+}
+
 #[test]
 fn every_setting_of_every_shape_is_on_screen_with_its_name() {
     let mut s = Stage::new();
@@ -260,7 +374,7 @@ fn an_object_is_placed_by_hand() {
     s.click_on("Locks");
     s.click_on("Lock Location Y");
     s.until(|_| true);
-    let (_, view) = s.find("3D view, 1 objects").unwrap();
+    let (_, view) = s.find("3D view, 1 object").unwrap();
     let [mx, my] = view.middle();
     let drag = |s: &mut Stage, key: &str, end: &str| {
         s.go([mx + 60.0, my]);
@@ -394,18 +508,17 @@ fn a_node_says_why_it_has_no_result() {
     s.key("Shift+F3");
     s.until(|n| n.scene.wires().count() == 1);
     s.click_on("Frame All");
-    let label = |name: &Name| format!("Transform Shape {name}");
     s.click(s.head(1));
     s.until(|n| n.nodes.last() == Some(&second));
-    let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
-    assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
-    assert_eq!(why(&s, &label(&second)).unwrap(), "Waits for Transform Shape");
+    let why = |s: &Stage, card: &Name| s.card(card).0.description().map(str::to_owned);
+    assert_eq!(why(&s, &first).unwrap(), "Nothing is wired into field");
+    assert_eq!(why(&s, &second).unwrap(), "Waits for Transform Shape");
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "why");
     s.click(s.head(2));
     s.until(|n| n.nodes.last() == Some(&grid));
     camera.save(&mut s, "facts");
-    let made = why(&s, &format!("Grid {grid}")).unwrap();
+    let made = why(&s, &grid).unwrap();
     assert!(made.contains("points"), "its card says what it made: {made}");
 }
 

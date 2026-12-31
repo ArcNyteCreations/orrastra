@@ -5,7 +5,6 @@ mod stage;
 
 use orrastra_core::Ask;
 use orrastra_scene::{Name, Value};
-use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
 use stage::{Camera, Stage};
 
@@ -41,9 +40,7 @@ fn with(nodes: &[(&str, [f64; 2])], wires: &[[usize; 2]]) -> Stage {
 
 /// What a screen reader is told about a card.
 fn told(s: &Stage, place: usize) -> String {
-    let canvas = s.window.canvas();
-    let card = canvas.card(&id(s, place)).expect("it is on this canvas").clone();
-    let (node, _) = s.find(&format!("{} {}", card.title, card.id)).expect("it is on screen");
+    let (node, _) = s.card(&id(s, place));
     node.description().unwrap_or_default().to_owned()
 }
 
@@ -189,6 +186,8 @@ fn groups_and_assets_open_like_folders() {
         2,
         "one card for the group, one for what is outside"
     );
+    // also with the mouse on the bar over the canvas
+    s.go([s.head(0)[0], s.window.places()[1].y + 45.0]);
     s.key("Tab");
     s.until(|_| true);
     let inside = s.window.canvas();
@@ -228,26 +227,23 @@ fn two_node_editors_show_two_places() {
     let r = s.find("Node Editor").unwrap().1;
     s.drag([r.right() - 4.0, r.y + 4.0], [r.x + r.w * 0.5, r.y + r.h * 0.5]);
     s.until(|_| true);
-    let boxes = |s: &Stage, starts: &str| {
+    let boxes = |s: &Stage, card: &str| {
         let nodes = &s.tree.as_ref().unwrap().nodes;
-        let named = nodes
-            .iter()
-            .filter(|(_, n)| n.label().is_some_and(|l| l.starts_with(starts)));
+        let named = nodes.iter().filter(|(_, n)| n.author_id() == Some(card));
         named.map(|(_, n)| n.bounds().unwrap()).collect::<Vec<_>>()
     };
-    let titled = |s: &Stage, id: &Name| format!("{} {id}", s.now().scene.title(id));
     let group = s.now().scene.groups().next().unwrap().0.clone();
-    let (name, inner) = (titled(&s, &group), titled(&s, &id(&s, 0)));
-    assert_eq!(boxes(&s, &name).len(), 2, "both show the same at first");
+    let inner = id(&s, 0);
+    assert_eq!(boxes(&s, &group).len(), 2, "both show the same at first");
     s.window
         .desk()
         .run("select_nodes", [("nodes", Value::Text(group.clone()))]);
     s.until(|n| n.nodes.len() == 1);
-    let one = boxes(&s, &name)[0];
+    let one = boxes(&s, &group)[0];
     s.go([one.x0 as f32 + 20.0, one.y1 as f32 + 20.0]);
     s.key("Tab");
     s.until(|_| true);
-    assert_eq!(boxes(&s, &name).len(), 1, "one went inside, the other stayed");
+    assert_eq!(boxes(&s, &group).len(), 1, "one went inside, the other stayed");
     assert_eq!(boxes(&s, &inner).len(), 1);
     Camera::new(&s).save(&mut s, "two");
 }
@@ -455,10 +451,7 @@ fn a_huge_canvas_is_panned_without_waiting() {
         s.step(vec![Event::Release(Button::Middle)]);
         took.sort();
         let cards = s.tree.as_ref().unwrap().nodes.iter();
-        let cards = cards.filter(|(_, n)| {
-            n.label()
-                .is_some_and(|l| l.contains(" n") && n.role() == Role::ListItem)
-        });
+        let cards = cards.filter(|(_, n)| n.author_id().is_some());
         eprintln!(
             "zoom step {steps}: {} cards read, a picture takes {:?}, the slowest {:?}",
             cards.count(),
