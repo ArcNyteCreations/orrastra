@@ -38,7 +38,7 @@ cube() {
 
 # Waits until it looks like that.
 same() {
-    for _ in $(seq 60); do
+    for _ in $(seq 240); do
         if [ "$(seen)" = "$1" ]; then return; fi
         sleep 0.25
     done
@@ -51,13 +51,15 @@ mkdir "$work/scenes"
 shot=$work/scenes/shot.orrastra
 cp "$(dirname "$0")/../crates/scene/src/empty.orrastra" "$shot"
 cp "$shot" "$work/before"
-start "20 2" "$shot"
+start "$work/now 2" "$shot"
 # A busy machine shows the cube seconds after it is in the scene, and in the title. A picture from before that is no measure.
 for _ in $(seq 60); do if cube; then break; fi; sleep 0.25; done
 cube || { echo "the cube never came"; exit 1; }
 before=
 until [ "$(seen)" = "$before" ]; do before=$(seen); sleep 2; done
-[ ! -s "$work/said" ] || { echo "too slow: the card was lost before the window came to rest"; exit 1; }
+[ ! -s "$work/said" ] || { cat "$work/said"; exit 1; }
+# Only now: a slow machine takes half a minute to draw the resting view as smooth as it gets.
+touch "$work/now"
 timeout 30 sh -c "until [ \$(wc -l < $work/said) = 2 ]; do sleep 0.1; done"
 told= # it says what happened, for 3 seconds
 for _ in $(seq 150); do if [ "$(seen)" != "$before" ]; then told=1; break; fi; sleep 0.1; done

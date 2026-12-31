@@ -463,7 +463,11 @@ impl Plan {
             .is_some_and(|n| n.all().get(BAKED).is_some());
         let first = if baked { None } else { self.first_of(end) };
         let all = match first {
-            Some((start, first)) if frame <= first as f64 => vec![(0, start.clone(), 0), (1, start, 1)],
+            Some((start, first)) if frame <= first as f64 => {
+                // it is not needed yet, but whoever plays from here has to know of it. What is wrong with it is said behind this frame
+                let _ = self.run_of(end);
+                vec![(0, start.clone(), 0), (1, start, 1)]
+            }
             _ => vec![],
         };
         Before {

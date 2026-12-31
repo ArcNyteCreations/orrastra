@@ -145,7 +145,7 @@ fn two_that_touch_share_one_world() {
 fn which_simulations_there_are_is_known_at_any_moment() {
     let works = Works::new(2, 1 << 28, &[]);
     let scene = two(true);
-    let _ = frame(&works, &scene, "a end", 9.0);
+    let _ = frame(&works, &scene, "a end", 0.0); // where nothing has to be simulated yet
     let over = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|all| {
         let asks = all.spawn(|| {

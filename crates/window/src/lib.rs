@@ -316,6 +316,8 @@ struct Worked<T> {
 /// What came of nodes, for the panels.
 #[derive(Default)]
 struct Told {
+    /// The version of the scene whose simulations these are, or an older one than that.
+    version: u64,
     /// Those without a result, and why, in words.
     wrong: HashMap<Name, (Wrong, String)>,
     /// What the nodes made whose settings are shown.
@@ -358,6 +360,7 @@ impl Told {
         }
         let waits = |wrong: &Wrong| matches!(wrong, Wrong::NotMade(_) | Wrong::Waits(_));
         Told {
+            version: view.version,
             wrong,
             facts,
             objects,

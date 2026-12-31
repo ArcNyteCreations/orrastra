@@ -4,9 +4,10 @@
 mod stage;
 
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{SIMULATE, simulate_here};
+use orrastra_core::{Job, SIMULATE, Urgency, simulate_here};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
 use stage::{Camera, Stage};
@@ -18,6 +19,7 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
         return simulate_here();
     }
+    playing_begins_once_it_is_known_what_is_simulated();
     a_simulation_is_played_changed_stopped_and_kept();
     playing_goes_on_when_a_simulation_fails();
     ExitCode::SUCCESS
@@ -68,6 +70,41 @@ fn height(s: &Stage, frame: i64) -> Option<f32> {
         (None, [Data::Geometry(shape), ..]) => Some(shape.points.get("P")?.all::<f32>().unwrap()[2]),
         _ => None,
     }
+}
+
+/// On a slow machine it ran ahead of a scene that was just opened, and jumped back.
+fn playing_begins_once_it_is_known_what_is_simulated() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("shot.orrastra");
+    std::fs::write(&file, scene().write()).unwrap();
+    let mut s = Stage::new();
+    s.until(|_| true);
+    s.window.desk().open_now(&file).unwrap();
+    // so slow that nothing is worked out
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let waits = Arc::new(Mutex::new(waits));
+    let jobs = s.window.desk().jobs();
+    for _ in 0..jobs.threads() + 2 {
+        let waits = waits.clone();
+        let wait = move |_: &Arc<Job>| {
+            let _ = waits.lock().unwrap().recv();
+            Ok(())
+        };
+        jobs.start("", "Wait", Urgency::ALL[0], wait, |_| {});
+    }
+    s.step(vec![]); // the window takes the scene
+    s.window.look().plays = true;
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_millis(400) {
+        s.step(vec![]);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert_eq!(s.window.look().time, Some(1.0));
+    drop(goes_on);
+    wait(&mut s, "the third frame", |s| {
+        s.window.desk().engine().results("view").time.frame >= 3.0
+    });
+    s.window.desk().close();
 }
 
 /// "b" takes in what "a" is at every moment, only "b" is shown, and "a" flies apart after a few frames.
@@ -143,7 +180,10 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         s.step(vec![]);
         longest = longest.max(began.elapsed());
         let now = shown(&s);
-        assert!(now >= before, "it went from {before} to {now}");
+        assert!(
+            now >= before || frames(&s) == [[1, LAST]],
+            "it went from {before} to {now}"
+        );
         let there = frames(&s);
         assert!(
             now <= 2 || there.first().is_some_and(|[_, to]| now <= to + 1),
@@ -151,6 +191,7 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         );
         if before < LAST / 3 && now >= LAST / 3 {
             camera.save(&mut s, "simulation-plays");
+            s.began -= Duration::from_millis(1200); // as if that picture took so long that playing is past the last frame
         }
         before = now;
         std::thread::sleep(Duration::from_millis(4));

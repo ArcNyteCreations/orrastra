@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::command;
 use orrastra_nodes::Time;
 use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
-use orrastra_ui::accesskit::Role;
+use orrastra_ui::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
 use stage::{Camera, Stage};
@@ -1178,6 +1178,24 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
         }
         std::thread::sleep(Duration::from_millis(4));
     }
+}
+
+/// No hand moves after a screen reader set something, so nothing else would have the view drawn anew.
+#[test]
+fn a_frame_set_by_a_screen_reader_is_shown() {
+    let mut s = Stage::new();
+    s.until(|_| true);
+    let all = s.tree.iter().flat_map(|tree| &tree.nodes);
+    let field = all.filter(|(_, n)| n.label() == Some("Frame") && n.supports_action(Action::SetValue));
+    let target_node = field.map(|(id, _)| *id).next().unwrap();
+    s.step(vec![Event::Access(ActionRequest {
+        action: Action::SetValue,
+        target_tree: TreeId::ROOT,
+        target_node,
+        data: Some(ActionData::NumericValue(12.0)),
+    })]);
+    assert_eq!(s.window.look().time, Some(12.0));
+    assert_eq!(s.window.ui_of(0).asks.again, Some(0.0));
 }
 
 /// The mouse stays on the number while it is typed in: a letter that is a shortcut there is a letter all the same.

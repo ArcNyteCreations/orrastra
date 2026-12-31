@@ -23,7 +23,7 @@ pub struct Stage {
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
     pub push: [f32; 6],
-    began: Instant,
+    pub began: Instant,
     /// Whether a screen reader listens.
     pub listens: bool,
     pub tree: Option<TreeUpdate>,
