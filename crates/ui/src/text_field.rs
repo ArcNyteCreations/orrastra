@@ -217,10 +217,10 @@ impl Ui {
                 !ours && !(k.ctrl && !k.alt && edits.contains(&&*k.key))
             });
             // A key for the window, such as Ctrl+S, means the scene with what was typed. (Ctrl and Alt together write letters.)
-            // Ctrl or Alt going down is no key yet: Ctrl+A starts with it.
-            let held = ["Control", "Alt", "AltGraph", "Super", "Meta"];
+            // Ctrl, Shift or Alt going down is no key yet: Ctrl+Shift+Left starts with them. Nor is Caps Lock.
             let away = |k: &crate::Stroke| {
-                !held.contains(&&*k.key) && (k.ctrl != k.alt || k.key.len() > 1 && k.key.starts_with('F'))
+                let key = !k.is_held() && !k.key.ends_with("Lock");
+                key && (k.ctrl != k.alt || k.key.len() > 1 && k.key.starts_with('F'))
             };
             if over.is_none() && under && !how.lines && !e.editor.is_composing() && self.keys.iter().any(away) {
                 over = Some(Typed::Done);

@@ -572,11 +572,7 @@ impl Inside {
         let Some(what) = self.page.catches.filter(|_| ui.is_open(id)) else {
             return self.page.catches = None;
         };
-        let held = ["Control", "Shift", "Alt", "AltGraph", "Super", "Meta"];
-        let pressed = ui
-            .keys
-            .iter()
-            .position(|k| k.key != "Escape" && !held.contains(&&*k.key));
+        let pressed = ui.keys.iter().position(|k| k.key != "Escape" && !k.is_held());
         if let Some(stroke) = pressed.map(|i| ui.keys.remove(i)) {
             ui.keys.clear();
             let key = stroke.name();
