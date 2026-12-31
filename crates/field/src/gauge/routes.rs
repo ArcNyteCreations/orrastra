@@ -188,10 +188,13 @@ impl Gauge {
                     (at, by) = (back.map(|r| dot(to, r)), by * least);
                 }
                 Node::Least(group) | Node::Without(_, group) => {
-                    if let Some(item) = self.item(*node, *choice, group)
-                        && let Some(copy) = &item.spot
-                    {
-                        (at, by) = (copy.at.inside(at), by * copy.at.size);
+                    if let Some(item) = self.item(*node, *choice, group) {
+                        if let Some(copy) = &item.spot {
+                            (at, by) = (copy.at.inside(at), by * copy.at.size);
+                        }
+                        if matches!(self.nodes[*node as usize], Node::Without(..)) {
+                            by = -by; // what is cut out is outside
+                        }
                     }
                 }
                 _ => {}

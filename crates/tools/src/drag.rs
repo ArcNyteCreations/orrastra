@@ -226,6 +226,11 @@ impl Drag {
                 match self.tool.numbers.iter().position(|n| *n.input == *name) {
                     Some(i) => {
                         let all = value.list().unwrap_or(std::slice::from_ref(&value));
+                        let many = self.tool.numbers[i].follows.many();
+                        if all.len() != many {
+                            let numbers = if many == 1 { "one number" } else { "two numbers" };
+                            return refused(format!("{} takes {numbers} from the hand", setting.name));
+                        }
                         for (typed, value) in self.moved[i].typed.iter_mut().zip(all) {
                             *typed = value.number();
                         }

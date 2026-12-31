@@ -606,3 +606,50 @@ fn an_edge_is_drawn_from_end_to_end() {
     assert_eq!(line.first(), line.last());
     assert!((long_of(&line) - TAU * 0.03).abs() < 1e-4, "{}", long_of(&line));
 }
+
+/// An offset rounds the outside edges, and a round is no side: edges end where it begins, and a face goes on over it.
+#[test]
+fn a_part_made_thicker_keeps_its_edges_and_faces() {
+    let half = [0.1, 0.1, 0.04];
+    let thick = changed(&block("plate", [0.0; 3], half), Change::Offset(0.003), "thick");
+    let all = cut(&thick, block("slot", [0.05, 0.1, 0.04], [0.02, 0.05, 0.01]), "cut");
+    let twin = Twin::new(&all);
+    let edge = grab(&twin, HandleKind::Edge, [0.03, 0.08, 0.043]);
+    let line = twin.line(&edge, 1e-5);
+    let far = line.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+    assert!((far - 0.1).abs() < 2e-5, "it ends at {far}");
+
+    let [y, z] = [0.8, 0.6].map(|part| 0.003 * part);
+    let on_round = [-0.05, -0.1 - y, 0.04 + z];
+    let face = grab(&twin, HandleKind::Face, on_round);
+    assert!(face.out[0][1] < -0.5 && face.out[0][2] > 0.5, "on the round");
+    is_at(&all, &face, face.at);
+    // thicker still, it is on the round as before
+    let more = changed(&block("plate", [0.0; 3], half), Change::Offset(0.004), "thick");
+    let [x, y, z] = face.at;
+    is_at(&more, &face, [x, -0.1 + (y + 0.1) / 0.75, 0.04 + (z - 0.04) / 0.75]);
+
+    // the sides of what was cut out move the other way
+    let plate = block("plate", [0.0; 3], half);
+    let slot = block("slot", [0.05, 0.0, 0.04], [0.04, 0.05, 0.01]);
+    let all = changed(&cut(&plate, slot, "cut"), Change::Offset(0.003), "thick");
+    let corner = [0.013, 0.0, 0.033];
+    is_at(&all, &grab(&Twin::new(&all), HandleKind::Edge, corner), corner);
+}
+
+/// Every three sides near the pointer were tried with each other: 64 bars through one middle took seconds.
+#[test]
+fn a_wheel_of_many_bars_takes_no_longer() {
+    let bar = block("bar", [0.0; 3], [0.15, 0.004, 0.01]);
+    let wheel = changed(&bar, Change::Radial { count: 64, axis: 2 }, "wheel");
+    let (twin, eye) = (Twin::new(&wheel), from_above());
+    let began = Instant::now();
+    for x in [0.0, 0.02] {
+        let found = twin.under(&eye, eye.sees([x, 0.0, 0.01]), 12.0, Kinds::ALL);
+        assert_eq!(found.last().unwrap().handle.of[0].side, "+z");
+    }
+    let took = began.elapsed();
+    assert!(took.as_millis() < 500, "{took:?}");
+    let end = grab(&twin, HandleKind::Edge, [0.15, 0.0, 0.01]);
+    assert_eq!(end.handle.of.len(), 2);
+}

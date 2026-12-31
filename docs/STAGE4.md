@@ -501,6 +501,8 @@ impl Twin {
   Beside a round edge more is seen than past the sharp one, so what hides a handle is asked of the shape as it is drawn.
 - **One list** for hover, click and drag, as in stage 2: a click takes the first, the next click on the same spot the second.
 - It runs in a job, on the shape of the object that the pointer or a pixel within reach of it meets. The last answer stays until the new one is there; a press waits for the answer to *its* place, as clicks do today.
+- **A limit.** Where more than 14 sides come near the pointer, as in the middle of a wheel, those in one plane count once and only the nearest 14 are tried with each other, and after 12,000 questions a look stops. Then points and edges can be missing there, the face never. 64 bars round one middle: 8 ms instead of 1,100 to 2,800.
+- **What an offset or a shell makes round** is no side. An edge ends where the round begins, and a face that was picked on the round stays there.
 - Seams at 0 means: sharp, round, chamfer, columns, stairs and pipe; the bevels of a solid's own edges; bevels on edges picked by hand. Not `Smooth`, not a shell or an offset (their round corners are the shape), not what engraves a line.
 
 **A pick.** `State` gets `parts: Arc<[Anchor]>`, the last one active, beside the objects.
