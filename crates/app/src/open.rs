@@ -237,6 +237,10 @@ impl Open {
         if let Some(what) = all.inside.doing() {
             all.clocks.meter().doing(what);
         }
+        all.clocks.meter().window_took(all.inside.took());
+        if all.inside.ui_of(self.number).access_on {
+            all.clocks.meter().doing("a screen reader listens");
+        }
         if main {
             all.clocks.sent();
             if all.player.is_some() {

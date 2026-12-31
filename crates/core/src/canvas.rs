@@ -361,13 +361,20 @@ pub fn in_file(at: [f32; 2]) -> [f64; 2] {
     std::array::from_fn(|i| f64::from(at[i] / SPREAD[i]))
 }
 
-/// The settings of nodes inside that a group shows on its card: node, setting, and what it is called there.
-pub fn shown_settings(group: &Map) -> Vec<(Name, Name, Option<Name>)> {
-    let all = group.get("params").and_then(Value::list).unwrap_or_default();
+/// The settings of nodes inside that a group shows on its card: node, setting, and what it is called there. Each once, and none
+/// of a node that has left the group, though the file may say so: it shows again when the node comes back.
+pub fn shown_settings(scene: &Scene, group: &Name) -> Vec<(Name, Name, Option<Name>)> {
+    let all = scene
+        .group(group)
+        .and_then(|g| g.get("params")?.list())
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
     let read = |one: &Value| {
         let Value::Map(one) = one else { return None };
-        let (node, setting) = one.text("target")?.split_once('.')?;
-        Some((node.into(), setting.into(), one.text("label").cloned()))
+        let target = one.text("target").filter(|t| seen.insert(Name::clone(t)))?;
+        let (node, setting) = target.split_once('.')?;
+        let within = scene.groups_around(scene.group_of(node)).contains(&group);
+        within.then(|| (node.into(), setting.into(), one.text("label").cloned()))
     };
     all.iter().filter_map(read).collect()
 }
@@ -484,7 +491,8 @@ impl Canvas {
         })
     }
 
-    /// Works out the canvas for a version of a scene. `group` that is gone is the top.
+    /// Works out the canvas for a version of a scene. `group` that is gone is the top. What this comes to read of another part of
+    /// the graph has to be looked at in `with_settings` too.
     pub fn of(scene: &Scene, version: u64, group: Option<&Name>, old: &Canvas, job: &Job) -> Result<Canvas> {
         let group = group
             .and_then(|g| scene.groups().find(|(id, _)| *id == g))
@@ -578,7 +586,7 @@ impl Canvas {
                 let within = inside.get(id).map_or(&[][..], |all| all);
                 let is_muted = |id: &&Name| scene.nodes().get(id).is_some_and(|n| n.muted());
                 card.muted = !within.is_empty() && within.iter().all(is_muted);
-                for (node, setting, label) in shown_settings(all) {
+                for (node, setting, label) in shown_settings(scene, id) {
                     let kind = scene.nodes().get(&node).and_then(|n| scene.kind(n));
                     let setting = kind.and_then(|k| k.setting(&setting));
                     card.rows.extend(rows(&node, setting, label.as_ref()));

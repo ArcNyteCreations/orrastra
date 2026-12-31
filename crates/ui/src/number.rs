@@ -109,6 +109,13 @@ pub(crate) struct Scrub {
     ladder: Option<Ladder>,
 }
 
+impl Scrub {
+    /// Every number that shows it is dragged.
+    pub(crate) fn lit(&self) -> impl Iterator<Item = &Id> {
+        [&self.id].into_iter().chain(&self.along).chain(&self.under)
+    }
+}
+
 /// A column of steps: up and down chooses one, sideways changes the number by it.
 struct Ladder {
     steps: Vec<f64>,
@@ -879,20 +886,20 @@ impl Ui {
         } else {
             [text.replace(' ', ""), bare]
         };
-        let fits = |ui: &mut Ui, text: &str| ui.width(text, Face::Mono, t::SMALL) <= inner.w;
+        // all letters of this face are as wide, so nothing is shaped only to be measured
+        let letter = self.width("0", Face::Mono, t::SMALL);
+        let fits = |text: &str| text.chars().count() as f32 * letter <= inner.w;
         let seen = match () {
-            () if fits(self, &text) => text.clone(),
-            () if how.unit.split && fits(self, &shorter[0]) => shorter[0].clone(),
+            () if fits(&text) => text.clone(),
+            () if how.unit.split && fits(&shorter[0]) => shorter[0].clone(),
             () => {
                 // then fewer places, as many as there is room for
                 let places = shorter[1].split_once('.').map_or(0, |(_, all)| all.len());
                 let rounded = shorter[1].parse::<f64>().ok().and_then(|x| {
                     let mut all = (0..places).rev().map(|places| format!("{x:.places$}"));
-                    all.find(|text| fits(self, text))
+                    all.find(|text| fits(text))
                 });
-                rounded
-                    .filter(|_| !fits(self, &shorter[1]))
-                    .unwrap_or(shorter[1].clone())
+                rounded.filter(|_| !fits(&shorter[1])).unwrap_or(shorter[1].clone())
             }
         };
         let w = self.width(&seen, Face::Mono, t::SMALL).min(inner.w);

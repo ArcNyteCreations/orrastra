@@ -97,6 +97,11 @@ impl Picture {
     pub fn shown(&self) -> Option<&Shown> {
         self.views.first().map(|(shown, _)| shown)
     }
+
+    /// What is drawn around the 3D views, for tests.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
 }
 
 /// What a file is asked for.
@@ -194,6 +199,8 @@ struct Inside {
     /// The keys and buttons that were down last, and when.
     pressed: (String, f64),
     view_area: Rect,
+    /// What each part of the last picture took to make, for the performance log.
+    took: Vec<(&'static str, std::time::Duration)>,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
@@ -475,6 +482,7 @@ impl Window {
                 view_area: Rect::default(),
                 drawn: vec![],
                 number_area: Rect::default(),
+                took: vec![],
                 report: None,
                 form: None,
                 file: None,
@@ -735,6 +743,11 @@ impl Window {
         shown.map(|kept| kept.nodes.canvas.get()).unwrap_or_default()
     }
 
+    /// What each panel of the last picture took to make, and all of it.
+    pub fn took(&self) -> &[(&'static str, std::time::Duration)] {
+        &self.inside.took
+    }
+
     /// What moves now, for the performance log.
     pub fn doing(&self) -> Option<&'static str> {
         let all = &self.inside;
@@ -790,8 +803,9 @@ impl Window {
 
     /// The same for one of the [`Window::windows`].
     pub fn picture_in(&mut self, window: u32, input: Input) -> (Picture, Option<TreeUpdate>) {
-        let theme = self.theme();
+        let (began, theme) = (std::time::Instant::now(), self.theme());
         let (ui, inside) = self.parts(window);
+        inside.took.clear();
         ui.theme = theme;
         ui.begin(input);
         if window == 0 {
@@ -809,6 +823,7 @@ impl Window {
             thumbnails,
             wanted,
         };
+        self.inside.took.push(("a picture", began.elapsed()));
         (picture, access)
     }
 }
