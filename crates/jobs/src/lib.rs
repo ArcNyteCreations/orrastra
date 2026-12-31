@@ -26,6 +26,75 @@ pub enum Urgency {
     Ahead,
 }
 
+/// What people see as the name of a job, and the kind of work it is. Only the kind goes into the performance log, and it is a
+/// text of the program itself: names of files, objects and scripts can't get there.
+pub struct JobName {
+    full: Arc<str>,
+    kind: &'static str,
+}
+
+impl From<&'static str> for JobName {
+    fn from(kind: &'static str) -> JobName {
+        JobName {
+            full: kind.into(),
+            kind,
+        }
+    }
+}
+
+/// "Opening" and a file, for example.
+impl From<(&'static str, &str)> for JobName {
+    fn from((kind, what): (&'static str, &str)) -> JobName {
+        JobName {
+            full: format!("{kind} {what}").into(),
+            kind,
+        }
+    }
+}
+
+/// One that says nothing of its kind.
+impl From<&String> for JobName {
+    fn from(full: &String) -> JobName {
+        JobName {
+            full: full.as_str().into(),
+            kind: "other work",
+        }
+    }
+}
+
+/// What the workers did for a while.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Worked {
+    /// How long they were at each kind of work, all of them together, the longest first.
+    pub kinds: Vec<(&'static str, Duration)>,
+    /// How many pieces of work wait for a worker now.
+    pub waiting: usize,
+    /// How many jobs wait until there is memory for them.
+    pub no_room: usize,
+}
+
+/// What one worker is at, since when, and what it did before that nobody asked for yet.
+#[derive(Default)]
+struct Hands {
+    now: Option<(&'static str, Instant)>,
+    did: Vec<(&'static str, Duration)>,
+}
+
+impl Hands {
+    /// Goes on with something else, or with the same, and counts what it was at until now.
+    fn turn_to(&mut self, next: Option<&'static str>) {
+        let now = Instant::now();
+        if let Some((kind, since)) = self.now {
+            let took = now - since;
+            match self.did.iter_mut().find(|d| d.0 == kind) {
+                Some(d) => d.1 += took,
+                None => self.did.push((kind, took)),
+            }
+        }
+        self.now = next.map(|kind| (kind, now));
+    }
+}
+
 /// The workers. Copies are the same workers.
 #[derive(Clone)]
 pub struct Jobs(Arc<Shared>);
@@ -37,6 +106,8 @@ struct Shared {
     first: [Condvar; 2],
     ended: Condvar,
     threads: usize,
+    /// Each worker's own, so they don't wait for each other.
+    hands: Vec<Mutex<Hands>>,
     budget: Budget,
 }
 
@@ -114,6 +185,7 @@ impl Line {
 /// One piece of long work, as its worker and the window see it.
 pub struct Job {
     pub name: Arc<str>,
+    kind: &'static str,
     /// Must be finished once started, such as saving: closing waits for it.
     pub must: bool,
     urgency: AtomicU8,
@@ -335,12 +407,13 @@ impl Jobs {
             first: Default::default(),
             ended: Condvar::new(),
             threads,
+            hands: (0..threads + 2).map(|_| Mutex::default()).collect(),
             budget: budget.clone(),
         }));
         let only = [Urgency::Window, Urgency::Hand];
-        for least in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)) {
+        for (i, least) in only.into_iter().chain((0..threads).map(|_| Urgency::Ahead)).enumerate() {
             let shared = jobs.0.clone();
-            std::thread::spawn(move || work(&shared, least));
+            std::thread::spawn(move || work(&shared, least, &shared.hands[i]));
         }
         jobs
     }
@@ -348,11 +421,11 @@ impl Jobs {
     /// Does `work` in any case, though nobody waits for it.
     pub fn must<T: 'static>(
         &self,
-        name: &str,
+        name: impl Into<JobName>,
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) {
-        self.add("", name, Urgency::Hand, true, 0, work, after);
+        self.add("", name.into(), Urgency::Hand, true, 0, work, after);
     }
 
     /// Does `work` when a thread is free, then calls `after` with what came of it, unless the job was stopped. A job of the
@@ -360,12 +433,12 @@ impl Jobs {
     pub fn start<T: 'static>(
         &self,
         key: &str,
-        name: &str,
+        name: impl Into<JobName>,
         urgency: Urgency,
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) -> Arc<Job> {
-        self.add(key, name, urgency, false, 0, work, after)
+        self.add(key, name.into(), urgency, false, 0, work, after)
     }
 
     /// The same for a job that will hold `asks` bytes at once. It doesn't begin before there is room for them. What it puts in
@@ -373,11 +446,11 @@ impl Jobs {
     pub fn start_asking<T: 'static>(
         &self,
         asks: u64,
-        name: &str,
+        name: impl Into<JobName>,
         urgency: Urgency,
         work: impl FnOnce(&Arc<Job>) -> Result<T> + Send + 'static,
     ) -> Arc<Job> {
-        self.add("", name, urgency, false, asks, work, |_| {})
+        self.add("", name.into(), urgency, false, asks, work, |_| {})
     }
 
     /// The memory jobs get their shares from. Call [`Jobs::look_again`] when it was made bigger.
@@ -389,7 +462,7 @@ impl Jobs {
     fn add<T: 'static>(
         &self,
         key: &str,
-        name: &str,
+        name: JobName,
         urgency: Urgency,
         must: bool,
         asks: u64,
@@ -397,7 +470,8 @@ impl Jobs {
         after: impl FnOnce(Result<T>) + Send + 'static,
     ) -> Arc<Job> {
         let job = Arc::new(Job {
-            name: name.into(),
+            name: name.full,
+            kind: name.kind,
             must,
             urgency: AtomicU8::new(urgency as u8),
             key: key.into(),
@@ -530,6 +604,31 @@ impl Jobs {
         lock(&self.0.todo).all.values().cloned().collect()
     }
 
+    /// What the workers did since this was asked last.
+    pub fn worked(&self) -> Worked {
+        let mut kinds: Vec<(&'static str, Duration)> = vec![];
+        for hands in &self.0.hands {
+            let mut hands = lock(hands);
+            let now = hands.now.map(|(kind, _)| kind);
+            hands.turn_to(now);
+            for (kind, took) in std::mem::take(&mut hands.did) {
+                match kinds.iter_mut().find(|k| k.0 == kind) {
+                    Some(k) => k.1 += took,
+                    None => kinds.push((kind, took)),
+                }
+            }
+        }
+        kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+        let todo = lock(&self.0.todo);
+        let count = |line: &Line| line.free.len() + line.asking.len();
+        let full = |line: &&Line| line.waits_for_room(&self.0.budget);
+        Worked {
+            kinds,
+            waiting: todo.waiting.iter().map(count).sum(),
+            no_room: todo.waiting.iter().filter(full).map(|line| line.asking.len()).sum(),
+        }
+    }
+
     /// Stops everything, but for what must be finished: that is waited for, so not on the window's thread.
     pub fn end(&self) {
         let mut todo = lock(&self.0.todo);
@@ -550,7 +649,7 @@ impl Shared {
     }
 }
 
-fn work(shared: &Shared, least: Urgency) {
+fn work(shared: &Shared, least: Urgency, hands: &Mutex<Hands>) {
     let more = shared.first.get(least as usize).unwrap_or(&shared.more);
     loop {
         let mut todo = lock(&shared.todo);
@@ -566,7 +665,9 @@ fn work(shared: &Shared, least: Urgency) {
             todo = more.wait(todo).unwrap_or_else(PoisonError::into_inner);
         };
         drop(todo);
+        lock(hands).turn_to(Some(job.kind));
         work(&job);
+        lock(hands).turn_to(None);
     }
 }
 

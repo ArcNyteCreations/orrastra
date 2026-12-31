@@ -75,6 +75,7 @@ jobs:
           $null = $app.Handle
           if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
           Get-Content pictures/trial.txt
+          Copy-Item "$env:LOCALAPPDATA/Orrastra/performance/*.csv" pictures
           dist/orrastra-run.exe --code "print(app.add_cube(), app.version())"
           if ($LASTEXITCODE -ne 0) { throw "a script does not run without a window" }
           if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }

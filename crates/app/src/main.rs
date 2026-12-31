@@ -160,15 +160,17 @@ impl App {
         }
         let to = self.to.clone();
         let now = Instant::now();
+        let clocks = Clocks::start(move || {
+            let _ = to.send_event(What::Beat);
+        });
+        self.desk.log_performance(Some(clocks.meter().clone()));
         self.all = Some(Shared {
             to: self.to.clone(),
             inside,
             checker: Checker::default(),
             clipboard: Clipboard::open(self.to.clone()),
             pastes: 0,
-            clocks: Clocks::start(move || {
-                let _ = to.send_event(What::Beat);
-            }),
+            clocks,
             measured: now,
             began: now,
             asks_file: false,
@@ -316,6 +318,7 @@ impl ApplicationHandler<What> for App {
             }
             What::Painter(_, News::Shown(_)) => {}
             What::Painter(number, News::Lost) => {
+                all.inside.desk().performance().fact("The graphics card was lost");
                 if let Some(open) = self.open.get_mut(&number) {
                     open.loses();
                 }

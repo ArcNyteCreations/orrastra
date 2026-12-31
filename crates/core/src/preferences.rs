@@ -232,6 +232,16 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                 )
             },
         },
+        Preference {
+            part: "System",
+            words: "speed slow record processor cpu gpu usage load file private",
+            setting: switch(
+                "performance_log",
+                "Performance Log",
+                "Write down each second how busy the PC and Orrastra are, to explain slow moments later. It has no names of files or objects and stays on this PC",
+                true,
+            ),
+        },
     ]
 });
 

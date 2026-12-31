@@ -442,9 +442,9 @@ impl Engine {
             did: None,
             began: Instant::now(),
         };
-        let name = match &spec.how {
-            How::Code { kind, .. } => kind.name.clone(),
-            _ => spec.node.clone(),
+        let name: &'static str = match &spec.how {
+            How::Code { kind, .. } => &kind.name,
+            _ => "Nodes",
         };
         let kept = task.kept;
         let work = move |job: &Arc<Job>| {
@@ -468,7 +468,7 @@ impl Engine {
         };
         let few = (PIECE * self.0.jobs.threads() as u64).min(self.0.store.budget().most() / 4);
         let asks = if kept { 0 } else { task.asks.max(few) };
-        let job = self.0.jobs.start_asking(asks, &name, task.urgency, work);
+        let job = self.0.jobs.start_asking(asks, name, task.urgency, work);
         if let Some(until) = task.until {
             job.stop_at(until);
         }

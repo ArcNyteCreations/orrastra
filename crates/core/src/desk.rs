@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The scene's own thread: the one place where the scene changes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -11,15 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use orrastra_jobs::JobName;
 use orrastra_nodes::Engine;
 use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_store::Store;
 
-use crate::commands::{Args, Command, Run, command, switched, unknown};
+use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
-use crate::{Addons, Edit, Folders, Jobs, Python, Reading, Scripts, Urgency, lock, python, reading};
+use crate::{Addons, Edit, Folders, Jobs, PerformanceLog, Python, Reading, Scripts, Urgency, lock, python, reading};
 
 const PICKS: usize = 100; // to go back to
 const MESSAGES: usize = 200; // to read again
@@ -247,6 +248,9 @@ struct Shared {
     kept: Mutex<(u64, Map)>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
+    /// The commands since the performance log asked last: how often each ran, and its longest time.
+    ran: Mutex<BTreeMap<&'static str, (u32, Duration)>>,
+    performance: PerformanceLog,
     store: Store,
     jobs: Jobs,
     engine: Engine,
@@ -311,6 +315,8 @@ impl Desk {
                 kept: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
+                ran: Mutex::default(),
+                performance: PerformanceLog::default(),
                 store,
                 jobs,
                 engine,
@@ -600,6 +606,16 @@ impl Desk {
         lock(&self.shared.slowest).clone()
     }
 
+    /// How busy the PC and this program were, second by second, once [`Desk::log_performance`] began it.
+    pub fn performance(&self) -> &PerformanceLog {
+        &self.shared.performance
+    }
+
+    /// What ran on the scene's thread since this was asked last: each command, how often, and its longest time.
+    pub(crate) fn ran(&self) -> BTreeMap<&'static str, (u32, Duration)> {
+        std::mem::take(&mut *lock(&self.shared.ran))
+    }
+
     /// Ends jobs and scripts. Waits until what is being saved is on disk, so not for the window's thread.
     pub fn close(&self) {
         let (over, done) = channel();
@@ -607,6 +623,7 @@ impl Desk {
             let _ = done.recv(); // a save that was just asked for is a job by now
         }
         self.shared.over.store(true, Ordering::Release);
+        self.performance().end();
         self.python().host().end();
         self.jobs().end();
         self.addons().end();
@@ -635,10 +652,9 @@ impl Desk {
     /// went, and called when it was not stopped.
     pub(crate) fn open_file(&self, path: PathBuf, over: u64, then: impl FnOnce() + Send + 'static) {
         let (desk, from) = (self.clone(), path.clone());
-        let name = format!("Opening {}", file_name(&path));
         self.jobs().start(
             "open",
-            &name,
+            ("Opening", &*file_name(&path)),
             Urgency::Hand,
             move |_| orrastra_scene::open(&from),
             move |scene| {
@@ -706,7 +722,7 @@ impl Desk {
         let (scene, version, opened, name) = (self.whole(state), state.version, state.opened, file_name(&path));
         let (turn, all) = (self.turn(), self.clone());
         self.jobs().must(
-            &format!("Saving {name}"),
+            JobName::from(("Saving", &*name)),
             move |_| all.write(&scene, &to, from.as_deref(), turn),
             move |did| match did {
                 Ok(()) => {
@@ -1109,6 +1125,14 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             desk.tell(&format!("{e:#}"), true);
         }
         let took = began.elapsed();
+        if asked {
+            // a tool of an add-on goes by a name that someone else gave it
+            let own = own_commands().iter().find(|c| *c.id == *id);
+            let id = own.map_or("add-on tool", |c| c.id);
+            let mut ran = lock(&desk.shared.ran);
+            let (times, longest) = ran.entry(id).or_default();
+            (*times, *longest) = (*times + 1, took.max(*longest));
+        }
         {
             let mut slowest = lock(&desk.shared.slowest);
             if took > slowest.0 {
