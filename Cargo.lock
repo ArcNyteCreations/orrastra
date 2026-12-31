@@ -2990,6 +2990,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-strokes"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-scene",
+]
+
+[[package]]
 name = "orrastra-tools"
 version = "0.0.1"
 dependencies = [
