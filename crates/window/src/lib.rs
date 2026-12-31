@@ -37,12 +37,12 @@ use orrastra_core::{
     Ways, Where, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{Name, Scene, Value, is_id};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown};
 
-use crate::side::{is_id, title};
+use crate::side::title;
 
 use files::Files;
 use form::Form;

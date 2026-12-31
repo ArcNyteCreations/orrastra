@@ -8,12 +8,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_core::{CARD_WIDTH, Editor, Job, LINE, NodeCard, Reading, SPREAD, Seen};
 use orrastra_nodes::Wrong;
-use orrastra_scene::{Name, Socket, Value, kind};
+use orrastra_scene::{Name, Socket, Value, is_id, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
 
 use crate::panels::LEAD;
-use crate::{Inside, Worked, is_id};
+use crate::{Inside, Worked};
 
 const TITLE: f32 = LINE + 4.0;
 const WORDS: f32 = 0.5; // smaller than this, words can't be read

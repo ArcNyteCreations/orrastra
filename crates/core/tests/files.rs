@@ -344,3 +344,19 @@ fn a_collection_of_another_scene_comes_in_with_all_that_is_in_it() {
     assert!(now.scene.objects().get(table).unwrap().collections().eq([&**old]));
     assert_eq!(now.scene.called("Leg").count(), 1, "what goes along with the table");
 }
+
+/// Copies of something that was deleted keep their places. Where another node has the name it went by, they must not become that.
+#[test]
+fn what_was_lost_is_not_found_again_in_another_scene() {
+    let from = r#"{"graph": {
+        "nodes": {"dots": {"type": "scatter"}, "copies": {"type": "copy_to_points"}},
+        "links": [{"from": "dots", "out": "geometry", "to": "copies", "in": "points"},
+                  {"from": "ball", "out": "geometry", "to": "copies", "in": "things", "lost": "Ball"}],
+        "objects": {"wood": {"label": "Wood", "node": "copies"}}}}"#;
+    let folder = tempfile::tempdir().unwrap();
+    let copied = copy(&open(folder.path(), "from.orrastra", from), "wood");
+    let now = paste(&open(folder.path(), "to.orrastra", TO), &copied.piece);
+    let lost: Vec<_> = now.scene.wires().filter(|w| w.lost().is_some()).collect();
+    assert_eq!(lost.len(), 1, "it still says what was lost");
+    assert!(now.scene.nodes().get("ball").is_some() && now.scene.nodes().get(&lost[0].from).is_none());
+}

@@ -1981,7 +1981,9 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "libm",
+ "orrastra-field",
  "orrastra-jobs",
+ "orrastra-scene",
  "orrastra-store",
 ]
 
@@ -2013,6 +2015,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "bytemuck",
+ "libm",
  "orrastra-field",
  "orrastra-geometry",
  "orrastra-jobs",
@@ -2080,6 +2083,7 @@ dependencies = [
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-slang",
+ "orrastra-store",
 ]
 
 [[package]]
