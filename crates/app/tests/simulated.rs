@@ -118,8 +118,16 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
             .wrapping_add(1442695040888963407);
         Duration::from_millis((chance >> 32) % 900)
     };
+    // a quick machine has to have something left for the second half
+    let quarter_there = || {
+        let shelf = Shelf::new(&runs);
+        runs.exists() && shelf.look().is_ok() && shelf.keys().len() >= LAST as usize
+    };
     // the program that was started is killed: what it started ends too, once it saved what it had
     for _ in 0..5 {
+        if quarter_there() {
+            break;
+        }
         let mut run = Command::new(RUN)
             .env("ORRASTRA_HOME", here.path())
             .arg(&shot)
@@ -127,7 +135,10 @@ fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(600) + wait());
+        let (started, wait) = (Instant::now(), Duration::from_millis(600) + wait());
+        while started.elapsed() < wait && !quarter_there() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         run.kill().unwrap();
         run.wait().unwrap();
         if runs.exists() {

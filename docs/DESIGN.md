@@ -10,8 +10,9 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
 | `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
-| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory | what the data is |
+| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory, and the limit for the card's | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
+| `levels` | Geometry in levels of detail, for whoever looks at it from somewhere | nodes, scenes, the card |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
@@ -114,7 +115,7 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
-- **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
+- **Whatever the card can't draw as a recipe is drawn from *levels*,** see [Levels of detail](#levels-of-detail): triangles, lines and dots, without colors of their own today.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
@@ -171,7 +172,7 @@ can show one node, each with its own place and origin.
 - **A setting's value at a frame** comes through one place, `nodes::setting_at`. Keys and expressions go in there; it notes the nodes and objects an expression looks at, and a change to those asks again.
 - **Whoever wants something says what and how urgent** (`Engine::want`): under the hand, in view, for a panel, ahead. Only what is wanted is worked out. The next want replaces the last: versions are compared by pointer, on a worker, and only
   new keys are worked out, on all cores. What nobody wants any more is stopped, except in a drag, where it may finish within 0.3 s, so that a slow node shows something under way.
-- **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. The result is the same bytes whatever the number of threads.
+- **One set of threads.** A big node hands out its blocks to the same workers and does pieces of itself, and of nothing else, while it waits, so nothing waits in a circle. One more thread takes only what is under the hand and one only the short jobs that keep the panels up, so neither waits for less urgent jobs to end. What draws and what takes input go before them (`gpu::go_first`), or with every core at work a picture would wait for its turn. The result is the same bytes whatever the number of threads.
 - **Results come in one at a time.** What is not there yet shows the last one, marked as old. A box and the counts are kept beside a result, with a key of their own, and are read without loading it.
 - **An object that changes together with its shape** (joined, cut, applied, made its own) is shown as it was until the new shape is there, and all others with it, for a tenth of a second at most. After that everything else goes on, and that object keeps the shape it had.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
@@ -203,8 +204,7 @@ can show one node, each with its own place and origin.
 - **Chance** is NumPy's generator (`geometry/random.rs`), number for number, checked against what the old app drew. For many rows each block jumps to its own place in the row of numbers.
 - **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
   stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
-- **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
-  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
+- **In the view** faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. A geometry that can't be read is not drawn, and the others are.
 - **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
 
 ## Memory and disk
@@ -216,6 +216,7 @@ can show one node, each with its own place and origin.
     One that asked for nothing at the start gets none while a job at least as urgent waits for room.
   - The pieces of a big node work under its share and never ask themselves.
   - Beside the budget are the recipe, the steps to undo and what the panels read. A test holds the whole process to the budget and 300 MB.
+  - Memory comes from `mimalloc`, which keeps some of what is let go for the next. Windows' own is slow with pieces that come and go: workers waited for each other, and a dragged number showed a quarter to a fifteenth of the shapes. `memory::tidy` has it give back what is free, soon after work ends, and during it each time an eighth of the budget came free.
 - **Blocks that were not used for longest go to the disk** and come back when somebody reads them.
 - **The disk is a cache in the person's own folder** (`store/src/disk.rs`), 100 GB at most until they set another limit. Blocks go into *packs* of 64 MB at most, one after the other, each with its length and sum. A torn end costs its
   last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
@@ -225,6 +226,23 @@ can show one node, each with its own place and origin.
   pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
 - **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
+## Levels of detail
+
+- **Geometry is looked at as a tree of *patches*** (`crates/levels`). Each has the box around what it stands for, a mesh, and how far that mesh is from the real surface. The last ones of each branch are the geometry itself, 4,096 triangles at most; one above others
+  has a mesh made from theirs, a quarter as fine. Copies are patches with a list of places, and what stands there has levels of its own. So a town costs its houses and its places, not their product, and from far away many copies in one patch are one plain mesh.
+- **A plain mesh of a crowd is some of its copies, made larger** (`levels/make.rs`, `some_of`): evenly spread over the place, and together as wide as all were, so the ground stays as covered and the picture as bright. Making one mesh of all and then simplifying it loses what is small first, and the ground shines through.
+- **Levels are made once for each geometry,** in a job, a few patches at a time, whatever its size, and are blocks of the store: they count in the budget for memory and go to the disk like anything else. What took long to make is kept on the disk for the next time, once nothing has changed for 2 s.
+- **Which copies lie together depends only on their places,** and is remembered for the last few crowds of up to 8 million (`Maker::order`). A hand that drags a number changes how copies look far more often than where they are, and then only their patches are made anew.
+- **The view draws what the camera can see** (`view/choose.rs`): patches outside the picture are left out, and one whose mesh is less than half a pixel from the real surface is drawn as it is. Else those it stands for are, once the card has them; until then the plainer one stays, so
+  there is never a hole. What counts most in the picture comes first. Jobs read it, from the disk if need be, and lay it out where the card copies it from (`Pool::get_ready`), so whoever draws copies nothing and waits for no disk. At most 32 MB are on their way at a time.
+- **A shape that changes stays as it was until the new one is all there** (`Settles::drawn`), and all that changed with it, for 3 seconds at most. The next one is then the newest there is; one that is on its way is finished first. Where both together find no room, the whole view gets coarser until they do. No picture of a drag shows a shape in part.
+- **So that it follows the hand,** a changing shape of which more than 48 MB are missing comes plainer: the whole view alike, up to three pixels off (`SOON`). It stays so until the hand rests, so that it doesn't change back and forth.
+- **What the card has of a shape that is gone** makes room first, but never what this picture needs: a hand that goes back gives the same shape again, in blocks of its own.
+- **While the view moves or a shape changes** a mesh may be a pixel off. The rough picture that comes before each (`Viewer::draw_quickly`) has shapes as much plainer as its pixels are larger, three pixels off at most. The finer ones, and all pixels of a shape that changed, come after 0.15 s in which nothing at all moves, or after 3 s while a hand goes on: it soon asks for the next shape, and the view would flicker between rough and sharp. A changing shape that was drawn with fewer pixels goes on so, unless all of them are surely quick enough. When a picture with fewer pixels promised too much, the window remembers by how much (`ViewPen`), or it would go back and forth between two sizes.
+- **Where a coarse patch meets a finer one** each has a *hem*: its edge goes on a little outward and down, by what it may be off, and closes the gap.
+- **The card has a limit** (`store::CardMemory`): three quarters of what the driver says is free, or less if the person says so (`card_limit`), shared evenly by all windows. When a picture needs more, everything in it gets plainer, step by step, until it fits; Memory and Disk says so. Patches of a shape that nobody has any more make room before a new piece of the card's memory is taken. When enough is free, but only in gaps that are too small, what lies there is moved together (`Pool::gather`). The memory is taken 16 MB at a time, the last piece as large as the limit leaves; when the limit drops, the smallest piece that is enough goes, so with a limit of a few of them a small drop can cost a step or two of detail for a moment. At rest the picture is the same whatever the camera did before.
+- **A click asks the geometry itself,** never a plainer stand-in (`view/meet.rs`).
+
 ## Shapes
 
 - **A shape is a recipe** (`field::Shape`): solids, sweeps, smooth surfaces, joins of joins with their seams, and changes of a whole shape (offset, shell, mirror, copies, bends, reliefs, any matrix). It never changes, and what two shapes have in common is there once. There can be any number of steps, one after
@@ -267,6 +285,7 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **A bake** is a list of frames under its own sum, and the end names it (`baked`). It plays whatever changes in the scene, until *Free Bake*. *Free Bake* and undo delete nothing.
 - **Rows have ids for life,** also those born in a step (`Step::ids_before`), so what hangs on a particle stays with it.
 - **Left on the drive** is 1 GB at least: then a simulation stops and says so.
+- **From the menus alone:** *Add > Zone > simulation* with an object picked puts both ends between the object and what it shows, and a step that works on a world (`Reads::Step`, `Reads::World`) then goes inside, before the end.
 
 ## The node editor
 
@@ -278,6 +297,8 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
 - **Who takes a press first:** what is held, then the overview, then the fields on the cards, then the canvas.
 - **Each node editor has its own place, zoom and open group** (`window::Nodes`, kept per panel). What they share is in `window::Canvases`: the node on show, *Auto*, and what is asked of the engine, because it has one list "cards" for all of them.
+- **A tag over a card says which object shows it** (`window/nodes/shown.rs`), and "Not shown yet" stands over the end of a chain when the object shows a node before it: a click has the object show it (`show_node`). Tags are found once for each version, for the cards on screen.
+- **Screen readers hear a card's name and type.** Its id is only the author id, which tests find cards by.
 - **A lost input keeps its place:** where a copy's thing was deleted, its line says what is gone, and the next wire goes there.
 - **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
@@ -308,6 +329,8 @@ As the old app's, for data and nodes. For pictures it is still open.
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
+
+- **What is added has a place to go** (`core::commands::steps`). `adding` says what a type of node is for what is picked: a *step* goes on the wire to the end of what the object shows, and the object shows it (`add_step`); what makes a shape from nothing becomes an object (`add_object`); the rest lies loose in the node editor, and a message says so. The search, the Add menu and assets go by it everywhere but in the node editor, where a node is just added. Objects that share the shape all show the step. Where the types don't fit, it is refused with the node to add first.
 
 ## Settings and numbers
 
@@ -348,7 +371,7 @@ Only one thing can be open over the window (`Ui::open`), so a menu that leads to
 
 **Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
 
-**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+**What a person is told** goes through `Desk::tell`, with a green check mark for what was done, or `Desk::note` for what only is to be known. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
 mouse as a box, so whoever writes a good tooltip has written the help.
 
 ## Jobs

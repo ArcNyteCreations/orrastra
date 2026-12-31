@@ -800,8 +800,21 @@ impl Inside {
             && !in_sight
                 .into_iter()
                 .any(|((switch, ..), on)| *switch == "selectable" && on);
+        // locks on its own numbers, that hold it against tools
+        let held = object.map_or(vec![], |o| {
+            let on = |id: &str| {
+                let lock = o.setting(id).and_then(Value::list);
+                lock.is_some_and(|all| all.contains(&Value::Bool(true)))
+            };
+            let all = [
+                ("lock_location", "location"),
+                ("lock_rotation", "rotation"),
+                ("lock_scale", "scale"),
+            ];
+            all.into_iter().filter(|(id, _)| on(id)).map(|(_, name)| name).collect()
+        });
         // a long name is cut before the marks behind it, not under them
-        let marks = 18.0 * (f32::from(note.is_some()) + f32::from(locked));
+        let marks = 18.0 * (f32::from(note.is_some()) + f32::from(locked) + f32::from(!held.is_empty()));
         let gap = if marks > 0.0 { 4.0 } else { 0.0 };
         let room = rect(inner.x, inner.y, (inner.w - marks - gap).max(0.0), inner.h);
         let w = ui.label(room, &label, face, t::BODY, color);
@@ -831,6 +844,21 @@ impl Inside {
                 id.and("is locked"),
                 Role::Label,
                 &format!("Locked, {label}"),
+                mark,
+                |_| (),
+            );
+            after += 18.0;
+        }
+        if !held.is_empty() {
+            let mark = rect(after, inner.y, 18.0, inner.h);
+            ui.icon(mark, "pinned", 14.0, t::AMBER);
+            let what = held.join(", ");
+            let about = format!("Held in place\nIts {what} is locked, all or in part. Locks are in the settings");
+            ui.tip(id.and("held"), mark, ui.over(mark), &about);
+            ui.say(
+                id.and("held"),
+                Role::Label,
+                &format!("Locked {what}, {label}"),
                 mark,
                 |_| (),
             );
@@ -881,7 +909,7 @@ impl Inside {
         }
         if row.kind == RowKind::Light {
             if touch.clicked || touch.right {
-                self.desk.tell(LIGHTS, false);
+                self.desk.note(LIGHTS);
             }
             return;
         }

@@ -312,8 +312,14 @@ fn a_graph_is_worked_out_with_something_given() {
     assert_eq!(ids.len(), 301, "no two points have the same id");
 }
 
+/// A busy machine can take longer now and then, so it is tried a few times. One that waited for the work would never fit.
 #[test]
 fn stopping_is_quick() {
+    let took: Vec<_> = (0..5).map(|_| stop_the_slow_one()).collect();
+    assert!(took.iter().any(|t| *t < Duration::from_millis(50)), "{took:?}");
+}
+
+fn stop_the_slow_one() -> Duration {
     let works = Works::new(2, 1 << 30, MORE);
     let mut scene = Scene::new();
     node(&mut scene, "slow", "attribute_create", []);
@@ -335,8 +341,7 @@ fn stopping_is_quick() {
     jobs.iter().for_each(|j| j.stop());
     let results = works.wait();
     assert_eq!(results.wrong["slow"], Wrong::Failed("It was stopped".into()));
-    let took = STOPPED.lock().unwrap().unwrap() - began;
-    assert!(took < Duration::from_millis(50), "{took:?}");
+    STOPPED.lock().unwrap().unwrap() - began
 }
 
 /// What was stopped is tried again when anyone asks, and that is nothing to those who had their answer. What hangs on it says

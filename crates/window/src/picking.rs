@@ -309,7 +309,7 @@ impl Inside {
                     self.front = self.window; // it is shown there
                     ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("object menu")));
                 }
-                What::List if found.is_empty() => self.desk.tell("There is nothing under the mouse to pick", false),
+                What::List if found.is_empty() => self.desk.note("There is nothing under the mouse to pick"),
                 What::List => {
                     self.picking.list = found;
                     let [x, y] = ui.mouse().unwrap_or_default();

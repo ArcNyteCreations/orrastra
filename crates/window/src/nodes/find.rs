@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Canvas, Search, in_file};
+use orrastra_core::{Canvas, Search, in_file, more_words, zone_of};
 use orrastra_nodes::codes;
 use orrastra_scene::{Name, NodeKind, Scene, Value, kinds};
 use orrastra_ui::accesskit::{Action, Role};
@@ -83,6 +83,15 @@ fn takes(kind: &NodeKind, pull: &Pull) -> bool {
     all.iter().any(|s| s.carries == pull.carries)
 }
 
+/// Where a held wire goes, as commands take it.
+fn ends(pull: &Pull) -> [(&'static str, Value); 2] {
+    let [node, socket] = [&pull.node, &pull.socket].map(|n| Value::Text(n.clone()));
+    match pull.output {
+        true => [("source", node), ("output", socket)],
+        false => [("target", node), ("input", socket)],
+    }
+}
+
 /// The types that fit, best first.
 fn types(scene: &Scene, search: &Search, pull: Option<&Pull>, recent: &[Name], more: bool) -> Vec<Line> {
     let assets = scene.assets();
@@ -90,6 +99,9 @@ fn types(scene: &Scene, search: &Search, pull: Option<&Pull>, recent: &[Name], m
     let all = own.chain(kinds().iter().map(|k| (k, "", false)));
     let ready = |id: &str| codes().any(|c| c.of == id);
     let mut found: Vec<(usize, Line)> = vec![];
+    // both ends of a zone come together, unless only one is missing
+    let one_end = pull.is_some_and(|p| *p.carries == *"zone");
+    let all = all.filter(|(k, ..)| one_end || zone_of(&k.id).is_none());
     for (kind, help, asset) in all.filter(|(k, ..)| pull.is_none_or(|p| takes(k, p))) {
         let later = !asset && !ready(&kind.id);
         let of = if asset {
@@ -97,7 +109,8 @@ fn types(scene: &Scene, search: &Search, pull: Option<&Pull>, recent: &[Name], m
         } else {
             kind.group.replace('_', " ")
         };
-        let Some(mut rate) = search.rate(&kind.name, &format!("{of} {} {help}", kind.id)) else {
+        let Some(mut rate) = search.rate(&kind.name, &format!("{of} {} {help} {}", kind.id, more_words(&kind.id)))
+        else {
             continue;
         };
         if search.is_empty() {
@@ -119,11 +132,20 @@ fn types(scene: &Scene, search: &Search, pull: Option<&Pull>, recent: &[Name], m
     }
     if more {
         let others = [
-            ("For Each Zone", "zone, once for each piece", Makes::Zone("each")),
-            ("Repeat Zone", "zone, many times", Makes::Zone("repeat")),
+            (
+                "Simulation Zone",
+                "simulate: zone, from frame to frame",
+                Makes::Zone("simulation"),
+            ),
+            ("For Each Zone", "loop: zone, once for each piece", Makes::Zone("each")),
+            ("Repeat Zone", "loop: zone, many times", Makes::Zone("repeat")),
             ("Note", "a text on the canvas", Makes::Note),
         ];
-        for (name, more, makes) in others {
+        let fits = |makes: &Makes| match pull {
+            None => true,
+            Some(pull) => matches!(makes, Makes::Zone(_)) && matches!(&*pull.carries, "geometry" | "objects"),
+        };
+        for (name, more, makes) in others.into_iter().filter(|o| fits(&o.2)) {
             let line = Line {
                 name: name.into(),
                 more: more.into(),
@@ -205,13 +227,12 @@ impl Inside {
             }
             _ if finder.listed.as_ref() == Some(&listed) => {}
             What::Add(pull) => {
-                let more = pull.is_none();
                 finder.lines = types(
                     scene,
                     &Search::new(&finder.text),
                     pull.as_ref(),
                     &self.canvases.recent,
-                    more,
+                    true,
                 )
                 .into();
                 finder.listed = Some(listed);
@@ -339,17 +360,14 @@ impl Inside {
             (Makes::Type(of), What::Add(pull)) => {
                 self.used(&of);
                 let mut args = vec![("type", text(&of)), ("group", group)];
-                if let Some(pull) = pull {
-                    args.extend(if pull.output {
-                        [("source", text(&pull.node)), ("output", text(&pull.socket))]
-                    } else {
-                        [("target", text(&pull.node)), ("input", text(&pull.socket))]
-                    });
-                }
+                args.extend(pull.iter().flat_map(ends));
                 self.carry_new(ui, "add_node", args, finder.at);
             }
-            (Makes::Zone(kind), _) => {
-                let args = vec![("kind", kind.into()), ("group", group)];
+            (Makes::Zone(kind), what) => {
+                let mut args = vec![("kind", kind.into()), ("group", group)];
+                if let What::Add(Some(pull)) = &what {
+                    args.extend(ends(pull));
+                }
                 self.carry_new(ui, "create_zone", args, finder.at);
             }
             (Makes::Note, _) => {

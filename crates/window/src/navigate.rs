@@ -258,7 +258,7 @@ impl Inside {
                     }
                     None => {
                         (view.through, view.camera) = (None, through.before);
-                        self.desk.tell("The object this view looked through is gone", false);
+                        self.desk.note("The object this view looked through is gone");
                     }
                 }
             }
@@ -276,7 +276,7 @@ impl Inside {
                 }
                 view.follows = at.map(|at| (object, Some(at)));
                 if at.is_none() {
-                    self.desk.tell("The object this view went along with is gone", false);
+                    self.desk.note("The object this view went along with is gone");
                 }
             }
         }
@@ -360,7 +360,7 @@ impl Inside {
                     1 => format!("{name} is so far away that it is left out. Pick it and frame it to see it"),
                     n => format!("{name} and {} more are so far away that they are left out", n - 1),
                 };
-                self.desk.tell(&text, false);
+                self.desk.note(&text);
                 let mut near = parts.clone();
                 near.all = near
                     .all

@@ -100,6 +100,7 @@ impl<T: Send + 'static> Painter<T> {
         ));
         let mine = shared.clone();
         std::thread::Builder::new().name("draws".into()).spawn(move || {
+            crate::go_first();
             // A panic would end this thread without a word, and leave a window that never changes again.
             let did = catch_unwind(AssertUnwindSafe(|| keep_painting(screen, prepare, &mine, &tell)));
             let did = did.unwrap_or_else(|_| Err(anyhow!("Drawing the window broke")));

@@ -88,7 +88,7 @@ impl Inside {
             }
         };
         self.sight.asks = None;
-        self.desk.tell(&text, false);
+        self.desk.note(&text);
     }
 
     /// Whether some of an object is in one of the views just drawn. None when there is nothing to go by.

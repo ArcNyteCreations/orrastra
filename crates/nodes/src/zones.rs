@@ -98,7 +98,7 @@ fn geometry(data: Data) -> Option<Geometry> {
 fn zone(call: &Call) -> Result<Option<(orrastra_scene::Name, Zone)>> {
     let upstream = call.upstream();
     let start = upstream.from("zone").ok_or_else(|| {
-        anyhow!("It has no start. Wire the zone of a start into it, or add both together with Loops in the Add menu")
+        anyhow!("It has no start. Wire the zone of a start into it, or add both together: Add > Zone")
     })?;
     Ok(match upstream.work("zone", [])?.into_iter().next() {
         Some(Data::Zone(zone)) => Some((start, zone)),

@@ -3,6 +3,8 @@
 
 mod stage;
 
+use std::time::{Duration, Instant};
+
 use orrastra_core::{Args, Desk, Preferences};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event};
@@ -367,6 +369,66 @@ fn a_view_that_moves_is_drawn_once() {
         let again = camera.again.expect("nobody knows yet whether it is a rough one");
         assert!(again.as_millis() > 50, "again after {again:?}");
     }
+}
+
+/// While someone drags a number of a large shape, each new one was drawn roughly, then sharply, then the next roughly: it flickered.
+/// It stays rough until the hand rests.
+#[test]
+fn a_heavy_view_does_not_flicker_while_the_hand_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("crowd.orrastra");
+    let text = r#"{"graph": {"nodes": {
+        "box": {"type": "box_mesh", "params": {"size": [0.5, 0.5, 0.5]}},
+        "places": {"type": "grid", "params": {"size": [200, 200, 0], "rows": 200, "columns": 200}},
+        "crowd": {"type": "instance_on_points"}},
+        "links": [{"from": "places", "out": "geometry", "to": "crowd", "in": "points"},
+            {"from": "box", "out": "geometry", "to": "crowd", "in": "things"}],
+        "objects": {"crowd": {"node": "crowd"}}}}"#;
+    std::fs::write(&file, text).unwrap();
+    let mut s = Stage::new();
+    s.window
+        .desk()
+        .run("load_scene", [("path", file.to_str().unwrap().into())]);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    s.window.look().view_mut().camera.distance = 130.0;
+    let has_all = |s: &mut Stage| {
+        let picture = s.step(vec![]);
+        let shape = picture.shown().and_then(|v| Some(v.parts.all.first()?.shape.clone()));
+        shape.is_some_and(|shape| !shape.bodies.is_empty() && !shape.partly)
+    };
+    let began = Instant::now();
+    while !has_all(&mut s) {
+        assert!(began.elapsed() < Duration::from_secs(60), "the shape never came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (picture, size) = (s.step(vec![]), s.size);
+    camera.whole(&picture, size);
+    // how much the pixels in the middle differ from their neighbours: a rough picture is a blur
+    let detail = |picture: &[u8]| -> u64 {
+        let row = |y: usize| (500..900).map(move |x| (y * 1440 + x) * 4);
+        let differ = |at: usize| u64::from(picture[at].abs_diff(picture[at + 4]));
+        (300..600).flat_map(row).map(differ).sum()
+    };
+    let mut seen = vec![];
+    for value in 0..4 {
+        let args = [
+            ("node", "places".into()),
+            ("param", "columns".into()),
+            ("value", Value::from(190 + value)),
+        ];
+        s.window.desk().run("set_node_param", args);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(700) {
+            // the window has something new each time, as when the mouse moves
+            seen.push(detail(&camera.take(&mut s)));
+        }
+    }
+    let sharper = seen.windows(2).filter(|two| two[1] > two[0] * 3 / 2).count();
+    assert_eq!(sharper, 0, "{seen:?}");
+    let picture = s.step(vec![]);
+    let rests = detail(&camera.whole(&picture, size));
+    assert!(rests > *seen.iter().max().unwrap() / 2, "{rests}, {seen:?}");
 }
 
 /// Smooth edges take the card's time while nothing moves in the view, and letters came three times later when one typed then.
