@@ -105,7 +105,7 @@ impl Inside {
         }
         ui.again(0.5);
         let (scene, engine) = (self.now.scene.clone(), self.desk.engine().clone());
-        let version = (self.now.version, engine.number());
+        let version = (self.now.version, engine.number(), self.time().frame.to_bits());
         let work = move |_: &_, _: &Job| Ok(heaviest(&scene, &engine));
         self.memory.heavy.keep_up(&self.desk, "Biggest results", version, work);
         let heavy = self.memory.heavy.get();

@@ -9,10 +9,10 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::value::{group, quoted};
-use crate::{Collection, Map, Name, Object, Table, V3, Value, steps};
+use crate::{Action, Collection, Map, Name, Object, Table, V3, Value, actions, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
@@ -28,14 +28,18 @@ pub(crate) static WRITER: LazyLock<String> =
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     top: Map,   // the file's own entries in their order; "graph" only marks its place
-    graph: Map, // the same for the graph; "nodes", "links", "objects" and "collections" mark theirs
+    graph: Map, // the same for the graph; "nodes", "links", "objects", "collections" and "actions" mark theirs
     nodes: Table<Node>,
     objects: Table<Object>,
     collections: Table<Collection>,
+    actions: Table<Action>,
     // each finds objects: from their node, their parent, their label
     of_node: Pairs,
     of_parent: Pairs,
     of_label: Pairs,
+    // who uses an action
+    acts: Pairs,
+    node_acts: Pairs,
     wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
 }
@@ -138,13 +142,22 @@ impl Node {
         self.all.map("params")?.get(name)
     }
 
-    /// Whether any setting changes by itself: with keys, or by an expression.
-    pub fn driven(&self) -> bool {
-        crate::objects::driven(&self.all).next().is_some()
+    /// The keys it uses.
+    pub fn action(&self) -> Option<&Name> {
+        self.all.text("action")
     }
 
-    pub fn is_driven(&self, setting: &str) -> bool {
-        crate::objects::is_driven(&self.all, setting)
+    /// Changes anything the file says about it, but for its type.
+    pub fn set_all(&mut self, name: &str, value: Value) {
+        debug_assert!(name != "type");
+        match value {
+            Value::Null => drop(self.all.take(name)),
+            value => self.all.set(name, value),
+        }
+    }
+
+    pub fn has_expression(&self, setting: &str) -> bool {
+        crate::objects::has_expression(&self.all, setting)
     }
 
     pub fn locked(&self, setting: &str) -> bool {
@@ -210,7 +223,7 @@ impl Scene {
             bail!("it holds no scene");
         };
         // Scenes written by hand have no header, and are read as the newest format.
-        if let Some(header) = top.map("format") {
+        if let Some(header) = top.map("format").cloned() {
             let version = header.get("version").and_then(Value::number).unwrap_or(0.0) as i64;
             match header.text("name").map(|n| &**n) {
                 Some(NAME) => {}
@@ -226,8 +239,12 @@ impl Scene {
                     );
                     top = steps::from_old_app(top);
                     top.set("format", Value::Null); // what the old app said about itself is over; its place in the file stays
+                    top = steps::up_from(top, 1);
                 }
                 _ => bail!("it is not a scene"),
+            }
+            if header.text("name").is_some_and(|n| **n == *NAME) {
+                top = steps::up_from(top, version);
             }
         }
         let mut scene = Scene::default();
@@ -235,7 +252,7 @@ impl Scene {
             if let Some(Value::Map(nodes)) = graph.get("nodes") {
                 for (name, node) in nodes.iter() {
                     let node = Node::read(node.clone()).with_context(|| format!("node {name}"))?;
-                    scene.nodes.set(name, node);
+                    scene.put_node(name, node);
                 }
                 graph.set("nodes", Value::Null);
             }
@@ -247,6 +264,15 @@ impl Scene {
                     scene.put_object(name, Object::read(object.clone()));
                 }
                 graph.set("objects", Value::Null);
+            }
+            if let Some(Value::Map(actions)) = graph.get("actions") {
+                for (name, action) in actions.iter() {
+                    let Value::Map(action) = action else {
+                        bail!("action {name} is not a group of settings");
+                    };
+                    scene.actions.set(name, Action::read(action.clone()));
+                }
+                graph.set("actions", Value::Null);
             }
             if let Some(collections) = graph.get("collections") {
                 let Value::Map(collections) = collections else {
@@ -357,6 +383,14 @@ impl Scene {
                             Value::Map(object.all().clone()).write_to(out, level);
                         });
                     }
+                    ("actions", Value::Null) => {
+                        let all = self.actions.in_order();
+                        group(out, level, ['{', '}'], all.into_iter(), |out, (name, action), level| {
+                            quoted(out, name);
+                            out.push_str(": ");
+                            Value::Map(action.all().clone()).write_to(out, level);
+                        });
+                    }
                     ("collections", Value::Null) => {
                         let all = self.collections.in_order();
                         group(out, level, ['{', '}'], all.into_iter(), |out, (name, one), level| {
@@ -401,6 +435,36 @@ impl Scene {
     /// The things in the scene, by id.
     pub fn objects(&self) -> &Table<Object> {
         &self.objects
+    }
+
+    /// The keys of everything, by id.
+    pub fn actions(&self) -> &Table<Action> {
+        &self.actions
+    }
+
+    /// The objects that use an action.
+    pub fn objects_acting(&self, action: &str) -> impl Iterator<Item = &Name> {
+        second(&self.acts, action)
+    }
+
+    /// The nodes that use an action.
+    pub fn nodes_acting(&self, action: &str) -> impl Iterator<Item = &Name> {
+        second(&self.node_acts, action)
+    }
+
+    /// Which settings of a node or an object change by themselves: with keys, or by an expression. `all` is what the file says
+    /// about it.
+    pub fn driven<'a>(&'a self, all: &'a Map) -> Vec<&'a str> {
+        let action = all.text("action").and_then(|a| self.actions.full(a)).map(|(_, a)| a);
+        let mut driven: Vec<&str> = action.map(Action::settings).unwrap_or_default();
+        for (path, _) in all.map("expr").into_iter().flat_map(|e| e.iter()) {
+            let setting = actions::setting_of(path);
+            if !driven.contains(&setting) {
+                driven.push(setting);
+            }
+        }
+        driven.sort_unstable();
+        driven
     }
 
     /// The objects that show what this node makes.
@@ -525,9 +589,15 @@ impl Scene {
         all
     }
 
-    /// How big an object is along its own axes, its parents left out. None where that takes working the shape out.
+    /// How big an object is along its own axes, its parents left out. None where that takes working the shape out, as with keys on
+    /// it.
     pub fn dimensions(&self, object: &Object) -> Option<V3> {
-        let (low, high) = self.bounds(object.node()?)?;
+        let node = object.node()?;
+        let (low, high) = self.bounds(node)?;
+        let mut steps = self.steps(node, 100).into_iter().filter_map(|n| self.nodes.get(&n));
+        if steps.any(|n| !self.driven(n.all()).is_empty()) {
+            return None;
+        }
         let own = object.transform();
         let turn = own.from_shape().turn;
         let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
@@ -549,6 +619,9 @@ impl Scene {
         apart(self.nodes.iter(), other.nodes.iter(), |name| {
             all.insert(name.clone());
         });
+        apart(self.actions.iter(), other.actions.iter(), |action| {
+            all.extend(self.nodes_acting(action).cloned());
+        });
         let (ours, theirs) = (&self.wires.into, &other.wires.into);
         apart(ours.into_iter(), theirs.into_iter(), |(node, _)| {
             all.insert(node.clone());
@@ -560,7 +633,29 @@ impl Scene {
 
     pub fn set_node(&mut self, name: &str, node: Node) {
         self.has("nodes");
+        self.put_node(name, node);
+    }
+
+    fn put_node(&mut self, name: &str, node: Node) {
+        let old = self.nodes.get(name).and_then(|n| n.action().cloned());
+        let new = node.action().cloned();
         self.nodes.set(name, node);
+        if old != new {
+            let name = self.nodes.name(name).expect("just put in").clone();
+            old.map(|old| self.node_acts.remove_cow(&(old, name.clone())));
+            new.map(|new| self.node_acts.insert_cow((new, name), ()));
+        }
+    }
+
+    /// Writes keys down, or takes them away.
+    pub fn set_action(&mut self, id: &str, action: Option<Action>) {
+        match action {
+            Some(action) => {
+                self.has("actions");
+                self.actions.set(id, action);
+            }
+            None => drop(self.actions.remove(id)),
+        }
     }
 
     pub fn set_object(&mut self, id: &str, object: Object) {
@@ -591,11 +686,15 @@ impl Scene {
             object.node().cloned(),
             object.parent().cloned(),
             object.label().cloned(),
+            object.action().cloned(),
         ];
-        for (all, first) in [&mut self.of_node, &mut self.of_parent, &mut self.of_label]
-            .into_iter()
-            .zip(new)
-        {
+        let all = [
+            &mut self.of_node,
+            &mut self.of_parent,
+            &mut self.of_label,
+            &mut self.acts,
+        ];
+        for (all, first) in all.into_iter().zip(new) {
             if let Some(key) = first.map(|f| (f, id.clone()))
                 && all.get(&key).is_none()
             {
@@ -613,9 +712,21 @@ impl Scene {
     fn forget(&mut self, id: &str, new: Option<&Object>) {
         let Some((id, old)) = self.objects.full(id) else { return };
         let id = id.clone();
-        let ends = |o: &Object| [o.node().cloned(), o.parent().cloned(), o.label().cloned()];
+        let ends = |o: &Object| {
+            [
+                o.node().cloned(),
+                o.parent().cloned(),
+                o.label().cloned(),
+                o.action().cloned(),
+            ]
+        };
         let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
-        let all = [&mut self.of_node, &mut self.of_parent, &mut self.of_label];
+        let all = [
+            &mut self.of_node,
+            &mut self.of_parent,
+            &mut self.of_label,
+            &mut self.acts,
+        ];
         for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new
                 && let Some(old) = old
@@ -652,6 +763,11 @@ impl Scene {
 
     /// Removes a node with its wires.
     pub fn remove_node(&mut self, name: &str) {
+        if let Some((name, node)) = self.nodes.full(name)
+            && let Some(action) = node.action()
+        {
+            self.node_acts.remove_cow(&(action.clone(), name.clone()));
+        }
         self.nodes.remove(name);
         let gone: Vec<_> = Wires::of(&self.wires.into, name)
             .chain(Wires::of(&self.wires.from, name))

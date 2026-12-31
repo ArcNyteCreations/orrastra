@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::actions::setting_of;
 use crate::matrix::{Order, Rotation, STILL, Turn, V3};
 use crate::{Kind, Map, Name, Range, Setting, Value};
 
@@ -105,6 +106,11 @@ impl Object {
     /// The node that makes its shape. None for an empty.
     pub fn node(&self) -> Option<&Name> {
         self.all.text("node")
+    }
+
+    /// The keys it uses.
+    pub fn action(&self) -> Option<&Name> {
+        self.all.text("action")
     }
 
     pub fn parent(&self) -> Option<&Name> {
@@ -231,8 +237,8 @@ impl Object {
         to
     }
 
-    pub fn is_driven(&self, setting: &str) -> bool {
-        is_driven(&self.all, setting)
+    pub fn has_expression(&self, setting: &str) -> bool {
+        has_expression(&self.all, setting)
     }
 
     pub fn locked(&self, setting: &str) -> bool {
@@ -242,24 +248,12 @@ impl Object {
     pub fn lock(&mut self, setting: &str, on: bool) {
         lock(&mut self.all, setting, on);
     }
-
-    /// Whether any setting changes by itself: with keys, or by an expression.
-    pub fn moves(&self) -> bool {
-        driven(&self.all).next().is_some()
-    }
-
-    /// Which settings of its place change by themselves: with keys, or by an expression.
-    pub fn driven(&self) -> Vec<&str> {
-        let mut all: Vec<_> = driven(&self.all).filter(|s| PLACE.contains(s)).collect();
-        all.sort_unstable();
-        all.dedup();
-        all
-    }
 }
 
-/// Whether a setting changes by itself, so that typing a value has no use.
-pub(crate) fn is_driven(all: &Map, setting: &str) -> bool {
-    driven(all).any(|d| d == setting)
+/// Whether an expression says what a setting is, so that typing a value has no use. A setting that has keys gets one.
+pub(crate) fn has_expression(all: &Map, setting: &str) -> bool {
+    let mut all = all.map("expr").into_iter().flat_map(|e| e.iter());
+    all.any(|(path, _)| setting_of(path) == setting)
 }
 
 /// The settings that are locked: nothing changes them until they are unlocked.
@@ -278,14 +272,6 @@ pub(crate) fn lock(all: &mut Map, setting: &str, on: bool) {
         true => drop(all.take("locked")),
         false => all.set("locked", Value::List(new.into())),
     }
-}
-
-/// The settings with keys or an expression, once for each channel.
-pub(crate) fn driven(all: &Map) -> impl Iterator<Item = &str> {
-    let parts = ["anim", "expr", "curves"].into_iter().filter_map(|p| all.map(p));
-    parts
-        .flat_map(|m| m.iter())
-        .map(|(channel, _)| channel.split('.').next().unwrap_or_default())
 }
 
 fn order(mode: &str) -> Order {

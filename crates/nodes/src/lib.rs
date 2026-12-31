@@ -7,6 +7,7 @@ mod channels;
 mod engine;
 mod kept;
 mod key;
+mod moves;
 mod plan;
 mod points;
 mod shapes;
@@ -17,11 +18,12 @@ use orrastra_field::Shape;
 use orrastra_geometry::{Formula, Geometry};
 use std::sync::Arc;
 
-pub use call::{Call, NodeCode, Reads, Sort, Time};
-pub use channels::setting_at;
+pub use call::{Call, NodeCode, Reads, Sort};
+pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use kept::Big;
 pub use key::Key;
+pub use orrastra_scene::Time;
 pub use upstream::{Given, Upstream};
 
 /// What runs through a wire.
@@ -52,5 +54,7 @@ pub struct Facts {
 
 /// Every type that is worked out, sorted.
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
-    [points::CODES, shapes::CODES, values::CODES].into_iter().flatten()
+    [moves::CODES, points::CODES, shapes::CODES, values::CODES]
+        .into_iter()
+        .flatten()
 }
