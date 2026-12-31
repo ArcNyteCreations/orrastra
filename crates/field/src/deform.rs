@@ -560,11 +560,10 @@ impl Deformed {
     }
 
     /// The box to look for the surface in: along a curve what lies along each leg and around each corner, else what
-    /// [`Deformed::bounds`] guesses.
-    pub fn whole(&self, low: P3, high: P3) -> [P3; 2] {
-        let [guess, sure] = self.bounds(low, high);
+    /// [`Deformed::bounds`] guesses. `hold` surely has all of it.
+    pub fn whole(&self, low: P3, high: P3, hold: [P3; 2]) -> [P3; 2] {
         let Deform::Curve { axis, .. } = &self.of else {
-            return guess;
+            return self.bounds(low, high)[0];
         };
         let [u, v] = others(*axis);
         let (first, last) = (low[*axis], high[*axis]);
@@ -600,8 +599,8 @@ impl Deformed {
             }
         }
         [
-            std::array::from_fn(|k| from[k].max(sure[0][k])),
-            std::array::from_fn(|k| to[k].min(sure[1][k])),
+            std::array::from_fn(|k| from[k].max(hold[0][k])),
+            std::array::from_fn(|k| to[k].min(hold[1][k])),
         ]
     }
 
