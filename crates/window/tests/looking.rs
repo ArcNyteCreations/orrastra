@@ -113,6 +113,24 @@ fn a_tool_goes_on_while_the_view_turns() {
     s.key("Escape");
     s.until(|_| true);
     assert_eq!(at(&s, 0), start);
+
+    // a key that puts the view elsewhere: the tool goes on from there
+    for key in ["Num 1", "Num +", "Home"] {
+        s.go(m);
+        s.key("G");
+        s.go([m[0] + 60.0, m[1]]);
+        s.until(|_| true);
+        let moved = at(&s, 0);
+        s.key(key);
+        rest(&mut s);
+        s.go([m[0] + 61.0, m[1]]);
+        s.until(|_| true);
+        let now = at(&s, 0);
+        let gap = (0..3).map(|i| (now[i] - moved[i]).powi(2)).sum::<f64>().sqrt();
+        assert!(gap < 0.1, "{key}: it jumped {gap} m");
+        s.key("Escape");
+        s.until(|_| true);
+    }
 }
 
 #[test]
@@ -485,4 +503,85 @@ fn views_can_go_while_something_is_looked_for() {
     s.click_on("View");
     s.click_on("One View");
     assert_eq!(s.window.look().views.len(), 1);
+}
+
+/// The mouse was in the view below before the drag had begun, and that one turned.
+#[test]
+fn a_flick_out_of_a_view_turns_that_view() {
+    for (alt, button) in [(true, Button::Left), (true, Button::Middle), (false, Button::Middle)] {
+        let mut s = Stage::new();
+        s.key("Ctrl+Alt+Q");
+        s.go([900.0, 300.0]);
+        let look = s.window.look();
+        let (at, was) = (look.at, look.views.clone());
+        s.held[2] = alt;
+        s.step(vec![Event::Press(button, 1)]);
+        s.go([900.0, 560.0]);
+        s.go([900.0, 600.0]);
+        s.step(vec![Event::Release(button)]);
+        let views = &s.window.look().views;
+        let moved: Vec<_> = (0..4).filter(|i| views[*i].camera != was[*i].camera).collect();
+        assert_eq!(moved, [at], "Alt {alt}, {button:?}");
+    }
+}
+
+#[test]
+fn a_view_that_looks_through_what_it_follows_stays_in_it() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_empty", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    s.key("Shift+Num .");
+    s.key("Num 0");
+    s.until(|_| true);
+    s.window.desk().run("move", [("by", [3.0, 0.0, 0.0].into())]);
+    while at(&s, 0)[0] != 3.0 || s.window.desk().behind() {
+        std::thread::yield_now();
+    }
+    s.step(vec![]);
+    let eye = s.window.look().view().camera.eye();
+    assert!((eye[0] - 3.0).abs() < 1e-6, "{eye:?}");
+}
+
+/// Views were kept that could not be read again: a box in a box in a box, and framing in a window with no room for a view.
+#[test]
+fn a_view_stays_one_that_can_be_kept() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let m = middle(&s);
+    s.go(m);
+    s.key("Num 1");
+    let reads = |s: &mut Stage, what: &str| {
+        s.until(|_| true);
+        let c = s.window.look().view().camera;
+        let kept = orrastra_core::Camera::read(&c.write()).is_some();
+        assert!(kept && c.eye().iter().all(|x| x.is_finite()), "{what}: {c:?}");
+    };
+    for _ in 0..12 {
+        s.key("Shift+B");
+        s.drag(m, [m[0] + 12.0, m[1] + 10.0]);
+        rest(&mut s);
+    }
+    reads(&mut s, "boxes");
+    s.size = [200.0, 100.0];
+    s.go([60.0, 60.0]);
+    s.key("Home");
+    rest(&mut s);
+    reads(&mut s, "no room");
+}
+
+#[test]
+fn a_locked_view_does_not_turn() {
+    let mut s = Stage::new();
+    s.key("Ctrl+Alt+Q");
+    s.go([500.0, 600.0]);
+    let was = s.window.look().view().clone();
+    assert!(was.locked);
+    for key in ["Num 4", "Num 8", "Shift+Num 4", "Shift+`"] {
+        s.key(key);
+        rest(&mut s);
+        let now = s.window.look().view();
+        assert_eq!((now.camera, now.locked), (was.camera, true), "{key}");
+    }
 }

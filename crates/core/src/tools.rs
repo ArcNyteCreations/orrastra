@@ -267,6 +267,13 @@ impl Drag {
         self.last.at = to.at;
     }
 
+    /// The view looks from somewhere else than it `was`, or is in another place, and the pointer is here in it. The tool goes on
+    /// from how far it had come.
+    pub fn view_jumped(&mut self, was: &Camera, to: Pointer) {
+        self.go_on(was, to.at);
+        self.last.at = to.at;
+    }
+
     /// Counts anew from this place of the pointer.
     fn go_on(&mut self, camera: &Camera, start: [f64; 2]) {
         self.before = self.total(camera);
