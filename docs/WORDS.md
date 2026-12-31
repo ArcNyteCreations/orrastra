@@ -99,6 +99,12 @@ wrong way costs a reader more than no name at all.
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
+| side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
+| anchor | What is written down to say *there* on a shape: a handle and a place on it. Comes with the crate `tools` | Where picked text begins, in `ui` |
+| twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
+| route | One way from a finished shape down to a solid in it | The way to a file |
+| eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |

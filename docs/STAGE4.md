@@ -392,7 +392,7 @@ Handles by asking the recipe, seams at zero under a bevel, on every copy and mir
 
 A second way for the drag: the tool hands the numbers of the step it holds to the view, and the scene follows; both give the same picture.
 
-*Passes if* tests 1 and 3 hold in the app; on thousands of chance parts what lights up, what a click takes and what the panel names are the same; a pick survives undo, saving and opening; a tool made only of its command and its numbers has strip, typing, cancel and undo without a line of its own; everything can also be done with keys alone.
+*Passes if* tests 1 and 3 hold in the app; on thousands of chance parts what lights up, what a click takes and what the panel names are the same; a pick survives undo, saving and opening; one side of a plate is pulled, and what hangs on its other faces stays where it was; a tool made only of its command and its numbers has strip, typing, cancel and undo without a line of its own; everything can also be done with keys alone.
 
 #### Its joints
 
@@ -406,71 +406,99 @@ pub struct Face {
     pub by: Arc<str>,                    // the node
     pub solid: u32,                      // which of its solids
     pub side: String,                    // `+x`, `wall`, `s` and a side of an outline; new: `p` and a point of it
-    pub copies: Arc<[(Arc<str>, u64)]>,  // was one number. The steps that copied it, from the solid outward, and which copy
+    pub copies: Vec<(Arc<str>, Which)>,  // was one number. The steps that copied it, from the solid outward, and which copy
 }
-pub enum Kind { Point, Edge, Face }
-pub struct Handle { pub kind: Kind, pub of: Arc<[Face]> }  // sorted, so the same handle is always written the same
+pub enum Which { Copy(i64), Every }      // more kinds below, in *The way it came*
+pub enum HandleKind { Point, Edge, Face }
+pub struct Handle { pub kind: HandleKind, pub of: Vec<Face> }  // sorted by name
 ```
 
-- **A face** is one part, **an edge** the two that meet there, **a point** the three. Where more than three meet, the three whose solids come first in the steps: a later cut through a corner doesn't rename it.
-- **The upright edge of a drawn outline is the outline's point,** `p` and its id, not the two sides beside it. With a point put in next to it, the pair of sides would be another pair, and a bevel there would turn red for nothing. So its corners are two parts: `pb` and `+z`. For this an outline keeps two names for each point: its own, and that of the side after it. Today it keeps one, which is the side's when the outline was drawn the other way around.
-- **The first names stay when a solid changes its kind.** An outline made from a box calls its sides `+x` to `-y` and its points `+x+y` and so on, and reads `{+x, +y}` as that point. A cage does the same for its faces and points; its own new ones have `f` and `p` with an id, and an edge of it is its two points. Its own axes stay too, because anchors have a place in them.
-- **A copy is the list of steps that made it,** not a sum of them. The sum stays inside the `Gauge`, where it is quick; it can't say "copy 3 of *Row*", and two copies can have the same one when a step comes twice, as in a zone. The first copy has no entry, as today: what hung on a solid before it was repeated still hangs on the first. Whether an edit means one copy or all is said by its place in the steps: before the row it is on the solid, so on all; after it on that one.
-- **A shape that is wired in twice is one solid in two places,** with one name. Both light up, and a pull on one moves both, as with copies. What hangs on a *place* there goes by the anchor.
+- **A face** is one part, **an edge** two that meet there, **a point** three.
+- **A name is read as "where these parts meet",** whoever else meets there too. So a later cut through a corner, or another order of the steps, changes nothing for a name that is written. Where more than three meet, a new name takes the first that pin the point down, by their names, never by their place among the steps, and never two in one plane; the same for an edge.
+  **Two handles are the same when they are of one kind and stand at the same place,** not when their lists are equal: that is what a click on a picked point, and the list of picks, go by.
+- **The upright edge of a drawn outline is the outline's point,** `p` and its id, not the two sides beside it. With a point put in next to it, the pair of sides would be another pair, and a bevel there would turn red for nothing. So its corners are two parts: `+z` and `pb`. For this an outline keeps two names for each point: its own, and that of the side after it.
+  A scene of stage 2 can hold such an edge as `{sa, sb}`: that is read as the point between them.
+- **The first names stay when a solid changes its kind.** An outline made from a box calls its sides `+x` to `-y` and its points `+x+y` and so on, and reads `{+x, +y}` as that point. A cage does the same for its faces and points; its own new ones have `f` and `p` with an id, and an edge of it is its two points.
+- **What came from which is kept by the solid.** *No later edit rewrites an anchor.* When a pull splits a face, or a point is put into a side of an outline, the solid writes beside the new side the name of the one it came from (`"from": "sa"`, on the point where the new side starts). A name then means that side and all that came from it: what hangs on all of a face hangs on both halves, and what hangs on a place finds the half its `rest` lies on.
+  So nothing has to be looked for in other objects, sessions or add-ons, and undo has nothing to put back.
+- **A solid keeps its own axes when it is pulled.** They stand where `center` and `rotation` say, and a pull of a side changes the size and one more input, `off`: where the solid's middle lies from its axes, nothing at first. So a pocket at 30 mm from the middle of a plate stays where it is when the plate's end is pulled out. Moving the solid changes `center`, and takes all that hangs on it along. An outline and a cage have places in their own axes and need no `off`. Piece 5 brings the input; `rest` of today's solids stays right, because their `off` is nothing.
+- **Sides that go by a number need an id first.** The points of a turned shape have none yet, so one point more shifts the names of its sides. Until they do, no anchor is written on one, and the panel says why. The flat sides of a many-sided bar go by their number for good: six sides or eight, side 2 is side 2.
+- **The inside of a wall** is the side's name with `, inside`, as `Face` says it. The old bevels' `"inside": true` is read as that. Their `"offset"` is a setting of that bevel, not a part of the name.
 - **What a mesh, a sculpt or a filter made has no handles,** and the panel says so. A smooth patch is one face without edges; a `Smooth` join has no edge; round is said as *round*, with its radius where there is one.
+- **Inside an asset** a node goes by its id there, from outside by `node/inner`, as everywhere since stage 2. Opening one in the editor keeps `node/inner`, and *Save Asset* changes neither. Making an asset of nodes that others hang on gives them longer ids: the command changes the anchors of this scene in the same step, as it does with expressions. That is a new name for the same thing, not a guess, and the only time an anchor is written anew.
+
+**The way it came.** A solid can come into the finished shape more than once, and the name has to say which one is meant. `copies` is a list of the steps where there is a choice, from the solid outward, each with what was chosen there. It is not a sum: a sum can't say "copy 3 of *Row*". What the choice is depends on the step:
+
+| Step | Written | Without an entry |
+| --- | --- | --- |
+| A row, a ring, a mirror | the number of the copy | the first. What hung on a solid before it was repeated still hangs on the first |
+| Copies on points | the id of the point (`points.ids`), never its place in the list. A join mixes its input's number into the ids, so they stay apart | all of them |
+| A zone | *Repeat*: the number of the run. *For Each*: the id of the point it runs for; of faces and loose parts, the number | all of them. `solid` counts within one run |
+| A join that a solid enters by several wires | the id of the node at the other end of the wire | all of them |
+
+- **`"every"` in place of a number means every copy there is,** also those that come when the count goes up. It is for what comes after the row: the rims of a row of holes are there only once the row is cut. Picking a rim gives that one; *All Copies* in the strip, on for bevels, writes `"every"`.
+- **Before the row or after it.** What stands before the row is on the solid, so on all copies.
+- **A shape that is wired in twice** is one solid in two places. Both light up, and a pull on one moves both. The hand that picks one writes the entry of the join, so a drawn cut, a pin or a measure can hang on that one. Something written before there were two wires has no entry: it is on both, and what needs one place says `Several`.
+- In `field` now: rows, rings, mirrors, copies on points, `Every`. Zones and joins need the shape to say who entered where; that comes with the crate `tools`, before the first tool that writes a place.
 
 **Anchors.** What a pick, a step or a pin writes down to say *there*. One form for all, in the scene's file:
 
 ```rust
 /// scene. `{"object": "…", "kind": "edge", "of": [{"shape": "plate", "face": "+z"}, {"shape": "cut", "face": "+x", "solid": 1, "copies": [["row", 3]]}],
-///          "rest": [u, v, w], "at": [x, y, z]}`
+///          "on": 1, "rest": [u, v, w], "at": [x, y, z]}`
 pub struct Anchor {
     pub object: Option<Name>,  // none inside the object's own steps
     pub handle: Handle,
-    pub rest: V3,              // in the own axes of the first part's solid
+    pub on: usize,             // the part whose solid `rest` is measured in
+    pub rest: V3,              // in the own axes of that solid
     pub at: V3,                // in the shape's space, when it was written: only to show where it was
 }
 ```
 
-- `shape` and `face` are the words the old bevels use already. `solid` 0 and no `copies` are left out.
+- `shape` and `face` are the words the old bevels use already. `solid` 0, `on` 0 and no `copies` are left out.
+- **`on` is the solid that made the edge or the point: of its parts the one whose solid came last.** It is chosen when the anchor is written and never again. So a pin on the edge of a slot goes along with the slot, and stays when the plate is moved under it.
 - **What hangs on a face, an edge or a point hangs on all that has that name:** a cut that splits a face leaves one name, and a bevel on a split edge stays on both halves. **What hangs on a place** (a drawn cut, a pin, a measure) goes by `rest`, so it is in one spot.
-- **Four answers, never a guess.** Every reader gets them from one function:
+- **How `rest` finds the spot.** Take `rest` to where its solid is now, and from there the shortest way onto the sides of the name, taken without their ends. That is the spot, and it is asked for whether it shows. So a place whose face was made shorter, or whose edge now leans another way, moves no farther than it has to; when it lies past the end of its face the answer is `Covered`, and the step goes on there, as the steps say.
+  Where the name fits more than once, one spot has to be at least twice as near to `rest` as the next; else it is `Several`. *The limit of that:* `rest` goes along with its own solid, so only a move of the others against it counts. If they moved by more than two thirds of the way to the next spot, the wrong one wins. With an entry in `copies` that doesn't happen, so tools always write it.
+- **Four answers.** Every reader gets them from one function:
 
 ```rust
 /// field
 pub enum Standing {
-    Here(Place),           // it shows, and here
-    Covered(Place),        // its solids are there, but at this place something else is in front or it was cut away
-    Several(Vec<Place>),   // the name fits more than once and `rest` can't tell which
-    Gone(Why),             // the node, the side or the copy is not there, or the faces no longer meet: in words, with the node's name
+    Here(Box<Reached>),      // it shows, and here
+    Covered(V3),             // its sides are there, but at this place it was cut away or something was put on
+    Several(Vec<Reached>),   // the name fits more than once and none is clearly the nearest
+    Gone(Gone),              // which node, side or copy is not there, or that they no longer meet
 }
 ```
 
-  `Gone` and, for what needs one place, `Several` turn a step red where `at` was, with *Attach Again*. `Covered` does not: a pocket on a face that a later cut took goes on, as the steps say.
+  `Gone` and, for what needs one place, `Several` turn a step red where `at` was, with *Attach Again*. `Covered` does not: a pocket on a face that a later cut took goes on.
+- **A step that is switched off is not gone.** `nodes` sees the switch and says so (`Asleep`, with the step's name). What hangs on it sleeps too, gray, without *Attach Again*: switched on again, all is as it was.
 - **What a step hangs on is asked of its solid, not of the shape:** the node that made it and the steps that moved it. So 500 cuts that hang on faces don't look through 500 steps each.
 - **A node that makes many solids numbers them in an order that lasts,** or gives them names of their own. Text does neither yet: a letter more shifts the rest. That is piece 14's.
 
-**Finding.** In `field/handles`, for any shape, knowing no view:
+**Finding.** In `field/handles`, for any shape. It is built (`crates/field/src/handles.rs`):
 
 ```rust
 pub struct Twin { .. }         // the shape with every seam and bevel at 0, and the shape itself. Made once for each shape, in a job
-pub struct Pointer { pub from: V3, pub way: V3, pub wide: [f64; 2], pub reach: f64 }  // a ray, how wide a pixel is there, and how many count
+pub struct Eye { from, right, up, ahead, flat }  // where a person looks from, in the shape's own space and in pixels
 pub struct Reached {
     pub handle: Handle,
     pub at: V3,                // on the sharp shape
-    pub rest: V3,
-    pub out: Vec<V3>,          // which way each part faces
+    pub on: usize, pub rest: V3,
+    pub out: Vec<V3>,          // which way each side faces
     pub axes: [V3; 3],         // the solid's own, as they lie here: through copies, mirrors and bends
-    pub round: Option<f64>,
+    pub radius: Option<f64>,
 }
 impl Twin {
-    pub fn under(&self, at: &Pointer, kinds: Kinds) -> Vec<Reached>;  // the likeliest first: points, edges, faces; then what lies behind
-    pub fn stands(&self, handle: &Handle, rest: V3) -> Standing;
-    pub fn line(&self, edge: &Reached, fine: f64) -> Vec<V3>;         // the edge from end to end, to be drawn
-    pub fn beside(&self, from: &Reached) -> Vec<Reached>;             // its neighbors, for the keys
+    pub fn under(&self, eye: &Eye, at: [f64; 2], reach: f64, kinds: Kinds) -> Vec<Reached>;  // the likeliest first: points, edges, the face
+    pub fn stands(&self, handle: &Handle, on: usize, rest: V3) -> Standing;
+    pub fn line(&self, edge: &Reached, fine: f64) -> Vec<V3>;  // the edge from end to end, or once round, to be drawn
 }
 ```
 
+- **How.** From where the rays round the pointer meet the sharp shape it goes down the recipe to the solids near there, takes each of their sides as if it had no end, and works out where three or two of them meet. That counts only if there is surface on each of them right beside it. So the places are exact, and nothing is asked in the dark as in test 3's program.
+  Beside a round edge more is seen than past the sharp one, so what hides a handle is asked of the shape as it is drawn.
 - **One list** for hover, click and drag, as in stage 2: a click takes the first, the next click on the same spot the second.
 - It runs in a job, on the shape of the object that the pointer or a pixel within reach of it meets. The last answer stays until the new one is there; a press waits for the answer to *its* place, as clicks do today.
 - Seams at 0 means: sharp, round, chamfer, columns, stairs and pipe; the bevels of a solid's own edges; bevels on edges picked by hand. Not `Smooth`, not a shell or an offset (their round corners are the shape), not what engraves a line.
@@ -479,6 +507,7 @@ impl Twin {
 
 - Parts are only ever of picked objects: picking a part picks its object, and an object that is left out takes its parts along. A plain pick of objects leaves no parts.
 - As with objects, no undo step, but part of *Previous Selection*, the journal, a session's copies and the scene's file (an older build ignores it).
+- **The list is how `State` holds it, not a promise for the file.** Piece 9 can pick thousands at once, and gets a shorter form for the journal and the file: a rule like *all edges of this face* with what is left out.
 - A part whose place is gone stays picked, grayed, and counts as gone in the panel; tools say so. Undo brings it back, because the name never left.
 - `select_parts(parts, how)` is the command, for the hand, scripts and AI alike. A setting can be of the new kind *parts*: a command that has one takes what is picked, or what a script names.
 
@@ -496,7 +525,7 @@ pub struct Tool {
 pub struct Number { pub input: &'static str, pub follows: Follows }
 pub enum Follows { Out, Along, Across, Around, Away, Wheel }  // out of the picked face; along an axis; in the plane; an angle; a distance; a count
 pub struct Drag { .. }                      // one use of a tool, from first to last: `core::Drag`, for any tool
-pub enum Input { Pointer(Pointer), Press, Release, Wheel(f64), Axis(usize, bool), Typed(usize, Option<f64>), Set(Name, Value), Nudge([f64; 2]), Back, Keep, GiveUp }
+pub enum Input { Pointer([f64; 2]), Press, Release, Wheel(f64), Axis(usize, bool), Typed(usize, Option<f64>), Set(Name, Value), Nudge([f64; 2]), Back, Keep, GiveUp }
 pub struct Told { pub ask: Option<Ask>, pub ahead: Option<Ahead>, pub end: Option<End> }
 impl Drag {
     pub fn new(tool: &'static Tool, hold: Hold, kept: &Map, number: u64) -> Result<Drag, String>;  // or why not
@@ -514,7 +543,7 @@ impl Drag {
 - **The strip** is made from the settings of the command, one control each, with its key and, where the shape held a number back, what it was held to. The same strip shows for a drag that runs, for the last operation (`adjust_last`), and for a finished step that is clicked (`set_node_param`). Which of the three it is, it knows; nobody else has to. It closes when anything newer changed the scene.
 - **The ring** is a list of commands with icons, in eight places, and a last-used row. Brushes and Add fill the same one.
 - **A key that is tapped switches, one that is held lends.** Held means: let go after something was done with it, or after 0.3 s. One small type decides it from times it is given, so a test can.
-- **By keys alone:** with *Shape* on, the arrows go from a handle to the neighbor that lies most that way in the view, Space picks it, then a tool's key, digits and Enter. (Without *Shape* the arrows stay what they are.)
+- **By keys alone:** with *Shape* on, the arrows go from a handle to the next one that way in the view, Return picks it, then a tool's key, digits and Return. (Not Space: that is *Play*, and in one way of looking around it turns the view.) The words at the bottom say that the arrows walk handles now; without *Shape* they step frames, as ever.
 
 **The short way for a drag.** The scene stays the truth; this only shows it sooner.
 
@@ -525,13 +554,13 @@ pub fn ahead(shape: &Arc<Shape>, scene: &Scene, node: &str, change: &Map) -> Opt
 
 - It works out the one held step with the very function of its node type, and puts what comes out in the place of what the step made before, everything else shared. The view draws that shape for the object; when the engine's own arrives, it is the same shape.
 - It says no, and the drag goes the long way, when something else in the object hangs on that step (an expression, an anchor), when a filter, a mesh or the like was worked out from it, or when the step is not in the shape as it was.
+- So the side of a plate with 50 cuts hanging on it goes the long way, the one that took too long at 500 steps. Test 1b times that drag by name.
+- When piece 4 keeps sizes along edges, `ahead` and the engine get them from one function.
 - A test runs both on thousands of chance parts and compares them, step for step.
 
 **The third clock.** A picture says which version of the scene its shapes are of, or which `ahead`. The clock starts at the input that made it and ends with the first picture that has it.
 
-**What it does not settle:** snapping (`Pointer` gets the snapped place from piece 2), the cutter's outlines and pulling's ladder (each a `Way`), loops and boxes of parts (9), how a face is tinted on the card (with the window parts of this piece: by step and side in the picture engine, or from its edges drawn as lines).
-
-**For the review to weigh:** the edge of an outline as a point; `Several` for a shape wired in twice; parts only of picked objects; the arrows with *Shape* on; `ahead` in `nodes` rather than in `view`.
+**What it does not settle:** snapping (piece 2), the cutter's outlines and pulling's ladder (each a `Way`), loops and boxes of parts (9), how a face is tinted on the card (with the window parts of this piece: by step and side in the picture engine, or from its edges drawn as lines).
 
 ### 2. Snapping, planes, cursor
 
