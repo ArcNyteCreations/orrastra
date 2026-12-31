@@ -60,17 +60,24 @@ impl Inside {
             self.view_does(ui, areas[n], &parts);
             views = self.look.views_of(panel);
         }
-        let asked = views.clone();
         let views: Vec<(usize, Rect)> = views.into_iter().zip(areas).collect();
         for (n, (_, area)) in views.iter().enumerate() {
             ui.picture(*area, (self.drawn.len() + n) as u32);
         }
-        ui.over_picture(|ui| self.over_views(ui, whole, &views, &parts, !gives_up));
+        ui.over_picture(|ui| self.over_views(ui, (panel, whole), &views, &parts, !gives_up));
     }
 
     /// All that lies over the pictures of these views, and the mouse in the one the person is in. The right button opens a `menu`
     /// there.
-    fn over_views(&mut self, ui: &mut Ui, whole: Rect, views: &[(usize, Rect)], parts: &Parts, menu: bool) {
+    fn over_views(
+        &mut self,
+        ui: &mut Ui,
+        (panel, whole): (u64, Rect),
+        views: &[(usize, Rect)],
+        parts: &Parts,
+        menu: bool,
+    ) {
+        let asked: Vec<usize> = views.iter().map(|(i, _)| *i).collect();
         ui.within(whole, |ui| {
             // words stay readable over bright things
             let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
