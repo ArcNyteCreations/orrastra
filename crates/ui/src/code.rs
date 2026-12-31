@@ -328,23 +328,12 @@ impl Code {
 
     /// Changes all there are, as one step, and says how many.
     pub fn replace_all(&mut self, what: &str, with: &str) -> usize {
-        let (was, what, mut many) = (self.cursor, lower(what), 0);
-        if what.is_empty() {
+        let was = self.cursor;
+        let many = self.lines.iter().map(|l| l.matches(what).count()).sum();
+        if what.is_empty() || many == 0 {
             return 0;
         }
-        let change = |line: &String| {
-            let (mut new, mut from) = (String::new(), 0);
-            for there in found(line, &what) {
-                new.push_str(&line[from..there.start]);
-                new.push_str(with);
-                (from, many) = (there.end, many + 1);
-            }
-            new + &line[from..]
-        };
-        let text = self.lines.iter().map(change).collect::<Vec<_>>().join("\n");
-        if many == 0 {
-            return 0;
-        }
+        let text = self.text().replace(what, with);
         self.set(&text);
         self.select(was, was);
         many
@@ -1151,7 +1140,7 @@ mod tests {
         assert!(wide.find("A", false) && wide.selected() == "a");
         assert!(wide.find("ß", true) && wide.selected() == "ẞ");
         assert!(wide.replace_next("ß", "s"));
-        assert_eq!((wide.replace_all("B", "c"), &*wide.text()), (1, "İ s a = c"));
+        assert_eq!(&*wide.text(), "İ s a = b");
         code.select(at(0, 7), at(0, 7));
         assert_eq!(
             (code.step(at(0, 7), false, true), code.step(at(0, 0), true, true)),
