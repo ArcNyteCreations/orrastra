@@ -163,7 +163,8 @@ fn what_is_no_piece_is_refused_in_words() {
         ("{}", "nothing in it"),
     ] {
         desk.run("paste", [("piece", text.into())]);
-        until(&desk, |_| desk.notice().filter(|n| n.bad && n.text.contains(says)));
+        let notice = until(&desk, |_| desk.notice().filter(|n| n.bad && n.text.contains(says)));
+        assert!(!notice.text.contains("line 1"), "{}", notice.text);
     }
     // what a newer version copied comes in, and that is said
     let newer = Scene::read(TO)

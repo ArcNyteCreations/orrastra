@@ -787,10 +787,46 @@ impl Inside {
             (_, Some(c)) => c.all().get("note"),
             _ => now.scene.top("note").filter(|_| row.kind == RowKind::Scene),
         };
+        let mut after = inner.x + w + 4.0;
         if let Some(note) = note.and_then(Value::text).filter(|n| !n.is_empty()) {
-            let mark = rect(inner.x + w + 4.0, inner.y, 18.0, inner.h);
+            let mark = rect(after, inner.y, 18.0, inner.h);
             ui.icon(mark, "info", 14.0, t::TEXT_FAINT);
             ui.tip(id.and("note"), mark, ui.over(mark), note);
+            after += 18.0;
+        }
+        // the switch that says so is among those that are not shown at first
+        let locked = match (object, collection) {
+            (Some(o), _) => now.scene.is_locked(o),
+            (_, Some(_)) => !now.scene.collection_line(&row.id).all(|(_, c)| c.is("selectable")),
+            _ => false,
+        };
+        if locked
+            && !MARKS
+                .iter()
+                .zip(self.list.marks)
+                .any(|((switch, ..), on)| *switch == "selectable" && on)
+        {
+            let mark = rect(after, inner.y, 18.0, inner.h);
+            ui.icon(mark, "locked", 14.0, t::TEXT_FAINT);
+            let own = match (object, collection) {
+                (Some(o), _) => !o.is("selectable"),
+                (_, Some(c)) => !c.is("selectable"),
+                _ => false,
+            };
+            let how = if own {
+                "Right-click: Unlock"
+            } else {
+                "A collection around it is locked"
+            };
+            let about = format!("Locked: clicks in the view go through it, and Delete leaves it\n{how}");
+            ui.tip(id.and("locked"), mark, ui.over(mark), &about);
+            ui.say(
+                id.and("is locked"),
+                Role::Label,
+                &format!("Locked, {label}"),
+                mark,
+                |_| (),
+            );
         }
         ui.say(id, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);
