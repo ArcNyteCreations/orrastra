@@ -878,6 +878,56 @@ fn a_name_for_an_object_that_is_gone_goes_to_no_other() {
     assert!(why.contains("There is no object"), "{why}");
 }
 
+/// How long commands take, by how long this machine takes at this moment for work that never changes: some of them are slow, or
+/// busy with other things.
+struct Yardstick {
+    scene: Scene,
+    best: Duration,
+}
+
+impl Yardstick {
+    /// To move a thousand objects of a big scene, one by one.
+    fn once(&self) -> Duration {
+        let mut scene = self.scene.clone();
+        let began = Instant::now();
+        for (id, object) in self.scene.objects().iter().take(1000) {
+            let mut object = Object::clone(object);
+            object.set("location", [1.0, 2.0, 3.0].into());
+            scene.set_object(id, object);
+        }
+        began.elapsed()
+    }
+
+    /// Runs a command until it once took less than so many yardsticks. One that is really slower never does.
+    fn check(&mut self, id: &str, before: &Edit, args: &Args, most: f64) -> Edit {
+        let args = command(id).unwrap().ready(args);
+        let mut said = String::new();
+        let mut took = Duration::MAX;
+        for _ in 0..40 {
+            let mut next = Edit::new(before.state.clone());
+            let began = Instant::now();
+            change(&mut next, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+            let now = began.elapsed();
+            took = took.min(now);
+            let (began, mut many) = (Instant::now(), 0);
+            while many == 0 || began.elapsed() < now {
+                self.best = self.best.min(self.once());
+                many += 1;
+            }
+            // what is long is stopped by others now and then, and so are as many yardsticks as take as long
+            let fits = match most < 10.0 {
+                true => took < self.best.mul_f64(most),
+                false => now < (began.elapsed() / many).mul_f64(most),
+            };
+            if fits {
+                return next;
+            }
+            said = format!("{id} took {took:?}, and may take {most} times {:?}", self.best);
+        }
+        panic!("{said}");
+    }
+}
+
 /// While a command runs, the next ones wait. So each is quick in a scene far bigger than any we have.
 #[test]
 fn no_command_takes_long_in_a_huge_scene() {
@@ -894,9 +944,11 @@ fn no_command_takes_long_in_a_huge_scene() {
         }
         edit.scene().set_object(&name, object);
     }
-    let slow = if cfg!(debug_assertions) { 10 } else { 1 };
-    let limit = Duration::from_millis(slow);
-    // These two change every object there is: about 100 ms on a cloud machine, more on a busy one.
+    let mut yardstick = Yardstick {
+        scene: edit.state.scene.clone(),
+        best: Duration::MAX,
+    };
+    // These change every object there is.
     let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");
     // Many picked at once: that grows with how many, and no faster.
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
@@ -924,29 +976,15 @@ fn no_command_takes_long_in_a_huge_scene() {
         ("join", args([])),
         ("delete", args([])),
     ] {
-        let args = command(id).unwrap().ready(&args);
-        let began = Instant::now();
-        change(&mut picked, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
-        let took = began.elapsed();
-        let limit = limit * if every(id) { 300 } else { 100 };
-        assert!(took < limit, "{id} with 5,000 picked took {took:?}");
+        picked = yardstick.check(id, &picked, &args, 300.0);
     }
     for (id, args) in some_of_each() {
-        let mut best = Duration::MAX;
-        let args = command(id).unwrap().ready(&args);
-        let mut next = Edit::new(edit.state.clone());
-        for _ in 0..5 {
-            next = Edit::new(edit.state.clone());
-            let began = Instant::now();
-            change(&mut next, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
-            best = best.min(began.elapsed());
-        }
-        let limit = match id {
-            _ if every(id) => limit * 300,
-            _ if command(id).unwrap().long => limit * 50,
-            _ => limit,
+        let most = match id {
+            _ if every(id) => 300.0,
+            _ if command(id).unwrap().long => 200.0,
+            _ => 3.0,
         };
-        assert!(best < limit, "{id} took {best:?}");
+        let next = yardstick.check(id, &edit, &args, most);
         if id != "select_all" {
             edit = next;
         }
