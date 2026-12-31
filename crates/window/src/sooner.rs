@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Answers, Dragged, State, Urgency};
+use orrastra_core::{Answers, Desk, Dragged, State, Urgency};
 use orrastra_geometry::Bench;
 use orrastra_nodes::{Ahead, Engine, Results, Time};
 use orrastra_scene::{Map, Name, Node};
@@ -70,6 +70,11 @@ pub(crate) struct Short {
 }
 
 impl Sooner {
+    /// Lets go of the last drag's shapes.
+    pub fn forget(&mut self, desk: &Desk) {
+        desk.used(self.way.take().map(|way| way.ready));
+    }
+
     /// The view is asked for this version, which has so many commands in it.
     pub fn is_done(&mut self, version: u64, done: u64) {
         match self.done.back_mut() {
