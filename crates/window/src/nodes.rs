@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_core::{CARD_WIDTH, Job, LINE, NodeCard, Panel, Reading, SPREAD, Seen};
 use orrastra_nodes::Wrong;
-use orrastra_scene::{Name, Value};
+use orrastra_scene::{Name, Socket, Value, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
 
@@ -413,6 +413,37 @@ impl Inside {
         }
     }
 
+    /// What there is to say about the node under the mouse: its name first.
+    pub fn node_help(&self, ui: &Ui) -> Option<String> {
+        let mouse = ui.mouse().filter(|m| self.nodes.area.has(*m))?;
+        let at = self.nodes.on_canvas(mouse);
+        let card = self.reading.cards.iter().rev().find(|c| place(c).has(at))?;
+        let node = self.now.scene.nodes().get(&card.name)?;
+        let Some(kind) = kind(&node.kind) else {
+            return Some(format!(
+                "{}\nOrrastra doesn't have this type yet. It is kept as it is",
+                card.title
+            ));
+        };
+        let mut lines = vec![kind.name.to_string(), format!("A node of the group {}", kind.group)];
+        let sockets = |all: &[Socket]| {
+            all.iter()
+                .map(|s| format!("{} ({})", s.id, s.carries))
+                .collect::<Vec<_>>()
+        };
+        for (way, all) in [("Takes", sockets(&kind.inputs)), ("Gives", sockets(&kind.outputs))] {
+            if !all.is_empty() {
+                lines.push(format!("{way}: {}", all.join(", ")));
+            }
+        }
+        lines.extend(kind.settings.iter().map(|s| match s.help.lines().next() {
+            Some(help) if !help.is_empty() => format!("{}: {help}", s.name),
+            _ => s.name.to_string(),
+        }));
+        lines.push(format!("In scripts: app.add_node(type=\"{}\")", kind.id));
+        Some(lines.join("\n"))
+    }
+
     fn mouse_on_nodes(&mut self, ui: &mut Ui, id: Id, area: Rect, reading: &Reading) {
         let touch = ui.touch(id, area);
         let Some(mouse) = ui.mouse() else { return };
@@ -430,6 +461,16 @@ impl Inside {
             return;
         }
         let at = self.nodes.on_canvas(mouse);
+        let asks = touch.pressed && ui.pressed(Button::Right) && !ui.input.alt;
+        if asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10")) {
+            // what is not picked yet is picked first
+            match reading.cards.iter().rev().find(|c| place(c).has(at)) {
+                Some(c) if self.nodes_picked.contains(&c.name) => {}
+                Some(c) => self.select_nodes(std::slice::from_ref(&c.name), "new"),
+                None => self.select_nodes(&[], "new"),
+            }
+            ui.open_at_mouse(Id::of("node menu"));
+        }
         let near = |c: &NodeCard| {
             let r = place(c);
             r.inside(-PLUG).has(at)

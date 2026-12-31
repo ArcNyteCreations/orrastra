@@ -68,6 +68,10 @@ pub struct Look {
     pub plays: bool,
     /// Set to go to another frame; the window does it and clears it.
     pub go: Option<Go>,
+    /// The preferences are shown, in place of the scene.
+    pub preferences: bool,
+    /// Set to open one of these over the window; the window does it and clears it.
+    pub opens: Option<Opens>,
 }
 
 /// Where in time to go.
@@ -78,6 +82,23 @@ pub enum Go {
     By(f64),
     /// To the next key of what is picked, or to the one before.
     Key(bool),
+}
+
+/// What a command opens over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Messages,
+    Jobs,
+    Help,
+    About,
+    Favorites,
+    /// The Add menu, under the mouse.
+    Add,
+    ViewPie,
+    /// The first of the menus at the top, to go on with the arrow keys.
+    Menus,
+    /// Puts what a report of a mistake needs on the clipboard.
+    Report,
 }
 
 /// One 3D view: where it looks from and what it shows.
@@ -364,6 +385,8 @@ impl Default for Look {
             time: None,
             plays: false,
             go: None,
+            preferences: false,
+            opens: None,
         }
     }
 }

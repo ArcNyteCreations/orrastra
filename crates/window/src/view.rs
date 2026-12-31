@@ -97,7 +97,8 @@ impl Inside {
     /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         let parts = self.parts.get();
-        if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
+        let gives_up = self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right));
+        if gives_up {
             (self.hand.zooms, self.start) = (false, None);
         }
         let mut views = self.look.views_of(panel);
@@ -144,6 +145,11 @@ impl Inside {
                     return;
                 }
                 self.follow(ui, *area);
+                let asks = touch.pressed && ui.pressed(Button::Right);
+                let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
+                if asks && !dragged && !gives_up && self.dropper.is_none() {
+                    self.menu_in_view(ui, *area, &parts);
+                }
                 if !dragged {
                     self.pick(ui, *area, &touch, &parts);
                 }
@@ -251,6 +257,17 @@ impl Inside {
         let r = rect(mouse[0] + 14.0, mouse[1] + 16.0, w, 24.0);
         ui.framed(r, t::APP, t::AMBER, t::RADIUS);
         ui.label(r.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, t::TEXT);
+    }
+
+    /// The menu of what is under the mouse. What is not picked yet is picked first; with nothing there, nothing stays picked.
+    fn menu_in_view(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        let Some(mouse) = ui.mouse() else { return };
+        match self.under(view, parts, mouse) {
+            Some(object) if self.is_picked.contains(&object) => {}
+            Some(object) => self.select(&[object], "new"),
+            None => self.select(&[], "new"),
+        }
+        ui.open_at_mouse(Id::of("object menu"));
     }
 
     /// Picks what is clicked, or all in a box.

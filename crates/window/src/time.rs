@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use orrastra_core::{Go, STEPS};
+use orrastra_core::{Go, STEPS, command};
 use orrastra_nodes::{Time, at};
 use orrastra_scene::{
     Action, Channel, DIMENSIONS, Kind, Name, Node, Object, PARTS, SAME_FRAME, Setting, Value, setting_of,
@@ -389,14 +389,20 @@ impl Inside {
         let what = if here { "Delete the key of" } else { "Key" };
         let axis = n.map_or(String::new(), |n| format!(" {}", axis(s, n)));
         let label = format!("{what} {}{axis}", s.name);
-        ui.tip(
-            me,
-            r,
-            touch.hover,
-            &format!("{label}\nI sets a key while the mouse is over a setting, Alt+I takes it away"),
-        );
+        let chosen = self.chosen.clone();
+        let keys = |id| command(id).map_or(&[][..], |c| chosen.keys(c));
+        let (sets, takes) = (keys("insert_key"), keys("delete_key"));
+        let named = |all: &[Name]| all.iter().find(|k| !k.is_empty()).cloned();
+        let mut tip = label.clone();
+        for (key, does) in [(named(sets), "sets a key"), (named(takes), "takes it away")] {
+            if let Some(key) = key {
+                tip += &format!("\n{key} {does} while the mouse is over the setting");
+            }
+        }
+        ui.tip(me, r, touch.hover, &tip);
         ui.say(me, Role::Button, &label, r, |n| n.add_action(Does::Click));
-        let (set, unset) = (over && ui.key("I"), over && ui.key("Alt+I"));
+        let mut hit = |all: &[Name]| all.iter().any(|k| !k.is_empty() && ui.key(k));
+        let (set, unset) = (over && hit(sets), over && hit(takes));
         let does = match () {
             () if touch.clicked && here || unset => "delete_setting_key",
             () if touch.clicked || set => "set_key",
