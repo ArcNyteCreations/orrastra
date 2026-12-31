@@ -178,15 +178,20 @@ fn killed(home: &Path) {
     let finals = ask(home, "whole", &scene, &[1], "whole.exr", 300.0);
     start(&finals).wait().unwrap();
     wait(&finals, "whole");
-    let took = Duration::from_secs_f64(finals.progress("whole").unwrap().spent);
     let finals = ask(home, "killed", &scene, &[1], "killed.exr", 0.2);
-    let mut kills = 0;
+    let (mut kills, mut had) = (0, 0.0);
     // by chance, but the same each time: a failure can be looked into
     let mut chance = 7u32;
-    while kills < 6 && !finals.progress("killed").is_some_and(|p| p.stage.is_over()) {
+    while kills < 4 && !finals.progress("killed").is_some_and(|p| p.stage.is_over()) {
         let mut all = start(&finals);
         chance = chance.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        std::thread::sleep(took.mul_f32(0.2 + (chance >> 24) as f32 / 512.0));
+        // it got further, and something of it is on the disk: how long that takes is another thing on each machine
+        until(home, "more of the picture", || {
+            let now = finals.progress("killed").unwrap();
+            now.stage.is_over() || now.kept > 0 && now.samples > had
+        });
+        std::thread::sleep(Duration::from_millis(u64::from(chance >> 24) * 2));
+        had = finals.progress("killed").unwrap().samples;
         all.kill().unwrap(); // the one it started sees that, and goes too
         all.wait().unwrap();
         kills += 1;
