@@ -26,6 +26,9 @@ undocumented_unsafe_blocks = "deny"
 [profile.release]
 debug = "line-tables-only" # the build keeps orrastra.pdb beside the program, to turn a crash report into lines
 
+[profile.dev]
+debug = "line-tables-only" # a failure still names its lines; without the rest, test builds are a fifth quicker and take half the disk
+
 [profile.dev.build-override]
 opt-level = 1 # checking the Slang compiler's sum takes seconds without
 

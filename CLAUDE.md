@@ -74,6 +74,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt
 ```
 
+Builds go quicker so (4 cores, measured Dec 31):
+
+- In a fresh cloud machine, before the first build: `/mnt/project-files/orrastra/ready-builds/ready-builds.sh take`. The outside code is then
+  built already.
+- One set of tests: `cargo test --workspace --test window`, not `-p orrastra-window --test window`. With `-p`, outside code gets other
+  features and is built a second time: 76 seconds the first time, instead of 3.
+- Leave `CARGO_INCREMENTAL` and the debug settings alone. Without the first, a small change in `crates/scene` takes 96 seconds instead of 36, and
+  changing the second builds everything anew.
+
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
 `apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
