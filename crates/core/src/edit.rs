@@ -28,6 +28,8 @@ pub struct Edit {
     pub(crate) said: Option<Said>,
     /// The ids that were given to new things.
     pub(crate) made: Vec<Name>,
+    /// The objects that were taken away. What holds on to them goes when the command is done.
+    pub(crate) gone: Vec<Name>,
     /// Where a script saved it.
     pub(crate) saved: Option<OnDisk>,
 }
@@ -59,6 +61,7 @@ impl Edit {
             failed: None,
             said: None,
             made: vec![],
+            gone: vec![],
             saved: None,
         }
     }
@@ -320,7 +323,7 @@ impl Edit {
         self.bytes += Value::Map(old.all().clone()).added(None);
         let action = old.action().cloned();
         self.scene().remove_object(id);
-        crate::rulers::leave(self, id);
+        self.gone.push(id.into());
         action.inspect(|a| self.drop_action(a));
     }
 

@@ -396,30 +396,65 @@ app.create_asset(name="Part")
 /// What a newer build wrote of a ruler stays when this one changes another end of it, and a ruler this one can't read stays whole.
 #[test]
 fn rulers_of_a_newer_build_stay_in_the_file() {
-    let rulers = r#"{
-        "one": {"start": {"at": [0, 0, 0]}, "end": {"at": [1, 0, 0]}, "color": "red"},
-        "two": {"start": {"kind": "volume", "object": "O"}, "later": [1, 2]}
-    }"#;
-    let text = format!(r#"{{"format": "orrun", "version": 69, "graph": {{}}, "rulers": {rulers}}}"#);
+    let face = r#"{"object": "O", "kind": "face", "of": [{"shape": "b", "face": "+x", "later": 3}], "rest": [0.5, 0, 0], "at": [0.5, 0, 0], "offset": 0.25}"#;
+    let text = format!(
+        r#"{{"format": "orrun", "version": 69, "graph": {{
+            "nodes": {{"b": {{"type": "field_box", "size": [1, 1, 1]}}}}, "wires": [],
+            "objects": {{"O": {{"node": "b", "scale": [2, 2, 2]}}, "P": {{"node": "b"}}}}}},
+        "hidden_parts": [{face}],
+        "rulers": {{
+            "one": {{"start": {face}, "end": {{"at": [1, 0, 0], "label": "x"}}, "color": "red"}},
+            "two": {{"start": {{"kind": "volume", "object": "O"}}, "later": [1, 2]}}
+        }}}}"#
+    );
     let mut edit = Edit::new(State {
         scene: Scene::read(&text).unwrap(),
         ..State::default()
     });
-    let was = edit.state.scene.top("rulers").unwrap().map().unwrap().clone();
-    assert_eq!(orrastra_core::rulers(&edit.state.scene).len(), 1);
-    let args = [("ruler", "one".into()), ("end", [0.0, 0.0, 5.0].into())];
-    let args: Args = args.into_iter().map(|(n, v): (&str, Value)| (n.into(), v)).collect();
-    change(
-        &mut edit,
+    let mut run = |id: &str, args: Vec<(&str, Value)>| {
+        let args: Args = args.into_iter().map(|(n, v)| (n.into(), v)).collect();
+        change(&mut edit, id, &command(id).unwrap().ready(&args)).unwrap();
+        let top = |name: &str| edit.state.scene.top(name).cloned();
+        (
+            top("rulers").unwrap().map().unwrap().clone(),
+            top("hidden_parts").unwrap(),
+        )
+    };
+    let is_whole = |face: &Value| {
+        let face = face.map().unwrap();
+        let of = face.get("of").unwrap().list().unwrap()[0].map().unwrap();
+        assert_eq!(
+            (of.get("later"), face.get("offset")),
+            (Some(&Value::Int(3)), Some(&0.25.into()))
+        );
+        of.text("shape").unwrap().clone()
+    };
+    run("change_ruler", vec![("ruler", "one".into()), ("straight", true.into())]);
+    run("select", vec![("objects", Value::List(["O".into()].into()))]);
+    run("make_single_user", vec![]);
+    let (now, hidden) = run("apply_scale", vec![]);
+    let one = now.map("one").unwrap();
+    assert_eq!(one.map("end").unwrap().text("label").map(|l| &**l), Some("x"));
+    assert_eq!(one.map("start").unwrap().get("at"), Some(&[1.0, 0.0, 0.0].into()));
+    assert_ne!(&*is_whole(one.get("start").unwrap()), "b", "it goes by the copy");
+    is_whole(&hidden.list().unwrap()[0]);
+    // an end that is given anew is a new one
+    let (now, _) = run(
         "change_ruler",
-        &command("change_ruler").unwrap().ready(&args),
-    )
-    .unwrap();
-    let now = edit.state.scene.top("rulers").unwrap().map().unwrap().clone();
-    assert_eq!(now.get("two"), was.get("two"));
-    let (one, end) = (now.map("one").unwrap(), [0.0, 0.0, 5.0].into());
+        vec![("ruler", "one".into()), ("end", [0.0, 0.0, 5.0].into())],
+    );
+    let one = now.map("one").unwrap();
     assert_eq!(one.text("color").map(|c| &**c), Some("red"));
-    assert_eq!(one.map("end").unwrap().get("at"), Some(&end));
+    let end = one.map("end").unwrap();
+    assert_eq!((end.get("at"), end.get("label")), (Some(&[0.0, 0.0, 5.0].into()), None));
+    let two = r#"{"start": {"kind": "volume", "object": "O"}, "later": [1, 2]}"#;
+    assert_eq!(
+        now.get("two").unwrap().write_short().replace(' ', ""),
+        two.replace(' ', "")
+    );
+    // it goes with its object, and what isn't understood stays
+    let (now, _) = run("delete", vec![]);
+    assert_eq!((now.len(), now.get("two").is_some()), (1, true));
 }
 
 /// Upright around the origin, with round ends.

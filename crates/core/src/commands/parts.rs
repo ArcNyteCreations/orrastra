@@ -430,7 +430,7 @@ pub fn read_hidden(all: &[Value]) -> Vec<Anchor> {
 /// Has them go by other ids of nodes.
 pub(super) fn rename_hidden(edit: &mut Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
     let all = hidden_as_written(&edit.state.scene);
-    let renamed = |part: &Value| Some(Anchor::read(part).ok()?.renamed(new)?.write());
+    let renamed = |part: &Value| Anchor::rename_written(part, new);
     if all.iter().any(|part| renamed(part).is_some()) {
         let all = all.iter().map(|part| renamed(part).unwrap_or_else(|| part.clone()));
         let all = Value::List(all.collect());

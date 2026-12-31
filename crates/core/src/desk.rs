@@ -1680,6 +1680,7 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
         bail!("{} changes nothing in the scene", command.name)
     };
     run(edit, args)?;
+    crate::rulers::leave(edit);
     edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 

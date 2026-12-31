@@ -2,7 +2,7 @@
 //! Rulers: what lies between two places of the scene, or how long or round one edge is. A ruler holds on to parts of shapes by
 //! their lasting names, so it goes along with them and always says what is true now. Knows no window and no jobs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{Bearing, HandleKind, Reached, Standing, Twin};
@@ -386,13 +386,20 @@ impl Ruler {
         std::iter::once(("start", &self.start)).chain(more)
     }
 
-    /// Into what the scene had, so that what a newer version wrote there stays.
+    /// Into what the scene had, so that what a newer version wrote there stays: beside the ends, and in each that is the same.
     pub fn write(&self, mut all: Map) -> Value {
-        ["start", "end", "corner", "straight"].iter().for_each(|name| {
-            all.take(name);
-        });
-        self.tips().for_each(|(name, tip)| all.set(name, tip.write()));
-        if self.straight {
+        for name in ["start", "end", "corner"] {
+            let now = self.tips().find(|(n, _)| *n == name).map(|(_, tip)| tip);
+            let was = all.get(name).and_then(|was| Tip::read(was).ok());
+            match now {
+                Some(now) if was.as_ref() == Some(now) => {}
+                Some(now) => all.set(name, now.write()),
+                None => _ = all.take(name),
+            }
+        }
+        if !self.straight {
+            all.take("straight");
+        } else if all.get("straight") != Some(&Value::Bool(true)) {
             all.set("straight", true.into());
         }
         Value::Map(all)
@@ -606,26 +613,21 @@ pub fn rulers(scene: &Scene) -> Vec<(Name, Ruler)> {
     all.iter().filter_map(read).collect()
 }
 
-impl Ruler {
-    /// With each end as `new` gives it. None when it leaves all as they are.
-    fn with(&self, new: impl Fn(&Tip) -> Option<Tip>) -> Option<Ruler> {
-        let now = |tip: &Tip| new(tip).unwrap_or_else(|| tip.clone());
-        self.tips().any(|(_, tip)| new(tip).is_some()).then(|| Ruler {
-            start: now(&self.start),
-            end: self.end.as_ref().map(now),
-            corner: self.corner.as_ref().map(now),
-            straight: self.straight,
-        })
-    }
-}
-
-fn change_tips(edit: &mut crate::Edit, new: impl Fn(&Tip) -> Option<Tip>) {
+/// Has each end written as `new` gives it, where it gives something. What it leaves alone stays as it is in the file.
+fn change_tips(edit: &mut crate::Edit, new: impl Fn(&Tip, &Value) -> Option<Value>) {
     let mut all = as_written(&edit.state.scene);
     let mut any = false;
     for (id, ruler) in rulers(&edit.state.scene) {
-        if let Some(ruler) = ruler.with(&new) {
-            let was = all.map(&id).cloned().unwrap_or_default();
-            all.set(&id, ruler.write(was));
+        let mut one = all.map(&id).cloned().unwrap_or_default();
+        let mut is_new = false;
+        for (name, tip) in ruler.tips() {
+            if let Some(tip) = one.get(name).and_then(|was| new(tip, was)) {
+                one.set(name, tip);
+                is_new = true;
+            }
+        }
+        if is_new {
+            all.set(&id, Value::Map(one));
             any = true;
         }
     }
@@ -636,69 +638,59 @@ fn change_tips(edit: &mut crate::Edit, new: impl Fn(&Tip) -> Option<Tip>) {
 
 /// Has them go by other ids of nodes.
 pub(crate) fn rename(edit: &mut crate::Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
-    change_tips(edit, |tip| {
-        let part = tip.part.as_ref()?.renamed(new)?;
-        Some(Tip {
-            part: Some(part),
-            ..tip.clone()
-        })
+    change_tips(edit, |tip, was| {
+        tip.part.as_ref()?;
+        Anchor::rename_written(was, new)
     });
 }
 
 /// The shape of an object becomes a part of another one, where `place` leads from the one to the other: rulers on it go along.
 pub(crate) fn go_over(edit: &mut crate::Edit, from: &Name, to: &Name, place: &Matrix) {
-    change_tips(edit, |tip| {
+    change_tips(edit, |tip, was| {
         let is_on = tip.object.as_ref() == Some(from) && tip.spot != TipSpot::Origin;
-        is_on.then(|| Tip {
-            object: Some(to.clone()),
-            part: tip.part.clone().map(|part| Anchor {
-                object: Some(to.clone()),
-                at: place.point(part.at),
-                ..part
-            }),
-            at: place.point(tip.at),
-            ..tip.clone()
-        })
+        let mut now = was.map().filter(|_| is_on)?.clone();
+        now.set("object", Value::Text(to.clone()));
+        now.set("at", place.point(tip.at).into());
+        Some(Value::Map(now))
     });
 }
 
 /// This one object got a shape of its own, whose nodes have other ids now. Rulers on others that had the same shape stay on that.
 pub(crate) fn own_copy(edit: &mut crate::Edit, object: &Name, copies: &HashMap<Name, Name>) {
-    let new = |id: &str| copies.get(id).cloned();
-    change_tips(edit, |tip| {
-        let part = tip.part.as_ref().filter(|_| tip.object.as_ref() == Some(object))?;
-        Some(Tip {
-            part: Some(part.renamed(new)?),
-            ..tip.clone()
-        })
+    change_tips(edit, |tip, was| {
+        tip.part.as_ref().filter(|_| tip.object.as_ref() == Some(object))?;
+        Anchor::rename_written(was, |id| copies.get(id).cloned())
     });
 }
 
 /// A plain solid took a scale into its own numbers, along its own axes: the places on it go along.
 pub(crate) fn resized(edit: &mut crate::Edit, node: &Name, by: V3) {
-    change_tips(edit, |tip| {
-        let mut part = tip.part.clone()?;
+    change_tips(edit, |tip, was| {
+        let part = tip.part.as_ref()?;
         part.handle.of.get(part.on).filter(|face| *face.by == **node)?;
-        part.rest = std::array::from_fn(|i| part.rest[i] * by[i]);
-        Some(Tip {
-            part: Some(part),
-            ..tip.clone()
-        })
+        let mut now = was.map()?.clone();
+        now.set(
+            "rest",
+            std::array::from_fn::<f64, 3, _>(|i| part.rest[i] * by[i]).into(),
+        );
+        Some(Value::Map(now))
     });
 }
 
-/// Takes the rulers along that were on an object that is gone. Undo brings back both.
-pub(crate) fn leave(edit: &mut crate::Edit, object: &str) {
+/// Takes the rulers along that were on objects that are gone now. Undo brings back both.
+pub(crate) fn leave(edit: &mut crate::Edit) {
+    let gone: HashSet<Name> = std::mem::take(&mut edit.gone).into_iter().collect();
+    let is_gone = |id: &Name| gone.contains(id) && edit.state.scene.objects().get(id).is_none();
     let mut all = as_written(&edit.state.scene);
-    let on = |ruler: &Ruler| ruler.tips().any(|(_, tip)| tip.object.as_deref() == Some(object));
-    let gone: Vec<Name> = rulers(&edit.state.scene)
-        .into_iter()
-        .filter_map(|(id, ruler)| on(&ruler).then_some(id))
-        .collect();
-    if !gone.is_empty() {
-        gone.iter().for_each(|id| {
-            all.take(id);
-        });
+    let many = all.len();
+    if !gone.is_empty() && many > 0 {
+        for (id, ruler) in rulers(&edit.state.scene) {
+            if ruler.tips().any(|(_, tip)| tip.object.as_ref().is_some_and(is_gone)) {
+                all.take(&id);
+            }
+        }
+    }
+    if all.len() < many {
         put_rulers(&mut edit.state.scene, all);
     }
 }

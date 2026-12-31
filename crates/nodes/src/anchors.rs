@@ -62,6 +62,36 @@ impl Anchor {
         })
     }
 
+    /// The same as [`Anchor::renamed`] for one as it is written. All else in it stays, also what this version doesn't know.
+    pub fn rename_written(value: &Value, new: impl Fn(&str) -> Option<Name>) -> Option<Value> {
+        let mut all = value.map()?.clone();
+        let mut of = all.get("of")?.list()?.to_vec();
+        let mut any = false;
+        let mut swap = |id: &Value| match id {
+            Value::Text(id) => new(id).inspect(|_| any = true).map(Value::Text),
+            _ => None,
+        };
+        for face in &mut of {
+            let Value::Map(face) = face else { return None };
+            if let Some(id) = face.get("shape").and_then(&mut swap) {
+                face.set("shape", id);
+            }
+            let copies = face.get("copies").and_then(Value::list).map(<[Value]>::to_vec);
+            if let Some(mut copies) = copies {
+                for one in &mut copies {
+                    let mut pair = one.list()?.to_vec();
+                    if let Some(id) = pair.first().and_then(&mut swap) {
+                        pair[0] = id;
+                        *one = Value::List(pair.into());
+                    }
+                }
+                face.set("copies", Value::List(copies.into()));
+            }
+        }
+        all.set("of", Value::List(of.into()));
+        any.then_some(Value::Map(all))
+    }
+
     pub fn write(&self) -> Value {
         let mut all = Map::default();
         if let Some(object) = &self.object {
