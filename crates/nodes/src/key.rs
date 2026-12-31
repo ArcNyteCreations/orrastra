@@ -10,6 +10,10 @@ impl Key {
         &self.0
     }
 
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Key {
+        Key(bytes)
+    }
+
     /// Of something that belongs to a result, such as its box.
     pub fn beside(&self, what: &str) -> Key {
         let mut key = KeyMaker::new("beside");

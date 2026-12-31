@@ -9,7 +9,7 @@ use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
 use orrastra_scene::{Map, Name, NodeKind, Scene, Time, Value, outside};
 
 use crate::values::{identity, taken_apart};
-use crate::{Data, Matrix, Upstream};
+use crate::{Data, Matrix, Step, Upstream};
 
 /// How a type of node is worked out.
 pub struct NodeCode {
@@ -37,6 +37,11 @@ pub enum Reads {
     File(&'static str),
     /// The camera that the scene is rendered with.
     Camera,
+    /// How long the pass of the simulation it is in is, or one frame.
+    Step,
+    /// The same, and all simulations that feel each other as they were a pass before. That makes the one it is in one of them. It
+    /// may give one output more than its type has: a geometry with what it wants to know in the next pass.
+    World,
 }
 
 /// How much a node holds and how long it may take.
@@ -51,6 +56,8 @@ pub enum Sort {
     Upstream,
     /// Passes on what comes in as it is at another frame, which this tells from the settings and the moment.
     Held(HeldAt),
+    /// The end of a simulation: a process of its own makes its frames, and here they are only looked up.
+    Simulated,
 }
 
 /// The frame a node of [`Sort::Held`] shows.
@@ -72,6 +79,8 @@ pub struct Call<'a> {
     /// The scene, when the name of a file comes in by a wire: it says which may be opened.
     pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
+    pub(crate) step: Option<&'a Step>,
+    pub(crate) node: &'a Name,
 }
 
 impl Call<'_> {
@@ -99,6 +108,16 @@ impl Call<'_> {
     /// The moment, for a type that says it reads it.
     pub fn time(&self) -> Time {
         self.time.expect("its code says it reads the time")
+    }
+
+    /// The pass it is worked out for, for a type that says it reads it.
+    pub fn step(&self) -> &Step {
+        self.step.expect("its code says it reads the pass")
+    }
+
+    /// What this node gave as its last output in the pass before.
+    pub fn carried(&self) -> Option<&Arc<Geometry>> {
+        self.step().carried.get(self.node)
     }
 
     /// Its own id, for a type that says it reads it.

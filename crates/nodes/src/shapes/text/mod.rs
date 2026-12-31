@@ -19,6 +19,7 @@ use self::font::{Face, is_own};
 use self::page::{Drawn, Layout, Writing, laid_out};
 use super::P3;
 use super::meshes::built;
+use crate::values::typed;
 use crate::{Call, Data};
 
 /// How far an italic leans that is made from a font without one, and how much wider the lines of such a bold are on each side.
@@ -39,33 +40,6 @@ struct Cut<'a> {
     thicker: f64,
     edge: f64,
     edge_steps: usize,
-}
-
-/// A text someone typed, with `\n` and `\t` as a new line and a tab. The path of a file stays as it is.
-fn typed(text: &str) -> String {
-    let start = text.trim_start();
-    let start = start.strip_prefix('"').unwrap_or(start);
-    let mut first = start.chars();
-    let disk = first.next().is_some_and(|c| c.is_ascii_alphabetic()) && first.as_str().starts_with(":\\");
-    let share = start.strip_prefix("\\\\").and_then(|rest| rest.split_once('\\'));
-    let share = share.is_some_and(|(name, _)| name.starts_with(char::is_alphanumeric) && !name.contains('\n'));
-    if disk || share {
-        return text.into();
-    }
-    let (mut new, mut letters) = (String::new(), text.chars().peekable());
-    while let Some(letter) = letters.next() {
-        let next = match (letter, letters.peek()) {
-            ('\\', Some('n')) => Some('\n'),
-            ('\\', Some('t')) => Some('\t'),
-            ('\\', Some('\\')) => Some('\\'),
-            _ => None,
-        };
-        new.push(next.unwrap_or(letter));
-        if next.is_some() {
-            letters.next();
-        }
-    }
-    new
 }
 
 pub(super) fn shape(call: &Call) -> Result<Vec<Data>> {

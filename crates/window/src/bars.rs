@@ -562,7 +562,7 @@ impl Inside {
         const SHOWN: usize = 2;
         let jobs = self.desk.jobs().oldest(100);
         let slow: Vec<_> = jobs.iter().filter(|j| j.since() > Duration::from_millis(300)).collect();
-        let mut busy = false;
+        let mut busy = self.simulating_now(ui, &mut left);
         for (i, job) in slow.iter().take(SHOWN).enumerate() {
             busy = true;
             let much = job.progress().map(|p| format!("  {:.0} %", (p * 100.0).floor()));
@@ -646,7 +646,7 @@ impl Inside {
     }
 
     /// Something that is being worked on. A click opens the whole list.
-    fn busy_mark(&mut self, ui: &mut Ui, bar: &mut Rect, text: &str, color: Color) {
+    pub(crate) fn busy_mark(&mut self, ui: &mut Ui, bar: &mut Rect, text: &str, color: Color) {
         let r = bar.left(ui.width(text, Face::Plain, t::SMALL) + 20.0);
         let id = Id::of(("busy", text.split("  ").next()));
         let touch = ui.touch(id, r);

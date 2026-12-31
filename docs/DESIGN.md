@@ -36,6 +36,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
 | Journal | Writes down what changed, and forces it to the disk | Holding up the scene |
+| Simulations | Decides what is simulated, starts the process that does it, moves frames with the scene | Simulating |
 | Python | Processes of their own (below) | |
 
 **One way in, one way out.** Whoever wants a change sends a command to the scene thread. Whoever wants to know reads the newest
@@ -161,7 +162,7 @@ can show one node, each with its own place and origin.
   A number that goes into a vector or the other way round is changed on the way.
 - **A type's function** (`nodes::NodeCode`) has a version and says what it reads besides settings and wires, and how much it holds: *quick* ones make formulas and shapes and touch no rows, *row by row* ones go block by block and work at any size, *whole* ones say beforehand how many bytes they
   need, and one that needs too many says so in words and doesn't begin. *Upstream* ones have what comes before them worked out themselves, as often as they want and with something given in
-  place of a node: loops, groups and simulations. The function gets what it declared and nothing else.
+  place of a node: loops and groups. *Simulated* ones are only looked up here. The function gets what it declared and nothing else.
 - **A result's key holds everything the result depends on**: the type, *the version of the code*, the settings at this frame, the keys of what is wired in and by which socket, whether it is muted, the frame if the type
   reads it, and what was given. The node's name is not in it, so two equal nodes share a result, and going back in undo finds the old one.
 - So a correction to a node makes its old results old. A test keeps the sum of each type's answers beside its version (`nodes/tests/versions.txt`) and fails when one changes without the other.
@@ -246,10 +247,28 @@ can show one node, each with its own place and origin.
 - **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. 100,000 runs at most for *For Each*. What each run made is kept like any result, for as long as there is room; its size counts with what a small geometry takes beside its blocks. A node in between that is looked at by itself shows the first run.
 - **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
 
+## Simulations
+
+A simulation is a start, an end, and nodes between them that take what it was and give what it is a moment later. Solvers come in stage 5, through the same door: a node that reads `Reads::World`. For now there are *Step Particles* and *Push Apart*, small ones to try it all with.
+
+- **Those that feel each other are one world** (`nodes/world.rs`). A world has one clock, and in each pass everyone goes by where everyone was a pass before, so no order counts and no wire makes a loop. A simulation without a node that feels others is a world of its own: what it does never hangs on another.
+- **The window's process never steps one.** The end is of the sort *simulated*: its key is worked out here, and its frame is looked up. When the frame is not there, the engine writes a *wish* and the node says it waits.
+- **Each frame has a key of its own,** made from the key of the one before and all that came in since: settings, wires, the versions of the code. So a key set at frame 100 leaves 1 to 99, undo finds the old frames again, and another setting never shows an old frame. What comes in is read at the moments of the passes and at no other.
+  A second key without the versions of the code finds what an older Orrastra made: it still plays, and is marked as such.
+- **One thread decides what is simulated** (`core/simulations.rs`). What somebody looks at starts by itself once the scene has rested for a quarter of a second. *Simulate* and *Bake* do the whole range, come first, and go on when the scene changes. *Stop* means that nothing starts by itself until the next *Simulate*. A process that ends three times in a row without a new frame is given up, in words.
+- **The worker** (`core/worker.rs`) is this same program, started with `--simulate`, behind the others in line at the processor, with a quarter of the memory limit handed to it as a share. It gets one request, tells of each frame in a line, and when the line to it closes it saves how to go on and ends. So it does that too when the app is killed, and takes 20 seconds at most.
+- **Two records** (`nodes/runs.rs`). A *frame* is what is seen, and names its run, its take, whose it is, and the version that made it. A *state* is all that is needed to go on, hidden values too; one is written every 4 seconds, between two passes as well, and only the last few stay. The next worker goes on from the newest of either that can be read whole, and makes the same bytes.
+  `app/tests/simulated.rs` kills worker and program at ten moments and compares every frame. The same bytes are promised on one PC and one build.
+- **These records outlive the program that wrote them.** Whoever changes one gives it another number and keeps reading the old. `nodes/tests/runs` holds a small run of each form.
+- **Frames are kept, not cached** (`store/shelf.rs`): in `shot.orrastra.data/runs` beside the scene, in the session's folder until it is saved. Nothing there goes by itself but the frames of a closed session that was never saved. *Delete Simulated Frames* asks first and leaves bakes that the scene, its file, an older version or a step of undo names; while another Orrastra has the scene open it is refused (all who read there hold the file `held`). Save As hands the files on without copying where the drive can.
+- **A bake** is a list of frames under its own sum, and the end names it (`baked`). It plays whatever changes in the scene, until *Free Bake*. *Free Bake* and undo delete nothing.
+- **Rows have ids for life,** also those born in a step (`Step::ids_before`), so what hangs on a particle stays with it.
+- **Left on the drive** is 1 GB at least: then a simulation stops and says so.
+
 ## The node editor
 
 - **Everything about a node is on its card:** its settings, to change there with the same fields as in the sidebar (`Inside::setting`), then what it made, what it added or changed, how long it took, and a small picture for those that have it switched on. Long ones fold their less used settings away. The sidebar shows the same once more.
-- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. `window/nodes` draws it and takes the hand.
+- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. When only settings are others, as in a drag, only their nodes are looked at. `window/nodes` draws it and takes the hand.
 - **One look at every zoom.** A card is its body and its colored head, near and far. Below 45% its words are lines, below 25% fields go, and below 15%, or with more than 1,500 cards on screen, all is drawn from a `Sheet` that a job made once, so moving costs the same for ten cards as for 50,000. Below 3% wires that lie on each other are one.
 - **What cards tell comes from the engine** (`window/nodes/info.rs`), asked for under the name "cards" and only for those on screen, 200 at most. A value that differs from point to point is worked out on the first 4,096 points of the geometry it ends up on; one that has to look at more than its own point only says that it varies. Small pictures are drawn by a job without the graphics card (`view/small.rs`).
 - **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.

@@ -23,6 +23,7 @@ mod places;
 mod scripts;
 mod select;
 mod settings;
+pub(crate) mod simulations;
 mod tools;
 mod view;
 
@@ -59,7 +60,8 @@ pub struct Command {
     pub words: &'static str,
     /// "Ctrl+Z"; the first is shown.
     pub keys: &'static [&'static str],
-    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask.
+    /// The menu it is in; a line is drawn where the number changes. None only for what scripts ask, and
+    /// for what writes down the end of long work that another command began.
     pub menu: Option<(&'static str, u8)>,
     /// In the tool column, with this icon.
     pub icon: Option<&'static str>,
@@ -165,7 +167,7 @@ impl Args {
     }
 
     /// Names separated by commas or in a list. None when the input was left out; an empty list is no names.
-    fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
+    pub(crate) fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
         let names = match self.0.get(name) {
             None | Some(Value::Null) => return Ok(None),
             Some(Value::Text(t)) => t
@@ -591,6 +593,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         groups::list(),
         custom::list(),
         settings::list(),
+        simulations::list(),
         scripts::list(),
         help::list(),
     ]

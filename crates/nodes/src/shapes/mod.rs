@@ -83,6 +83,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("sphere_mesh", meshes::ball),
     rows("text_along_curve", text::along),
     NodeCode {
+        version: 2,
         reads: &[
             Reads::File("font"),
             Reads::File("bold_font"),
