@@ -4,16 +4,17 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use orrastra_core::ai::{Shot, Shown as AiPicture};
-use orrastra_core::{Desk, Urgency};
+use orrastra_core::{Desk, Jobs, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Engine, Wrong};
 use orrastra_scene::{Map, Name, Value};
-use orrastra_view::{Parts, Shown, Viewer};
+use orrastra_view::{Parts, Shown, Surfaces, Viewer};
 
 use crate::view::eye_of;
 
@@ -29,15 +30,16 @@ const STRIPS: u32 = 8;
 
 /// Gives AI programs eyes. `card` is the name of the one the window draws on.
 pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
-    let (engine, card, one) = (desk.engine().clone(), card.clone(), Mutex::new(()));
+    let (engine, jobs) = (desk.engine().clone(), desk.jobs().clone());
+    let (card, one) = (card.clone(), Mutex::new(()));
     desk.ai().eyes(move |shot| {
         let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
         let card = card.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        look(&engine, &card, shot)
+        look(&engine, &jobs, &card, shot)
     });
 }
 
-fn look(engine: &Engine, card: &str, shot: &Shot) -> Result<AiPicture> {
+fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPicture> {
     static VERSION: AtomicU64 = AtomicU64::new(1);
     let (scene, time) = (&shot.state.scene, shot.time);
     let ask = |many: bool| {
@@ -58,8 +60,27 @@ fn look(engine: &Engine, card: &str, shot: &Shot) -> Result<AiPicture> {
         );
         std::thread::sleep(Duration::from_millis(2));
     };
-    let parts = Parts::of(scene, time, &results, &Parts::default(), || Ok(()));
+    let mut surfaces = Arc::new(Surfaces::default());
+    let mut parts = Parts::of(scene, time, &results, &surfaces, &Parts::default(), || Ok(()));
     ask(false); // nobody needs to hold them any longer
+    // some shapes are drawn as a mesh, which gets finer step by step. Out of time, a rough one will do
+    while let Ok(rough) = &parts
+        && surfaces.lack(rough, true)
+        && began.elapsed() < PATIENCE
+    {
+        let (send, more) = channel();
+        let (old, of) = (surfaces.clone(), rough.clone());
+        let after = move |made| drop(send.send(made));
+        jobs.start(
+            "AI surfaces",
+            "Drawing for an AI",
+            Urgency::Panel,
+            move |job| old.more(&of, job),
+            after,
+        );
+        surfaces = Arc::new(more.recv()??);
+        parts = Parts::of(scene, time, &results, &surfaces, rough, || Ok(()));
+    }
     let parts = parts?;
 
     let size = shot.size;

@@ -385,7 +385,8 @@ struct Shared {
     over: AtomicBool,
     window: Mutex<Option<Vec<(&'static Command, Args)>>>,
     saves: Mutex<Saves>,
-    used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
+    recent: Mutex<HashMap<PathBuf, u64>>, // the latest turn of each file noted for Open Recent
+    used: Mutex<Sender<Box<dyn Send>>>,   // what is dropped by a thread of its own
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -454,6 +455,7 @@ impl Desk {
                 over: AtomicBool::new(false),
                 window: Mutex::default(),
                 saves: Mutex::default(),
+                recent: Mutex::default(),
                 used: Mutex::new(used),
                 wake,
             }),
@@ -840,7 +842,7 @@ impl Desk {
                     let objects = scene.objects().len();
                     let (file, beside) = if older { (None, Some(from)) } else { (Some(from), None) };
                     if let Some(file) = &file {
-                        desk.remember(file, objects);
+                        desk.remember(file, objects, desk.turn());
                     }
                     let put = Put {
                         scene,
@@ -890,9 +892,14 @@ impl Desk {
         self.prefer([Preferences::set("servers", format!("{known}{server}").as_str().into())]);
     }
 
-    fn remember(&self, file: &Path, objects: usize) {
+    /// Notes an opened or saved file for Open Recent.
+    fn remember(&self, file: &Path, objects: usize, turn: u64) {
         let file = file.to_owned();
-        self.quietly(move |desk| desk.home().map_or(Ok(()), |home| home.remember(&file, objects)));
+        self.quietly(move |desk| {
+            let mut turns = lock(&desk.shared.recent);
+            desk.home()
+                .map_or(Ok(()), |home| home.remember(&file, objects, turn, &mut turns))
+        });
     }
 
     /// Does something small outside the scene, on another thread. Only an error is told.
@@ -951,7 +958,7 @@ impl Desk {
                     desk.tell(&format!("Saved a copy, {name}"), false);
                     return;
                 }
-                desk.remember(&path, objects);
+                desk.remember(&path, objects, turn);
                 let _ = desk.to.send(Message::Saved(Saved {
                     opened,
                     version,
@@ -1052,7 +1059,7 @@ impl Desk {
         scene
     }
 
-    /// The place of a save among all of them.
+    /// The place of a save or an opened file among all of them.
     fn turn(&self) -> u64 {
         let mut saves = lock(&self.shared.saves);
         saves.turns += 1;

@@ -45,6 +45,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
 - **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
 - **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
+- **A shape that needs a mesh to be drawn shows details down to a 320th of its size** (stage 2). Finer ones took seconds and memory for a picture that stage 3 replaces. Clicks and origins ask the shape itself.
+- **A shape without an end is shown 50 m to each side of the middle** (stage 2), less for thin walls. It is still endless for cuts.
+- **A file that a node reads counts as changed the next time something asks for that node** (stage 2). Nobody watches the disk yet.
 - **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
 - **Results on the disk are packs and a small log, no database** (stage 2). They are compressed with zstd at its quickest, and only when that saves a tenth: plain numbers hardly get smaller.
 - **Clearing the cache leaves 15% of the drive free, or 50 GB where that is less, but what is needed right now may use more** (stage 2), down to the last 1 GB. Stopping someone's work on a drive that is 86% full helps nobody.

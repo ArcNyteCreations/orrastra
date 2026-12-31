@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use anyhow::Result;
+use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
@@ -176,7 +177,14 @@ fn nodes_answer_as_the_old_app() {
     }
     println!("checked: {checked:?}\nnot yet: {later:?}");
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!(seen.len(), here.len(), "no case for some");
+    let sources = GRAPH.map("nodes").unwrap().iter();
+    seen.extend(sources.filter_map(|(_, node)| match node {
+        Value::Map(node) => text(node, "type").map(str::to_string),
+        _ => None,
+    }));
+    seen.insert("field_stretch".into()); // not in the old app: crates/view/tests/picture.rs looks at it
+    here.iter()
+        .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
 }
 
 /// Gives what a case needs that is not here yet, or how it differs.
@@ -204,7 +212,11 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let mut scene = Scene::new();
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
-        let settings = one.map("params").cloned().unwrap_or_default();
+        let mut settings = one.map("params").cloned().unwrap_or_default();
+        if let Some(name) = text(&settings, "image").and_then(|path| path.strip_prefix("FILES/")) {
+            let files = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/files/");
+            settings.set("image", (*format!("{files}{name}")).into());
+        }
         let mut made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
         if let Some(keys) = one.map("keys") {
             let mut action = Action::new("Keys");
@@ -258,9 +270,6 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
             }
             continue;
         };
-        if matches!(made, Data::Field(_)) {
-            return Ok(Some("shapes, which crates/view/tests/picture.rs looks at"));
-        }
         same_data(bench, &output.id, made, want, case)?;
     }
     Ok(None)
@@ -288,7 +297,10 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
         (Data::Nothing, Value::Null) => Ok(()),
         (Data::Text(made), Value::Text(want)) if made == want => Ok(()),
         (Data::Text(made), _) => Err(format!("{name} is {made:?}, not {want:?}")),
-        (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => same(bench, made, want, frame),
+        (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => {
+            same(bench, text(case, "type").unwrap(), made, want, frame)
+        }
+        (Data::Field(made), Value::Map(want)) => same_shape(made, want),
         (Data::Objects(made), Value::Map(want)) => same_boxes(made, want),
         (Data::Nothing, Value::Map(want))
             if text(want, "is") == Some("Bundle") && want.get("rigid_boxes").is_none() =>
@@ -341,7 +353,7 @@ fn source(scene: &mut Scene, from: &str) -> Result<String, &'static str> {
     if name == "fog" {
         return Err("volumes");
     }
-    if made.is_some_and(|made| text(made, "is") == Some("geometry")) {
+    if made.is_some_and(|made| text(made, "is") == Some("geometry")) && name != "letters" {
         node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], from.into())]);
         return Ok(from.into());
     }
@@ -505,7 +517,7 @@ fn source_at(name: &str, frame: f64) -> &'static Map {
         .unwrap_or_else(|| &SOURCE[name])
 }
 
-fn same(bench: &Bench, made: &Geometry, want: &Map, frame: f64) -> Result<(), String> {
+fn same(bench: &Bench, of: &str, made: &Geometry, want: &Map, frame: f64) -> Result<(), String> {
     let none = Map::default();
     let counts = want.map("counts").unwrap();
     for (domain, name) in Domain::ALL.into_iter().zip(DOMAINS) {
@@ -620,13 +632,22 @@ fn same(bench: &Bench, made: &Geometry, want: &Map, frame: f64) -> Result<(), St
                 ));
             }
         }
-        same_numbers("P", ours.points.get("P").unwrap(), real.map("P").unwrap())
-            .map_err(|why| format!("made real: {why}"))?;
+        let (ours, theirs) = (ours.points.get("P").unwrap(), real.map("P").unwrap());
+        let same = if made.points.get("letter").is_some() {
+            same_places(&all(ours), theirs)
+        } else {
+            same_numbers("P", ours, theirs)
+        };
+        same.map_err(|why| format!("made real: {why}"))?;
     }
     let mut starts = all(&made.build.start);
     starts.push(made.corners.many() as f64);
     let ours = [all(&made.build.point), starts, all(&made.build.closed)];
     for (name, ours) in BUILD.into_iter().zip(ours) {
+        // points on one plane can be faces in several ways, and which of them is the first says nothing
+        if of == "shape_hull" && name == "vertex_point" {
+            continue;
+        }
         let mut from = want.map(name);
         for (source, parts) in want.map("same_as").unwrap_or(&none).iter() {
             let Value::Map(parts) = parts else { panic!("no parts") };
@@ -638,6 +659,71 @@ fn same(bench: &Bench, made: &Geometry, want: &Map, frame: f64) -> Result<(), St
         near(name, 1, &ours, from.unwrap(), |_| 0.0)?;
     }
     Ok(())
+}
+
+/// Its box, on which side of the surface 64 places around it are, and how far a few rays go until they meet it.
+fn same_shape(made: &Arc<Shape>, want: &Map) -> Result<(), String> {
+    let gauge = Gauge::new(made);
+    let [low, high] = gauge.bounds();
+    let theirs = flat(want.get("bounds").unwrap());
+    let size = (0..3).map(|k| theirs[k + 3] - theirs[k]).fold(0.0, f64::max);
+    let most = (size * 1e-5).max(1e-5);
+    if low.iter().chain(&high).zip(&theirs).any(|(a, b)| (a - b).abs() > most) {
+        return Err(format!("its box is {low:?} to {high:?}, not {theirs:?}"));
+    }
+    let none = Map::default();
+    let theirs_of = want.map("tags").unwrap_or(&none);
+    let mut parts: Vec<&str> = gauge.materials().iter().map(|part| &*part.by).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    if !parts
+        .iter()
+        .copied()
+        .eq(theirs_of.iter().map(|(name, _)| &**name).collect::<BTreeSet<_>>())
+    {
+        return Err(format!("its parts are {parts:?}, not {theirs_of:?}"));
+    }
+    for part in gauge.materials() {
+        let theirs = theirs_of.map(&part.by).unwrap();
+        let size = |name: &str| theirs.map("bar").and_then(|bar| bar.get(name)?.number());
+        let bar = part.bar.map(|bar| (bar.size, bar.long));
+        if text(theirs, "material") != Some(&part.name)
+            || part.thickness.is_some() != (text(theirs, "form") == Some("shell"))
+            || bar.is_some() != size("length").is_some()
+            || bar.is_some_and(|(a, b)| {
+                (a - size("diameter").unwrap()).abs() + (b - size("length").unwrap()).abs() > most
+            })
+        {
+            return Err(format!("{part:?} is not {theirs:?}"));
+        }
+    }
+    let mut probe = gauge.probe();
+    let on = |k: usize, i: usize| {
+        let (middle, half) = ((theirs[k] + theirs[k + 3]) / 2.0, (theirs[k + 3] - theirs[k]) * 0.6);
+        middle + half * (i as f64 * 2.0 / 3.0 - 1.0)
+    };
+    for (i, d) in flat(want.get("distance").unwrap()).into_iter().enumerate() {
+        let p = [on(0, i / 16), on(1, i / 4 % 4), on(2, i % 4)];
+        let ours = probe.value(p);
+        if d.abs() > most && (ours < 0.0) != (d < 0.0) {
+            return Err(format!("{p:?} is {ours} from it, not {d}"));
+        }
+    }
+    for ray in want.get("rays").and_then(Value::list).unwrap() {
+        let ray = ray.list().unwrap();
+        let [from, way] = [0, 1].map(|i| ray[i].numbers().unwrap());
+        let ours = probe.hit(from, way, f64::INFINITY).map(|found| found.far);
+        let theirs = ray[2].number();
+        // The old app's rays took big steps and could pass a first surface. Theirs has to lie in the shape or on it then.
+        let mut passed = |b: f64| probe.value(std::array::from_fn(|i| from[i] + way[i] * b)) < 2.0 * most;
+        let apart = |(a, b): (f64, f64)| a > b + 2.0 * most || b > a + 2.0 * most && !passed(b);
+        if ours.is_some() != theirs.is_some() || ours.zip(theirs).is_some_and(apart) {
+            return Err(format!(
+                "a ray from {from:?} along {way:?} meets it after {ours:?}, not {theirs:?}"
+            ));
+        }
+    }
+    probe.check().map_err(|e| e.to_string())
 }
 
 fn all(column: &Column) -> Vec<f64> {
@@ -703,6 +789,37 @@ fn same_boxes(ours: &Geometry, theirs: &Map) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The points of letters, which come in another order than in the old app: they lie in the same box, have the same middle, and each
+/// that the file has is there.
+fn same_places(ours: &[f64], theirs: &Map) -> Result<(), String> {
+    let ours = ours.as_chunks::<3>().0;
+    let end = |pick: fn(f64, f64) -> f64, from: f64| {
+        ours.iter()
+            .fold([from; 3], |a, b| std::array::from_fn(|k| pick(a[k], b[k])))
+    };
+    let middle = end(|a, b| a + b, 0.0).map(|x| x / ours.len() as f64);
+    let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+    for (name, ours) in [
+        ("min", end(f64::min, f64::MAX)),
+        ("max", end(f64::max, f64::MIN)),
+        ("mean", middle),
+    ] {
+        if let Some(theirs) = theirs.get(name).map(flat).filter(|theirs| !near(&ours, theirs)) {
+            return Err(format!("the {name} is {ours:?}, not {theirs:?}"));
+        }
+    }
+    let rows = theirs.get("rows").map(flat).unwrap_or_default();
+    match rows
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .find(|p| !ours.iter().any(|q| near(*p, q)))
+    {
+        Some(missing) => Err(format!("there is no point at {missing:?}")),
+        None => Ok(()),
+    }
 }
 
 fn same_numbers(name: &str, ours: &Column, theirs: &Map) -> Result<(), String> {

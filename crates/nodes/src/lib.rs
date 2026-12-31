@@ -3,6 +3,7 @@
 //! a type with a [`NodeCode`] here is worked out, the others are "not here yet".
 
 mod call;
+mod center;
 mod channels;
 mod engine;
 mod kept;
@@ -20,6 +21,7 @@ use orrastra_geometry::{Formula, Geometry};
 use std::sync::Arc;
 
 pub use call::{Call, NodeCode, Reads, Sort};
+pub use center::Center;
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use kept::Big;

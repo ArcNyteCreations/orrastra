@@ -280,6 +280,10 @@ fn an_ai_gets_at_nothing_but_the_scene() {
             r#""nodes": {{"b": {{"type": "asset.x"}}}}, "assets": {{"asset.x": {{"1": {{"graph": {{{inside}}}}}}}}}"#
         )
     };
+    let font = |path: &str| {
+        format!("n = app.add_node(type='text_shape')\napp.set_node_param(node=n, param='bold_font', value='{path}')")
+    };
+    let quoted = format!("\"{secret}\"");
     for (path, yes, code) in [
         (&*secret, false, read(&secret)),
         ("../secret.obj", false, read("../secret.obj")),
@@ -300,6 +304,16 @@ fn an_ai_gets_at_nothing_but_the_scene() {
             "n = app.add_node(type='bake')\napp.set_node_param(node=n, param='folder', value='maps')".into(),
         ),
         (&*secret, true, read(&secret)),
+        // a yes is for one setting of one type; the same there again reads nothing new
+        (&*secret, false, font(&secret)),
+        (&*quoted, false, font(&quoted)),
+        (
+            &*secret,
+            false,
+            format!(
+                "n = app.add_node(type='field_texture_displace')\napp.set_node_param(node=n, param='image', value='{secret}')"
+            ),
+        ),
     ] {
         let answered = AtomicBool::new(false);
         let (good, said) = std::thread::scope(|s| {
@@ -322,6 +336,9 @@ fn an_ai_gets_at_nothing_but_the_scene() {
         });
         assert_eq!(good, yes, "{path}: {said}");
     }
+
+    let (good, said) = home.script(&read(&secret));
+    assert!(good, "{said}");
 
     // the person can hold it to looking
     desk.ai().set_level("Tester", Level::Look);

@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::sync::Arc;
 
-use crate::Join;
+use crate::deform::Deform;
+use crate::nurbs::Surface;
+use crate::sweep::Sweep;
+use crate::tiles::{Tiles, Within};
+use crate::vec3::{add, dot, long, scale, sub};
 
 /// What runs through a wire that carries a shape: how it is made, step by step, in meters and 64 bits. Nothing is worked out
-/// here and nothing has a limit; whoever draws or measures it makes [`crate::Recipe`]s from it.
+/// here and nothing has a limit. A [`crate::Gauge`] measures it, and what the card can draw is made into
+/// [`crate::Recipe`]s.
 #[derive(Debug)]
 pub struct Shape {
     pub kind: ShapeKind,
-    /// Something its node does is left out or simpler here than it should be.
+    /// The id of the node that made it. Its faces go by this name.
+    pub by: Arc<str>,
+    /// What its node does is not here yet, and left out.
     pub partly: bool,
 }
 
@@ -27,22 +34,250 @@ pub enum ShapeKind {
         degrees: [f64; 3],
         size: [f64; 2],
     },
-    /// Scaled, turned about X, then Y, then Z, then moved.
-    Placed {
-        at: [f64; 3],
-        degrees: [f64; 3],
-        size: f64,
-        of: Arc<Shape>,
-    },
-    /// All of `b`, one after the other, joined to `a` or cut out of it.
+    Placed(Spot, Arc<Shape>),
+    /// All of `b`, one after the other.
     Joined {
         a: Arc<Shape>,
         b: Vec<Arc<Shape>>,
-        how: Join,
-        seam: Bend,
+        how: Operation,
+        seam: Seam,
+    },
+    /// Everything on the side a plane doesn't face. The plane is this far from the middle, the way it faces.
+    HalfSpace {
+        normal: [f64; 3],
+        offset: f64,
+    },
+    /// An outline of distances from Z and heights, turned all the way round Z.
+    Revolved(Vec<[f64; 2]>),
+    Sweep(Sweep),
+    Surface(Surface),
+    /// Walls or bars without an end.
+    Lattice {
+        pattern: Pattern,
+        cell: f64,
+        thickness: f64,
+    },
+    /// The rounding or bevel of one edge between two flat faces: what is cut off, or filled in where the edge is an inside
+    /// one. Each face has a normal and a point; the edge ends at the two ends.
+    Edge {
+        faces: [[[f64; 3]; 2]; 2],
+        ends: [[f64; 3]; 2],
+        size: f64,
+        flat: bool,
+        outside: bool,
+    },
+    /// The same along the rim where a round wall meets a flat face, which has a normal and a point. The wall goes round the
+    /// line through `middle`, along the normal.
+    Rim {
+        face: [[f64; 3]; 2],
+        middle: [f64; 3],
+        radius: f64,
+        /// The wall of a hole.
+        hole: bool,
+        size: f64,
+        flat: bool,
+        outside: bool,
+    },
+    /// Between two shapes: `amount` 0 is `a`, 1 is `b`. `grown` moves the surface out.
+    Between {
+        a: Arc<Shape>,
+        b: Arc<Shape>,
+        amount: f64,
+        grown: f64,
+    },
+    Changed {
+        of: Arc<Shape>,
+        change: Change,
     },
     /// Made by a node that Orrastra can't work out yet.
     Unknown,
+}
+
+/// The names are Blender's, but for Difference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Union,
+    Subtract,
+    Intersect,
+}
+
+/// What stands where the surfaces of two joined shapes meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seam {
+    pub kind: SeamKind,
+    pub size: f64,
+    /// Of columns and stairs.
+    pub steps: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeamKind {
+    Sharp,
+    Round,
+    Chamfer,
+    Smooth,
+    Columns,
+    Stairs,
+    Pipe,
+    /// These three only follow where the second surface crosses the first: a V, a channel, a rib.
+    Engrave,
+    Groove,
+    Tongue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    Gyroid,
+    SchwarzP,
+    Cubic,
+}
+
+/// What happens to one shape.
+#[derive(Clone, Debug)]
+pub enum Change {
+    /// Hollow, with a wall this thick, half of it on each side of the surface.
+    Shell(f64),
+    /// The surface moved out.
+    Offset(f64),
+    /// What is on the positive side of an axis, on both sides.
+    Mirror(usize),
+    Array {
+        count: u32,
+        step: [f64; 3],
+    },
+    /// Evenly all the way round an axis.
+    Radial {
+        count: u32,
+        axis: usize,
+    },
+    Copies(Vec<Spot>),
+    Relief {
+        relief: Relief,
+        depth: f64,
+        scale: f64,
+    },
+    Deform(Deform),
+    /// Where each point goes: X, Y and Z of the shape, then where its middle is. Scale of any kind, mirrored and slanted too.
+    Matrix([[f64; 3]; 4]),
+    /// Distances a filter worked out near the surface, one after the other. The shape gets no bigger than `room` on each side.
+    Tiles {
+        all: Vec<(Within, Arc<Tiles>)>,
+        room: f64,
+    },
+    /// Says what it is made of. What is inside it and says so itself keeps its own.
+    Material(Arc<Material>),
+    /// Every part in it that says what it is made of has these rings or layers, but for the bars. One that has some keeps them.
+    Inside(Inside),
+}
+
+impl Change {
+    /// Where the shape stands when the change only puts it in several places.
+    pub fn spots(&self) -> Option<Vec<Spot>> {
+        Some(match self {
+            Change::Array { count, step } => {
+                let spot = |i: u32| Spot {
+                    at: scale(*step, f64::from(i)),
+                    ..Spot::HERE
+                };
+                (0..*count).map(spot).collect()
+            }
+            Change::Radial { count, axis } => {
+                let spot = |i: u32| {
+                    let mut degrees = [0.0; 3];
+                    degrees[*axis] = 360.0 * f64::from(i) / f64::from(*count);
+                    Spot::new([0.0; 3], degrees, 1.0)
+                };
+                (0..*count).map(spot).collect()
+            }
+            Change::Copies(spots) => spots.clone(),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relief {
+    Knurl,
+    Ripples,
+    Bumps,
+}
+
+/// Where something is put: scaled, turned about X, then Y, then Z, then moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: [f64; 3],
+    pub size: f64,
+    /// Where its own X, Y and Z point.
+    pub axes: [[f64; 3]; 3],
+}
+
+impl Spot {
+    pub const HERE: Spot = Spot {
+        at: [0.0; 3],
+        size: 1.0,
+        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+
+    pub fn new(at: [f64; 3], degrees: [f64; 3], size: f64) -> Spot {
+        let axes = turned(degrees);
+        Spot { at, size, axes }
+    }
+
+    /// `p` as seen from this place.
+    pub fn inside(&self, p: [f64; 3]) -> [f64; 3] {
+        let to = sub(p, self.at);
+        self.axes.map(|a| dot(to, a) / self.size)
+    }
+
+    /// The other way round.
+    pub fn outside(&self, p: [f64; 3]) -> [f64; 3] {
+        add(self.at, scale(self.turn(p), self.size))
+    }
+
+    /// A place that is seen from this one.
+    pub fn then(&self, of: &Spot) -> Spot {
+        Spot {
+            at: self.outside(of.at),
+            size: self.size * of.size,
+            axes: of.axes.map(|a| self.turn(a)),
+        }
+    }
+
+    /// Only turned.
+    pub fn turn(&self, p: [f64; 3]) -> [f64; 3] {
+        (0..3).fold([0.0; 3], |all, k| add(all, scale(self.axes[k], p[k])))
+    }
+}
+
+/// What a part of a shape is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material {
+    /// The node that says so.
+    pub by: Arc<str>,
+    pub name: String,
+    /// A thin wall this thick. None: solid.
+    pub thickness: Option<f64>,
+    /// Which way wood grows. All 0: along its longest side.
+    pub grain: [f64; 3],
+    pub bar: Option<Bar>,
+}
+
+/// A bar or a core that is cast into other parts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub size: f64,
+    pub long: f64,
+    pub is_core: bool,
+}
+
+/// What shows where a part is cut open: a ring or a layer ends at every whole number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inside {
+    /// Around the axis. Off: layers along it.
+    pub rings: bool,
+    pub axis: [f64; 3],
+    pub origin: [f64; 3],
+    pub spacing: f64,
 }
 
 /// An outline pulled along Z, up and down from its middle.
@@ -59,8 +294,31 @@ pub struct Pulled {
     pub high: Bend,
     /// Radians round Z, of the outline alone.
     pub turn: f64,
-    /// Every edge has the same flat bevel, so three of them meet at a corner.
-    pub block: bool,
+    pub ends: Ends,
+    /// Only this much inside the outline is kept. 0: all of it.
+    pub wall: f64,
+    /// For each point of a drawn outline, what the side that starts there is called. Where there is none, its number.
+    pub names: Vec<Arc<str>>,
+}
+
+impl Pulled {
+    /// The side a name like `s3` or `s` and the id of a point speaks of, by the number of the point it starts at.
+    pub fn side(&self, name: &str) -> Option<usize> {
+        let id = name.strip_prefix('s')?;
+        self.names.iter().position(|n| **n == *id).or_else(|| id.parse().ok())
+    }
+}
+
+/// How an outline ends at its top and bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ends {
+    /// The edges there have what `low` and `high` say.
+    Edged,
+    /// Every edge has the same flat bevel, so three of them meet at a corner. Only with [`Contour::Box`]: around any other outline
+    /// its distances are too long.
+    Block,
+    /// As [`Ends::Edged`], but an offset keeps the corners there sharp: it was cut to length by two planes.
+    Cut,
 }
 
 #[derive(Debug)]
@@ -68,9 +326,8 @@ pub enum Contour {
     Box,
     Circle,
     Sides(u32),
+    /// Straight from point to point and back to the first. Its round corners go on outside of it.
     Drawn(Vec<[f64; 2]>),
-    /// Not an outline, but a round tube through these places, each with its radius.
-    Tube(Vec<([f64; 3], f64)>),
 }
 
 /// How an edge is taken off: sharp at size 0, else rounded, or with a flat bevel.
@@ -81,15 +338,57 @@ pub struct Bend {
 }
 
 impl Shape {
-    pub fn new(kind: ShapeKind, partly: bool) -> Arc<Shape> {
-        Arc::new(Shape { kind, partly })
+    pub fn new(kind: ShapeKind, by: &Arc<str>) -> Arc<Shape> {
+        let by = by.clone();
+        Arc::new(Shape {
+            kind,
+            by,
+            partly: false,
+        })
     }
+
+    /// The same shape somewhere else: scaled, turned about X, then Y, then Z, then moved.
+    pub fn placed(self: &Arc<Shape>, at: [f64; 3], degrees: [f64; 3], size: f64) -> Arc<Shape> {
+        let spot = Spot::new(at, degrees, size);
+        Shape::new(ShapeKind::Placed(spot, self.clone()), &self.by)
+    }
+
+    /// The shapes it is made from.
+    pub fn from(&self) -> Vec<&Arc<Shape>> {
+        match &self.kind {
+            ShapeKind::Placed(_, of) | ShapeKind::Changed { of, .. } => vec![of],
+            ShapeKind::Joined { a, b, .. } => std::iter::once(a).chain(b).collect(),
+            ShapeKind::Between { a, b, .. } => vec![a, b],
+            _ => vec![],
+        }
+    }
+}
+
+impl Inside {
+    /// Which ring or layer a place lies in.
+    pub fn number(&self, p: [f64; 3]) -> f64 {
+        let to = sub(p, self.origin);
+        let along = dot(to, self.axis);
+        match self.rings {
+            true => long(sub(to, scale(self.axis, along))) / self.spacing,
+            false => along / self.spacing,
+        }
+    }
+}
+
+impl Seam {
+    pub const SHARP: Seam = Seam {
+        kind: SeamKind::Sharp,
+        size: 0.0,
+        steps: 0,
+    };
 }
 
 impl ShapeKind {
     fn take(&mut self) -> Vec<Arc<Shape>> {
         match std::mem::replace(self, ShapeKind::Unknown) {
-            ShapeKind::Placed { of, .. } => vec![of],
+            ShapeKind::Placed(_, of) | ShapeKind::Changed { of, .. } => vec![of],
+            ShapeKind::Between { a, b, .. } => vec![a, b],
             ShapeKind::Joined { a, mut b, .. } => {
                 b.push(a);
                 b
