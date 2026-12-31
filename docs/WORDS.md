@@ -251,7 +251,7 @@ wrong way costs a reader more than no name at all.
 | `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |
 | `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
 | `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
-| `field::Tiles` | Distances near a surface that no formula describes: what a filter made |
+| `field::Tiles` | Distances near a surface that no formula describes: what a filter made or a brush left |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `core::ai::Ai`, `Agent`, `Call`, `Level` | What AI programs can do and did; one program; one script it ran; how much it may do |
 | `core::ai::Question` | What only the person can allow, waiting on the screen |
