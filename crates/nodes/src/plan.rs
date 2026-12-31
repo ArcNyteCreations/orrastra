@@ -2,8 +2,12 @@
 //! From a scene to what there is to do, with the key of each result. Nothing is worked out here.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use orrastra_scene::outside::{self, Print};
 use orrastra_scene::{Name, Node, NodeKind, Scene, Value, kind};
 
 use crate::call::{SKIPPED, skips};
@@ -33,6 +37,8 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        frame: f64,
+        files: Vec<(&'static str, String)>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
     },
@@ -335,6 +341,20 @@ impl Plan {
         let muted = is_muted(node);
         let changes = moves(scene, node);
         let time = (!muted && code.reads.contains(&Reads::Time)).then_some(now);
+        let mut files = vec![];
+        let mut by_wire = false;
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::File(setting) = *read else { continue };
+            let place = kind.settings.iter().position(|s| *s.id == *setting);
+            let path = place.and_then(|i| settings[i].text()).unwrap_or_default();
+            let wired = kind.inputs.iter().position(|i| *i.id == *setting);
+            let wired = wired.is_some_and(|i| before.all.iter().any(|(into, ..)| *into == i));
+            by_wire |= wired;
+            if wired || outside::has_frames(path) {
+                self.timed.insert(name.clone());
+            }
+            files.push((setting, outside::at_frame(path, now.frame)));
+        }
         let known = |(into, from, out)| {
             (
                 into,
@@ -357,6 +377,25 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if by_wire {
+            // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
+            static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                AtomicU64::new(now.map_or(0, |d| d.as_nanos() as u64))
+            });
+            key.number(NEXT.fetch_add(1, Ordering::Relaxed));
+        }
+        for (_, path) in &files {
+            // with its date: of a big one not all is read
+            if outside::waits(path).is_some() {
+                key.number(1); // another key once the person lets it be looked at
+                continue;
+            }
+            match Print::of(Path::new(path)) {
+                Ok(print) => key.number(print.date as u64).bytes(&print.sum.0),
+                Err(_) => key.number(0),
+            };
+        }
         for (into, from, out) in &inputs {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
@@ -367,6 +406,8 @@ impl Plan {
             settings,
             muted,
             time,
+            frame: now.frame,
+            files,
             within: within.then(|| {
                 Box::new(Within {
                     time: now,

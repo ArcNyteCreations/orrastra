@@ -141,7 +141,7 @@ jobs:
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --locked ${{ matrix.crates }}
+          cargo test --locked --no-fail-fast ${{ matrix.crates }}
       - name: Leave only the outside code to save
         id: tidy
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'

@@ -19,7 +19,7 @@ orrastra-scene = { path = "../scene" }
 orrastra-store = { path = "../store" }
 
 [dev-dependencies]
-zip = { version = "9", default-features = false, features = ["deflate"] }
+tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

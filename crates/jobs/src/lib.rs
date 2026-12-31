@@ -153,6 +153,13 @@ impl Job {
         Ok(())
     }
 
+    /// For work that isn't shared out: how much of it is done, from 0 to 1. Fails once the job is to stop.
+    pub fn is_at(&self, part: f32) -> Result<()> {
+        self.did.store((part * 1000.0) as usize, Ordering::Relaxed);
+        self.of.store(1000, Ordering::Relaxed);
+        self.check()
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -501,6 +508,13 @@ impl Jobs {
             .for_each(|one| todo.waiting[urgency as usize].push_back(one));
         drop(todo);
         (0..many).for_each(|_| self.0.call(urgency));
+    }
+
+    /// Stops the job of this key. False when there is none.
+    pub fn stop(&self, key: &str) -> bool {
+        let todo = lock(&self.0.todo);
+        let job = todo.all.values().find(|job| *job.key == *key && !job.stopped());
+        job.inspect(|job| job.stop()).is_some()
     }
 
     /// Whether it was ended. Nothing new begins then.

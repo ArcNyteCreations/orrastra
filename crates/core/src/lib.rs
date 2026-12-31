@@ -12,6 +12,7 @@ mod edit;
 mod events;
 mod family;
 mod folders;
+mod home;
 mod keyed;
 mod lines;
 mod look;
@@ -35,13 +36,15 @@ pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
 pub use commands::{
-    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help, saved,
+    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help,
+    saved, unused,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Desk, History, Last, Notice, Start, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts};
 pub use folders::Folders;
+pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
     Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Seen, Shading, Task, Through, View,

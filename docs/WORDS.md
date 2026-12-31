@@ -63,10 +63,14 @@ wrong way costs a reader more than no name at all.
 | wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
 | given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
 | block, `store::Block` | Data that never changes, known by its sum | |
-| pack | A file of blocks, one after the other | |
+| pack, `store::PackFile` | A file of blocks, one after the other | A scene packed into one file to send: that is `scene::one_file` |
+| data, `scene::data` | The big texts of a scene, in packs beside its file | `nodes::Data`: what a result holds |
+| outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
+| piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
+| older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
-| keep, kept | On the disk for the next time | Data beside a scene that is never deleted by itself, which comes with piece 6 |
+| keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
@@ -91,6 +95,13 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
+| `scene::How` | How a scene is saved: what it was opened from, how many older files are kept |
+| `scene::User` | Who uses an outside file: an object, a node, or another part of the scene |
+| `scene::outside::Looker` | Looks whether files are there, and asks no folder twice |
+| `scene::one_file::Along`, `Without` | An outside file that may come along into a packed scene; what did not |
+| `core::Home` | The person's own things on this PC: the startup scene, recent files (`Recent`) |
+| `core::Broken` | A file that could not be opened, why, and the older versions beside it |
+| `core::Copied` | What goes to the clipboard: a piece, and the names in it |
 | `scene::Places` | Where many objects stand at a moment, each parent and target worked out once |
 | `scene::Moment` | A time, and how objects and nodes are worked out for it |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
@@ -111,7 +122,7 @@ wrong way costs a reader more than no name at all.
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |
 | `core::Look` | What belongs to the window and not to the scene: views, what commands ask of the panels. Not undone |
-| `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
+| `core::Camera`, `Navigation`, `Puck` | Where a view looks from; how the person wants the mouse, the keys and a 3D mouse to move it; the part for the 3D mouse |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |

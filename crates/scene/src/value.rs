@@ -54,6 +54,18 @@ impl Map {
         }
     }
 
+    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Map> {
+        let mut new = None;
+        for (i, (name, value)) in self.0.iter().enumerate() {
+            if !but.contains(&&**name)
+                && let Some(value) = value.changed(but, how)
+            {
+                new.get_or_insert_with(|| Vec::clone(&self.0))[i].1 = value;
+            }
+        }
+        new.map(|new| Map(Arc::new(new)))
+    }
+
     pub fn take(&mut self, name: &str) -> Option<Value> {
         let at = self.0.iter().position(|(n, _)| &**n == name)?;
         Some(Arc::make_mut(&mut self.0).remove(at).1)
@@ -128,9 +140,37 @@ impl Value {
         }
     }
 
+    pub fn map(&self) -> Option<&Map> {
+        match self {
+            Value::Map(m) => Some(m),
+            _ => None,
+        }
+    }
+
     pub fn text(&self) -> Option<&str> {
         match self {
             Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// This with other things in place of some in it, wherever they are: `how` gives them. Leaves alone what is under these names.
+    /// None when nothing is changed.
+    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Value> {
+        if let Some(new) = how(self) {
+            return Some(new);
+        }
+        match self {
+            Value::List(all) => {
+                let mut new = None;
+                for (i, one) in all.iter().enumerate() {
+                    if let Some(one) = one.changed(but, how) {
+                        new.get_or_insert_with(|| all.to_vec())[i] = one;
+                    }
+                }
+                new.map(|new| Value::List(new.into()))
+            }
+            Value::Map(all) => all.changed(but, how).map(Value::Map),
             _ => None,
         }
     }
