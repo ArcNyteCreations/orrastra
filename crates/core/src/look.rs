@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use orrastra_field::HandleKind;
-use orrastra_scene::{Map, Name, Value};
+use orrastra_scene::{Map, Name, Turn, V3, Value, flipped};
 
 use crate::{Camera, Handling, PreferenceChange, Preferences};
 
@@ -205,6 +205,8 @@ pub enum Aim {
     Pivot,
     /// The work plane.
     Plane,
+    /// The work plane, which then faces the view.
+    PlaneFacing,
 }
 
 /// What a command opens over the window.
@@ -302,6 +304,12 @@ pub enum Task {
     Without,
     Through,
     Follow,
+    /// Looks straight onto the work plane.
+    OntoPlane,
+    /// Lays the work plane by the points, edges and faces that are picked, and may look onto it then.
+    PlaneToPicks {
+        looks: bool,
+    },
 }
 
 /// What the mouse does in a view. The same in all of them.
@@ -492,6 +500,18 @@ impl View {
         let there = self.camera.is_from() == Some(SIDES[side].0);
         let (_, turn, tilt) = SIDES[if there && flips { (side + 3) % 6 } else { side }];
         self.side(turn, tilt);
+    }
+
+    /// Looks straight onto a plane, its X to the right, and at `at`, as near as before.
+    pub fn onto_plane(&mut self, at: V3, turn: &Turn) {
+        self.through = None;
+        let mut to = self.camera;
+        to.look(flipped(turn));
+        to.target = at;
+        // as from a side: turning it brings the perspective back
+        to.side = to.side || !to.flat;
+        to.flat = true;
+        self.jump(to);
     }
 
     /// Looks from the other end of the line of sight.

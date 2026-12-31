@@ -6,7 +6,7 @@ use orrastra_scene::{Setting, Value};
 
 use super::view::rows;
 use super::{Args, Command, Run, number, plain};
-use crate::look::{Aim, Look, Opens, Outline, Pie};
+use crate::look::{Aim, Look, Opens, Outline, Pie, Task};
 use crate::tools::{Axes, Base, CURSOR, Pivot, SHAPE, Target};
 
 /// Id, name, icon, keys, help and what it does.
@@ -445,6 +445,16 @@ fn snapping() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "snap_crossing",
+                "To Crossings",
+                &[],
+                "snap mirror section symmetry plane intersection",
+                "Land where an edge goes through a mirror of its shape, or through the work plane",
+            ),
+            |l, _| target(l, Target::Crossing),
+        ),
+        (
+            (
                 "snap_origin",
                 "To Origins",
                 &[],
@@ -575,6 +585,16 @@ fn snapping() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "snap_onto_plane",
+                "Land on the Work Plane",
+                &[],
+                "project drop flat drawing sketch",
+                "Points beside the work plane count where they lie in it, straight above or below. It does nothing while there is no work plane",
+            ),
+            |l, _| l.handling.snapping.laid = !l.handling.snapping.laid,
+        ),
+        (
+            (
                 "snap_on_grid",
                 "Steps on the Grid",
                 &[],
@@ -624,21 +644,73 @@ fn snapping() -> impl Iterator<Item = Command> {
         ),
         |l, _| l.opens = Some(Opens::Pie(Pie::Snap)),
     )];
-    let plane: Vec<(Said, Does)> = vec![(
+    let words = "construction workplane drawing surface sketch";
+    let plane: Vec<(Said, Does)> = vec![
         (
-            "work_plane_to_face",
-            "Work Plane to Face...",
-            &["Shift+W"],
-            "construction drawing surface sketch",
-            "Click a face, an edge or a point: the work plane lies there. Its X goes along the edge, or the solid's side",
+            (
+                "work_plane_to_face",
+                "Work Plane to Face...",
+                &["Shift+W"],
+                words,
+                "Click a face, an edge or a point: the work plane lies there. Its X goes along the edge, or the solid's side",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::Plane)).then_some(Aim::Plane),
         ),
-        |l, _| l.aim = (l.aim != Some(Aim::Plane)).then_some(Aim::Plane),
-    )];
+        (
+            (
+                "work_plane_facing",
+                "Work Plane Facing the View...",
+                &[],
+                words,
+                "Click a place: the work plane goes through it and faces you, with its X to the right",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::PlaneFacing)).then_some(Aim::PlaneFacing),
+        ),
+        (
+            (
+                "work_plane_to_picked",
+                "Work Plane to What Is Picked",
+                &["Alt+W"],
+                words,
+                "Lay the work plane into the picked face and look straight onto it. Halfway between two faces, square to a face along an edge, or through points and edges",
+            ),
+            |l, _| l.task = Some(Task::PlaneToPicks { looks: true }),
+        ),
+        (
+            (
+                "work_plane_under_view",
+                "Work Plane to What Is Picked, View Stays",
+                &["Shift+Alt+W"],
+                words,
+                "The same, and you go on looking from where you are",
+            ),
+            |l, _| l.task = Some(Task::PlaneToPicks { looks: false }),
+        ),
+        (
+            (
+                "view_onto_plane",
+                "Look onto the Work Plane",
+                &["Shift+Num 7"],
+                "flat square align camera normal",
+                "Look straight onto the work plane, with its X to the right. Without one, onto the floor",
+            ),
+            |l, _| l.task = Some(Task::OntoPlane),
+        ),
+    ];
     said("Snap", 0, on)
         .chain(said("Snap", 1, to))
         .chain(said("Snap", 2, when))
         .chain(said("Snap", 3, base))
-        .chain(said("Snap", 4, how))
+        .chain(said("Snap", 4, how).map(|c| match c.id {
+            "snap_onto_plane" => Command {
+                refuses: |s| {
+                    let none = s.scene.plane().is_none();
+                    none.then_some("There is no work plane to land on. Lay one first")
+                },
+                ..c
+            },
+            _ => c,
+        }))
         .chain([steps])
         .chain(said("Snap", 5, places))
         .chain(said("Snap", 8, plane))
