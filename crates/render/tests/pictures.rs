@@ -523,10 +523,15 @@ fn the_card_shows_the_colors_that_are_read_off() {
 fn exposure_and_view_never_restart_a_picture() {
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let made = std::cell::Cell::new(0);
     let next = || {
         let heard = heard.recv_timeout(std::time::Duration::from_secs(60));
         match heard.expect("it does not come") {
             Heard::Failed(why) => panic!("{why:#}"),
+            Heard::Did(done, load, seconds) => {
+                made.set(made.get() + done.samples);
+                Heard::Did(done, load, seconds)
+            }
             heard => heard,
         }
     };
@@ -546,7 +551,6 @@ fn exposure_and_view_never_restart_a_picture() {
     while !renderer.newest().is_some_and(|s| finished(&s)) {
         next();
     }
-    while heard.try_recv().is_ok() {}
     for (exposure, output) in [(1.0, Output::Srgb), (2.0, Output::Bright(4.0)), (-1.0, Output::Srgb)] {
         let grade = Grade {
             exposure,
@@ -556,11 +560,7 @@ fn exposure_and_view_never_restart_a_picture() {
         let colors = Arc::new(Colors::new(&grade, output, Check::None, None));
         renderer.colors(colors.clone());
         let shown = loop {
-            match next() {
-                Heard::Did(done, ..) => assert_eq!(done.samples, 0, "it began anew"),
-                Heard::Shown => {}
-                _ => continue,
-            }
+            next();
             if let Some(shown) = renderer.newest().filter(|s| Arc::ptr_eq(&s.colors, &colors)) {
                 break shown;
             }
@@ -589,6 +589,7 @@ fn exposure_and_view_never_restart_a_picture() {
                 .all(|p| p.light == [0.25, 0.5, 0.125] && p.given.thing == u32::MAX)
         );
     }
+    assert_eq!(made.get(), 40 * 24 * 4, "it began anew");
     drop(renderer);
     drop(lent);
     assert_eq!((card.mistakes(), Arc::strong_count(&card)), (0, 1));

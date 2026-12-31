@@ -247,7 +247,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
 pub fn asleep(asked: &Asked, to: &PathBuf) -> Result<()> {
     let card = Arc::new(Card::open_named(None, &asked.card)?);
     watch(&card, asked);
-    let subject = subject_of(asked.scene.as_ref())?;
+    let (subject, _) = subject_of(asked.scene.as_ref())?;
     let quality = Quality {
         samples: (1 << 18) - 1,
         ..asked.quality
