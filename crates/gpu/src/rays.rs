@@ -10,9 +10,6 @@ use bytemuck::{Pod, Zeroable};
 use crate::card::Gone;
 use crate::{Buffer, Card, Memory, Work};
 
-/// Vulkan never asks for more.
-const EVEN: u64 = 256;
-
 struct Tree {
     card: Arc<Card>,
     tree: vk::AccelerationStructureKHR,
@@ -50,7 +47,7 @@ impl Tree {
                 tree,
                 address: rays.get_acceleration_structure_device_address(&info),
                 room,
-                aside: sizes.build_scratch_size + EVEN,
+                aside: sizes.build_scratch_size + card.rays_even,
             })
         }
     }
@@ -62,7 +59,7 @@ impl Tree {
         let info = info
             .dst_acceleration_structure(self.tree)
             .scratch_data(vk::DeviceOrHostAddressKHR {
-                device_address: aside.address().next_multiple_of(EVEN),
+                device_address: aside.address().next_multiple_of(self.card.rays_even),
             });
         let range = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(many)];
         // SAFETY: the work is being recorded outside any drawing, and the tree and `aside` live until it is done.
