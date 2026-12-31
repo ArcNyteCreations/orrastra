@@ -1377,7 +1377,7 @@ impl Inside {
             RowKind::Scene | RowKind::Light => "".into(),
             RowKind::Collection => row.id.clone(),
             // between two rows is a place in line, on a row is that object
-            _ if !links && (!by_hand || (0.25..=0.75).contains(&part)) => {
+            _ if !links && !carried(row) && (!by_hand || (0.25..=0.75).contains(&part)) => {
                 return match self.is_below(&row.id, &carry.objects) {
                     true => Drop::No("An object can't go along with its own child"),
                     false => Drop::Child(row.id.clone()),
