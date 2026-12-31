@@ -368,14 +368,14 @@ impl Engine {
             let spec = if want.facts { spec.facts() } else { spec };
             (want, spec)
         });
-        let wants: Vec<_> = specs.collect();
+        let mut wants: Vec<_> = specs.collect();
         self.0.store.look();
         let mut state = self.state();
-        if state.goes_on(name, &next.scene, next.version, next.time, &wants) {
+        if state.goes_on(name, &next.scene, next.version, next.time, &mut wants) {
             let who = state.whos.get_mut(name).expect("it goes on");
             who.plan = Some(plan);
             let news = who.news();
-            drop(state);
+            drop(state); // the wants of before can be many, so they go after it
             if news {
                 self.tell();
             }
@@ -704,15 +704,22 @@ impl State {
     }
 
     /// Another frame, or a change to the scene that makes no result another one: when all that is wanted is what was wanted
-    /// before, the last version goes on as this one. Says whether it does.
-    fn goes_on(&mut self, name: &Name, scene: &Scene, version: u64, time: Time, wants: &[(Want, Arc<Spec>)]) -> bool {
+    /// before, the last version goes on as this one. Says whether it does, and has the wants of before in place of these then.
+    fn goes_on(
+        &mut self,
+        name: &Name,
+        scene: &Scene,
+        version: u64,
+        time: Time,
+        wants: &mut Vec<(Want, Arc<Spec>)>,
+    ) -> bool {
         let Some(who) = self.whos.get_mut(name) else {
             return false;
         };
         let Some(last) = who.rounds.back_mut().filter(|_| self.outside.is_empty()) else {
             return false;
         };
-        let mut both = last.wants.iter().zip(wants);
+        let mut both = last.wants.iter().zip(&*wants);
         if last.wants.len() != wants.len()
             || !last.needs.is_empty()
             || !both.all(|(a, b)| a.0 == b.0 && (a.1.key, a.1.timed) == (b.1.key, b.1.timed))
@@ -720,6 +727,13 @@ impl State {
             return false;
         }
         (last.scene, last.version, last.time, last.worked) = (scene.clone(), version, time, 0);
+        // the same key can stand for other nodes now, and why something failed says their names
+        let broke = |spec: &Spec| self.made.get(&spec.key).is_some_and(|m| m.data.is_err());
+        let mut both = last.wants.iter().zip(&*wants);
+        if both.any(|(a, b)| !Arc::ptr_eq(&a.1, &b.1) && broke(&b.1)) {
+            who.changes = who.number + 1; // the number its news gets
+        }
+        std::mem::swap(&mut last.wants, wants);
         true
     }
 

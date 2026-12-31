@@ -222,6 +222,23 @@ fn only_what_changed_is_worked_out() {
     assert_eq!((facts.points, facts.faces), (20_000, 2 * 9 * 999));
 }
 
+/// Two that fail alike have the same key. What hangs on them still says which one it is.
+#[test]
+fn a_wire_moved_between_two_that_fail_alike_blames_the_new_one() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut unwired = Scene::new();
+    node(&mut unwired, "one", "value_position_set", []);
+    node(&mut unwired, "other", "value_position_set", []);
+    node(&mut unwired, "last", "shape_sort", []);
+    for name in ["one", "other", "one"] {
+        let mut scene = unwired.clone();
+        wire(&mut scene, &format!("{name}.geometry"), "last.geometry");
+        let wrong = works.work(&scene, ["last"]).wrong.clone();
+        assert_eq!(wrong["last"], Wrong::Waits(name.into()));
+        assert!(wrong.contains_key(name) && wrong.len() == 2);
+    }
+}
+
 /// The wires of a node stay when another type takes its place, and count again once it has that output.
 #[test]
 fn a_wire_that_led_nowhere_is_seen_again() {
