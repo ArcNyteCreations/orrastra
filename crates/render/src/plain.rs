@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Triangles, lines and dots, as they come: what has no recipe. shaders/plain.slang is the other half.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use bytemuck::{Pod, Zeroable};
+use orrastra_field::{Tree, V3, dot, long, scale, sub};
+
+use orrastra_gpu::{Buffer, Card, TriangleTree, Triangles, Turns};
+
+use crate::camera::{Projection, View};
+use crate::paths::PlainOnCard;
+use crate::placed::{sent, sent_all};
+use crate::subject::{Form, Kind};
+
+/// So many triangles, and so many trees of them, are built in one work. A tree of more takes a work of its own, which can't be cut up.
+const TRIANGLES: u32 = 1 << 19;
+const TREES: usize = 1 << 10;
+
+/// A point of it, as the card reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct Point {
+    pub at: V3,
+    /// Which way a round surface faces there: `pack_way16` in shaders/paths.slang.
+    up: u32,
+}
+
+impl Point {
+    /// Without a facing its triangles look flat.
+    pub fn new(at: V3, up: Option<V3>) -> Point {
+        // on an octahedron whose lower half is unfolded to a square
+        let packed = up.map(|n| {
+            let sum = n.iter().map(|x| x.abs()).sum::<f32>().max(f32::MIN_POSITIVE);
+            let [x, y, z] = n.map(|x| x / sum);
+            let fold = |a: f32, b: f32| if z < 0.0 { (1.0 - b.abs()).copysign(a) } else { a };
+            let [x, y] = [fold(x, y), fold(y, x)].map(|x| (x * 32767.0).round() as i16 as u16);
+            u32::from(x) | u32::from(y) << 16
+        });
+        Point {
+            at,
+            up: packed.unwrap_or(0x8000_8000),
+        }
+    }
+}
+
+/// `Inside` in shaders/plain.slang.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct Inside {
+    low: V3,
+    /// Times 4 the box it is in, and the side along which the two in it lie apart.
+    outer: u32,
+    high: V3,
+    items: u32,
+    /// The line or dot that may stand for all in it, and how far from it no part of any other is.
+    one: u32,
+    apart: f32,
+}
+
+/// The points of a form that is not marched, and what is between them.
+#[derive(Clone, Debug)]
+pub struct Plain {
+    pub(crate) points: Arc<[Point]>,
+    /// Three for a triangle, two for a line, one for a dot, in the order of the boxes.
+    pub(crate) corners: Arc<[u32]>,
+    pub(crate) boxes: Arc<[Inside]>,
+}
+
+impl Kind {
+    /// What it is made of, unless it is marched.
+    fn plain(&self) -> Option<&Plain> {
+        match self {
+            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_wire(&self) -> bool {
+        matches!(self, Kind::Lines(_) | Kind::Dots(_))
+    }
+}
+
+impl Form {
+    /// Triangles, lines or dots between points, by the points of each. `kind` is the one of [`Kind`] it is to be. `None` when there is
+    /// nothing of it.
+    pub fn plain<const EACH: usize>(
+        kind: fn(Plain) -> Kind,
+        points: &[Point],
+        corners: &[[u32; EACH]],
+    ) -> Result<Option<Form>> {
+        ensure!(
+            corners.as_flattened().iter().all(|c| (*c as usize) < points.len()),
+            "a corner is at a point that isn't there"
+        );
+        ensure!(corners.len() < 1 << 29, "it is too much for one form");
+        let around = corners.iter().map(|all| {
+            let all = all.iter().map(|c| points[*c as usize].at);
+            all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+                [
+                    std::array::from_fn(|k| low[k].min(p[k])),
+                    std::array::from_fn(|k| high[k].max(p[k])),
+                ]
+            })
+        });
+        let tree = Tree::new(&around.collect::<Vec<_>>(), &|| Ok(()))?;
+        let boxes: Vec<_> = tree.steps().collect();
+        let Some(all) = boxes.first() else {
+            return Ok(None);
+        };
+        let long = (0..3).map(|k| all.high[k] - all.low[k]).fold(0.0, f32::max);
+        if !long.is_finite() {
+            return Ok(None);
+        }
+        // a flat one still has an inside for a ray to come into
+        let more = long * 1e-4 + 1e-3;
+        let mut inside: Vec<_> = boxes
+            .iter()
+            .map(|b| Inside {
+                low: b.low,
+                outer: 0,
+                high: b.high,
+                items: b.first << 3 | b.many,
+                one: b.first,
+                apart: f32::MAX,
+            })
+            .collect();
+        for (i, b) in boxes.iter().enumerate().filter(|(_, b)| b.many == 0) {
+            let two = [i + 1, b.first as usize];
+            let middle = |i: usize, k: usize| boxes[i].low[k] + boxes[i].high[k];
+            // the next one is the lower one along the side they were parted by
+            let apart = |k: &usize| middle(two[1], *k) - middle(two[0], *k);
+            let side = (0..3)
+                .max_by(|a, b| apart(a).total_cmp(&apart(b)))
+                .expect("three sides");
+            inside[i].outer |= side as u32;
+            two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
+        }
+        let sorted: Vec<u32> = tree.items().iter().flat_map(|i| corners[*i as usize]).collect();
+        if EACH < 3 {
+            let place = |i: u32| {
+                let all = &sorted[i as usize * EACH..][..EACH];
+                [points[all[0] as usize].at, points[all[EACH - 1] as usize].at]
+            };
+            // no part of a line is farther from another one than its ends are
+            let far = |from: u32, to: u32| {
+                place(from)
+                    .map(|p| off_line(p, place(to)))
+                    .into_iter()
+                    .fold(0.0, f32::max)
+            };
+            for (i, b) in boxes.iter().enumerate().rev() {
+                // what stands for each part of it, and how far that is from the part
+                let parts: Vec<(u32, f32)> = match b.many {
+                    0 => [i + 1, b.first as usize]
+                        .map(|k| (inside[k].one, inside[k].apart))
+                        .into(),
+                    many => (b.first..b.first + many).map(|k| (k, 0.0)).collect(),
+                };
+                // nor is anything in the box farther than its corners are
+                let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { b.low[k] } else { b.high[k] });
+                let apart = |one: u32| {
+                    let to_parts = parts.iter().map(|(k, more)| far(*k, one) + more).fold(0.0, f32::max);
+                    let to_corners = (0..8).map(|i| off_line(corner(i), place(one))).fold(0.0, f32::max);
+                    to_parts.min(to_corners)
+                };
+                let all = parts.iter().map(|(one, _)| (*one, apart(*one)));
+                let best = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("no box is empty");
+                (inside[i].one, inside[i].apart) = best;
+            }
+        }
+        let kind = kind(Plain {
+            points: points.into(),
+            corners: sorted.into(),
+            boxes: inside.into(),
+        });
+        let right = match kind {
+            Kind::Triangles(_) => 3,
+            Kind::Lines(_) => 2,
+            Kind::Dots(_) => 1,
+            _ => 0,
+        };
+        ensure!(EACH == right, "one of this kind has {right} corners, not {EACH}");
+        Ok(Some(Form {
+            kind,
+            low: all.low.map(|x| x - more),
+            high: all.high.map(|x| x + more),
+        }))
+    }
+}
+
+/// How far a place is from the line between two others.
+fn off_line(p: V3, [a, b]: [V3; 2]) -> f32 {
+    let (along, to) = (sub(b, a), sub(p, a));
+    let share = (dot(along, to) / dot(along, along).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    long(sub(to, scale(along, share)))
+}
+
+/// What the card has of all plain forms of a subject.
+#[derive(Default)]
+pub(crate) struct PlainThere {
+    /// For each form of the subject where its record lies, if it is plain.
+    pub at: Vec<u64>,
+    /// And if it is triangles that the ray hardware knows.
+    pub trees: Vec<Option<TriangleTree>>,
+    held: Vec<Buffer>,
+}
+
+impl PlainThere {
+    pub fn new(card: &Arc<Card>, turns: &mut Turns, forms: &[Arc<Form>]) -> Result<PlainThere> {
+        let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.kind.plain()).collect();
+        if plain.is_empty() {
+            return Ok(PlainThere {
+                at: vec![0; forms.len()],
+                trees: forms.iter().map(|_| None).collect(),
+                held: vec![],
+            });
+        }
+        let points: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.points)).collect();
+        let corners: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.corners)).collect();
+        let boxes: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.boxes)).collect();
+        let held = [&points, &corners, &boxes].map(|all| sent_all(card, turns, all));
+        let [points_there, corners_there, boxes_there] = held;
+        let mut held = vec![points_there?, corners_there?, boxes_there?];
+        let mut next = [held[0].address(), held[1].address(), held[2].address()];
+        let mut tables = Vec::with_capacity(plain.len());
+        for p in &plain {
+            tables.push(PlainOnCard {
+                points: next[0],
+                corners: next[1],
+                boxes: next[2],
+                boxes_many: p.boxes.len() as u32,
+                spare: 0,
+            });
+            next[0] += size_of_val(&*p.points) as u64;
+            next[1] += size_of_val(&*p.corners) as u64;
+            next[2] += size_of_val(&*p.boxes) as u64;
+        }
+        held.push(sent(card, turns, bytemuck::cast_slice(&tables))?);
+
+        let (mut at, mut trees) = (vec![], vec![]);
+        let mut triangles = vec![];
+        let table_at = |i: usize| held[3].address() + (i * size_of::<PlainOnCard>()) as u64;
+        let mut tables = tables.iter().enumerate();
+        for (i, form) in forms.iter().enumerate() {
+            trees.push(None);
+            let Some(plain) = form.kind.plain() else {
+                at.push(0);
+                continue;
+            };
+            let (number, table) = tables.next().expect("one for each");
+            at.push(table_at(number));
+            if matches!(form.kind, Kind::Triangles(_)) && card.asks_rays() {
+                triangles.push((
+                    i,
+                    Triangles {
+                        points: table.points,
+                        many_points: plain.points.len() as u32,
+                        corners: table.corners,
+                        many: plain.corners.len() as u32 / 3,
+                    },
+                ));
+            }
+        }
+        let mut left = &triangles[..];
+        while !left.is_empty() {
+            let mut much = 0;
+            let fit = left.iter().take(TREES).take_while(|(_, t)| {
+                much += t.many;
+                much <= TRIANGLES
+            });
+            let (now, rest) = left.split_at(fit.count().max(1));
+            let of: Vec<Triangles> = now.iter().map(|(_, t)| *t).collect();
+            let mut work = turns
+                .begin(Duration::MAX)?
+                .context("the graphics card did not finish")?;
+            let made = TriangleTree::all(card, &mut work, &of)?;
+            work.send()?;
+            now.iter().zip(made).for_each(|((i, _), tree)| trees[*i] = Some(tree));
+            left = rest;
+        }
+        Ok(PlainThere { at, trees, held })
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.held.iter().map(Buffer::bytes).sum::<u64>()
+            + self.trees.iter().flatten().map(TriangleTree::bytes).sum::<u64>()
+    }
+}
+
+/// How thick lines and dots are: half as wide, in meters, near the eye and more with each meter from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Wires {
+    pub wide: f32,
+    pub grows: f32,
+}
+
+impl Wires {
+    /// A dot is so much thicker than a line: `DOT` in shaders/shapes.slang.
+    const DOT: f32 = 1.5;
+
+    /// A line is two pixels wide, and a little more in a large picture.
+    pub fn of(view: &View, size: [u32; 2]) -> Wires {
+        Wires::wide_as(view, size, view.pixel_wide(size))
+    }
+
+    /// As thick as the boxes of a subject have room for, so that they needn't be made anew whenever a hand zooms: with perspective for
+    /// every view up to a very wide one, without for one that shows four times as much.
+    pub fn roomy(view: &View, size: [u32; 2]) -> Wires {
+        let pixel = view.pixel_wide(size);
+        let roomy = match view.kind {
+            Projection::Flat { .. } => 4.0 * pixel,
+            _ => pixel.max(3.0 / f64::from(size[1])),
+        };
+        Wires::wide_as(view, size, roomy)
+    }
+
+    fn wide_as(view: &View, size: [u32; 2], pixel: f64) -> Wires {
+        let half = ((f64::from(size[1]) / 1400.0).max(1.0) * pixel) as f32;
+        match view.kind {
+            Projection::Flat { .. } => Wires { wide: half, grows: 0.0 },
+            _ => Wires { wide: 0.0, grows: half },
+        }
+    }
+
+    pub fn holds(&self, other: &Wires) -> bool {
+        other.wide <= self.wide && other.grows <= self.grows
+    }
+
+    /// No line or dot in a box around the middle that a subject is counted from is thicker, wherever the eye is that belongs to it.
+    pub fn most(&self, [low, high]: [V3; 2]) -> f32 {
+        let far: V3 = std::array::from_fn(|k| low[k].abs().max(high[k].abs()));
+        let far = far.iter().map(|x| x * x).sum::<f32>().sqrt() + View::OFF_MIDDLE;
+        Wires::DOT * (self.wide + self.grows * far)
+    }
+}

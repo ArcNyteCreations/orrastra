@@ -284,21 +284,39 @@ public void refine(Waiting* waiting, uint job, uint cell)
 // becomes must not depend on what is made ready beside it.
 public void share(Waiting* w)
 {
-    for (uint i = 0; i < w.many; i++)
+    // Kept here while it goes on: each time that a number written a moment ago is read back, the card waits for its memory
+    uint many = w.many, from = w.from, made = w.made, lists = w.lists;
+    Recipe* r = w.blocks[from].recipe;
+    uint blocks_left = r.blocks_left, lists_left = r.lists_left;
+    for (uint i = 0; i < many; i++)
     {
         // Mesa's software driver goes through a loop once more than it should, writes nothing then, but reads: so this is always a block
         // that is there, or it would follow a pointer to nowhere
-        Block* b = w.blocks + w.from + min(i, max(w.many, 1) - 1);
-        Recipe* r = b.recipe;
-        if (b.needs > r.lists_left) b.needs = 0;
-        b.lists = w.lists;
-        w.lists += b.needs;
-        r.lists_left -= b.needs;
-        b.gets = min(countbits(b.wants.x) + countbits(b.wants.y), r.blocks_left);
-        b.next = w.made;
-        w.made += b.gets;
-        r.blocks_left -= b.gets;
+        Block* there = w.blocks + from + min(i, max(many, 1) - 1);
+        Block b = *there;
+        if (b.recipe != r)
+        {
+            r.blocks_left = blocks_left;
+            r.lists_left = lists_left;
+            r = b.recipe;
+            blocks_left = r.blocks_left;
+            lists_left = r.lists_left;
+        }
+        uint needs = b.needs <= lists_left ? b.needs : 0;
+        uint gets = min(countbits(b.wants.x) + countbits(b.wants.y), blocks_left);
+        there.needs = needs;
+        there.lists = lists;
+        there.gets = gets;
+        there.next = made;
+        lists += needs;
+        lists_left -= needs;
+        made += gets;
+        blocks_left -= gets;
     }
+    r.blocks_left = blocks_left;
+    r.lists_left = lists_left;
+    w.made = made;
+    w.lists = lists;
 }
 
 // Writes what a cell is, now that its block has its room, and puts it in line when it is cut up.
