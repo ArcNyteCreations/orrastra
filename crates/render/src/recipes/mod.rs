@@ -13,7 +13,15 @@ use orrastra_gpu::{Buffer, Card, Compute, Memory, Turns};
 
 use crate::placed::put;
 
-pub(crate) const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort");
+const CODE: orrastra_gpu::Code = orrastra_gpu::code!("sort");
+
+/// The programs that make shapes ready, in the order they run.
+pub(crate) const PROGRAMS: [(orrastra_gpu::Code, &str); 4] = [
+    (CODE, "take_blocks"),
+    (CODE, "cut_up"),
+    (CODE, "share_room"),
+    (CODE, "settle_cells"),
+];
 
 /// What one work may cost: steps looked at, times what the hardest one of the shape costs.
 const WORK: u32 = 4 << 20;
@@ -21,8 +29,8 @@ const WORK: u32 = 4 << 20;
 const AT_ONCE: usize = 4;
 /// Shapes are made ready together until they may need so many blocks of 64 cells.
 const BLOCKS: u32 = 1 << 16;
-/// Blocks for each step of a shape, and numbers in lists for each block. When there is no room left, cells stay larger than they should
-/// be: as right, only slower.
+/// Blocks for each step of a shape, and numbers in lists for each block. When a shape has no room left, cells stay larger than they should
+/// be: as right to a hair, only slower. Which ones depends on the shape alone, or two renders of it would not be the same.
 const BLOCKS_A_STEP: u32 = 16;
 const LISTED: u32 = 192;
 
@@ -46,7 +54,8 @@ struct RecipeOnCard {
     many: u32,
     block: u32,
     first: u32,
-    spare: [u32; 2],
+    blocks_left: u32,
+    lists_left: u32,
 }
 
 const RECIPE: u64 = size_of::<RecipeOnCard>() as u64;
@@ -55,7 +64,6 @@ const RECIPE: u64 = size_of::<RecipeOnCard>() as u64;
 #[repr(C)]
 struct Block {
     recipe: u64,
-    block: u32,
     level: u32,
     first: u32,
     many: u32,
@@ -65,6 +73,12 @@ struct Block {
     around: f32,
     notes: u32,
     cost: u32,
+    wants: [u32; 2],
+    gets: u32,
+    next: u32,
+    needs: u32,
+    lists: u32,
+    spare: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -72,12 +86,8 @@ struct Block {
 struct Waiting {
     blocks: u64,
     notes: u64,
-    cells_most: u32,
-    lists_most: u32,
-    cells: u32,
-    lists: u32,
-    most: u32,
     notes_most: u32,
+    lists: u32,
     made: u32,
     taken: u32,
     from: u32,
@@ -106,15 +116,14 @@ struct Scratch {
 
 /// All recipes that are on the card.
 pub(crate) struct Recipes {
-    /// `take_blocks` and `cut_up`.
-    programs: Arc<[Compute; 2]>,
+    programs: Arc<[Compute; 4]>,
     scratch: Option<Scratch>,
     /// By where each is kept, see [`key`].
     known: HashMap<usize, (Arc<Written>, RecipeThere)>,
 }
 
 impl Recipes {
-    pub fn new(programs: Arc<[Compute; 2]>) -> Recipes {
+    pub fn new(programs: Arc<[Compute; 4]>) -> Recipes {
         Recipes {
             programs,
             scratch: None,
@@ -199,7 +208,8 @@ impl Recipes {
                 many,
                 block: waits.len() as u32,
                 first,
-                spare: [0; 2],
+                blocks_left: blocks(shape) - first_blocks(shape),
+                lists_left: blocks(shape) * LISTED,
             });
             steps += size_of_val(&shape.steps[..]) as u64;
             data += size_of_val(&shape.data[..]) as u64;
@@ -208,7 +218,6 @@ impl Recipes {
                 let at = [i % x, i / x % y, i / x / y];
                 waits.push(Block {
                     recipe,
-                    block: waits.len() as u32,
                     level: 0,
                     first,
                     many,
@@ -217,20 +226,16 @@ impl Recipes {
                     // the first list holds everywhere
                     middle: [0.0; 3],
                     around: 1e30,
-                    notes: 0,
                     cost: shape.cost,
+                    ..Block::zeroed()
                 });
             }
         }
         let begins = Waiting {
             blocks: scratch.waiting.address() + WAITING,
             notes: scratch.notes.address(),
-            cells_most,
-            lists_most,
-            cells: waits.len() as u32,
-            lists: lists.len() as u32,
-            most: cells_most,
             notes_most,
+            lists: lists.len() as u32,
             made: waits.len() as u32,
             ..Default::default()
         };
@@ -250,7 +255,7 @@ impl Recipes {
         put(card, turns, &first, &scratch.waiting)?;
 
         let told = [scratch.waiting.address(), u64::from(WORK)];
-        let [take, cut] = &*self.programs;
+        let [take, cut, share, settle] = &*self.programs;
         let done = loop {
             for i in 0..AT_ONCE {
                 let mut work = begun(turns)?;
@@ -258,6 +263,8 @@ impl Recipes {
                 work.compute(take, &told, [1; 3]);
                 let groups = std::mem::offset_of!(Waiting, groups) as u64;
                 work.compute_by(cut, &told, &scratch.waiting, groups);
+                work.compute(share, &told, [1; 3]);
+                work.compute_by(settle, &told, &scratch.waiting, groups);
                 if i + 1 == AT_ONCE {
                     work.copy(&scratch.waiting, 0, &scratch.counts, 0, WAITING);
                 }
@@ -266,14 +273,14 @@ impl Recipes {
             }
             turns.finish()?;
             let counts = scratch.counts.read::<Waiting>()[0];
-            if counts.taken >= counts.made.min(counts.most) {
+            if counts.taken >= counts.made {
                 break counts;
             }
         };
 
         // what came of it goes where it fits exactly
-        let cells = u64::from(done.cells.min(cells_most)) * CELLS;
-        let lists = u64::from(done.lists.min(lists_most)) * 4;
+        let cells = u64::from(done.made) * CELLS;
+        let lists = u64::from(done.lists) * 4;
         let sorted = Buffer::new(card, cells + lists, Memory::Card)?;
         for recipe in &mut recipes {
             recipe.cells = sorted.address();
@@ -305,10 +312,14 @@ fn key(shape: &Arc<Written>) -> usize {
     Arc::as_ptr(shape) as usize
 }
 
+/// How many blocks its coarsest cells are.
+fn first_blocks(shape: &Written) -> u32 {
+    shape.count.iter().map(|c| c.div_ceil(4)).product()
+}
+
 /// How many blocks of cells a shape may take.
 fn blocks(shape: &Arc<Written>) -> u32 {
-    let first: u32 = shape.count.iter().map(|c| c.div_ceil(4)).product();
-    first + (shape.steps.len() as u32 * BLOCKS_A_STEP).min(BLOCKS - 8)
+    first_blocks(shape) + (shape.steps.len() as u32 * BLOCKS_A_STEP).min(BLOCKS - 8)
 }
 
 impl Scratch {
