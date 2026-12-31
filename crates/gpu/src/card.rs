@@ -20,7 +20,10 @@ use crate::table::{PLACES, Table};
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
 /// The longest one work may take. Windows ends one after 2 seconds itself; a driver on a
 /// busy processor has needed more than 20 for a big picture, and was not stuck.
-pub(crate) const STUCK: Duration = Duration::from_secs(60);
+const STUCK: Duration = Duration::from_secs(60);
+/// The same for a driver that draws on the processor. It makes the machine code of a program only when that first runs, and on a slow
+/// machine that alone took over a minute.
+const STUCK_WITHOUT_CARD: Duration = Duration::from_secs(300);
 const NO_DRIVER: &str = "Orrastra found no Vulkan graphics driver. Install the newest driver for your graphics card, from \
                          the website of its maker (NVIDIA, AMD or Intel), then start Orrastra again";
 
@@ -53,6 +56,7 @@ pub struct Card {
     driver: String,
     all: Vec<String>,                        // what else there is to choose from
     lost: AtomicBool, // the driver was reset, or the card is gone: nothing works any more, for good
+    pub(crate) stuck: Duration, // the longest one work or one call may take
     moved: Mutex<(u64, Awake)>, // how many works were done when it last finished one, and when that was
     asking: Mutex<HashMap<ThreadId, Awake>>, // who waits for the driver to answer, and since when
     #[cfg(test)]
@@ -139,6 +143,10 @@ impl Card {
             bail!("Orrastra needs a graphics card with Vulkan 1.3. Install the newest driver for your graphics card");
         };
         let name = name_of(&is);
+        let stuck = match is.device_type {
+            vk::PhysicalDeviceType::CPU => STUCK_WITHOUT_CARD,
+            _ => STUCK,
+        };
         let driver = driver_of(&vulkan.instance, physical);
         let lets_go = lets_go && vulkan.lets_go;
         let mut extensions = vec![];
@@ -245,6 +253,7 @@ impl Card {
             driver,
             all,
             lost: AtomicBool::new(false),
+            stuck,
             moved: Mutex::new((0, Awake::now())),
             asking: Mutex::default(),
             #[cfg(test)]
@@ -365,14 +374,14 @@ impl Card {
         self.reach(sent, Duration::from_millis(100)).map(drop) // what is not there yet is seen the next time
     }
 
-    /// The card has work. When it has finished none of it for [`STUCK`], it is lost, whatever its driver says.
+    /// The card has work. When it has finished none of it for `stuck`, it is lost, whatever its driver says.
     fn moves(&self) -> VkResult<()> {
         // SAFETY: only reads our own semaphore.
         let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) })?;
         let mut moved = lock(&self.moved);
         if moved.0 != done {
             *moved = (done, Awake::now());
-        } else if moved.1.elapsed() > STUCK {
+        } else if moved.1.elapsed() > self.stuck {
             self.lose();
             return Err(vk::Result::ERROR_DEVICE_LOST);
         }
