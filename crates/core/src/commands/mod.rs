@@ -23,6 +23,7 @@ mod places;
 mod scripts;
 mod select;
 mod settings;
+mod simulations;
 mod tools;
 mod view;
 
@@ -149,7 +150,7 @@ impl Args {
     }
 
     /// Names separated by commas or in a list. None when the input was left out; an empty list is no names.
-    fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
+    pub(crate) fn given(&self, name: &str) -> Result<Option<Vec<Name>>> {
         let names = match self.0.get(name) {
             None | Some(Value::Null) => return Ok(None),
             Some(Value::Text(t)) => t
@@ -563,6 +564,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         groups::list(),
         custom::list(),
         settings::list(),
+        simulations::list(),
         scripts::list(),
         help::list(),
     ]

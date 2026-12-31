@@ -27,6 +27,7 @@ windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win3
 arboard = { version = "3", default-features = false }
 
 [dev-dependencies]
+orrastra-store = { path = "../store" }
 tempfile = "3"
 
 [lints]

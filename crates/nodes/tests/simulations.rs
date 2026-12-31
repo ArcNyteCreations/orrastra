@@ -377,13 +377,13 @@ fn a_bake_stays_whatever_changes() {
     works.simulate(&scene, "a end", 3).unwrap();
     let shelf = works.store.shelf().unwrap();
     let before = shelf.bytes();
-    runs.delete(&works.store, false).unwrap();
+    runs.delete(&works.store, |_| true).unwrap();
     assert!(shelf.bytes() < before);
     drop(works);
     let works = Works::in_folder(folder.path(), true, 4, 1 << 30, LATER);
     works.store.clear().unwrap();
     assert_eq!(ends(9.0, &works, &baked), right);
-    works.engine.runs().delete(&works.store, true).unwrap();
+    works.engine.runs().delete(&works.store, |_| false).unwrap();
     assert_eq!(works.store.shelf().unwrap().keys().len(), 0);
 }
 

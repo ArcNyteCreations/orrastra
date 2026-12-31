@@ -156,7 +156,7 @@ type Copied = io::Result<(u64, u64, u64)>;
 pub(crate) struct Journal {
     line: Shared,
     trouble: Arc<Mutex<Option<String>>>,
-    folder: Arc<Mutex<Option<PathBuf>>>,
+    folder: Arc<Mutex<Option<(u64, PathBuf)>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -221,7 +221,12 @@ impl Journal {
 
     /// The folder of the session that is open.
     pub fn folder(&self) -> Option<PathBuf> {
-        lock(&self.folder).clone()
+        lock(&self.folder).as_ref().map(|(_, folder)| folder.clone())
+    }
+
+    /// The same for this opened scene. None until the journal has begun with it.
+    pub fn folder_of(&self, opened: u64) -> Option<PathBuf> {
+        lock(&self.folder).as_ref().filter(|(of, _)| *of == opened).map(|(_, folder)| folder.clone())
     }
 
     /// Waits until everything so far is on the disk itself, but no longer than this. False when it is not.
@@ -304,7 +309,7 @@ struct Writer {
     root: PathBuf,
     line: Shared,
     trouble: Arc<Mutex<Option<String>>>,
-    place: Arc<Mutex<Option<PathBuf>>>,
+    place: Arc<Mutex<Option<(u64, PathBuf)>>>,
     wake: Box<dyn Fn() + Send>,
     open: Option<Open>,
     view: Option<Value>, // that the journal has
@@ -586,7 +591,7 @@ impl Writer {
         if back {
             let _ = fs::remove_file(folder.join("closed"));
         }
-        *lock(&self.place) = Some(folder);
+        *lock(&self.place) = Some((moment.state.opened, folder));
         self.open = Some(open);
         (self.wake)();
         Ok(())

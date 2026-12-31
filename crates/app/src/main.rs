@@ -17,12 +17,13 @@ mod shutdown;
 mod trouble;
 
 use std::collections::BTreeMap;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk, Folders, Start};
+use orrastra_core::{Clocks, Desk, Folders, SIMULATE, Start, simulate_here};
 use orrastra_gpu::{Checker, News, Painter};
 use orrastra_ui::Event;
 use orrastra_window::{Cards, File, Picture};
@@ -35,7 +36,10 @@ use devices::Puck;
 use open::{Open, Shared};
 use play::Player;
 
-fn main() {
+fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
+        return simulate_here();
+    }
     std::panic::set_hook(Box::new(|what| {
         let trace = std::backtrace::Backtrace::force_capture();
         broke::note(&format!("{what}\n\n{trace}"));
@@ -43,8 +47,9 @@ fn main() {
     }));
     if let Err(e) = run() {
         trouble::tell(&format!("{e:#}"));
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
 }
 
 fn run() -> Result<()> {

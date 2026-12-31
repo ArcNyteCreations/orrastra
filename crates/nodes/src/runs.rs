@@ -242,13 +242,13 @@ impl Runs {
         Ok(all)
     }
 
-    /// Deletes all frames and states that no bake holds, or the bakes too. Nothing may write there meanwhile.
-    pub fn delete(&self, store: &Store, bakes: bool) -> Result<()> {
+    /// Deletes all frames and states but those of the bakes that `stays` names. Nothing may write there meanwhile.
+    pub fn delete(&self, store: &Store, stays: impl Fn(&Sum) -> bool) -> Result<()> {
         let Some(shelf) = store.shelf() else { return Ok(()) };
         shelf.look()?;
         let mut keep: Vec<([u8; 32], Vec<Sum>)> = vec![];
         let mut seen = HashSet::new();
-        for id in shelf.keys().iter().filter(|_| !bakes) {
+        for id in shelf.keys().iter().filter(|id| stays(&Sum(**id))) {
             // only a bake is kept under its own sum
             let bake = shelf.record(id).filter(|r| Sum::of(r).0 == *id);
             let Some(bake) = bake.and_then(|r| read_bake(&r)) else { continue };

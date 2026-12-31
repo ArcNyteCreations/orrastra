@@ -129,6 +129,9 @@ fn shape(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Arc<Geo
                     Some(Wrong::Failed(why)) => format!("{name} could not be worked out: {why}"),
                     Some(Wrong::NotYet(kind)) => format!("{name} needs {kind}, which Orrastra can't work out yet"),
                     Some(Wrong::Waits(node)) => format!("{name} could not be worked out, because of {node}"),
+                    Some(why @ Wrong::NotMade(_)) => {
+                        format!("{name}: {why}. app.simulate() has it made, and app.simulated_frames(wait=True) waits for it")
+                    }
                     None => format!("{name} has nothing to read"),
                 });
             };

@@ -240,8 +240,9 @@ impl Shelf {
         fs::create_dir_all(folder)?;
         for from in all {
             let to = folder.join(from.file_name().context("a file has a name")?);
-            if to.exists() {
-                continue; // the same: no two have the same name by chance
+            // The same, for no two have the same name by chance. Somebody may have written more since it was copied.
+            if fs::metadata(&to).is_ok_and(|there| fs::metadata(&from).is_ok_and(|here| there.len() >= here.len())) {
+                continue;
             }
             if fs::hard_link(&from, &to).is_err() {
                 goes_on()?;

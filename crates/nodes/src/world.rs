@@ -20,7 +20,7 @@ use orrastra_scene::{Frames, Name, Opened, Scene, Time};
 use crate::channels::setting_at;
 use crate::key::KeyMaker;
 use crate::plan::{Codes, Plan, Within};
-use crate::{Data, Given, Key, Reads, Sort, Wrong, Zone};
+use crate::{Data, Engine, Given, Key, Reads, Sort, Wrong, Zone};
 
 /// To be raised when the way passes follow each other changes what comes out.
 const VERSION: u64 = 1;
@@ -561,6 +561,38 @@ impl Plan {
 
     pub(crate) fn runs(&self) -> Vec<Run> {
         self.chains.values().map(|chain| chain.run.clone()).collect()
+    }
+}
+
+impl Engine {
+    /// The simulations of a scene, or those that begin or end in one of these nodes, one of each that share a world. For one that
+    /// can't run there is the reason. Those that are baked are left out. Goes through all frames, so not for the window's thread.
+    pub fn simulations(&self, scene: &Scene, nodes: Option<&[Name]>) -> Vec<Result<Wish, (Name, Wrong)>> {
+        let mut plan = Plan::new(self.codes(), Within::new(scene.clone(), Time::first(scene)));
+        let ends = plan.within.scene().nodes().iter().filter(|(_, node)| *node.kind == *END && !node.muted());
+        let ends = ends.filter(|(_, node)| node.all().get(BAKED).is_none()).map(|(id, _)| id.clone());
+        let mut all: Vec<Result<Wish, (Name, Wrong)>> = vec![];
+        for end in ends.collect::<Vec<_>>() {
+            // one inside an asset goes by the card a person sees
+            let is_in = |id: &Name, at: &Name| *id == *at || at.strip_prefix(&**id).is_some_and(|rest| rest.starts_with('/'));
+            let is_meant = |id: &Name| is_in(id, &end) || plan.start_of(&end).is_some_and(|start| is_in(id, &start));
+            if nodes.is_some_and(|nodes| !nodes.iter().any(is_meant)) {
+                continue;
+            }
+            all.push(match plan.run_of(&end) {
+                Err(why) => Err((end, why)),
+                Ok(run) if all.iter().flatten().any(|wish| wish.run.id() == run.id()) => continue,
+                Ok(run) => Ok(Wish {
+                    scene: scene.clone(),
+                    fps: scene.fps(),
+                    part: end,
+                    frame: run.last(),
+                    run,
+                    codes: self.codes().clone(),
+                }),
+            });
+        }
+        all
     }
 }
 

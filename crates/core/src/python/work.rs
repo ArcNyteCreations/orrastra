@@ -133,6 +133,9 @@ impl Work {
                 let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
                 let scene = &self.edit.state.scene;
                 let said = read(&self.desk, scene, &args, turn.host())?;
+                if command.id == "simulated_frames" {
+                    return Ok(said); // it is about what is on the disk, and there are more any moment
+                }
                 self.asked.questions.push((
                     self.asked.commands.len(),
                     id.clone(),
@@ -165,7 +168,7 @@ impl Work {
                 self.desk.ask_window(command, command.fill(args)?)?;
                 Ok(Value::Null)
             }
-            Run::Outside(_) => self.outside(command, args),
+            Run::Outside(_) => self.outside(turn, command, args),
         }
     }
 
@@ -196,7 +199,7 @@ impl Work {
     }
 
     /// What reaches outside the scene. A script waits until it is done, and gets to know when it fails.
-    fn outside(&mut self, command: &'static Command, args: &Args) -> Result<Value> {
+    fn outside(&mut self, turn: &Turn, command: &'static Command, args: &Args) -> Result<Value> {
         let args = command.fill(args)?;
         let file = matches!(
             command.id,
@@ -234,6 +237,22 @@ impl Work {
             }
             "new_scene" => self.go_to(Scene::new(), None)?,
             "open_practice" => self.go_to(crate::hall(), None)?,
+            "simulate" | "stop_simulating" | "bake_simulation" => {
+                ensure!(!self.opened, "Only the scene that is open can be simulated, and this script opened another one itself");
+                let (scene, nodes) = (self.edit.state.scene.clone(), args.given("nodes")?);
+                let simulations = &self.desk.shared.simulations;
+                if command.id == "stop_simulating" {
+                    simulations.stop();
+                    return Ok(Value::Null);
+                }
+                simulations.simulate(scene.clone(), nodes.clone(), false);
+                if command.id == "bake_simulation" {
+                    ensure!(simulations.wait(|| !turn.host().stopped()), "Stopped");
+                    let bakes = self.desk.bake(&scene, nodes.as_deref())?;
+                    let keep = crate::command("keep_bakes").expect("it is one of ours");
+                    self.change(keep, &[("bakes".into(), bakes)].into_iter().collect())?;
+                }
+            }
             _ => bail!("{} is for the window, not for scripts", command.name),
         }
         Ok(Value::Null)
