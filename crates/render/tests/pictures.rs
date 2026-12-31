@@ -5,11 +5,12 @@ mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use orrastra_field::{Join, Outline, Place, Solid};
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
-    Bend, Form, Heard, Limits, Material, Order, Projection, Quality, Renderer, Saved, Shown, Subject, Sun, Thing,
-    Tracer, View,
+    Bend, Form, Heard, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved, Shown, Subject,
+    Sun, Thing, Tracer, View,
 };
 
 use exact::Exact;
@@ -131,6 +132,99 @@ fn small_and_far() -> (Subject, View) {
     (subject, view)
 }
 
+/// Panes, glass, chalk and half open things, all with holes and standing in each other. Every second one is upright, so many of them share a
+/// plane. Shadows go through several, and some rays are too much for one go in one walk and not in the other.
+fn heap() -> (Subject, View) {
+    let mut seed = 4_u32;
+    let mut dice = |many: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) % many
+    };
+    let form = |half: [f32; 3]| {
+        let mut steps = vec![(block(half), Join::Add)];
+        for k in 0..9_u8 {
+            let middle = [k % 3, k / 3].map(|c| f32::from(c) - 1.0);
+            let hole = Solid {
+                outline: Outline::Circle,
+                half: [0.25 * half[0].min(half[1]), 0.0],
+                low: -900.0,
+                high: 900.0,
+                place: Place::on(
+                    [middle[0] * half[0] * 0.65, middle[1] * half[1] * 0.65, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                ),
+                ..block([0.0; 3])
+            };
+            steps.push((hole, Join::Cut));
+        }
+        Arc::new(Form::recipe(&recipe(&steps), 12).unwrap().unwrap())
+    };
+    let material = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled::default();
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let things = (0..40).map(|id| {
+        // every second one stands askew
+        let mut part = || {
+            if id % 2 == 0 {
+                0.0
+            } else {
+                f64::from(dice(1000)) / 500.0 - 1.0
+            }
+        };
+        let (a, b, c) = (part(), part(), part());
+        let long = 1.0 + a * a + b * b + c * c;
+        let turned = [
+            [1.0 + a * a - b * b - c * c, 2.0 * (a * b - c), 2.0 * (a * c + b)],
+            [2.0 * (a * b + c), 1.0 - a * a + b * b - c * c, 2.0 * (b * c - a)],
+            [2.0 * (a * c - b), 2.0 * (b * c + a), 1.0 - a * a - b * b + c * c],
+        ];
+        Thing {
+            form: dice(3),
+            place: std::array::from_fn(|r| {
+                let at = (f64::from(dice(9)) - 4.0) * 0.25;
+                std::array::from_fn(|c| match c {
+                    3 if r == 2 && id % 2 == 0 => 0.0,
+                    3 => at,
+                    _ => 0.002 * turned[r][c] / long,
+                })
+            }),
+            material: dice(4),
+            id,
+        }
+    });
+    let subject = Subject {
+        things: things.collect(),
+        forms: vec![
+            form([125.0, 125.0, 250.0]),
+            form([250.0, 125.0, 60.0]),
+            form([375.0, 250.0, 3.0]),
+        ],
+        materials: vec![
+            material(&|p| p.alpha = 0.6),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.roughness = 0.2;
+            }),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.thin_wall = true;
+                p.roughness = 0.0;
+            }),
+            Material::plain([0.8; 3]),
+        ],
+        sun: Some(Sun {
+            to: [0.3, 0.5, 0.8],
+            light: [2.0; 3],
+            wide: 5.0,
+        }),
+        sky: [0.3; 3],
+    };
+    (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
+}
+
 /// However the work is cut up and whichever way rays are asked, not a bit of the picture changes.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
@@ -140,6 +234,8 @@ fn the_same_picture_whatever_the_works_are_like() {
         (trials::yard().unwrap(), [97, 61]),
         (trials::leaves(300).unwrap(), [64, 48]),
         (small_and_far(), [64, 48]),
+        (trials::plates(trials::looks::clear_and_shiny()).unwrap(), [96, 24]),
+        (heap(), [48, 32]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
         for (name, limits) in [
@@ -374,7 +470,10 @@ fn light_is_neither_lost_nor_made() {
     let (mut subject, view) = trials::yard().unwrap();
     subject.sun = None;
     subject.sky = [1.0; 3];
-    subject.materials.iter_mut().for_each(|m| m.color = [1.0; 3]);
+    subject
+        .materials
+        .iter_mut()
+        .for_each(|m| *m = Material::plain([1.0; 3]));
     let mut tracer = stage.tracer(SMALL);
     let many = Quality {
         bounces: 60,
@@ -394,9 +493,7 @@ fn light_is_neither_lost_nor_made() {
             material: 0,
             id: 7,
         }],
-        materials: vec![Material {
-            color: [0.5, 0.25, 0.0],
-        }],
+        materials: vec![Material::plain([0.5, 0.25, 0.0])],
         sun: Some(Sun {
             to: [0.6, 0.0, 0.8],
             light: [2.0; 3],
@@ -440,6 +537,132 @@ fn light_is_neither_lost_nor_made() {
     let mean = mean_of(&mut tracer, &look([0.0, 0.0, 5.0], to, 0.2));
     let wants = 2.0 / (std::f32::consts::PI * 0.25) + 0.3;
     assert!((mean - wants).abs() < 0.003, "{mean}, not {wants}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// The same for what light goes through and what it comes off: solid glass, clear and frosted, a sheet with holes, thin panes, metal, and
+/// all of it one behind the other. And the sun is as bright in a mirror as in the sky.
+#[test]
+fn glass_and_mirrors_neither_lose_nor_make_light() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let look_of = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled {
+            base_color: [1.0; 3],
+            ..Default::default()
+        };
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let glass = |roughness: f32, thin_wall: bool| {
+        look_of(&|p| {
+            p.transmission_weight = 1.0;
+            p.roughness = roughness;
+            p.thin_wall = thin_wall;
+        })
+    };
+    let metal = |roughness: f32| {
+        look_of(&|p| {
+            p.metallic = 1.0;
+            p.roughness = roughness;
+        })
+    };
+    let holes = look_of(&|p| p.alpha = 0.5);
+    let all = vec![
+        glass(0.0, false),
+        glass(0.4, false),
+        glass(0.0, true),
+        glass(0.4, true),
+        holes,
+        metal(0.4),
+    ];
+    let (mut subject, _) = trials::plates(all).unwrap();
+    subject.materials[0] = Material::plain([1.0; 3]);
+    subject.sun = None;
+    subject.sky = [1.0; 3];
+    let mut tracer = stage.tracer(SMALL);
+    let many = Quality {
+        bounces: 63,
+        ..quality(32)
+    };
+    let view = look([3.2, -1.2, 0.3], [0.0, 0.0, 0.0], 0.12);
+    tracer.begin(&subject, false, &view, [48, 24], many, None).unwrap();
+    let all = light(&mut tracer);
+    let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+    assert!((mean - 1.0).abs() < 0.005, "{mean}");
+
+    // light goes through both faces of a plate and loses a tenth at each, however large it is
+    let mut plate = subject.clone();
+    plate.things.truncate(2);
+    plate.materials[1] = look_of(&|p| {
+        p.base_color = [0.0; 3];
+        p.specular_ior_level = 0.0;
+        p.alpha = 0.1;
+    });
+    for size in [0.4e-3, 1.0e-3, 5.0e-3] {
+        plate.things[1].place = upright([0.0, 0.0, 10.0], size);
+        let view = look([0.1, -3.0, 10.2], [0.0, 0.0, 10.0], 0.02);
+        tracer.begin(&plate, false, &view, [16, 16], quality(64), None).unwrap();
+        let all = light(&mut tracer);
+        let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+        assert!((mean - 0.81).abs() < 0.015, "{mean} through {size}");
+    }
+
+    subject.materials.iter_mut().for_each(|m| *m = metal(0.0));
+    subject.sky = [0.0; 3];
+    subject.sun = Some(Sun {
+        to: [0.0, 0.6, 0.8],
+        light: [2.0; 3],
+        wide: 20.0,
+    });
+    let view = look([0.0, -0.7 - 0.6, -0.24 + 0.8], [0.0, -0.7, -0.24], 0.1);
+    tracer
+        .begin(&subject, false, &view, [16, 16], quality(16), None)
+        .unwrap();
+    let wants = 2.0 / (std::f32::consts::PI * 10f32.to_radians().sin().powi(2));
+    for p in light(&mut tracer) {
+        assert!((p[1] / wants - 1.0).abs() < 0.002, "{}, not {wants}", p[1]);
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// However heavy or wrong a material is, there is a picture, made of numbers, and the works stay cut up.
+#[test]
+fn no_material_stops_the_engine() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let wrong = |x: f32| {
+        Material::new(Look::Principled(Principled {
+            base_color: [x; 3],
+            roughness: x,
+            ior: x,
+            metallic: 0.5,
+            emission_strength: x,
+            thin_film_thickness: x,
+            ..Default::default()
+        }))
+    };
+    let mut too_big = Material::plain([0.5; 3]);
+    for i in 0..1000 {
+        let one = too_big.instructions.number(i as f32);
+        too_big.instructions.plus(one, one);
+    }
+    assert!(too_big.wrong().is_some());
+    let all = vec![
+        trials::looks::heaviest(),
+        wrong(f32::NAN),
+        wrong(f32::INFINITY),
+        wrong(-1.0e30),
+        too_big,
+    ];
+    let mut tracer = stage.began(
+        Limits { fixed: None, ..SMALL },
+        &trials::plates(all).unwrap(),
+        [96, 24],
+        4,
+    );
+    finish(&mut tracer);
+    assert_eq!(tracer.done().bad, 0);
     assert_eq!(stage.card.mistakes(), 0);
 }
 
@@ -490,7 +713,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     material: 0,
                     id: 0,
                 }],
-                materials: vec![Material { color: [0.8; 3] }],
+                materials: vec![Material::plain([0.8; 3])],
                 sun: Some(Sun {
                     to: [0.3, -sin + 0.2 * cos, cos + 0.2 * sin],
                     light: [1.0; 3],
