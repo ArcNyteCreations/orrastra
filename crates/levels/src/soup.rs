@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Triangles, lines and dots on their way into a page: joined, made fewer, cut into bytes.
+//! Triangles, lines and dots on their way into a patch: joined, made fewer, cut into bytes.
 
 use std::collections::HashMap;
 

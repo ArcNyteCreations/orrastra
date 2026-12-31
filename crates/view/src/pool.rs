@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What the graphics card holds of the shapes, within a limit: recipes, and pages of geometry in levels of detail. What was not
+//! What the graphics card holds of the shapes, within a limit: recipes, and patches of geometry in levels of detail. What was not
 //! looked at for longest makes room for what is.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,7 +12,7 @@ use anyhow::Result;
 use orrastra_field::Cells;
 use orrastra_gpu::{Buffer, Card, Memory, Work};
 use orrastra_jobs::{Jobs, Urgency};
-use orrastra_levels::{Group, Held, Levels, Page, Spot};
+use orrastra_levels::{Group, Held, Levels, Patch, Spot};
 use orrastra_store::{Block, Bytes, CardShare, CardUse, Sum};
 
 use crate::body::Body;
@@ -58,15 +58,15 @@ struct There {
     at: u64,
     long: u64,
     address: u64,
-    /// The last cut that needs it, and the last that counted its bytes.
+    /// The last choice that needs it, and the last that counted its bytes.
     used: u64,
     counted: u64,
 }
 
-struct PageThere {
+struct PatchThere {
     there: There,
     groups: Box<[Group]>,
-    /// Its places, for the processor, while some of its copies are looked at one by one, and the last cut that did.
+    /// Its places, for the processor, while some of its copies are looked at one by one, and the last choice that did.
     spots: Option<(Arc<[Spot]>, u64)>,
 }
 
@@ -107,11 +107,11 @@ impl Slab {
     }
 }
 
-/// Something a cut needs that is not on the card. What counts more comes first.
+/// Something a choice needs that is not on the card. What counts more comes first.
 pub(crate) enum Wanted {
-    Page {
+    Patch {
         block: Block,
-        page: Page,
+        patch: Patch,
         first: f32,
         /// Its places are needed here too.
         spots: bool,
@@ -125,13 +125,13 @@ pub(crate) enum Wanted {
 impl Wanted {
     pub fn first(&self) -> f32 {
         match self {
-            Wanted::Page { first, .. } | Wanted::Recipe { first, .. } => *first,
+            Wanted::Patch { first, .. } | Wanted::Recipe { first, .. } => *first,
         }
     }
 
     pub fn bytes(&self) -> u64 {
         match self {
-            Wanted::Page { page, .. } => taken(page.drawn()),
+            Wanted::Patch { patch, .. } => taken(patch.drawn()),
             Wanted::Recipe { body, .. } => taken(recipe_bytes(body)),
         }
     }
@@ -150,7 +150,7 @@ pub(crate) struct Pool {
     card: Arc<Card>,
     jobs: Jobs,
     slabs: Vec<Option<Slab>>,
-    pages: BySum<PageThere>,
+    patches: BySum<PatchThere>,
     recipes: HashMap<Arc<Body>, (There, Field)>,
     /// How much all of it may take, when that was found out, and what a person or a test allows.
     limit: u64,
@@ -159,7 +159,7 @@ pub(crate) struct Pool {
     /// What came from the disk and is not on the card yet.
     arrived: BySum<Arc<Bytes>>,
     loading: HashSet<Sum>,
-    /// What could not be read. Its coarser page is drawn for it.
+    /// What could not be read. Its coarser patch is drawn for it.
     lost: HashSet<Sum>,
     /// Counted by those who start a load, to know how many are on their way.
     loads: Arc<()>,
@@ -169,8 +169,8 @@ pub(crate) struct Pool {
     pub brought: u64,
     /// Another number means that something came.
     pub news: u64,
-    /// Counts the cuts.
-    pub cut: u64,
+    /// Counts the choices.
+    pub choice: u64,
 }
 
 impl Pool {
@@ -181,7 +181,7 @@ impl Pool {
             jobs: jobs.clone(),
             share,
             slabs: vec![],
-            pages: HashMap::default(),
+            patches: HashMap::default(),
             recipes: HashMap::new(),
             limit: 0,
             asked: None,
@@ -193,7 +193,7 @@ impl Pool {
             to_here,
             brought: 0,
             news: 0,
-            cut: 0,
+            choice: 0,
         }
     }
 
@@ -233,31 +233,34 @@ impl Pool {
                 return;
             };
             self.slabs[last] = None;
-            self.pages.retain(|_, p| p.there.slab != last);
+            self.patches.retain(|_, p| p.there.slab != last);
             self.recipes.retain(|_, (there, _)| there.slab != last);
         }
     }
 
-    /// Where a page is on the card. It counts as looked at by this cut. `bytes` grows by its size the first time.
-    pub fn page(&mut self, sum: &Sum, bytes: &mut u64) -> Option<u64> {
-        let there = &mut self.pages.get_mut(sum)?.there;
-        there.look(self.cut, bytes);
+    /// Where a patch is on the card. It counts as looked at by this choice. `bytes` grows by its size the first time.
+    pub fn patch(&mut self, sum: &Sum, bytes: &mut u64) -> Option<u64> {
+        let there = &mut self.patches.get_mut(sum)?.there;
+        there.look(self.choice, bytes);
         Some(there.address)
     }
 
     pub fn groups(&self, sum: &Sum) -> Box<[Group]> {
-        self.pages.get(sum).map(|page| page.groups.clone()).unwrap_or_default()
+        self.patches
+            .get(sum)
+            .map(|patch| patch.groups.clone())
+            .unwrap_or_default()
     }
 
     pub fn spots(&mut self, sum: &Sum) -> Option<Arc<[Spot]>> {
-        let (spots, used) = self.pages.get_mut(sum)?.spots.as_mut()?;
-        *used = self.cut;
+        let (spots, used) = self.patches.get_mut(sum)?.spots.as_mut()?;
+        *used = self.choice;
         Some(spots.clone())
     }
 
     pub fn recipe(&mut self, body: &Arc<Body>, bytes: &mut u64) -> Option<Field> {
         let (there, field) = self.recipes.get_mut(body)?;
-        there.look(self.cut, bytes);
+        there.look(self.choice, bytes);
         Some(*field)
     }
 
@@ -283,7 +286,7 @@ impl Pool {
     }
 
     /// Brings to the card what is wanted, as far as it is in memory and one picture can wait for it, and has the rest loaded.
-    /// Nothing that a cut from number `now` on looked at goes for it. Says whether anything came, and whether all that is in
+    /// Nothing that a choice from number `now` on looked at goes for it. Says whether anything came, and whether all that is in
     /// memory found room.
     pub fn fill(
         &mut self,
@@ -299,7 +302,7 @@ impl Pool {
         let (mut came, mut fits) = (false, true);
         for want in wanted {
             if self.brought + data.len() as u64 > AT_ONCE {
-                if let Wanted::Page { block, .. } = &want
+                if let Wanted::Patch { block, .. } = &want
                     && let Some(bytes) = self.arrived.remove(&block.sum())
                 {
                     keep.insert(block.sum(), bytes);
@@ -308,7 +311,9 @@ impl Pool {
             }
             let start = data.len();
             match want {
-                Wanted::Page { block, page, spots, .. } => {
+                Wanted::Patch {
+                    block, patch, spots, ..
+                } => {
                     let sum = block.sum();
                     let Some(bytes) = self.arrived.remove(&sum).or_else(|| block.at_hand()) else {
                         if !self.loading.contains(&sum) {
@@ -316,9 +321,9 @@ impl Pool {
                         }
                         continue;
                     };
-                    let held = Held { page, bytes };
-                    if !self.pages.contains_key(&sum) {
-                        let long = page.drawn();
+                    let held = Held { patch, bytes };
+                    if !self.patches.contains_key(&sum) {
+                        let long = patch.drawn();
                         let Some(there) = self.take(long, now)? else {
                             fits = false;
                             continue;
@@ -327,10 +332,10 @@ impl Pool {
                         copies.push((start, there.slab, there.at, long));
                         let groups = held.groups().into();
                         let spots = None;
-                        self.pages.insert(sum, PageThere { there, groups, spots });
+                        self.patches.insert(sum, PatchThere { there, groups, spots });
                     }
-                    if spots && let Some(known) = self.pages.get_mut(&sum) {
-                        known.spots = Some((held.spots().into(), self.cut));
+                    if spots && let Some(known) = self.patches.get_mut(&sum) {
+                        known.spots = Some((held.spots().into(), self.choice));
                     }
                 }
                 Wanted::Recipe { body, .. } => {
@@ -382,16 +387,16 @@ impl Pool {
             let told = crate::viewer::Told::of(field);
             work.compute(sort, &told, field.count.map(|c| c.div_ceil(4)));
         }
-        if self.cut.is_multiple_of(64) {
-            let old = |used: u64| used + 256 < self.cut;
-            self.pages.values_mut().for_each(|page| {
-                page.spots.take_if(|(_, used)| old(*used));
+        if self.choice.is_multiple_of(64) {
+            let old = |used: u64| used + 256 < self.choice;
+            self.patches.values_mut().for_each(|patch| {
+                patch.spots.take_if(|(_, used)| old(*used));
             });
         }
         Ok((came, fits))
     }
 
-    /// Room for something, if need be of what no cut from `now` on needs. None when there is none.
+    /// Room for something, if need be of what no choice from `now` on needs. None when there is none.
     fn take(&mut self, bytes: u64, now: u64) -> Result<Option<There>> {
         let long = taken(bytes);
         let mut old: Option<Vec<(u64, Old)>> = None;
@@ -405,7 +410,7 @@ impl Pool {
                         at,
                         long,
                         address: slab.buffer.address() + at,
-                        used: self.cut,
+                        used: self.choice,
                         counted: 0,
                     }));
                 }
@@ -425,12 +430,12 @@ impl Pool {
                 continue;
             }
             let old = old.get_or_insert_with(|| {
-                let pages = self.pages.iter().map(|(sum, p)| (p.there.used, Old::Page(*sum)));
+                let patches = self.patches.iter().map(|(sum, p)| (p.there.used, Old::Patch(*sum)));
                 let recipes = self
                     .recipes
                     .iter()
                     .map(|(body, (t, _))| (t.used, Old::Recipe(body.clone())));
-                let mut all: Vec<_> = pages.chain(recipes).filter(|(used, _)| *used < now).collect();
+                let mut all: Vec<_> = patches.chain(recipes).filter(|(used, _)| *used < now).collect();
                 all.sort_unstable_by_key(|(used, _)| std::cmp::Reverse(*used));
                 all
             });
@@ -440,7 +445,7 @@ impl Pool {
             // several at a time: one alone seldom leaves a hole that is big enough
             for (_, gone) in old.split_off(old.len().saturating_sub(8)) {
                 let there = match gone {
-                    Old::Page(sum) => self.pages.remove(&sum).map(|p| p.there),
+                    Old::Patch(sum) => self.patches.remove(&sum).map(|p| p.there),
                     Old::Recipe(body) => self.recipes.remove(&body).map(|r| r.0),
                 };
                 let there = there.expect("nobody else takes any out");
@@ -485,21 +490,21 @@ impl Pool {
 }
 
 enum Old {
-    Page(Sum),
+    Patch(Sum),
     Recipe(Arc<Body>),
 }
 
 impl There {
-    fn look(&mut self, cut: u64, bytes: &mut u64) {
-        self.used = cut;
-        if self.counted != cut {
-            self.counted = cut;
+    fn look(&mut self, choice: u64, bytes: &mut u64) {
+        self.used = choice;
+        if self.counted != choice {
+            self.counted = choice;
             *bytes += self.long;
         }
     }
 }
 
-/// What a page takes on the card.
-pub(crate) fn bytes_of(levels: &Levels, page: usize) -> u64 {
-    taken(levels.pages[page].drawn())
+/// What a patch takes on the card.
+pub(crate) fn bytes_of(levels: &Levels, patch: usize) -> u64 {
+    taken(levels.patches[patch].drawn())
 }

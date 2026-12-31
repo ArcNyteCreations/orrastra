@@ -1223,7 +1223,7 @@ fn what_is_lost_keeps_its_places() {
     let boxes = |parts: &Parts| -> Vec<usize> {
         let levels = parts.all[0].shape.bodies[0].levels().unwrap();
         let mut many = vec![0; levels.things.len()];
-        for i in 0..levels.pages.len() {
+        for i in 0..levels.patches.len() {
             let held = levels.read(i).unwrap();
             held.groups()
                 .iter()

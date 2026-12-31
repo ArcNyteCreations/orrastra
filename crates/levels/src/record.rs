@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Levels in a few bytes, to be kept: their pages, with sums in place of the blocks. Each that is used more than once is there
+//! Levels in a few bytes, to be kept: their patches, with sums in place of the blocks. Each that is used more than once is there
 //! once.
 //!
 //! Whoever changes what is written here, or how levels are made, raises [`FORM`].
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use orrastra_geometry::Geometry;
 use orrastra_store::{Block, Store, Sum};
 
-use crate::{Levels, Page};
+use crate::{Levels, Patch};
 
 const FORM: u64 = 1;
 
@@ -53,14 +53,14 @@ pub(crate) fn write(levels: &Levels) -> Vec<u8> {
     let mut rest: Vec<u8> = vec![];
     for one in all {
         let numbers = [
-            one.pages.len(),
+            one.patches.len(),
             one.things.len(),
             one.lost.len(),
             usize::from(one.partly),
         ];
         numbers.iter().for_each(|x| rest.extend((*x as u64).to_le_bytes()));
-        for (page, block) in one.pages.iter().zip(&one.blocks) {
-            rest.extend_from_slice(bytemuck::bytes_of(page));
+        for (patch, block) in one.patches.iter().zip(&one.blocks) {
+            rest.extend_from_slice(bytemuck::bytes_of(patch));
             rest.extend((block.len() as u64).to_le_bytes());
             rest.extend(block.sum().0);
         }
@@ -86,20 +86,20 @@ pub(crate) fn read(mut from: &[u8], store: &Store) -> Option<Arc<Levels>> {
     };
     let mut all: Vec<Arc<Levels>> = vec![];
     for _ in 0..number(from)? {
-        let [pages, things, lost, partly] = [number(from)?, number(from)?, number(from)?, number(from)?];
+        let [patches, things, lost, partly] = [number(from)?, number(from)?, number(from)?, number(from)?];
         let mut one = Levels {
-            pages: vec![],
+            patches: vec![],
             blocks: vec![],
             things: vec![],
             lost: vec![],
             partly: partly == 1,
             far: Default::default(),
         };
-        for _ in 0..pages {
-            let page: Page = bytemuck::pod_read_unaligned(from.split_off(..size_of::<Page>())?);
+        for _ in 0..patches {
+            let patch: Patch = bytemuck::pod_read_unaligned(from.split_off(..size_of::<Patch>())?);
             let long = number(from)?;
             let sum = Sum(from.split_off(..32)?.try_into().ok()?);
-            one.pages.push(page);
+            one.patches.push(patch);
             one.blocks.push(store.find(sum, long)?);
         }
         for _ in 0..things {

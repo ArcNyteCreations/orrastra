@@ -13,7 +13,7 @@ use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
 use orrastra_store::CardShare;
 
-use crate::cut::{COARSEST, Chosen, Cut, Drawing, Drawn, MeshDrawn, Sight, Spots};
+use crate::choose::{COARSEST, Chooser, Chosen, Drawing, Drawn, MeshDrawn, Sight, Spots};
 use crate::parts::{Part, Parts};
 use crate::pool::Pool;
 
@@ -179,13 +179,13 @@ struct Settles {
     eye: Eye,
     size: [u32; 2],
     parts: Parts,
-    /// See [`Cut::new`].
+    /// See [`Chooser::new`].
     coarse: u32,
     /// Anything finer doesn't fit.
     least: u32,
     /// Something is missing in the last picture, or it could be finer.
     waits: bool,
-    /// So many recipes and pages find no room at all.
+    /// So many recipes and patches find no room at all.
     left_out: usize,
 }
 
@@ -270,7 +270,7 @@ struct Held {
     shows: Option<Shown>,
     /// Else what was drawn of it, by [`Pool::news`]. The same again would show the same.
     partly: Option<(Shown, u64)>,
-    /// See [`Cut::new`].
+    /// See [`Chooser::new`].
     coarse: u32,
 }
 
@@ -533,7 +533,7 @@ impl Viewer {
         self.images[view].push(held);
         let coarsest = self.settles.iter().map(|s| s.coarse).max().unwrap_or(0);
         let left_out = self.settles.iter().map(|s| s.left_out).sum();
-        self.pool.say(Cut::STEP.powi(coarsest as i32), left_out);
+        self.pool.say(Chooser::STEP.powi(coarsest as i32), left_out);
         Ok(())
     }
 
@@ -586,18 +586,18 @@ impl Viewer {
         self.pool.brought = 0;
         loop {
             let is_last = settles.coarse >= COARSEST;
-            let mut cut = Cut::new(&mut self.pool, &sight, settles.coarse, (!is_last).then_some(room));
-            cut.thin = shown.xray.is_some();
-            cut.all(shown, |_| true);
-            if cut.over {
+            let mut choice = Chooser::new(&mut self.pool, &sight, settles.coarse, (!is_last).then_some(room));
+            choice.thin = shown.xray.is_some();
+            choice.all(shown, |_| true);
+            if choice.over {
                 settles.coarse += 1;
                 settles.least = settles.coarse;
                 continue;
             }
-            let (chosen, wanted) = cut.done();
+            let (chosen, wanted) = choice.done();
             // once it stands still, something finer may fit
             if rests && settles.coarse > settles.least {
-                let mut finer = Cut::new(&mut self.pool, &sight, settles.coarse - 1, Some(room));
+                let mut finer = Chooser::new(&mut self.pool, &sight, settles.coarse - 1, Some(room));
                 finer.all(shown, |_| true);
                 if finer.over {
                     settles.least = settles.coarse;
@@ -611,7 +611,7 @@ impl Viewer {
             if wanted.is_empty() || round == ROUNDS {
                 return Ok(chosen);
             }
-            let (many, now) = (wanted.len(), self.pool.cut);
+            let (many, now) = (wanted.len(), self.pool.choice);
             let (came, fits) = self.pool.fill(work, wanted, now, &self.sort)?;
             if !fits && !is_last {
                 settles.coarse += 1;
@@ -647,11 +647,11 @@ impl Viewer {
         let size = held.color.size();
         let picked: HashSet<&Name> = shown.picked.iter().collect();
         let sight = Sight::new(&shown.eye, size);
-        let mut cut = Cut::new(&mut self.pool, &sight, held.coarse, None);
+        let mut choice = Chooser::new(&mut self.pool, &sight, held.coarse, None);
         let marks =
             |p: &Part| shown.hover.as_ref() == Some(&p.object) || shown.xray.is_none() && picked.contains(&p.object);
-        cut.all(shown, marks);
-        let (chosen, _) = cut.done();
+        choice.all(shown, marks);
+        let (chosen, _) = choice.done();
         Self::listed(work, shown, size, true, 0..size[1], chosen)
     }
 

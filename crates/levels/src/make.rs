@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Makes the levels of a geometry, from its own triangles, lines, dots and copies up to one page for all.
+//! Makes the levels of a geometry, from its own triangles, lines, dots and copies up to one patch for all.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,16 +15,16 @@ use orrastra_store::{Block, Bytes, Store};
 use crate::record;
 use crate::soup::{KINDS, MeshPoint, Soup, V3};
 use crate::spill::{HEAP, Heap, heaps, read};
-use crate::{Group, Levels, Page, Spot};
+use crate::{Group, Levels, Patch, Spot};
 
-/// So many triangles, lines or dots are in the mesh of a page, or a little more.
+/// So many triangles, lines or dots are in the mesh of a patch, or a little more.
 const MESH: usize = 4096;
-/// So many copies are in a page, and so many triangles in the mesh that stands for them.
+/// So many copies are in a patch, and so many triangles in the mesh that stands for them.
 const COPIES: usize = 1024;
 const STAND: usize = 1024;
 /// As many triangles stand for one thing where many copies of it are one mesh.
 const FAR: usize = 24;
-/// Each page stands for so many others at most.
+/// Each patch stands for so many others at most.
 const WIDE: usize = 4;
 /// What took longer to make is kept on the disk for the next time.
 const LONG: Duration = Duration::from_millis(200);
@@ -36,9 +36,9 @@ pub struct Maker(Mutex<HashMap<usize, Known>>);
 /// What levels were made of, and the levels.
 type Known = (Weak<Geometry>, Weak<Levels>);
 
-/// A branch that is made, with all pages it stands for.
+/// A branch that is made, with all patches it stands for.
 struct Node {
-    page: Page,
+    patch: Patch,
     block: Block,
     finer: Vec<Node>,
 }
@@ -167,7 +167,7 @@ impl Maker {
             roots.extend(primitives::<1>(bench, blocks, geometry.points.many(), bounds, loose)?);
         }
         let mut lost = vec![];
-        if things.iter().any(|thing| !thing.pages.is_empty()) {
+        if things.iter().any(|thing| !thing.patches.is_empty()) {
             lost = first_lost(geometry, &things)?;
             roots.extend(spread(bench, geometry, &things, bounds)?);
         }
@@ -179,7 +179,7 @@ impl Maker {
         let root = root.map(|root| coarser(&bench.store, root, quick)).transpose()?;
         let levels = Levels::laid_out(root, things, partly);
         if let Some(name) = geometry.whole.get(LOST).filter(|c| c.kind == ColumnKind::Text) {
-            let at = levels.pages.first().map_or([0.0; 3], |page| page.middle);
+            let at = levels.patches.first().map_or([0.0; 3], |patch| patch.middle);
             lost.extend(name.all_texts()?.into_iter().map(|name| (name, at)));
         }
         Ok(Levels { lost, ..levels })
@@ -218,20 +218,20 @@ impl Levels {
         Levels::laid_out(None, vec![], false)
     }
 
-    /// The pages of a tree one after the other, those that one stands for together.
+    /// The patches of a tree one after the other, those that one stands for together.
     fn laid_out(root: Option<Branch>, things: Vec<Arc<Levels>>, partly: bool) -> Levels {
-        let (mut pages, mut blocks) = (vec![], vec![]);
+        let (mut patches, mut blocks) = (vec![], vec![]);
         let mut next: std::collections::VecDeque<Node> = root.into_iter().map(|b| b.node).collect();
         let mut first = next.len();
         while let Some(mut node) = next.pop_front() {
-            (node.page.first, node.page.many) = (first as u32, node.finer.len() as u32);
+            (node.patch.first, node.patch.many) = (first as u32, node.finer.len() as u32);
             first += node.finer.len();
-            pages.push(node.page);
+            patches.push(node.patch);
             blocks.push(node.block);
             next.extend(node.finer);
         }
         Levels {
-            pages,
+            patches,
             blocks,
             things,
             lost: vec![],
@@ -246,9 +246,9 @@ impl Levels {
             return Ok(known);
         }
         let mut far = (Soup::default(), 0.0);
-        if let Some(page) = self.pages.first() {
+        if let Some(patch) = self.patches.first() {
             far.0 = self.read(0)?.soup();
-            far.1 = page.error + far.0.fewer(FAR, false);
+            far.1 = patch.error + far.0.fewer(FAR, false);
         }
         Ok(self.far.get_or_init(|| far))
     }
@@ -478,11 +478,15 @@ fn joined(bench: &Bench, mut nodes: Vec<Node>, most: usize, quick: bool) -> Resu
 impl Branch {
     fn read(node: Node) -> Result<Branch> {
         let bytes = node.block.read()?;
-        let soup = crate::Held { page: node.page, bytes }.soup();
+        let soup = crate::Held {
+            patch: node.patch,
+            bytes,
+        }
+        .soup();
         Ok(Branch { node, soup })
     }
 
-    /// A page with this mesh, which is `error` away from what it stands for. `bounds` holds all of that.
+    /// A patch with this mesh, which is `error` away from what it stands for. `bounds` holds all of that.
     fn new(store: &Store, soup: Soup, bounds: [[f64; 3]; 2], error: f32, more: More) -> Result<Branch> {
         let [low, high] = bounds;
         let middle: [f64; 3] = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
@@ -498,7 +502,7 @@ impl Branch {
             p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
         }
         let hem = drawn.hem(error);
-        let mut page = Page {
+        let mut patch = Patch {
             middle,
             low: own(low, false),
             high: own(high, true),
@@ -506,10 +510,10 @@ impl Branch {
             hem,
             copies: more.copies.len() as u32,
             groups: more.groups.len() as u32,
-            ..Page::zeroed()
+            ..Patch::zeroed()
         };
         let mut bytes: Vec<u8> = vec![];
-        for (part, counts) in drawn.parts.iter().zip(&mut page.counts) {
+        for (part, counts) in drawn.parts.iter().zip(&mut patch.counts) {
             *counts = [part.points.len() as u32, part.corners.len() as u32];
             bytes.extend_from_slice(bytemuck::cast_slice(&part.points));
             bytes.extend_from_slice(bytemuck::cast_slice(&part.corners));
@@ -530,7 +534,7 @@ impl Branch {
             bytes.extend(part.cut.iter().map(|c| u8::from(*c)));
         }
         let node = Node {
-            page,
+            patch,
             block: store.put(&bytes)?,
             finer: more.finer,
         };
@@ -538,7 +542,7 @@ impl Branch {
     }
 }
 
-/// What a page holds beside its mesh: the pages it stands for, or copies, each with its id, its turn and where the middle of its
+/// What a patch holds beside its mesh: the patches it stands for, or copies, each with its id, its turn and where the middle of its
 /// thing stands.
 #[derive(Default)]
 struct More {
@@ -553,12 +557,12 @@ fn above(store: &Store, finer: Vec<Branch>, most: usize, quick: bool) -> Result<
     let mut bounds = [[f64::MAX; 3], [f64::MIN; 3]];
     let mut error = 0f32;
     for branch in &finer {
-        let page = &branch.node.page;
+        let patch = &branch.node.patch;
         soup.add(&branch.soup);
-        error = error.max(page.error);
-        let end = |ends: [f32; 3], k: usize| page.middle[k] + f64::from(ends[k]);
-        bounds[0] = std::array::from_fn(|k| bounds[0][k].min(end(page.low, k)));
-        bounds[1] = std::array::from_fn(|k| bounds[1][k].max(end(page.high, k)));
+        error = error.max(patch.error);
+        let end = |ends: [f32; 3], k: usize| patch.middle[k] + f64::from(ends[k]);
+        bounds[0] = std::array::from_fn(|k| bounds[0][k].min(end(patch.low, k)));
+        bounds[1] = std::array::from_fn(|k| bounds[1][k].max(end(patch.high, k)));
     }
     soup.tidy();
     error += soup.fewer(most, quick);
@@ -572,20 +576,23 @@ fn above(store: &Store, finer: Vec<Branch>, most: usize, quick: bool) -> Result<
 /// With ever coarser ones above it, for where it is only a few pixels wide.
 fn coarser(store: &Store, mut root: Branch, quick: bool) -> Result<Branch> {
     loop {
-        let page = &root.node.page;
-        let size = (0..3).map(|k| (page.high[k] - page.low[k]).powi(2)).sum::<f32>().sqrt();
+        let patch = &root.node.patch;
+        let size = (0..3)
+            .map(|k| (patch.high[k] - patch.low[k]).powi(2))
+            .sum::<f32>()
+            .sqrt();
         let many = root.soup.many();
-        if many <= FAR || page.error > size / 8.0 {
+        if many <= FAR || patch.error > size / 8.0 {
             return Ok(root);
         }
         let mut soup = root.soup.clone();
-        let error = page.error + soup.fewer((many / WIDE).max(FAR), quick);
+        let error = patch.error + soup.fewer((many / WIDE).max(FAR), quick);
         let kinds = |soup: &Soup| soup.parts.each_ref().map(|part| part.corners.is_empty());
         if 4 * soup.many() > 3 * many || kinds(&soup) != kinds(&root.soup) {
             return Ok(root); // it doesn't get any simpler
         }
-        let end = |end: V3| -> [f64; 3] { std::array::from_fn(|k| page.middle[k] + f64::from(end[k])) };
-        let bounds = [end(page.low), end(page.high)];
+        let end = |end: V3| -> [f64; 3] { std::array::from_fn(|k| patch.middle[k] + f64::from(end[k])) };
+        let bounds = [end(patch.low), end(patch.high)];
         let more = More {
             finer: vec![root.node],
             ..More::default()
@@ -761,13 +768,13 @@ fn is_flat(turn: &Turn) -> bool {
 fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bounds: [V3; 2]) -> Result<Option<Branch>> {
     let mut far = vec![];
     for thing in things {
-        // the page that is all of it, if there is one
+        // the patch that is all of it, if there is one
         let mut i = 0;
-        while thing.pages.get(i).is_some_and(|page| page.many == 1) {
-            i = thing.pages[i].first as usize;
+        while thing.patches.get(i).is_some_and(|patch| patch.many == 1) {
+            i = thing.patches[i].first as usize;
         }
-        let small = |page: &&Page| page.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32;
-        let whole = match thing.pages.get(i).filter(|page| page.is_all()).filter(small) {
+        let small = |patch: &&Patch| patch.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32;
+        let whole = match thing.patches.get(i).filter(|patch| patch.is_all()).filter(small) {
             Some(_) => Some(thing.read(i)?.soup()),
             None => None,
         };
@@ -784,7 +791,7 @@ fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bound
         let ids = of.points.ids.block(&of.points.cuts, i)?;
         for (copy, id) in of.copies_in(i)?.into_iter().zip(ids) {
             let Copy { thing, place, turn } = copy;
-            let Some(thing) = thing.filter(|thing| !there.things[*thing].pages.is_empty()) else {
+            let Some(thing) = thing.filter(|thing| !there.things[*thing].patches.is_empty()) else {
                 continue;
             };
             let place = place.map(|x| x as f32);
@@ -860,15 +867,15 @@ impl Spreading {
         let mut error = 0f32;
         for one in leaf {
             let thing = &self.things[one.thing as usize];
-            let page = &thing.pages[0];
+            let patch = &thing.patches[0];
             let turn: Turn = one.turn.map(|row| row.map(f64::from));
             let place = one.place.map(f64::from);
             let there = |p: [f64; 3]| -> [f64; 3] {
                 let p = turned(&turn, p);
                 std::array::from_fn(|k| place[k] + p[k])
             };
-            let own = |ends: V3| -> [f64; 3] { std::array::from_fn(|k| page.middle[k] + f64::from(ends[k])) };
-            let [low, high] = [own(page.low), own(page.high)];
+            let own = |ends: V3| -> [f64; 3] { std::array::from_fn(|k| patch.middle[k] + f64::from(ends[k])) };
+            let [low, high] = [own(patch.low), own(patch.high)];
             for i in 0..8 {
                 let corner = there(std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] }));
                 bounds[0] = std::array::from_fn(|k| bounds[0][k].min(corner[k]));
@@ -902,7 +909,7 @@ impl Spreading {
                     stretch,
                 }),
             }
-            more.copies.push((one.id, turn, there(page.middle)));
+            more.copies.push((one.id, turn, there(patch.middle)));
         }
         error += soup.fewer(STAND, true);
         Branch::new(&self.store, soup, bounds, error, more)

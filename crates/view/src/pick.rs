@@ -8,7 +8,7 @@ use orrastra_scene::{Matrix, V3};
 
 use crate::Eye;
 use crate::body::{Beam, Body};
-use crate::cut::stretch;
+use crate::choose::stretch;
 use crate::meet;
 use crate::parts::{Look, MM, Part, Parts};
 

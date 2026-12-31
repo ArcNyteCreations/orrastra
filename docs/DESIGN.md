@@ -10,8 +10,9 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
 | `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
-| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory | what the data is |
+| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory, and the limit for the card's | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
+| `levels` | Geometry in levels of detail, for whoever looks at it from somewhere | nodes, scenes, the card |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
@@ -108,7 +109,7 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
-- **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
+- **Whatever the card can't draw as a recipe is drawn from *levels*,** see [Levels of detail](#levels-of-detail): triangles, lines and dots, without colors of their own today.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
@@ -183,8 +184,7 @@ can show one node, each with its own place and origin.
 - **Chance** is NumPy's generator (`geometry/random.rs`), number for number, checked against what the old app drew. For many rows each block jumps to its own place in the row of numbers.
 - **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
   stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
-- **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
-  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
+- **In the view** faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. A geometry that can't be read is not drawn, and the others are.
 - **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
 
 ## Memory and disk
@@ -205,6 +205,17 @@ can show one node, each with its own place and origin.
   pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
 - **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
+## Levels of detail
+
+- **Geometry is looked at as a tree of *patches*** (`crates/levels`). Each has the box around what it stands for, a mesh, and how far that mesh is from the real surface. The last ones of each branch are the geometry itself, 4,096 triangles at most; one above others
+  has a mesh made from theirs, a quarter as fine. Copies are patches with a list of places, and what stands there has levels of its own. So a town costs its houses and its places, not their product, and from far away many copies in one patch are one plain mesh.
+- **Levels are made once for each geometry,** in a job, a few patches at a time, whatever its size, and are blocks of the store: they count in the budget for memory and go to the disk like anything else.
+- **The view draws what the camera can see** (`view/choose.rs`): patches outside the picture are left out, and one whose mesh is less than half a pixel from the real surface is drawn as it is. Else those it stands for are, once the card has them; until then the plainer one stays, so
+  there is never a hole. What counts most in the picture is loaded first, from the disk by jobs, and one picture waits for 16 MB at most.
+- **Where a coarse patch meets a finer one** each has a *hem*: its edge goes on a little outward and down, by what it may be off, and closes the gap.
+- **The card has a limit** (`store::CardMemory`): three quarters of what the driver says is free, or less if the person says so (`card_limit`), shared evenly by all windows. When a picture needs more, everything in it gets plainer, step by step, until it fits; Memory and Disk says so. At rest the picture is the same whatever the camera did before.
+- **A click asks the geometry itself,** never a plainer stand-in (`view/meet.rs`).
+
 ## Shapes
 
 - **A shape is a recipe** (`field::Shape`): solids, sweeps, smooth surfaces, joins of joins with their seams, and changes of a whole shape (offset, shell, mirror, copies, bends, reliefs, any matrix). It never changes, and what two shapes have in common is there once. There can be any number of steps, one after

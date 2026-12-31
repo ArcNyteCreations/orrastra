@@ -163,6 +163,8 @@ pub struct Parts {
     movers: Option<Arc<HashSet<Name>>>,
     /// Which results and which meshes it was made from, when it waits for none of them.
     settled: Option<[u64; 2]>,
+    /// Objects that are shown as they were, where they were, until their shape is there.
+    behind: Arc<HashSet<Name>>,
     /// Something in it stays as it was until its shape has a mesh.
     unmeshed: bool,
     /// What [`Surfaces`] has to get ready.
@@ -225,14 +227,14 @@ impl Parts {
         };
         let (mut waits, mut settled, mut unmeshed) = (false, true, false);
         let mut less = [0; 2];
+        let mut behind = HashSet::new();
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
         let seen = seen(scene, time).map(|(id, object)| {
             while left.next_if(|p| p.object < *id).is_some() {}
             let before = left.next_if(|p| p.object == *id);
             let stand = match before {
-                // one that waited may have been left where it was
-                _ if old.settled.is_none() || !still(id) => None,
+                _ if old.behind.contains(id) || !still(id) => None,
                 Some(before) => Some(Stand::Shape(before.place, before.origin)),
                 None => old.empty(id).cloned().map(Stand::Empty),
             };
@@ -288,6 +290,7 @@ impl Parts {
                 None => {
                     let Some(from) = outcome.and_then(shape_of) else {
                         // until its own shape is there
+                        behind.extend(comes.then(|| id.clone()));
                         all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
@@ -316,6 +319,7 @@ impl Parts {
             }
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
+                behind.insert(id.clone());
                 all.extend(before.cloned());
                 continue;
             }
@@ -396,6 +400,7 @@ impl Parts {
             of: (version, time),
             movers,
             settled: settled.then_some(from),
+            behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
         })

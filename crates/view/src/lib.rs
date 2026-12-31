@@ -4,7 +4,7 @@
 //! is drawn as triangles, lines and dots, as fine as its pixels can show and as the card has room for.
 
 mod body;
-mod cut;
+mod choose;
 mod making;
 mod meet;
 mod parts;

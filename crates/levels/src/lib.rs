@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Geometry in levels of detail, for whoever looks at it from somewhere. All of it is a tree of pages: each has the box around
-//! what it stands for, a mesh, and how far that mesh is from the real surface. The last pages of each branch are the geometry
-//! itself; one above others has a mesh of about as many triangles as each of them, made from theirs. Copies are pages with a
+//! Geometry in levels of detail, for whoever looks at it from somewhere. All of it is a tree of patches: each has the box around
+//! what it stands for, a mesh, and how far that mesh is from the real surface. The last patches of each branch are the geometry
+//! itself; one above others has a mesh of about as many triangles as each of them, made from theirs. Copies are patches with a
 //! list of places, and what stands there has levels of its own: so a town costs its houses and its places, not their product.
 //!
-//! Pages are blocks of the store. So they are in memory or on the disk as anything else, and one that makes them needs memory for
+//! Patches are blocks of the store. So they are in memory or on the disk as anything else, and one that makes them needs memory for
 //! a few at a time, whatever the size of the geometry.
 
 mod make;
@@ -23,11 +23,11 @@ pub use make::Maker;
 pub use soup::MeshPoint;
 use soup::{KINDS, Soup};
 
-/// A geometry, or a mesh, as a tree of pages.
+/// A geometry, or a mesh, as a tree of patches.
 #[derive(Default)]
 pub struct Levels {
     /// The first is all of it.
-    pub pages: Vec<Page>,
+    pub patches: Vec<Patch>,
     blocks: Vec<Block>,
     /// What its copies are copies of.
     pub things: Vec<Arc<Levels>>,
@@ -42,7 +42,7 @@ pub struct Levels {
 /// One branch of the tree. Lengths are in meters.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
-pub struct Page {
+pub struct Patch {
     /// Its numbers count from here.
     pub middle: [f64; 3],
     /// The box around all it stands for, from the middle.
@@ -50,13 +50,13 @@ pub struct Page {
     pub high: [f32; 3],
     /// How far its mesh is from what it stands for. 0: it is all there is.
     pub error: f32,
-    /// The pages it stands for.
+    /// The patches it stands for.
     first: u32,
     many: u32,
     /// Points and corners of its triangles, lines and dots.
     counts: [[u32; 2]; 3],
-    /// Of the corners of its triangles, so many at the end are a hem: it hangs down where the page ends, so that no gap shows to
-    /// a page that is coarser or finer.
+    /// Of the corners of its triangles, so many at the end are a hem: it hangs down where the patch ends, so that no gap shows to
+    /// a patch that is coarser or finer.
     pub hem: u32,
     /// How many copies it lists, and of how many things.
     pub copies: u32,
@@ -71,7 +71,7 @@ pub enum MeshKind {
     Triangles = 3,
 }
 
-/// Where a mesh lies in the bytes of its page.
+/// Where a mesh lies in the bytes of its patch.
 #[derive(Clone, Copy, Debug)]
 pub struct Mesh {
     pub kind: MeshKind,
@@ -81,7 +81,7 @@ pub struct Mesh {
     pub many_corners: u32,
 }
 
-/// Copies of one thing in a page, one after the other.
+/// Copies of one thing in a patch, one after the other.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct Group {
@@ -93,14 +93,14 @@ pub struct Group {
     pub stretch: f32,
 }
 
-/// How a copy is turned and sized, by rows, and at the end of each where the middle of its thing's first page stands from the
-/// middle of the page, in millimeters: that is what the graphics card wants.
+/// How a copy is turned and sized, by rows, and at the end of each where the middle of its thing's first patch stands from the
+/// middle of the patch, in millimeters: that is what the graphics card wants.
 pub type Spot = [[f32; 4]; 3];
 
 const SPOT: u64 = size_of::<Spot>() as u64;
 
-impl Page {
-    /// The pages it stands for, by their numbers.
+impl Patch {
+    /// The patches it stands for, by their numbers.
     pub fn finer(&self) -> Range<usize> {
         self.first as usize..(self.first + self.many) as usize
     }
@@ -144,23 +144,23 @@ impl Page {
 }
 
 impl Levels {
-    pub fn block(&self, page: usize) -> &Block {
-        &self.blocks[page]
+    pub fn block(&self, patch: usize) -> &Block {
+        &self.blocks[patch]
     }
 
-    pub fn read(&self, page: usize) -> Result<Held> {
-        let bytes = self.blocks[page].read()?;
-        let page = self.pages[page];
-        Ok(Held { page, bytes })
+    pub fn read(&self, patch: usize) -> Result<Held> {
+        let bytes = self.blocks[patch].read()?;
+        let patch = self.patches[patch];
+        Ok(Held { patch, bytes })
     }
 
     /// The box around all of it, in meters. None when there is nothing in it.
     pub fn bounds(&self) -> Option<[[f64; 3]; 2]> {
-        let page = self.pages.first()?;
-        Some([page.low, page.high].map(|end| std::array::from_fn(|k| page.middle[k] + f64::from(end[k]))))
+        let patch = self.patches.first()?;
+        Some([patch.low, patch.high].map(|end| std::array::from_fn(|k| patch.middle[k] + f64::from(end[k]))))
     }
 
-    /// All bytes of its own pages, and how many there are when everything it holds is counted once.
+    /// All bytes of its own patches, and how many there are when everything it holds is counted once.
     pub fn bytes(&self) -> u64 {
         self.blocks.iter().map(|b| b.len() as u64).sum()
     }
@@ -171,10 +171,10 @@ impl Levels {
     }
 }
 
-/// A page in memory.
+/// A patch in memory.
 #[derive(Clone)]
 pub struct Held {
-    pub page: Page,
+    pub patch: Patch,
     pub bytes: Arc<Bytes>,
 }
 
@@ -190,7 +190,7 @@ impl Held {
     /// The corners of its triangles without the hem.
     pub fn surface(&self, mesh: &Mesh) -> &[u32] {
         let hem = if mesh.kind == MeshKind::Triangles {
-            self.page.hem
+            self.patch.hem
         } else {
             0
         };
@@ -199,22 +199,22 @@ impl Held {
     }
 
     pub fn spots(&self) -> &[Spot] {
-        self.many(self.page.spots(), u64::from(self.page.copies))
+        self.many(self.patch.spots(), u64::from(self.patch.copies))
     }
 
     /// Of each copy the id it keeps for life, as its point has it.
     pub fn ids(&self) -> &[i64] {
-        self.many(self.page.drawn(), u64::from(self.page.copies))
+        self.many(self.patch.drawn(), u64::from(self.patch.copies))
     }
 
     pub fn groups(&self) -> &[Group] {
-        let ids = 8 * u64::from(self.page.copies);
-        self.many(self.page.drawn() + ids, u64::from(self.page.groups))
+        let ids = 8 * u64::from(self.patch.copies);
+        self.many(self.patch.drawn() + ids, u64::from(self.patch.groups))
     }
 
     fn cut(&self) -> &[u8] {
-        let ids = 8 * u64::from(self.page.copies);
-        let at = self.page.drawn() + ids + (size_of::<Group>() * self.page.groups as usize) as u64;
+        let ids = 8 * u64::from(self.patch.copies);
+        let at = self.patch.drawn() + ids + (size_of::<Group>() * self.patch.groups as usize) as u64;
         &self.bytes[at as usize..]
     }
 
@@ -226,11 +226,11 @@ impl Held {
     fn soup(&self) -> Soup {
         let mut soup = Soup::default();
         let mut cut = self.cut().iter().map(|c| *c != 0);
-        for mesh in self.page.meshes() {
+        for mesh in self.patch.meshes() {
             let part = &mut soup.parts[KINDS.len() - mesh.kind as usize];
             part.points = self.points(&mesh).to_vec();
             for p in &mut part.points {
-                p.at = std::array::from_fn(|k| (self.page.middle[k] + f64::from(p.at[k])) as f32);
+                p.at = std::array::from_fn(|k| (self.patch.middle[k] + f64::from(p.at[k])) as f32);
             }
             part.cut = cut.by_ref().take(part.points.len()).collect();
             part.corners = self.surface(&mesh).to_vec();

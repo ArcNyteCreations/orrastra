@@ -91,11 +91,15 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
 - **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
 - **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
+- **Big geometry is drawn from a tree of plainer and plainer patches** (stage 2, piece 21), with a hem at their edges. The other way, groups of triangles that share their borders (Nanite), has no hems, but it needs all of a geometry at
+  once to be made, and its order hangs on every triangle. A tree over space is made from a few patches at a time, so a geometry may be larger than the memory. The picture engine may choose anew: it asks for patches and doesn't care how they came to be.
+- **Meshes are made plainer by `meshopt`** (stage 2; MIT). It keeps normals in mind, is quick, and is used everywhere.
+- **The card's memory for shapes is a limit, not a wish** (stage 2): less detail, never a crash. What could be drawn with more memory is said in Memory and Disk, not over the picture.
 
 ## Open
 
 - **A window beside the main one has a card of its own** (stage 2, piece 19): `Painter` stays as it is, and one stuck window holds up no other. The price: shapes and letters are on the card twice when two windows
-  show them. To be measured with big scenes (piece 21); the other way is one painter for all windows.
+  show them, and each window gets its even part of the limit. The other way is one painter for all windows.
 
 - **Is a shape drawn straight from its recipe?** (stage 1, cutting test). So far yes. A recipe is an ordered list of solids joined on or cut out. When it changes,
   the card sorts the steps into cells, so a ray asks only the few steps near it. A thin groove or a small bevel is drawn exactly at any zoom, and moving an old cut
@@ -108,11 +112,10 @@ What is settled in the code and why, newest last, and what is still open. Change
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
-  over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
+  over several pictures and missing until then. 4 ms slices need smaller pieces. At most 16 MB go to the card for one picture.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **How "the same" is judged for pictures against the old app's** (stage 3).
-- **A picture of a million copies on the software driver takes seconds**, and what it takes on a real card is not measured. Copies far away are drawn in full; simpler ones come with huge scenes (piece 21).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

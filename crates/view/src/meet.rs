@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Where rays meet geometry. It is asked of the geometry itself, not of what is drawn for it, so pages are read from the disk
+//! Where rays meet geometry. It is asked of the geometry itself, not of what is drawn for it, so patches are read from the disk
 //! where they have to be: for jobs only.
 
-use orrastra_levels::{Held, Levels, MeshKind, Page, Spot};
+use orrastra_levels::{Held, Levels, MeshKind, Patch, Spot};
 use orrastra_scene::{Matrix, V3};
 
-use crate::cut::stretch;
+use crate::choose::stretch;
 use crate::parts::{MM, enter};
 use crate::ray::{Ray, Wide};
 
@@ -13,23 +13,23 @@ fn dot(a: V3, b: V3) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
 
-/// From the space of a thing to that of the page that lists a copy of it.
-pub(crate) fn copy_place(page: &Page, spot: &Spot, thing: &Levels) -> Matrix {
+/// From the space of a thing to that of the patch that lists a copy of it.
+pub(crate) fn copy_place(patch: &Patch, spot: &Spot, thing: &Levels) -> Matrix {
     let spot = spot.map(|row| row.map(f64::from));
     let turn = spot.map(|[x, y, z, _]| [x, y, z]);
-    // a spot says where the middle of the thing's first page stands
-    let at = std::array::from_fn(|r| page.middle[r] + spot[r][3] / MM - dot(turn[r], thing.pages[0].middle));
+    // a spot says where the middle of the thing's first patch stands
+    let at = std::array::from_fn(|r| patch.middle[r] + spot[r][3] / MM - dot(turn[r], thing.patches[0].middle));
     Matrix { turn, at }
 }
 
-/// The box around a page, in meters.
-fn bounds(page: &Page) -> [V3; 2] {
-    [page.low, page.high].map(|end| std::array::from_fn(|k| page.middle[k] + f64::from(end[k])))
+/// The box around a patch, in meters.
+fn bounds(patch: &Patch) -> [V3; 2] {
+    [patch.low, patch.high].map(|end| std::array::from_fn(|k| patch.middle[k] + f64::from(end[k])))
 }
 
-/// The places of one triangle, line or dot, from the page's middle. The last one stands for those it doesn't have.
+/// The places of one triangle, line or dot, from the patch's middle. The last one stands for those it doesn't have.
 fn corners(held: &Held, with: &mut dyn FnMut(MeshKind, [[f32; 3]; 3])) {
-    for mesh in held.page.meshes() {
+    for mesh in held.patch.meshes() {
         let (points, many) = (held.points(&mesh), mesh.kind as usize);
         for one in held.surface(&mesh).chunks_exact(many) {
             with(
@@ -44,26 +44,26 @@ fn corners(held: &Held, with: &mut dyn FnMut(MeshKind, [[f32; 3]; 3])) {
 /// far where it starts, and so much more for each length along it.
 pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option<f64> {
     let mut best = f64::INFINITY;
-    let first = enter(from, way, slack, bounds(levels.pages.first()?))?;
+    let first = enter(from, way, slack, bounds(levels.patches.first()?))?;
     let mut next = vec![(first, 0)];
     while let Some((far, i)) = next.pop() {
         if far >= best {
             continue;
         }
-        let page = &levels.pages[i];
-        let (finer, begin) = (page.finer(), next.len());
+        let patch = &levels.patches[i];
+        let (finer, begin) = (patch.finer(), next.len());
         if !finer.is_empty() {
-            next.extend(finer.filter_map(|i| Some((enter(from, way, slack, bounds(&levels.pages[i]))?, i))));
+            next.extend(finer.filter_map(|i| Some((enter(from, way, slack, bounds(&levels.patches[i]))?, i))));
             next[begin..].sort_by(|a, b| b.0.total_cmp(&a.0)); // the nearest is looked at first
             continue;
         }
         let Ok(held) = levels.read(i) else { continue };
-        if page.copies == 0 {
+        if patch.copies == 0 {
             // from close by, where numbers are finer, but not on it: what lies in its sides would be behind the ray
-            let long = dot(page.high.map(f64::from), page.high.map(f64::from)).sqrt();
+            let long = dot(patch.high.map(f64::from), patch.high.map(f64::from)).sqrt();
             let start = (far * (1.0 - 1e-6) - 1e-3 * long).max(0.0);
             let ray = Ray {
-                from: std::array::from_fn(|k| (from[k] + way[k] * start - page.middle[k]) as f32),
+                from: std::array::from_fn(|k| (from[k] + way[k] * start - patch.middle[k]) as f32),
                 way: way.map(|x| x as f32),
                 near: (slack[0] + slack[1] * start) as f32,
                 grow: slack[1] as f32,
@@ -82,7 +82,7 @@ pub(crate) fn hit(levels: &Levels, from: V3, way: V3, slack: [f64; 2]) -> Option
             let thing = &*levels.things[group.thing as usize];
             let Some(whole) = thing.bounds() else { continue };
             for spot in &held.spots()[group.first as usize..][..group.many as usize] {
-                let Some(back) = copy_place(page, spot, thing).back() else {
+                let Some(back) = copy_place(patch, spot, thing).back() else {
                     continue;
                 };
                 let (own, own_way) = (back.point(from), back.way(way));
@@ -117,19 +117,19 @@ pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> 
         let slack = 1e-6 * (1.0 + dot(to, to).sqrt()) + round * (1.0 + f64::from(ray.wide[1]));
         f64::from(ray.outside(to.map(|x| x as f32))) <= slack
     };
-    let mut next: Vec<usize> = (0..levels.pages.len().min(1)).collect();
+    let mut next: Vec<usize> = (0..levels.patches.len().min(1)).collect();
     while let Some(i) = next.pop() {
-        let page = &levels.pages[i];
-        if !may(bounds(page)) {
+        let patch = &levels.patches[i];
+        if !may(bounds(patch)) {
             continue;
         }
-        if !page.finer().is_empty() {
-            next.extend(page.finer());
+        if !patch.finer().is_empty() {
+            next.extend(patch.finer());
             continue;
         }
         let Ok(held) = levels.read(i) else { continue };
         let mut found = false;
-        let middle: V3 = std::array::from_fn(|k| place.point(page.middle)[k] - from[k]);
+        let middle: V3 = std::array::from_fn(|k| place.point(patch.middle)[k] - from[k]);
         let there = |p: [f32; 3]| -> [f32; 3] {
             let p = place.way(p.map(f64::from));
             std::array::from_fn(|k| (middle[k] + p[k]) as f32)
@@ -158,7 +158,7 @@ pub(crate) fn is_near(levels: &Levels, place: &Matrix, from: V3, ray: &Wide) -> 
             let mut spots = held.spots()[group.first as usize..][..group.many as usize].iter();
             found = found
                 || spots.any(|spot| {
-                    let inner = place.of(&copy_place(page, spot, thing));
+                    let inner = place.of(&copy_place(patch, spot, thing));
                     // one that is flat is not there
                     inner.back().is_some() && is_near(thing, &inner, from, ray)
                 });
