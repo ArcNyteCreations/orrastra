@@ -24,7 +24,16 @@ wrong way costs a reader more than no name at all.
 | origin | The point of an object that stands at its location. It turns and scales about it | Where something came from |
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
-| world, `Scene::world` | From the shape's own space to the scene | |
+| world, `Places::world` | From the shape's own space to the scene | |
+| key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
+| `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
+| action, `scene::Action` | The channels of what moves together, as a record of its own. Objects and nodes say which one they use | `accesskit::Action`, what a screen reader asks for |
+| in-between | How a curve goes from one key to the next: smooth, linear, constant and so on | |
+| constraint, `scene::Constraint` | A rule that moves an object from where its parent and its own numbers put it | |
+| target | What a constraint goes by | |
+| driven | Changes by itself over time: has keys or an expression | |
+| bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
+| time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
 | collection, `scene::Collection` | A group of objects and other collections. Moves nothing | A parent: what an object goes along with |
 | active collection | The one new objects go into. None is the scene itself | |
@@ -79,7 +88,8 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
-| `scene::Places` | Where many objects stand, each parent worked out once |
+| `scene::Places` | Where many objects stand at a moment, each parent and target worked out once |
+| `scene::Moment` | A time, and how objects and nodes are worked out for it |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
 | `scene::Ids` | Hands out ids that follow from a first one |
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
@@ -90,6 +100,7 @@ wrong way costs a reader more than no name at all.
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
 | `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
+| `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |

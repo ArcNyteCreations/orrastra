@@ -207,6 +207,7 @@ pub(crate) struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
+    frame: AtomicU64,                  // the one the person is at, as bits
     behind: AtomicU64,                 // what was asked for and is not done
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
@@ -264,6 +265,7 @@ impl Desk {
                 now: Mutex::new(Arc::new(first)),
                 reading: Mutex::default(),
                 reads: Mutex::default(),
+                frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
                 messages: Mutex::default(),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -391,8 +393,19 @@ impl Desk {
     }
 
     /// Runs a command, from a button, a key or a menu. Inputs that are left out get their defaults.
-    pub fn ask(&self, ask: Ask) {
+    pub fn ask(&self, mut ask: Ask) {
+        ask.args = ask.args.at(self.frame());
         self.tell_scene(Message::Ask(ask));
+    }
+
+    /// The frame the person is at now. Commands work on the scene as it is then.
+    pub fn go_to(&self, frame: f64) {
+        self.shared.frame.store(frame.to_bits(), Ordering::Release);
+    }
+
+    pub(crate) fn frame(&self) -> Option<f64> {
+        let frame = f64::from_bits(self.shared.frame.load(Ordering::Acquire));
+        frame.is_finite().then_some(frame)
     }
 
     /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
@@ -730,10 +743,12 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     if command.makes() {
         edit.begin(args.text("new"))?;
     }
-    match command.run {
-        Run::Change(run) => run(edit, args),
-        _ => bail!("{} changes nothing in the scene", command.name),
-    }
+    edit.frame = args.frame();
+    let Run::Change(run) = command.run else {
+        bail!("{} changes nothing in the scene", command.name)
+    };
+    run(edit, args)?;
+    edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 
 /// Does what a script asked for on another scene. What it makes has the same ids there. What it read has to be the same,
@@ -1382,7 +1397,7 @@ impl Now {
     fn repeat(&mut self, desk: &Desk) -> Result<()> {
         let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
         let mut args = last.args.clone();
-        for input in ["objects", "nodes", "collections", "new"] {
+        for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);
         }
         if let Some(before) = args.0.get("object") {
@@ -1398,7 +1413,9 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
+        let args = last
+            .command
+            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
         self.run(desk, last.command, args)
     }
 

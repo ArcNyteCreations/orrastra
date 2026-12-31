@@ -43,6 +43,7 @@ fn said(folder: &Path) -> Result<Said> {
 
 /// Waits until a whole copy is done, with a new journal after it.
 fn copied(desk: &Desk) -> PathBuf {
+    assert!(desk.flush(LONGEST)); // the journal's thread makes the folder
     let folder = desk.session().expect("it has begun");
     loop {
         assert!(desk.flush(LONGEST));
@@ -68,9 +69,18 @@ fn a_journal_cut_off_anywhere_keeps_what_came_before() {
     go(&desk, "move", [("by", [1.0, 2.0, 3.0].into())]);
     go(&desk, "undo", []);
     go(&desk, "add_sphere", []);
-    go(&desk, "rename", [("label", "x".repeat(LONG + 1).as_str().into())]);
+    go(&desk, "add_node", [("type", "attribute_create".into())]);
+    let node = desk.now().nodes[0].clone();
+    let text = "x".repeat(LONG + 1);
+    let args = [
+        ("node", (*node).into()),
+        ("param", "text".into()),
+        ("value", text.as_str().into()),
+    ];
+    go(&desk, "set_node_param", args);
     go(&desk, "undo", []);
     assert!(desk.flush(LONGEST));
+    assert!(fs::read_dir(folder.join("big")).unwrap().count() > 0);
     let last = *numbered(&folder, "journal-").last().unwrap();
     let there = home.path().join("cut");
     copy(&folder, &there);
@@ -82,7 +92,7 @@ fn a_journal_cut_off_anywhere_keeps_what_came_before() {
     let ends: Vec<usize> = (1..=journal.len()).filter(|i| journal[i - 1] == b'\n').collect();
     let whole: Vec<_> = ends.iter().map(|end| cut(*end)).collect();
     assert_eq!(whole.last().unwrap().0, desk.now().scene.write());
-    assert!(whole.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
+    assert!(whole.windows(2).filter(|w| w[0] != w[1]).count() >= 6);
     for bytes in 0..journal.len() {
         match ends.iter().rposition(|end| *end <= bytes) {
             Some(line) => assert_eq!(cut(bytes), whole[line], "cut at {bytes}"),

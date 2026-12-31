@@ -8,6 +8,7 @@ mod stage;
 use std::time::{Duration, Instant};
 
 use orrastra_core::command;
+use orrastra_nodes::Time;
 use orrastra_scene::{Kind, Name, Value, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
@@ -24,7 +25,7 @@ fn setting(s: &Stage, name: &str) -> Value {
 #[test]
 fn a_tool_is_found_by_name_and_its_settings_are_typed() {
     let mut s = Stage::new();
-    s.size = [1440.0, 900.0];
+    s.size = [1440.0, 1000.0];
     s.key("F3");
     s.write("cylin");
     s.key("Return");
@@ -161,6 +162,7 @@ fn closing_asks_about_what_is_not_saved() {
 #[test]
 fn another_scene_takes_no_unsaved_work_away() {
     let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
     s.window.desk().run("add_cylinder", []);
     s.until(|n| n.scene.objects().len() == 1);
     s.key("Ctrl+N");
@@ -874,7 +876,12 @@ fn a_whole_transform_goes_to_another_object() {
             .scene
             .objects()
             .iter()
-            .map(|(id, _)| now.scene.world(id).unwrap().turn)
+            .map(|(id, _)| {
+                orrastra_nodes::places(&now.scene, Time::default())
+                    .world(id)
+                    .unwrap()
+                    .turn
+            })
             .collect::<Vec<_>>();
         let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
         assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
@@ -894,7 +901,10 @@ fn a_whole_transform_goes_to_another_object() {
         from_menu(&mut s, "Transform", "Paste");
         s.step(vec![Event::Paste(copied)]);
         s.until(|_| true);
-        let turn = s.now().scene.world(&cone).unwrap().turn;
+        let turn = orrastra_nodes::places(&s.now().scene, Time::default())
+            .world(&cone)
+            .unwrap()
+            .turn;
         let far = turns[0].iter().flatten().zip(turn.iter().flatten());
         assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turn:?}");
         s.window.desk().run("select_all", []);
@@ -905,7 +915,14 @@ fn a_whole_transform_goes_to_another_object() {
         let now = s.now();
         for (id, _) in now.scene.objects().iter() {
             let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-            assert_eq!(now.scene.world(id).unwrap().turn, still, "{mode}");
+            assert_eq!(
+                orrastra_nodes::places(&now.scene, Time::default())
+                    .world(id)
+                    .unwrap()
+                    .turn,
+                still,
+                "{mode}"
+            );
         }
     }
 }
@@ -954,4 +971,89 @@ fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<
         std::thread::sleep(Duration::from_millis(1));
     }
     seen
+}
+
+#[test]
+fn objects_move_by_keys_and_by_each_other() {
+    let mut s = Stage::new();
+    s.size = [1600.0, 1240.0];
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let first = s.now().active.clone().unwrap();
+    let place = |s: &mut Stage, id: &Name| {
+        let frame = s.window.look().time.unwrap_or(0.0);
+        let scene = s.now().scene.clone();
+        let time = Time {
+            frame,
+            ..Time::first(&scene)
+        };
+        orrastra_nodes::places(&scene, time).world(id).unwrap().at
+    };
+
+    // a key by hand: the mouse over the setting, I, another frame, another number
+    let (_, r) = s.find("Location X").unwrap();
+    s.go(r.middle());
+    s.key("I");
+    s.until(|n| n.scene.actions().len() == 1);
+    typed_at(&mut s, "Frame", "10");
+    typed(&mut s, "Location X", "2");
+    assert_eq!(place(&mut s, &first)[0], 2.0, "a keyed number that is typed is a key");
+    typed_at(&mut s, "Frame", "5");
+    assert!((place(&mut s, &first)[0] - 1.0).abs() < 1e-9);
+    assert!(s.find("Key Location").is_some());
+    s.go([600.0, 500.0]); // over a number, the arrows change that
+    s.key("Up");
+    assert_eq!(s.window.look().time, Some(10.0), "the next key");
+    assert!(s.find("Delete the key of Location").is_some());
+    Camera::new(&s).save(&mut s, "keys");
+
+    // a second one looks at it and keeps its distance
+    desk.run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let second = s.now().active.clone().unwrap();
+    s.click_on("Add Constraint");
+    s.click_on("Copy Location");
+    s.until(|n| n.undo.as_deref() == Some("Add Constraint"));
+    s.click_on("Target");
+    s.write("Cube");
+    s.key("Return");
+    s.until(|n| n.undo.as_deref() == Some("Set Target"));
+    assert_eq!(place(&mut s, &second), place(&mut s, &first));
+    Camera::new(&s).save(&mut s, "constraint");
+
+    // a view that looks through it goes where it goes
+    s.go([600.0, 500.0]);
+    s.key("F3");
+    s.write("look through");
+    s.key("Return");
+    s.step(vec![]);
+    for frame in ["0", "5"] {
+        typed_at(&mut s, "Frame", frame);
+        let (eye, at) = (s.window.look().view().camera.eye(), place(&mut s, &second));
+        assert!((0..3).all(|i| (eye[i] - at[i]).abs() < 1e-6), "{eye:?} {at:?}");
+    }
+
+    // playing goes on by itself, over the end to the start, and stops where it is
+    s.key("Space");
+    let began = Instant::now();
+    let mut seen = vec![];
+    while began.elapsed() < Duration::from_millis(600) {
+        s.step(vec![]);
+        seen.extend(s.window.look().time);
+    }
+    s.key("Space");
+    seen.dedup();
+    let stopped = s.window.look().time;
+    s.until(|_| true);
+    assert!(seen.len() > 3 && s.window.look().time == stopped, "{seen:?}");
+    Camera::new(&s).save(&mut s, "time");
+}
+
+fn typed_at(s: &mut Stage, field: &str, text: &str) {
+    s.click_on(field);
+    s.key("Ctrl+A");
+    s.write(text);
+    s.key("Return");
+    s.until(|_| true);
 }

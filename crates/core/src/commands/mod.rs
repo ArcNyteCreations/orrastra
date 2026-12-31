@@ -3,10 +3,12 @@
 //! here and nowhere else.
 
 mod collections;
+mod constraints;
 mod files;
 mod help;
 mod hiding;
 mod history;
+mod keys;
 mod nodes;
 mod objects;
 mod parents;
@@ -108,6 +110,21 @@ impl Args {
         self.0.get(name).and_then(Value::text).unwrap_or_default()
     }
 
+    /// The frame every command can be given: it works on the scene as it is then.
+    pub(crate) fn frame(&self) -> Option<f64> {
+        self.0.get("frame").and_then(Value::number).filter(|f| f.is_finite())
+    }
+
+    /// The same at this frame, unless it says one itself.
+    pub(crate) fn at(mut self, frame: Option<f64>) -> Args {
+        if let Some(frame) = frame
+            && self.frame().is_none()
+        {
+            self.0.set("frame", frame.into());
+        }
+        self
+    }
+
     fn is(&self, name: &str) -> bool {
         self.0.get(name) == Some(&Value::Bool(true))
     }
@@ -196,7 +213,7 @@ impl Command {
     /// The given inputs, checked, with defaults for the rest.
     pub fn fill(&self, args: &Args) -> Result<Args> {
         for (name, _) in args.0.iter() {
-            if !self.inputs.iter().any(|i| i.id == *name) {
+            if !self.inputs.iter().any(|i| i.id == *name) && **name != *"frame" {
                 bail!("{} has no input {name}", self.name);
             }
         }
@@ -210,7 +227,8 @@ impl Command {
                 None => Ok((i.id.clone(), value.clone())),
             }
         };
-        self.inputs.iter().map(fill).collect()
+        let filled = self.inputs.iter().map(fill).collect::<Result<Args>>()?;
+        Ok(filled.at(args.frame()))
     }
 
     /// The objects it is for when it is asked for in the view, where nobody sees what it does to hidden ones. None: all that is
@@ -433,6 +451,8 @@ static ALL: LazyLock<Vec<Command>> = LazyLock::new(|| {
         objects::list(),
         places::list(),
         parents::list(),
+        constraints::list(),
+        keys::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

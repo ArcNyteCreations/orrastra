@@ -9,19 +9,28 @@ use std::time::Duration;
 use orrastra_core::{Camera, Desk, Urgency, hall as practice};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Time, Wrong};
-use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
+use orrastra_scene::{Action, Map, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Viewer};
 
 /// What a scene looks like once all of it is worked out, and how many nodes that took.
 fn made(desk: &Desk, scene: &Scene, old: &Parts) -> (Parts, usize) {
+    made_at(desk, scene, Time::first(scene), old)
+}
+
+fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts) -> (Parts, usize) {
     static VERSION: AtomicU64 = AtomicU64::new(1);
     let version = VERSION.fetch_add(1, Ordering::Relaxed);
     let engine = desk.engine();
-    engine.want("view", version, scene, Time::first(scene), Urgency::View, Parts::wants);
+    engine.want("view", version, scene, time, Urgency::View, move |scene| {
+        Parts::wants(scene, time)
+    });
     loop {
         let results = engine.results("view");
         if results.done && results.version == version {
-            return (Parts::of(scene, &results, old, || Ok(())).unwrap(), results.worked);
+            return (
+                Parts::of(scene, time, &results, old, || Ok(())).unwrap(),
+                results.worked,
+            );
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -507,7 +516,16 @@ fn each_type_of_shape_is_as_in_the_old_app() {
         for (name, node) in case.map("nodes").unwrap().iter() {
             let Value::Map(node) = node else { panic!("no node") };
             let settings = node.map("params").cloned().unwrap_or_default();
-            scene.set_node(name, Node::new(node.text("type").unwrap(), settings, [0.0; 2]));
+            let mut made = Node::new(node.text("type").unwrap(), settings, [0.0; 2]);
+            if let Some(keys) = node.map("keys") {
+                let mut action = Action::new("Keys");
+                for (channel, keys) in keys.iter() {
+                    action.set_channel(channel, Some(keys.clone()));
+                }
+                scene.set_action("keys", Some(action));
+                made.set_all("action", "keys".into());
+            }
+            scene.set_node(name, made);
         }
         for wire in case.get("wires").and_then(Value::list).unwrap_or_default() {
             let [from, to] = [0, 1].map(|i| wire.list().unwrap()[i].text().unwrap().split_once('.').unwrap());
@@ -526,17 +544,18 @@ fn each_type_of_shape_is_as_in_the_old_app() {
             let of = case.text("type").unwrap();
             let it = case.map("nodes").unwrap().map("it").unwrap();
             let here = orrastra_nodes::codes().any(|code| *code.of == **of);
-            let later = it.get("keys").is_some() || case.get("frame").is_some() || it.get("muted").is_some();
             let field = case.map("result").and_then(|all| all.map("field"));
             let Some(rays) = field.and_then(|field| field.get("rays")).and_then(Value::list) else {
                 continue;
             };
-            if !here || later {
-                continue; // keys are not here yet, and crates/nodes tests what is muted
+            if !here || it.get("muted").is_some() {
+                continue; // crates/nodes tests what is muted
             }
             let mut scene = sources.clone();
             put(&mut scene, &case);
-            let (parts, _) = made(&desk, &scene, &Parts::default());
+            let frame = case.get("frame").and_then(Value::number).unwrap_or(0.0);
+            let time = Time { frame, fps: 24.0 };
+            let (parts, _) = made_at(&desk, &scene, time, &Parts::default());
             let name = format!("{of}, {}", case.text("name").unwrap());
             if parts.all.iter().any(|part| part.shape.partly) {
                 *partly.entry(of.to_string()).or_insert(0) += 1;

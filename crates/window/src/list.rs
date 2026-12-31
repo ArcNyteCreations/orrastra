@@ -434,10 +434,10 @@ impl Inside {
         let (state, filter) = (self.now.clone(), self.list.filter.clone());
         self.list
             .worked
-            .keep_up(&self.desk, "Scene list", (self.list.number, 0), move |old, job| {
+            .keep_up(&self.desk, "Scene list", (self.list.number, 0, 0), move |old, job| {
                 Outliner::of(&state, old, &filter, job)
             });
-        let done = self.list.worked.is_done((self.list.number, 0)); // before it is taken
+        let done = self.list.worked.is_done((self.list.number, 0, 0)); // before it is taken
         let shown = self.list.worked.get();
         if !Arc::ptr_eq(&shown, &self.list.shown) {
             self.desk.used(std::mem::replace(&mut self.list.shown, shown));
@@ -693,7 +693,7 @@ impl Inside {
             ui.fill(rect(r.x, r.y, 3.0, r.h), if active { t::VALUE } else { t::AMBER }, 1.0);
         }
         let shows = match (object, collection) {
-            (Some(o), _) => now.scene.shows(o, "view"),
+            (Some(o), _) => now.scene.shows(&self.object_now(&row.id, o), "view"),
             (_, Some(_)) => now.scene.collection_line(&row.id).all(|(_, c)| c.lets("view")),
             _ => true,
         };
@@ -740,7 +740,10 @@ impl Inside {
             n.add_action(Action::Click);
         });
         if touch.hover && !shows {
-            let mut why: Vec<String> = hidden_by(&now.scene, &row.id).iter().map(|h| h.to_string()).collect();
+            let mut why: Vec<String> = hidden_by(&now.scene, self.time(), &row.id)
+                .iter()
+                .map(|h| h.to_string())
+                .collect();
             if collection.is_some() {
                 let mut line = now.scene.collection_line(&row.id).filter(|(_, c)| !c.lets("view"));
                 let by = line.next().map(|(by, c)| c.label().unwrap_or(by));
@@ -750,7 +753,7 @@ impl Inside {
         } else if touch.hover && row.kind == RowKind::Object {
             let told = self.told.get();
             let wrong = object.and_then(|o| told.wrong.get(o.node()?));
-            let why = hidden_by(&now.scene, &row.id);
+            let why = hidden_by(&now.scene, self.time(), &row.id);
             let why = why.first().map(|h| h.to_string());
             let why = why.or_else(|| wrong.map(|(_, why)| why.clone()));
             if let Some(why) = why {
@@ -906,6 +909,8 @@ impl Inside {
             if switch == "include" && object.is_some() {
                 continue;
             }
+            let object = object.map(|o| self.object_now(&row.id, o));
+            let object = object.as_ref();
             let on = match (object, collection) {
                 (Some(o), _) => o.is(switch),
                 (_, Some(c)) => c.is(switch),

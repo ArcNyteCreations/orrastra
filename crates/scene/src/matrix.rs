@@ -38,6 +38,25 @@ pub fn way(a: &Turn, v: V3) -> V3 {
     std::array::from_fn(|r| (0..3).map(|i| a[r][i] * v[i]).sum())
 }
 
+/// The way across two others.
+pub(crate) fn across(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The same way, one long. None when it has none.
+pub(crate) fn unit(a: V3) -> Option<V3> {
+    let long = dot(a, a).sqrt();
+    (long > 1e-12).then(|| a.map(|x| x / long))
+}
+
 pub fn flipped(a: &Turn) -> Turn {
     std::array::from_fn(|r| std::array::from_fn(|c| a[c][r]))
 }
@@ -70,7 +89,7 @@ pub fn back(a: &Turn) -> Option<Turn> {
 }
 
 /// The rotation nearest to `a`, which must not be mirrored or flat.
-fn nearest(a: &Turn) -> Turn {
+pub(crate) fn nearest(a: &Turn) -> Turn {
     let mut now = *a;
     for _ in 0..60 {
         let Some(other) = back(&now) else { return STILL };
@@ -320,7 +339,7 @@ fn close(degrees: f64, near: f64) -> f64 {
     degrees + 360.0 * ((near - degrees) / 360.0).round()
 }
 
-fn degrees(m: &Turn, order: Order, near: V3) -> V3 {
+pub(crate) fn degrees(m: &Turn, order: Order, near: V3) -> V3 {
     let Order([i, j, k]) = order;
     let sign = if (i + 1) % 3 == j { 1.0 } else { -1.0 };
     let cy = m[i][i].hypot(m[j][i]);
@@ -345,7 +364,7 @@ fn degrees(m: &Turn, order: Order, near: V3) -> V3 {
     if far(&other) < far(&one) { other } else { one }.map(neat_angle)
 }
 
-fn quaternion(m: &Turn) -> [f64; 4] {
+pub(crate) fn quaternion(m: &Turn) -> [f64; 4] {
     let sum = m[0][0] + m[1][1] + m[2][2];
     let mut q = if sum > 0.0 {
         [1.0 + sum, m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]]
