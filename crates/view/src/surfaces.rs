@@ -30,7 +30,7 @@ const SHOWN: f64 = 50.0;
 const ROUND: f64 = 0.86;
 
 /// So long new meshes are made before the picture is told: one by one, hundreds of them would mean hundreds of rounds.
-const AT_ONCE: Duration = Duration::from_millis(100);
+pub(crate) const AT_ONCE: Duration = Duration::from_millis(100);
 
 /// Geometry with more corners, or points without faces, than this is made ready beside the picture, which goes on with what was
 /// there before.
@@ -101,7 +101,10 @@ impl Surfaces {
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
         let has = |need: &Source| match need {
             Source::Shape(shape) => self.get(shape).is_some_and(|made| !finer || made.cells == made.most),
-            Source::Geometry(_) => self.levels(need).is_some_and(|made| !finer || !is_moved(&made)),
+            Source::Geometry(geometry) => match self.levels(need) {
+                Some(made) => !finer || !is_moved(&made),
+                None => !finer && self.maker.has_soon(geometry).is_some(),
+            },
         };
         !parts.needs.iter().all(has)
     }
@@ -200,6 +203,11 @@ impl Surfaces {
             geometry.corners.many().max(geometry.points.many()) + things
         }
         self.maker.has(geometry).is_some() || many(geometry) <= QUICK
+    }
+
+    /// The levels of the frame before moved, when that is all there is to do. See [`Maker::at_once`].
+    pub(crate) fn at_once(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
+        self.maker.at_once(bench, geometry)
     }
 
     /// Fails when it is to stop, and when something is lost that can be made again. `None`: it can't be read.

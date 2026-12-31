@@ -273,6 +273,32 @@ fn moved_levels_do_not_stay_at_rest() {
     }
 }
 
+/// While it plays each picture of the window that a frame waits for is a frame less: at 60 pictures a second, two are too many.
+#[test]
+fn a_frame_that_only_moves_is_ready_in_one_go() {
+    let desk = Desk::open(|| {});
+    let mut surfaces = Arc::<Surfaces>::default();
+    let mut shown = Parts::default();
+    for size in 1..=3 {
+        let settings = format!(r#"{{"size": [{size}, 1, 0], "rows": 300, "columns": 300}}"#);
+        let (scene, version) = (wired(&[("grid", "grid", &settings)], &[]), 3000 + size);
+        let time = Time::first(&scene);
+        let results = worked_out(&desk, &scene, version);
+        let (old, made) = (shown.clone(), surfaces.clone());
+        shown = in_a_job_at(&desk, Urgency::Hand, move |bench| {
+            Parts::of(&scene, version, time, &results, &made, &old, bench)
+        });
+        // the first is made, and the second gets ready what others are moved from
+        assert_eq!(surfaces.lack(&shown, false), size < 3);
+        assert_eq!(shown.shows(version, time), size == 3);
+        assert!(surfaces.lack(&shown, true), "it stays moved");
+        let shown = shown.clone();
+        surfaces = Arc::new(in_a_job_at(&desk, Urgency::Hand, move |bench| {
+            surfaces.more(&shown, bench)
+        }));
+    }
+}
+
 /// The values of a number that is dragged, as shapes that take several pictures to get to the card: how large copies are, or
 /// how many there are.
 fn dragged(desk: &Desk, many: bool) -> Vec<Parts> {

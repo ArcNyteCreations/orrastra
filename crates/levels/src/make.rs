@@ -49,6 +49,8 @@ pub struct Maker {
     made: Mutex<HashMap<[u8; 32], Known>>,
     /// What others with the same faces were made from, the last one used at the end.
     bases: Mutex<Vec<([u8; 32], Arc<Base>)>>,
+    /// Those that were moved, by their geometry, as long as someone has them.
+    moved: Mutex<HashMap<usize, Known>>,
 }
 
 /// Which copies lie together: the rows of each heap, those of one leaf after the other.
@@ -109,6 +111,13 @@ struct RowAt {
     row: u64,
 }
 
+fn is_known(known: &Mutex<HashMap<usize, Known>>, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
+    let known = known.lock().unwrap_or_else(PoisonError::into_inner);
+    let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
+    let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
+    (!levels.is_lost()).then_some(levels)
+}
+
 impl Maker {
     pub fn new() -> Maker {
         Maker::default()
@@ -116,10 +125,12 @@ impl Maker {
 
     /// Whether they are there without any work.
     pub fn has(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
-        let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
-        (!levels.is_lost()).then_some(levels)
+        is_known(&self.known, geometry)
+    }
+
+    /// Whether they are there, though maybe only moved.
+    pub fn has_soon(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
+        self.has(geometry).or_else(|| is_known(&self.moved, geometry))
     }
 
     /// The levels of a geometry and of all that it has copies of. From the disk when they were made before.
@@ -130,23 +141,50 @@ impl Maker {
     /// Levels that are there soon, for a geometry that others follow at once: when one with the same faces was there before, its
     /// patches with their points moved. See [`Levels::moved`].
     pub fn soon(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Arc<Levels>> {
-        if let Some(known) = self.has(geometry) {
-            return Ok(known);
+        match self.moved(bench, geometry, true)? {
+            Some(moved) => Ok(moved),
+            None => self.make(bench, geometry),
         }
-        if let Some(faces) = moved::faces(geometry) {
-            let moved = self.base(bench, &faces).and_then(|base| match base {
-                Some(base) => base.moved(bench, geometry),
-                None => Ok(None),
-            });
-            match moved {
-                Ok(Some(moved)) => return Ok(Arc::new(moved)),
-                Ok(None) => {}
-                // nobody makes the old one again, so it can't stand in the way of the new one
-                Err(e) if e.chain().any(|e| e.is::<Lost>()) => self.forget(&faces),
-                Err(e) => return Err(e),
+    }
+
+    /// The same when it takes no longer than to move them. None when there is nothing yet to move them from.
+    pub fn at_once(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Option<Arc<Levels>>> {
+        self.moved(bench, geometry, false)
+    }
+
+    /// `may_begin`: also with a base that has to be made first.
+    fn moved(&self, bench: &Bench, geometry: &Arc<Geometry>, may_begin: bool) -> Result<Option<Arc<Levels>>> {
+        if let Some(known) = self.has_soon(geometry) {
+            return Ok(Some(known));
+        }
+        let Some(faces) = moved::faces(geometry) else {
+            return Ok(None);
+        };
+        let base = match self.base_there(&faces) {
+            None if may_begin => self.base(bench, &faces),
+            there => Ok(there),
+        };
+        let moved = base.and_then(|base| match base {
+            Some(base) => base.moved(bench, geometry),
+            None => Ok(None),
+        });
+        match moved {
+            Ok(Some(new)) => {
+                let new = Arc::new(new);
+                let mut moved = self.moved.lock().unwrap_or_else(PoisonError::into_inner);
+                moved.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
+                let of = (Arc::downgrade(geometry), Arc::downgrade(&new));
+                moved.insert(Arc::as_ptr(geometry).addr(), of);
+                Ok(Some(new))
             }
+            Ok(None) => Ok(None),
+            // nobody makes the old one again, so it can't stand in the way of the new one
+            Err(e) if e.chain().any(|e| e.is::<Lost>()) => {
+                self.forget(&faces);
+                Ok(None)
+            }
+            Err(e) => Err(e),
         }
-        self.make(bench, geometry)
     }
 
     /// Nothing is made from what is known of these faces any more.
@@ -156,15 +194,14 @@ impl Maker {
         self.made.lock().unwrap_or_else(PoisonError::into_inner).remove(faces);
     }
 
+    fn base_there(&self, faces: &[u8; 32]) -> Option<Arc<Base>> {
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        let i = bases.iter().position(|(of, base)| of == faces && !base.is_lost())?;
+        bases[i..].rotate_left(1);
+        bases.last().map(|(_, base)| base.clone())
+    }
+
     fn base(&self, bench: &Bench, faces: &[u8; 32]) -> Result<Option<Arc<Base>>> {
-        let bases = || self.bases.lock().unwrap_or_else(PoisonError::into_inner);
-        {
-            let mut bases = bases();
-            if let Some(i) = bases.iter().position(|(of, base)| of == faces && !base.is_lost()) {
-                bases[i..].rotate_left(1);
-                return Ok(bases.last().map(|(_, base)| base.clone()));
-            }
-        }
         // let go of at once: whoever makes levels of anything needs it too
         let made = {
             let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
@@ -176,7 +213,7 @@ impl Maker {
         let Some(base) = Base::new(bench, of, levels)?.map(Arc::new) else {
             return Ok(None);
         };
-        let mut bases = bases();
+        let mut bases = self.bases.lock().unwrap_or_else(PoisonError::into_inner);
         bases.retain(|(of, _)| of != faces);
         if bases.len() == BASES {
             bases.remove(0);
