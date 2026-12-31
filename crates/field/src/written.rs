@@ -351,8 +351,8 @@ impl Written {
             writer.join(*node, &frame, &Joint::sharp(How::Union, 0.0))?;
         }
         let [low, high] = [low, high].map(|p| -> P3 { std::array::from_fn(|k| (p[k] - middle[k]) / unit) });
-        // a hair more, so that its sides lie in the open
-        let more = 1e-3 * longest / unit + 2e-3;
+        // A hair more, so that its sides lie in the open. No more than that: a ray low over a flat top is done once it left the box
+        let more = 2e-3;
         let (low, high) = (low.map(|x| x - more), high.map(|x| x + more));
         let most = if writer.steps.len() > 4 { 8.0 } else { 4.0 };
         let size = (longest / unit + 2.0 * more) / most;

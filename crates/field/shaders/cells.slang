@@ -152,7 +152,7 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
             if (kind == JOIN) other = aside[--up];
             else
             {
-                Value one = plain(solid(r, s, p), steep(kind));
+                Value one = plain(solid<true>(r, s, p), steep(kind));
                 if (as_ == OPPOSITE) one = opposite(one);
                 other = { one.v - d * one.grows, one.v + d * one.grows, one, n };
             }
@@ -275,7 +275,16 @@ public void refine(Waiting* waiting, uint job, uint cell)
         }
         // else the list it had is as right, only longer
     }
-    *into = { first, many, 0.0 };
+    bool simple = true;
+    for (uint i = 0; simple && i < many; i++)
+    {
+        uint word = r.lists[first + i], as_ = word >> 30;
+        if (as_ == TURN) continue;
+        Step* s = r.steps + (word & NUMBER);
+        bool begins = as_ != AS_WRITTEN || how_of(s) == BEGINS;
+        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && begins == (i == 0);
+    }
+    *into = { first, simple ? many | SIMPLE : many, 0.0 };
     if (many <= FEW || b.level + 1 >= LEVELS || waiting.cells >= waiting.cells_most) return;
     uint block, place;
     InterlockedAdd(waiting.cells, 1, block);

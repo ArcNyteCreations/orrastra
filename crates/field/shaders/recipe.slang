@@ -19,6 +19,8 @@ public struct Step
 // smaller ones, which are block `first`. Without any there is no surface in it, and none nearer to its middle than `clear`.
 public struct Cell { public uint first, many; public float clear; };
 public static const uint CUT_UP = 0xffffffff;
+// Of a list, beside how many: it is solids alone, each joined to what is in hand. Nearly all are, and most of a ray's time goes there.
+public static const uint SIMPLE = 1u << 30;
 
 public struct Recipe
 {
@@ -281,7 +283,7 @@ float sweep(Recipe* r, Step* s, float3 p)
 }
 
 // How far a place is from a solid, below 0 inside.
-public float solid(Recipe* r, Step* s, float3 p)
+public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
 {
     solids += uint(s.cost);
     float3 l = own(s, p);
@@ -300,7 +302,7 @@ public float solid(Recipe* r, Step* s, float3 p)
         case HALF_SPACE: return dot(l, float3(s.a, s.b, s.c)) - s.d;
         case REVOLVED: return line;
         case TUBE: return tube(s, l);
-        case SWEEP: return sweep(r, s, l);
+        case SWEEP: if (SWEEPS) return sweep(r, s, l); else return FAR;
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         default: return lattice(s, kind, l);
@@ -766,10 +768,40 @@ public Value changed(Recipe* r, Step* s, float3 p, Value a)
 
 // Going through a list. -----------------------------------------------------------------------------------------------------------------
 
+// The value of a list that is SIMPLE. It puts nothing aside, and so needs no memory beside the card's registers.
+Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
+{
+    Value now = plain(FAR, 1.0);
+    owner = 0;
+    for (uint k = 0; k < many; k++)
+    {
+        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30;
+        if (as_ == TURN) { now = opposite(now); continue; }
+        Step* s = r.steps + i;
+        uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
+        Value one = plain(solid<false>(r, s, p), steep(kind_of(s)));
+        bool takes = true;
+        if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
+        else if (seam_of(s) != SHARP) now = joined(s, how, now, one, takes);
+        else
+        {
+            if (how == SUBTRACT) one = opposite(one);
+            bool adds = how == UNION;
+            takes = adds ? one.v < now.v : one.v > now.v;
+            if (takes) now.v = one.v;
+            now.clear = adds ? min(now.clear, one.clear) : max(now.clear, one.clear);
+            now.grows = max(now.grows, one.grows);
+        }
+        if (takes) owner = i;
+    }
+    return now;
+}
+
 // The value at `p` from these steps, and the one whose surface is the nearest.
 public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
 {
     looks++;
+    if ((many & SIMPLE) != 0) return simple(r, first, many & ~SIMPLE, p, owner);
     Value now = plain(FAR, 1.0), aside[ASIDE] = {};
     float3 places[FOLDS] = {};
     uint folds[FOLDS] = {}, owners[ASIDE] = {};
@@ -793,10 +825,10 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 other = owners[min(up, ASIDE - 1)];
                 swaps = (s.bits & SWAPPED) == 0;
             }
-            else two = plain(solid(r, s, p), steep(kind));
+            else two = plain(solid<true>(r, s, p), steep(kind));
             if (how == BEGINS)
             {
-                if (up < ASIDE) { aside[up] = now; owners[up] = owner; }
+                if (k > 0 && up < ASIDE) { aside[up] = now; owners[up] = owner; }
                 up++;
                 now = as_ == OPPOSITE ? opposite(two) : two;
                 owner = i;
@@ -830,10 +862,11 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
 
 // The value alone, close to a place where `value` was asked. Of what decides alone, the lower one of two and the side of a wall, it notes
 // for the first steps which it is, or goes by what was noted: `picks`, of which there are BITS.
-static const uint BITS = 256;
+static const uint BITS = 64;
 
-float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint picks[BITS / 32])
+float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks)
 {
+    many &= ~SIMPLE;
     looks++;
     float now = FAR, aside[ASIDE] = {};
     float3 places[FOLDS] = {};
@@ -841,11 +874,12 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
     uint up = 0, deep = 0;
     for (uint k = 0; k < many; k++)
     {
-        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30, bit = 1u << (k % 32);
+        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30;
+        uint64_t bit = 1ull << (k % 64);
         if (as_ == TURN) { now = -now; continue; }
         Step* s = r.steps + i;
         uint kind = kind_of(s), how = as_ == AS_WRITTEN ? how_of(s) : BEGINS, seam = seam_of(s);
-        bool second = k < BITS && (picks[k / 32] & bit) != 0, asks = notes || k >= BITS;
+        bool second = k < BITS && (picks & bit) != 0, asks = notes || k >= BITS;
         if (kind <= JOIN)
         {
             float a = now, b;
@@ -855,10 +889,10 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
                 b = aside[min(up, ASIDE - 1)];
                 if ((s.bits & SWAPPED) == 0) { a = b; b = now; }
             }
-            else b = solid(r, s, p);
+            else b = solid<true>(r, s, p);
             if (how == BEGINS)
             {
-                if (up < ASIDE) aside[up] = now;
+                if (k > 0 && up < ASIDE) aside[up] = now;
                 up++;
                 now = as_ == OPPOSITE ? -b : b;
                 continue;
@@ -892,7 +926,7 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
             float3 l = own(fold, p);
             now /= stretch(r, fold, l, off_fold(r, fold, l), 0.0).y;
         }
-        if (notes && k < BITS && second) picks[k / 32] |= bit;
+        if (notes && k < BITS && second) picks |= bit;
     }
     return now;
 }
@@ -916,7 +950,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
 {
     Place c = place_at(r, p);
     if (c.many == 0) return -way;
-    uint picks[BITS / 32] = {};
+    uint64_t picks = 0;
     float3 all_ = 0.0;
     for (uint i = 0; i <= AROUND; i++)
     {
