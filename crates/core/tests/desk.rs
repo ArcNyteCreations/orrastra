@@ -191,6 +191,14 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_empty", args([])),
         ("select", objects("Empty,Pipe")),
         ("select_parts", args([("parts", Value::List([].into()))])),
+        (
+            "hide_parts",
+            args([(
+                "parts",
+                Value::read(r#"[{"kind": "face", "of": [{"shape": "a", "face": "+z"}]}]"#).unwrap(),
+            )]),
+        ),
+        ("show_parts", args([])),
         ("add_constraint", args([("type", "child_of".into())])),
         ("add_constraint", args([("type", "limit_location".into())])),
         ("move_constraint", args([])),

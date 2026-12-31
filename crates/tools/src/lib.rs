@@ -6,6 +6,7 @@
 mod drag;
 mod gizmo;
 mod held;
+mod pick;
 mod ring;
 mod snap;
 mod strip;
@@ -18,6 +19,7 @@ use orrastra_core::{Command, command};
 pub use drag::{Around, Drag, End, Guide, Hold, Input, Lock, Speaks, Told};
 pub use gizmo::{Grip, Shown, TRANSFORM, grip_at, grips};
 pub use held::{Held, Let};
+pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use snap::{Found, Landing, Search, eye_in};
 pub use strip::{Control, Of, Strip, Turned};

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use anyhow::Result;
-use orrastra_core::{Camera, Job, Outline, SHAPE, Urgency, command};
+use orrastra_core::{Camera, Job, Nets, Outline, PickParts, SHAPE, Urgency, command};
 use orrastra_field::Kinds;
+use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Value};
 use orrastra_tools::TRANSFORM;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
@@ -17,6 +18,7 @@ use orrastra_view::{Empty, Part, Parts, Region};
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::grab::{Found, Twins};
+use crate::many::{FromHere, Swept};
 use crate::navigate::BoxFor;
 use crate::overlays::{lines_of, shows_empty};
 use crate::view::{eye_of, pointer};
@@ -28,6 +30,7 @@ const SMALL: f64 = 14.0;
 /// So many lines the list of what is under the pointer has.
 const LINES: usize = 22;
 const LIST: &str = "under the pointer";
+const LOCKED: &str = "What is picked is locked. Select > Lock What Is Picked frees it";
 
 /// What picking has under way.
 #[derive(Default)]
@@ -40,13 +43,15 @@ pub(crate) struct Picking {
     by_ctrl: bool,
     /// What was asked, in this order. The first is worked out, or about to be.
     asked: VecDeque<Asked>,
+    /// A click that is still being told apart from what is picked. Nothing more is done before it.
+    pub telling: Option<Receiver<()>>,
     /// What is under the pointer, as it was found last, and what is being found.
     under: Option<(Spot, Arc<[Found]>)>,
     finds: Option<(Spot, Receiver<Vec<Found>>)>,
     /// Where the button went down with nothing else held. A drag from there moves what is picked, when it is on that.
     pressed: Option<Spot>,
     /// The last plain click, and how many things it went behind the first.
-    deep: Option<(Spot, usize)>,
+    pub deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
     list: Arc<[Found]>,
     /// What the menu of an object was opened on, when it has copies, and the copy that is being found there.
@@ -79,6 +84,8 @@ enum What {
     List,
     /// The menu of what is there.
     Menu,
+    /// What a rule finds from there on.
+    Rule(FromHere),
     /// What is in a part of the view. The other counts only what is in it as a whole.
     Region(Option<Region>, bool),
 }
@@ -92,6 +99,10 @@ pub(crate) struct Spot {
     empties: bool,
     /// With the Shape tool also these of its points, edges and faces.
     pub kinds: Option<Kinds>,
+    /// Then only on these objects, where there are any.
+    on: Option<Arc<[Name]>>,
+    away: Arc<[Anchor]>,
+    pub nets: Arc<Nets>,
     pub twins: Arc<Twins>,
     pub camera: Camera,
     /// The pointer as [`Camera::place`] counts, and how long a point is by that measure.
@@ -110,6 +121,23 @@ impl Spot {
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.shapes, self.empties, self.kinds) == (o.shapes, o.empties, o.kinds)
+            && self.on.as_ref().map(Arc::as_ptr) == o.on.as_ref().map(Arc::as_ptr)
+            && Arc::ptr_eq(&self.away, &o.away)
+    }
+
+    /// Whether points, edges and faces of it light up.
+    pub fn lights(&self, part: &Part) -> bool {
+        self.on.as_ref().is_none_or(|on| on.contains(&part.object))
+    }
+
+    /// What of an object was put out of the way.
+    pub fn away_on(&self, object: &Name) -> Vec<Anchor> {
+        let on = self.away.iter().filter(|a| a.object.as_ref() == Some(object));
+        on.cloned().collect()
+    }
+
+    pub fn is_shown(&self, part: &Part) -> bool {
+        self.shapes && !self.hidden.contains(&part.object)
     }
 
     pub fn is_hidden(&self, object: &Name) -> bool {
@@ -132,7 +160,9 @@ impl Spot {
     /// nearest to the farthest. Something very small in front needn't be met exactly.
     fn under(&self) -> Vec<Found> {
         let handles = self.kinds.map_or(vec![], |kinds| self.handles(kinds));
-        let objects = self.objects().into_iter().map(Found::whole);
+        // while the hand is at the parts of some objects the others are left alone
+        let stays = |o: &Name| self.on.as_ref().is_none_or(|on| on.contains(o));
+        let objects = self.objects().into_iter().filter(stays).map(Found::whole);
         handles.into_iter().chain(objects).collect()
     }
 
@@ -220,6 +250,9 @@ impl Inside {
             camera: look.camera,
             at: pointer(ui, view, mouse).at,
             kinds: self.grabs(),
+            on: self.grabs().and_then(|_| self.lit_objects(parts)),
+            away: self.grab.away.1.clone(),
+            nets: self.desk.nets().clone(),
             twins: self.grab.twins.clone(),
             point: 2.0 / f64::from(view.h.max(1.0)),
         }
@@ -288,6 +321,24 @@ impl Inside {
         }
     }
 
+    /// Does a rule that begins at what is under the pointer.
+    pub(crate) fn ask_rule(&mut self, ui: &mut Ui, view: Rect, rule: FromHere, how: &'static str, parts: &Parts) {
+        let Some(mouse) = ui.mouse() else { return };
+        if self.look.locked_pick {
+            return self.desk.note(LOCKED);
+        }
+        let mut spot = self.spot(ui, view, mouse, parts);
+        if rule == FromHere::Loop || rule == FromHere::Ring {
+            spot.kinds = Some(Kinds {
+                points: false,
+                edges: true,
+                faces: true,
+            });
+        }
+        self.ask_pick(What::Rule(rule), spot, how);
+        self.settle_picks(ui);
+    }
+
     /// Whether the menu of an object was opened on one with copies.
     pub(crate) fn is_on_copies(&self) -> bool {
         self.picking.copies.is_some()
@@ -342,6 +393,11 @@ impl Inside {
             if asked.window != self.window && self.layout.room(asked.window).is_some() {
                 return;
             }
+            let telling = self.picking.telling.take();
+            if let Some(answer) = telling.filter(|a| a.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty)) {
+                self.picking.telling = Some(answer);
+                return;
+            }
             let known = self.picking.under.as_ref().filter(|u| u.0.same(&asked.spot));
             let known = known.filter(|_| !matches!(asked.what, What::Region(..)));
             let found = match (known, &asked.answer) {
@@ -352,14 +408,43 @@ impl Inside {
                     Err(_) => None, // it failed, and the job has said so
                 },
                 (None, None) => {
-                    let spot = asked.spot.clone();
+                    let (spot, asked_how) = (asked.spot.clone(), asked.how);
                     let region = match &mut self.picking.asked[0].what {
                         What::Region(region, wholly) => region.take().map(|r| (r, *wholly)),
                         _ => None,
                     };
-                    let answer = match region {
-                        Some((region, wholly)) => self.work_out(move |job| spot.within(region, wholly, job)),
-                        None => self.work_out(move |_| Ok(spot.under())),
+                    if region.is_some() && spot.kinds.is_some() {
+                        if self.look.locked_pick {
+                            self.picking.asked.pop_front();
+                            self.desk.note(LOCKED);
+                            continue;
+                        }
+                        self.used_grab();
+                    }
+                    let (desk, how, stay) = (self.desk.clone(), asked_how, self.objects_stay());
+                    let from = self.now.clone();
+                    let through = self.look.see_through || self.look.view().xray;
+                    let answer = match (region, spot.kinds) {
+                        (Some((region, wholly)), Some(kinds)) => self.work_out(move |job| {
+                            let nets = spot.nets.clone();
+                            let Swept { parts, on, partly } =
+                                spot.parts_within(&region, wholly, through, kinds, &nets, job)?;
+                            // there can be very many, so they don't pass through the window
+                            if !parts.is_empty() || how == "new" || partly.is_some() {
+                                let more = partly.map(|object| {
+                                    let name = from.scene.label(&object);
+                                    format!(
+                                        "{name} has too many solids to go through all its parts, so some can be missing"
+                                    )
+                                });
+                                let mut what = PickParts::new(parts.into(), how, stay, from);
+                                (what.on, what.note) = (on, more);
+                                desk.pick(what);
+                            }
+                            Ok(vec![])
+                        }),
+                        (Some((region, wholly)), None) => self.work_out(move |job| spot.within(region, wholly, job)),
+                        (None, _) => self.work_out(move |_| Ok(spot.under())),
                     };
                     self.picking.asked[0].answer = Some(answer);
                     return;
@@ -369,6 +454,8 @@ impl Inside {
                 continue;
             };
             match asked.what {
+                What::Rule(rule) => self.pick_from_here(rule, &found, asked.how),
+                What::Region(..) if asked.spot.kinds.is_some() => {} // the job has picked them
                 What::Region(..) => self.pick_all(&found, asked.how),
                 What::Click => self.click(asked.spot, found, asked.how),
                 // what is not picked yet is picked first; with nothing there, nothing stays picked
@@ -392,7 +479,10 @@ impl Inside {
         }
     }
 
-    pub(crate) fn pick_all(&mut self, found: &[Found], how: &str) {
+    pub(crate) fn pick_all(&mut self, found: &[Found], how: &'static str) {
+        if self.look.locked_pick {
+            return self.desk.note(LOCKED);
+        }
         // nothing in a box adds nothing, takes nothing away, and picks nothing when nothing was
         let nothing = found.is_empty() && how != "both" && (how != "new" || self.now.picked.is_empty());
         if !nothing {
@@ -400,14 +490,23 @@ impl Inside {
         }
     }
 
-    fn click(&mut self, spot: Spot, found: Arc<[Found]>, how: &str) {
+    fn click(&mut self, spot: Spot, found: Arc<[Found]>, how: &'static str) {
         let mut at = 0;
         if how == "new" {
             let deep = self.picking.deep.as_ref().filter(|d| d.0.same_place(&spot));
             at = deep.map_or(0, |d| d.1 + 1) % found.len().max(1);
             self.picking.deep = Some((spot.clone(), at));
+        } else {
+            self.picking.deep = None; // the next plain click begins in front again
         }
         self.picking.under = Some((spot, found.clone()));
+        // beside the shape: first the parts are let go, then the objects
+        if found.is_empty() && self.grabs().is_some() && !self.now.parts.is_empty() && !self.look.locked_pick {
+            if how == "new" {
+                self.pick_parts(vec![], "new");
+            }
+            return;
+        }
         self.pick_all(found.get(at).map(std::slice::from_ref).unwrap_or_default(), how);
     }
 
@@ -445,6 +544,9 @@ impl Inside {
     /// How a click or a box goes together with what is picked.
     fn how(&self, ui: &Ui, boxed: bool) -> &'static str {
         let ctrl = ui.input.ctrl && !(boxed && self.picking.by_ctrl);
+        if self.has_brush() {
+            return if ctrl { "less" } else { "more" };
+        }
         match (ui.input.shift, ctrl, boxed) {
             (true, true, true) => "both",
             (true, _, true) => "more",
@@ -493,6 +595,14 @@ impl Inside {
         let Some(mouse) = ui.mouse() else { return };
         if free && touch.hover && self.picking.start.is_none() {
             self.walk_handles(ui, view, mouse, parts);
+            if self.grabs().is_some() && ui.key("L") {
+                self.ask_rule(ui, view, FromHere::Linked, "more", parts);
+            }
+            if self.grabs().is_some() && ui.key("Alt+Q") {
+                let mut spot = self.spot(ui, view, mouse, parts);
+                (spot.kinds, spot.on) = (None, None);
+                self.ask_pick(What::Click, spot, "new");
+            }
         }
         if touch.pressed && ui.held(Button::Left) {
             self.grab.under_hand = self.picking.hover.clone();
@@ -510,6 +620,9 @@ impl Inside {
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
         }
         let Some(start) = self.picking.start else {
+            if self.has_brush() && touch.hover {
+                self.draw_brush(ui, mouse, &[]);
+            }
             let lit = self.picking.hover.clone();
             self.hover(ui, view, touch, parts);
             // the bar and the marks of this picture were made before it was known
@@ -528,7 +641,7 @@ impl Inside {
             line.push(mouse);
         }
         let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > self.look.navigation.drags;
-        let went = line.iter().any(far);
+        let went = self.look.outline == Some(Outline::Brush) || line.iter().any(far);
         let lasso = match self.look.outline {
             Some(outline) => outline == Outline::Lasso,
             None => self.picking.by_ctrl && self.hand.boxes.is_none(),
@@ -552,7 +665,9 @@ impl Inside {
         self.picking.by_ctrl &= ui.input.ctrl;
         let low = [start[0].min(mouse[0]), start[1].min(mouse[1])];
         let area = rect(low[0], low[1], (start[0] - mouse[0]).abs(), (start[1] - mouse[1]).abs());
-        if went && lasso {
+        if self.has_brush() {
+            self.draw_brush(ui, mouse, &self.picking.line);
+        } else if went && lasso {
             let line = &self.picking.line;
             for (a, b) in line.iter().zip(line.iter().skip(1).chain([&start])) {
                 ui.line(*a, *b, 1.5, t::TEXT);
@@ -585,15 +700,23 @@ impl Inside {
         }
         let spot = self.spot(ui, view, mouse, parts);
         let what = if went {
-            self.look.outline = None;
+            let brush = self.has_brush();
+            if !brush {
+                self.look.outline = None;
+            }
             let place = |p: [f32; 2]| pointer(ui, view, p).at;
-            let region = if lasso {
+            let region = if brush {
+                let line: Vec<_> = self.picking.line.iter().map(|p| place(*p)).collect();
+                Region::brushed(&line, f64::from(self.look.brush) * spot.point)
+            } else if lasso {
                 let line: Vec<_> = self.picking.line.iter().map(|p| place(*p)).collect();
                 Region::around(&line)
             } else {
                 Region::square(place(start), place(mouse))
             };
-            What::Region(Some(region), self.look.wholly)
+            What::Region(Some(region), self.look.wholly && !brush)
+        } else if let Some((rule, by)) = self.rule_of_click(ui) {
+            return self.ask_rule(ui, view, rule, by, parts);
         } else {
             What::Click
         };
