@@ -2239,11 +2239,11 @@ mod tests {
         );
         let table = RowMath::table((0..40).map(|i| ((i * 7) % 11) as f32).collect());
         row("Table".into(), table, &[&(&x + 0.5)], ValueKind::Number);
-        let bytes = (0..15).map(|i: u8| [i * 17, 255 - i * 9, i * 3, 200 + i]).collect();
+        let bytes: Vec<_> = (0..15).map(|i: u8| [i * 17, 255 - i * 9, i * 3, 200 + i]).collect();
         let picture = |dots| std::sync::Arc::new(Picture::new(5, dots));
         let dots = [
             picture(Dots::Bytes {
-                all: bytes,
+                all: bytes.into(),
                 screen: true,
             }),
             picture(Dots::Reals(
