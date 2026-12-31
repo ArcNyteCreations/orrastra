@@ -241,20 +241,28 @@ fn the_end_of_a_journal_that_never_came_costs_only_itself() {
         scenes.push(desk.now().scene.clone());
     };
     (0..300).for_each(|_| add());
-    let folder = copied(&desk);
-    // the next whole copy comes when as much again was written
-    let mut copies = vec![];
-    while copies != numbered(&folder, "copy-") {
-        copies = numbered(&folder, "copy-");
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    let first = *numbered(&folder, "journal-").last().unwrap();
-    while *numbered(&folder, "journal-").last().unwrap() < first + 2 {
-        add();
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    assert!(desk.flush(LONGEST));
-    assert_eq!(copies, numbered(&folder, "copy-"));
+    let session = copied(&desk);
+    // Looked at in a folder that stands still: a whole copy that comes meanwhile would bring everything back.
+    let folder = home.path().join("still");
+    let first = loop {
+        // the next whole copy comes when as much again was written
+        let mut copies = vec![];
+        while copies != numbered(&session, "copy-") {
+            copies = numbered(&session, "copy-");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let first = *numbered(&session, "journal-").last().unwrap();
+        while *numbered(&session, "journal-").last().unwrap() < first + 2 {
+            add();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(desk.flush(LONGEST));
+        let _ = fs::remove_dir_all(&folder);
+        // on a slow machine one can come even so: then once more
+        if try_copy(&session, &folder).is_ok() && copies == numbered(&folder, "copy-") {
+            break first;
+        }
+    };
     let there = home.path().join("lost");
     for journal in [first, first + 1] {
         let text = fs::read_to_string(folder.join(format!("journal-{journal}"))).unwrap();
