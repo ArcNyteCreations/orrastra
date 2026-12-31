@@ -2932,6 +2932,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-view",
  "png",
+ "swash",
  "tempfile",
  "tiff 0.10.3",
  "windows-sys 0.61.2",
@@ -2986,6 +2987,14 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
  "zstd",
+]
+
+[[package]]
+name = "orrastra-strokes"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-scene",
 ]
 
 [[package]]

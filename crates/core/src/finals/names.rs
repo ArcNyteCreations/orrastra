@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
+use super::video::{self, Codec, is_video};
 use crate::near::meant;
 
 /// More pictures than this at once are a slip of the finger.
@@ -29,6 +30,10 @@ impl Format {
             "png" => Format::Png,
             "tif" | "tiff" => Format::Tiff,
             "jpg" | "jpeg" => Format::Jpeg,
+            _ if is_video(file) => bail!(
+                "{} would be a video. Pictures come first: give them a name that ends in .exr or .png, and turn on Make a Video",
+                crate::desk::file_name(file)
+            ),
             _ => bail!(
                 "A picture ends in .exr, .png, .tif or .jpg, and {} doesn't",
                 crate::desk::file_name(file)
@@ -56,6 +61,74 @@ pub(crate) fn output(text: &str, home: Option<&Path>, words: &Words, many: bool)
     })
 }
 
+/// The file of a video of the pictures in `pictures`. An empty text is a place beside them.
+pub(crate) fn of_video(
+    text: &str,
+    pictures: &Path,
+    home: Option<&Path>,
+    words: &Words,
+    codec: Codec,
+) -> Result<PathBuf> {
+    if text.trim().is_empty() {
+        return Ok(video::beside(pictures, codec));
+    }
+    let place = video::ended(at_home(&filled(text.trim(), words)?, home)?, codec)?;
+    Ok(match place.to_string_lossy().contains(VERSION) {
+        true => next_version(&place),
+        false => place,
+    })
+}
+
+/// Pictures that are there already: their files with `#` for the frame, and which frames there are. The text can also be the name of one
+/// of them. Of several versions the last one is meant.
+pub(crate) fn pictures_there(text: &str, home: Option<&Path>, words: &Words) -> Result<(PathBuf, Vec<i64>)> {
+    let place = before_version(text, home, words, false)?;
+    let place = match place.to_string_lossy().contains(VERSION) {
+        true => version_of(&place, 0),
+        false => place,
+    };
+    let place = match digits(&place.to_string_lossy()) {
+        Some(_) => place,
+        None => {
+            // the last digits of the name are the frame
+            let stem = place.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let end = place.extension().unwrap_or_default().to_string_lossy().into_owned();
+            let begin = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+            let many = stem.len() - begin.len();
+            match many {
+                // the setting names a still, and an animation puts the frame behind it
+                0 => place.with_file_name(format!("{stem}_####.{end}")),
+                _ => place.with_file_name(format!("{begin}{}.{end}", "#".repeat(many))),
+            }
+        }
+    };
+    let frames = frames_there(&place)?;
+    Ok((place, frames))
+}
+
+/// The frames of these pictures that are there, the first one first.
+pub(crate) fn frames_there(place: &Path) -> Result<Vec<i64>> {
+    let name = crate::desk::file_name(place);
+    let at = digits(&name).with_context(|| format!("{name} is one picture, and a video needs several"))?;
+    let (before, after) = (&name[..at.start], &name[at.end..]);
+    let folder = place.parent().context("Say in which folder the pictures are")?;
+    let files = std::fs::read_dir(folder)
+        .with_context(|| format!("The folder {} can't be read", folder.display()))?
+        .flatten();
+    let mut frames: Vec<i64> = files
+        .filter_map(|file| {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let frame: i64 = name.strip_prefix(before)?.strip_suffix(after)?.parse().ok()?;
+            // an empty one only keeps the place for somebody who renders it
+            let is = file_of(place, frame) == folder.join(&name) && file.metadata().is_ok_and(|m| m.len() > 0);
+            is.then_some(frame)
+        })
+        .collect();
+    ensure!(!frames.is_empty(), "There are no pictures {}", place.display());
+    frames.sort();
+    Ok(frames)
+}
+
 /// The file of one frame of an animation, for the eye: it asks no disk, so the version stays open.
 pub(crate) fn example(text: &str, home: Option<&Path>, words: &Words, frame: i64) -> Result<String> {
     let place = file_of(&before_version(text, home, words, true)?, frame);
@@ -79,16 +152,20 @@ fn before_version(text: &str, home: Option<&Path>, words: &Words, many: bool) ->
         let dot = said.rfind('.').expect("just seen or added");
         said.insert_str(dot, "_####");
     }
-    let place = PathBuf::from(&said);
-    let place = match home {
+    let place = at_home(&said, home)?;
+    Format::of(&place)?;
+    Ok(place)
+}
+
+fn at_home(text: &str, home: Option<&Path>) -> Result<PathBuf> {
+    let place = PathBuf::from(text);
+    Ok(match home {
         Some(home) if place.is_relative() => home.join(place),
         None if place.is_relative() => bail!(
             "{text} is meant beside the scene's file, and this scene has none yet. Save it, or write where the files go from the drive on"
         ),
         _ => place,
-    };
-    Format::of(&place)?;
-    Ok(place)
+    })
 }
 
 /// The same with the name of the camera in it, before the frame, so that takes don't write over each other.
@@ -184,6 +261,11 @@ pub fn file_of(output: &Path, frame: i64) -> PathBuf {
 
 /// One past the highest version that is there, in a folder or in the names of files.
 fn next_version(place: &Path) -> PathBuf {
+    version_of(place, 1)
+}
+
+/// So many past the highest version that is there.
+fn version_of(place: &Path, past: u64) -> PathBuf {
     let place = place.to_string_lossy();
     let at = place.find(VERSION).expect("whoever calls saw it");
     let from = place[..at].rfind(['/', '\\']).map_or(0, |i| i + 1);
@@ -200,7 +282,7 @@ fn next_version(place: &Path) -> PathBuf {
     let names = std::fs::read_dir(if from == 0 { "." } else { &place[..from] });
     let names = names.into_iter().flatten().flatten();
     let last = names.filter_map(|f| version(&f.file_name().to_string_lossy())).max();
-    let next = format!("{:03}", last.map_or(1, |v| v + 1));
+    let next = format!("{:03}", last.map_or(1, |v| v + past));
     place.replace(VERSION, &next).into()
 }
 
@@ -294,6 +376,32 @@ mod tests {
         assert_eq!(name("a_v{version}_####.png"), "a_v003_####.png");
         let shown = example("a_v{version}/{camera}.png", Some(Path::new("")), &words(), 12).unwrap();
         assert_eq!(shown, "a_v{version}/Wide_0012.png");
+    }
+
+    #[test]
+    fn pictures_that_are_there_are_found() {
+        let home = tempfile::tempdir().unwrap();
+        for name in [
+            "v001/a_0001.png",
+            "v002/a_0001.png",
+            "v002/a_0003.png",
+            "v002/a_12345.png",
+            "v002/a_02.png",
+            "v002/a_0005.exr",
+            "v002/b_0007.png",
+        ] {
+            let file = home.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        std::fs::write(home.path().join("v002/a_0004.png"), "").unwrap();
+        let find = |text: &str| pictures_there(text, Some(home.path()), &words());
+        for text in ["v{version}/a_####.png", "v002/a_0003.png", "v002/a.png"] {
+            let (place, frames) = find(text).unwrap();
+            assert_eq!(place, home.path().join("v002/a_####.png"), "{text}");
+            assert_eq!(frames, [1, 3, 12345], "{text}");
+        }
+        assert!(find("v002/c_####.png").is_err() && find("v003/a_####.png").is_err());
     }
 
     #[test]

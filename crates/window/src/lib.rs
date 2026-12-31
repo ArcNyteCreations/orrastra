@@ -38,6 +38,7 @@ mod sight;
 mod simulations;
 mod snapping;
 mod sooner;
+mod steps;
 mod strip;
 mod thumbnail;
 mod time;
@@ -79,6 +80,7 @@ pub use pen::Pen;
 use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
 use side::{Dropper, SettingsSheet};
+use steps::{Made, StepList};
 
 /// All of Orrastra's windows but the windows. The main one is number 0; a panel can have one of its own.
 pub struct Window {
@@ -201,6 +203,8 @@ struct Inside {
     counted: Worked<usize>,
     nodes: Nodes,
     sheet: SettingsSheet,
+    steps: StepList,
+    made: Made,
     pin: Option<Pin>,
     canvases: Canvases,
     holds: Option<Held>,
@@ -588,6 +592,8 @@ impl Window {
                 search: String::new(),
                 found: 0,
                 sheet: SettingsSheet::default(),
+                steps: StepList::default(),
+                made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
@@ -1020,6 +1026,7 @@ impl Inside {
         }
         self.ai_goes_on(ui);
         self.keep_time(ui);
+        self.keep_steps();
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
@@ -1092,14 +1099,21 @@ impl Inside {
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
         }
-        self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            let (results, bench) = (engine.results("view"), engine.bench(job));
-            let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-            match ahead {
-                Some(parts) => Ok(parts),
-                None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
-            }
-        });
+        // while it plays, shapes that only move are made ready in there too
+        let urgency = if self.look.plays {
+            Urgency::Hand
+        } else {
+            Urgency::Window
+        };
+        self.parts
+            .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
+                let (results, bench) = (engine.results("view"), engine.bench(job));
+                let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
+                match ahead {
+                    Some(parts) => Ok(parts),
+                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
+                }
+            });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
@@ -1254,7 +1268,7 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
-            (id, _) if self.list_does(ui, id) => {}
+            (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
             ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
                 self.leave_for(ui, Then::Do(command.id));
             }

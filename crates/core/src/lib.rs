@@ -38,6 +38,7 @@ mod scripts;
 mod search;
 mod sessions;
 mod simulations;
+mod steps;
 mod tools;
 mod town;
 mod trial;
@@ -64,8 +65,8 @@ pub use desk::{
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
-    Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, Wanted, Wish, apart, file_of, frames_in,
-    is_full, long, output_now,
+    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
+    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -89,6 +90,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
+pub use steps::{StepRow, Steps};
 pub use tools::{Axes, Base, CURSOR, Handling, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
