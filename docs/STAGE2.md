@@ -56,12 +56,11 @@ A new tool that needs something of this kind changes this list first.
 
 How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
 
-- Kinds: copies (a thing and a column of places), lists, text, named groups of points or faces, columns of text (8, 10).
+- Kinds: lists (8).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
 - Loops, groups, assets and simulations on `Sort::Upstream` (12, 20). What a node asks for at another frame has to be in its key.
-- A change to one copy, kept by its id (10). Ids of scattered rows come from the seed and the number (10).
+- A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
-- Geometry in the 3D view (10): until then a node that makes points or faces shows its counts and nothing in the view.
 
 ### Memory and disk
 
@@ -166,7 +165,7 @@ shows with one made-up example each that its data can hold it.
 | 08 Light, camera, rendering | R-054 to 6 | 9 |
 | 09 Animation | none | 9 |
 | 10 Cloth, hair, simulation | none | 20, with 11 for places on a surface |
-| 11 World and breaking | W-051 to 10; W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 10, 11, 20, 21 |
+| 11 World and breaking | W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 11, 20, 21 |
 | 12 Scripts, AI, sound | all to 13 | 9, 13 |
 | Lines added at the end of 01 to 10 | S-146, S-151 to 7; F-161, O-124 to 16; S-144, V-198, V-201 to 14; S-141, S-142, S-147, S-149, S-150, V-185 to 15; V-179, V-180 to 18; V-184 to 17; V-186 to V-192 to 12 | O-125, F-159, F-163: 6; A-149: 9; A-156: 11; T-159, T-164, T-173: 11, 20 |
 
@@ -187,7 +186,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
 | 9 | Keys, time, constraints | `nodes/channels`, `scene/places.rs`, new `window/time.rs` | 1, 2 |
-| 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
+| 10 | Points, curves, copies: done, see DESIGN.md | | |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
 | 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
@@ -263,12 +262,6 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 Key curves with every kind of in-between and their modifiers, on nodes and objects; the frame, play and a simple time bar; parents that change over time and the old app's constraints; the three nodes that move things. The full key editor is stage 5.
 
 *Passes if* curves give the old answers at fractions of frames; every object of the old scenes stands where the old app has it at frames 0, 1 and 24; two objects that follow each other in a circle are refused in words.
-
-### 10. Points, curves, copies
-
-*A person can* build and scatter with these 45 nodes and see points, curves, meshes and a million copies in the view.
-
-*Passes if* all answers are the same, scatters point by point; row by row nodes do 200 million points in a budget of 512 MB; every one beats the old app's time.
 
 ### 11. Shapes
 

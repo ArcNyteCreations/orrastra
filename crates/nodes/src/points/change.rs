@@ -87,6 +87,13 @@ pub(super) fn turn_round(angles: Vector) -> Turn {
     ]
 }
 
+/// A loop of its own for each thing to do, which goes several times as fast.
+#[inline]
+fn all_changed(rows: &[[f32; 3]], each: impl Fn(Vector) -> Vector) -> Vec<[f32; 3]> {
+    let new = rows.iter().map(|v| each(v.map(f64::from)).map(|x| x as f32));
+    new.collect()
+}
+
 fn transform(call: &Call) -> Result<Vec<Data>> {
     let geometry = call.with_copies("geometry")?;
     let bench = call.bench;
@@ -120,7 +127,8 @@ fn transform(call: &Call) -> Result<Vec<Data>> {
         Column::from_vec(bench, cuts, 1, blocks.concat()).map(Some)
     };
     let mut new = geometry.clone();
-    let place = move |p: Vector| plus(plus(turned(&sized, less(p, pivot)), pivot, 1.0), by, 1.0);
+    // where the origin goes, so that a place takes one turn and one sum
+    let start = plus(plus(pivot, turned(&sized, pivot), -1.0), by, 1.0);
     for part in [Domain::Point, Domain::Corner, Domain::Face] {
         let vector = |name: &str| geometry.rows(part).get(name).filter(|c| c.kind == ColumnKind::Real(3));
         let names: Vec<&str> = ["P", "N", "v"]
@@ -140,23 +148,21 @@ fn transform(call: &Call) -> Result<Vec<Data>> {
             }
             let cuts = &geometry.rows(part).cuts;
             let made = Column::make_from(bench, cuts, 3, from, move |_, all| {
-                let rows = all[0].as_chunks::<3>().0.iter().enumerate();
-                let each = |(i, v): (usize, &[f32; 3])| {
-                    if all.get(1).is_some_and(|only| only[i] == 0.0) {
-                        return *v;
-                    }
-                    let v = v.map(f64::from);
-                    let v = match (is_place, normal) {
-                        (true, _) => place(v),
-                        (_, true) => {
-                            let n = turned(&away, v);
-                            times(n, 1.0 / long(n).max(1e-300))
-                        }
-                        _ => turned(&turn, v),
-                    };
-                    v.map(|x| x as f32)
+                let rows = all[0].as_chunks::<3>().0;
+                let mut new = match (is_place, normal) {
+                    (true, _) => all_changed(rows, |p| plus(turned(&sized, p), start, 1.0)),
+                    (_, true) => all_changed(rows, |n| {
+                        let n = turned(&away, n);
+                        times(n, 1.0 / long(n).max(1e-300))
+                    }),
+                    _ => all_changed(rows, |v| turned(&turn, v)),
                 };
-                Ok(rows.flat_map(each).collect())
+                if let Some(only) = all.get(1) {
+                    let stay = new.iter_mut().zip(rows).zip(only.iter());
+                    stay.filter(|(_, only)| **only == 0.0)
+                        .for_each(|((new, old), _)| *new = *old);
+                }
+                Ok(new.into_flattened())
             })?;
             new.rows_mut(part).set(name, made);
         }
