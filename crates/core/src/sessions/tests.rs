@@ -299,3 +299,42 @@ fn a_session_can_be_read_from_its_first_moment() {
     }
     desk.close();
 }
+
+/// A whole copy that the disk did not take held up everything for two seconds. Windows does that now and then for a moment, while a
+/// virus scanner looks at a file.
+#[test]
+fn a_copy_that_is_refused_holds_up_no_step() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    // folders in the place of the files it would write
+    let there = |n: u64| folder.join(format!("copy-{n}.part"));
+    let last = *numbered(&folder, "journal-").last().unwrap();
+    (last..last + 1000).for_each(|n| fs::create_dir(there(n)).unwrap());
+    let mut after = 0;
+    let mut longest = Duration::ZERO;
+    while after < 300 {
+        go(&desk, "move", [("by", [0.1, 0.2, 0.3].into())]);
+        let step = format!("\"step\": {},", desk.now().version);
+        let began = Instant::now();
+        let written = || {
+            let mut all = numbered(&folder, "journal-").into_iter().filter(|n| *n >= last);
+            all.any(|n| fs::read_to_string(folder.join(format!("journal-{n}"))).is_ok_and(|text| text.contains(&step)))
+        };
+        while !written() {
+            assert!(began.elapsed() < LONGEST, "it never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        longest = longest.max(began.elapsed());
+        after += usize::from(desk.trouble().is_some());
+    }
+    assert!(longest < Duration::from_millis(1000), "a step came after {longest:?}");
+    (last..last + 1000).for_each(|n| fs::remove_dir(there(n)).unwrap());
+    while desk.trouble().is_some() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    copied(&desk);
+    let there = home.path().join("there");
+    copy(&folder, &there);
+    assert_eq!(said(&there).unwrap().0, desk.now().scene.write());
+    desk.close();
+}

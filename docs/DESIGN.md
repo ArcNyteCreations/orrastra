@@ -423,7 +423,7 @@ left out, and the person is told. The scene opens as unsaved changes of its file
 back without its undo history.
 
 **On screen** (`window/recover.rs`). Start offers every crashed session. *File > Recover* also has those of the last seven days that were closed, saved or not, up to 20 GB. One that ended Orrastra while it was opened says
-so. While the disk takes nothing the window says it, the work goes on, and it is tried again every two seconds.
+so. While the disk takes nothing the window says it, the work goes on, and it is tried again, every two seconds at last. What it refuses for a moment only, as Windows does while a virus scanner looks at a new file, is tried again at once; new steps never wait for a whole copy that is refused. Windows also lets nobody write to a file while it is being forced to the disk, which takes seconds on a busy one: what is done meanwhile goes into the next journal.
 
 **Someone else's changes.** A scene remembers size, date and sum of its file (`scene::Stamp`). When Save finds another one there, it asks; *Save Over* keeps theirs as `shot (theirs).orrastra`.
 

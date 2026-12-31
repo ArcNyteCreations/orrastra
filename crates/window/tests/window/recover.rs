@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start};
+use orrastra_ui::accesskit::Action;
 
 use crate::stage::{Camera, Stage};
 
@@ -78,6 +79,9 @@ fn what_a_crash_left_is_offered_and_opened() {
     s.click_on("Put Away"); // the newest
     see(&mut s, "Orrastra ended before this was saved");
     assert_eq!(rows(&s), 1);
+    // on Windows a screen reader can't press a button that says it is on
+    let (open, _) = s.find("Open").unwrap();
+    assert!(open.supports_action(Action::Click) && open.toggled().is_none());
     s.click_on("Open");
     s.until(|s| s.scene.objects().len() == 1);
     assert_eq!(s.window.look().view().camera.distance, 3.0);

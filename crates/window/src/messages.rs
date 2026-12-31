@@ -125,7 +125,9 @@ impl Inside {
         ui.label(inner, &text, Face::Plain, t::SMALL, t::TEXT);
         let help = "Messages\nWhat went wrong since you last looked. Click to read it";
         ui.tip(id, r, touch.hover, help);
-        ui.say(id, Role::Button, "Errors to read", r, |_| {});
+        ui.say(id, Role::Button, "Errors to read", r, |n| {
+            n.add_action(orrastra_ui::accesskit::Action::Click);
+        });
         if touch.clicked {
             self.go(ui, "messages");
         }
