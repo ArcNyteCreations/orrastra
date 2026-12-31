@@ -266,6 +266,7 @@ Tests 1, 2, 3 and 5 ran on December 31, 2026 on the owner's two PCs, an RTX 4090
 | 3 | run again with the order turned round, 64 rows: paths, and longest send | 92 / 64 / 70; 6.8 / 6.5 / 52 ms | | the long send is always in the first picture of whichever way runs first. Awake, one program's sends are no longer than the others' (middle send 3.1 / 4.5 / 4.1 ms) |
 | 3 | the same, 256 rows | 136 / 103 / 108; 15.6 / 15.8 / 89 ms | | 0.76 and 0.80 of one program |
 | 5 | a stand-in for the window, 60 small pictures a second beside the render for 3 minutes; from asked to done | | 99 of 100 under 11.1 ms, longest 15.9 ms | passes so far; in a second process 2.5 and 11.2 ms |
+| 5 | the same for an hour, in one program | | 216,001 pictures; 99 of 100 under 11.4 ms, longest 19.9 ms, 8 over 17 ms, none over 33 ms; the render beside it 1386 million rays a second, card at 97 % and at most 71 °C | passes: no gap over 33 ms, no lost card |
 
 What they changed in this file: **one box for each shape** (*Shapes on the card*); **one program for a bounce,** with queues only between bounces and for long work (*Work for the card*); **a creeping ray goes to the queue for long work, and counts as touching sooner in the moving view only** (rule 1); **as few pages as can be** (*Huge scenes*). The format of a path, a shadow ray and a pixel is as it was.
 
@@ -273,7 +274,7 @@ What they did not answer:
 
 - **The longest single send in the bad case under 4 ms.** The test sized its strips for 6 ms and its longest sends were 12 to 21 ms with one box a shape, and 238 to 259 ms for the rules with boxes by blocks on leaves. The size of a work from the worst it can cost is piece 1's, and its check is this number.
 - **Half the lanes busy in shading** was not measured, and the test's materials were stand-ins (4 looks, and 96 for one part in 8). Test 7 measures real ones.
-- **An hour beside a render** (test 5) is still running as this is written; its result is added here.
+- **An hour beside a render in a second process** (test 5) is still to run as this is written; the hour in one program passed.
 - **Whether both box layouts give the same hit.** With 6000 looks a ray, one box a shape and boxes by blocks still differ in 0.15 % of the pixels of a picture of leaves (software driver). Piece 3's check against the `Gauge` finds which is right.
 - **Why the rules cost so much.** One ray in a thousand needs a second go, yet the walk with the rules gave 0.76 of the plain walk's rays on parts and 0.61 on leaves. The plain walk lets a march that runs out pass through, which is quick and wrong. See *What could prove this wrong* for what piece 1 tries.
 - **What of the tests' own rows did not run.** Test 3: the path of one step at the full 3840 x 2160 against a plain drawn picture (piece 4, which has both); long work in some paths, and whole-number sums (piece 1). Test 5: noise removal beside the render (piece 21), test 2's bad case beside it (piece 1), two queues (piece 1). Test 3 also measured mostly first hits: in its open scene under 1 path in 100 went past its first bounce in the last strip, and a "bounce" send held all bounces of its strip. Test 7 repeats the three ways in a closed room.
@@ -403,7 +404,7 @@ What [DESIGN.md](DESIGN.md) says of stage 2 today, and the piece that changes it
 
 ### 0. Tests on the 4090
 
-See *Tests first*. *Passes if* tests 1, 2, 3 and 5 have run with their reports in the shared files, and this file says what each changed. They ran on December 31, 2026 (*What the tests said*); the hour of test 5 is still to be added.
+See *Tests first*. *Passes if* tests 1, 2, 3 and 5 have run with their reports in the shared files, and this file says what each changed. They ran on December 31, 2026 (*What the tests said*).
 
 ### 1. The base
 
