@@ -199,18 +199,23 @@ pub(crate) fn moved(scene: &Scene, steps: &Steps, nodes: &[Name], after: &str) -
     }
     // whether each takes what would come to it
     let mut from = chain.before.as_ref().map(|w| (w.from.clone(), w.out.clone()));
+    let was: HashMap<&Name, usize> = old.iter().zip(0..).collect();
     for id in &order {
         if let (Some((before, out)), Some(wire)) = (&from, main_wire(scene, id)) {
             takes(scene, before, out, id, &wire.into)?;
         }
-        from = given_by(scene, old, id).map(|out| (id.clone(), out));
+        from = given_at(scene, old, was[id]).map(|out| (id.clone(), out));
     }
     Ok((at, order))
 }
 
 /// The output that goes on along the chain.
 fn given_by(scene: &Scene, chain: &[Name], id: &Name) -> Option<Name> {
-    let at = chain.iter().position(|s| s == id)?;
+    given_at(scene, chain, chain.iter().position(|s| s == id)?)
+}
+
+fn given_at(scene: &Scene, chain: &[Name], at: usize) -> Option<Name> {
+    let id = &chain[at];
     let next = chain.get(at + 1).and_then(|next| main_wire(scene, next));
     let used = next.or_else(|| scene.wires_out(id).next().cloned());
     used.map(|w| w.out.clone()).or_else(|| first_output(scene, id))
@@ -322,7 +327,19 @@ fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[N
 fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let nodes = args.nodes(&edit.state)?;
-    let gone: HashSet<&Name> = nodes.iter().collect();
+    let mut gone: HashSet<&Name> = nodes.iter().collect();
+    // what goes into a step that goes needs no word of its own: it goes along, unless something else uses it
+    let mut along: HashSet<&Name> = HashSet::new();
+    for row in &steps.rows {
+        if row
+            .into
+            .as_ref()
+            .is_some_and(|into| gone.contains(into) || along.contains(into))
+        {
+            along.insert(&row.id);
+        }
+    }
+    gone.retain(|id| !along.contains(id));
     let scene = edit.state.scene.clone();
     let mut left: Vec<&Name> = vec![];
     for (at, chain) in steps.chains.iter().enumerate() {
@@ -346,7 +363,7 @@ fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
         let mut before = chain.before.as_ref().map(|w| (w.from.clone(), w.out.clone()));
         for (i, id) in chain.steps.iter().enumerate() {
             if !gone.contains(id) {
-                before = given_by(&scene, &chain.steps, id).map(|out| (id.clone(), out));
+                before = given_at(&scene, &chain.steps, i).map(|out| (id.clone(), out));
                 continue;
             }
             let Some((from, out)) = before.as_ref().filter(|_| i + 1 < chain.steps.len()) else {
@@ -370,7 +387,10 @@ fn delete(edit: &mut Edit, args: &Args) -> Result<()> {
         wire(edit, &steps, at, &order)?;
     }
     // with them goes what only they used
-    let (mut all, mut next) = (vec![], nodes.clone());
+    let (mut all, mut next) = (
+        vec![],
+        nodes.iter().filter(|id| gone.contains(id)).cloned().collect::<Vec<_>>(),
+    );
     while let Some(id) = next.pop() {
         let scene = &edit.state.scene;
         let used = scene.wires_out(&id).next().is_some() || scene.objects_of(&id).next().is_some();
@@ -454,7 +474,7 @@ fn again(edit: &mut Edit, steps: &Steps, nodes: &[Name], (here, at): (bool, [f64
     }
     let piece = apart.state.scene.piece(&[], &all, &[]);
     let new = super::bring::put(edit, &piece, Some(at))?;
-    rename_faces(edit, new.values(), &|id| new.get(id).cloned())?;
+    rename_faces(edit, new.values(), |id| new.get(id).cloned())?;
     for id in nodes {
         let main = main_wire(&old, id).map(|w| w.into.clone());
         edit.wires_into(&new[id], |all| all.retain(|w| Some(&w.into) != main.as_ref()));
@@ -511,9 +531,11 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let (last, steps) = home(edit, args)?;
     let nodes = in_order(&edit.state.scene, &steps, &args.nodes(&edit.state)?)?;
     let scene = edit.state.scene.clone();
+    let first = scene.title(&nodes[0]);
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;
     let (mut done, mut left): (Vec<Name>, Vec<String>) = (vec![], vec![]);
+    let (mut hangs, mut stands) = (String::new(), String::new());
     for object in &to {
         let shape = edit.object(object)?.node().cloned();
         let Some(shape) = shape else {
@@ -538,15 +560,22 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
         for node in &nodes {
             put_on(edit, object, &new[node], &new[node])?;
         }
-        on_the_same(edit, (&steps, &there), &new)?;
+        let faces = on_the_same(edit, (&steps, &there), &new)?;
+        if let Some(lost) = &faces.lost {
+            let (lost, label) = (scene.title(lost), edit.label(object));
+            hangs = format!(". {label} has no step like {lost}, so what hangs on it may do nothing there");
+        }
         let from = scene.objects_of(&last).next().map(|o| origin(edit, o)).transpose()?;
         let by = from.map_or(Ok([0.0; 3]), |from| {
             origin(edit, object).map(|to| [0, 1, 2].map(|i| to[i] - from[i]))
         })?;
-        shift(edit, new.values(), by)?;
+        let new: Vec<Name> = nodes.iter().map(|n| new[n].clone()).collect();
+        if let Some(stays) = shift(edit, &new, &faces.found, by)? {
+            stands = format!(". {stays} has no place that could be moved along with the origin");
+        }
         done.push(edit.label(object));
     }
-    let first = scene.title(&nodes[0]);
+    let mut also = hangs + &stands;
     match (done.len(), left.first()) {
         (0, Some(why)) => bail!("{first} fits none of them. {why}"),
         (0, None) => bail!("Pick another object that is to get {first} too"),
@@ -557,7 +586,7 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
             } else {
                 String::new()
             };
-            edit.say(format!("Left out {why}{more}"));
+            also += &format!(". Left out: {why}{more}");
         }
     }
     let what = if nodes.len() == 1 {
@@ -565,10 +594,14 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     } else {
         format!("{} steps", nodes.len())
     };
-    edit.say_done(match &done[..] {
+    let done = match &done[..] {
         [one] => format!("Copied {what} to {one}"),
         all => format!("Copied {what} to {} objects", all.len()),
-    });
+    };
+    match also.is_empty() {
+        true => edit.say_done(done),
+        false => edit.say(done + &also),
+    }
     Ok(())
 }
 
@@ -584,34 +617,54 @@ fn fits(scene: &Scene, shape: &Name, nodes: &[Name]) -> Result<()> {
     Ok(())
 }
 
-/// Faces said by a step of the first shape are said by the same step of the other one: as many of its kind come before it.
-fn on_the_same(edit: &mut Edit, (from, to): (&Steps, &Steps), new: &HashMap<Name, Name>) -> Result<()> {
-    let scene = edit.state.scene.clone();
-    let kind = |id: &Name| scene.nodes().get(id).map(|n| n.kind.clone());
-    let same = |id: &Name| -> Option<Name> {
-        if new.contains_key(id) || to.has(id) {
-            return None;
-        }
-        let of = kind(id);
-        let nth = from
-            .rows
-            .iter()
-            .filter(|r| kind(&r.id) == of)
-            .position(|r| r.id == *id)?;
-        to.rows
-            .iter()
-            .filter(|r| kind(&r.id) == of)
-            .nth(nth)
-            .map(|r| r.id.clone())
-    };
-    rename_faces(edit, new.values(), &same)
+/// What became of the faces that copied steps name.
+#[derive(Default)]
+struct Faces {
+    /// Those of these steps are said by steps of the other shape now.
+    found: HashSet<Name>,
+    /// A step of the first shape that the other has no like of.
+    lost: Option<Name>,
 }
 
+/// Faces said by a step of the first shape are said by the same step of the other one: as many of its kind come before it.
+fn on_the_same(edit: &mut Edit, (from, to): (&Steps, &Steps), new: &HashMap<Name, Name>) -> Result<Faces> {
+    let scene = edit.state.scene.clone();
+    let kind = |id: &Name| scene.nodes().get(id).map(|n| n.kind.clone());
+    let ours: HashSet<&Name> = new.values().collect();
+    let same = |id: &Name| -> Option<Name> {
+        let of = kind(id);
+        let is = |r: &&crate::StepRow| kind(&r.id) == of;
+        let nth = from.rows.iter().filter(is).position(|r| r.id == *id)?;
+        to.rows.iter().filter(is).nth(nth).map(|r| r.id.clone())
+    };
+    let mut faces = Faces::default();
+    for node in new.values() {
+        let mut lost = None;
+        let named = |id: &Name| {
+            if ours.contains(id) || to.has(id) {
+                return None;
+            }
+            let found = same(id);
+            if found.is_none() {
+                lost = Some(id.clone());
+            }
+            found
+        };
+        if rename_faces(edit, std::iter::once(node), named)? {
+            faces.found.insert(node.clone());
+        }
+        faces.lost = faces.lost.or(lost);
+    }
+    Ok(faces)
+}
+
+/// Whether one was renamed.
 fn rename_faces<'a>(
     edit: &mut Edit,
     nodes: impl Iterator<Item = &'a Name>,
-    new: &dyn Fn(&Name) -> Option<Name>,
-) -> Result<()> {
+    mut new: impl FnMut(&Name) -> Option<Name>,
+) -> Result<bool> {
+    let mut any = false;
     for id in nodes {
         let node = edit.node(id)?;
         let mut other = node.clone();
@@ -622,30 +675,77 @@ fn rename_faces<'a>(
         }
         if other != node {
             edit.put_node(id, other);
+            any = true;
         }
     }
-    Ok(())
+    Ok(any)
 }
 
 fn origin(edit: &Edit, object: &Name) -> Result<V3> {
     Ok(edit.object(object)?.transform().origin)
 }
 
-/// Moves what stands at a place in the shape along.
-fn shift<'a>(edit: &mut Edit, nodes: impl Iterator<Item = &'a Name>, by: V3) -> Result<()> {
+/// Moves these steps along with the origin, and what goes into them from beside. Those on a face go where that is. Gives the name of
+/// something that has no place to move.
+fn shift(edit: &mut Edit, steps: &[Name], on_faces: &HashSet<Name>, by: V3) -> Result<Option<String>> {
     if by == [0.0; 3] {
-        return Ok(());
+        return Ok(None);
     }
-    for id in nodes {
-        let node = edit.node(id)?;
-        let kind = edit.state.scene.kind(&node);
-        let Some(known) = kind.and_then(|k| k.setting("center")) else {
-            continue;
-        };
-        let now = node.setting("center").unwrap_or(&known.default).numbers::<3>();
-        if let Some(now) = now {
-            edit.set(id, "center", [0, 1, 2].map(|i| now[i] + by[i]).into())?;
+    let scene = edit.state.scene.clone();
+    let has = |id: &Name, place: &str| {
+        let kind = scene.nodes().get(id).and_then(|n| scene.kind(n));
+        kind.is_some_and(|k| k.setting(place).is_some())
+    };
+    let (mut next, mut stays): (Vec<Name>, _) = (vec![], None);
+    for id in steps {
+        // what comes along the chain is the other shape, which stands right already
+        let main = main_wire(&scene, id);
+        next.extend(
+            scene
+                .wires_in(id)
+                .filter(|w| Some(*w) != main.as_ref())
+                .map(|w| w.from.clone()),
+        );
+        if has(id, "translate") && !has(id, "pivot") {
+            stays = Some(scene.title(id));
+        }
+        for place in ["center", "pivot"]
+            .into_iter()
+            .filter(|p| has(id, p) && !on_faces.contains(id))
+        {
+            add(edit, id, place, by)?;
         }
     }
-    Ok(())
+    // Of these what comes out in the end has to move. A turn or a scale on the way there would change how far.
+    let mut seen: HashSet<Name> = steps.iter().cloned().collect();
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if has(&id, "translate") {
+            add(edit, &id, "translate", by)?;
+            continue;
+        }
+        let is_there = has(&id, "center");
+        if is_there {
+            add(edit, &id, "center", by)?;
+        }
+        let before = next.len();
+        next.extend(scene.wires_in(&id).map(|w| w.from.clone()));
+        if !is_there && next.len() == before {
+            stays = Some(scene.title(&id));
+        }
+    }
+    Ok(stays)
+}
+
+/// Adds to three numbers of a node.
+fn add(edit: &mut Edit, id: &Name, setting: &str, by: V3) -> Result<()> {
+    let node = edit.node(id)?;
+    let kind = edit.state.scene.kind(&node);
+    let usual = kind.and_then(|k| k.setting(setting)).map(|s| &s.default);
+    let now = node.setting(setting).or(usual).and_then(|v| v.numbers::<3>());
+    now.map_or(Ok(()), |now| {
+        edit.set(id, setting, [0, 1, 2].map(|i| now[i] + by[i]).into())
+    })
 }

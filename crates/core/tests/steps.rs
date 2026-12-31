@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The steps of a shape as a list: what is in it, and what moving, copying and deleting a step does to the rest.
 
+#[path = "../../nodes/tests/works/mod.rs"]
+mod works;
+
 use orrastra_core::{Args, Edit, State, Steps, change, command};
 use orrastra_scene::{Name, Scene, Value};
 
@@ -113,6 +116,19 @@ fn a_deleted_step_takes_only_its_own_along() {
     assert_eq!(rows(&edit, "Part"), ["plate", "round"]);
     assert_eq!(rows(&edit, "Cover"), ["plate", "round"]);
     assert!(edit.state.scene.nodes().get("ball").is_none());
+    // a step and what goes into it, in any order
+    for both in ["cut,ball", "ball,cut", "turn,ball,round,cut"] {
+        let mut edit = scene();
+        go(&mut edit, "delete_steps", args([("nodes", both.into())]));
+        assert!(
+            !rows(&edit, "Part")
+                .iter()
+                .any(|r| r.contains("cut") || r.contains("ball"))
+        );
+        assert!(edit.state.scene.nodes().get("ball").is_none());
+    }
+    let why = refused(&scene(), "delete_steps", args([("nodes", "ball,turn".into())]));
+    assert!(why.contains("Delete the step it goes into"), "{why}");
     // the first is what the others change
     let why = refused(&edit, "delete_steps", args([("nodes", "plate".into())]));
     assert!(why.contains("Delete the object instead"), "{why}");
@@ -156,6 +172,61 @@ fn a_step_again_and_on_another_object() {
         args([("nodes", "plate".into()), ("objects", "Cover".into())]),
     );
     assert!(why.contains("changes none"), "{why}");
+}
+
+/// A drill that was turned and sized unevenly stands behind a stretch, where its own center is measured in other lengths and ways.
+#[test]
+fn a_copied_hole_keeps_its_place_from_the_origin() {
+    let mut edit = scene();
+    let set = |edit: &mut Edit, id: &Name, name: &str, to: [f64; 3]| {
+        let given = [
+            ("object", Value::Text(id.clone())),
+            ("param", name.into()),
+            ("value", to.into()),
+        ];
+        go(edit, "set_object_param", args(given));
+    };
+    let new = |edit: &mut Edit, what: &str| {
+        go(edit, what, args([]));
+        edit.state.active.clone().unwrap()
+    };
+    let drill = new(&mut edit, "add_cylinder");
+    set(&mut edit, &drill, "location", [0.3, 0.1, 0.2]);
+    set(&mut edit, &drill, "rotation", [0.0, 0.0, 90.0]);
+    set(&mut edit, &drill, "scale", [2.0, 1.0, 1.0]);
+    let part = new(&mut edit, "add_cube");
+    edit.pick(vec![drill, part.clone()]);
+    go(&mut edit, "cut", args([]));
+    let other = new(&mut edit, "add_cube");
+    set(&mut edit, &other, "origin", [2.0, 0.5, 0.0]);
+    let last = |edit: &Edit, id: &Name| edit.state.scene.objects().get(id).unwrap().node().unwrap().clone();
+    let cut = last(&edit, &part);
+    go(
+        &mut edit,
+        "copy_steps",
+        args([
+            ("nodes", Value::Text(cut.clone())),
+            ("object", Value::Text(part)),
+            ("objects", Value::Text(other.clone())),
+        ]),
+    );
+    let scene = &edit.state.scene;
+    let [was, is] = [cut, last(&edit, &other)].map(|cut| {
+        let beside = scene.wires_in(&cut).find(|w| &*w.into == "b").unwrap();
+        beside.from.to_string()
+    });
+    let works = works::Works::new(2, 1 << 28, &[]);
+    let results = works.work(scene, [&*was, &*is]);
+    let shape = |id: &str| match &results.all[&works::want(id)].data.as_ref().unwrap()[0] {
+        orrastra_nodes::Data::Field(shape) => orrastra_field::Gauge::new(shape),
+        _ => panic!("{id} is no shape"),
+    };
+    let (was, is) = (shape(&was), shape(&is));
+    let (mut was, mut is) = (was.probe(), is.probe());
+    for p in [[0.3, 0.1, 0.2], [0.3, 1.5, 0.2], [1.0, 0.0, 0.0], [-0.4, -0.7, 0.9]] {
+        let (here, there) = (was.value(p), is.value([p[0] + 2.0, p[1] + 0.5, p[2]]));
+        assert!((here - there).abs() < 1e-9, "{p:?}: {here} and {there}");
+    }
 }
 
 /// What the old app's scenes hold has a place in the list, each step once.
