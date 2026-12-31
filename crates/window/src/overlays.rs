@@ -25,7 +25,17 @@ impl Inside {
     }
 
     /// What Blender writes in the corner of a view, `top` points down.
-    pub(crate) fn words(&mut self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, grid: f64) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn words(
+        &mut self,
+        ui: &mut Ui,
+        i: usize,
+        area: Rect,
+        top: f32,
+        camera: &Camera,
+        grid: f64,
+        less: [usize; 2],
+    ) {
         let look = &self.look.views[i];
         let side = camera.is_from().unwrap_or(if camera.flat { "" } else { "User" });
         let kind = if camera.flat { "Orthographic" } else { "Perspective" };
@@ -62,9 +72,12 @@ impl Inside {
         }
         let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
+        let [partly, unread] = less;
         let failed = [
             (old > 0).then(|| format!("{old} shown as before: a node failed")),
             (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+            (unread > 0).then(|| format!("{unread} not shown: what a node made can't be drawn")),
+            (partly > 0).then(|| format!("{partly} shown in part: too much for the view, or not here yet")),
         ];
         let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
         for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {

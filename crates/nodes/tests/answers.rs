@@ -33,28 +33,31 @@ const BUILD: [&str; 3] = ["vertex_point", "prim_start", "prim_closed"];
 
 /// Stands in for whatever a geometry comes from: a type that is not here yet and has a text.
 const SOURCE_NODE: [&str; 2] = ["library_model", "item"];
-const MOVING: &str = "moving.geometry";
 const MORE: &[NodeCode] = &[NodeCode {
     of: SOURCE_NODE[0],
     version: 1,
     reads: &[Reads::Time],
     sort: Sort::Rows,
-    work: |call| match call.word(SOURCE_NODE[1]) {
-        MOVING => moving(call),
-        name => Ok(vec![read(call.bench, name)?.into()]),
+    work: |call| {
+        let name = call.word(SOURCE_NODE[1]);
+        let now = format!("{name} at {}", call.time().frame);
+        let made = match name {
+            _ if SOURCE.contains_key(&now) => read(call.bench, &now)?,
+            "moving.geometry" => moving(call)?,
+            _ => read(call.bench, name)?,
+        };
+        Ok(vec![made.into()])
     },
 }];
 
 /// The source that moves, which is wanted at frames the file does not have: what its line of code does to the sheet.
-fn moving(call: &Call) -> Result<Vec<Data>> {
+fn moving(call: &Call) -> Result<Geometry> {
     let (place, time) = (Formula::place(), call.time());
     let along = Formula::vector([0.1 * time.seconds(), 0.02 * time.frame, 0.0]);
     let up = place.pick(0) * (0.3 * (3.0 * time.seconds()).sin());
     let place = place + along + Formula::join([Formula::number(0.0), Formula::number(0.0), up]);
     let sheet = read(call.bench, "sheet.geometry")?;
-    Ok(vec![
-        sheet.set(call.bench, Domain::Point, &[("P", place)], None)?.into(),
-    ])
+    sheet.set(call.bench, Domain::Point, &[("P", place)], None)
 }
 
 /// The nodes that are wired in.
@@ -204,7 +207,7 @@ fn point_code_does_what_it_did() {
             continue;
         }
         let mut scene = Scene::new();
-        source(&mut scene, "sheet.geometry", 10.0).unwrap();
+        source(&mut scene, "sheet.geometry").unwrap();
         let numbers = [("a", 1.5), ("b", 0.25), ("c", -2.0), ("d", 10.0)].map(|(id, x)| (id, Value::from(x)));
         let settings = [("code", Value::from(code))].into_iter().chain(numbers);
         let settings = settings.map(|(id, value)| (id.into(), value)).collect();
@@ -305,7 +308,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         if !wires.insert((from, to)) {
             continue; // the old app makes no second wire between the same two
         }
-        match source(&mut scene, from, frame) {
+        match source(&mut scene, from) {
             Ok(from) => wire(&mut scene, &from, to),
             Err(later) => return Ok(Some(later)),
         }
@@ -412,18 +415,12 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
 
 /// Puts in the node that a wire comes from, and what that needs. Gives where the wire starts then, or what is not
 /// here yet.
-fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static str> {
+fn source(scene: &mut Scene, from: &str) -> Result<String, &'static str> {
     let name = from.split_once('.').unwrap().0;
     let made = SOURCE.get(from);
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) {
-        let at = format!("{from} at {frame}");
-        let which = if from != MOVING && SOURCE.contains_key(&at) {
-            &at
-        } else {
-            from
-        };
-        node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], which.into())]);
-        return Ok(format!("{name}.geometry"));
+        node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], from.into())]);
+        return Ok(format!("{name}.geometry")); // also of a list, which the stand-in has no output for
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
@@ -433,7 +430,7 @@ fn source(scene: &mut Scene, from: &str, frame: f64) -> Result<String, &'static 
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
             if to.split_once('.').unwrap().0 == name {
-                let from = source(scene, from, frame)?;
+                let from = source(scene, from)?;
                 wire(scene, &from, to);
             }
         }

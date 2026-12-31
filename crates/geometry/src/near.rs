@@ -55,16 +55,34 @@ impl Points {
         found
     }
 
-    /// All that are no farther than `reach`, in no order.
-    pub fn within(&self, p: Vector, reach: f64, mut with: impl FnMut(usize)) {
+    pub fn place(&self, i: usize) -> Vector {
+        self.place[i]
+    }
+
+    /// All that are no farther than `reach`, in no order, until `with` says no.
+    pub fn within(&self, p: Vector, reach: f64, mut with: impl FnMut(usize) -> bool) {
         let most = reach * reach;
         self.tree.search(most.next_up(), to_box(p), |i, limit| {
             let way = less(self.place[i as usize], p);
-            if dot(way, way) <= most {
-                with(i as usize);
-            }
-            limit
+            let goes_on = limit >= 0.0 && (dot(way, way) > most || with(i as usize));
+            if goes_on { limit } else { -1.0 }
         });
+    }
+
+    /// Whether one that `counts`, all of which are in a box, is no farther than `reach`.
+    pub fn any_within(&self, p: Vector, reach: f64, [low, high]: [Vector; 2], counts: impl Fn(usize) -> bool) -> bool {
+        let (most, far) = (reach * reach, to_box(p));
+        let how_far = |a: V3, b: V3| {
+            let meet = (0..3).all(|k| f64::from(a[k]) <= high[k] && low[k] <= f64::from(b[k]));
+            if meet { far(a, b) } else { f64::INFINITY }
+        };
+        let mut found = false;
+        self.tree.search(most.next_up(), how_far, |i, limit| {
+            let way = less(self.place[i as usize], p);
+            found |= dot(way, way) <= most && counts(i as usize);
+            if found { -1.0 } else { limit }
+        });
+        found
     }
 }
 
@@ -347,7 +365,10 @@ mod tests {
                 want.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 assert_eq!(points.nearest(p, 7), want[..7]);
                 let mut near = vec![];
-                points.within(p, 2.0, |i| near.push(i));
+                points.within(p, 2.0, |i| {
+                    near.push(i);
+                    true
+                });
                 near.sort_unstable();
                 let mut want: Vec<usize> = want.iter().filter(|(d, _)| *d <= 4.0).map(|(_, i)| *i).collect();
                 want.sort_unstable();

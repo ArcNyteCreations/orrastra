@@ -63,28 +63,16 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Memory and disk
 
-- **Block:** up to 4 MB, usually about 256 KB, named by the BLAKE3 of what is in it, never changed. Big things share blocks: a stroke on a sculpt writes the blocks it touched.
-- **Packs, not a database and not a file for each block.** Blocks are written one after the other into a pack file, each with its length and checksum. A torn end is seen and left
-  out. A finished pack gets a list of its blocks at the end and never changes again; a missing list is made by reading the pack. Blocks never change, so nothing a database is good at is needed; a hundred thousand small files are slow on Windows, and one file
-  that changes all the time is bad for backup and cloud folders. A process writes only its own packs and reads all, so simulations can write beside the app.
-- **"Result by key"** is the one thing that grows: a log for each process in the cache, read by the others. The worker tells the app of a finished frame over their pipe. Another Orrastra looks at the logs again when it misses something, once a second at most. The cleaner writes the log anew without what is gone.
-- Compressed with zstd level 1 when that saves a tenth, otherwise as they are: on plain floats it saved 10% and made reading four times slower than checking the sum.
-- **Two places.** The *cache*, in the person's own folder: results by key; may be deleted at any time; 100 GB at most, and it always leaves 15% of the drive free (Preferences).
-  Its packs are at most 64 MB. The one not used for longest goes first, whole; one process cleans at a time. Files are opened so that Windows lets them be deleted, and never mapped. Whoever finds a pack gone takes it as "not there" and works the result out again.
-  The *kept* data: beside the scene or in its session folder. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
-- **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once.
-- **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results.
-- **One budget for memory**, half of the PC's by default, for blocks and what is made of them. Rules, so that it can't lock up or starve:
-  - A job says beforehand how much it will hold. It is asked when the job is picked: one that can't have its share is not started, so no worker thread ever waits for memory.
-  - The blocks of a big node work under that node's share and never ask themselves.
-  - A job that needs more than it said may try, never wait. On "no" it gives everything back and starts again with more, or fails in words. An ask over the whole budget fails at once.
-  - Once a big ask waits, later ones that are not more urgent don't pass it.
-  - The Python and simulation processes get a share handed to them.
-- What was not used for longest goes first. Outside the budget, and measured: the recipe (about 0.9 MB for 1,000 nodes), what undo keeps of it, the lists of the panels. Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out. **One for the card** from
-  what the driver says is free. Going over either means less detail, never a crash.
+How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
+
+- **The *kept* data** beside the scene or in its session folder (6, 7), in the same packs. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
+- **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once (6).
+- **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results (6).
+- The Python and simulation processes get a share of the budget handed to them (13, 20). A worker tells the app of a finished frame over their pipe (20).
+- Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out (11). **One budget for the card** from what the driver says is free. Going over either means less detail, never a crash (21).
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
-  undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget, and piece 5 measures the bay again.
-- **Undo** keeps 1,000 steps, or as many as fit in 1 GB beside the budget (a quarter of the budget where that is less), and says when it forgets. Its big blocks may lie on disk in the session; the 1 GB counts memory.
+  undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget; the bay is still to be measured.
+- Undo's big blocks may lie on disk in the session (7).
 
 ### Bigger than memory
 
@@ -225,11 +213,7 @@ numbers. Object places with parents, origins and constraints. A scene with brick
 
 ### 5. Memory and disk
 
-*A person can* close a heavy scene and open it again without waiting for it to be worked out again, set how much memory and disk Orrastra uses, see what it uses now, and clear it.
-
-*Passes if* with a small recipe and a budget of 256 MB, 2 GB of results are made, read back in random order and stay right while the whole process stays under the budget plus 300 MB; a pack cut off at any byte loses only its last block; a changed byte is noticed and worked out again; two Orrastras share the cache, and go on when it is deleted under them, on Windows too; with every thread busy and a budget
-for one job, a thousand jobs of random size all finish; a
-full disk is said in words and nothing else happens. The owner's bay is measured on the owner's PC.
+Done, see DESIGN.md. The owner's bay is not measured yet.
 
 ### 6. Scene files
 
@@ -310,6 +294,8 @@ Levels, loading by camera, budget of the card, linked scenes, and a generated to
 
 *Passes if* with 512 MB of memory and 256 MB on the card, a town of 4 GB opens to a first picture in under 2 s, moves without a gap over 0.1 s, takes an edit, also of a single copy, and saves it, and never passes the budget plus 300 MB; the picture at rest is the same as without a budget. On the owner's PC, with leave, the same with a
 town twice its real memory: 60 pictures a second at 4K while flying.
+
+Copies in the view are outside the budget until then: measured in the cloud, 16.8 million took 2.9 GB in all and 64 million 7.1 GB while they were made ready, so the view draws at most 4 million of one geometry (then 1.1, 1.8 and 3.1 GB for 4, 16.8 and 64 million) (`MOST` in `view/crowd.rs`). `Viewer::keep` also asks the card for three times what is new. Both go into the budgets here.
 
 ## What could prove this wrong
 

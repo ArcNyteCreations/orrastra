@@ -4,13 +4,14 @@
 mod attributes;
 mod by_point;
 mod change;
+mod close;
 mod copies;
 mod curves;
 mod lay_out;
 mod make;
 mod scatter;
 
-pub(crate) use change::close;
+pub(crate) use close::close;
 pub(crate) use curves::{directions, sides};
 
 use std::sync::Arc;

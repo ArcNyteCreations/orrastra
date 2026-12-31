@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_geometry::{Bench, Column, Cuts, Domain, Formula, Geometry, ValueKind};
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_store::Store;
+use orrastra_store::{Budget, Store};
 
 use super::{Expression, Given, PointCode};
 use crate::Time;
@@ -213,8 +213,9 @@ fn whatever_is_typed_ends_soon_with_an_answer_or_a_reason() {
     };
     let (expressions, codes) = (&real("expressions", "text"), &real("point-code", "code"));
     let folder = tempfile::tempdir().unwrap();
-    let store = &Store::new(folder.path().into(), 1 << 28);
-    let jobs = &Jobs::new(1);
+    let budget = Budget::new(1 << 28);
+    let store = &Store::new(folder.path().into(), false, &budget, 1 << 40, |_| None);
+    let jobs = &Jobs::new(1, &budget);
     let answers: Vec<[u64; 4]> = std::thread::scope(|all| {
         let one = |thread: u64| {
             let (to, from) = channel();

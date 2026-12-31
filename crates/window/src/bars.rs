@@ -472,6 +472,7 @@ impl Inside {
         right.x = left.x;
         self.errors_button(ui, &mut right);
         if self.chosen.is("statistics") {
+            self.memory_button(ui, &mut right);
             let said = self.statistics();
             let w = ui.width(&said, Face::Mono, t::SMALL).min(right.w);
             ui.label(right.cut_right(w), &said, Face::Mono, t::SMALL, t::TEXT_FAINT);
@@ -540,13 +541,6 @@ impl Inside {
         {
             said.push(count(facts.points as usize, "point"));
             said.push(count(facts.faces as usize, "face"));
-        }
-        let held = self.desk.engine().held() as f64 / f64::from(1 << 20);
-        if held >= 1.0 {
-            said.push(match held {
-                ..1000.0 => format!("{held:.0} MB of results"),
-                _ => format!("{:.1} GB of results", held / 1024.0),
-            });
         }
         said.join("   ")
     }

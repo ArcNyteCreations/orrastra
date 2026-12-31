@@ -172,7 +172,7 @@ impl Inside {
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
-                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid());
+                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 if views.len() > 1 && i == self.look.at {
                     ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
                 }

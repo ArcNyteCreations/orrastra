@@ -75,8 +75,8 @@ impl Upstream<'_> {
                 true => here.inputs.iter().map(|(_, s, _)| made[&s.key].clone()).collect(),
                 false => vec![],
             };
-            let did = self.engine.work(&here, &inputs, self.bench);
-            let did = did.map_err(|why| anyhow!("{}: {why}", here.node))?;
+            let did = self.engine.work_out(&here, &inputs, self.bench);
+            let did = did.map_err(|why| anyhow!(why).context(here.node.to_string()))?;
             self.engine.keep(here.key, &did);
             made.insert(here.key, did);
         }

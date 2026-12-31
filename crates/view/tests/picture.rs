@@ -511,6 +511,38 @@ fn a_shape_goes_through_what_is_not_here_yet() {
     );
 }
 
+/// One geometry that can't be drawn used to hold back all others, at every later change.
+#[test]
+fn what_cant_be_drawn_holds_nothing_back() {
+    let desk = Desk::open(|| {});
+    let mut scene = crowd();
+    let text = r#"{"name": "instance", "type": "string", "text": "seven"}"#;
+    scene.set_node("odd", shape("attribute_create", text));
+    scene.add_wire(Wire::new("many", "geometry", "odd", "geometry"));
+    scene.set_object("odd", Object::new("odd", Some("odd")));
+    scene.set_object("box", Object::new("box", Some("box")));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert!(parts.places.contains_key("box") && !parts.places.contains_key("odd"));
+    assert_eq!(parts.less, [0, 1]);
+}
+
+/// A copy scaled to nothing one way is not there, neither for the eye nor for a click, as an object is.
+#[test]
+fn flat_copies_are_not_there() {
+    let desk = Desk::open(|| {});
+    let copies = |scale: &str| {
+        let scale = format!(r#"{{"scale": {scale}, "rotation": [20, 30, 40]}}"#);
+        let nodes = [
+            ("one", "grid", r#"{"rows": 2, "columns": 2}"#),
+            ("box", "box_mesh", "{}"),
+            ("all", "instance_on_points", scale.as_str()),
+        ];
+        let scene = wired(&nodes, &["one.geometry all.points", "box.geometry all.things"]);
+        made(&desk, &scene, &Parts::default()).0.all.len()
+    };
+    assert_eq!([copies("[1, 1, 0]"), copies("[1, 1, 0.001]")], [0, 1]);
+}
+
 /// Shapes of every kind, moved, turned, cut and joined, and where the old app says rays meet them (tests/old-app/shapes.py).
 #[test]
 fn shapes_are_where_the_old_app_has_them() {

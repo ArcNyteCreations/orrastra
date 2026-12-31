@@ -2054,6 +2054,7 @@ name = "orrastra-jobs"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "orrastra-store",
 ]
 
 [[package]]
@@ -2099,7 +2100,10 @@ dependencies = [
  "anyhow",
  "blake3",
  "bytemuck",
+ "getrandom",
+ "libc",
  "tempfile",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 
@@ -2130,6 +2134,7 @@ dependencies = [
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-slang",
+ "orrastra-store",
 ]
 
 [[package]]
@@ -2145,6 +2150,7 @@ dependencies = [
  "orrastra-ui",
  "orrastra-view",
  "png",
+ "tempfile",
 ]
 
 [[package]]

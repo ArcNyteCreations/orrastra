@@ -5,6 +5,7 @@
 mod bars;
 mod form;
 mod list;
+mod memory;
 mod messages;
 mod navigate;
 mod nodes;
@@ -39,6 +40,7 @@ use crate::side::title;
 
 use form::Form;
 use list::List;
+use memory::Memory;
 pub use messages::Cards;
 use messages::{Help, Said};
 use nodes::Nodes;
@@ -163,6 +165,7 @@ struct Inside {
     next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
     /// The list of undo steps is on screen.
     listing: bool,
+    memory: Memory,
     script: String,
     side: f32,
     /// How much of the side the scene list has.
@@ -302,6 +305,8 @@ impl<T: Send + Sync + 'static> Worked<T> {
                         waker.used(old);
                         waker.wake();
                     }
+                    // what was lost on the disk is made again, and then this is done anew
+                    Err(e) if waker.engine().mend(&e) => {}
                     Err(e) => waker.tell(&format!("{e:#}"), true),
                 }
             },
@@ -372,6 +377,7 @@ impl Window {
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
                 listing: false,
+                memory: Memory::default(),
                 script: script::FIRST.into(),
                 side: 320.0,
                 list_part: 0.42,

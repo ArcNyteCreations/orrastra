@@ -3,6 +3,7 @@
 //! list of them at the end. Without a list, because the pack still grows or is damaged, the heads say what is there. A head
 //! has a check of its own and is written after what it tells of, so one that is right means a whole block.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -10,9 +11,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 use crate::Sum;
-use crate::pack::{read_at, write_at};
 
 const START: &[u8; 8] = b"orrpack1";
+/// Where the first block goes.
+pub(crate) const FIRST: u64 = START.len() as u64;
 const END: &[u8; 8] = b"orrlist1";
 const HEAD: usize = 56; // the length, the length in the file, the sum, and a check of these three
 const TAIL: usize = 48; // where the list begins, its sum, END
@@ -54,7 +56,8 @@ impl PackFile {
         let mut list = vec![];
         for block in blocks {
             let (sum, bytes) = block?;
-            let place = write_block(&file, at, &sum, bytes.as_ref())?;
+            let bytes = bytes.as_ref();
+            let place = write_block(&file, at, &sum, bytes.len() as u64, &squeezed(bytes))?;
             list.push((sum, place));
             at = place.end();
         }
@@ -72,7 +75,7 @@ impl PackFile {
         );
         let places = match listed(&file, long) {
             Some(places) => places,
-            None => scan(&file, START.len() as u64, long)?.0.into_iter().collect(),
+            None => scan(&file, FIRST, long)?.0.into_iter().collect(),
         };
         Ok(PackFile { file, places })
     }
@@ -103,22 +106,23 @@ impl PackFile {
 /// Makes an empty file a pack. Gives where the first block goes.
 pub(crate) fn begin(file: &File) -> Result<u64> {
     write_at(file, START, 0)?;
-    Ok(START.len() as u64)
+    Ok(FIRST)
 }
 
-/// Writes a block, compressed when that saves a tenth: what is hardly smaller is only slower to read. The next one goes to the
-/// place's end. Not forced to the disk.
-pub(crate) fn write_block(file: &File, at: u64, sum: &Sum, bytes: &[u8]) -> Result<Place> {
-    ensure!(bytes.len() as u64 <= BIGGEST, "a block is too big");
-    let small = zstd::bulk::compress(bytes, 1)?;
-    let stored = if small.len() < bytes.len() / 10 * 9 {
-        &small[..]
-    } else {
-        bytes
-    };
+/// The bytes as they are stored: compressed when that saves a tenth, for what is hardly smaller is only slower to read.
+pub(crate) fn squeezed(bytes: &[u8]) -> Cow<'_, [u8]> {
+    match zstd::bulk::compress(bytes, 1) {
+        Ok(small) if small.len() < bytes.len() / 10 * 9 => Cow::Owned(small),
+        _ => Cow::Borrowed(bytes),
+    }
+}
+
+/// Writes a block of `long` bytes that were [`squeezed`]. The next one goes to the place's end. Not forced to the disk.
+pub(crate) fn write_block(file: &File, at: u64, sum: &Sum, long: u64, stored: &[u8]) -> Result<Place> {
+    ensure!(long <= BIGGEST, "a block is too big");
     let place = Place {
         at: at + HEAD as u64,
-        long: bytes.len() as u64,
+        long,
         stored: stored.len() as u64,
     };
     write_at(file, stored, place.at)?;
@@ -203,7 +207,7 @@ fn number(bytes: &[u8]) -> u64 {
 }
 
 /// What the list at the end says. None when there is none, or it is damaged.
-fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
+pub(crate) fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
     let mut tail = [0; TAIL];
     let end = long.checked_sub(TAIL as u64)?;
     read_at(file, &mut tail, end).ok()?;
@@ -216,10 +220,8 @@ fn listed(file: &File, long: u64) -> Option<HashMap<Sum, Place>> {
     if Sum::of(&list).0 != tail[8..40] {
         return None;
     }
-    let (rows, _) = list.as_chunks::<{ 8 + HEAD }>();
-    rows.iter()
-        .map(|row| Place::of(&row[8..], number(&row[..8]), from))
-        .collect()
+    let rows = list.as_chunks::<{ 8 + HEAD }>().0.iter();
+    rows.map(|row| Place::of(&row[8..], number(&row[..8]), from)).collect()
 }
 
 /// The packs in a folder, by name, or why one can't be read.
@@ -232,6 +234,40 @@ pub fn packs(folder: &Path) -> Result<Vec<(PathBuf, Result<PackFile>)>> {
     all.retain(|p: &PathBuf| p.extension().is_some_and(|e| e == "pack"));
     all.sort();
     Ok(all.into_iter().map(|p| (p.clone(), PackFile::open(&p))).collect())
+}
+
+#[cfg(unix)]
+pub(crate) fn write_at(file: &File, bytes: &[u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, at)
+}
+
+#[cfg(unix)]
+pub(crate) fn read_at(file: &File, bytes: &mut [u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
+}
+
+#[cfg(windows)]
+pub(crate) fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_write(file, bytes, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        (bytes, at) = (&bytes[n..], at + n as u64);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn read_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_read(file, bytes, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        (bytes, at) = (&mut bytes[n..], at + n as u64);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

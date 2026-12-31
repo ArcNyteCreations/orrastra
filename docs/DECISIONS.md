@@ -46,6 +46,8 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
 - **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
 - **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
+- **Results on the disk are packs and a small log, no database** (stage 2). They are compressed with zstd at its quickest, and only when that saves a tenth: plain numbers hardly get smaller.
+- **Clearing the cache leaves 15% of the drive free, or 50 GB where that is less, but what is needed right now may use more** (stage 2), down to the last 1 GB. Stopping someone's work on a drive that is 86% full helps nobody.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
@@ -84,7 +86,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   thickness of what is between, or let it count only where the two surfaces meet at an angle.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
-- **Programs for the card are made when the window opens** (those of X-ray when it is first on), by the thread that draws, and not kept on disk. Jobs and a cache come when there are enough to wait for.
+- **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
