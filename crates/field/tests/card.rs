@@ -2,6 +2,11 @@
 //! The card finds the same surface through its cells as working out every step does. This is what keeps a cut from
 //! vanishing, or an edge from getting soft, when only a few steps are looked at.
 
+#[allow(dead_code)]
+mod dice;
+#[allow(dead_code)]
+mod edges;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -463,4 +468,106 @@ fn a_sheet_without_thickness_faces_the_eye() {
         let twin = recipe.hit(ray[0], ray[1]).unwrap();
         assert!(dot(twin.normal, ray[1]) < -0.99, "{ray:?}: {twin:?}");
     }
+}
+
+/// Bevels of picked edges, outside and inside ones, round and flat, with every kind of corner on a block with a raised piece and a pocket.
+#[test]
+fn a_bevel_is_the_same_on_the_card() {
+    use edges::{beveled, cube, joined};
+    use orrastra_field::{Gauge, Operation};
+    let programs = Programs::new();
+    let mut dice = Dice(5);
+    let block = cube([0.0; 3], [0.1, 0.07, 0.04], "block");
+    let raised = cube([-0.04, 0.0, 0.05], [0.03, 0.04, 0.03], "raised");
+    let pocket = cube([0.05, 0.0, 0.04], [0.03, 0.04, 0.02], "pocket");
+    let sharp = joined(&block, vec![raised], Operation::Union, "raise");
+    let sharp = joined(&sharp, vec![pocket], Operation::Subtract, "cut");
+    let up = |x: f64, y: f64, z: f64, from: [f64; 3]| ([x, y, z], [x + from[0], y + from[1], z + from[2]]);
+    let all = [
+        up(0.0, -0.07, 0.04, [0.0, -0.3, 0.4]),
+        up(0.1, 0.0, 0.04, [0.3, 0.0, 0.4]),
+        up(0.1, 0.07, 0.0, [0.3, 0.4, 0.0]),
+        up(-0.04, -0.04, 0.08, [0.0, -0.3, 0.4]),
+        up(-0.01, 0.0, 0.08, [0.3, 0.0, 0.4]),
+        up(-0.04, -0.04, 0.04, [0.0, -0.3, 0.4]),
+        up(-0.07, 0.0, 0.04, [-0.3, 0.0, 0.4]),
+        up(0.05, 0.04, 0.02, [0.0, -0.1, 0.4]),
+        up(0.05, 0.04, 0.04, [0.0, -0.02, 0.4]),
+    ];
+    let (mut same, mut off, mut faces) = (0, 0, 0);
+    for n in 0..12 {
+        let size = f64::from(dice.roll(0.002, 0.012));
+        let want = if n % 2 == 0 {
+            edges::round(size)
+        } else {
+            edges::flat(size)
+        };
+        let some: Vec<_> = all.into_iter().filter(|_| dice.one_in(2)).collect();
+        let (shape, made) = beveled(&sharp, &some, want, "bevel");
+        let mut recipe = Recipe::default();
+        let solid = |half: [f32; 3], at| Solid {
+            place: Place::on(at, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            outline: Outline::Box,
+            half: [half[0], half[1]],
+            corner: Edge::SHARP,
+            low: -half[2],
+            high: half[2],
+            low_edge: Edge::SHARP,
+            high_edge: Edge::SHARP,
+            wall: 0.0,
+            copies: 1,
+            spacing: 0.0,
+            block: false,
+        };
+        let mut put = |solid, join| {
+            let seam = Edge::SHARP;
+            recipe.steps.push(Step { solid, join, seam });
+        };
+        put(solid([100.0, 70.0, 40.0], [0.0; 3]), Join::Add);
+        put(solid([30.0, 40.0, 30.0], [-40.0, 0.0, 50.0]), Join::Add);
+        put(solid([30.0, 40.0, 20.0], [50.0, 0.0, 40.0]), Join::Cut);
+        for (outside, join) in [(false, Join::Add), (true, Join::Cut)] {
+            for bevel in made.all.iter().filter(|b| b.outside == outside) {
+                let (middle, points) = bevel.bevel.points(1e3);
+                let (first, many) = (recipe.points.len() as u32, points.len() as u32);
+                recipe.points.extend(points);
+                let solid = Solid {
+                    outline: Outline::Bevel { first, many },
+                    ..solid([0.0; 3], middle.map(|x| (x * 1e3) as f32))
+                };
+                let seam = Edge::SHARP;
+                recipe.steps.push(Step { solid, join, seam });
+            }
+        }
+        let rays: Vec<[V3; 2]> = (0..RAYS)
+            .map(|i| {
+                let near = some[i % some.len()].0.map(|x| (x * 1e3) as f32);
+                let to = add(near, scale(dice.way(), dice.roll(0.0, 40.0)));
+                let from = scale(dice.way(), 400.0);
+                [from, unit(sub(to, from))]
+            })
+            .collect();
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for (ray, met) in rays.iter().zip(meet(&programs, &recipe, &rays)) {
+            let want = recipe.hit(ray[0], ray[1]);
+            if met.far < 0.0 || want.is_none_or(|w| (w.far - met.far).abs() > 0.01) {
+                off += usize::from((met.far < 0.0) != want.is_none());
+                continue;
+            }
+            same += 1;
+            let at = add(ray[0], scale(ray[1], met.far)).map(|x| f64::from(x) * 1e-3);
+            let v = probe.value(at);
+            assert!(v.abs() < 4e-6, "{n}: {met:?} is {v} off the shape");
+            faces += usize::from(matches!(
+                recipe.steps[met.step as usize].solid.outline,
+                Outline::Bevel { .. }
+            ));
+        }
+    }
+    println!("{same} the same, {off} not, {faces} on bevels");
+    assert!(
+        off * 1000 < same && faces > 2000,
+        "{off} of {same} differ, {faces} on bevels"
+    );
 }

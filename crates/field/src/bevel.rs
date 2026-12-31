@@ -131,6 +131,14 @@ fn with([x, y, z]: P3, w: f64) -> Row<f64> {
 }
 
 impl Bevel {
+    /// For the steps of a [`crate::Recipe`]: the middle of it, and what [`crate::Outline::Bevel`] goes through, with all lengths times `by`.
+    pub fn points(&self, by: f64) -> (P3, Vec<crate::Point>) {
+        let ([low, high], middle) = (self.bounds(), self.middle());
+        let corners = [low, high].map(|p| with(scale(sub(p, middle), by), 0.0));
+        let rows = corners.into_iter().chain(self.rows(middle, by));
+        (middle, rows.map(|row| row.map(|x| x as f32)).collect())
+    }
+
     /// The box around it.
     pub(crate) fn bounds(&self) -> [P3; 2] {
         let [far, more] = self.reach();

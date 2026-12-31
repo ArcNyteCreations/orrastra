@@ -405,10 +405,7 @@ impl Twin {
     ) -> Result<Vec<(f64, P3, Option<Reached>)>, Gone> {
         let mut parts = vec![];
         for face in &handle.of {
-            match find.of.find(face) {
-                Ok(found) => parts.push(found),
-                Err(gone) => return Err(gone),
-            }
+            parts.push(find.of.find(face)?);
         }
         // each way of each part with each of the others
         let mut sets: Vec<(Option<Arc<Route>>, Vec<Side>)> = vec![(None, vec![])];

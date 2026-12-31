@@ -89,6 +89,23 @@ pub enum Outline {
         first: u32,
         many: u32,
     },
+    /// Not pulled either: a bevel along one edge, as [`crate::Bevel::points`] gives it.
+    Bevel {
+        first: u32,
+        many: u32,
+    },
+}
+
+impl Outline {
+    /// Which of the recipe's points it goes through: the first, and how many.
+    pub fn points(self) -> [u32; 2] {
+        match self {
+            Outline::Drawn { first, many } | Outline::Tube { first, many } | Outline::Bevel { first, many } => {
+                [first, many]
+            }
+            _ => [0; 2],
+        }
+    }
 }
 
 /// Where a drawn outline or a tube goes, as seen from the solid's place. The last number is a tube's radius there.
@@ -126,6 +143,9 @@ impl Solid {
         if let Outline::Tube { .. } = self.outline {
             return tube([x, y, z], self.points(points));
         }
+        if let Outline::Bevel { .. } = self.outline {
+            return crate::bevel::value(&self.points(points)[2..], [x, y, z]);
+        }
         if self.copies > 1 && !matches!(self.outline, Outline::Drawn { .. }) {
             x -= self.spacing * (x / self.spacing).round().clamp(0.0, (self.copies - 1) as f32);
         }
@@ -152,13 +172,18 @@ impl Solid {
     }
 
     fn points<'a>(&self, all: &'a [Point]) -> &'a [Point] {
-        match self.outline {
-            Outline::Drawn { first, many } | Outline::Tube { first, many } => &all[first as usize..][..many as usize],
-            _ => &[],
-        }
+        let [first, many] = self.outline.points();
+        &all[first as usize..][..many as usize]
     }
 
     pub(crate) fn bounds(&self, points: &[Point]) -> (V3, V3) {
+        if let (Outline::Bevel { .. }, [low, high, ..]) = (self.outline, self.points(points)) {
+            let middle = self.place.outside(std::array::from_fn(|i| 0.5 * (low[i] + high[i])));
+            let [x, y, out] = [self.place.x, self.place.y, self.place.out].map(|v| v.map(f32::abs));
+            let half: V3 = std::array::from_fn(|i| 0.5 * (high[i] - low[i]));
+            let reach = add(add(scale(x, half[0]), scale(y, half[1])), scale(out, half[2]));
+            return (sub(middle, reach), add(middle, reach));
+        }
         let around = self.points(points).iter().flat_map(|&[x, y, z, r]| {
             let more = 0.5 * self.wall;
             match self.outline {

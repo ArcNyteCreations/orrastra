@@ -58,7 +58,7 @@ pub struct Step {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     pub steps: Vec<Step>,
-    /// What [`Outline::Drawn`] and [`Outline::Tube`] go through.
+    /// What [`Outline::Drawn`], [`Outline::Tube`] and [`Outline::Bevel`] go through.
     pub points: Vec<Point>,
 }
 
@@ -123,6 +123,12 @@ impl Recipe {
                 Join::Cut if r > 0.0 => step.seam.both(v, -c),
                 Join::Cut => v.max(-c),
             };
+            // and one beside a bevel can be that much nearer than its value says
+            let c = if let Outline::Bevel { .. } = step.solid.outline {
+                c * std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                c
+            };
             clear = match step.join {
                 // the foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one
                 Join::Add => {
@@ -163,7 +169,12 @@ impl Recipe {
             (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
         }
         // how much faster than the distance the value can grow (`grown` in field.slang)
-        let grows = self.steps.iter().fold(1.0f32, |v, s| match s.seam {
+        let bevels = self
+            .steps
+            .iter()
+            .any(|s| matches!(s.solid.outline, Outline::Bevel { .. }));
+        let first = if bevels { std::f32::consts::SQRT_2 } else { 1.0 };
+        let grows = self.steps.iter().fold(first, |v, s| match s.seam {
             Edge { size: 0.0, .. } => v,
             Edge { flat: true, .. } => v.max((v + 1.0) * std::f32::consts::FRAC_1_SQRT_2),
             _ => (v * v + 1.0).sqrt(),
@@ -207,12 +218,8 @@ impl Recipe {
 
     /// The points of a step's outline.
     fn drawn_by(&self, step: &Step) -> &[Point] {
-        match step.solid.outline {
-            Outline::Drawn { first, many } | Outline::Tube { first, many } => {
-                &self.points[first as usize..][..many as usize]
-            }
-            _ => &[],
-        }
+        let [first, many] = step.solid.outline.points();
+        &self.points[first as usize..][..many as usize]
     }
 
     /// A box round every spot where the surface can differ from `old`'s. None when nothing does.
@@ -320,13 +327,14 @@ impl Step {
             Outline::Box => 0,
             Outline::Circle => 1,
             Outline::Sides(n) => n.clamp(3, 64),
+            Outline::Bevel { .. } => 253,
             Outline::Drawn { .. } => 254,
             Outline::Tube { .. } => 255,
         };
         let [first, second] = match outline {
             Outline::Sides(_) => [half[0], (std::f32::consts::PI / sides as f32).cos()],
-            Outline::Drawn { first, many } | Outline::Tube { first, many } => [first as f32, many as f32],
-            _ => half,
+            Outline::Box | Outline::Circle => half,
+            other => other.points().map(|n| n as f32),
         };
         let bits = [
             self.join == Join::Cut,

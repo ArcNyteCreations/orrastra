@@ -175,6 +175,17 @@ impl Making {
                 let (what, at) = self.tube(sweep, spot)?;
                 alone(what, at)
             }
+            ShapeKind::Bevel(bevel) => {
+                let (middle, points) = bevel.points(spot.size * MM);
+                let (first, many) = (self.points.len() as u32, points.len() as u32);
+                self.points.extend(points);
+                let outline = Outline::Bevel { first, many };
+                let solid = Solid {
+                    outline,
+                    ..solid(spot, 0.0)
+                };
+                alone(What::Solid(solid), spot.outside(middle))
+            }
             ShapeKind::Changed { of, change } => match change {
                 Change::Material(material) => {
                     let mut all = self.groups(of, spot, deep + 1);
@@ -317,7 +328,9 @@ impl Making {
     pub fn recipe(&self, steps: &[Step]) -> Recipe {
         let (mut steps, mut points) = (steps.to_vec(), vec![]);
         for step in &mut steps {
-            if let Outline::Drawn { first, many } | Outline::Tube { first, many } = &mut step.solid.outline {
+            if let Outline::Drawn { first, many } | Outline::Tube { first, many } | Outline::Bevel { first, many } =
+                &mut step.solid.outline
+            {
                 let own = &self.points[*first as usize..][..*many as usize];
                 *first = points.len() as u32;
                 points.extend(own);

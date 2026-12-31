@@ -3,6 +3,7 @@
 // src/solid.rs, which say what the names mean; tests/card.rs holds the two together.
 module field;
 import solids;
+import bevel;
 
 public struct Step
 {
@@ -15,7 +16,7 @@ public struct Step
 }
 
 static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW = 0x800, FLAT_HIGH = 0x1000, BLOCK = 0x2000;
-static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
+static const uint BEVEL = 253, DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
 static const float SPILL = 0.2;  // what a cell says holds a little outside it too, up to this share of its side
@@ -56,9 +57,10 @@ float solid(Field f, Step* s, float3 p)
     float3 d = p - s.at;
     float3 l = float3(dot(d, s.x), dot(d, s.y), dot(d, s.out));
     uint sides = s.bits & 0xFF;
-    float4* points = (float4*)(f.steps + f.many) + (sides >= DRAWN ? uint(s.half_x) : 0);
+    float4* points = (float4*)(f.steps + f.many) + (sides >= BEVEL ? uint(s.half_x) : 0);
     float v;
     if (sides == TUBE) v = tube(l, points, uint(s.half_y));
+    else if (sides == BEVEL) v = bevel(points + 2, l, FAR);   // the first two are the box around it
     else
     {
         if (s.copies > 1.0) l.x -= s.spacing * clamp(round(l.x / s.spacing), 0.0, s.copies - 1.0);
@@ -87,17 +89,19 @@ float solid(Field f, Step* s, float3 p)
 // y: how far around there is surely nothing, a little too small at seams. Rays go by it.
 float2 join(Step* s, float2 v, float c)
 {
+    float near = (s.bits & 0xFF) == BEVEL ? c * ROOT : c;
     bool cut = (s.bits & CUT) != 0, flat_ = (s.bits & FLAT_SEAM) != 0;
     float r = s.seam;
-    if (cut) return float2(r > 0.0 ? both(v.x, -c, r, flat_) : max(v.x, -c), max(v.y, -c));
+    if (cut) return float2(r > 0.0 ? both(v.x, -c, r, flat_) : max(v.x, -c), max(v.y, -near));
     // The foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one.
-    return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, c), max(min(v.y, c) - 0.5 * r, max(v.y, c) - r)));
+    return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, near), max(min(v.y, near) - 0.5 * r, max(v.y, near) - r)));
 }
 
-// A solid's value grows as fast as the distance. Where two surfaces run side by side a seam adds the two up: a round one
+// A solid's value grows as fast as the distance, that of a bevel root 2 times as fast. Where two surfaces run side by side a seam adds the two up: a round one
 // to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at most 2.42.
 float grown(Step* s, float v)
 {
+    if ((s.bits & 0xFF) == BEVEL) v = max(v, 1.0 / ROOT);
     if (s.seam <= 0.0) return v;
     return (s.bits & FLAT_SEAM) != 0 ? max(v, (v + 1.0) * ROOT) : sqrt(v * v + 1.0);
 }
@@ -129,7 +133,7 @@ public void sort_cell(Field f, uint3 at)
 {
     Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
     float3 middle = f.low + (float3(at) + 0.5) * f.size;
-    float reach = (0.8660255 + SPILL) * f.size + 1.0e-3;
+    float around = (0.8660255 + SPILL) * f.size + 1.0e-3;
     // How far from a surface something can still change it, now or through a later seam. Beyond its size a rounded seam
     // does nothing; a flat one still raises values where both surfaces are up to 1 / (2 - sqrt(2)) sizes away.
     float deep = 0.0;
@@ -144,7 +148,7 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(f, s, middle);
+        float c = solid(f, s, middle), reach = (s.bits & 0xFF) == BEVEL ? around / ROOT : around;
         clear = join(s, clear, c);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
@@ -173,18 +177,16 @@ float3 slope(Field f, Cell* cell, float3 p, float3 way)
     const float H = 0.02;
     float2 k = float2(1.0, -1.0);
     looks += 4;
-    float2 a = cell.start, b = a, c = a, d = a;
+    float3 to[4] = { k.xyy, k.yyx, k.yxy, k.xxx };
+    float2 start = cell.start, four[4] = { start, start, start, start };
     for (uint w = 0; w < WORDS; w++)
         for (uint left = cell.steps[w]; left != 0; left &= left - 1)
         {
             solids += 4;
             Step* s = f.steps + w * 32 + firstbitlow(left);
-            a = join(s, a, solid(f, s, p + k.xyy * H));
-            b = join(s, b, solid(f, s, p + k.yyx * H));
-            c = join(s, c, solid(f, s, p + k.yxy * H));
-            d = join(s, d, solid(f, s, p + k.xxx * H));
+            for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid(f, s, p + to[i] * H));
         }
-    float3 up = k.xyy * a.x + k.yyx * b.x + k.yxy * c.x + k.xxx * d.x;
+    float3 up = to[0] * four[0].x + to[1] * four[1].x + to[2] * four[2].x + to[3] * four[3].x;
     return dot(up, up) > 1.0e-8 ? normalize(up) : -way;
 }
 
