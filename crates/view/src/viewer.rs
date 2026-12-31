@@ -198,6 +198,8 @@ struct Settles {
     coarse: u32,
     /// Anything finer doesn't fit.
     least: u32,
+    /// Into the card's memory, that is. Else it would take too long to draw.
+    is_full: bool,
     /// How much plainer the shapes are while they change. See [`SOON`].
     plainer: u32,
     /// All of what is drawn is there.
@@ -743,7 +745,11 @@ impl Viewer {
         self.images[view].push(held);
         let coarsest = self.settles.iter().map(|s| s.coarse).max().unwrap_or(0);
         let left_out = self.settles.iter().map(|s| s.left_out).sum();
-        self.pool.say(Chooser::STEP.powi(coarsest as i32), left_out);
+        let is_full = self
+            .settles
+            .iter()
+            .any(|s| s.is_full && (s.coarse > 0 || s.left_out > 0));
+        self.pool.say(Chooser::STEP.powi(coarsest as i32), is_full, left_out);
         Ok(())
     }
 
@@ -790,6 +796,7 @@ impl Viewer {
                 next: None,
                 coarse: 0,
                 least: 0,
+                is_full: false,
                 plainer: 0,
                 whole: false,
                 waits: false,
@@ -819,7 +826,7 @@ impl Viewer {
             let coarse = settles.coarse + settles.plainer + moves.unwrap_or(0);
             let room = (!is_last).then_some(room);
             let now = self.pool.choice + 1;
-            let (mut lacks, mut over, mut softer) = (vec![], false, false);
+            let (mut lacks, mut over, mut is_full, mut softer) = (vec![], false, false, false);
             while let Some((next, since)) = &settles.next {
                 let next = Shown {
                     parts: next.clone(),
@@ -828,7 +835,7 @@ impl Viewer {
                 let mut choice = Chooser::new(&mut self.pool, &sight, coarse, room);
                 choice.all(&next, |part| settles.changes(part));
                 // then it needs coarser shapes than the old one, and those have to be there too
-                over = choice.over;
+                (over, is_full) = (choice.over, choice.is_full);
                 (_, lacks) = choice.done();
                 let lack: u64 = lacks.iter().map(Wanted::bytes).sum();
                 if !over && lack > SOON && moves.is_some() && settles.plainer < PLAINEST {
@@ -857,6 +864,7 @@ impl Viewer {
             choice.thin = shown.xray.is_some();
             choice.all(drawn, |_| true);
             if over || choice.over {
+                settles.is_full = is_full || choice.is_full;
                 settles.coarse += 1;
                 settles.least = settles.coarse;
                 continue;
@@ -869,6 +877,7 @@ impl Viewer {
                 let mut finer = Chooser::new(&mut self.pool, &sight, coarse - 1, room);
                 finer.all(drawn, |_| true);
                 if finer.over {
+                    settles.is_full = finer.is_full;
                     settles.least = settles.coarse;
                 } else {
                     settles.coarse -= 1;
@@ -891,12 +900,14 @@ impl Viewer {
                 if is_last {
                     settles.go_on(&shown.parts);
                 } else {
+                    settles.is_full = true;
                     settles.coarse += 1;
                     settles.least = settles.coarse;
                 }
                 continue;
             }
             settles.left_out = if fits { 0 } else { many };
+            settles.is_full |= !fits;
             settles.waits |= fits;
             if !came {
                 return Ok(chosen);

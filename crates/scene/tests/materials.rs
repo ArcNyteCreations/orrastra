@@ -270,3 +270,26 @@ fn a_default_brings_its_layers() {
         assert_eq!(paint.stuff().unwrap().id, "steel", "{object}");
     }
 }
+
+/// A material that comes from another scene is the one here only if the nodes that make it have the same keys.
+#[test]
+fn keys_tell_materials_apart() {
+    let scene = |to: &str| {
+        let text = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+            "nodes": {"b": {"type": "field_box"}, "l": {"type": "look_lobe", "action": "act"}}, "links": [],
+            "objects": {"a": {"node": "b", "material": "m"}},
+            "materials": {"m": {"look": {"nodes": {"surface": "l.shader"}}}},
+            "actions": {"act": {"channels": {"strength": {"keys": [[1, 0.0], [24, TO]]}}}}}}"#;
+        Scene::read(&text.replace("TO", to)).unwrap()
+    };
+    for (to, many) in [("1.0", 1), ("9.0", 2)] {
+        let mut into = scene("1.0");
+        let piece = scene(to).piece(&["a".into()], &["b".into()], &[]);
+        let new = piece
+            .ids()
+            .into_iter()
+            .map(|id| (id.clone(), format!("{id}_new").as_str().into()));
+        into.take_in(&piece.with_ids(&new.collect()));
+        assert_eq!(into.materials().iter().count(), many, "{to}");
+    }
+}

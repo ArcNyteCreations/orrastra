@@ -566,7 +566,11 @@ fn cards_that_are_kept_look_like_new_ones() {
     let cards = [s.head(0), s.head(2)];
     let same = |s: &mut Stage, what: &str| {
         s.until(|_| true);
-        let quads = |p: orrastra_window::Picture| format!("{:?}", p.frame().quads);
+        // but for the bar at the bottom: it says what is held of memory, and that never rests
+        let quads = |p: orrastra_window::Picture| {
+            let all = p.frame().quads.iter().filter(|q| q.rect[1] < 1560.0);
+            all.map(|q| format!("{q:?}")).collect::<Vec<_>>()
+        };
         let kept = quads(s.step(vec![]));
         s.listens = true;
         let new = quads(s.step(vec![]));

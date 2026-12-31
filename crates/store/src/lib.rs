@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use anyhow::{Context, Result};
 
 pub use budget::{Budget, NoRoom, Share, TooMuch};
-pub use card::{CardMemory, CardShare, CardUse};
+pub use card::{CardMemory, CardShare, CardUse, Short};
 use disk::{Disk, Used};
 pub use pack_file::{PackFile, packs};
 use shelf::Kept;
@@ -271,7 +271,7 @@ impl Store {
     pub fn use_now(&self) -> Use {
         let budget = &self.0.budget;
         Use {
-            memory: budget.blocks() + budget.shares(),
+            memory: budget.held(),
             most_memory: budget.most(),
             disk: self.0.disk.used(),
             most_disk: self.0.disk.most(),
@@ -285,10 +285,15 @@ impl Store {
         self.0.disk.has_room()
     }
 
+    /// Sees that a block is on the disk.
+    pub fn write(&self, block: &Block) -> Result<()> {
+        block.0.write()
+    }
+
     /// Keeps a result for the next time: what is told about it in `record`, and the blocks that tells of.
     pub fn keep<'a>(&self, key: &[u8; 32], record: &[u8], blocks: impl Iterator<Item = &'a Block>) -> Result<()> {
         for block in blocks {
-            block.0.write()?;
+            self.write(block)?;
         }
         let sum = Sum::of(record);
         let _there = self.0.disk.write(&sum, record)?;
