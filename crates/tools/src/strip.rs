@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The strip: the settings of a command, one control each. The same one shows for a tool that runs, for the last thing done and
+//! for a finished step. It knows which of them it is of, so nobody else has to.
+
+use orrastra_core::{Ask, State, names_things};
+use orrastra_scene::{Map, Name, Setting, Value};
+
+use crate::Input;
+
+#[derive(Clone, Debug)]
+pub struct Strip {
+    pub of: Of,
+    pub title: Name,
+    pub controls: Vec<Control>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Of {
+    /// A tool that runs.
+    Drag,
+    /// The last thing done, as long as the scene is of this version.
+    Last(u64),
+    /// The node of a finished step.
+    Step(Name),
+}
+
+/// One setting.
+#[derive(Clone, Debug)]
+pub struct Control {
+    pub setting: Setting,
+    pub value: Value,
+    /// Turns it on while the tool runs.
+    pub key: Option<&'static str>,
+    /// The hand moves it now.
+    pub moves: bool,
+    /// A number was typed for it.
+    pub typed: bool,
+}
+
+/// What to do when a control was turned.
+#[derive(Clone, Debug)]
+pub enum Turned {
+    /// Tell the tool that runs.
+    Tool(Input),
+    /// Give this command.
+    Ask(Ask),
+}
+
+impl Control {
+    fn plain(setting: &Setting, value: Value) -> Control {
+        Control {
+            setting: setting.clone(),
+            value,
+            key: None,
+            moves: false,
+            typed: false,
+        }
+    }
+}
+
+impl Strip {
+    /// Of the last thing done. None when it can't be done over.
+    pub fn of_last(state: &State) -> Option<Strip> {
+        let last = state.last.as_ref()?;
+        let control = |setting: &Setting| {
+            // what was left out has nothing to go on from
+            let value = last.args.0.get(&setting.id).filter(|v| **v != Value::Null)?;
+            (!names_things(setting)).then(|| Control::plain(setting, value.clone()))
+        };
+        Some(Strip {
+            of: Of::Last(state.version),
+            title: last.command.name.into(),
+            controls: last.command.inputs.iter().filter_map(control).collect(),
+        })
+    }
+
+    /// Of a step that is there, by its node.
+    pub fn of_step(state: &State, node: &Name) -> Option<Strip> {
+        let found = state.scene.nodes().get(node)?;
+        let kind = state.scene.kind(found)?;
+        let value = |s: &Setting| found.setting(&s.id).unwrap_or(&s.default).clone();
+        Some(Strip {
+            of: Of::Step(node.clone()),
+            title: kind.name.clone(),
+            controls: kind.settings.iter().map(|s| Control::plain(s, value(s))).collect(),
+        })
+    }
+
+    /// Whether it still shows what is there. When not, it closes: something newer changed the scene.
+    pub fn is_current(&self, state: &State) -> bool {
+        match &self.of {
+            Of::Drag => true,
+            Of::Last(version) => state.version == *version,
+            Of::Step(node) => state.scene.nodes().get(node).is_some(),
+        }
+    }
+
+    /// A control was set to this. `drag` holds together what is one gesture on the control. In words why it can't be.
+    pub fn set(&self, input: &str, value: Value, drag: Option<u64>) -> Result<Turned, String> {
+        let control = self.controls.iter().find(|c| *c.setting.id == *input);
+        let control = control.ok_or_else(|| format!("{} has no setting {input}", self.title))?;
+        if let Some(why) = control.setting.refuses(&value) {
+            return Err(why);
+        }
+        let map = |all: [(&str, Value); 1]| all.map(|(name, value)| (name.into(), value)).into_iter().collect::<Map>();
+        let (id, args) = match &self.of {
+            Of::Drag => return Ok(Turned::Tool(Input::Set(input.into(), value))),
+            Of::Last(_) => ("adjust_last", map([("inputs", Value::Map(map([(input, value)])))])),
+            Of::Step(node) => {
+                let mut args = map([("node", Value::Text(node.clone()))]);
+                args.set("param", input.into());
+                args.set("value", value);
+                ("set_node_param", args)
+            }
+        };
+        Ok(Turned::Ask(Ask {
+            id: id.into(),
+            args: orrastra_core::Args(args),
+            drag,
+        }))
+    }
+}

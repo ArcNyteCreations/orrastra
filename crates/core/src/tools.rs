@@ -164,12 +164,19 @@ fn plus(a: V3, b: V3) -> V3 {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-fn minus(a: V3, b: V3) -> V3 {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
 fn dot(a: V3, b: V3) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
+}
+
+/// To whole steps.
+pub fn round_to(x: f64, step: f64) -> f64 {
+    // by what goes into one, which is whole, so that 0.3 is 0.3
+    if step < 1.0 {
+        let into = (1.0 / step).round();
+        (x * into).round() / into
+    } else {
+        (x / step).round() * step
+    }
 }
 
 fn along(at: V3, way: V3, far: f64) -> V3 {
@@ -328,10 +335,7 @@ impl Drag {
     /// From one round step to the next. For moving it goes by how much is seen, as the grid does.
     fn step(&self, camera: &Camera, fine: bool) -> f64 {
         let step = match self.tool {
-            Tool::Move => {
-                let tall = 2.0 * camera.half_at(self.at());
-                10f64.powf((tall.log10() - 1e-9).ceil().clamp(-5.0, 6.0) - 2.0)
-            }
+            Tool::Move => camera.round_step(self.at()),
             Tool::Rotate => 5.0,
             Tool::Scale => 0.1,
         };
@@ -363,46 +367,13 @@ impl Drag {
                 [turned * part * dot(self.axis(self.turns_about(camera)), back).signum(); 3]
             }
             Tool::Move => {
-                let [right, up, back] = camera.axes();
-                let scale = camera.half_at(from);
-                let hand = [0, 1].map(|i| (to[i] - self.start[i]) * scale);
-                let free: V3 = std::array::from_fn(|i| right[i] * hand[0] + up[i] * hand[1]);
-                // the ray the hand would hold it by, so that it stays under the hand
-                let eye = camera.eye();
-                let there = plus(from, free);
-                let ray = if camera.flat {
-                    back.map(|b| -b)
-                } else {
-                    let ray = minus(there, eye);
-                    let long = dot(ray, ray).sqrt().max(1e-12);
-                    ray.map(|x| x / long)
-                };
-                let ahead = |p: V3| camera.flat || dot(minus(p, eye), ray) > 0.0;
                 let by = match self.lock {
-                    Lock::Free => free,
+                    Lock::Free => camera.moved(from, self.start, to),
                     Lock::Axis(i) => {
                         let axis = self.axis(i);
-                        let (slant, off) = (dot(axis, ray), free);
-                        let across = 1.0 - slant * slant;
-                        let far = (dot(off, axis) - dot(off, ray) * slant) / across;
-                        // seen from its end, or over the horizon: as it lies in the view
-                        if across > 0.01 && ahead(along(from, axis, far)) {
-                            axis.map(|a| a * far)
-                        } else {
-                            axis.map(|a| a * dot(free, axis))
-                        }
+                        axis.map(|a| a * camera.moved_along(from, axis, self.start, to))
                     }
-                    Lock::Plane(i) => {
-                        let axis = self.axis(i);
-                        let slant = dot(axis, ray);
-                        let far = -dot(free, axis) / slant;
-                        let met = along(there, ray, far);
-                        if slant.abs() > 0.05 && ahead(met) {
-                            minus(met, from)
-                        } else {
-                            along(free, axis, -dot(free, axis))
-                        }
-                    }
+                    Lock::Plane(i) => camera.moved_across(from, self.axis(i), self.start, to),
                 };
                 by.map(|x| x * part)
             }
@@ -436,21 +407,14 @@ impl Drag {
         }
         let total = self.total(camera);
         let step = self.step(camera, self.last.fine);
-        // no more digits than the view can show, at most a tenth of a millimeter or degree
         let least = if self.tool == Tool::Move {
-            10f64.powf((camera.half_at(self.at()).log10() - 4.0).floor().clamp(-9.0, -4.0))
+            camera.least_step(self.at())
         } else {
             1e-4
         };
         let round = |x: f64| {
             let step = if self.last.steps { step } else { least };
-            // by what goes into one, which is whole, so that 0.3 is 0.3
-            if step < 1.0 {
-                let into = (1.0 / step).round();
-                (x * into).round() / into
-            } else {
-                (x / step).round() * step
-            }
+            round_to(x, step)
         };
         let of = |i: usize| match self.tool {
             Tool::Move => dot(total, self.axis(i)),

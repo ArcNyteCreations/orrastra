@@ -1,0 +1,15 @@
+[package]
+name = "orrastra-tools"
+description = "The frame of every tool: what the hand does with the numbers of a command, the strip and the ring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orrastra-core = { path = "../core" }
+orrastra-nodes = { path = "../nodes" }
+orrastra-scene = { path = "../scene" }
+
+[lints]
+workspace = true
