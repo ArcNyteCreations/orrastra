@@ -33,11 +33,14 @@ jobs:
         id: cache
         with:
           path: |
-            ~/.cargo/bin/cargo-about.exe
             ~/.cargo/registry
             target
           key: deps-windows-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -96,14 +99,13 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        run: cargo clean --workspace
+        run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         if: steps.tidy.outcome == 'success'
         with:
           path: |
-            ~/.cargo/bin/cargo-about.exe
             ~/.cargo/registry
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
@@ -140,7 +142,7 @@ jobs:
           cargo test --locked ${{ matrix.crates }}
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -185,7 +187,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
       - name: Leave only the outside code to save
         id: tidy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
