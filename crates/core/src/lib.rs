@@ -38,6 +38,7 @@ mod sessions;
 mod simulations;
 mod tools;
 mod trial;
+mod view_settings;
 mod worker;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
@@ -66,7 +67,7 @@ pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
-pub use performance::{Average, Load, PerformanceLog};
+pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
@@ -78,6 +79,7 @@ pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use tools::{Handling, Pivot, Pointer, SHAPE, round_to};
 pub use trial::{Part, Trial};
+pub use view_settings::{ViewSetting, Viewing, view_settings};
 pub use worker::{SIMULATE, simulate_here};
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.

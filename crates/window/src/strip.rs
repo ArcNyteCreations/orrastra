@@ -143,6 +143,20 @@ pub(crate) fn line_beside(ui: &mut Ui, but: Option<Rect>, a: [f32; 2], b: [f32; 
     }
 }
 
+/// The same for a color over a part of the view.
+pub(crate) fn fill_beside(ui: &mut Ui, but: Option<Rect>, r: Rect, color: Color) {
+    let but = but.unwrap_or(rect(r.x, r.y, 0.0, 0.0));
+    let (left, right) = (but.x.clamp(r.x, r.right()), but.right().clamp(r.x, r.right()));
+    let (top, bottom) = (but.y.clamp(r.y, r.bottom()), but.bottom().clamp(r.y, r.bottom()));
+    if left >= right || top >= bottom {
+        return ui.fill(r, color, 0.0);
+    }
+    ui.fill(rect(r.x, r.y, r.w, top - r.y), color, 0.0);
+    ui.fill(rect(r.x, bottom, r.w, r.bottom() - bottom), color, 0.0);
+    ui.fill(rect(r.x, top, left - r.x, bottom - top), color, 0.0);
+    ui.fill(rect(right, top, r.right() - right, bottom - top), color, 0.0);
+}
+
 /// A setting that has room in a strip.
 fn fits(control: &Control) -> bool {
     match &control.setting.kind {

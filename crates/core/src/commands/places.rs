@@ -551,7 +551,7 @@ fn to_deltas(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// About X, then Y, then Z, as near to these as can be.
-fn degrees(turn: &Turn, near: V3) -> V3 {
+pub(super) fn degrees(turn: &Turn, near: V3) -> V3 {
     Rotation::Euler(Order::XYZ, near).with(turn).degrees().1
 }
 

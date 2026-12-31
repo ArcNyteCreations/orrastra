@@ -1,0 +1,412 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 69,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "repeatable": false,
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0,
+    "length_unit": "m",
+    "frame_start": 0,
+    "frame_end": 0
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [
+    {
+      "frame": 30,
+      "name": "Slides",
+      "note": ""
+    }
+  ],
+  "sounds": [],
+  "views": [],
+  "bricks": [],
+  "render": {
+    "width": 2048,
+    "height": 858,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "active_camera": "camera_output1",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {
+      "pixel_aspect": 1.0
+    },
+    "viewing": {}
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "crate": {
+        "type": "field_box",
+        "version": 1,
+        "params": {
+          "size": [
+            1.0,
+            0.6,
+            1.0
+          ],
+          "corner_radius": 0.0,
+          "corner_style": "round",
+          "center": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "crate_moves": {
+        "type": "field_transform",
+        "version": 1,
+        "params": {
+          "translate": [
+            0.5,
+            0.0,
+            0.0
+          ],
+          "rotate": [
+            0.0,
+            0.0,
+            30.0
+          ],
+          "scale": 1.0,
+          "pivot": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "applied": false,
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pos": [
+          130.0,
+          0.0
+        ],
+        "anim": {
+          "translate.x": [
+            [
+              0,
+              0.5,
+              "linear"
+            ],
+            [
+              48,
+              2.5,
+              "linear"
+            ]
+          ]
+        }
+      },
+      "camera_body1": {
+        "type": "camera_body",
+        "version": 1,
+        "params": {
+          "position": [
+            1.0,
+            -4.0,
+            2.0
+          ],
+          "aim": "at a point",
+          "target": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "angles": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "roll": 0.0,
+          "sensor": "super_35",
+          "sensor_width": 36.0,
+          "sensor_height": 24.0,
+          "sensor_fit": "auto",
+          "shift_x": 0.0,
+          "shift_y": 0.0,
+          "near": 0.0,
+          "far": 0.0,
+          "exposure": 0.0,
+          "own_shutter": false,
+          "shutter_angle": 180.0,
+          "shutter_at": "centre",
+          "shutter_curve": "",
+          "rolling": "off",
+          "rolling_share": 0.1
+        },
+        "pos": [
+          130.0,
+          62.0
+        ],
+        "anim": {
+          "roll": [
+            [
+              0,
+              0.0,
+              "linear"
+            ],
+            [
+              48,
+              10.0,
+              "linear"
+            ]
+          ]
+        }
+      },
+      "camera_lens1": {
+        "type": "camera_lens",
+        "version": 1,
+        "params": {
+          "kind": "perspective",
+          "lens_unit": "millimetres",
+          "focal": 32.0,
+          "angle": 39.6,
+          "ortho_scale": 6.0,
+          "squeeze": 1.5,
+          "tilt": 0.0,
+          "tilt_roll": 0.0,
+          "k1": 0.0,
+          "k2": 0.0,
+          "k3": 0.0,
+          "uneven_x": 0.0,
+          "uneven_y": 0.0,
+          "decentre_x": 0.0,
+          "decentre_y": 0.0,
+          "distortion_map": "",
+          "fringe": 0.0,
+          "fringe_depth": 0.0,
+          "natural_dark": 0.0,
+          "cats_eye": 0.0,
+          "breathing": 0.0,
+          "fisheye_fov": 180.0,
+          "fisheye_mm": 10.5,
+          "fisheye_poly": "",
+          "latitude_min": -90.0,
+          "latitude_max": 90.0,
+          "longitude_min": -180.0,
+          "longitude_max": 180.0,
+          "cylinder_min": -1.0,
+          "cylinder_max": 1.0,
+          "code": ""
+        },
+        "pos": [
+          130.0,
+          144.0
+        ]
+      },
+      "camera_output1": {
+        "type": "camera_output",
+        "version": 1,
+        "params": {
+          "name": "On the crate",
+          "width": 0,
+          "height": 0,
+          "take": true
+        },
+        "pos": [
+          130.0,
+          231.0
+        ]
+      },
+      "camera_body2": {
+        "type": "camera_body",
+        "version": 1,
+        "params": {
+          "position": [
+            0.0,
+            -6.0,
+            1.6
+          ],
+          "aim": "at a point",
+          "target": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "angles": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "roll": 0.0,
+          "sensor": "custom",
+          "sensor_width": 36.0,
+          "sensor_height": 24.0,
+          "sensor_fit": "vertical",
+          "shift_x": 0.0,
+          "shift_y": 0.0,
+          "near": 0.0,
+          "far": 0.0,
+          "exposure": 0.0,
+          "own_shutter": false,
+          "shutter_angle": 180.0,
+          "shutter_at": "centre",
+          "shutter_curve": "",
+          "rolling": "off",
+          "rolling_share": 0.1
+        },
+        "pos": [
+          130.0,
+          293.0
+        ]
+      },
+      "camera_move1": {
+        "type": "camera_move",
+        "version": 1,
+        "params": {
+          "move": "truck",
+          "amount": 1.5,
+          "start": 0.0,
+          "length": 60.0,
+          "ease": "smooth"
+        },
+        "pos": [
+          130.0,
+          375.0
+        ]
+      },
+      "camera_output2": {
+        "type": "camera_output",
+        "version": 1,
+        "params": {
+          "name": "Slides",
+          "width": 1080,
+          "height": 1350,
+          "take": true
+        },
+        "pos": [
+          130.0,
+          447.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "crate",
+        "out": "field",
+        "to": "crate_moves",
+        "in": "field"
+      },
+      {
+        "from": "camera_body1",
+        "out": "camera",
+        "to": "camera_lens1",
+        "in": "camera"
+      },
+      {
+        "from": "camera_lens1",
+        "out": "camera",
+        "to": "camera_output1",
+        "in": "camera"
+      },
+      {
+        "from": "camera_body2",
+        "out": "camera",
+        "to": "camera_move1",
+        "in": "camera"
+      },
+      {
+        "from": "camera_move1",
+        "out": "camera",
+        "to": "camera_output2",
+        "in": "camera"
+      }
+    ],
+    "display": "crate_moves",
+    "objects": {
+      "crate_moves": {
+        "node": "crate_moves"
+      }
+    },
+    "props": {
+      "camera_output1": {
+        "parent": "crate_moves",
+        "parent_inverse": [
+          0.866025403784,
+          0.5,
+          0.0,
+          -0.433012701892,
+          -0.5,
+          0.866025403784,
+          0.0,
+          0.25,
+          0.0,
+          0.0,
+          1.0,
+          -0.5,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "anim": null,
+  "outfits": [],
+  "body_guides": []
+}

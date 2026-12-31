@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What all programs of a render share: where everything lies, the queues, and how light is added up (src/tracer.rs is the other half).
+module engine;
+import paths;
+import random;
+import shapes;
+import subject;
+import camera;
+
+// A queue is a ring of path numbers. What is put in counts up `to`, what is taken `from`; both only grow. A ring has room for twice all
+// paths, so that what one step takes out is not written over by what it puts in.
+public struct Ends { public uint from, to; };
+
+// What the programs count. All of it only grows, and the log reads it a few works late.
+public struct Counts
+{
+    public Ends ready, slow, free;
+    public uint64_t begun;                       // samples of pixels
+    // What this work takes, from where on, and as many groups. `plan` writes it.
+    public uint make_many, bounce_many, slow_many;
+    public uint make_from, bounce_from, slow_from;
+    public uint64_t make_first;
+    public uint make_groups[3], bounce_groups[3], slow_groups[3];
+    // Since the render began.
+    public uint ended;                           // samples
+    public uint bounces;                         // surfaces that paths came to
+    public uint shadows;
+    public uint slowed, slowed_shadows;          // rays that one go was not enough for
+    public uint goes;                            // works those took, one ray each
+    public uint bad, capped;                     // light that was no number, or more than a sum takes at once
+    public uint spent, slow_spent, spare;         // what the bounces and the slow rays of this work cost: `spent` in cost.slang
+};
+
+public struct Engine
+{
+    public Subject subject;
+    public View view;
+    public Pixels pixels;
+    public Path* paths;
+    public ShadowRay* shadows;
+    public uint* ready; public uint* slow; public uint* free;
+    public Counts* counts;
+    public uint paths_most;          // a power of two
+    public uint bounces_most;        // surfaces a path comes to
+    public uint seed;
+    public uint picture;             // light, one image for all of it
+};
+
+public struct Told
+{
+    public Engine* engine;
+    public uint most;                // paths that take a bounce in this work
+    public uint most_slow;           // rays that go on
+    public uint64_t until;           // no sample begins from this number on
+    public uint2 rows;               // `glance`: from here on, so many
+    public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; and the slow rays too
+    public uint spare;
+};
+
+public uint in_ring(Engine* e, uint at) { return at & (2 * e.paths_most - 1); }
+
+public uint2 pixel_of(uint packed) { return uint2(packed & 0xffff, packed >> 16); }
+public uint place_of(Engine* e, uint packed) { return (packed >> 16) * e.pixels.size.x + (packed & 0xffff); }
+
+// The pixels of a picture in squares of 8 by 8, row after row: rays that start together go nearly the same way.
+public uint2 pixel_at(uint2 size, uint i)
+{
+    uint band = i / (8 * size.x), high = min(8, size.y - 8 * band), left = i - band * 8 * size.x;
+    uint square = left / (8 * high), wide = min(8, size.x - 8 * square);
+    left -= square * 8 * high;
+    return uint2(8 * square + left % wide, 8 * band + left / wide);
+}
+public uint turn_of(uint2 size, uint2 pixel)
+{
+    uint2 square = pixel / 8, in_ = pixel % 8;
+    return square.y * 8 * size.x + square.x * 8 * min(8, size.y - 8 * square.y) + in_.y * min(8, size.x - 8 * square.x) + in_.x;
+}
+
+// What 1 of light is stands at the top of src/subject.rs.
+static const float ONE = 1048576.0;          // 1 of light in a sum
+static const float MOST = 16777216.0;        // of light, from one path at once: 256 thousand samples of it still fit
+
+void add_whole(uint2* to, float v)
+{
+    uint high = uint(v / 4294967296.0), low = uint(v - float(high) * 4294967296.0), old;
+    InterlockedAdd((*to).x, low, old);
+    high += old + low < old ? 1 : 0;
+    if (high != 0) InterlockedAdd((*to).y, high);
+}
+
+// Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
+// by the path's own random number.
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light)
+{
+    if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
+    if (all(light == 0.0)) return;
+    if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
+    float3 v = floor(light * ONE + chance_of(pixel_of(pixel), sample, e.seed).two(bounce, ROUNDING).x);
+    Sum* to = e.pixels.sums[sum] + place_of(e, pixel);
+    for (uint i = 0; i < 3; i++)
+    {
+        if (v[i] == 0.0) continue;
+        add_whole(&to.all[i], v[i]);
+        if ((sample & 1) != 0) add_whole(&to.half_[i], v[i]);
+    }
+}
+
+public void put_ready(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.ready.to, 1, at); e.ready[in_ring(e, at)] = path; }
+public void put_slow(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.slow.to, 1, at); e.slow[in_ring(e, at)] = path; }
+
+// The path is over, and its place is free.
+public void end(Engine* e, uint path, uint pixel)
+{
+    InterlockedAdd(e.pixels.samples[place_of(e, pixel)], 1);
+    InterlockedAdd(e.counts.ended, 1);
+    uint at;
+    InterlockedAdd(e.counts.free.to, 1, at);
+    e.free[in_ring(e, at)] = path;
+}

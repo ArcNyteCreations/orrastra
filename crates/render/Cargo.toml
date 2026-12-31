@@ -1,6 +1,6 @@
 [package]
 name = "orrastra-render"
-description = "The picture engine; so far only what judges its pictures"
+description = "The picture engine: pictures from paths of light, and what judges them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,9 +12,16 @@ path = "src/bin/judge.rs"
 
 [dependencies]
 anyhow.workspace = true
+bytemuck.workspace = true
 exr = { version = "1", default-features = false }
+orrastra-color = { path = "../color" }
+orrastra-field = { path = "../field" }
+orrastra-gpu = { path = "../gpu" }
 png = "0.18"
 serde_json = "1"
+
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
 
 [lints]
 workspace = true

@@ -19,7 +19,7 @@ use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
 use crate::strip::line_beside;
-use crate::view::pointer;
+use crate::view::{eye_of, pointer};
 
 /// A point or an edge lights up from this far, in points.
 const REACH: f64 = 8.0;
@@ -254,10 +254,23 @@ impl Spot {
     pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
         let [from, to] = self.camera.ray(self.at);
         let slack = self.camera.wide(REACH * self.point);
-        let near = self.parts.hits(from, to, slack, |p| self.counts(p));
-        let near = &near[..near.len().min(OBJECTS)];
+        let hits = self.parts.hits(from, to, slack, |p| self.counts(p));
+        let mut near: Vec<&Arc<Part>> = hits.iter().map(|(_, part)| *part).take(OBJECTS).collect();
+        // an edge against what lies behind is also met from just beside the shape
+        let (view, reach) = (eye_of(&self.camera), REACH * self.point);
+        let beside = self.parts.all.iter().filter(|part| {
+            let is_near = |[low, high]: [[f64; 2]; 2]| {
+                (0..2).all(|i| low[i] - reach < self.at[i] && self.at[i] < high[i] + reach)
+            };
+            self.counts(part) && view.bounds(part).is_some_and(is_near)
+        });
+        for part in beside.take(4 * OBJECTS) {
+            if near.len() < 2 * OBJECTS && !near.iter().any(|n| Arc::ptr_eq(n, part)) {
+                near.push(part);
+            }
+        }
         let mut all: Vec<(HandleKind, f64, Found)> = vec![];
-        for (_, part) in near {
+        for part in &near {
             let Some(shape) = part.shape.shape() else { continue };
             let eye = eye_in(&self.camera, part, 2.0 / self.point);
             let found = self
@@ -269,7 +282,7 @@ impl Spot {
                 let [from, way] = self.camera.ray([x, y]);
                 let far: f64 = (0..3).map(|i| (at[i] - from[i]) * way[i]).sum();
                 let least = far - 2.0 * self.point * self.camera.half_at(at);
-                let hidden = near.iter().any(|(_, other)| {
+                let hidden = near.iter().any(|other| {
                     !Arc::ptr_eq(other, part) && other.hit(from, way, [0.0; 2]).is_some_and(|hit| hit < least)
                 });
                 if !hidden {

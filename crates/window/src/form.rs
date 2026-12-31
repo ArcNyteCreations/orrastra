@@ -3,7 +3,7 @@
 //! of tools, so every tool that needs some can be used by hand.
 
 use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, saved as saved_selections};
-use orrastra_scene::{Kind, Map, Name, Setting, Value, unit_settings};
+use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
@@ -51,10 +51,13 @@ impl Form {
         if let Some(first) = names.first() {
             values.set("name", Value::Text(first.clone()));
         }
-        if command.id == "set_units" {
-            for s in unit_settings() {
-                values.set(&s.id, now.scene.unit_setting(s).clone());
-            }
+        let own = match command.id {
+            "set_units" => unit_settings(),
+            "set_colors" => color_settings(),
+            _ => &[],
+        };
+        for s in own {
+            values.set(&s.id, now.scene.own_setting(s));
         }
         Form {
             names,

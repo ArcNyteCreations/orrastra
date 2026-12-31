@@ -9,6 +9,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `slang` | Build scripts turn Slang files into programs for the card | everything else |
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
+| `color` | From light to the colors of a screen: views, exposure, tables | the card, scenes, windows |
 | `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
 | `store` | Data in blocks that never change, in memory or on disk; the one budget for memory, and the limit for the card's | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
@@ -18,6 +19,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
+| `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
 | `app` | The program: opens `window` with winit, brings the clipboard, file dialogs and screen readers | |
@@ -35,6 +37,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | --- | --- | --- |
 | Window | Takes input, lays out what is visible, hands over a list of things to draw | Files, waiting, work that grows with the scene, freeing a scene |
 | Draw | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
+| Renders | Feeds the card with paths, hands out the newest picture of them | Waiting for the window, touching the screen |
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
 | Journal | Writes down what changed, and forces it to the disk | Holding up the scene |
@@ -127,6 +130,8 @@ can show one node, each with its own place and origin.
 - **The frame belongs to Orrastra on this PC**, the same in all windows, and not to the scene: `Look::time`, handed to the scene's thread with `Desk::go_to`, and to each command as the input `frame`, so a command that is written down does the same again.
 - **Playing keeps the clock.** When a frame takes longer to work out than it lasts, frames are left out, and the bar says how many the view came to show. It plays the scene's own range over and over.
   The view is asked for the next frame once the last one is seen, so each it shows is whole.
+- **After a change to the scene, an object that is still the same one keeps its place** in the view, when that follows from its own settings alone (`Object::stands_alone`). A new way for an object to go by something else must be
+  known there too; a test compares changed scenes with scenes just opened.
 - **At another frame of the same scene only what can change is worked out** (`view::Parts::of`): the objects in `Scene::movers`, by their keys, expressions, parents, constraints and the nodes that carry them, shared out over the
   workers. A new way for an object to change with time goes in there, also a setting driven by the values of nodes once there is one, or it stands still while playing; a test compares played frames with frames jumped to. Of the shapes only those are waited for that are not the same at the frame, by `nodes::Outcome::frames`: a movement that is over (`scene::still_frames`) is not worked out again.
 - **Constraints** (`scene::Constraint`) come after the parent, from first to last, in `scene/places.rs`. Each has an id that keys go by, and a target by id. What they do to a place is worked out from places alone, so jumping to a frame gives the same as playing to it; *Lag* and *Spring* look back over the frames before.
@@ -487,7 +492,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   measuring run on the owner's PC checks this.
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
 - **The card holds nothing that can't be made again** from the scene and from results on disk. So everything made with it belongs to
-  the painter, made by one function that is given a card, and nobody else keeps a hold of the `Card`.
+  the painter, made by one function that is given a card. Only the picture engine's thread keeps a hold of the `Card` too, and only while the painter lends it (*The picture engine*).
 - **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. So is one that finishes nothing for a minute, whatever its driver says. The painter drops all of it, waits up to 5 minutes for
   a card (a driver update takes a while), at first only for the same one, and draws the newest picture there. No wait on the driver is without a limit: one that takes over 10 seconds to let go of a card or to open one is left behind on a thread of its own. When the drawing itself is stuck in a call of the driver for a minute, no other card can have the window, so Orrastra closes as after three losses. Time the PC or the program slept does not count. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
   three losses in a minute, each after a picture was shown, it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
@@ -495,6 +500,48 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
+
+## The picture engine
+
+`crates/render`, the base of stage 3 ([STAGE3.md](STAGE3.md)). So far it is used by `orrastra-picture` alone, a program for those who build the engine; the 3D view is still drawn by `view`.
+
+- **What it shows is a `Subject`:** forms (a recipe with its cells, a cone, a torus), things that place them, materials, a sun, a sky. `view::Parts::subject` makes one from a scene. It is plain numbers, so whoever has a picture to make needs no scene.
+  What its light and colors mean (linear Rec. 709, 1.0 is white at exposure 0) stands at the top of `render/src/subject.rs`.
+- **Whoever adds to it changes one file of `render/shaders` and a line where a list is.** A kind of form: a file of its own beside `recipe.slang` and `round.slang`, with the record it needs, and a line in `forms.slang`. What a surface does with light: `material.slang`, which answers for a `Spot`
+  what it gives out, gives back, glows with, lets through, and where the path goes on. Lamps and sky: `light.slang`. Kinds of camera: `camera.slang`. The path itself (`bounce.slang`), the walks and the queues ask these and know nothing of what is behind them; each has its own part of the `Subject` on the card.
+- **Light is found in two ways and counted once:** a lamp that is asked, and one that a path runs into. Both say how likely they were (`chance`), and `weigh` shares the light out between them. A way that is the only one, as in a mirror, says `ONLY_WAY`. A path that goes straight on through a hole or a thin pane stays the same ray, and that is no bounce;
+  a shadow ray goes on through what `is_solid` says no to, and loses what `lets_through` takes. A ray that starts inside a solid goes to where it comes out (`march_out` in field.slang), so a block of glass is a block, and where two solids touch inside of it nothing is seen.
+  The same holds for a camera whose clip start lies inside of a solid: the picture shows the solid from inside, up to where it ends, and what is nearer than that. There is no cut face. With *Hidden back* one looks out through it.
+- **A material is numbers and, for what changes from place to place, a list of up to 256 instructions** (`render/src/material.rs`), which the same fixed programs read (`values.slang`). No scene makes a program. `surface_at` works the list out once at a hit and stacks the layers: holes, sheen, coat, glow, then metal, glass and shine side by
+  side, then what is scattered; `gives` and `goes_on` read only that. Both models, Principled and OpenPBR, end in the same layers. **`src/surface.rs` is the same on the processor: whoever changes one changes both,** and a test asks both the same 16,000 questions. Others' pictures (Blender's own, and OpenPBR's makers') hold it to what each input means.
+- **Whatever a material says, it makes numbers and ends.** Every number is brought to what it may be when it is read (`sane`), instructions and octaves have a limit and count in `spent`, and a list that is too long draws as pink light and says so (`Material::wrong`).
+- **Only two flags concern a shadow ray.** `is_solid` reads them; behind it `lets_through` runs the few instructions that say how open the surface is, and not the rest. *Thin* means a sheet: what goes through is not bent, and each face of a solid counts as one. *Hidden back* means that the inside of a shape is not there for the camera, or for shadows.
+- **A path is 112 bytes and waits in a queue between two bounces.** `Tracer::work` hands the card one work: `plan` settles how much is done, `make` begins new paths, `bounce` takes each path to its next surface and gives it light there, `slow` goes on with rays that one go was
+  not enough for. Finding (`find`) and shading (`shade`) are two parts of a bounce, and between them there is nothing but the columns of the hit. The queues are rings on the card; nobody reads a count back before the next work is sent.
+- **What a ray meets** comes from one of two walks with the same marches inside the boxes: the card's ray hardware, or a tree of our own. The hardware can't be stopped and taken up again, so a ray that is too much for it (192 boxes, or a march that ran out) begins anew in our own walk, which can stop
+  anywhere: all it keeps is a number in the tree and how far a march came, and both only grow. So every ray ends and none is given up. Both walks give the same hits to the bit, and the tests hold them to an exact answer in scenes that are bad for rays.
+- **No work is long.** (1) Every loop has a limit. (2) Whatever a ray does counts (`spent` in cost.slang), places with nothing in them too, and once a work has cost its share, the paths left wait for the next one. The share comes from what the card got through lately, under a fixed ceiling. (3) `Pace` sizes works by the time measured: small at first,
+  never more than four times the one it learned from, a sixteenth after a rest, because a card that slept is up to 13 times slower. The first look can't stop on its way, so it has a fixed number of pixels a work. **Whoever adds a loop to a program here counts it in `spent`.**
+- **The same picture, bit for bit,** on the same card and driver, however works are cut and in whatever order they end: random numbers come from pixel, sample and seed alone (Owen-scrambled Sobol), and light is added up in whole numbers of 64 bits. A picture that was stopped and went on from its saved sums is that same one too.
+- **The engine's thread** is `Renderer`. The painter lends it the card with `use_card`; when what that gave is dropped, the thread has let go of everything there. One lock around each send (`gpu::Card`) lets both send when they like: works are short, so the painter gets in between. The engine draws into images of its own and
+  `newest` hands out the last one that is done, which it never writes into while someone holds it; nobody waits for anybody. At a lost card the painter drops its hold and lends the next card, and the engine goes on from the sums it last brought down, which it does about every 10 seconds.
+- **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
+- **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
+
+## From light to screen
+
+`crates/color`. The engine keeps light in linear numbers with the red, green and blue of sRGB (Rec.709), where 1 is white in the view *Standard* without exposure. What is done to them before a person sees them is the last step, and it never touches the light itself.
+
+- **A `Grade` is what the scene says:** the view, the look, exposure, gamma, white balance, grain. It is data in the scene (*Scene > Color Management*), so undo, scripts and AI programs have it too. What a scene of the old app said becomes these settings when it is opened (`scene/src/steps/old_app.rs`); one of ours that says nothing is *Standard*. A new scene names our own view.
+- **The name of a view never changes its meaning.** An improved one goes in beside it with a new name, and the scene goes on naming the old one. Tests hold each view to written-down numbers. A scene that names a view we don't have keeps the name and shows *Standard*, and says so.
+- **One table for all.** A view is worked out once, on the processor, as a table of 65 x 65 x 65 colors over the logarithm of the light. The card and the processor read the same table in the same way (`screen.slang`, `Colors::of`), so the screen, a saved picture and the value read at a pixel agree. *Standard* and *Raw* need no table.
+- **Colors change without a new render.** `Renderer::colors` shows the sums that are there anew; the picture goes on where it was. `Renderer::read` gives the light at a pixel as it was before this step.
+- **Grain hides the steps of 8 bits** (Dither in *Color Management*, one step strong unless changed). It depends on the pixel alone, so it lies still. Pure black and pure white get none.
+- **An HDR screen** takes numbers past 1. A window that wants that says so (`Screen::may_be_bright`); then the painter asks which screen the window is on a few times a second, on a thread of its own because Windows can be slow to answer, and changes the window's form when the answer changes (`News::Bright`). The window is drawn into an image with more bits,
+  in the same numbers as ever, and one last step (`bright.slang`) turns them into plain light, with white as bright as the person has set it in Windows. Only *Standard*, *Raw* and our own view go past white. *AgX*, *ACES 2.0* and *Khronos PBR Neutral* were made for ordinary screens and stay below it.
+- **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
+
+So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
 
 ## Looking around
 
@@ -508,6 +555,9 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   middle of a drag. A running tool counts anew from where it is when the view moves (`Input::Here`). None of it is a step to undo. It
   goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
+- **Looking through a camera** (`window/cameras.rs`): the engine works out the camera's whole path once (`Data::CameraPath`), and each frame reads its `Shot` from it. The view stands there
+  with an angle so wide that the camera's picture fills the part *Zoom* says; the frame, guides and safe areas (`core::Viewing`) are drawn over it. A shifted lens
+  moves the frame, not the view. `Through::cuts` makes the view go to another camera with the cuts.
 - **How the mouse, the keys and a 3D mouse move a view is the person's** (`core::Navigation`), read from the preferences, section *Navigation*. A command in the menus that switches one of them changes the preference.
 - **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
 - **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read

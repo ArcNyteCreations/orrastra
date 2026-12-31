@@ -34,13 +34,15 @@ pub struct Card {
     /// Vulkan lets one thread at a time use a queue, so it is only reached through the methods below.
     queue: Mutex<Queue>,
     pub(crate) family: u32,
-    pub(crate) shows: bool,       // opened for a window system
-    pub(crate) lets_go: bool,     // says when a window has let go of an image (VK_EXT_swapchain_maintenance1)
-    pub(crate) tells: bool,       // says when a picture is on the screen (VK_KHR_present_wait)
-    pub(crate) most: u32,         // the longest side an image may have
-    pub(crate) groups: [u32; 3],  // the most groups of one compute step
+    pub(crate) shows: bool,                                       // opened for a window system
+    pub(crate) lets_go: bool, // says when a window has let go of an image (VK_EXT_swapchain_maintenance1)
+    pub(crate) tells: bool,   // says when a picture is on the screen (VK_KHR_present_wait)
+    pub(crate) most: u32,     // the longest side an image may have
+    pub(crate) groups: [u32; 3], // the most groups of one compute step
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
-    says_room: bool,              // its driver tells how much memory is free
+    pub(crate) rays: Option<khr::acceleration_structure::Device>, // where it has ray hardware
+    pub(crate) rays_even: u64, // what the room beside a tree that is being built is lined up to
+    says_room: bool,          // its driver tells how much memory is free
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
@@ -103,6 +105,7 @@ pub(crate) enum Gone {
     Image(vk::Image, vk::ImageView, Option<Allocation>, Option<u32>),
     Pipeline(vk::Pipeline),
     Turn(vk::CommandPool, vk::QueryPool),
+    Tree(vk::AccelerationStructureKHR),
 }
 
 impl Card {
@@ -129,6 +132,7 @@ impl Card {
             lets_go,
             tells,
             ticks,
+            asks,
             says_room,
         }) = found
         else {
@@ -147,6 +151,9 @@ impl Card {
         let tells = tells && !vulkan.plain;
         if tells {
             extensions.extend([khr::present_id::NAME, khr::present_wait::NAME].map(CStr::as_ptr));
+        }
+        if asks {
+            extensions.extend(ASKS.map(CStr::as_ptr));
         }
         if says_room {
             extensions.push(ext::memory_budget::NAME.as_ptr());
@@ -168,6 +175,11 @@ impl Card {
         let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
         if tells {
             features = features.push_next(&mut numbers).push_next(&mut waits);
+        }
+        let mut trees = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default().acceleration_structure(true);
+        let mut queries = vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(true);
+        if asks {
+            features = features.push_next(&mut trees).push_next(&mut queries);
         }
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
@@ -199,6 +211,14 @@ impl Card {
             // SAFETY: nothing made with it is left.
             unsafe { device.destroy_device(None) }
         })?;
+        let mut trees = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
+        if asks {
+            let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut trees);
+            // SAFETY: only reads what the card can do, and it has that extension.
+            unsafe { vulkan.instance.get_physical_device_properties2(physical, &mut all) };
+        }
+        let rays_even = u64::from(trees.min_acceleration_structure_scratch_offset_alignment.max(1));
+        let rays = asks.then(|| khr::acceleration_structure::Device::new(&vulkan.instance, &device));
         // SAFETY: this queue was asked for just above.
         let queue = unsafe { device.get_device_queue(family, 0) };
         Ok(Card {
@@ -212,6 +232,8 @@ impl Card {
             most: is.limits.max_image_dimension2_d,
             groups: is.limits.max_compute_work_group_count,
             tick: ticks.then_some(is.limits.timestamp_period),
+            rays,
+            rays_even,
             says_room,
             memory: Mutex::new(Some(memory)),
             table,
@@ -254,6 +276,11 @@ impl Card {
         (ids.device_luid_valid == vk::TRUE).then_some(ids.device_luid)
     }
 
+    /// Whether it has hardware for rays: [`crate::PlacedTree`] and ray queries in programs.
+    pub fn asks_rays(&self) -> bool {
+        self.rays.is_some()
+    }
+
     /// The names of all cards in this PC that Orrastra can work with, the best first.
     pub fn all(&self) -> &[String] {
         &self.all
@@ -267,6 +294,20 @@ impl Card {
     /// To ask for mistakes when this card is gone: letting go of it can be one too.
     pub fn checker(&self) -> Checker {
         self.vulkan.checker.clone()
+    }
+
+    /// How many works it was given and how many of them it finished, for whoever watches that none takes too long. `None` when the
+    /// driver keeps someone else waiting right now, or the card is lost.
+    pub fn works(&self) -> Option<[u64; 2]> {
+        let sent = self.queue.try_lock().ok()?.sent;
+        // SAFETY: only reads our own semaphore.
+        let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) }).ok()?;
+        Some([sent, done])
+    }
+
+    /// Nothing can be made or done with it any more.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
     }
 
     /// From here on the card answers as if its driver had been reset. For trying out what happens then.
@@ -590,6 +631,12 @@ impl Card {
                     self.device.destroy_pipeline(pipeline, None);
                     None
                 }
+                Gone::Tree(tree) => {
+                    if let Some(rays) = &self.rays {
+                        rays.destroy_acceleration_structure(tree, None);
+                    }
+                    None
+                }
                 Gone::Turn(pool, clock) => {
                     self.device.destroy_query_pool(clock, None); // what was never made is null, which Vulkan ignores
                     self.device.destroy_command_pool(pool, None);
@@ -676,6 +723,11 @@ impl Vulkan {
         if lets_go {
             extensions.extend(both.map(CStr::as_ptr));
         }
+        // the colors of an HDR screen
+        let colors = ext::swapchain_colorspace::NAME;
+        if display.is_some() && !plain && has.iter().any(|e| e.extension_name_as_c_str() == Ok(colors)) {
+            extensions.push(colors.as_ptr());
+        }
         // Vulkan's own checker, in debug builds and tests, where it is installed. The automatic build insists on it.
         // SAFETY: only asks what is installed.
         let layers = unsafe { entry.enumerate_instance_layer_properties() }?;
@@ -748,6 +800,13 @@ impl Drop for Vulkan {
     }
 }
 
+/// What the ray hardware needs. Cards without it are taken too, and walk through boxes in a program of their own.
+const ASKS: [&CStr; 3] = [
+    khr::acceleration_structure::NAME,
+    khr::ray_query::NAME,
+    khr::deferred_host_operations::NAME,
+];
+
 struct Found {
     physical: vk::PhysicalDevice,
     family: u32,
@@ -755,6 +814,7 @@ struct Found {
     lets_go: bool,
     tells: bool,
     ticks: bool,
+    asks: bool,
     says_room: bool,
 }
 
@@ -878,6 +938,15 @@ fn best(instance: &ash::Instance, shows: bool, wanted: &str) -> Result<(Option<F
             if known {
                 instance.get_physical_device_features2(card, &mut both);
             }
+            let mut trees = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
+            let mut queries = vk::PhysicalDeviceRayQueryFeaturesKHR::default();
+            let mut two = vk::PhysicalDeviceFeatures2::default()
+                .push_next(&mut trees)
+                .push_next(&mut queries);
+            let asks = ASKS.into_iter().all(has);
+            if asks {
+                instance.get_physical_device_features2(card, &mut two);
+            }
             found.push(Found {
                 physical: card,
                 family: family as u32,
@@ -885,6 +954,7 @@ fn best(instance: &ash::Instance, shows: bool, wanted: &str) -> Result<(Option<F
                 lets_go: shows && has(ext::swapchain_maintenance1::NAME),
                 tells: known && numbers.present_id == vk::TRUE && waits.present_wait == vk::TRUE,
                 ticks: families[family].timestamp_valid_bits > 0,
+                asks: asks && trees.acceleration_structure == vk::TRUE && queries.ray_query == vk::TRUE,
                 says_room: has(ext::memory_budget::NAME),
             });
         }

@@ -25,6 +25,7 @@ wrong way costs a reader more than no name at all.
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
 | world, `Places::world` | From the shape's own space to the scene | |
+| view transform, `color::View` | How light becomes color on a screen, by name: Standard, AgX. On screen and in files it is "View", as in Blender's Color Management | `render::View` and the 3D view: where the eye is |
 | key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
 | `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
 | action, `scene::Action` | The channels of what moves together, as a record of its own. Objects and nodes say which one they use | `accesskit::Action`, what a screen reader asks for |
@@ -224,6 +225,24 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
+| in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
+| `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
+| `render::Instructions`, `Slot`, `Noise` | The nodes of a material as a list that fixed programs read; one of the 256 places for a number that the list and the look share; one kind of noise in it |
+| `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
+| in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
+| in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
+| `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
+| `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
+| `render::OnCard` | The renderer works on a card as long as this is there |
+| `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
+| `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |
+| `color::Output`, `Colors` | The screen or file the colors are for; a grade worked out for one, as the card reads it |
+| `color::Check`, `Zone` | What is shown in place of the colors to judge the light: false color or clipping; one band of false color |
+| `gpu::Bright` | What an HDR screen can do: how bright its white is, and how many times that it goes |
+| `render::ToScreen`, `Lay` | The step on the card from light to screen; lays a picture into a larger image |
+| path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
+| `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |

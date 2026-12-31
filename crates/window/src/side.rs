@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, command, custom_values, line, link, shown_settings, with_ids,
-    with_labels,
+    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, shown_settings,
+    view_settings, with_ids, with_labels,
 };
+use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, Kind, Map, Name, Node, Object, PARTS, Range, STILL, Scene, Setting, Units, User, Value,
-    constraint_of, is_id, lengths, object_settings, unit_settings,
+    color_settings, constraint_of, is_id, lengths, object_settings, unit_settings,
 };
 use orrastra_ui::accesskit::{Action, Role};
 use orrastra_ui::{
@@ -20,6 +21,7 @@ use orrastra_ui::{
 };
 
 use crate::Inside;
+use crate::cameras::camera_of;
 use crate::form::numeric;
 use crate::messages::Help;
 use crate::names;
@@ -39,6 +41,8 @@ pub enum Of<'a> {
     /// A constraint of this object.
     Rule(&'a Name, &'a Arc<Object>, &'a Constraint),
     Scene(&'a Scene),
+    /// What the views through the scene's cameras show.
+    Viewing(&'a Viewing),
     /// Values the person added, to an object or to the scene.
     Custom(Option<&'a Name>, &'a [(Setting, Value)]),
     Addon(&'a Addon),
@@ -51,7 +55,7 @@ impl<'a> Of<'a> {
             Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) => id,
             Of::Custom(object, _) => object.unwrap_or(&NONE),
             Of::Addon(addon) => &addon.id,
-            Of::Scene(_) => &NONE,
+            Of::Scene(_) | Of::Viewing(_) => &NONE,
         }
     }
 
@@ -73,7 +77,7 @@ impl<'a> Of<'a> {
         match self {
             Of::Node(_, node, _) => node.locked(setting),
             Of::Object(_, o) => o.locked(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
-            Of::Rule(..) | Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => false,
+            Of::Rule(..) | Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => false,
         }
     }
 
@@ -86,7 +90,7 @@ impl<'a> Of<'a> {
             Of::Node(_, node, _) => node.has_expression(setting),
             Of::Object(_, o) => o.has_expression(if *setting == *DIMENSIONS.id { "scale" } else { setting }),
             Of::Rule(_, o, _) => o.has_expression(&self.path(setting)),
-            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => false,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => false,
         }
     }
 
@@ -104,7 +108,7 @@ impl<'a> Of<'a> {
         let all = match self {
             Of::Node(_, node, _) => node.all(),
             Of::Object(_, object) | Of::Rule(_, object, _) => object.all(),
-            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => return None,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => return None,
         };
         all.map("expr")?.text(channel)
     }
@@ -340,6 +344,9 @@ impl Inside {
         let addons = self.desk.addons().all();
         let (whose, name, icon) = match (object, &node) {
             (Some((id, o)), _) if o.node().is_none() => (id.clone(), scene.label(id).clone(), "outliner_ob_empty"),
+            (Some((id, _)), _) if camera_of(&scene, id).is_some() => {
+                (id.clone(), scene.label(id).clone(), "view_camera")
+            }
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
             (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
             (None, None) => (Name::from(""), Name::from("Scene"), "grid"),
@@ -408,6 +415,7 @@ impl Inside {
         let whole = object.map(|(id, o)| (id, self.object_now(id, o)));
         let object = whole.as_ref().map(|(id, o)| (*id, o));
         let rules: Vec<Constraint> = object.map_or(vec![], |(_, o)| o.constraints().collect());
+        let viewing = Viewing::of(&scene);
         let mut lines = Lines {
             wanted: half_width(&self.sheet.filter).to_lowercase(),
             changed: self.sheet.changed_only,
@@ -422,6 +430,13 @@ impl Inside {
                 "Units",
                 unit_settings().iter().collect(),
                 true,
+            );
+            self.part(
+                &mut lines,
+                Of::Scene(&scene),
+                "Color Management",
+                color_settings().iter().collect(),
+                false,
             );
         }
         // Where it is comes first, then its shape, then what is changed less often.
@@ -458,7 +473,9 @@ impl Inside {
             let all = known.iter().flat_map(|k| &k.settings).collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
-            let open = self.part(&mut lines, of, &titles[i], all, i < 2);
+            // what a camera is asked for most
+            let often = ["camera_body", "camera_lens", "camera_focus"].contains(&&*node.kind);
+            let open = self.part(&mut lines, of, &titles[i], all, i < 2 || often);
             if lines.all.len() > before {
                 let mut about = vec![];
                 if let Some((wrong, why)) = told.wrong.get(*id) {
@@ -506,6 +523,16 @@ impl Inside {
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
+            }
+        }
+        if steps.first().is_some_and(|(_, node)| *node.kind == *CAMERA) {
+            for part in view_settings().chunk_by(|a, b| a.part == b.part) {
+                let all = part.iter().map(|s| &s.setting).collect();
+                let before = lines.all.len();
+                self.part(&mut lines, Of::Viewing(&viewing), part[0].part, all, false);
+                if lines.all.len() > before {
+                    lines.all.push(Line::Gap);
+                }
             }
         }
         if !custom.is_empty() {
@@ -976,7 +1003,8 @@ impl Inside {
             }
             Of::Object(_, object) => object.setting(&s.id),
             Of::Rule(.., c) => c.setting(&s.id),
-            Of::Scene(scene) => return Some(scene.unit_setting(s).clone()),
+            Of::Scene(scene) => return Some(scene.own_setting(s)),
+            Of::Viewing(all) => all.get(&s.id),
             Of::Custom(_, all) => all.iter().find(|(own, _)| own.id == s.id).map(|(_, value)| value),
             Of::Addon(addon) => addon.set.get(&s.id),
         };
@@ -1027,16 +1055,25 @@ impl Inside {
                 }
                 return;
             }
+            Of::Viewing(_) => {
+                let new = self.whole_values(of, params, &value, how).into_iter().collect();
+                self.desk.ask(Ask {
+                    id: "set_view_settings".into(),
+                    args: [("settings".into(), Value::Map(new))].into_iter().collect(),
+                    drag,
+                });
+                return;
+            }
             Of::Scene(_) => {
                 for (i, param) in params.iter().enumerate() {
-                    let s = unit_settings().iter().find(|s| s.id == *param);
+                    let s = unit_settings().iter().chain(color_settings()).find(|s| s.id == *param);
                     let value = match (how, &value) {
                         ("default", _) => s.map_or(Value::Null, |s| s.default.clone()),
                         (_, Value::List(l)) => l.get(i).cloned().unwrap_or(Value::Null),
                         _ => value.clone(),
                     };
                     self.desk.ask(Ask {
-                        id: "set_units".into(),
+                        id: sets_own(param).into(),
                         args: [(param.clone(), value)].into_iter().collect(),
                         drag,
                     });
@@ -1066,6 +1103,7 @@ impl Inside {
         let all: Vec<&Setting> = match of {
             Of::Custom(_, all) => all.iter().map(|(s, _)| s).collect(),
             Of::Addon(addon) => addon.settings.iter().collect(),
+            Of::Viewing(_) => view_settings().iter().map(|s| &s.setting).collect(),
             _ => vec![],
         };
         let mut new: Vec<(Name, Value)> = vec![];
@@ -1164,7 +1202,7 @@ impl Inside {
         let one = |n: &Name| Value::Text(n.clone());
         let many = all && self.many();
         let whose = match of {
-            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => return,
+            Of::Scene(_) | Of::Viewing(_) | Of::Custom(..) | Of::Addon(_) => return,
             Of::Object(..) if many => vec![("object", names(&self.now.picked))],
             Of::Object(id, _) | Of::Rule(id, ..) => vec![("object", one(id))],
             Of::Node(id, _, Some(_)) if many => vec![("node", one(id)), ("objects", names(&self.now.picked))],
@@ -1872,7 +1910,7 @@ impl Inside {
         let what = [("param", one(setting)), ("on", on.into())];
         let many = all && self.many();
         let (id, whose) = match of {
-            Of::Scene(_) | Of::Rule(..) | Of::Custom(..) | Of::Addon(_) => return,
+            Of::Scene(_) | Of::Viewing(_) | Of::Rule(..) | Of::Custom(..) | Of::Addon(_) => return,
             Of::Object(..) if many => ("lock_object_param", vec![("object", names(&self.now.picked))]),
             Of::Object(id, _) => ("lock_object_param", vec![("object", one(id))]),
             Of::Node(id, _, Some(_)) if many => (
@@ -1910,6 +1948,14 @@ enum Do {
     Help,
 }
 
+/// The command that changes one of the scene's own settings.
+fn sets_own(id: &str) -> &'static str {
+    match color_settings().iter().any(|s| *s.id == *id) {
+        true => "set_colors",
+        false => "set_units",
+    }
+}
+
 /// The line of a script that gives a setting the value it has.
 fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
     let text = |n: &Name| Value::Text(n.clone());
@@ -1920,7 +1966,12 @@ fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
         Of::Node(..) => ("set_node_param", set("node")),
         Of::Scene(_) => {
             let args = [(s.id.clone(), now.clone())].into_iter().collect();
-            return Some(line(command("set_units")?, &args));
+            return Some(line(command(sets_own(&s.id))?, &args));
+        }
+        Of::Viewing(_) => {
+            let one = Value::Map([(s.id.clone(), now.clone())].into_iter().collect());
+            let args = [("settings".into(), one)].into_iter().collect();
+            return Some(line(command("set_view_settings")?, &args));
         }
         Of::Custom(object, _) => {
             let whose = object.map(|o| ("object".into(), text(o)));

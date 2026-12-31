@@ -232,3 +232,40 @@ fn the_strip_and_the_ring_do_what_they_show() {
     s.step(vec![]);
     assert!(s.find(strip).is_none());
 }
+
+/// Also through a camera of the scene, whose lens is another than the view's own, and without perspective.
+#[test]
+fn it_lights_up_what_is_there_through_a_camera_too() {
+    let mut s = Stage::new();
+    plate(&mut s);
+    let v = view(&s);
+    s.go(v.middle());
+    s.window.desk().run(
+        "create_camera",
+        [("object", "Cube".into()), ("shot", "portrait".into())],
+    );
+    s.until(|n| n.scene.objects().len() == 2);
+    let own = s.window.look().view().camera;
+    for (key, word) in [("Num 0", "camera"), ("Num 5", "flat")] {
+        s.go(v.middle());
+        s.key(key);
+        for _ in 0..40 {
+            s.step(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        s.until(|_| true);
+        let now = s.window.look().view().camera;
+        assert!(now.spread != own.spread || now.flat, "{word}");
+        if s.window.look().tool.is_none() {
+            s.key("Tab");
+        }
+        let edge = at(&mut s, [0.2, -0.5, 1.0]);
+        s.go(edge);
+        lit(&mut s, "Edge on Cube: +Z side of Cube, -Y side of Cube");
+        let front = at(&mut s, [0.1, -0.5, 0.6]);
+        s.go(front);
+        lit(&mut s, "Face on Cube: -Y side of Cube");
+        let mut camera = Camera::new(&s);
+        photo(&mut s, &mut camera, word);
+    }
+}

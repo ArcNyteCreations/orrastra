@@ -10,11 +10,17 @@ default-run = "orrastra"
 [dependencies]
 accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
 anyhow.workspace = true
+orrastra-color = { path = "../color" }
 orrastra-core = { path = "../core" }
+orrastra-field = { path = "../field" }
 orrastra-gpu = { path = "../gpu" }
+orrastra-nodes = { path = "../nodes" }
+orrastra-render = { path = "../render" }
 orrastra-scene = { path = "../scene" }
 orrastra-ui = { path = "../ui" }
+orrastra-view = { path = "../view" }
 orrastra-window = { path = "../window" }
+png = "0.18"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 winit.workspace = true
 
