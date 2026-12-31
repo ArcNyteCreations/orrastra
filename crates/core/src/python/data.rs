@@ -261,9 +261,12 @@ pub(crate) fn weigh(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Res
         });
         let mut said = vec![("id", Value::Text(id.clone())), ("label", Value::Text(label))];
         match weight {
-            Ok(kg) => {
-                whole += kg;
-                said.push(("kg", kg.into()));
+            Ok(weight) => {
+                whole += weight.kilos;
+                said.push(("kg", weight.kilos.into()));
+                if weight.about {
+                    said.push(("about", true.into()));
+                }
             }
             Err(why) => said.push(("why", format!("{why:#}").as_str().into())),
         }

@@ -365,6 +365,7 @@ impl Gauge {
             },
             looked: 0,
             asked: 0,
+            rough: false,
             deep: 0,
             lost: false,
         }
@@ -892,6 +893,8 @@ pub struct Probe<'a> {
     looked: u32,
     /// Questions since a line began.
     asked: usize,
+    /// The last line went on in even steps, so it can have missed something thin.
+    pub rough: bool,
     deep: u32,
     lost: bool,
 }
@@ -994,18 +997,21 @@ impl<'a> Probe<'a> {
 
     /// Every place where a line goes through the surface, from outside to inside and back, as far as `most`. It starts outside.
     /// Each is right to within `near`, and what is thinner than that along the line can be missed. Beside a surface, or where the
-    /// value is as good as 0 all along, a line would take a step for each bit of the gap. So after many questions it goes on in even
-    /// steps, and what is thinner than one of those can be missed.
+    /// value is as good as 0 all along, a line would take a step for each bit of the gap. So after many questions without a crossing
+    /// that stands well apart from the last, it goes on in even steps and is `rough`: what is thinner than one of those can be missed.
     pub fn crossings(&mut self, from: P3, way: P3, most: f64, near: f64) -> Vec<f64> {
         const QUESTIONS: usize = 1000;
+        const ALL: usize = 40_000; // some hundreds of walls
         const STEPS: f64 = 500.0;
         let mut all = vec![];
         let (mut far, mut before) = (0.0, 0.0);
-        self.asked = 0;
+        let (mut met, mut total) = (0.0, 0);
+        (self.asked, self.rough) = (0, false);
         while far <= most {
             let at = add(from, scale(way, far));
             let v = self.value(at);
             let even = self.asked > QUESTIONS;
+            self.rough |= even;
             let least = if even { near.max(most / STEPS) } else { near };
             if (v < 0.0) != (all.len() % 2 == 1) {
                 let (mut a, mut b) = (before, far);
@@ -1018,6 +1024,10 @@ impl<'a> Probe<'a> {
                     }
                 }
                 all.push(0.5 * (a + b));
+                if !even && far - met > 1000.0 * near && total < ALL {
+                    total += std::mem::take(&mut self.asked);
+                }
+                met = far;
             }
             before = far;
             far += if even { least } else { self.far(at, v).abs().max(near) };

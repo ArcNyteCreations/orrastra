@@ -16,6 +16,8 @@ type P3 = [f64; 3];
 const LINES: [usize; 2] = [48, 96];
 /// So far may two tries differ, as a part of the whole.
 const RIGHT: f64 = 0.006;
+/// One in so many lines may have missed something thin. In every solid a few run right beside a face.
+const ROUGH: usize = 20;
 
 /// A stretch of a shape that is of one thing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,12 +58,15 @@ pub fn balance(scene: &Scene, object: &Object, data: &Data, bench: &Bench) -> Re
     Ok(measure.balance(|p| density(scene, object, p)))
 }
 
-/// What an object weighs, in kg. It is measured only when its size counts. The error says what keeps it from having a weight.
-pub fn weight(scene: &Scene, object: &Object, measure: impl FnOnce() -> Result<Arc<Measure>>) -> Result<f64> {
+/// What an object weighs. It is measured only when its size counts. The error says what keeps it from having a weight.
+pub fn weight(scene: &Scene, object: &Object, measure: impl FnOnce() -> Result<Arc<Measure>>) -> Result<Weight> {
     let number = |id: &str| object.setting(id).and_then(Value::number).unwrap_or_default();
     let how = object.setting("weigh").and_then(Value::text).unwrap_or_default();
     if how == "TYPED" {
-        return Ok(number("weight"));
+        return Ok(Weight {
+            kilos: number("weight"),
+            about: false,
+        });
     }
     let measure = measure()?;
     let wall = (how == "HOLLOW").then(|| number("wall"));
@@ -75,11 +80,11 @@ pub fn weight(scene: &Scene, object: &Object, measure: impl FnOnce() -> Result<A
         Some(wall) => p.volume.min(p.area * wall),
         None => p.filled(),
     };
-    Ok(measure
-        .portions
-        .iter()
-        .map(|p| filled(p) * density(scene, object, p))
-        .sum())
+    let weights = measure.portions.iter().map(|p| filled(p) * density(scene, object, p));
+    Ok(Weight {
+        kilos: weights.sum(),
+        about: measure.about,
+    })
 }
 
 /// All of it, by what it is made of.
@@ -88,6 +93,16 @@ pub struct Measure {
     pub portions: Vec<Portion>,
     /// Why it has no volume, when it has none.
     pub open: Option<Arc<str>>,
+    /// It could not be measured as exactly as usual.
+    pub about: bool,
+}
+
+/// What an object weighs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weight {
+    pub kilos: f64,
+    /// It can be further off than usual, because the shape was hard to measure.
+    pub about: bool,
 }
 
 impl Measure {
@@ -127,6 +142,7 @@ impl Measure {
                 Ok(Measure {
                     portions: vec![one],
                     open,
+                    about: false,
                 })
             }
             Data::Field(shape) => {
@@ -144,12 +160,14 @@ impl Measure {
                     lines *= 2;
                     all = by_lines(&gauge, lines, turn, bench)?;
                 }
+                let about = all.about;
                 let mut all = all.portions;
                 all.retain(|p| p.volume > 0.0 || p.area > 0.0);
                 ensure!(!all.is_empty(), "there is nothing in it");
                 Ok(Measure {
                     portions: all,
                     open: None,
+                    about,
                 })
             }
             _ => bail!("it has no shape"),
@@ -184,6 +202,8 @@ struct Try {
     portions: Vec<Portion>,
     /// Its halves say the same.
     right: bool,
+    /// Its volume may be further off: the halves of the lines that make it differ, or too many of these can have missed something thin.
+    about: bool,
 }
 
 /// Straight lines through all of it, along each of its three axes: how long they are inside makes the volume, and where they go
@@ -211,7 +231,7 @@ fn by_lines(gauge: &Arc<Gauge>, many: usize, turn: &Turn, bench: &Bench) -> Resu
     let (shared, start) = (gauge.clone(), empty.clone());
     let rows = bench.job.share(3 * many, move |row| {
         let mut probe = shared.probe();
-        let mut all = [start.clone(), start.clone()];
+        let (mut all, mut rough) = ([start.clone(), start.clone()], 0);
         let (k, row) = (row / many, row % many);
         let (i, j) = ((k + 1) % 3, (k + 2) % 3);
         let tile = size[i] * size[j] / (many * many) as f64;
@@ -234,6 +254,7 @@ fn by_lines(gauge: &Arc<Gauge>, many: usize, turn: &Turn, bench: &Bench) -> Resu
             from[k] -= room;
             let sums = &mut all[(row + column) % 2];
             let crossed = probe.crossings(from, way, size[k] + 2.0 * room, near);
+            rough += usize::from(probe.rough);
             for pair in crossed.as_chunks::<2>().0 {
                 let long = pair[1] - pair[0];
                 let steps = if sums.len() > 1 { 8 } else { 1 };
@@ -259,11 +280,13 @@ fn by_lines(gauge: &Arc<Gauge>, many: usize, turn: &Turn, bench: &Bench) -> Resu
             }
         }
         probe.check()?;
-        Ok(all)
+        Ok((all, rough))
     })?;
     // each half has half the lines
     let mut sums = [0; 3].map(|_| [empty.clone(), empty.clone()]);
-    for (row, halves) in rows.into_iter().enumerate() {
+    let mut rough = [0; 3];
+    for (row, (halves, lines)) in rows.into_iter().enumerate() {
+        rough[row / many] += lines;
         for (sums, half) in sums[row / many].iter_mut().zip(halves) {
             for (sum, one) in sums.iter_mut().zip(half) {
                 sum.volume += one.volume * 2.0;
@@ -275,12 +298,13 @@ fn by_lines(gauge: &Arc<Gauge>, many: usize, turn: &Turn, bench: &Bench) -> Resu
     let whole = |axis: usize, half: usize| sums[axis][half].iter().map(|p| p.volume).sum::<f64>();
     let apart = |a: f64, b: f64| if a == b { 0.0 } else { 2.0 * (a - b).abs() / (a + b) };
     // any axis tells the volume. Along the plane of a plate few lines meet it, so the one that is surest counts
-    let sure = [0, 1, 2].map(|axis| apart(whole(axis, 0), whole(axis, 1)));
-    let best = (0..3).min_by(|a, b| sure[*a].total_cmp(&sure[*b])).unwrap_or(0);
+    let halves = [0, 1, 2].map(|axis| apart(whole(axis, 0), whole(axis, 1)));
+    let off = [0, 1, 2].map(|axis| halves[axis] + rough[axis] as f64 / (many * many) as f64);
+    let best = (0..3).min_by(|a, b| off[*a].total_cmp(&off[*b])).unwrap_or(0);
     let others = (0..3).map(|axis| (whole(axis, 0) + whole(axis, 1)) / 6.0).sum::<f64>();
     let volume = (whole(best, 0) + whole(best, 1)) / 2.0;
     let area = |half: usize| sums.iter().flat_map(|axis| &axis[half]).map(|p| p.area).sum::<f64>();
-    let right = sure[best] <= RIGHT && apart(others, volume) <= 3.0 * RIGHT && apart(area(0), area(1)) <= RIGHT;
+    let right = halves[best] <= RIGHT && apart(others, volume) <= 3.0 * RIGHT && apart(area(0), area(1)) <= RIGHT;
     let portions = empty.into_iter().enumerate().map(|(i, one)| {
         let [a, b] = [0, 1].map(|half| &sums[best][half][i]);
         Portion {
@@ -293,6 +317,7 @@ fn by_lines(gauge: &Arc<Gauge>, many: usize, turn: &Turn, bench: &Bench) -> Resu
     Ok(Try {
         portions: portions.collect(),
         right,
+        about: halves[best] > RIGHT || rough[best] > many * many / ROUGH,
     })
 }
 

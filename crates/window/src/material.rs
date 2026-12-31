@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
-use orrastra_nodes::{Data, Measure, Results, Time, Want, at, places, weight};
+use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, places, weight};
 use orrastra_scene::{
     Kind, MODELS, Material, Name, Object, Scene, Setting, Turn, Value, material_settings, matter, object_settings,
 };
@@ -67,7 +67,13 @@ impl Weighed {
         let mut places = places(scene, time);
         let own = |id: &Name| Some(scene.material_of(scene.objects().get(id)?).0);
         let mine = own(&asked.object);
-        let (mut all, mut left) = (0.0, 0);
+        let (mut all, mut left) = (
+            Weight {
+                kilos: 0.0,
+                about: false,
+            },
+            0,
+        );
         for id in &asked.picked {
             job.check()?;
             let Some((id, object)) = scene.objects().full(id) else {
@@ -111,7 +117,10 @@ impl Weighed {
             });
             job.check()?;
             match &kilos {
-                Ok(kilos) => all += kilos,
+                Ok(one) => {
+                    all.kilos += one.kilos;
+                    all.about |= one.about;
+                }
                 Err(_) if now.node().is_some() => left += 1,
                 Err(_) => {}
             }
@@ -141,14 +150,16 @@ impl Weighed {
 }
 
 /// Four digits are more than a shape and a table of densities know.
-fn in_kilos(kilos: f64) -> String {
+fn in_kilos(weight: Weight) -> String {
     let four = |x: f64| -> f64 { format!("{x:.3e}").parse().unwrap_or(x) };
-    match four(kilos) {
+    let about = if weight.about { "about " } else { "" };
+    let said = match four(weight.kilos) {
         x if (1000.0..1e18).contains(&x) => format!("{} kg", grouped(x as u64)),
         x if x >= 1.0 || x == 0.0 => format!("{x} kg"),
         x if x >= 1e-3 => format!("{} g", four(x * 1000.0)),
         x => format!("{} mg", four(x * 1e6)),
-    }
+    };
+    format!("{about}{said}")
 }
 
 /// How a choice of a setting is shown, where files say it another way.

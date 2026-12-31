@@ -90,6 +90,15 @@ fn things_weigh_what_they_should() {
     let mut scene = Scene::new();
     node(&mut scene, "ball", "field_sphere", [("radius", 0.5.into())]);
     node(&mut scene, "plate", "field_box", [("size", [2.0, 1.0, 0.0001].into())]);
+    node(
+        &mut scene,
+        "sheet_of_40",
+        "field_box",
+        [("size", [0.0005, 0.5, 0.5].into())],
+    );
+    let row = [("count", 40.into()), ("step", [0.025, 0.0, 0.0].into())];
+    node(&mut scene, "cooler", "field_array", row);
+    wire(&mut scene, "sheet_of_40.field", "cooler.field");
     node(&mut scene, "faces", "box_mesh", []);
     node(&mut scene, "sheet", "grid", [("size", [2.0, 1.0, 0.0].into())]);
     node(&mut scene, "endless", "field_half_space", []);
@@ -107,7 +116,7 @@ fn things_weigh_what_they_should() {
     node(&mut scene, "both", "field_boolean", [("mode", "union".into())]);
     wire(&mut scene, "steel.field", "both.a");
     wire(&mut scene, "oak.field", "both.b");
-    let shapes = ["ball", "plate", "faces", "sheet", "endless", "both"];
+    let shapes = ["ball", "plate", "cooler", "faces", "sheet", "endless", "both"];
     let results = works.work(&scene, shapes);
     let bench = works.bench();
     scene.set_material("m", Some(Material::new("Steel", matter("steel").unwrap())));
@@ -134,6 +143,7 @@ fn things_weigh_what_they_should() {
         ("ball", [1.0; 3], vec![], ball * 1050.0),      // the usual one: plastic
         ("plate", [1.0; 3], vec![steel()], 1.57),       // thinner than anything a grid of cells would see
         ("plate", [2.0, 1.0, 1.0], hollow(0.00001), 8.0 * 0.00001 * 7850.0),
+        ("cooler", [1.0; 3], vec![steel()], 40.0 * 0.0005 * 0.25 * 7850.0), // a line through all of its walls
         ("faces", [1.0, 1.0, -2.0], vec![steel()], 15700.0),
         ("sheet", [1.0, 3.0, 1.0], hollow(0.002), 6.0 * 0.002 * 7850.0),
         (
@@ -145,7 +155,9 @@ fn things_weigh_what_they_should() {
         ("both", [1.0; 3], vec![], 7850.0 + 750.0), // each part as the shape says
         ("both", [1.0; 3], vec![steel()], 7850.0 + 750.0), // also in an object with a material
     ] {
-        let kg = weigh(shape, size, &settings).unwrap();
+        let weight = weigh(shape, size, &settings).unwrap();
+        let kg = weight.kilos;
+        assert!(!weight.about, "{shape} is easy to measure");
         assert!(
             (kg / is - 1.0).abs() < 0.005,
             "{shape} {size:?} {settings:?}: {kg} kg, not {is}"

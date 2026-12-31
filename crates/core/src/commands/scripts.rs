@@ -145,7 +145,7 @@ pub(super) fn list() -> Vec<Command> {
                 "weigh",
                 "Weigh",
                 ("", 0),
-                "What each object weighs in kg, by its size in the scene and its material, and all of them together. An object without a weight says why",
+                "What each object weighs in kg, by its size in the scene and its material, and all of them together. An object without a weight says why, and about means that its shape was too hard to measure exactly",
                 Run::Data(weigh),
             )
         },

@@ -36,7 +36,7 @@ pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
-pub use measure::{Measure, Portion, balance, weight};
+pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use stepper::simulate;
