@@ -3,7 +3,7 @@
 //! by force, and the other goes on.
 
 use std::fs::{self, File, TryLockError};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -176,14 +176,24 @@ fn short(all: Vec<(&str, Value)>) -> String {
     Value::Map(all).write_short()
 }
 
+/// So long each small file is at least, with spaces. A drive gives files room in blocks of this size, and on Windows a shorter one may have
+/// none of its own.
+const BLOCK: usize = 4096;
+
 /// Whoever reads it finds the old one or the new one. It is not forced to the disk: this is written every second, and after the PC went
-/// down an older one is as good.
+/// down an older one is as good. On a full drive it goes over the old one's text, or nobody would hear that it is full.
 fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
     let fresh = path.with_extension(format!("{}", std::process::id()));
-    let words = short(all);
+    let mut words = short(all).into_bytes();
+    words.resize(words.len().max(BLOCK), b' ');
     if let Err(e) = fs::write(&fresh, &words) {
         let _ = fs::remove_file(&fresh); // half of it
-        if e.kind() == std::io::ErrorKind::StorageFull && write_over(path, &words).is_ok() {
+        let over = || {
+            let mut file = File::options().write(true).open(path)?;
+            file.write_all(&words)?;
+            file.set_len(BLOCK as u64) // the old one may have been longer
+        };
+        if is_full(&e) && words.len() == BLOCK && over().is_ok() {
             return Ok(());
         }
         return Err(e).with_context(|| format!("{} can't be written", path.display()));
@@ -199,15 +209,10 @@ fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
     did.with_context(|| format!("{} can't be written", path.display()))
 }
 
-/// On a full drive, or nobody would hear that it is full: a drive gives files room in blocks, so there is some for this in the old one's.
-fn write_over(path: &Path, words: &str) -> std::io::Result<()> {
-    const BLOCK: usize = 4096;
-    let mut file = File::options().write(true).open(path)?;
-    let old = file.metadata()?.len() as usize;
-    if words.len() > BLOCK || old == 0 {
-        return Err(std::io::ErrorKind::StorageFull.into());
-    }
-    file.write_all(format!("{words:old$}").as_bytes()) // spaces cover what the old one had more
+/// Whether it says that a drive has no room, or no more for this person.
+pub fn is_full(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    matches!(e.kind(), StorageFull | QuotaExceeded)
 }
 
 /// None also while somebody is just putting another one there.
@@ -381,10 +386,10 @@ impl Finals {
     }
 
     pub fn say(&self, id: &str, now: &Progress) -> Result<()> {
-        let failed = now
-            .failed
-            .iter()
-            .map(|(frame, why)| Value::List([(*frame).into(), why.as_str().into()].into()));
+        // the log has all of it, and here it has to fit on a full drive too
+        let short = |why: &str| Value::from(why.chars().take(500).collect::<String>().as_str());
+        let failed = now.failed.iter();
+        let failed = failed.map(|(frame, why)| Value::List([(*frame).into(), short(why)].into()));
         let all = vec![
             ("stage", now.stage.word().into()),
             ("does", now.does.as_str().into()),
@@ -400,7 +405,7 @@ impl Finals {
             ("card", now.card.as_str().into()),
             ("kept", (now.kept as i64).into()),
             ("file", now.file.as_deref().map_or(Value::Null, text)),
-            ("why", now.why.as_str().into()),
+            ("why", short(&now.why)),
         ];
         swap(&self.folder_of(id).join(SAID), all)
     }
@@ -432,11 +437,14 @@ impl Finals {
     }
 
     pub fn has_made(&self, id: &str, frame: i64) -> Result<()> {
-        let mut file = File::options()
-            .create(true)
-            .append(true)
-            .open(self.folder_of(id).join(MADE))?;
-        Ok(file.write_all(format!("{frame}\n").as_bytes())?) // in one piece, or half a number could stay
+        let path = self.folder_of(id).join(MADE);
+        let mut file = File::options().create(true).truncate(false).write(true).open(path)?;
+        let before = file.seek(SeekFrom::End(0))?;
+        let did = file.write_all(format!("{frame}\n").as_bytes());
+        if did.is_err() {
+            file.set_len(before)?; // on a full drive half the number may be there, and the next try would come behind it
+        }
+        Ok(did?)
     }
 
     /// The two files that hold how far a picture is, in turn.

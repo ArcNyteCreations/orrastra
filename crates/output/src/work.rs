@@ -761,7 +761,7 @@ impl Writer {
         let run = move || {
             for next in from {
                 if let Err(e) = write(&finals, &one, next, &mine) {
-                    lock(&mine).failed = Some(format!("{e:#}"));
+                    lock(&mine).failed = Some(words(&e));
                     return; // whoever hands over the next one hears of it
                 }
             }
@@ -820,9 +820,15 @@ impl Writer {
 }
 
 fn is_full(e: &anyhow::Error) -> bool {
-    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
     let mut all = e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>());
-    all.any(|e| matches!(e.kind(), StorageFull | QuotaExceeded))
+    all.any(orrastra_core::is_full)
+}
+
+/// What went wrong and why, each thing once: some errors say the same as what they come from.
+fn words(e: &anyhow::Error) -> String {
+    let mut all: Vec<String> = e.chain().map(|c| c.to_string()).collect();
+    all.dedup();
+    all.join(": ")
 }
 
 /// Tries again as long as the drive is full, until somebody wants a pause or the end.

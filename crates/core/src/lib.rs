@@ -60,7 +60,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, Wanted, Wish, apart, file_of, frames_in,
-    long, output_now,
+    is_full, long, output_now,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};

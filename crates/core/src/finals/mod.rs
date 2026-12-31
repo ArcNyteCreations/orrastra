@@ -23,7 +23,7 @@ use crate::edit::checked;
 use crate::{Desk, State, lock, memory};
 
 pub use names::{Format, file_of, frames_in};
-pub use record::{Eye, Final, Finals, Progress, Stage, Wanted};
+pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full};
 
 /// The word a program is started with to render. Whoever has a `main` looks for it before anything else.
 pub const RENDER: &str = "--render";
