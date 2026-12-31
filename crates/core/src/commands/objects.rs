@@ -103,7 +103,7 @@ pub(super) fn list() -> Vec<Command> {
                     let all = with_children(&e.state.scene, &picked);
                     let more = all.len() - picked.len();
                     if more > 0 {
-                        e.say(format!("Deleted with {more} that went along"));
+                        e.say_done(format!("Deleted with {more} that went along"));
                     }
                     delete_free(e, all)
                 }),
@@ -278,7 +278,7 @@ pub(super) fn list() -> Vec<Command> {
                 name,
                 ("Add", 0),
                 "Add this shape on the ground, at the 3D cursor",
-                change(add_shape),
+                change(super::steps::add_object),
             )
         });
     }
@@ -292,30 +292,6 @@ pub(super) fn tidy(label: &str) -> Option<String> {
     let clean: String = label.chars().map(one).filter(|c| !c.is_control()).collect();
     let clean = nfc.normalize(clean.trim()).into_owned();
     (!clean.is_empty()).then_some(clean)
-}
-
-fn add_shape(edit: &mut Edit, args: &Args) -> Result<()> {
-    let id = args.text("type");
-    let object = edit.id()?;
-    let below = edit.state.scene.nodes().len() as f64 * 62.0; // a free spot in the node editor, without looking at all
-    let node = edit.add_node(id, [0.0, below])?;
-    // around its own middle, and standing on the ground
-    let (low, _) = edit
-        .state
-        .scene
-        .bounds(&node)
-        .ok_or_else(|| anyhow!("{id} is no plain shape"))?;
-    let [x, y, z] = edit.state.scene.cursor().unwrap_or_default().0;
-    let label = edit
-        .state
-        .scene
-        .free_label(edit.state.scene.kind_of(id).map_or(id, |k| &k.name));
-    let mut record = Object::new(&label, Some(&node));
-    record.set("location", [x, y, z - low[2]].into());
-    super::collections::into_active(edit, &mut record);
-    edit.put_object(&object, record);
-    edit.pick(vec![object]);
-    Ok(())
 }
 
 fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {

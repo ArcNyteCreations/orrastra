@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Desk, Folders, Start};
 use orrastra_ui::accesskit::Action;
 
-use crate::stage::{Camera, Stage};
+use crate::stage::{Camera, PATIENCE, Stage};
 
 fn start(home: &Path) -> Stage {
     let folders = Folders {
@@ -24,7 +24,7 @@ fn start(home: &Path) -> Stage {
 fn see(s: &mut Stage, label: &str) {
     let began = Instant::now();
     while s.find(label).is_none() {
-        assert!(began.elapsed() < Duration::from_secs(30), "there is no {label}");
+        assert!(began.elapsed() < PATIENCE, "there is no {label}");
         s.step(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -52,7 +52,7 @@ fn what_a_crash_left_is_offered_and_opened() {
         if let Some(there) = folder.map(|f| f.join("picture.png")).filter(|p| p.exists()) {
             break there;
         }
-        assert!(began.elapsed() < Duration::from_secs(30), "no small picture was kept");
+        assert!(began.elapsed() < PATIENCE, "no small picture was kept");
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(fs::metadata(picture).unwrap().len() > 1000);
@@ -99,7 +99,7 @@ fn what_a_crash_left_is_offered_and_opened() {
     see(&mut s, "Recover");
     let began = Instant::now();
     while fs::read_dir(home.path().join("local/sessions")).unwrap().count() > 1 {
-        assert!(began.elapsed() < Duration::from_secs(30), "it is still there");
+        assert!(began.elapsed() < PATIENCE, "it is still there");
         s.step(vec![]);
     }
     s.click_on("Close");
@@ -143,7 +143,7 @@ fn a_file_changed_by_someone_else_is_asked_about() {
     s.click_on("Save Over");
     let began = Instant::now();
     while !s.window.closed() {
-        assert!(began.elapsed() < Duration::from_secs(30), "it never closed");
+        assert!(began.elapsed() < PATIENCE, "it never closed");
         s.step(vec![]);
     }
     assert_eq!(
@@ -183,7 +183,7 @@ fn it_says_when_nothing_can_be_written() {
     let began = Instant::now();
     for there in [true, false] {
         while said(&s) != there {
-            assert!(began.elapsed() < Duration::from_secs(30), "it does not say {there}");
+            assert!(began.elapsed() < PATIENCE, "it does not say {there}");
             s.step(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }

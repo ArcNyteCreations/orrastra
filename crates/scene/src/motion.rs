@@ -9,7 +9,7 @@ use crate::assets::opened;
 use crate::curves::ease;
 use crate::matrix::{Matrix, V3, across, after, dot, minus, plus, sized, turned, unit};
 use crate::places::Moment;
-use crate::recipes::{DEEPEST, MOVES, PLACES, Recipes, put};
+use crate::recipes::{DEEPEST, HOLDS, MOVES, PLACES, Recipes, put};
 use crate::{CurvePath, Frames, Name, Node, Scene, Time, Value, Wire};
 
 /// Turned and sized about a point, then moved.
@@ -95,7 +95,7 @@ pub fn motion<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Matrix {
 }
 
 /// The frames around this one at which [`motion`] gives the same: before it begins, and after it is over. A frame less on
-/// either side, for those who ask how fast it goes.
+/// either side, for those who ask how fast it goes. For objects, [`Scene::movers`](crate::Scene::movers) says which move at all.
 pub fn still_frames<'a>(setting: &dyn Fn(&str) -> &'a Value, time: Time) -> Frames {
     let number = |id: &str| setting(id).number().unwrap_or_default();
     let start = number("start_frame");
@@ -291,6 +291,31 @@ fn is_timed(scene: &Scene, chain: &[Name]) -> bool {
     })
 }
 
+/// The nodes of a chain, the last one first, as each is at the time that counts for it: what stands before a Hold Frames is held.
+fn at_time<'a>(
+    scene: &'a Scene,
+    chain: &'a [Name],
+    moment: &'a Moment,
+    mut time: Time,
+) -> impl Iterator<Item = (Cow<'a, Node>, Time)> {
+    chain
+        .iter()
+        .map_while(|id| scene.nodes().full(id))
+        .map(move |(id, node)| {
+            let now = (moment.node)(scene, id, node, time);
+            let at = time;
+            if *node.kind == *HOLDS && !node.muted() {
+                let kind = crate::kind(HOLDS).expect("one of ours");
+                let number = |id: &str| {
+                    let value = now.setting(id).or_else(|| Some(&kind.setting(id)?.default));
+                    value.and_then(Value::number).unwrap_or_default()
+                };
+                time = time.at(held_frame(time.frame, number("step"), number("start")));
+            }
+            (now, at)
+        })
+}
+
 /// How far the nodes of a chain that change with time have taken their shape from where it is at rest, in the shape's space. What
 /// hangs on the object goes along. None when there are no such nodes.
 pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<Matrix> {
@@ -299,10 +324,10 @@ pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Tim
         return None;
     }
     let (mut now, mut rest) = (Matrix::NONE, Matrix::NONE);
-    for (id, node) in chain.iter().rev().filter_map(|id| scene.nodes().full(id)) {
-        if let Some(place) = placed(&(moment.node)(&scene, id, node, time), time) {
-            now = place.of(&now);
-            rest = Recipes::moved(&*scene, id).of(&rest);
+    for (id, (node, time)) in chain.iter().zip(at_time(&scene, &chain, moment, time)) {
+        if let Some(place) = placed(&node, time) {
+            now = now.of(&place);
+            rest = rest.of(&Recipes::moved(&*scene, id));
         }
     }
     Some(now.of(&rest.back()?))
@@ -312,9 +337,7 @@ pub(crate) fn carried_off(scene: &Scene, node: &Name, moment: &Moment, time: Tim
 pub(crate) fn curve_in(scene: &Scene, node: &Name, moment: &Moment, time: Time) -> Option<CurvePath> {
     let (scene, chain) = chain(scene, node);
     let mut after = Matrix::NONE;
-    for id in &chain {
-        let (id, node) = scene.nodes().full(id)?;
-        let node = (moment.node)(&scene, id, node, time);
+    for (node, time) in at_time(&scene, &chain, moment, time) {
         if let Some(curve) = curve_of(&node) {
             return curve.placed(&after);
         }

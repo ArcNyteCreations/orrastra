@@ -18,6 +18,8 @@ struct Inner {
     /// What blocks hold now, and the most they ever did.
     blocks: AtomicU64,
     peak: AtomicU64,
+    /// All that was ever given back.
+    gone: AtomicU64,
 }
 
 /// Memory that somebody was given. It goes back when this is dropped.
@@ -65,6 +67,7 @@ impl Budget {
             shares: Mutex::new(0),
             blocks: AtomicU64::new(0),
             peak: AtomicU64::new(0),
+            gone: AtomicU64::new(0),
         }))
     }
 
@@ -109,6 +112,11 @@ impl Budget {
         self.0.peak.load(Ordering::Relaxed)
     }
 
+    /// So many bytes were given back since the start, by blocks and shares.
+    pub fn gone(&self) -> u64 {
+        self.0.gone.load(Ordering::Relaxed)
+    }
+
     /// Whether blocks have to give memory back.
     pub(crate) fn over(&self) -> bool {
         self.blocks() > self.most().saturating_sub(self.shares())
@@ -121,6 +129,7 @@ impl Budget {
 
     pub(crate) fn let_go(&self, bytes: u64) {
         self.0.blocks.fetch_sub(bytes, Ordering::Relaxed);
+        self.0.gone.fetch_add(bytes, Ordering::Relaxed);
     }
 }
 
@@ -141,5 +150,6 @@ impl Share {
 impl Drop for Share {
     fn drop(&mut self) {
         *lock(&self.of.0.shares) -= self.bytes;
+        self.of.0.gone.fetch_add(self.bytes, Ordering::Relaxed);
     }
 }
