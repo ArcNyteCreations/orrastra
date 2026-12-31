@@ -705,6 +705,8 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Two tools give the command.** With faces alone the hand moves one distance out of the shape, for each face its own way. With points and edges it moves in the plane that is seen best: the side of a corner that faces the person, or the plane across an edge (`window/pulling.rs`).
 - **A size with keys isn't pulled by one side:** the key holds for one frame, and the middle would move at all of them.
 - **The shape counts the sides of an outline without names its own way round,** and twice where corners are cut flat. `nodes::drawn_names` says which point of the written list each is.
+- **A drawn outline stops a millimeter before it would go through itself,** and the end of a side goes along the side beside it only while that is at most three times as far.
+- **A face seen straight from the front goes with the hand up and down.**
 - **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
 - **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
 

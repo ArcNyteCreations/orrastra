@@ -509,6 +509,68 @@ fn an_outline_moves_what_was_held_however_it_is_written() {
     }
 }
 
+/// A side beside one that goes nearly the same way throws no point far off, and an outline stops before it goes through itself.
+#[test]
+fn an_outline_never_goes_through_itself() {
+    let triangle = r#"[[-0.5, -0.4], [0.6, -0.4], [0.1, 0.5]]"#;
+    let steep = r#"[[-0.5, -0.4], [0.6, -0.4], [0.605, 0.0], [0.61, 0.5], [-0.5, 0.5]]"#;
+    // with a point in the middle of a straight side
+    let straight = r#"[[0, 0], [0.5, 0], [1, 0], [1, 1], [0, 1]]"#;
+    let numbers = |bench: &Bench| -> Vec<[f64; 2]> {
+        let all = Value::read(bench.setting("points").text().unwrap()).unwrap();
+        all.list()
+            .unwrap()
+            .iter()
+            .map(|p| p.outline_point().unwrap().0)
+            .collect()
+    };
+    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for points in [DRAWN, triangle, steep, straight] {
+        let text = Value::from(points).write_short();
+        let settings = format!(r#"{{"shape": "lasso", "size": [1, 1, 0.4], "points": {text}}}"#);
+        let mut bench = Bench::new("field_outline", &settings, [1.0; 3]);
+        let (start, was) = (bench.edit.state.clone(), numbers(&bench));
+        for held in handles(&bench.shape(), 8) {
+            let name = held.handle.of[0].side.clone();
+            let pulls: Vec<(&str, Value)> = match held.handle.kind {
+                HandleKind::Face if !name.contains('z') => {
+                    [-0.05, -0.5, -2.0, 0.05, 5.0].map(|x| ("distance", x.into())).into()
+                }
+                HandleKind::Edge if held.handle.of.len() == 1 => {
+                    [[-3.0, 0.1], [3.0, 0.0], [0.0, 3.0], [0.2, -3.0], [-3.0, 0.0]]
+                        .map(|[x, y]| ("by", way(&bench.place().turn, [x, y, 0.0]).into()))
+                        .into()
+                }
+                _ => continue,
+            };
+            for pull in pulls {
+                bench.edit = Edit::new(start.clone());
+                bench.pull(&[&held], pull.clone()).unwrap();
+                let (now, n) = (numbers(&bench), was.len());
+                let area = |all: &[[f64; 2]]| (0..n).map(|i| turn([0.0; 2], all[i], all[(i + 1) % n])).sum::<f64>();
+                assert!(
+                    area(&was) * area(&now) > 0.0,
+                    "{points} {name} {pull:?}: turned over, {now:?}"
+                );
+                for i in 0..n {
+                    let (a, b) = (now[i], now[(i + 1) % n]);
+                    let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    assert!(long > 1e-4, "{points} {name} {pull:?}: a side is gone, {now:?}");
+                    for j in 0..n {
+                        let (c, d) = (now[j], now[(j + 1) % n]);
+                        let crosses = turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
+                        assert!(!crosses, "{points} {name} {pull:?}: goes through itself, {now:?}");
+                    }
+                    if let ("distance", Some(far)) = (pull.0, pull.1.number()) {
+                        let went = (a[0] - was[i][0]).hypot(a[1] - was[i][1]);
+                        assert!(went <= 3.0 * far.abs() + 1e-9, "{points} {name} by {far}: {went}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Apply Scale takes a pulled solid along as it stands, mirrored or not.
 #[test]
 fn a_pulled_solid_keeps_its_place_when_its_scale_is_applied() {

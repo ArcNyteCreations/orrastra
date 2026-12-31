@@ -380,6 +380,24 @@ fn what_is_dragged_stays_under_the_pointer() {
     }
 }
 
+/// From above, a way that points to the person isn't seen: the hand's way up goes along it.
+#[test]
+fn what_is_seen_from_its_end_goes_up_with_the_hand() {
+    let camera = Camera {
+        tilt: 90f64.to_radians(),
+        ..Camera::FIRST
+    };
+    let mut drag = of_object("move", camera.target, [0.0, 0.0]);
+    drag.take(Input::Lock(Lock::Axis(2)), &camera);
+    drag.take(Input::Pointer(at([0.3, 0.2])), &camera);
+    let by = drag.numbers(0)[2];
+    let across = camera.moved(camera.target, [0.0, 0.0], [0.0, 0.2]);
+    assert!(
+        (by - far(&across, &[0.0; 3])).abs() < 1e-2 * by && by > 0.1,
+        "{by} {across:?}"
+    );
+}
+
 /// The keys of a drag: axes, steps, typed numbers, and a hand that goes on finer.
 #[test]
 fn move_rotate_and_scale_go_where_keys_and_numbers_say() {

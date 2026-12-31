@@ -18,6 +18,12 @@ use crate::Edit;
 /// A cut that is pushed shut keeps this much depth, in meters: so its floor is still there to be pulled again.
 const SHALLOW: f64 = 1e-5;
 
+/// The end of a side goes along the side beside it while that is at most so many times as far as the side goes.
+const STEEPEST: f64 = 3.0;
+
+/// How far from its other sides a point of an outline stops, in meters.
+const APART: f64 = 1e-3;
+
 pub(super) fn list() -> Vec<Command> {
     let by = three("by", "Move", "m", 10.0);
     let distance = Setting {
@@ -87,7 +93,7 @@ fn pull(edit: &mut Edit, args: &Args) -> Result<()> {
         let stopped = solid.stopped.then_some(solid.title);
         edit.put_node(&step, node);
         if let Some(title) = stopped {
-            edit.say(format!("{title} is as small as it can be, so it stopped there"));
+            edit.say(format!("{title} can't go any further that way, so it stopped there"));
         }
     }
     Ok(())
@@ -506,12 +512,14 @@ impl<'a> Solid<'a> {
                 }
                 ("cut" | "field_outline", None) if self.outline() == Some("drawn") => {
                     let mut points = self.points()?;
+                    let was = points.at.clone();
                     if side.starts_with('p') {
                         points.pull_point(&side, [goes[0], goes[1]])?;
                     } else {
                         let by = far(self)?;
                         points.pull_side(&side, by)?;
                     }
+                    self.stopped |= points.stop(&was);
                     self.set("points", points.write())?;
                 }
                 ("cut" | "field_outline", None) => {
@@ -590,14 +598,15 @@ impl Points {
         Ok(())
     }
 
-    /// Its ends go along the sides beside it, so these keep the way they face.
+    /// Its ends go along the sides beside it, so these keep the way they face, unless they are too steep for that.
     fn pull_side(&mut self, name: &str, by: f64) -> Result<()> {
         let ((i, out), n) = (self.side(name)?, self.at.len());
         let end = |p: usize, beside: usize| {
             let (p, q) = (self.at[p], self.at[beside]);
             let to = [p[0] - q[0], p[1] - q[1]];
             let (goes, long) = (dot(to, out), libm::hypot(to[0], to[1]));
-            let way = match goes.abs() > 1e-3 * long {
+            // one that goes nearly the same way would throw the end far off
+            let way = match goes.abs() * STEEPEST > long {
                 true => to.map(|x| x / goes),
                 false => out,
             };
@@ -609,6 +618,34 @@ impl Points {
         Ok(())
     }
 
+    /// Goes from `was` only as far as no point comes onto another side, so the outline never crosses itself or loses a side. Says
+    /// whether it stopped.
+    fn stop(&mut self, was: &[[f64; 2]]) -> bool {
+        let n = was.len();
+        if crosses(was) {
+            return false; // it may well be on its way to get sound again
+        }
+        let goes: Vec<[f64; 2]> = was.iter().zip(&self.at).map(|(a, b)| less(*b, *a)).collect();
+        let far = goes.iter().map(|by| libm::hypot(by[0], by[1])).fold(0.0, f64::max);
+        let mut first = f64::INFINITY;
+        for i in 0..n {
+            let j = (i + 1) % n;
+            for k in (0..n).filter(|k| *k != i && *k != j) {
+                if [i, j, k].iter().any(|p| goes[*p] != [0.0; 2]) {
+                    first = first.min(meets([was[i], was[j], was[k]], [goes[i], goes[j], goes[k]]));
+                }
+            }
+        }
+        let most = first - APART / far;
+        if far == 0.0 || most >= 1.0 {
+            return false;
+        }
+        for (at, (was, by)) in self.at.iter_mut().zip(was.iter().zip(&goes)) {
+            *at = [0, 1].map(|k| was[k] + by[k] * most.max(0.0));
+        }
+        true
+    }
+
     fn write(&self) -> Value {
         let one = |(p, at): (&Value, &[f64; 2])| {
             let rest = p.list().unwrap_or_default().iter().skip(2).cloned();
@@ -617,4 +654,54 @@ impl Points {
         let all: Vec<Value> = self.all.iter().zip(&self.at).map(one).collect();
         Value::List(all.into()).write_short().as_str().into()
     }
+}
+
+fn less(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn turn(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// Whether two sides of an outline cross.
+fn crosses(at: &[[f64; 2]]) -> bool {
+    let side = |i: usize| (at[i], at[(i + 1) % at.len()]);
+    let apart = |(a, b): ([f64; 2], [f64; 2]), (c, d): ([f64; 2], [f64; 2])| {
+        turn(less(b, a), less(c, a)) * turn(less(b, a), less(d, a)) < 0.0
+    };
+    (0..at.len()).any(|i| (0..i).any(|j| apart(side(i), side(j)) && apart(side(j), side(i))))
+}
+
+/// When the third point first comes onto the side between the other two, where each goes evenly: 1 is the end of the way.
+fn meets(at: [[f64; 2]; 3], goes: [[f64; 2]; 3]) -> f64 {
+    let when = |t: f64| std::array::from_fn::<_, 3, _>(|i| [0, 1].map(|k| at[i][k] + t * goes[i][k]));
+    let (side, side_goes) = (less(at[1], at[0]), less(goes[1], goes[0]));
+    let (to, to_goes) = (less(at[2], at[0]), less(goes[2], goes[0]));
+    // the three lie on one line where this is 0
+    let (a, b, c) = (
+        turn(side_goes, to_goes),
+        turn(side, to_goes) + turn(side_goes, to),
+        turn(side, to),
+    );
+    let half = -0.5 * (b + (b * b - 4.0 * a * c).max(0.0).sqrt().copysign(b));
+    let mut times = vec![half / a, c / half];
+    // all the way on one line: where it comes to an end of the side
+    for (from, by) in [(to, to_goes), (less(at[2], at[1]), less(goes[2], goes[1]))] {
+        times.push(-dot(from, by) / dot(by, by));
+    }
+    let on = |t: &f64| {
+        let [a, b, p] = when(*t);
+        let (side, to) = (less(b, a), less(p, a));
+        let long = dot(side, side);
+        let part = if long > 0.0 {
+            (dot(to, side) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let off = less(to, side.map(|x| x * part));
+        libm::hypot(off[0], off[1]) < 1e-7
+    };
+    let all = times.into_iter().filter(|t| *t > 0.0 && *t < f64::INFINITY && on(t));
+    all.fold(f64::INFINITY, f64::min)
 }
