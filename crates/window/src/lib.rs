@@ -306,7 +306,7 @@ impl Window {
             desk.tell(&trouble, true);
         }
         Window {
-            ui: Ui::default(),
+            ui: Ui::new(),
             beside: BTreeMap::new(),
             inside: Inside {
                 look: Look {
@@ -485,14 +485,20 @@ impl Window {
     }
 
     pub fn ui_of(&mut self, window: u32) -> &mut Ui {
-        match window {
+        self.parts(window).0
+    }
+
+    /// What a window describes itself with, and what is in all of them.
+    fn parts(&mut self, window: u32) -> (&mut Ui, &mut Inside) {
+        let ui = match window {
             0 => &mut self.ui,
             _ => self.beside.entry(window).or_insert_with(|| {
-                let mut ui = Ui::default();
+                let mut ui = Ui::new();
                 ui.drag = u64::from(window) << 40; // no two windows give a drag the same number
                 ui
             }),
-        }
+        };
+        (ui, &mut self.inside)
     }
 
     /// Nothing is left to ask: the window can go.
@@ -547,13 +553,7 @@ impl Window {
 
     /// The text that names the window.
     pub fn title(&self, window: u32) -> String {
-        if window != 0 {
-            let shown = self.inside.layout.panels(window);
-            return format!("{} - Orrastra", shown.first().map_or("", |p| panels::title(p.editor)));
-        }
-        let now = &self.inside.now;
-        let star = if now.changed() { "*" } else { "" };
-        format!("{star}{} - Orrastra", now.name())
+        self.inside.title(window)
     }
 
     /// Takes what happened, and gives the picture that shows it.
@@ -564,16 +564,15 @@ impl Window {
     /// The same for one of the [`Window::windows`].
     pub fn picture_in(&mut self, window: u32, input: Input) -> (Picture, Option<TreeUpdate>) {
         let theme = self.theme();
-        let mut ui = std::mem::take(self.ui_of(window));
+        let (ui, inside) = self.parts(window);
         ui.theme = theme;
         ui.begin(input);
         if window == 0 {
-            self.inside.number_area = Rect::default();
+            inside.number_area = Rect::default();
         }
-        self.inside.window = window;
-        let views = self.inside.show(&mut ui);
-        let (frame, access) = ui.end(&self.title(window));
-        *self.ui_of(window) = ui;
+        inside.window = window;
+        let views = inside.show(ui);
+        let (frame, access) = ui.end(&inside.title(window));
         self.forget_windows();
         let frame = Arc::new(frame);
         (Picture { frame, views }, access)
@@ -581,6 +580,15 @@ impl Window {
 }
 
 impl Inside {
+    fn title(&self, window: u32) -> String {
+        if window != 0 {
+            let shown = self.layout.panels(window);
+            return format!("{} - Orrastra", shown.first().map_or("", |p| panels::title(p.editor)));
+        }
+        let star = if self.now.changed() { "*" } else { "" };
+        format!("{star}{} - Orrastra", self.now.name())
+    }
+
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {

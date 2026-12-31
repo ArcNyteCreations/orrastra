@@ -198,8 +198,10 @@ pub struct Ui {
     actions: Vec<ActionRequest>,
 }
 
-impl Default for Ui {
-    fn default() -> Ui {
+impl Ui {
+    /// One for each window, kept as long as the window: this opens all fonts, which takes as long as a whole picture may.
+    #[allow(clippy::new_without_default, reason = "`mem::take` would make one without saying so")]
+    pub fn new() -> Ui {
         Ui {
             text: Text::default(),
             theme: Theme::default(),
