@@ -26,6 +26,7 @@ Makes a picture of a scene, without a window. Without a scene it is a storage ha
   orrastra-picture --measure report.txt     how fast this PC's card is
   orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer
   orrastra-picture --window --measure report.txt --minutes 60     and whether the window keeps its pace meanwhile
+  orrastra-picture --asleep report.txt      how slow the card is after a rest, and what keeps it awake. 3 minutes
 
   --size 1920x1080   --samples 64   --bounces 12   --seed 0   --bright 1
   --from x,y,z --to x,y,z     where the eye is, and what it looks at, in meters
@@ -46,6 +47,8 @@ struct Asked {
     card: String,
     limits: Limits,
     quick: bool,
+    /// Measures only what a rest does to the card.
+    asleep: bool,
     window: bool,
     minutes: f32,
     longest: Option<f32>,
@@ -56,6 +59,7 @@ fn main() -> ExitCode {
         None => Ok(()),
         Some(asked) if asked.window => window::run(asked),
         Some(asked) => match &asked.measure {
+            Some(to) if asked.asleep => measure::asleep(&asked, to),
             Some(to) => measure::measure(&asked, to),
             None => picture(&asked),
         },
@@ -88,6 +92,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         card: String::new(),
         limits: Limits::default(),
         quick: false,
+        asleep: false,
         window: false,
         minutes: 1.0,
         longest: None,
@@ -113,6 +118,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--to" => a.to = numbers(&next()?, ',').with_context(wrong)?,
             "--card" => a.card = next()?,
             "--measure" => a.measure = Some(next()?.into()),
+            "--asleep" => (a.measure, a.asleep) = (Some(next()?.into()), true),
             "--own-walk" => a.limits.own_walk = true,
             "--longest" => a.longest = Some(next()?.parse().with_context(wrong)?),
             "--window" => a.window = true,

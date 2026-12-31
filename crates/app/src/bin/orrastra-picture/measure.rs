@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_field::Join;
-use orrastra_gpu::Card;
+use orrastra_gpu::{Buffer, Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, Tracer, View};
 
@@ -239,4 +239,115 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
         "card memory: paths {pool:.0} MB, pixels {pixels:.0} MB, hall {there:.1} MB\nmistakes: {}\n",
         card.mistakes()
     ))
+}
+
+/// A card goes to sleep after a few seconds without work, and is slow for a moment when it is wanted again. This looks at how slow, and
+/// whether a little work now and then keeps it awake. What that costs is for whoever watches the card's power beside it: each row says
+/// when its rest began.
+pub fn asleep(asked: &Asked, to: &PathBuf) -> Result<()> {
+    let card = Arc::new(Card::open_named(None, &asked.card)?);
+    watch(&card, asked);
+    let subject = subject_of(asked.scene.as_ref())?;
+    let quality = Quality {
+        samples: (1 << 18) - 1,
+        ..asked.quality
+    };
+    let (rest, size) = match asked.quick {
+        true => (Duration::from_secs(1), [480, 270]),
+        false => (Duration::from_secs(9), [3840, 2160]),
+    };
+    let mut turns = Turns::new(&card)?;
+    let mut big = Tracer::new(&card, asked.limits)?;
+    big.ready()?;
+    let mut nearer = 0.0;
+    // until a first look at the whole picture is there, as after a move
+    let mut look_there = |big: &mut Tracer, same| -> Result<f32> {
+        nearer += 0.01;
+        let [x, y, z] = asked.from;
+        let view = look([x + nearer, y, z], asked.to, 0.45);
+        let began = Instant::now();
+        big.begin(&subject, same, &view, size, quality, None)?;
+        let (from, into) = (Buffer::of(&card, &[0u32])?, Buffer::of(&card, &[0u32])?);
+        let mut work = turns
+            .begin(Duration::MAX)?
+            .context("the graphics card did not finish")?;
+        work.copy(&from, 0, &into, 0, 4);
+        work.send()?;
+        turns.finish()?;
+        Ok(began.elapsed().as_secs_f32() * 1e3)
+    };
+    look_there(&mut big, false)?;
+
+    // so many paths, every so many milliseconds
+    let ways = [
+        (0, 0),
+        (64, 1000),
+        (64, 250),
+        (64, 50),
+        (1 << 17, 1000),
+        (1 << 17, 250),
+        (1 << 17, 50),
+    ];
+    let mut report = format!(
+        "{}, {}\nfirst look at {} x {}, after {} s of rest with a little work\n{:<28}{:>10}{:>12}{:>12}{:>12}{:>12}\n",
+        card.name(),
+        card.driver(),
+        size[0],
+        size[1],
+        rest.as_secs(),
+        "",
+        "at second",
+        "awake ms",
+        "after ms",
+        "next ms",
+        "each ms",
+    );
+    print!("{report}");
+    let start = Instant::now();
+    for (paths, every) in ways.iter().chain(ways.iter().rev()) {
+        run(&mut big, Duration::ZERO, Duration::from_millis(1500))?;
+        let awake = look_there(&mut big, true)?;
+        let fixed = Some([*paths, 64]);
+        let mut small = Tracer::new(
+            &card,
+            Limits {
+                fixed,
+                paths: 1 << 18,
+                ..asked.limits
+            },
+        )?;
+        small.ready()?;
+        small.begin(
+            &subject,
+            false,
+            &look(asked.from, asked.to, 0.45),
+            [256, 256],
+            quality,
+            None,
+        )?;
+        small.load();
+        let began = Instant::now();
+        let at = (began - start).as_secs_f32();
+        while began.elapsed() < rest {
+            if *every == 0 {
+                std::thread::sleep(rest);
+                break;
+            }
+            small.work()?;
+            std::thread::sleep(Duration::from_millis(*every));
+        }
+        let load = small.load();
+        let after = look_there(&mut big, true)?;
+        let next = look_there(&mut big, true)?;
+        let name = match every {
+            0 => "nothing".into(),
+            _ => format!("{paths} paths every {every} ms"),
+        };
+        let each = load.busy / load.works.max(1) as f32;
+        let row = format!("{name:<28}{at:>10.1}{awake:>12.1}{after:>12.1}{next:>12.1}{each:>12.3}\n");
+        print!("{row}");
+        report.push_str(&row);
+        std::fs::write(to, &report).with_context(|| format!("{} can't be written", to.display()))?;
+    }
+    Ok(())
 }
