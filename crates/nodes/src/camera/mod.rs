@@ -21,7 +21,8 @@ pub use path::{FIRST, Path, Shot, Stage};
 pub use shots::{Around, READY_SHOTS, ReadyShot, Step as ShotStep};
 
 use crate::channels::places;
-use crate::{Call, Data, NodeCode, Sort};
+use crate::key::KeyMaker;
+use crate::{Call, Data, Key, NodeCode, Sort};
 
 /// The type a camera ends in: the node that stands for all of it.
 pub const CAMERA: &str = "camera_output";
@@ -255,6 +256,81 @@ pub(crate) fn places_of(scene: &Scene, camera: &str, name: &str, frames: &[Time]
         Some(back.map_or(at, |back| back.point(at)))
     };
     frames.iter().map(at).collect()
+}
+
+/// Where an object that a camera goes by is at each frame, and what that hangs on.
+pub(crate) struct Track {
+    /// The object, and the one that takes the camera along.
+    of: (Name, Option<Name>),
+    fps: f64,
+    at: Vec<Vector>,
+    pub key: Key,
+    /// Those two and their parents.
+    by: Vec<Name>,
+    /// One of the parents shows nodes, which can move what goes along with it.
+    by_nodes: bool,
+    /// An expression or a constraint has a say, which can look at anything.
+    by_all: bool,
+}
+
+impl Track {
+    /// Takes what it can from the one it had.
+    pub fn of(scene: &Scene, camera: &str, name: &str, fps: f64, many: usize, old: Option<Track>) -> Option<Track> {
+        let of = (followed(scene, name)?.clone(), scene.objects_of(camera).next().cloned());
+        let old = old.filter(|old| old.of == of && old.fps == fps);
+        if old.as_ref().is_some_and(|old| old.at.len() == many) {
+            return old;
+        }
+        let mut at = old.map_or(vec![], |old| old.at);
+        at.truncate(many);
+        if at.len() < many {
+            at.extend(places_of(scene, camera, name, &frames(fps, many)[at.len()..])?.iter());
+        }
+        let mut key = KeyMaker::new("track");
+        at.iter().flatten().for_each(|x| {
+            key.number(x.to_bits());
+        });
+        let mut track = Track {
+            of,
+            fps,
+            at,
+            key: key.done(),
+            by: vec![],
+            by_nodes: false,
+            by_all: false,
+        };
+        track.look(scene);
+        Some(track)
+    }
+
+    /// Finds what it hangs on.
+    fn look(&mut self, scene: &Scene) {
+        let mut left: Vec<Name> = self.of.1.iter().chain([&self.of.0]).cloned().collect();
+        while let Some(id) = left.pop() {
+            if self.by.contains(&id) {
+                continue;
+            }
+            let Some(object) = scene.objects().get(&id) else {
+                self.by_all = true;
+                return;
+            };
+            let all = object.all();
+            self.by_all |= ["expr", "constraints", "parent_later"]
+                .iter()
+                .any(|k| all.get(k).is_some());
+            if let Some(parent) = object.parent() {
+                let parent = scene.objects().full(parent).map_or(parent, |(id, _)| id);
+                self.by_nodes |= scene.objects().get(parent).is_some_and(|p| p.node().is_some());
+                left.push(parent.clone());
+            }
+            self.by.push(id);
+        }
+    }
+
+    /// Whether it is still right in another version of the scene, where these objects are the same or not.
+    pub fn holds(&self, nodes_differ: bool, stays: impl Fn(&Name) -> bool) -> bool {
+        !self.by_all && !(self.by_nodes && nodes_differ) && self.by.iter().all(stays)
+    }
 }
 
 /// The objects that a node of a camera goes by, with these settings.

@@ -191,7 +191,7 @@ public float3 on_picture(View v, uint2 size, float3 at)
         {
             float angle = atan2(length(c.xy), c.z);
             float r = v.kind == MIRROR_BALL ? sin(0.5 * angle) * min(1.0, v.high) : fisheye_radius(v, angle);
-            if (v.kind != MIRROR_BALL && angle > n[0]) depth = 0.0;
+            if (v.kind != MIRROR_BALL && angle > n[0] + 1.0e-5) depth = 0.0; // the pixels at its rim still count
             if (v.kind == FISHEYE_MEASURED && angle > fisheye_angle(v, n[6]) + 1.0e-4) depth = 0.0; // it sees no wider
             p = any(c.xy != 0.0) ? normalize(c.xy) * r : 0.0;
             break;

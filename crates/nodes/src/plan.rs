@@ -39,9 +39,6 @@ pub(crate) struct Spec {
 /// A node as it is worked out, and one of its outputs.
 type Output = (Arc<Spec>, usize);
 
-/// Where an object is at each frame.
-type Track = Arc<[[f64; 3]]>;
-
 pub(crate) enum How {
     Code {
         code: &'static NodeCode,
@@ -59,7 +56,7 @@ pub(crate) enum How {
         within: Option<Box<Within>>,
         step: Option<Step>,
         /// What comes into the end of a camera's nodes at each frame, and by which output.
-        shot: Box<[Output]>,
+        shot: Arc<[Output]>,
     },
     /// A frame that another process made, and that is only looked up.
     Kept(Kept),
@@ -295,13 +292,20 @@ impl Plan {
         let opened = self.within.opened.clone();
         self.chains.retain(|_, chain| chain.follow(&opened, &changed).is_ok());
         let scene = opened.all();
+        // a camera also goes by objects and by the size of the picture
+        let same = before.stamp() == scene.stamp() && before.top("render") == scene.top("render");
+        let nodes_differ = !changed.is_empty();
         // which camera is in use, and where, hangs on much: it is looked at anew
         changed.extend(self.viewers.drain());
         for (name, shot) in &mut self.shots {
             if shot.waits.follow(opened.clone(), changed.clone()) {
-                shot.from.clear();
+                shot.from = None;
             }
-            changed.push(name.clone()); // it also goes by objects and by the size of the picture
+            if !same {
+                let stays = |id: &Name| object(before, id) == object(scene, id);
+                shot.tracks.retain(|_, track| track.holds(nodes_differ, stays));
+                changed.push(name.clone());
+            }
         }
         if before.home() != scene.home() {
             changed.extend(self.named.drain());
@@ -627,61 +631,48 @@ impl Plan {
         })
     }
 
-    /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves, and where it sees the
-    /// objects that it goes by.
-    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<Output>, Vec<Track>) {
+    /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves. The key also says where the
+    /// objects are that it goes by. Both are kept: a long shot has many frames, and most changes are elsewhere.
+    fn shot(&mut self, camera: &Name, many: usize) -> (Arc<[Output]>, Option<Key>) {
         let Some((first, out)) = self
             .first_wire(camera)
             .and_then(|(n, out)| self.through_cameras(&n, out))
         else {
-            return (vec![], vec![]);
+            return (Arc::new([]), None);
         };
         let fps = self.within.time.fps;
-        let frames = camera::frames(fps, many);
         let known = self.shots.remove(camera).filter(|t| t.waits.time().fps == fps);
         let mut taken = known.unwrap_or_else(|| Taken {
             waits: Plan::new(
                 &self.codes,
                 Within {
-                    time: frames[0],
+                    time: camera::frames(fps, 1)[0],
                     ..self.within.clone()
                 },
             )
             .into(),
-            first: first.clone(),
-            from: vec![],
-            many: 0,
+            from: None,
+            tracks: HashMap::new(),
         });
-        if taken.from.is_empty() || taken.many < many || taken.first != first {
-            let start = taken.waits.spec_at(&first, Some(frames[0].frame));
-            let still = start.frames == Frames::ALL;
-            taken.from = vec![(start, out)];
-            if !still {
-                let rest = frames[1..].iter();
-                let rest = rest.map(|time| (taken.waits.spec_at(&first, Some(time.frame)), out));
-                taken.from.extend(rest);
-            }
-            (taken.many, taken.first) = (many, first);
-        }
-        let mut from = taken.from.clone();
-        from.truncate(many);
-        self.shots.insert(camera.clone(), taken);
-        let mut names: Vec<&str> = vec![];
-        let (mut left, mut seen) = (vec![&from[0].0], HashSet::new());
-        while let Some(spec) = left.pop() {
-            if let How::Code { kind, settings, .. } = &spec.how {
-                names.extend(camera::follows(kind, settings));
-            }
-            left.extend(spec.inputs.iter().map(|(_, s, _)| s).filter(|s| seen.insert(s.key)));
-        }
-        names.sort_unstable();
-        names.dedup();
+        let wired = (first, out, many);
+        let from = taken.from.take().filter(|from| from.wired == wired);
+        let from = from.unwrap_or_else(|| Incoming::of(&mut taken.waits, wired));
+        let mut key = KeyMaker::new("shot");
+        key.key(&from.key);
         let scene = self.within.scene();
-        let follows = names
-            .iter()
-            .filter_map(|name| camera::places_of(scene, camera, name, &frames));
-        let follows = follows.collect();
-        (from, follows)
+        let mut old = std::mem::take(&mut taken.tracks);
+        for name in &from.follows {
+            let Some(track) = camera::Track::of(scene, camera, name, fps, many, old.remove(name)) else {
+                key.text(name); // which one is missing makes another shot
+                continue;
+            };
+            key.key(&track.key);
+            taken.tracks.insert(name.clone(), track);
+        }
+        let all = from.all.clone();
+        taken.from = Some(from);
+        self.shots.insert(camera.clone(), taken);
+        (all, Some(key.done()))
     }
 
     /// The same for an asset: what comes into it is what its outputs give, from the nodes inside.
@@ -836,11 +827,11 @@ impl Plan {
                 frames = Frames::NONE; // one of them may cut to another camera
             }
         }
-        let mut shot = vec![];
-        let mut follows = vec![];
+        let mut shot: Arc<[Output]> = Arc::new([]);
+        let mut shot_key = None;
         if matches!(code.sort, Sort::Shot) && !muted {
             let many = camera::long_enough(now.frame);
-            (shot, follows) = self.shot(name, many);
+            (shot, shot_key) = self.shot(name, many);
             let last = (camera::FIRST + many as i64 - 1) as f64;
             time = Some(now.at(last));
             frames = Frames {
@@ -888,15 +879,12 @@ impl Plan {
             key.text(&Value::Map(seen.camera.clone()).write_short());
             key.text(&seen.carried.map_or(Value::Null, |m| m.value()).write_short());
         }
-        for (from, out) in &shot {
-            key.key(&from.key).number(*out as u64);
+        if let Some(shot) = &shot_key {
+            key.key(shot);
         }
         if matches!(code.sort, Sort::Shot) && !muted {
             let [width, height] = ["width", "height"].map(setting);
             key.number(camera::aspect(scene, width, height).to_bits());
-            for place in follows.iter().flat_map(|places| places.iter().flatten()) {
-                key.number(place.to_bits());
-            }
         }
         if let Some(id) = &id {
             key.text(id);
@@ -945,7 +933,7 @@ impl Plan {
             frame: now.frame,
             files,
             camera: seen.map(Box::new),
-            shot: shot.into(),
+            shot,
             names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
                 Box::new(Within {
@@ -1016,11 +1004,53 @@ impl Seen {
 struct Taken {
     /// A plan of its own, which knows the nodes before it at every frame.
     waits: Box<Plan>,
-    /// The node that is wired in.
-    first: Name,
-    from: Vec<(Arc<Spec>, usize)>,
-    /// Those are for so many frames.
-    many: usize,
+    from: Option<Incoming>,
+    /// Where the objects are that its nodes go by, by the names they are called there.
+    tracks: HashMap<String, camera::Track>,
+}
+
+/// What a camera's nodes give at each frame.
+struct Incoming {
+    /// The node that is wired in, by which output, and for how many frames.
+    wired: (Name, usize, usize),
+    all: Arc<[Output]>,
+    /// The objects they go by, as they call them.
+    follows: Vec<String>,
+    key: Key,
+}
+
+impl Incoming {
+    fn of(waits: &mut Plan, wired: (Name, usize, usize)) -> Incoming {
+        let (first, out, many) = &wired;
+        let frames = camera::frames(waits.time().fps, *many);
+        let start = waits.spec_at(first, Some(frames[0].frame));
+        let still = start.frames == Frames::ALL;
+        let mut follows: Vec<String> = vec![];
+        let (mut left, mut seen) = (vec![&start], HashSet::new());
+        while let Some(spec) = left.pop() {
+            if let How::Code { kind, settings, .. } = &spec.how {
+                follows.extend(camera::follows(kind, settings).into_iter().map(String::from));
+            }
+            left.extend(spec.inputs.iter().map(|(_, s, _)| s).filter(|s| seen.insert(s.key)));
+        }
+        follows.sort_unstable();
+        follows.dedup();
+        let mut all = vec![(start, *out)];
+        if !still {
+            let rest = frames[1..].iter();
+            all.extend(rest.map(|time| (waits.spec_at(first, Some(time.frame)), *out)));
+        }
+        let mut key = KeyMaker::new("incoming");
+        for (from, out) in &all {
+            key.key(&from.key).number(*out as u64);
+        }
+        Incoming {
+            key: key.done(),
+            all: all.into(),
+            follows,
+            wired,
+        }
+    }
 }
 
 /// What comes into a node: which input, the node its wire comes from, and by which output.

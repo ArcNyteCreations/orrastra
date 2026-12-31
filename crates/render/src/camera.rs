@@ -164,12 +164,17 @@ impl View {
         let [wide, tall] = size.map(f64::from);
         let least = high.min(1.0);
         let two = |[a, b]: [f64; 2], [c, d]: [f64; 2]| vec![a, b, c, d];
-        // the numbers of its kind, and how much wider a pixel gets with each meter where it is widest
+        let most = |across: [f64; 2], up: [f64; 2]| {
+            ((across[1] - across[0]) / wide)
+                .abs()
+                .max(((up[1] - up[0]) / tall).abs())
+        };
+        // the numbers of its kind, and how much wider a pixel gets with each meter, its longer side in the middle of a lens that bends nothing
         let (kind, number, grows) = match self.kind {
-            Projection::Eye { half } => (0, vec![half], 2.0 * half / tall),
-            Projection::Flat { half, before } => (1, vec![half, before], 2.0 * half / tall),
-            Projection::Globe { up, round } => (2, two(up, round), (up[1] - up[0]).abs() / tall),
-            Projection::CubeFace => (3, vec![], PI / 2.0 / tall),
+            Projection::Eye { half } => (0, vec![half], 2.0 * half / tall * self.pixel.max(1.0)),
+            Projection::Flat { half, before } => (1, vec![half, before], 2.0 * half / tall * self.pixel.max(1.0)),
+            Projection::Globe { up, round } => (2, two(up, round), most(round, up)),
+            Projection::CubeFace => (3, vec![], PI / 2.0 / wide.min(tall)),
             Projection::MirrorBall => (4, vec![], 8.0 / wide / least),
             Projection::Fisheye { sees } => (5, vec![sees / 2.0], sees / wide / least),
             Projection::FisheyeLens { sees, long } => (6, vec![sees / 2.0, long], 2.0 / wide / long),
@@ -178,7 +183,7 @@ impl View {
                 let all = [&[sees / 2.0][..], &numbers, &[ends]].concat();
                 (7, all, sees / 2.0 / ends * 2.0 / wide)
             }
-            Projection::Cylinder { round, heights } => (8, two(round, heights), (heights[1] - heights[0]).abs() / tall),
+            Projection::Cylinder { round, heights } => (8, two(round, heights), most(round, heights)),
         };
         ViewOnCard {
             at: std::array::from_fn::<f32, 3, _>(|k| (self.at[k] - middle[k]) as f32) as V3,

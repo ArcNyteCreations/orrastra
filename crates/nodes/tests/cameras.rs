@@ -311,6 +311,19 @@ fn the_cameras_of_an_old_scene_open_with_their_numbers() {
         let object = scene.objects().get(known[0].object.unwrap()).unwrap();
         assert_eq!(object.transform().origin, [1.0, -4.0, 2.0]);
     }
+
+    // another object has the name of the camera's node: what it hangs on stays its own
+    let named = r#""objects": {"camera_output1": {"node": "crate"}, "#;
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.replacen(r#""objects": { "crate_moves""#, &format!("{named} \"crate_moves\""), 1);
+    let scene = Scene::read(&text).unwrap();
+    let object = scene.objects().get("camera_output1").unwrap();
+    assert_eq!(object.node().map(|n| &**n), Some("crate"));
+    assert_eq!(object.parent().map(|p| &**p), Some("crate_moves"));
+    assert_eq!(
+        cameras(&scene).iter().filter(|c| c.object.is_some()).count(),
+        known.len()
+    );
 }
 
 #[test]

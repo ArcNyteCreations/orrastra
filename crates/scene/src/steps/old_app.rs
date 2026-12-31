@@ -108,13 +108,10 @@ impl<'a> Old<'a> {
             if self.objects.iter().any(|(_, o)| o.text("node") == Some(&end)) {
                 continue;
             }
-            // what it hung on was written down by the name of its node
+            // What it hung on was written down by the name of its node. When another object has that name, it is that one's.
             let mut name = end.to_string();
             while self.objects.iter().any(|(n, _)| **n == *name) {
                 name.push('_');
-            }
-            if let Some(props) = self.props.remove(&end) {
-                self.props.insert(name.as_str().into(), props);
             }
             let called = Some(self.word(&end, "name")).filter(|called| !called.is_empty());
             let label = called.map_or(end.clone(), Name::from);
