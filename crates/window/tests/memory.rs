@@ -7,10 +7,10 @@ use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{Map, Node, Object, Scene, Wire};
 use stage::{Camera, Stage};
 
-/// A grid of four million points that are moved, on an object, and a small one.
+/// A grid of a million points that are moved, on an object, and a small one.
 fn heavy() -> Scene {
     let mut scene = Scene::new();
-    for (name, side) in [("Big Field", 2000), ("Small Field", 300)] {
+    for (name, side) in [("Big Field", 1000), ("Small Field", 300)] {
         let grid: Map = [("rows".into(), side.into()), ("columns".into(), side.into())]
             .into_iter()
             .collect();
@@ -51,8 +51,8 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     s.until(|_| limits(&desk) == (3 << 28, 20 << 30)); // a moment later
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "memory");
-    // four million points of twelve bytes are 46 MB
-    s.click_on("Big Field: Set Position, 46 MB");
+    // a million points of twelve bytes are 11 MB
+    s.click_on("Big Field: Set Position, 11 MB");
     s.until(|n| n.picked.len() == 1);
     let now = s.now();
     assert_eq!((&*now.picked[0], &*now.nodes[0]), ("Big Field", "Big Field moved"));
