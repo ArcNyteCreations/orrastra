@@ -768,7 +768,7 @@ fn clear_left(temp: &Path, young: Duration) {
         let about = entry.metadata().ok().filter(|about| is_ours && about.is_dir())?;
         // a new one may not be held yet
         let is_old = about.modified().ok()?.elapsed().ok()? >= young;
-        (is_old && Shelf::is_left(&entry.path())).then(|| entry.path())
+        (is_old && Shelf::is_left(&entry.path(), young)).then(|| entry.path())
     };
     for folder in std::fs::read_dir(temp).into_iter().flatten().flatten().filter_map(left) {
         let _ = std::fs::remove_dir_all(folder);
