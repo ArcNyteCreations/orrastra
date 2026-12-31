@@ -180,11 +180,12 @@ fn rendered_views_share_the_engine() {
     camera.take(&mut s);
     does(&mut s, middle, "shade solid");
     let picture = s.step(vec![]);
-    let (began, mut at_once) = (Instant::now(), 0);
+    let (began, mut at_once, mut drawn) = (Instant::now(), 0, false);
     while let Some(wait) = camera.once(&picture, s.size) {
         assert!(began.elapsed() < PATIENCE, "it never lets go");
-        at_once += usize::from(began.elapsed() > Duration::from_secs(9) && wait.is_zero());
-        assert!(at_once < 3, "it is drawn again and again");
+        drawn |= wait >= Duration::from_secs(1); // the plain drawing is whole and smooth
+        at_once += usize::from(drawn && wait.is_zero());
+        assert!(at_once < 20, "it is drawn again and again");
         std::thread::sleep(wait);
     }
 

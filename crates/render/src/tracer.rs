@@ -392,6 +392,8 @@ pub struct Tracer {
     stopped: bool,
     still: bool,
     moves: bool,
+    /// Only the first sample of each pixel, until this is off.
+    once: bool,
     /// What the last picture that was shown took on the card, in milliseconds.
     show_took: f32,
 }
@@ -445,6 +447,7 @@ impl Tracer {
             saved: None,
             stopped: false,
             moves: false,
+            once: false,
             still: false,
             show_took: 0.0,
             card: card.clone(),
@@ -488,7 +491,7 @@ impl Tracer {
         self.engine = None;
         self.saving = None;
         self.saved = None;
-        (self.stopped, self.still) = (false, false);
+        (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
         let (mut known, wires) = (same, Wires::of(view, size));
         let counts = |middle| {
@@ -648,7 +651,11 @@ impl Tracer {
                 }
             }
         }
-        told.until = if self.stopped { 0 } else { self.samples_all };
+        told.until = match (self.stopped, self.once) {
+            (true, _) => 0,
+            (_, true) => pixels.many().min(self.samples_all),
+            _ => self.samples_all,
+        };
         let mut rows = None;
         if let Some(saving) = &mut self.saving {
             (told.until, rows) = saving.next(&self.card, pixels, self.counted.begun, self.still, told.until)?;
@@ -717,6 +724,12 @@ impl Tracer {
     /// Every sample asked for is in.
     pub fn is_finished(&self) -> bool {
         self.engine.is_some() && (self.done.samples == self.samples_all || self.stopped && self.still)
+    }
+
+    /// Whether every pixel gets its first sample before any gets another. Else a small picture has hundreds in its sky before the first path
+    /// between things has ended, and those pixels still show what was there before.
+    pub(crate) fn once(&mut self, once: bool) {
+        self.once = once;
     }
 
     /// Begins no more samples: the picture is finished once those under way are.

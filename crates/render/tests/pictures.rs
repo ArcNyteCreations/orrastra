@@ -1175,6 +1175,40 @@ fn what_moves_never_stands_still() {
         }
     }
     assert!(came.len() > 3, "{} pictures in the time of ten", came.len());
+
+    // the first one of a small picture has a sample of each pixel and nothing of the picture before, though many paths fit beside each other
+    let pixels = |shown: &Shown| shown.image.read(&mut Turns::new(&card).unwrap()).unwrap();
+    let mut first = |view, samples, follows| {
+        let number = renderer.render(Order {
+            subject: subject.clone(),
+            view,
+            size: [32, 24],
+            quality: quality(samples),
+            follows,
+        });
+        loop {
+            heard.recv_timeout(Duration::from_secs(180)).unwrap();
+            let whole = |s: &Shown| s.order == number && (samples > 1 || s.finished);
+            if let Some(shown) = renderer.newest().filter(whole) {
+                return shown;
+            }
+        }
+    };
+    let away = View {
+        at: [view.at[0], view.at[1], view.at[2] + 500.0],
+        ..view
+    };
+    let wants = pixels(&first(view, 1, Follows::None));
+    let mut seen = 0;
+    for _ in 0..20 {
+        first(away, 1024, Follows::Moving);
+        let shown = first(view, 1024, Follows::Moving);
+        if shown.samples == 1.0 {
+            assert!(pixels(&shown) == wants);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no first picture has one sample of each pixel");
 }
 
 /// The engine's own thread: a picture comes, a new order takes its place, and after a lost card the same picture goes on, to the same bits

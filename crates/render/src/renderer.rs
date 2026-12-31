@@ -431,6 +431,7 @@ impl Making<'_> {
         };
         if finished || ready {
             tracer.show()?;
+            tracer.once(false);
             self.hand_out(tracer, samples, finished)?;
         }
         if self.told.0.elapsed() > TELLS || finished {
@@ -457,6 +458,7 @@ impl Making<'_> {
         self.order = None; // what is there for the old one goes
         tracer.moves(order.follows == Follows::Moving);
         tracer.begin(&order.subject, same, &order.view, order.size, order.quality, saved)?;
+        tracer.once(!first);
         self.subject = Some(order.subject.clone());
         self.order = Some((number, order));
         self.told.1 = tracer.done();
