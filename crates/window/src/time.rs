@@ -36,6 +36,8 @@ pub(crate) struct Clock {
     dragged: f64,
     /// The opened scene the frame belongs to.
     opened: u64,
+    /// The first version of it that was here.
+    pub since: u64,
 }
 
 impl Default for Clock {
@@ -49,6 +51,7 @@ impl Default for Clock {
             of: None,
             dragged: 0.0,
             opened: 0,
+            since: 0,
         }
     }
 }
@@ -103,6 +106,7 @@ impl Inside {
         if self.clock.opened != self.now.opened {
             self.clock = Clock {
                 opened: self.now.opened,
+                since: self.now.version,
                 ..Clock::default()
             };
             let look = self.desk.kept(&self.now, "look");
@@ -148,7 +152,11 @@ impl Inside {
                 let gone = ((ui.input.time - since) * fps + 1e-6).floor();
                 let all = last.floor() - first + 1.0;
                 let next = first + (from - first + gone).rem_euclid(all.max(1.0));
-                let to = self.as_far_as_simulated(next);
+                let to = if self.knows_simulations() {
+                    self.as_far_as_simulated(next)
+                } else {
+                    was
+                };
                 if to != next {
                     self.clock.plays = Some((ui.input.time, to));
                 }
