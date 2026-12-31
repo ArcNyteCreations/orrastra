@@ -444,7 +444,7 @@ there the hand can be ahead of what it changes. And a finished picture still wai
 that takes the card longer than a refresh is followed as soon as the card is done, and so is every picture where the driver can't tell.
 
 `core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; the window plays it through the way real input comes
-in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
+in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). A part lasts until its scene is open, and when it doesn't open the trial stops, says why and ends with code 1. Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
 
 ## The performance log
 

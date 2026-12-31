@@ -107,6 +107,7 @@ fn run() -> Result<()> {
         failed: None,
         left: false,
         trial: trial.then_some(file),
+        trial_failed: false,
     };
     let ran = events.run_app(&mut app);
     // the window is gone; what is being saved gets on disk, and after a failure the next start offers the rest
@@ -121,6 +122,9 @@ fn run() -> Result<()> {
         let _ = std::fs::remove_dir_all(aside);
     }
     ran?;
+    if app.trial_failed {
+        std::process::exit(1); // it said why; a box would keep whoever started it waiting
+    }
     let Some(why) = app.failed else { return Ok(()) };
     if !desk.now().changed() {
         return if app.left { Ok(()) } else { Err(why) };
@@ -171,6 +175,7 @@ struct App {
     left: bool,
     /// It was started only to play the speed trial.
     trial: Option<Option<String>>, // and its scene
+    trial_failed: bool,
 }
 
 impl App {
@@ -204,6 +209,7 @@ impl App {
             asks_file: false,
             cards: Cards::default(),
             player: self.trial.clone().map(Player::new),
+            trial_failed: false,
         });
         self.windows(events);
     }
@@ -335,7 +341,7 @@ impl ApplicationHandler<What> for App {
                 {
                     let size = open.window.inner_size();
                     println!(
-                        "{} x {} pixels at scale {}, first picture {:.0} ms after the window opened",
+                        "{} x {} pixels at scale {}, first picture {:.0} ms after the window was asked for",
                         size.width,
                         size.height,
                         open.window.scale_factor(),
@@ -491,6 +497,7 @@ impl ApplicationHandler<What> for App {
         self.windows(events);
         let Some(all) = &self.all else { return };
         if all.inside.closed() || self.trial.is_some() && all.player.is_none() {
+            self.trial_failed = self.trial.is_some() && all.trial_failed;
             self.close();
             events.exit();
             return;
