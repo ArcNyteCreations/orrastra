@@ -19,18 +19,20 @@ float round_value(Round* r, uint kind, float3 p)
     return (cb.x < 0 && ca.y < 0 ? -1 : 1) * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
 
-public Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
+public Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, float within, uint looks_most, uint solids_most)
 {
     Round* r = (Round*)f.data;
     uint before = spent();
     float far = 0.0;
+    bool inside = within < ENDLESS && round_value(r, f.kind, from) < -within;
     for (uint i = 0; i < looks_most && spent() - before < solids_most; i++)
     {
         looks++;
-        float d = round_value(r, f.kind, from + way * far);
-        if (d < max(1.0e-3, 0.1 * (wide + cone * far))) return { far < most ? MET : PASSED, far, 0 };
-        far += d;
-        if (far >= most) return { PASSED, far, 0 };
+        float d = round_value(r, f.kind, from + way * far), close = 0.1 * (wide + cone * far);
+        if (inside && d > OUTSIDE) return { MET, far, 0 };
+        if (!inside && d < max(1.0e-3, close)) return { far < most ? MET : PASSED, far, 0 };
+        far += inside ? max(-d, 0.5 * max(5.0e-4, close)) : d;
+        if (far >= (inside ? behind(most, wide, cone) : most)) return { PASSED, far, 0 };
     }
     return { PAUSED, far, 0 };
 }

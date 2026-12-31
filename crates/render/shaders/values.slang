@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Follows the closures of Cycles (kernel/closure: bsdf_microfacet.h, bsdf_util.h, bsdf_sheen.h, bsdf_oren_nayar.h; svm: the Principled
+// node, noise.h). SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al.; 2011-2026 Blender Foundation. Licences of those
+// files: BSD-3-Clause (bsdf_microfacet.h, bsdf_util.h, noise.h), Apache-2.0.
 // The numbers of a material at a place: those somebody typed, and those its instructions work out. The other halves are src/material.rs and
 // `worked_out` in src/surface.rs. However wrong a material is, this ends: at most INSTRUCTIONS_MOST instructions of OCTAVES_MOST octaves.
 module values;
+import cost;
 
 // What a material is on the card.
 public struct Material
@@ -17,10 +21,9 @@ static const uint SLOTS = 256, INSTRUCTIONS_MOST = 256, OCTAVES_MOST = 8;
 
 public static const uint OPEN_PBR = 1;
 public static const uint THIN = 2;
-public static const uint OPEN = 4;                   // light may go straight through: a ray that meets it has to ask
-public static const uint HIDDEN_BACK = 8;
-public static const uint OPEN_SHADOWS = 16;          // the same two for shadow rays
-public static const uint HIDDEN_BACK_SHADOWS = 32;
+public static const uint HIDDEN_BACK = 4;
+public static const uint OPEN_SHADOWS = 8;           // light may go straight through: a shadow ray that meets it has to ask
+public static const uint HIDDEN_BACK_SHADOWS = 16;
 
 // Where the look's numbers are.
 public static const uint BASE_COLOR = 0;
@@ -83,6 +86,7 @@ public void work_out(Material* m, Here here, bool only_open)
     if (many == 0) return;
     for (uint k = 0; k < min(m.values_many, SLOTS); k++) v[k] = m.values[k];
     uint2* list = only_open ? m.open : m.instructions;
+    worked += many;
     for (uint k = 0; k < many; k++) step_of(list[k], here);
 }
 
@@ -161,6 +165,7 @@ float octaves_of(float3 at, float3 scale, uint many, float rough, Here here, boo
         float s = sane((wide * fine - 0.25) / 0.75, 0.0, 1.0), seen = fades ? 1.0 - s * s * (3.0 - 2.0 * s) : 1.0;
         if (seen > 0.0)
         {
+            worked += 4;
             float3 d;
             sum += much * seen * noise(at * fine, d);
             slope += d * scale * (much * fine * seen);

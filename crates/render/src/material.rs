@@ -304,6 +304,8 @@ pub struct Instructions {
     pub(crate) kept: Vec<f32>,
     /// Which of them never change: one that is asked for twice is kept once.
     constant: Vec<Slot>,
+    /// The same for three in a row.
+    threes: Vec<Slot>,
     /// It asked for more than the programs have room for.
     pub(crate) too_many: bool,
 }
@@ -367,6 +369,19 @@ impl Instructions {
         slot
     }
 
+    fn three(&mut self, x: V3) -> Slot {
+        let bits = |x: &[f32]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let same = |s: &&Slot| bits(&self.kept[s.0 as usize - LOOK_SLOTS..][..3]) == bits(&x);
+        if let Some(slot) = self.threes.iter().find(same) {
+            return *slot;
+        }
+        let slot = self.keep(&x);
+        if !self.too_many {
+            self.threes.push(slot);
+        }
+        slot
+    }
+
     pub fn plus(&mut self, a: Slot, b: Slot) -> Slot {
         self.one(Does::Add, &[a, b])
     }
@@ -408,8 +423,8 @@ impl Instructions {
 
     fn told(&mut self, noise: &Noise) -> [Slot; 4] {
         [
-            self.keep(&noise.scale),
-            self.keep(&noise.offset),
+            self.three(noise.scale),
+            self.three(noise.offset),
             self.number(noise.octaves.min(OCTAVES_MOST as u32) as f32),
             self.number(noise.roughness),
         ]
@@ -476,12 +491,10 @@ impl Instructions {
 pub(crate) mod flags {
     pub const OPEN_PBR: u32 = 1;
     pub const THIN: u32 = 2;
-    /// Light may go straight through: a ray that meets it has to ask.
-    pub const OPEN: u32 = 4;
-    pub const HIDDEN_BACK: u32 = 8;
-    /// The same two for shadow rays.
-    pub const OPEN_SHADOWS: u32 = 16;
-    pub const HIDDEN_BACK_SHADOWS: u32 = 32;
+    pub const HIDDEN_BACK: u32 = 4;
+    /// Light may go straight through: a shadow ray that meets it has to ask.
+    pub const OPEN_SHADOWS: u32 = 8;
+    pub const HIDDEN_BACK_SHADOWS: u32 = 16;
 }
 
 /// A material as the programs read it.
@@ -592,7 +605,6 @@ impl Material {
         let mut flags = model;
         let mut flag = |on: bool, which: u32| flags |= if on { which } else { 0 };
         flag(thin, flags::THIN);
-        flag(holes || clear, flags::OPEN);
         flag(self.hidden_back, flags::HIDDEN_BACK);
         flag((holes || clear) && self.open_shadows, flags::OPEN_SHADOWS);
         flag(self.hidden_back_shadows, flags::HIDDEN_BACK_SHADOWS);

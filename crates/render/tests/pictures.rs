@@ -8,7 +8,8 @@ use std::sync::Arc;
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
-    Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
+    Form, Heard, Limits, Look, Material, Order, Principled, Quality, Renderer, Saved, Shown, Subject, Sun, Thing,
+    Tracer, View,
 };
 
 use exact::Exact;
@@ -88,46 +89,56 @@ fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
     let card = card();
-    for (scene, size) in [
+    let scenes = [
         (trials::yard().unwrap(), [97, 61]),
         (trials::leaves(300).unwrap(), [64, 48]),
+        (trials::plates(trials::looks::clear_and_shiny()).unwrap(), [96, 24]),
+    ];
+    let mut first = vec![];
+    for (name, limits) in [
+        ("the first", SMALL),
+        (
+            "small works",
+            Limits {
+                fixed: Some([700, 90]),
+                ..SMALL
+            },
+        ),
+        (
+            "few paths, seven works in line",
+            Limits {
+                paths: 256,
+                in_line: 7,
+                ..SMALL
+            },
+        ),
+        ("pages of seven things", Limits { page: 7, ..SMALL }),
+        (
+            "our own walk",
+            Limits {
+                own_walk: true,
+                ..SMALL
+            },
+        ),
+        ("whatever fits the time", Limits { fixed: None, ..SMALL }),
     ] {
-        let first = sums(&mut began(&card, SMALL, &scene, size, 5));
-        for (name, limits) in [
-            ("again", SMALL),
-            (
-                "small works",
-                Limits {
-                    fixed: Some([700, 90]),
-                    ..SMALL
-                },
-            ),
-            (
-                "few paths, seven works in line",
-                Limits {
-                    paths: 256,
-                    in_line: 7,
-                    ..SMALL
-                },
-            ),
-            ("pages of seven things", Limits { page: 7, ..SMALL }),
-            (
-                "our own walk",
-                Limits {
-                    own_walk: true,
-                    ..SMALL
-                },
-            ),
-            ("whatever fits the time", Limits { fixed: None, ..SMALL }),
-        ] {
-            let other = sums(&mut began(&card, limits, &scene, size, 5));
-            assert!(other == first, "{name}: another picture of {size:?}");
+        let mut tracer = Tracer::new(&card, limits).unwrap();
+        tracer.ready().unwrap();
+        for (i, ((subject, view), size)) in scenes.iter().enumerate() {
+            let mut again = |quality| {
+                tracer.begin(subject, false, view, *size, quality, None).unwrap();
+                sums(&mut tracer)
+            };
+            let picture = again(quality(5));
+            if first.len() == i {
+                assert!(again(quality(5)) == picture, "another picture at the second time");
+                let other = Quality { seed: 1, ..quality(5) };
+                assert!(again(other) != picture, "another seed gives other grain");
+                first.push(picture);
+            } else {
+                assert!(picture == first[i], "{name}: another picture of {size:?}");
+            }
         }
-        let mut seed = Tracer::new(&card, SMALL).unwrap();
-        seed.ready().unwrap();
-        let other = Quality { seed: 1, ..quality(5) };
-        seed.begin(&scene.0, false, &scene.1, size, other, None).unwrap();
-        assert!(sums(&mut seed) != first, "another seed gives other grain");
     }
     assert_eq!(card.mistakes(), 0);
 }
@@ -292,6 +303,116 @@ fn light_is_neither_lost_nor_made() {
     let mean = mean_of(&mut tracer, &look([0.0, 0.0, 5.0], to, 0.2));
     let wants = 2.0 / (std::f32::consts::PI * 0.25) + 0.3;
     assert!((mean - wants).abs() < 0.003, "{mean}, not {wants}");
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// The same for what light goes through and what it comes off: solid glass, clear and frosted, a sheet with holes, thin panes, metal, and
+/// all of it one behind the other. And the sun is as bright in a mirror as in the sky.
+#[test]
+fn glass_and_mirrors_neither_lose_nor_make_light() {
+    let card = card();
+    let look_of = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled {
+            base_color: [1.0; 3],
+            ..Default::default()
+        };
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let glass = |roughness: f32, thin_wall: bool| {
+        look_of(&|p| {
+            p.transmission_weight = 1.0;
+            p.roughness = roughness;
+            p.thin_wall = thin_wall;
+        })
+    };
+    let metal = |roughness: f32| {
+        look_of(&|p| {
+            p.metallic = 1.0;
+            p.roughness = roughness;
+        })
+    };
+    let holes = look_of(&|p| p.alpha = 0.5);
+    let all = vec![
+        glass(0.0, false),
+        glass(0.4, false),
+        glass(0.0, true),
+        glass(0.4, true),
+        holes,
+        metal(0.4),
+    ];
+    let (mut subject, _) = trials::plates(all).unwrap();
+    subject.materials[0] = Material::plain([1.0; 3]);
+    subject.sun = None;
+    subject.sky = [1.0; 3];
+    let mut tracer = Tracer::new(&card, SMALL).unwrap();
+    tracer.ready().unwrap();
+    let many = Quality {
+        bounces: 63,
+        ..quality(32)
+    };
+    let view = look([3.2, -1.2, 0.3], [0.0, 0.0, 0.0], 0.12);
+    tracer.begin(&subject, false, &view, [48, 24], many, None).unwrap();
+    let all = light(&mut tracer);
+    let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+    assert!((mean - 1.0).abs() < 0.005, "{mean}");
+
+    subject.materials.iter_mut().for_each(|m| *m = metal(0.0));
+    subject.sky = [0.0; 3];
+    subject.sun = Some(Sun {
+        to: [0.0, 0.6, 0.8],
+        light: [2.0; 3],
+        wide: 20.0,
+    });
+    let view = look([0.0, -0.7 - 0.6, -0.24 + 0.8], [0.0, -0.7, -0.24], 0.1);
+    tracer
+        .begin(&subject, false, &view, [16, 16], quality(16), None)
+        .unwrap();
+    let wants = 2.0 / (std::f32::consts::PI * 10f32.to_radians().sin().powi(2));
+    for p in light(&mut tracer) {
+        assert!((p[1] / wants - 1.0).abs() < 0.002, "{}, not {wants}", p[1]);
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// However heavy or wrong a material is, there is a picture, made of numbers, and the works stay cut up.
+#[test]
+fn no_material_stops_the_engine() {
+    let card = card();
+    let wrong = |x: f32| {
+        Material::new(Look::Principled(Principled {
+            base_color: [x; 3],
+            roughness: x,
+            ior: x,
+            metallic: 0.5,
+            emission_strength: x,
+            thin_film_thickness: x,
+            ..Default::default()
+        }))
+    };
+    let mut too_big = Material::plain([0.5; 3]);
+    for i in 0..1000 {
+        let one = too_big.instructions.number(i as f32);
+        too_big.instructions.plus(one, one);
+    }
+    assert!(too_big.wrong().is_some());
+    let all = vec![
+        trials::looks::heaviest(),
+        wrong(f32::NAN),
+        wrong(f32::INFINITY),
+        wrong(-1.0e30),
+        too_big,
+    ];
+    let mut tracer = began(
+        &card,
+        Limits { fixed: None, ..SMALL },
+        &trials::plates(all).unwrap(),
+        [96, 24],
+        4,
+    );
+    finish(&mut tracer);
+    println!("{:?} {:?}", tracer.done(), tracer.load());
+    assert_eq!(tracer.done().bad, 0);
     assert_eq!(card.mistakes(), 0);
 }
 

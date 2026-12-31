@@ -57,15 +57,15 @@ pub fn painted_window(color: V3) -> Material {
         let (r2, half) = (i.plus(x, z), i.number(0.5));
         i.power(r2, half)
     };
-    let cloud = i.noise(place, &noise([7.0; 3], 4, 3.0));
-    let (strength, one) = (i.number(0.12), i.number(1.0));
+    let cloud = i.noise(place, &noise([12.0; 3], 4, 3.0));
+    let (strength, one) = (i.number(0.06), i.number(1.0));
     let cloud = i.times(cloud, strength);
     let edge = i.plus(around, cloud);
     // 1 where it is thick, 0 where there is none
-    let thick = i.smooth(edge, 0.42, 0.12);
+    let thick = i.smooth(edge, 0.21, 0.04);
     let drops = i.noise(place, &noise([260.0; 3], 2, 8.0));
     let drops = i.smooth(drops, 0.05, 0.3);
-    let some = i.smooth(edge, 0.55, 0.3);
+    let some = i.smooth(edge, 0.27, 0.13);
     let drops = i.times(drops, some);
     let thick = i.most(thick, drops);
     // through it comes what is left after so much paint, color by color
@@ -189,6 +189,41 @@ pub fn wood(offset: f32) -> Material {
     });
     i.set_three(Slot::BASE_COLOR, color);
     i.relief(place, &noise([25.0, 900.0, 900.0], 3, offset), 0.00003);
+    m
+}
+
+/// One of each kind that rays go through or come off in a single way: glass, frosted glass, a sheet half of which is not there, a painted
+/// window and steel.
+pub fn clear_and_shiny() -> Vec<Material> {
+    let glass = |roughness: f32| {
+        Material::new(Look::Principled(Principled {
+            transmission_weight: 1.0,
+            base_color: [0.9, 0.97, 0.93],
+            roughness,
+            ..Default::default()
+        }))
+    };
+    let half_there = Material::new(Look::Principled(Principled {
+        base_color: [0.7, 0.5, 0.1],
+        alpha: 0.5,
+        ..Default::default()
+    }));
+    vec![
+        glass(0.0),
+        glass(0.3),
+        half_there,
+        painted_window([0.75, 0.08, 0.05]),
+        brushed_steel(),
+    ]
+}
+
+/// As much as a material can hold: 255 reliefs, each the finest there is.
+pub fn heaviest() -> Material {
+    let mut m = Material::plain([0.5; 3]);
+    let place = m.instructions.place();
+    for _ in 0..255 {
+        m.instructions.relief(place, &noise([3.0; 3], 8, 1.0), 1.0e-6);
+    }
     m
 }
 

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Follows the closures of Cycles (kernel/closure: bsdf_microfacet.h, bsdf_util.h, bsdf_sheen.h, bsdf_oren_nayar.h; svm: the Principled
+// node, noise.h). SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al.; 2011-2026 Blender Foundation. Licences of those
+// files: BSD-3-Clause (bsdf_microfacet.h, bsdf_util.h, noise.h), Apache-2.0.
 // What a surface does with light. A path asks only what is public here, so a new kind of material changes this file alone.
 //
 // src/surface.rs does the same on the processor, says which layers there are and where the formulas come from, and a test holds the two to
-// each other. Whoever changes one changes both. The formulas are those of Blender's Cycles (Apache-2.0, Blender Foundation).
+// each other. Whoever changes one changes both.
 module material;
 import shapes;
 import values;
@@ -186,22 +189,32 @@ public struct Film
     public float thin() { return lerp(1.0, ior, smoothstep(0.0, 1.0, thick)); }
 };
 
-float2 swings(float* t, uint color, float far)
+// How the light of the three colors swings after so far.
+void swings(float* t, float3 far, out float3 along, out float3 across)
 {
-    float x = 2.0 * PI * far / 60000.0;
-    return { in_line(t + FILM + color * FILMS, FILMS, x), in_line(t + FILM + (color + 3) * FILMS, FILMS, x) };
+    float3 x = saturate(2.0 * PI * far / 60000.0) * float(FILMS - 1);
+    uint3 k = min(uint3(x), FILMS - 2);
+    x -= float3(k);
+    float* a = t + FILM;
+    float* b = a + 3 * FILMS;
+    uint3 at = k + uint3(0, FILMS, 2 * FILMS);
+    along = lerp(float3(a[at.x], a[at.y], a[at.z]), float3(a[at.x + 1], a[at.y + 1], a[at.z + 1]), x);
+    across = lerp(float3(b[at.x], b[at.y], b[at.z]), float3(b[at.x + 1], b[at.y + 1], b[at.z + 1]), x);
 }
 
-float there_and_back(float* t, uint color, float top, float bottom, float far, float2 turn)
+// All three colors at once. `turn_x`, `turn_y`: how light turns on the way there and back.
+float3 there_and_back(float* t, float top, float3 bottom, float3 far, float3 turn_x, float3 turn_y)
 {
-    float all = top * bottom, rs = (1.0 - top) * (1.0 - top) * bottom / max(1.0 - all, 1.0e-6);
-    float sum = rs + top, c = rs - (1.0 - top);
-    float2 phase = turn;
+    float3 all = top * bottom, rs = (1.0 - top) * (1.0 - top) * bottom / max(1.0 - all, 1.0e-6);
+    float3 sum = rs + top, c = rs - (1.0 - top), x = turn_x, y = turn_y, along, across;
     for (uint m = 1; m < 4; m++)
     {
         c *= sqrt(all);
-        sum += c * 2.0 * dot(phase, swings(t, color, float(m) * far));
-        phase = { phase.x * turn.x - phase.y * turn.y, phase.x * turn.y + phase.y * turn.x };
+        swings(t, float(m) * far, along, across);
+        sum += c * 2.0 * (x * along + y * across);
+        float3 next = x * turn_x - y * turn_y;
+        y = x * turn_y + y * turn_x;
+        x = next;
     }
     return sum;
 }
@@ -218,7 +231,7 @@ void split(float cos_, float ior, out float2 parts, out float2 turn, out float d
     turn = select(r >= 0.0, 1.0, -1.0);
 }
 
-float film_on_clear(float* t, Film f, uint color, float cos_, float ior)
+float3 film_on_clear(float* t, Film f, float cos_, float ior)
 {
     float film = f.thin(), down, below;
     float2 top, turn, bottom, back;
@@ -227,30 +240,37 @@ float film_on_clear(float* t, Film f, uint color, float cos_, float ior)
     split(down, ior / film, bottom, back, below);
     if (below == 0.0) return 1.0;
     float far = 2.0 * film * f.thick * down;
-    return saturate(0.5 * (there_and_back(t, color, top.x, bottom.x, far, { -back.x * turn.x, 0.0 })
-                           + there_and_back(t, color, top.y, bottom.y, far, { -back.y * turn.y, 0.0 })));
+    float3 sum = 0.0;
+    for (uint k = 0; k < 2; k++) sum += there_and_back(t, top[k], bottom[k], far, -back[k] * turn[k], 0.0);
+    return saturate(0.5 * sum);
 }
 
-float2 phase_of(float re, float im) { float l = length(float2(re, im)); return l == 0.0 ? float2(1.0, 0.0) : float2(re, im) / l; }
-
-float film_on_metal(float* t, Film f, uint color, float cos_, float f0, float bend)
+float3 film_on_metal(float* t, Film f, float cos_, float3 f0, float3 bend)
 {
-    float r = min(f0, 0.999), g = metal(1.0 / 7.0, f0, bend).x, root = sqrt(r);
-    float n = lerp((1.0 + root) / (1.0 - root), (1.0 - r) / (1.0 + r), g);
-    float k2 = max((r * (n + 1.0) * (n + 1.0) - (n - 1.0) * (n - 1.0)) / (1.0 - r), 0.0), k = sqrt(k2);
+    float3 r = min(f0, 0.999), g = metal(1.0 / 7.0, f0, bend), root = sqrt(r);
+    float3 n = lerp((1.0 + root) / (1.0 - root), (1.0 - r) / (1.0 + r), g);
+    float3 k2 = max((r * (n + 1.0) * (n + 1.0) - (n - 1.0) * (n - 1.0)) / (1.0 - r), 0.0), k = sqrt(k2);
     float e = f.thin(), down;
     float2 top, turn;
     split(cos_, e, top, turn, down);
     if (down == 0.0) return 1.0;
-    float e2 = e * e, n2 = n * n, t1 = n2 - k2 - e2 * (1.0 - down * down), t2 = sqrt(t1 * t1 + 4.0 * n2 * k2);
-    float u2 = max(0.5 * (t2 + t1), 0.0), v2 = max(0.5 * (t2 - t1), 0.0), u = sqrt(u2), w = sqrt(v2);
-    float m = n / e, q = k2 / e2, under = ((m - 1.0) * (m - 1.0) + q) / ((m + 1.0) * (m + 1.0) + q);
-    float bottom = metal(down, under, (lerp(under, 1.0, SIX_SEVENTHS_5) - g) * (7.0 / (SIX_SEVENTHS_5 * 6.0 / 7.0))).x;
-    float2 s = phase_of(e2 * down * down - u2 - v2, -2.0 * e * down * w);
-    float nk = (n2 + k2) * down;
-    float2 p = phase_of(nk * nk - e2 * (u2 + v2), 2.0 * e * down * (2.0 * n * k * u - (n2 - k2) * w));
+    float e2 = e * e;
+    float3 n2 = n * n, t1 = n2 - k2 - e2 * (1.0 - down * down), t2 = sqrt(t1 * t1 + 4.0 * n2 * k2);
+    float3 u2 = max(0.5 * (t2 + t1), 0.0), v2 = max(0.5 * (t2 - t1), 0.0), u = sqrt(u2), w = sqrt(v2);
+    float3 m = n / e, q = k2 / e2, under = ((m - 1.0) * (m - 1.0) + q) / ((m + 1.0) * (m + 1.0) + q);
+    float3 bottom = metal(down, under, (lerp(under, 1.0, SIX_SEVENTHS_5) - g) * (7.0 / (SIX_SEVENTHS_5 * 6.0 / 7.0)));
+    float3 nk = (n2 + k2) * down, sum = 0.0;
     float far = 2.0 * e * f.thick * down;
-    return saturate(0.5 * (there_and_back(t, color, top.x, bottom, far, -s * turn.x) + there_and_back(t, color, top.y, bottom, far, -p * turn.y)));
+    for (uint i = 0; i < 2; i++)
+    {
+        float3 re = i == 0 ? e2 * down * down - u2 - v2 : nk * nk - e2 * (u2 + v2);
+        float3 im = i == 0 ? -2.0 * e * down * w : 2.0 * e * down * (2.0 * n * k * u - (n2 - k2) * w);
+        float3 long_ = sqrt(re * re + im * im);
+        re = select(long_ > 0.0, re / max(long_, 1.0e-30), 1.0);
+        im = select(long_ > 0.0, im / max(long_, 1.0e-30), 0.0);
+        sum += there_and_back(t, top[i], bottom, far, -re * turn[i], -im * turn[i]);
+    }
+    return saturate(0.5 * sum);
 }
 
 // What a clear thing gives back. `f0` is what it does seen straight on, by color: as typed, not only as the IOR has it.
@@ -259,12 +279,8 @@ float3 clear(float* t, Film film, float cos_, float ior, float3 f0)
     float real = f0_of(ior), left = max(1.0 - real, 1.0e-6);
     float3 bare = lerp(f0, 1.0, saturate((dielectric(cos_, ior).x - real) / left));
     if (!film.is_there()) return bare;
-    float3 with;
-    for (uint k = 0; k < 3; k++)
-    {
-        float f = film_on_clear(t, film, k, cos_, ior);
-        with[k] = real > 1.0e-5 && f < 1.0 ? f * lerp(1.0, f0[k] / real, saturate((1.0 - f) / left)) : f;
-    }
+    float3 with = film_on_clear(t, film, cos_, ior);
+    if (real > 1.0e-5) with *= lerp(1.0, f0 / real, saturate((1.0 - with) / left));
     return lerp(bare, with, film.weight);
 }
 
@@ -272,9 +288,7 @@ float3 metals(float* t, Film film, float cos_, float3 f0, float3 bend)
 {
     float3 bare = metal(cos_, f0, bend);
     if (!film.is_there()) return bare;
-    float3 with;
-    for (uint k = 0; k < 3; k++) with[k] = film_on_metal(t, film, k, cos_, f0[k], bend[k]);
-    return lerp(bare, with, film.weight);
+    return lerp(bare, film_on_metal(t, film, cos_, f0, bend), film.weight);
 }
 
 // Velvet and dust: what it gives back of all light, and the two numbers of its lobe.
@@ -531,11 +545,13 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
         }
         left *= 1.0 - through;
     }
+    float3 shine_now = 0.0;
     if (abs(shine_ior - 1.0) > 1.0e-6 || o.film.is_there())
     {
         float real = f0_of(shine_ior), s_ = saturate((dielectric_mean(shine_ior) - real) / max(1.0 - real, 1.0e-6));
         float3 all, lobe = shine_of(t, alpha, c, shine_ior, shine_f0, off * lerp(shine_f0, 1.0, s_), all);
-        if (o.film.is_there()) all = lobe * in_square(t, rough_of(alpha), sqrt(c)) * clear(t, o.film, c, shine_ior, shine_f0);
+        shine_now = clear(t, o.film, c, shine_ior, shine_f0);
+        if (o.film.is_there()) all = lobe * in_square(t, rough_of(alpha), sqrt(c)) * shine_now;
         o.shine = lobe * off * left;
         o.shine_ior = shine_ior;
         o.shine_f0 = shine_f0;
@@ -558,7 +574,7 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
     if (!o.facets.sharp()) { f = clamp(f, 0.1, 0.9); f_on = clamp(f_on, 0.1, 0.9); }
     float3 fuzzy = o.sheen, coated = o.coat * dielectric(coat_cos, or_one(o.coat_ior)).x, glassy = o.glass_through * f_on;
     float3 shining = o.metal * metals(t, o.film, c, o.metal_f0, o.metal_bend) + o.glass_off * f + o.pane
-        + o.shine * clear(t, o.film, c, or_one(o.shine_ior), o.shine_f0);
+        + o.shine * shine_now;
     o.parts[SHEEN_PART] = mean(fuzzy);
     o.parts[COAT_PART] = mean(coated);
     o.parts[SHINE_PART] = mean(shining);
@@ -625,13 +641,16 @@ public struct Light { public float3 light; public float chance; };
 
 // How much of the light from `to` goes on to the eye, for a light that covers one unit of angle, slant included; and how likely `goes_on`
 // takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
-public Light gives(Surface m, Spot spot, float3 to)
+public Light gives(Surface m, Spot spot, float3 to) { return lobes(m, spot, to, PARTS, 0.0); }
+
+// `mirror`: a part so smooth that `to` is the only way it takes, off a facet met so far `aslant`. Then the answer is that part's share alone, and `chance` counts nothing.
+Light lobes(Surface m, Spot spot, float3 to, uint mirror, float aslant)
 {
     float3 sum = 0.0;
     float chance = 0.0;
     if (dot(spot.up, to) > 0.0)
     {
-        if (m.parts[SHEEN_PART] > 0.0)
+        if (m.parts[SHEEN_PART] > 0.0 && mirror == PARTS)
         {
             float3 w = m.sheen_frame.inward(to);
             float a = m.sheen_bend.x, p = a * w.x + m.sheen_bend.y * w.z, q = a * w.y, k = a / (p * p + q * q + w.z * w.z);
@@ -640,22 +659,24 @@ public Light gives(Surface m, Spot spot, float3 to)
             chance += f * m.parts[SHEEN_PART];
         }
         float3 eye = m.coat_facets.inward(spot.eye), w = m.coat_facets.inward(to);
-        if (m.parts[COAT_PART] > 0.0 && !m.coat_facets.sharp() && min(eye.z, w.z) > 0.0)
+        bool asked = mirror == PARTS && !m.coat_facets.sharp() || mirror == COAT_PART;
+        if (m.parts[COAT_PART] > 0.0 && asked && min(eye.z, w.z) > 0.0)
         {
-            float2 f = off_facets(m.coat_facets.alpha, eye, w);
+            float2 f = mirror == PARTS ? off_facets(m.coat_facets.alpha, eye, w) : 1.0;
             sum += m.coat * (f.x * dielectric(dot(normalize(eye + w), eye), m.coat_ior).x);
             chance += f.y * m.parts[COAT_PART];
         }
         eye = m.facets.inward(spot.eye);
         w = m.facets.inward(to);
-        if (m.parts[SHINE_PART] > 0.0 && !m.facets.sharp() && min(eye.z, w.z) > 0.0)
+        asked = mirror == PARTS && !m.facets.sharp() || mirror == SHINE_PART;
+        if (m.parts[SHINE_PART] > 0.0 && asked && min(eye.z, w.z) > 0.0)
         {
-            float2 f = off_facets(m.facets.alpha, eye, w);
+            float2 f = mirror == PARTS ? off_facets(m.facets.alpha, eye, w) : 1.0;
             sum += off_them(m, dot(normalize(eye + w), eye)) * f.x;
             chance += f.y * m.parts[SHINE_PART];
         }
         float slant = dot(m.n, to);
-        if (slant > 0.0)
+        if (slant > 0.0 && mirror == PARTS)
         {
             sum += m.flat_ * grain_gives(m.grain, m.n, spot.eye, to);
             chance += slant / PI * m.parts[FLAT_PART];
@@ -663,9 +684,10 @@ public Light gives(Surface m, Spot spot, float3 to)
         return { sum, chance };
     }
     float3 eye = m.facets.inward(spot.eye), w = m.facets.inward(to);
-    if (m.parts[GLASS_PART] > 0.0 && !m.glass_sharp() && w.z < 0.0 && eye.z > 0.0)
+    bool asked = mirror == PARTS && !m.glass_sharp() || mirror == GLASS_PART;
+    if (m.parts[GLASS_PART] > 0.0 && asked && w.z < 0.0 && eye.z > 0.0)
     {
-        float3 f = through_facets(m.facets.alpha, eye, w, m.glass_ior);
+        float3 f = mirror == PARTS ? through_facets(m.facets.alpha, eye, w, m.glass_ior) : float3(1.0, 1.0, aslant);
         if (f.y > 0.0)
         {
             sum += m.glass_through * (1.0 - clear(m.tables, m.glass_film, f.z, m.glass_ior, m.glass_f0)) * f.x;
@@ -674,7 +696,7 @@ public Light gives(Surface m, Spot spot, float3 to)
     }
     float3 mirrored = to - m.n * (2.0 * dot(m.n, to));
     float slant = dot(m.n, mirrored);
-    if (slant <= 0.0) return { sum, chance };
+    if (slant <= 0.0 || mirror != PARTS) return { sum, chance };
     if (m.parts[PANE_PART] > 0.0 && eye.z > 0.0)
     {
         float2 f = off_facets(m.behind_alpha, eye, m.facets.inward(mirrored));
@@ -727,7 +749,8 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
     if (part == OPEN_PART) return { -spot.eye, m.open / p, ONLY_WAY, true };
     bool behind = part == GLASS_PART || part == PANE_PART || part == FLAT_BEHIND_PART;
     bool sharp = false;
-    float3 to, share = 0.0;
+    float3 to;
+    float aslant = 1.0;
     if (part == SHEEN_PART)
     {
         float3 w = evenly(u);
@@ -746,26 +769,25 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
         if (part == PANE_PART) f.alpha = m.behind_alpha;
         float3 eye = f.inward(spot.eye), h = f.sharp() ? float3(0, 0, 1) : facet(f.alpha, eye, u);
         float c = dot(h, eye);
+        aslant = c;
         if (part == GLASS_PART)
         {
             float below = dielectric(c, m.glass_ior).y;
             if (below == 0.0) return none;
             to = normalize(f.outward(h * (c / m.glass_ior - below) - eye / m.glass_ior));
             sharp = m.glass_sharp();
-            if (sharp) share = m.glass_through * (1.0 - clear(m.tables, m.glass_film, c, m.glass_ior, m.glass_f0));
         }
         else
         {
             to = normalize(f.outward(h * (2.0 * c) - eye));
             if (behind) to -= m.n * (2.0 * dot(m.n, to));
             sharp = f.sharp();
-            if (sharp) share = part == COAT_PART ? m.coat * dielectric(c, m.coat_ior).x : off_them(m, c);
         }
     }
     // a facet can send light to the wrong side, where another part would answer for it
     if (behind != (dot(spot.up, to) < 0.0)) return none;
-    if (sharp) return { to, share / p, ONLY_WAY, false };
-    Light g = gives(m, spot, to);
+    Light g = lobes(m, spot, to, sharp ? part : PARTS, aslant);
+    if (sharp) return { to, g.light / p, ONLY_WAY, false };
     if (g.chance <= 0.0) return none;
     return { to, g.light / g.chance, g.chance, false };
 }

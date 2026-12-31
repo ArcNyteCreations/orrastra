@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sums over all ways of light that a surface needs at once: how much of it a rough surface keeps, and the colors of thin films. Worked out
-//! once, by `write_the_tables` below, and kept in `tables`.
+//! once and kept in `tables`: `kept.bin` by `write_the_tables` below; `films.bin` is the table of thin films in Cycles' shader.tables
+//! (SPDX-FileCopyrightText: 2011-2022 Blender Foundation, Apache-2.0), turned from XYZ to the light of Rec. 709.
 
 use std::sync::{Arc, LazyLock};
 

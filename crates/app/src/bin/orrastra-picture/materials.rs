@@ -38,15 +38,21 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
         ("wood", kind(3)),
         ("rust", kind(4)),
         ("200 materials mixed", all.clone()),
+        ("the heaviest there can be", vec![looks::heaviest()]),
     ];
     let quality = Quality {
         samples: (1 << 18) - 1,
         ..asked.quality
     };
     let mut tracer = Tracer::new(&card, asked.limits)?;
+    let began = std::time::Instant::now();
     tracer.ready()?;
+    say(&format!(
+        "its programs were ready after {:.1} s\n",
+        began.elapsed().as_secs_f32()
+    ))?;
     // awake first, and then each once in turn and once the other way round
-    let order = [0, 0, 1, 2, 3, 4, 5, 5, 4, 3, 2, 1, 0];
+    let order = [0, 0, 1, 2, 3, 4, 5, 5, 4, 3, 2, 1, 0, 6];
     for (i, room) in order.into_iter().enumerate() {
         let (name, materials) = &rooms[room];
         let (subject, view) = closed_room(materials.clone(), BLOCKS)?;

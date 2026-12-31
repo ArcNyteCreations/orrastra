@@ -7,13 +7,13 @@ import shapes;
 import recipe;
 import round;
 
-// One line a kind, here and in `form_facing`.
-Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
+// One line a kind, here and in `form_facing`. A ray that starts deeper inside than `within` goes to where it comes out.
+Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, float within, uint looks_most, uint solids_most)
 {
     switch (f.kind)
     {
-        case RECIPE: return march_recipe(f, from, way, most, wide, cone, looks_most, solids_most);
-        case CONE: case TORUS: return march_round(f, from, way, most, wide, cone, looks_most, solids_most);
+        case RECIPE: return march_recipe(f, from, way, most, wide, cone, within, looks_most, solids_most);
+        case CONE: case TORUS: return march_round(f, from, way, most, wide, cone, within, looks_most, solids_most);
         default: return { PASSED, most, 0 };
     }
 }
@@ -59,11 +59,15 @@ public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, float reac
     Form* f = s.forms + t.form;
     if (reached >= 0.0) a.near = reached;
     Inner i = inner(t, f, a);
+    float wide = (a.wide + a.grows * i.enter / i.scale) * t.least, grows = a.grows * t.least / i.scale;
+    // a ray can only start inside of a thing when it does so inside of its box
+    float within = i.enter > a.near * i.scale ? ENDLESS : reached >= 0.0 ? OUTSIDE : 0.5 * max(1.0e-3, 0.1 * wide);
     i.leave = min(i.leave, most * i.scale * 1.000001 + 1.0e-3);
     if (i.enter >= i.leave) return { PASSED, most, 0 };
-    float wide = (a.wide + a.grows * i.enter / i.scale) * t.least, grows = a.grows * t.least / i.scale;
-    Marched m = march_form(f, i.from, i.way, i.leave - i.enter, wide, grows, looks_most, solids_most);
+    Marched m = march_form(f, i.from, i.way, i.leave - i.enter, wide, grows, within, looks_most, solids_most);
     m.far = (i.enter + m.far) / i.scale;
+    // from the inside out it may be found a little behind the end of its box
+    if (m.how == MET && m.far >= most) m.how = PASSED;
     return m;
 }
 

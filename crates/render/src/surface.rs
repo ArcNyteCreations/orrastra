@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Follows the closures of Cycles (kernel/closure: bsdf_microfacet.h, bsdf_util.h, bsdf_sheen.h, bsdf_oren_nayar.h; svm: the Principled
+// node, noise.h). SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al.; 2011-2026 Blender Foundation. Licences of those
+// files: BSD-3-Clause (bsdf_microfacet.h, bsdf_util.h, noise.h), Apache-2.0.
 //! What light does at a surface, worked out on the processor: the same as shaders/material.slang does on the card, and a test holds the two to
 //! each other. The tables both read come from here too ([`crate::tables`]), and whoever needs a color without a card can ask it.
 //!
 //! The layers, from the top: holes, sheen, coat, glow, then metal, glass and the shine of the rest side by side, and what is scattered below.
-//! Each layer takes from the light what the ones above give back. The formulas are those of Blender's Cycles (Apache-2.0, Blender
-//! Foundation), so that a scene looks the same, and of OpenPBR 1.1 where a material says so.
+//! Each layer takes from the light what the ones above give back. The formulas are those of Blender's Cycles, so that
+//! a scene looks the same, and of OpenPBR 1.1 where a material says so.
 
 use crate::material::{Does, Instruction, Material, OCTAVES_MOST, Packed, SLOTS, Slot, flags};
 use crate::tables::{Tables, tables};
@@ -1368,7 +1371,7 @@ mod tests {
                 let spot = Spot {
                     place: [0.3, 0.2, 0.0],
                     up: [0.0, 0.0, 1.0],
-                    eye: [(1.0 - cos * cos as f64).sqrt(), 0.0, cos],
+                    eye: [(1.0 - cos * cos).sqrt(), 0.0, cos],
                     wide: 0.0,
                     inside,
                     seen: true,
