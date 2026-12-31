@@ -29,10 +29,11 @@ seen() {
     tail -c $((900 * 600 * 4)) "$work/seen" | md5sum
 }
 
-# Whether the cube is on the screen: its light front is where the search and the empty view are dark.
+# Whether the cube is on the screen: 50 pixels in a row on its front are all light. One is not enough: a letter of the search is light too.
 cube() {
     seen > /dev/null
-    [ "$(tail -c $((900 * 600 * 4)) "$work/seen" | od -An -tu1 -j $(((323 * 900 + 300) * 4)) -N 1)" -gt 90 ]
+    from=$(($(stat -c %s "$work/seen") - 900 * 600 * 4 + (300 * 900 + 280) * 4))
+    od -An -v -tu1 -w4 -j $from -N 200 "$work/seen" | awk '$1 < 120 { dark = 1 } END { exit dark || NR != 50 }'
 }
 
 # Waits until it looks like that.
