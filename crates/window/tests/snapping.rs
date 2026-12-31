@@ -127,6 +127,12 @@ fn a_drag_lands_on_the_corner_of_another_object() {
     s.key("B");
     let on = over(&mut s, mine);
     photo(&mut s, &mut camera, "snap-choose-base");
+    // it stands still while a place on it is chosen, so what is there is known soon
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(frame(&s.now().scene, "Cube.001").at, was);
+    }
     s.click(on);
     let on = over(&mut s, target);
     photo(&mut s, &mut camera, "snap-corner");

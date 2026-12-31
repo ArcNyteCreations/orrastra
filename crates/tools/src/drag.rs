@@ -222,8 +222,9 @@ pub enum Input {
     Set(Name, Value),
     /// What the pointer is near now, that it can land on.
     Snap(Option<Landing>),
-    /// It stands where it was when the hand began, for as long as something is chosen on it.
-    Rest,
+    /// It stands where it was when the hand began, for as long as something is chosen on it: [`Input::Base`], [`Input::About`], or
+    /// false when nothing is after all.
+    Rest(bool),
     /// This place of the held thing lands on what it snaps to.
     Base(V3),
     /// It goes about this point, and all else stays as it was chosen.
@@ -316,6 +317,8 @@ pub struct Drag {
     /// What the pointer is near, and what was added before.
     snap: Option<Landing>,
     added: Vec<V3>,
+    /// A place is chosen on it now. It neither follows the hand nor lands on what the hand is near.
+    rests: bool,
     /// The place that lands, when a person chose it.
     base: Option<V3>,
     /// What was under the hand when it began, as deep as what it holds.
@@ -360,6 +363,7 @@ impl Drag {
             seen: *camera,
             snap: None,
             added: vec![],
+            rests: false,
             base: None,
             grip: grip(camera, hold.middle, from.at),
             asked: None,
@@ -411,6 +415,10 @@ impl Drag {
             self.start = self.last.at;
         }
         match input {
+            Input::Pointer(to) | Input::Here(to) if self.rests => {
+                (self.last, self.start) = (to, to.at);
+                return Told::default();
+            }
             Input::Pointer(to) => {
                 let was = self.last;
                 if (was.at, was.steps, was.fine) == (to.at, to.steps, to.fine) {
@@ -503,18 +511,20 @@ impl Drag {
             }
             Input::Nudge(way, fine) => self.nudge(way, fine),
             Input::Snap(landing) => self.snap = landing,
-            Input::Rest => {
+            Input::Rest(false) => self.rests = false,
+            Input::Rest(true) => {
+                self.rests = true;
                 let from = self.tool.numbers.get(self.at).map_or(0.0, |n| n.from);
                 if let Some(moved) = self.moved.get_mut(self.at) {
                     (moved.before, moved.typed, moved.ball) = ([from; 3], [None; 3], None);
                 }
                 (self.start, self.snap) = (self.last.at, None);
             }
-            Input::Base(at) => (self.base, self.snap) = (Some(at), None),
+            Input::Base(at) => (self.base, self.snap, self.rests) = (Some(at), None, false),
             Input::About(at) => {
                 self.hold.middle = at;
                 self.hold.given.set("about", at.into());
-                (self.base, self.snap) = (None, None);
+                (self.base, self.snap, self.rests) = (None, None, false);
                 self.added.clear();
                 self.grip = grip(camera, at, self.last.at);
             }
@@ -719,7 +729,7 @@ impl Drag {
 
     /// Where it lands: on what is near, or in the middle of all that was added.
     fn lands_at(&self) -> Option<V3> {
-        self.seeks()?;
+        self.seeks().filter(|_| !self.rests)?;
         let all = || self.added.iter().copied().chain(self.snap.as_ref().map(|l| l.at));
         let many = all().count();
         let sum = all().fold([0.0; 3], plus);
@@ -1217,6 +1227,9 @@ impl Drag {
             }
             _ => vec![],
         };
+        if let Some(landing) = self.snap.as_ref().filter(|_| self.rests) {
+            all.push(Guide::Landing(landing.clone()));
+        }
         if let Some(to) = self.lands_at() {
             if let Some(landing) = &self.snap {
                 all.push(Guide::Landing(landing.clone()));

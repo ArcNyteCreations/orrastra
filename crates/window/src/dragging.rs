@@ -510,9 +510,10 @@ impl Inside {
         ] {
             if can && ui.key(key) {
                 if run.chooses.take() == Some(chooses) {
+                    self.told(run, Input::Rest(false), &camera);
                     self.told(run, Input::Here(here), &camera);
                 } else {
-                    self.told(run, Input::Rest, &camera);
+                    self.told(run, Input::Rest(true), &camera);
                     run.chooses = Some(chooses);
                 }
                 self.forget_snaps();
