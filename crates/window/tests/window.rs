@@ -445,11 +445,12 @@ fn everything_is_drawn_also_in_a_tiny_window() {
 #[test]
 fn a_view_that_rests_is_sharp() {
     let mut s = Stage::new();
+    s.size = [960.0, 540.0]; // small, as it is drawn many times
     let mut camera = Camera::new(&s);
     s.hall();
     let middle = |pixels: Vec<u8>| -> Vec<u8> {
-        let row = |y: usize| pixels[(y * 1440 + 500) * 4..][..400 * 4].to_vec();
-        (300..600).flat_map(row).collect()
+        let row = |y: usize| pixels[(y * 960 + 200) * 4..][..300 * 4].to_vec();
+        (200..400).flat_map(row).collect()
     };
     let mut rough = vec![];
     for _ in 0..4 {
@@ -457,16 +458,12 @@ fn a_view_that_rests_is_sharp() {
         rough = middle(camera.take(&mut s));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
-    // it comes in parts, and then more pictures make its edges smooth, as many as the card has time for
+    // it comes in parts, and then more pictures make its edges smooth
     let picture = s.step(vec![]);
     let rests = middle(camera.whole(&picture, s.size));
     let whole = middle(Camera::new(&s).whole(&picture, s.size));
-    let off = |a: &[u8]| {
-        let all = a.iter().zip(&whole).map(|(a, b)| f64::from(a.abs_diff(*b)));
-        all.sum::<f64>() / whole.len() as f64
-    };
-    println!("{} off on its way, {} at rest", off(&rough), off(&rests));
-    assert!(off(&rests) < 0.1, "it stays rough");
+    assert!(rests == whole, "it stays rough");
+    println!("rough on its way: {}", rough != rests);
 }
 
 /// Letters, node cards and shapes are only sent to the card when they are new. A new card needs them all again.

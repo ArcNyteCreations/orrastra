@@ -135,7 +135,9 @@ fn edges_are_smooth_at_rest() {
     let card = Arc::new(Card::open(None).unwrap());
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let size = [240, 136];
-    for (kind, flat) in [("field_box", false), ("box_mesh", false), ("box_mesh", true)] {
+    // more than once, as images of new viewers get the places of those that are gone, the card's first one as well
+    let kinds = [("field_box", false), ("box_mesh", false), ("box_mesh", true)];
+    for (kind, flat) in kinds.repeat(3) {
         let (parts, _) = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default());
         let mut camera = Camera::FIRST;
         (camera.distance, camera.flat) = (12.0, flat);

@@ -15,6 +15,8 @@ pub struct ViewPen {
     views: Vec<Kept>,
     /// When a view moved last.
     moved: Instant,
+    /// The view whose edges were made smoother last.
+    softer: Option<usize>,
 }
 
 /// What is known of one view.
@@ -24,6 +26,8 @@ struct Kept {
     fewer: u32,
     /// What all pixels would take, in milliseconds.
     whole: f32,
+    /// What the last picture that made its edges smoother took, all parts together, and those of the next one so far.
+    soft: [f32; 2],
     /// The picture may be only a rough one, which is known after so many more.
     unsure: u32,
 }
@@ -58,14 +62,15 @@ const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
 const RESTS: Duration = Duration::from_millis(150);
 
+/// So many pictures make one with smooth edges. Not fewer on a slow card: a view at rest looks the same each time.
+const SMOOTH: u32 = 16;
+
+/// What the card's times for that are kept under.
+const SOFTER: &str = "softer view";
+
 /// In how many parts a picture is drawn that takes the card so many milliseconds.
 fn strips(whole: f32) -> u32 {
     (whole / MOVING).ceil().clamp(1.0, 32.0) as u32
-}
-
-/// How many pictures make one with smooth edges. A slow card takes fewer, and is done in about a second as well.
-fn pictures(whole: f32) -> u32 {
-    (1000.0 / whole.max(1.0)).clamp(4.0, 16.0) as u32
 }
 
 impl ViewPen {
@@ -74,6 +79,7 @@ impl ViewPen {
             viewer: Viewer::new(card)?,
             views: vec![],
             moved: Instant::now(),
+            softer: None,
         })
     }
 
@@ -83,6 +89,7 @@ impl ViewPen {
             last: None,
             fewer: 1,
             whole: 0.0,
+            soft: [0.0; 2],
             unsure: 0,
         };
         self.views.resize_with(views.len(), new);
@@ -91,6 +98,9 @@ impl ViewPen {
         // the times are those of the picture before the last
         let mut rough = vec![0.0; views.len()];
         for (name, took) in work.times() {
+            if let Some(i) = self.softer.filter(|_| *name == SOFTER).filter(|i| *i < views.len()) {
+                self.views[i].soft[1] += took;
+            }
             let known = |names: &[&str; 4]| names.iter().position(|v| v == name);
             let of = VIEWS.iter().enumerate().find_map(|(i, names)| Some((i, known(names)?)));
             let Some((i, n)) = of.filter(|(i, _)| *i < views.len()) else {
@@ -129,6 +139,7 @@ impl ViewPen {
         let waited = self.viewer.waits(); // then more is drawn now
         for (i, ((kept, moves), (shown, size))) in self.views.iter_mut().zip(moves).zip(views).enumerate() {
             if moves {
+                kept.soft = [0.0; 2];
                 kept.fewer = kept.fewer.clamp(least, most);
             }
             let mut last = kept.last.take().filter(|_| !moves).unwrap_or_else(|| Last {
@@ -166,19 +177,27 @@ impl ViewPen {
                 kept.unsure = 2;
             } else {
                 // one that is there already takes no time, which says nothing
-                let timed = moves || waited;
+                let timed = moves || waited && !self.viewer.is_whole(i);
                 work.part(if timed { names[last.fewer as usize] } else { "window" });
                 self.viewer.draw(work, i, shown, size)?;
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
             // never while another view moves, which needs the card
             let rests = self.moved.elapsed() >= RESTS && last.fewer == 1 && kept.unsure == 0;
-            if rests && !part_drawn && self.viewer.has_steps(i, pictures(kept.whole)) {
-                let (part, parts) = last.soft.unwrap_or((0, strips(kept.whole)));
-                work.part("part of the view");
+            if rests && !part_drawn && self.viewer.has_steps(i, SMOOTH) {
+                let (part, parts) = last.soft.unwrap_or_else(|| {
+                    // the last one tells better than a guess from a rough picture
+                    let known = if kept.soft[0] > 0.0 { kept.soft[0] } else { kept.whole };
+                    (0, strips(known))
+                });
+                work.part(SOFTER);
+                self.softer = Some(i);
                 part_drawn = true;
-                if self.viewer.soften_part(work, i, part, parts)? {
-                    last.soft = (part + 1 < parts).then_some((part + 1, parts));
+                let drawn = self.viewer.soften_part(work, i, part, parts)?;
+                last.soft = (drawn && part + 1 < parts).then_some((part + 1, parts));
+                if drawn && last.soft.is_none() && kept.soft[1] > 0.0 {
+                    // its last times are not here yet, but those of the one before came late as well
+                    kept.soft = [kept.soft[1], 0.0];
                 }
             }
             kept.last = Some(last);
@@ -188,7 +207,8 @@ impl ViewPen {
 
     /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        if self.viewer.waits() {
+        // with several views, one can lack shapes though the last one drawn had all
+        if self.viewer.waits() || (0..self.views.len()).any(|i| !self.viewer.is_whole(i)) {
             return Some(Duration::ZERO);
         }
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
@@ -196,8 +216,7 @@ impl ViewPen {
             let last = k.last.as_ref()?;
             (last.fewer > 1 || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
         });
-        let mut views = self.views.iter().enumerate();
-        let steps = views.any(|(i, k)| self.viewer.has_steps(i, pictures(k.whole)));
+        let steps = (0..self.views.len()).any(|i| self.viewer.has_steps(i, SMOOTH));
         rough
             .chain(steps.then(|| RESTS.saturating_sub(self.moved.elapsed())))
             .min()

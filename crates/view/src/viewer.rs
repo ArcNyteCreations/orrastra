@@ -268,6 +268,9 @@ fn shift(picture: u32) -> [f32; 2] {
     [0.754_877_7, 0.569_840_3].map(|step| (0.5 + picture as f32 * step).fract() - 0.5)
 }
 
+/// In place of an image, where there is none: every smaller number can be one, 0 as well.
+const ALONE: u32 = u32::MAX;
+
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
 
@@ -473,6 +476,12 @@ impl Viewer {
         })
     }
 
+    /// Whether the last picture of a view shows all that it should.
+    pub fn is_whole(&self, view: usize) -> bool {
+        let last = self.images.get(view).and_then(|i| i.last());
+        last.is_some_and(|h| h.shows.is_some())
+    }
+
     /// Whether the last picture of a view still has steps along its edges, which [`Viewer::soften_part`] takes away: it is the
     /// mean of fewer than so many.
     pub fn has_steps(&self, view: usize, many: u32) -> bool {
@@ -482,13 +491,15 @@ impl Viewer {
 
     /// Makes the edges of a view's last picture smoother, when it is all there: takes one more, a part of a
     /// pixel beside, and shows the mean of all. In parts as in [`Viewer::draw_part`]. That picture must not be a
-    /// rough one. Gives whether this part is drawn: when the card has lost some of the shapes to other views, they come first.
+    /// rough one. Gives whether this part is drawn: if not, it has to begin with the first part again.
     pub fn soften_part(&mut self, work: &mut Work, view: usize, part: u32, parts: u32) -> Result<bool> {
-        if !self.has_steps(view, u32::MAX) {
+        let last = self.images.get(view).and_then(|i| i.last());
+        let Some((many, Some(shown))) = last.map(|h| (h.many, h.shows.clone())) else {
             return Ok(false);
+        };
+        if many == 0 && part > 0 {
+            return Ok(false); // the first parts were of a picture that is gone
         }
-        let last = self.images[view].last().and_then(|h| h.shows.clone());
-        let shown = last.expect("it is all there");
         self.keep(work, &shown.parts)?;
         if self.waits {
             return Ok(false);
@@ -799,7 +810,11 @@ impl Viewer {
             shift: shift(held.many.saturating_sub(1)),
             share,
             hover_share: 1.0 / held.hovered.max(1) as f32,
-            mean: held.mean.as_ref().filter(|_| held.many > 0).map_or(0, Image::number),
+            mean: held
+                .mean
+                .as_ref()
+                .filter(|_| held.many > 0)
+                .map_or(ALONE, Image::number),
             most,
             rough,
             clock,

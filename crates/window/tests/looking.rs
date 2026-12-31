@@ -220,7 +220,7 @@ fn views_side_by_side_are_drawn() {
     let all = camera.whole(&picture, size);
     // no quarter is empty
     let [w, h] = size.map(|s| s as usize);
-    for (x, y) in [(300, 250), (800, 250), (300, 600), (800, 600)] {
+    for (x, y) in [(300, 250), (800, 250), (300, 600), (800, 540)] {
         let colors: std::collections::HashSet<_> = (0..100)
             .flat_map(|i| (0..100).map(move |j| (x + i, y + j)))
             .filter(|(x, y)| *x < w && *y < h)

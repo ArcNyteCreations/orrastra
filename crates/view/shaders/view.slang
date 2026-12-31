@@ -35,8 +35,9 @@ struct View
     float2 shift;               // the picture is taken so far beside, in pixels: see `mean`
     float share, hover_share;   // how much of `mean` this picture is, and its line around what a click would pick
     uint mean;                  // the light of all pictures of this view at rest, each with another `shift`; alpha: how much
-    uint no_use;                // of a pixel that line covers. 0: there is only this one picture
+    uint no_use;                // of a pixel that line covers. ALONE: there is only this one picture
 };
+static const uint ALONE = 0xffffffff; // every smaller number can be an image, 0 as well
 // The rough picture has this much fewer pixels each way.
 static const int ROUGH = 3;
 
@@ -497,7 +498,7 @@ void finish(uint3 id: SV_DispatchThreadID)
         }
     }
     float3 color = here.rgb;
-    if (most - least > 0.06 && (v.mean == 0 || v.share == 1))
+    if (most - least > 0.06 && (v.mean == ALONE || v.share == 1))
     {
         // along the edge, not across it
         float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));
@@ -514,7 +515,7 @@ void finish(uint3 id: SV_DispatchThreadID)
         else if (covered > 0) color = lerp(color, amber, 0.45 * saturate(covered));
         else around = saturate(hover);
     }
-    if (v.mean != 0)
+    if (v.mean != ALONE)
     {
         // what is in a new image can be anything, also what is no number
         float4 mean = v.share == 1 ? float4(0) : images[v.mean][at];
