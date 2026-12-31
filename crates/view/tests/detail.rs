@@ -218,16 +218,9 @@ fn a_drag_shows_what_is_ready_so_far() {
     }
 }
 
-/// Each value of a number that is dragged gives a new shape. The ones before give their room on the card back.
-#[test]
-fn a_drag_takes_no_more_of_the_card() {
-    let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
-    let mut turns = Turns::new(&card).unwrap();
-    let room = CardMemory::new(1 << 30);
-    let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
-    let mut taken = vec![];
-    for size in 1..=5 {
+/// The values of a number that is dragged, as shapes that take several pictures to get to the card.
+fn dragged(desk: &Desk) -> Vec<Parts> {
+    let one = |size: u32| {
         let nodes = [
             ("box", "box_mesh", r#"{"size": [0.5, 0.5, 0.5]}"#),
             (
@@ -242,11 +235,69 @@ fn a_drag_takes_no_more_of_the_card() {
             ),
         ];
         let wires = ["places.geometry crowd.points", "box.geometry crowd.things"];
-        let parts = made(&desk, &wired(&nodes, &wires), &Parts::default()).0;
-        let mut camera = Camera::FIRST;
-        (camera.distance, camera.tilt) = (400.0, 0.8);
+        made(desk, &wired(&nodes, &wires), &Parts::default()).0
+    };
+    (1..=5).map(one).collect()
+}
+
+/// The ones before give their room on the card back.
+#[test]
+fn a_drag_takes_no_more_of_the_card() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let room = CardMemory::new(1 << 30);
+    let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
+    let mut camera = Camera::FIRST;
+    (camera.distance, camera.tilt) = (400.0, 0.8);
+    let shown = dragged(&desk).into_iter().map(|parts| {
         pixels(1, &mut turns, &mut viewer, &seen(&parts, &camera), [1600, 900]);
-        taken.push(room.use_now().taken);
+        room.use_now().taken
+    });
+    let taken: Vec<u64> = shown.collect();
+    // the old one is shown until the new one is there, and one before may be about to go
+    assert!(taken[4] <= 2 * taken[0], "{taken:?}");
+}
+
+/// A new shape came in large blocks, over and over. Each picture has to show one of the values, all of it, and none from before.
+#[test]
+fn a_drag_shows_only_whole_shapes() {
+    let desk = Desk::open(|| {});
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut turns = Turns::new(&card).unwrap();
+    let mut camera = Camera::FIRST;
+    (camera.distance, camera.tilt) = (400.0, 0.8);
+    let all: Vec<_> = dragged(&desk).iter().map(|parts| seen(parts, &camera)).collect();
+    let mut picture = |viewer: &mut Viewer, shown| {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        let names = ["rough", "whole"];
+        viewer
+            .draw_quickly(&mut work, 0, shown, [800, 450], names, f32::MAX)
+            .unwrap();
+        work.send().unwrap();
+        viewer.picture(0).unwrap().read(&mut turns).unwrap()
+    };
+    let new = || Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
+    let whole = all.iter().map(|shown| {
+        let mut viewer = new();
+        loop {
+            let picture = picture(&mut viewer, shown);
+            if !viewer.waits() {
+                return picture;
+            }
+        }
+    });
+    let whole: Vec<Vec<u8>> = whole.collect();
+    let (mut viewer, mut order, mut pictures) = (new(), vec![], 0);
+    while picture(&mut viewer, &all[0]) != whole[0] {}
+    for (i, shown) in all.iter().enumerate() {
+        // the hand is quicker than the card, and rests at the end
+        while pictures < 2 * i || i + 1 == all.len() && viewer.waits() {
+            let now = picture(&mut viewer, shown);
+            let is = whole.iter().position(|whole| *whole == now);
+            order.push(is.unwrap_or_else(|| panic!("picture {pictures} is none of the shapes, after {order:?}")));
+            pictures += 1;
+        }
     }
-    assert!(taken[4] <= taken[1], "{taken:?}");
+    assert!(order.is_sorted() && order.last() == Some(&4), "{order:?}");
 }

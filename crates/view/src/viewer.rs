@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::{HashMap, HashSet};
+use std::mem::replace;
 use std::ops::Range;
 use std::sync::Arc;
 use std::thread::ScopedJoinHandle;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
-use orrastra_jobs::Jobs;
+use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{MeshKind, Spot};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
@@ -171,6 +172,9 @@ pub struct Viewer {
     pool: Pool,
     /// By view.
     settles: Vec<Settles>,
+    /// Was to be shown before, and may still be in a picture. The last one to have a large shape needs a while to be rid of it, and
+    /// that mustn't be who draws.
+    past: Vec<Parts>,
     /// By view, of its last two sizes, the newest last: a view that is slow goes back and forth between them.
     images: Vec<Vec<Held>>,
     /// The same of its rough pictures, color and depth.
@@ -185,6 +189,11 @@ struct Settles {
     eye: Eye,
     size: [u32; 2],
     parts: Parts,
+    /// What is drawn: a shape that changed stays as it was until the new one is all there, or whoever drags a number would see it
+    /// fall apart and come together again.
+    drawn: Parts,
+    /// What comes next, and since when. The newest waits its turn, or with a quick hand none would ever be shown.
+    next: Option<(Parts, Instant)>,
     /// See [`Chooser::new`].
     coarse: u32,
     /// Anything finer doesn't fit.
@@ -195,6 +204,29 @@ struct Settles {
     waits: bool,
     /// So many recipes and patches find no room at all.
     left_out: usize,
+}
+
+impl Settles {
+    /// The next is drawn from now on, and `newest` comes after it.
+    fn go_on(&mut self, newest: &Parts) {
+        if let Some((next, _)) = self.next.take() {
+            self.drawn = next;
+        }
+        self.wait_for(newest);
+    }
+
+    fn wait_for(&mut self, newest: &Parts) {
+        if self.next.is_none() && !Arc::ptr_eq(&self.drawn.all, &newest.all) {
+            self.next = Some((newest.clone(), Instant::now()));
+        }
+    }
+
+    /// Whether this has another shape in the next than in what is drawn.
+    fn changes(&self, part: &Part) -> bool {
+        let old = self.drawn.places.get(&part.object);
+        let old = old.map(|i| &self.drawn.all[*i as usize].shape);
+        old.is_some_and(|old| !Arc::ptr_eq(old, &part.shape) && !old.bodies.is_empty())
+    }
 }
 
 /// How a picture is painted.
@@ -307,6 +339,9 @@ const PLAINER: u32 = 5;
 /// ones, and then copying takes ten times as long.
 const QUICKLY: Duration = Duration::from_millis(4);
 
+/// What was before is shown for so long at most.
+const LONGEST: Duration = Duration::from_secs(3);
+
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
 
@@ -409,6 +444,7 @@ impl Viewer {
             thin: None,
             pool: Pool::new(card, jobs, share),
             settles: vec![],
+            past: vec![],
             images: vec![],
             rough: vec![],
             clocks: Buffer::new(card, 16 * CLOCKS as u64, Memory::Card)?,
@@ -457,9 +493,9 @@ impl Viewer {
         parts: u32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, view, shown, held, size, 0, rows(size, part, parts))?;
+            let (list, shown) = me.list(work, view, shown, held, size, 0, rows(size, part, parts))?;
             held.gate = None;
-            me.paint(work, shown, held, &list, part, parts)?;
+            me.paint(work, &shown, held, &list, part, parts)?;
             Ok(part + 1 == parts)
         })
     }
@@ -477,7 +513,7 @@ impl Viewer {
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
             let all = 0..size[1].max(1);
-            let list = me.list(work, view, shown, held, size, MOVING, all.clone())?;
+            let (list, shown) = &me.list(work, view, shown, held, size, MOVING, all.clone())?;
             // as much plainer as its pixels are larger: the same shapes twice would cost a large scene twice as much
             let sight = Sight::new(&shown.eye, size);
             let mut choice = Chooser::new(&mut me.pool, &sight, held.coarse + PLAINER, None);
@@ -508,7 +544,7 @@ impl Viewer {
                 clock: me.clocks.address() + 16 * view as u64,
                 ..View::default()
             });
-            me.paint(work, shown, held, &list, 0, 1)?;
+            me.paint(work, shown, held, list, 0, 1)?;
             let old = &mut me.rough[view];
             old.drain(..old.len().saturating_sub(1));
             old.push([color, depth]);
@@ -548,7 +584,7 @@ impl Viewer {
         }
         let mut held = self.images[view].pop().expect("it is there");
         let (size, coarse) = (held.color.size(), held.coarse);
-        let list = self.list(work, view, &shown, &mut held, size, 0, rows(size, part, parts))?;
+        let (list, _) = self.list(work, view, &shown, &mut held, size, 0, rows(size, part, parts))?;
         if self.settles[view].waits || held.coarse != coarse {
             if held.coarse != coarse {
                 held.shows = None; // the pictures of a mean have to show the same shapes
@@ -590,6 +626,17 @@ impl Viewer {
     ) -> Result<()> {
         let size = size.map(|s| s.max(1));
         self.pool.collect();
+        let gone = |parts: &mut Parts| Arc::strong_count(&parts.all) == 1;
+        let gone: Vec<_> = self.past.extract_if(.., gone).collect();
+        if !gone.is_empty() {
+            let work = move |_: &_| {
+                drop(gone);
+                Ok(())
+            };
+            self.pool
+                .jobs
+                .start("", "Freeing old shapes", Urgency::View, work, |_| {});
+        }
         if self.images.len() <= view {
             self.images.resize_with(view + 1, Vec::new);
         }
@@ -677,6 +724,8 @@ impl Viewer {
                 eye: shown.eye,
                 size: [0; 2],
                 parts: Parts::default(),
+                drawn: Parts::default(),
+                next: None,
                 coarse: 0,
                 least: 0,
                 new: false,
@@ -689,39 +738,61 @@ impl Viewer {
         let rests =
             (settles.eye, settles.size) == (shown.eye, size) && Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
         if !rests {
-            settles.new |= !Arc::ptr_eq(&settles.parts.all, &shown.parts.all);
-            (settles.eye, settles.size, settles.parts) = (shown.eye, size, shown.parts.clone());
+            if !Arc::ptr_eq(&settles.parts.all, &shown.parts.all) {
+                settles.new = true;
+                self.past.push(replace(&mut settles.parts, shown.parts.clone()));
+            }
+            (settles.eye, settles.size) = (shown.eye, size);
             settles.least = 0;
         }
-        // a new shape is worth a picture that takes a little longer, and at rest nobody sees one: it comes in at once, not by patches
-        let most = if plainer > 0 && !settles.new {
-            AT_ONCE
-        } else {
-            4 * AT_ONCE
-        };
+        settles.wait_for(&shown.parts);
         let (mut round, mut filled) = (0, false);
         self.pool.brought = 0;
         self.pool.until = (plainer > 0).then(|| Instant::now() + QUICKLY);
         loop {
             let is_last = settles.coarse >= COARSEST;
-            let mut choice = Chooser::new(
-                &mut self.pool,
-                &sight,
-                settles.coarse + plainer,
-                (!is_last).then_some(room),
-            );
+            let (coarse, room) = (settles.coarse + plainer, (!is_last).then_some(room));
+            let now = self.pool.choice + 1;
+            let mut lacks = vec![];
+            while let Some((next, since)) = &settles.next {
+                let next = Shown {
+                    parts: next.clone(),
+                    ..shown.clone()
+                };
+                let mut choice = Chooser::new(&mut self.pool, &sight, coarse, room);
+                choice.all(&next, |part| settles.changes(part));
+                let over = choice.over;
+                (_, lacks) = choice.done();
+                if !over && !lacks.is_empty() && since.elapsed() < LONGEST {
+                    break;
+                }
+                lacks.clear();
+                settles.go_on(&shown.parts);
+            }
+            // where nothing was before, something is worth a picture that takes a little longer; and at rest nobody sees one
+            let most = if plainer > 0 && (!settles.new || settles.next.is_some()) {
+                AT_ONCE
+            } else {
+                4 * AT_ONCE
+            };
+            let drawn = &Shown {
+                parts: settles.drawn.clone(),
+                ..shown.clone()
+            };
+            let mut choice = Chooser::new(&mut self.pool, &sight, coarse, room);
             choice.thin = shown.xray.is_some();
-            choice.all(shown, |_| true);
+            choice.all(drawn, |_| true);
             if choice.over {
                 settles.coarse += 1;
                 settles.least = settles.coarse;
                 continue;
             }
-            let (chosen, wanted) = choice.done();
+            let (chosen, mut wanted) = choice.done();
+            wanted.extend(lacks);
             // once it stands still, something finer may fit
             if rests && settles.coarse > settles.least {
-                let mut finer = Chooser::new(&mut self.pool, &sight, settles.coarse - 1 + plainer, Some(room));
-                finer.all(shown, |_| true);
+                let mut finer = Chooser::new(&mut self.pool, &sight, coarse - 1, room);
+                finer.all(drawn, |_| true);
                 if finer.over {
                     settles.least = settles.coarse;
                 } else {
@@ -729,14 +800,18 @@ impl Viewer {
                 }
                 continue;
             }
-            settles.waits = settles.coarse > settles.least || filled && !wanted.is_empty();
+            settles.waits = settles.coarse > settles.least || settles.next.is_some() || filled && !wanted.is_empty();
             settles.left_out = 0;
             settles.new &= !wanted.is_empty();
             if wanted.is_empty() || round == ROUNDS {
                 return Ok(chosen);
             }
-            let (many, now) = (wanted.len(), self.pool.choice);
+            let many = wanted.len();
             let (came, fits) = self.pool.fill(work, wanted, now, most, &self.sort)?;
+            if !fits && settles.next.is_some() {
+                settles.go_on(&shown.parts); // both together find no room
+                continue;
+            }
             if !fits && !is_last {
                 settles.coarse += 1;
                 settles.least = settles.coarse;
@@ -751,7 +826,7 @@ impl Viewer {
         }
     }
 
-    /// What of a view is drawn in some rows.
+    /// What of a view is drawn in some rows, and what that shows: the shapes may still be those from before.
     #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
@@ -762,10 +837,14 @@ impl Viewer {
         size: [u32; 2],
         plainer: u32,
         rows_now: Range<u32>,
-    ) -> Result<Listed> {
+    ) -> Result<(Listed, Shown)> {
         let chosen = self.choose(work, view, shown, size, plainer)?;
+        let shown = Shown {
+            parts: self.settles[view].drawn.clone(),
+            ..shown.clone()
+        };
         (held.coarse, held.plain) = (self.settles[view].coarse + plainer, chosen.plain);
-        Self::listed(work, shown, size, false, rows_now, chosen)
+        Ok((Self::listed(work, &shown, size, false, rows_now, chosen)?, shown))
     }
 
     /// What gets a line around it.

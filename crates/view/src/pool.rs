@@ -149,7 +149,7 @@ fn recipe_bytes(body: &Body) -> u64 {
 
 pub(crate) struct Pool {
     card: Arc<Card>,
-    jobs: Jobs,
+    pub jobs: Jobs,
     slabs: Vec<Option<Slab>>,
     patches: BySum<PatchThere>,
     recipes: HashMap<Arc<Body>, (There, Field)>,
