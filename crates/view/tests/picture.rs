@@ -526,6 +526,7 @@ fn everything_moves(shapes_too: bool) -> Scene {
             "trails": {"node": "box", "action": "walk", "constraints": [{"id": "l", "type": "lag", "frames": 6}]},
             "flat for a while": {"node": "box", "action": "flat"},
             "comes and goes": {"node": "box", "action": "blink"},
+            "hops": {"node": "box", "action": "hop"},
             "goes over": {"node": "box", "parent": "still", "parent_later": [{"frame": 5, "parent": "still empty"}]},
             "path": {"node": "ring"},
             "on the path": {"node": "box", "constraints": [{"id": "p", "type": "follow_path", "target": "path"}]}},
@@ -534,6 +535,8 @@ fn everything_moves(shapes_too: bool) -> Scene {
             "slide": {"channels": {"constraints.c.influence": [[2, 0], [8, 1]]}},
             "flat": {"channels": {"scale.y": [[0, 1, "constant"], [3, 0, "constant"], [6, 1, "constant"]]}},
             "blink": {"channels": {"view": [[0, false, "constant"], [4, true, "constant"], [7, false, "constant"]]}},
+            "hop": {"channels": {"location.z": [{"f": 0, "v": 0, "i": "bezier", "ht": "free", "hr": [3, 4]},
+                {"f": 10, "v": 0, "i": "bezier", "ht": "free", "hl": [-3, 4]}]}},
             "grow": {"channels": {"radius": [[0, 0.5], [10, 2]]}}}}}"#;
     let mut scene = Scene::read(text).unwrap();
     scene.add_wire(Wire::new("box", "field", "goes", "field"));
