@@ -370,3 +370,91 @@ fn keys_go_with_what_has_them() {
     );
     assert_eq!(why.unwrap_err(), "There is no setting nothing here");
 }
+
+/// Whatever way a setting is changed, a number of it that has keys gets one. Scripts call the numbers what the panel calls them.
+#[test]
+fn many_change_at_once_with_keys_or_without() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_cube", args([]));
+    let (one, other) = (id(&edit, "Cube"), id(&edit, "Cube.001"));
+    let both = || Value::List([Value::Text(one.clone()), Value::Text(other.clone())].into());
+    let of = |object: Value, param: &str, value: Value, how: &str| {
+        args([
+            ("object", object),
+            ("param", param.into()),
+            ("value", value),
+            ("how", how.into()),
+        ])
+    };
+    let at = |edit: &Edit, id: &Name, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        places(&edit.state.scene, time).world(id).unwrap().at
+    };
+    let before = [at(&edit, &one, 0.0), at(&edit, &other, 0.0)];
+    go(
+        &mut edit,
+        10.0,
+        "set_object_param",
+        of(both(), "location.z", 1.0.into(), "add"),
+    );
+    assert_eq!(at(&edit, &one, 10.0), [2.0, 1.0, 1.5]);
+    assert_eq!(at(&edit, &one, 0.0), before[0], "its key at 0 is as it was");
+    assert_eq!(
+        at(&edit, &other, 0.0)[2],
+        before[1][2] + 1.0,
+        "it has no keys and gets none"
+    );
+
+    // a turn is written with W first, and so its first number is W
+    let turn = |edit: &Edit, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        let object = object(edit, "Cube.001");
+        let now = (orrastra_nodes::at(time).object)(&edit.state.scene, &other, &object, time);
+        now.setting("rotation_quaternion").unwrap().numbers::<4>().unwrap()
+    };
+    let other_one = || Value::Text(other.clone());
+    go(
+        &mut edit,
+        0.0,
+        "set_object_param",
+        of(other_one(), "rotation_mode", "QUATERNION".into(), "set"),
+    );
+    for (frame, x) in [(0.0, 0.0), (10.0, 0.5)] {
+        let key = args([
+            ("object", other_one()),
+            ("param", "rotation_quaternion.x".into()),
+            ("value", x.into()),
+        ]);
+        go(&mut edit, frame, "set_key", key);
+    }
+    assert_eq!(turn(&edit, 0.0), [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(turn(&edit, 10.0), [1.0, 0.5, 0.0, 0.0]);
+    let mode = of(other_one(), "rotation_mode", "XYZ".into(), "set");
+    let no = tried(&mut edit, 0.0, "set_object_param", mode).unwrap_err();
+    assert!(no.contains("keys on its rotation"), "{no}");
+
+    // a constraint's settings go the same way
+    let limit = args([("object", other_one()), ("type", "limit_location".into())]);
+    go(&mut edit, 0.0, "add_constraint", limit);
+    let constraint = object(&edit, "Cube.001").constraints().next().unwrap().id().to_string();
+    let influence = format!("constraints.{constraint}.influence");
+    go(
+        &mut edit,
+        0.0,
+        "set_object_param",
+        of(other_one(), &influence, 0.5.into(), "times"),
+    );
+    let now = object(&edit, "Cube.001").constraints().next().unwrap();
+    assert_eq!(now.setting("influence"), Some(&Value::Real(0.5)));
+
+    // a lock holds, for keys too
+    let lock = args([("object", Value::Text(one.clone())), ("param", "location".into())]);
+    go(&mut edit, 0.0, "lock_object_param", lock);
+    let key = args([
+        ("object", Value::Text(one.clone())),
+        ("param", "location.x".into()),
+        ("value", 9.0.into()),
+    ]);
+    let no = tried(&mut edit, 5.0, "set_key", key).unwrap_err();
+    assert!(no.contains("locked"), "{no}");
+}

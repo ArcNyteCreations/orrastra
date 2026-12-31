@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use orrastra_core::command;
 use orrastra_nodes::Time;
 use orrastra_scene::{Kind, Name, Value, kind};
-use orrastra_ui::Event;
+use orrastra_ui::accesskit::Role;
+use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
 use stage::{Camera, Stage};
 
@@ -31,7 +32,7 @@ fn a_tool_is_found_by_name_and_its_settings_are_typed() {
     s.key("Ctrl+A");
     s.write("3 / 4");
     s.key("Return");
-    s.until(|n| n.undo.as_deref() == Some("Set a Setting"));
+    s.until(|n| n.undo.as_deref() == Some("Set Radius"));
     assert_eq!(setting(&s, "radius"), 0.75.into());
     s.click_on("Radius");
     s.key("Ctrl+A");
@@ -159,6 +160,7 @@ fn closing_asks_about_what_is_not_saved() {
 #[test]
 fn another_scene_takes_no_unsaved_work_away() {
     let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
     s.window.desk().run("add_cylinder", []);
     s.until(|n| n.scene.objects().len() == 1);
     s.key("Ctrl+N");
@@ -474,6 +476,453 @@ fn the_picture_is_the_same_on_a_new_card() {
     assert_eq!(other, 0, "so many pixels are not the same");
 }
 
+/// Moves the mouse over what has this name, to use keys there.
+fn point_at(s: &mut Stage, label: &str) {
+    let (_, r) = s.find(label).unwrap_or_else(|| panic!("there is no {label}"));
+    s.go(r.middle());
+}
+
+/// What a field shows.
+fn shown(s: &Stage, label: &str) -> String {
+    let (node, _) = s.find(label).unwrap_or_else(|| panic!("there is no {label}"));
+    node.value().unwrap_or_default().to_owned()
+}
+
+/// Opens the menu of what has this name and takes a line of it.
+fn from_menu(s: &mut Stage, label: &str, line: &str) {
+    point_at(s, label);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    s.step(vec![]);
+    s.click_on(line);
+}
+
+/// What is in the clipboard after "Copy All of These".
+fn copy_part(s: &mut Stage, part: &str) -> String {
+    point_at(s, part);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    s.step(vec![]);
+    let (_, line) = s.find("Copy All of These").unwrap();
+    s.go(line.middle());
+    s.press();
+    s.step(vec![Event::Release(Button::Left)]);
+    s.window.ui.asks.copy.take().unwrap()
+}
+
+/// Two boxes and a cylinder, all picked; the cylinder is the active one.
+fn three() -> Stage {
+    let mut s = Stage::new();
+    s.size = [1440.0, 2000.0];
+    for (i, id) in ["add_cube", "add_cube", "add_cylinder"].into_iter().enumerate() {
+        s.window.desk().run(id, []);
+        s.window.desk().run("move", [("by", [i as f64, 0.0, 0.0].into())]);
+    }
+    s.window.desk().run("select_all", []);
+    s.until(|n| n.picked.len() == 3);
+    s
+}
+
+fn all_of(s: &Stage, name: &str) -> Vec<[f64; 3]> {
+    let now = s.now();
+    let read = |id| {
+        now.scene
+            .objects()
+            .get(id)
+            .unwrap()
+            .setting(name)
+            .unwrap()
+            .numbers()
+            .unwrap()
+    };
+    let mut all: Vec<_> = now
+        .picked
+        .iter()
+        .map(|id| (now.scene.label(id).clone(), read(id)))
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all.into_iter().map(|a| a.1).collect()
+}
+
+#[test]
+fn a_number_is_dragged_stepped_copied_and_put_back() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    typed(&mut s, "Location X", "1/3");
+    let steps = |s: &Stage| s.window.desk().history().done.len();
+    let before = steps(&s);
+    // opened and left in every way, the digits behind the rounded ones stay
+    for end in ["Return", "Escape", "Tab"] {
+        s.click_on("Location X");
+        s.key(end);
+        s.key("Escape");
+    }
+    s.click_on("Location X");
+    s.click_on("Rotation X");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(
+        (own(&s, "location"), steps(&s)),
+        ([1.0 / 3.0, 0.0, own::<3>(&s, "location")[2]], before)
+    );
+
+    // what can't be read is kept to be mended, and a click elsewhere leaves the number as it was
+    s.click_on("Location X");
+    s.key("Ctrl+A");
+    s.write("5 kg");
+    s.key("Return");
+    assert!(s.window.ui.is_typing());
+    s.click_on("Rotation X");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!((own::<3>(&s, "location")[0], steps(&s)), (1.0 / 3.0, before));
+
+    // Escape and the right button give a drag up, and letting go then is no click
+    let (_, r) = s.find("Location Y").unwrap();
+    let drag = |s: &mut Stage, by: f32| {
+        s.go(r.middle());
+        s.press();
+        for i in 1..=10 {
+            s.go([r.middle()[0] + by * i as f32 / 10.0, r.middle()[1]]);
+        }
+    };
+    for event in [
+        Event::Key(orrastra_ui::Stroke {
+            key: "Escape".into(),
+            ..Default::default()
+        }),
+        Event::Press(Button::Right, 1),
+    ] {
+        drag(&mut s, 50.0);
+        s.until(|_| true);
+        assert!(own::<3>(&s, "location")[1] > 0.0);
+        s.step(vec![event]);
+        s.release();
+        s.step(vec![Event::Release(Button::Right)]);
+        s.until(|_| true);
+        assert_eq!((own::<3>(&s, "location")[1], steps(&s)), (0.0, before));
+        assert!(!s.window.ui.is_typing() && !s.window.ui.something_open());
+    }
+
+    // copied under the mouse with every digit, and pasted
+    point_at(&mut s, "Location X");
+    s.key("Ctrl+C");
+    s.step(vec![Event::Key(orrastra_ui::Stroke {
+        key: "C".into(),
+        ctrl: true,
+        ..Default::default()
+    })]);
+    let copied = s.window.ui.asks.copy.take().unwrap();
+    point_at(&mut s, "Location Y");
+    s.key("Ctrl+V");
+    s.step(vec![Event::Paste(copied)]);
+    s.until(|_| true);
+    assert_eq!(own::<3>(&s, "location")[1], 1.0 / 3.0);
+    // a row of numbers fills the row
+    s.key("Ctrl+V");
+    s.step(vec![Event::Paste("(1, 2, 3)".into())]);
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [1.0, 2.0, 3.0]);
+    s.key("-");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [1.0, -2.0, 3.0]);
+    s.key("Backspace");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [1.0, 0.0, 3.0]);
+
+    // steps in quick order are one to undo
+    let before = steps(&s);
+    s.click_on("Location Y");
+    s.key("Escape");
+    s.key("Up");
+    s.key("Up");
+    s.until(|_| true);
+    assert_eq!((own(&s, "location"), steps(&s)), ([1.0, 0.02, 3.0], before + 1));
+    // the digit at the cursor
+    s.click_on("Location Y");
+    s.key("Home");
+    s.key("Up");
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [1.0, 1.02, 3.0]);
+}
+
+#[test]
+fn many_picked_objects_change_together() {
+    let mut s = three();
+    assert_eq!(shown(&s, "Location X"), "differs");
+    // looked into and left, every one stays where it was
+    let steps = s.window.desk().history().done.len();
+    let was = all_of(&s, "location");
+    for end in ["Return", "Tab"] {
+        s.click_on("Location X");
+        s.key(end);
+        s.key("Escape");
+    }
+    s.click_on("Location X");
+    s.click_on("Rotation X");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(
+        (all_of(&s, "location"), s.window.desk().history().done.len()),
+        (was, steps)
+    );
+    assert_ne!(shown(&s, "Location Y"), "differs");
+    // one that can't be seen changes too, and the panel says so
+    s.window.desk().run("toggle_view", [("objects", "Cube".into())]);
+    s.until(|_| true);
+    assert!(s.find("3 objects change together, 1 hidden").is_some());
+    typed(&mut s, "Location Y", "2");
+    assert!(all_of(&s, "location").iter().all(|l| l[1] == 2.0));
+    typed(&mut s, "Location X", "+=50cm");
+    let x = |s: &Stage| all_of(s, "location").iter().map(|l| l[0]).collect::<Vec<_>>();
+    assert_eq!(x(&s), [0.5, 1.5, 2.5]);
+    // a drag keeps their distances
+    let steps = s.window.desk().history().done.len();
+    let (_, r) = s.find("Location X").unwrap();
+    s.go(r.middle());
+    s.press();
+    s.go([r.middle()[0] + 20.0, r.middle()[1]]);
+    s.go([r.middle()[0] + 30.0, r.middle()[1]]);
+    s.release();
+    s.until(|_| true);
+    let after = x(&s);
+    assert!(after[0] > 0.5 && (after[1] - after[0] - 1.0).abs() < 1e-9 && (after[2] - after[1] - 1.0).abs() < 1e-9);
+    assert_eq!(s.window.desk().history().done.len(), steps + 1);
+    // typed the same for all, they no longer differ
+    typed(&mut s, "Location X", "4");
+    assert_eq!(x(&s), [4.0; 3]);
+    assert_eq!(shown(&s, "Location X"), "4.000 m");
+
+    // a locked setting takes nothing, until it is unlocked
+    from_menu(&mut s, "Scale X", "Lock");
+    s.until(|_| true);
+    s.click_on("Scale X");
+    assert!(!s.window.ui.is_typing());
+    from_menu(&mut s, "Scale X", "Unlock");
+    s.until(|_| true);
+    typed(&mut s, "Scale X", "2");
+    assert!(all_of(&s, "scale").iter().all(|l| l[0] == 2.0));
+    from_menu(&mut s, "Scale X", "Reset X");
+    s.until(|_| true);
+    assert_eq!(all_of(&s, "scale"), [[1.0; 3]; 3]);
+}
+
+#[test]
+fn lengths_show_in_the_units_of_the_scene() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.step(vec![]);
+    s.click_on("Separate Units");
+    s.until(|n| n.scene.units().separate);
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    typed(&mut s, "Location X", "1m 20cm");
+    assert_eq!(own::<3>(&s, "location")[0], 1.2);
+    assert_eq!(shown(&s, "Location X"), "1 m 20 cm");
+    s.window.desk().run(
+        "set_units",
+        [("length_unit", "in".into()), ("separate_units", false.into())],
+    );
+    s.until(|n| &*n.scene.units().length == "in");
+    assert_eq!(own::<3>(&s, "location")[0], 1.2, "other units move nothing");
+    typed(&mut s, "Location X", "10");
+    assert_eq!(own::<3>(&s, "location")[0], 0.254);
+    typed(&mut s, "Dimensions Z", "5'6\"");
+    let now = s.now();
+    let object = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap();
+    let size = now.scene.dimensions(object).unwrap();
+    assert!((size[2] - 1.6764).abs() < 1e-12, "{size:?}");
+}
+
+#[test]
+fn a_parent_is_clicked_and_a_color_is_picked() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    for id in ["add_cube", "add_sphere"] {
+        s.window.desk().run(id, []);
+    }
+    s.window.desk().run("move", [("by", [0.0, 5.0, 0.0].into())]);
+    s.until(|n| n.scene.objects().len() == 2 && n.undo.as_deref().is_some_and(|u| u.starts_with("Move")));
+    let sphere = s.now().active.clone().unwrap();
+    s.click_on("Relations");
+    s.click_on("Pick by Clicking");
+    let camera = s.window.look().camera;
+    let (_, view) = s.find("3D view, 2 objects").unwrap();
+    let [x, y, _] = camera.place([0.0, 0.0, 0.5]);
+    let half = view.h / 2.0;
+    s.click([view.middle()[0] + x as f32 * half, view.middle()[1] - y as f32 * half]);
+    s.until(|_| true);
+    let now = s.now();
+    let parent = now.scene.objects().get(&sphere).unwrap().parent().unwrap();
+    assert_eq!(&**now.scene.label(parent), "Cube");
+    assert_eq!(now.active.as_ref(), Some(&sphere), "what is picked stays");
+    s.click_on("Clear");
+    s.until(|_| true);
+    assert!(s.now().scene.objects().get(&sphere).unwrap().parent().is_none());
+
+    s.window.desk().run("add_node", [("type", "value_colour".into())]);
+    s.until(|n| n.nodes.len() == 1 && n.scene.nodes().len() == 3);
+    let name = &kind("value_colour").unwrap().setting("colour").unwrap().name;
+    let before = s.window.desk().history().done.len();
+    let tree = s.tree.as_ref().unwrap();
+    let well = tree.nodes.iter().find(|(_, n)| n.role() == Role::ColorWell).unwrap();
+    assert_eq!(well.1.label(), Some(&**name));
+    let b = well.1.bounds().unwrap();
+    s.click([(b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0]);
+    typed(&mut s, "Hex", "#FF0000");
+    assert_eq!(setting(&s, "colour"), [1.0, 0.0, 0.0].into());
+    let (_, r) = s.find("Green").unwrap();
+    s.click(r.middle());
+    s.key("Ctrl+A");
+    s.write("0.5");
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!(setting(&s, "colour"), [1.0, 0.5, 0.0].into());
+    assert_eq!(
+        s.window.desk().history().done.len(),
+        before + 1,
+        "one visit is one step"
+    );
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(
+        setting(&s, "colour"),
+        kind("value_colour").unwrap().setting("colour").unwrap().default
+    );
+}
+
+#[test]
+fn several_numbers_are_changed_in_one_go() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cylinder", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let steps = |s: &Stage| s.window.desk().history().done.len();
+    let before = steps(&s);
+    // down over the next one, let go, and type for both
+    let (_, from) = s.find("Radius").unwrap();
+    let (_, to) = s.find("Height").unwrap();
+    s.go(from.middle());
+    s.press();
+    s.go([from.middle()[0], from.middle()[1] + 14.0]);
+    s.go(to.middle());
+    s.release();
+    s.key("Ctrl+A");
+    s.write("0.4");
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!([setting(&s, "radius"), setting(&s, "height")], [0.4.into(), 0.4.into()]);
+    assert_eq!(steps(&s), before + 1);
+
+    // Tab goes from number to number, each open to be typed in
+    s.click_on("Location X");
+    for text in ["1", "2", "3"] {
+        s.key("Ctrl+A");
+        s.write(text);
+        s.key("Tab");
+    }
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [1.0, 2.0, 3.0]);
+    typed(&mut s, "Rotation Z", "30");
+
+    // a part of the settings goes to another object, mirrored
+    let copied = copy_part(&mut s, "Transform");
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let before = steps(&s);
+    from_menu(&mut s, "Transform", "Paste Mirrored");
+    s.step(vec![Event::Paste(copied)]);
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [-1.0, 2.0, 3.0]);
+    assert_eq!(own(&s, "rotation"), [0.0, 0.0, -30.0]);
+    assert_eq!(steps(&s), before + 1);
+
+    // back to the defaults, and still as big as it was made
+    from_menu(&mut s, "Transform", "Reset All of These");
+    s.until(|_| true);
+    assert_eq!(own(&s, "location"), [0.0; 3]);
+    assert_eq!(own(&s, "scale"), [1.0; 3]);
+}
+
+#[test]
+fn a_whole_transform_goes_to_another_object() {
+    for mode in ["XYZ", "ZYX", "QUATERNION", "AXIS_ANGLE"] {
+        let mut s = Stage::new();
+        s.size = [1440.0, 1600.0];
+        s.window.desk().run("add_cylinder", []);
+        s.window.desk().run("rotate", [("by", [5.0, 0.0, 70.0].into())]);
+        s.window.desk().run("scale", [("by", [3.0, 1.0, 1.0].into())]);
+        s.window.desk().run("add_cube", []);
+        let of = |param: &str, value: Value| [("object", "Cube".into()), ("param", param.into()), ("value", value)];
+        s.window.desk().run("rotate", [("by", [10.0, 20.0, 30.0].into())]);
+        s.window.desk().run("scale", [("by", [2.0, 2.0, 2.0].into())]);
+        s.window
+            .desk()
+            .run("set_object_param", of("rotation_mode", mode.into()));
+        s.window.desk().run("select", [("objects", "Cylinder,Cube".into())]);
+        s.until(|n| n.picked.len() == 2);
+        from_menu(&mut s, "Transform", "Copy to Selected");
+        s.until(|_| true);
+        let now = s.now();
+        let turns = now
+            .scene
+            .objects()
+            .iter()
+            .map(|(id, _)| {
+                orrastra_nodes::places(&now.scene, Time::default())
+                    .world(id)
+                    .unwrap()
+                    .turn
+            })
+            .collect::<Vec<_>>();
+        let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
+        assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
+        // as text too, onto one that is written another way
+        let copied = copy_part(&mut s, "Transform");
+        s.window.desk().run("add_cone", []);
+        s.until(|n| n.picked.len() == 1);
+        let other = if mode == "XYZ" { "QUATERNION" } else { "XYZ" };
+        let cone = s.now().active.clone().unwrap();
+        let of = [
+            ("object", Value::Text(cone.clone())),
+            ("param", "rotation_mode".into()),
+            ("value", other.into()),
+        ];
+        s.window.desk().run("set_object_param", of);
+        s.until(|_| true);
+        from_menu(&mut s, "Transform", "Paste");
+        s.step(vec![Event::Paste(copied)]);
+        s.until(|_| true);
+        let turn = orrastra_nodes::places(&s.now().scene, Time::default())
+            .world(&cone)
+            .unwrap()
+            .turn;
+        let far = turns[0].iter().flatten().zip(turn.iter().flatten());
+        assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turn:?}");
+        s.window.desk().run("select_all", []);
+        s.until(|n| n.picked.len() == 3);
+        // and all the way back, whatever way it is written
+        from_menu(&mut s, "Transform", "Reset All of These");
+        s.until(|_| true);
+        let now = s.now();
+        for (id, _) in now.scene.objects().iter() {
+            let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            assert_eq!(
+                orrastra_nodes::places(&now.scene, Time::default())
+                    .world(id)
+                    .unwrap()
+                    .turn,
+                still,
+                "{mode}"
+            );
+        }
+    }
+}
+
 /// Each of these gives an object another shape, which is not worked out yet when the scene has changed.
 #[test]
 fn nothing_blinks_when_objects_change_their_shape() {
@@ -523,7 +972,7 @@ fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<
 #[test]
 fn objects_move_by_keys_and_by_each_other() {
     let mut s = Stage::new();
-    s.size = [1600.0, 1100.0];
+    s.size = [1600.0, 1240.0];
     let desk = s.window.desk().clone();
     desk.run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
@@ -549,6 +998,7 @@ fn objects_move_by_keys_and_by_each_other() {
     typed_at(&mut s, "Frame", "5");
     assert!((place(&mut s, &first)[0] - 1.0).abs() < 1e-9);
     assert!(s.find("Key Location").is_some());
+    s.go([600.0, 500.0]); // over a number, the arrows change that
     s.key("Up");
     assert_eq!(s.window.look().time, Some(10.0), "the next key");
     assert!(s.find("Delete the key of Location").is_some());
@@ -561,7 +1011,10 @@ fn objects_move_by_keys_and_by_each_other() {
     s.click_on("Add Constraint");
     s.click_on("Copy Location");
     s.until(|n| n.undo.as_deref() == Some("Add Constraint"));
-    typed(&mut s, "Target", "Cube");
+    s.click_on("Target");
+    s.write("Cube");
+    s.key("Return");
+    s.until(|n| n.undo.as_deref() == Some("Set Target"));
     assert_eq!(place(&mut s, &second), place(&mut s, &first));
     Camera::new(&s).save(&mut s, "constraint");
 

@@ -156,6 +156,18 @@ impl Node {
         }
     }
 
+    pub fn has_expression(&self, setting: &str) -> bool {
+        crate::objects::has_expression(&self.all, setting)
+    }
+
+    pub fn locked(&self, setting: &str) -> bool {
+        crate::objects::locked(&self.all, setting)
+    }
+
+    pub fn lock(&mut self, setting: &str, on: bool) {
+        crate::objects::lock(&mut self.all, setting, on);
+    }
+
     pub fn set(&mut self, name: &str, value: Value) {
         let mut settings = self.all.map("params").cloned().unwrap_or_default();
         settings.set(name, value);
@@ -559,6 +571,40 @@ impl Scene {
     /// The wires that start from a node.
     pub fn wires_out(&self, node: &str) -> impl Iterator<Item = &Arc<Wire>> {
         Wires::of(&self.wires.from, node).map(|(_, w)| w)
+    }
+
+    /// The node and what it is made from, nearest first. No more than `most`.
+    pub fn steps(&self, node: &Name, most: usize) -> Vec<Name> {
+        let mut all = vec![node.clone()];
+        let mut at = 0;
+        while at < all.len() && all.len() < most {
+            let node = all[at].clone();
+            for wire in self.wires_in(&node) {
+                if all.len() < most && !all.contains(&wire.from) {
+                    all.push(wire.from.clone());
+                }
+            }
+            at += 1;
+        }
+        all
+    }
+
+    /// How big an object is along its own axes, its parents left out. None where that takes working the shape out, as with keys on
+    /// it.
+    pub fn dimensions(&self, object: &Object) -> Option<V3> {
+        let node = object.node()?;
+        let (low, high) = self.bounds(node)?;
+        let mut steps = self.steps(node, 100).into_iter().filter_map(|n| self.nodes.get(&n));
+        if steps.any(|n| !self.driven(n.all()).is_empty()) {
+            return None;
+        }
+        let own = object.transform();
+        let turn = own.from_shape().turn;
+        let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
+        Some(std::array::from_fn(|i| {
+            let along: f64 = (0..3).map(|k| (turn[i][k] * half[k]).abs()).sum();
+            crate::neat(2.0 * along * (own.scale[i] * own.delta.scale[i]).abs())
+        }))
     }
 
     /// Every wire. For jobs.

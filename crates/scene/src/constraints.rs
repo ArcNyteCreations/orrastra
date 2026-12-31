@@ -134,7 +134,7 @@ static KINDS: LazyLock<Vec<ConstraintKind>> = LazyLock::new(|| {
         let all = all.iter().map(|a| Name::from(*a)).collect();
         setting(id, name, "", Kind::Choice(all), usual.into(), help)
     };
-    let target = || setting("target", "Target", "", Kind::Text, "".into(), "The object it goes by");
+    let target = || setting("target", "Target", "", Kind::Object, "".into(), "The object it goes by");
     let space = |id: &str, name: &str, help: &str| choice(id, name, &["world", "local"], "world", help);
     let own_space = || space("space", "Owner", "World, or local: beside its parent");
     let spaces = || {

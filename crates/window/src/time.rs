@@ -5,14 +5,17 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use orrastra_core::Go;
+use orrastra_core::{Go, STEPS};
 use orrastra_nodes::{Time, at};
-use orrastra_scene::{Action, Channel, Kind, Name, Node, Object, PARTS, SAME_FRAME, Setting, Value, setting_of};
+use orrastra_scene::{
+    Action, Channel, DIMENSIONS, Kind, Name, Node, Object, PARTS, SAME_FRAME, Setting, Value, setting_of,
+};
 use orrastra_ui::accesskit::{Action as Does, Role};
-use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, rect, theme as t};
+use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
-use crate::side::Of;
+use crate::form::after;
+use crate::side::{Of, axis};
 
 /// What the window keeps about time.
 #[derive(Default)]
@@ -24,6 +27,8 @@ pub(crate) struct Clock {
     /// The frames of what is picked that have keys, and which scene and picks they are of.
     marks: Vec<f64>,
     of: Option<Picks>,
+    /// Where a drag of the frame's number began.
+    dragged: f64,
     /// The opened scene the frame belongs to.
     opened: u64,
 }
@@ -145,7 +150,7 @@ impl Inside {
             .take(MOST)
             .filter_map(|id| scene.objects().get(id));
         let mut actions: Vec<&Name> = objects.filter_map(|o| o.action()).collect();
-        let shown = self.now.nodes.last().map_or(vec![], |n| self.steps(n));
+        let shown = self.now.nodes.last().map_or(vec![], |n| scene.steps(n, STEPS));
         let nodes = self.now.nodes.iter().take(MOST).chain(&shown);
         actions.extend(nodes.filter_map(|id| scene.nodes().get(id)?.action()));
         actions.sort_unstable();
@@ -189,16 +194,28 @@ impl Inside {
             step: 1.0,
             decimals,
             whole,
-            unit: "",
+            unit: Unit::plain(""),
+            stops: true,
+            mixed: false,
+            off: None,
+            name: None,
+            along: &[],
+            group: None,
         };
-        if let Some((frame, _)) = ui.number(
+        if let Some(change) = ui.number(
             Id::of("frame"),
             left.left(84.0).center(84.0, 26.0),
             "Frame",
             time.frame,
             &how(if time.frame.fract() == 0.0 { 0 } else { 2 }, false),
         ) {
-            self.show_frame(frame);
+            if let What::Slide { to, by } = change.what {
+                self.clock.dragged = to - by;
+            }
+            self.show_frame(match change.what {
+                What::Back => self.clock.dragged,
+                _ => after(time.frame, first, change),
+            });
         }
         left.left(10.0);
         // from the right: how fast, and the range
@@ -223,10 +240,17 @@ impl Inside {
             ("start", "First Frame of the Scene", first),
         ] {
             let r = left.cut_right(66.0).center(62.0, 26.0);
-            if let Some((frame, drag)) = ui.number(Id::of(("range", name)), r, label, value, &how(0, true)) {
+            if let Some(change) = ui.number(Id::of(("range", name)), r, label, value, &how(0, true)) {
+                let drag = change.drag;
+                if change.what == What::Back {
+                    drag.into_iter().for_each(|d| self.desk.take_back(d));
+                    continue;
+                }
+                let usual = if name == "end" { 240.0 } else { 0.0 };
+                let frame = after(value, usual, change).round() as i64;
                 self.desk.ask(orrastra_core::Ask {
                     id: "set_frames".into(),
-                    args: [(name.into(), Value::Int(frame as i64))].into_iter().collect(),
+                    args: [(name.into(), Value::Int(frame))].into_iter().collect(),
                     drag,
                 });
             }
@@ -327,18 +351,19 @@ impl Inside {
     /// The mark beside a setting: whether it has keys, and one at this frame. A click sets that or takes it away, as I and Alt+I do
     /// while the mouse is over the setting.
     pub(crate) fn key_mark(&mut self, ui: &mut Ui, row: Rect, r: Rect, of: Of, s: &Setting, n: Option<usize>) {
-        let Some((owner, id, path, all)) = self.keyable(of, s) else {
+        let Some((owner, id, all)) = self.keyable(of, s) else {
             return;
         };
-        let param = n
-            .and_then(|n| PARTS.get(n))
-            .map_or(path.clone(), |part| format!("{path}.{part}"));
+        let (part, path) = (n.and_then(|n| PARTS.get(n)), of.path(&s.id));
+        // as the keys have it, and as scripts say it
+        let channel = part.map_or(path.to_string(), |part| format!("{path}.{part}"));
+        let param = n.map_or(path.clone(), |n| of.path(&s.channel(n)));
         let action = all
             .and_then(|a| self.now.scene.actions().get(&a))
             .map(|a| Action::clone(a));
         let frame = self.time().frame;
         let channels = action.iter().flat_map(|a| a.every_channel());
-        let own = channels.filter(|(p, _)| [param.as_str(), path.as_str()].contains(&&***p) || setting_of(p) == param);
+        let own = channels.filter(|(p, _)| [&*channel, &*path].contains(&&***p) || setting_of(p) == channel);
         let (mut keyed, mut here) = (false, false);
         for (_, channel) in own {
             keyed = true;
@@ -362,9 +387,7 @@ impl Inside {
         };
         ui.icon(r, icon, 14.0, color);
         let what = if here { "Delete the key of" } else { "Key" };
-        let axis = n
-            .and_then(|n| PARTS.get(n))
-            .map_or(String::new(), |p| format!(" {}", p.to_uppercase()));
+        let axis = n.map_or(String::new(), |n| format!(" {}", axis(s, n)));
         let label = format!("{what} {}{axis}", s.name);
         ui.tip(
             me,
@@ -380,22 +403,19 @@ impl Inside {
             () => return,
         };
         self.desk
-            .run(does, [(owner, Value::Text(id)), ("param", param.as_str().into())]);
+            .run(does, [(owner, Value::Text(id)), ("param", Value::Text(param))]);
     }
 
-    /// What a setting belongs to, its path there, and the action in use. None where a key makes no sense.
-    fn keyable(&self, of: Of, s: &Setting) -> Option<(&'static str, Name, String, Option<Name>)> {
-        let fixed = ["parent", "parent_takes", "rotation_mode", "label", "target"].contains(&&*s.id);
-        if fixed || matches!(s.kind, Kind::Text | Kind::Switches) {
+    /// What a setting belongs to, and the action in use. None where a key makes no sense.
+    fn keyable(&self, of: Of, s: &Setting) -> Option<(&'static str, Name, Option<Name>)> {
+        let fixed = ["parent_takes", "rotation_mode", &DIMENSIONS.id].contains(&&*s.id);
+        if fixed || matches!(s.kind, Kind::Text | Kind::Switches | Kind::Object) {
             return None;
         }
-        Some(match of {
-            Of::Node(id, node) => ("node", id.clone(), s.id.to_string(), node.action().cloned()),
-            Of::Object(id, object) => ("object", id.clone(), s.id.to_string(), object.action().cloned()),
-            Of::Rule(id, object, c) => {
-                let path = format!("constraints.{}.{}", c.id(), s.id);
-                ("object", id.clone(), path, object.action().cloned())
-            }
-        })
+        match of {
+            Of::Node(id, node, _) => Some(("node", id.clone(), node.action().cloned())),
+            Of::Object(id, object) | Of::Rule(id, object, _) => Some(("object", id.clone(), object.action().cloned())),
+            Of::Scene(_) => None,
+        }
     }
 }

@@ -269,7 +269,7 @@ impl Rotation {
                 if q.iter().zip(near).map(|(a, b)| a * b).sum::<f64>() < 0.0 {
                     q = q.map(|x| 0.0 - x);
                 }
-                Rotation::Quaternion(q.map(neat))
+                Rotation::Quaternion(q.map(neat_angle))
             }
             Rotation::AxisAngle([was, near @ ..]) => {
                 let [w, v @ ..] = quaternion(turn);
@@ -282,8 +282,8 @@ impl Rotation {
                 if axis.iter().zip(near).map(|(a, b)| a * b).sum::<f64>() < 0.0 {
                     (angle, axis) = (-angle, axis.map(|x| 0.0 - x));
                 }
-                let [x, y, z] = axis.map(neat);
-                Rotation::AxisAngle([neat(close(angle, was)), x, y, z])
+                let [x, y, z] = axis.map(neat_angle);
+                Rotation::AxisAngle([neat_angle(close(angle, was)), x, y, z])
             }
         }
     }
@@ -296,7 +296,7 @@ impl Rotation {
             if let Rotation::Euler(order, degrees) = &mut now {
                 let place = order.0.iter().position(|a| *a == axis).unwrap_or(0);
                 if order.0[place + 1..].iter().all(|a| degrees[*a] == 0.0) {
-                    degrees[axis] = neat(degrees[axis] + by);
+                    degrees[axis] = neat_angle(degrees[axis] + by);
                     continue;
                 }
             }
@@ -316,10 +316,19 @@ impl Rotation {
 
 /// 0.1 + 0.2 is 0.3. What is small keeps its digits.
 pub fn neat(x: f64) -> f64 {
+    rounded(x, 14)
+}
+
+/// The same for an angle that came out of a turn, which holds fewer digits of it.
+fn neat_angle(x: f64) -> f64 {
+    rounded(x, 12)
+}
+
+fn rounded(x: f64, digits: i32) -> f64 {
     if x == 0.0 || !x.is_finite() {
         return 0.0;
     }
-    let places = (12 - x.abs().log10().ceil() as i32).clamp(0, 22);
+    let places = (digits - x.abs().log10().ceil() as i32).clamp(0, 22);
     let by = 10f64.powi(places);
     let round = (x * by).round() / by;
     // far below what counts beside meters and degrees
@@ -347,12 +356,12 @@ pub(crate) fn degrees(m: &Turn, order: Order, near: V3) -> V3 {
         let up = if m[k][i] < 0.0 { 1.0 } else { -1.0 };
         let last = near[k].to_radians() * sign;
         let both = (-m[j][k]).atan2(m[j][j]);
-        return of(both + up * last, y(0.0), last).map(neat);
+        return of(both + up * last, y(0.0), last).map(neat_angle);
     }
     let one = of(m[k][j].atan2(m[k][k]), y(cy), m[j][i].atan2(m[i][i]));
     let other = of((-m[k][j]).atan2(-m[k][k]), y(-cy), (-m[j][i]).atan2(-m[i][i]));
     let far = |a: &V3| (0..3).map(|i| (a[i] - near[i]).abs()).sum::<f64>();
-    if far(&other) < far(&one) { other } else { one }.map(neat)
+    if far(&other) < far(&one) { other } else { one }.map(neat_angle)
 }
 
 pub(crate) fn quaternion(m: &Turn) -> [f64; 4] {

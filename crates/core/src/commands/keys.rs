@@ -3,10 +3,11 @@
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    Action, Channel, EXTRAPOLATIONS, IN_BETWEENS, Kind, Map, Name, Object, Range, SAME_FRAME, Setting, Value,
-    constraint_of, each_key, kind, object_setting, setting_of, tidy, with_key, without_key,
+    Action, Channel, EXTRAPOLATIONS, IN_BETWEENS, Kind, Map, Name, Object, PARTS, Range, SAME_FRAME, Setting, Value,
+    constraint_of, each_key, kind, setting_of, tidy, with_key, without_key,
 };
 
+use super::settings::{self, give, split};
 use super::{ALWAYS, Args, Command, PICKED, Run, maybe, objects, one_of, plain, text};
 use crate::keyed::{Keyed, channels_of, key_for, part_of};
 use crate::look::{Go, Look};
@@ -312,6 +313,18 @@ enum Whose {
     Node(Name, orrastra_scene::Node),
 }
 
+impl Whose {
+    fn id(&self) -> &Name {
+        match self {
+            Whose::Object(id, _) | Whose::Node(id, _) => id,
+        }
+    }
+
+    fn is_node(&self) -> bool {
+        matches!(self, Whose::Node(..))
+    }
+}
+
 fn whose(edit: &Edit, args: &Args) -> Result<Whose> {
     match (args.text("object"), args.text("node")) {
         ("", "") => {
@@ -358,9 +371,9 @@ fn with_action(edit: &mut Edit, args: &Args, change: impl FnOnce(&mut Action) ->
     Ok(())
 }
 
-/// Refuses what no setting is there for, or what can't change from frame to frame.
-fn can_have_keys(thing: &Whose, param: &str) -> Result<()> {
-    let setting = setting_of(param);
+/// The setting a script means, and which number of it.
+fn described<'a>(thing: &'a Whose, param: &'a str) -> Result<(&'a Setting, &'a str, Option<usize>)> {
+    let (setting, part) = split(param);
     let known = match thing {
         Whose::Object(_, object) => {
             let fixed = [
@@ -370,26 +383,42 @@ fn can_have_keys(thing: &Whose, param: &str) -> Result<()> {
                 "parent_takes",
                 "rotation_mode",
                 "collections",
-            ]
-            .contains(&setting);
-            ensure!(!fixed, "{} can't have keys", setting.replace('_', " "));
-            match constraint_of(setting) {
-                Some((id, setting)) => {
-                    let c = object.constraints().find(|c| c.id() == id);
-                    let c = c.ok_or_else(|| anyhow!("There is no constraint {id}"))?;
-                    ensure!(
-                        setting != "target",
-                        "The target of a constraint can't have keys. Use the influence of two"
-                    );
-                    c.kind().is_some_and(|k| k.setting(setting).is_some())
-                }
-                None => object_setting(setting).is_some(),
-            }
+            ];
+            ensure!(
+                !fixed.contains(&setting),
+                "{} can't have keys",
+                setting.replace('_', " ")
+            );
+            ensure!(
+                constraint_of(setting).is_none_or(|(_, own)| own != "target"),
+                "The target of a constraint can't have keys. Use the influence of two"
+            );
+            settings::described(object, setting)
         }
-        Whose::Node(_, node) => kind(&node.kind).is_some_and(|k| k.setting(setting).is_some()),
+        Whose::Node(_, node) => kind(&node.kind).and_then(|k| k.setting(setting)),
     };
-    ensure!(known, "There is no setting {setting} here");
-    Ok(())
+    let known = known.ok_or_else(|| anyhow!("There is no setting {setting} here"))?;
+    let part = match part {
+        Some(part) => {
+            let i = (0..known.wide()).find(|i| *known.channel(*i) == *part);
+            Some(i.ok_or_else(|| anyhow!("{} has no part {part}", known.name))?)
+        }
+        None => None,
+    };
+    Ok((known, setting, part))
+}
+
+/// The channel for what a script means. Channels count the numbers of a setting as X, Y, Z, W, also those of a color, and of a
+/// turn that begins with W.
+fn channel(thing: &Whose, param: &str) -> Result<String> {
+    let (_, setting, part) = described(thing, param)?;
+    Ok(match part {
+        Some(i) => {
+            let part = PARTS.get(i).ok_or_else(|| anyhow!("{param} can't have keys"))?;
+            format!("{setting}.{part}")
+        }
+        None => setting.into(),
+    })
 }
 
 /// A key on each number of a setting, or on one of them, holding what it is now. The first one holds what was typed: layers
@@ -437,28 +466,20 @@ fn insert(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 fn set_key(edit: &mut Edit, args: &Args) -> Result<()> {
-    let (param, frame) = (args.text("param").to_string(), edit.time().frame);
-    let setting = setting_of(&param).to_string();
+    let frame = edit.time().frame;
     let thing = whose(edit, args)?;
-    can_have_keys(&thing, &param)?;
+    let param = channel(&thing, args.text("param"))?;
+    let setting = setting_of(&param).to_string();
     if let Some(value) = args.0.get("value").filter(|v| **v != Value::Null) {
-        // set it first, by the same door as a hand does: it is checked there, and a number with keys gets its key
-        let value = match (&thing, setting == param) {
-            (_, true) => value.clone(),
-            (thing, false) => {
-                let now = now_of(edit, thing, &setting)?;
-                let part = channels_of(&setting, &now).iter().position(|p| *p == param);
-                let mut all = now.list().unwrap_or_default().to_vec();
-                *part
-                    .and_then(|i| all.get_mut(i))
-                    .ok_or_else(|| anyhow!("There is no {param}"))? = value.clone();
-                Value::List(all.into())
-            }
-        };
-        match &thing {
-            Whose::Object(id, _) => super::objects::set(edit, id, &setting, value)?,
-            Whose::Node(id, _) => edit.set(id, &setting, value)?,
-        }
+        // by the same door as a hand does
+        give(
+            edit,
+            thing.is_node(),
+            thing.id(),
+            args.text("param"),
+            value.clone(),
+            false,
+        )?;
     }
     let thing = whose(edit, args)?;
     let now = now_of(edit, &thing, &setting)?;
@@ -479,8 +500,9 @@ fn now_of(edit: &Edit, thing: &Whose, setting: &str) -> Result<Value> {
 }
 
 fn delete_setting_key(edit: &mut Edit, args: &Args) -> Result<()> {
-    let (param, frame) = (args.text("param").to_string(), edit.time().frame);
-    let now = now_of(edit, &whose(edit, args)?, setting_of(&param))?;
+    let (thing, frame) = (whose(edit, args)?, edit.time().frame);
+    let param = channel(&thing, args.text("param"))?;
+    let now = now_of(edit, &thing, setting_of(&param))?;
     let mut had = false;
     // its last key gone, it stays as it is now
     let mut last = false;
@@ -493,14 +515,15 @@ fn delete_setting_key(edit: &mut Edit, args: &Args) -> Result<()> {
             last |= left.is_none();
             action.set_channel(path, left);
         }
-        ensure!(had, "There is no key of {} at this frame", param.replace('_', " "));
+        ensure!(
+            had,
+            "There is no key of {} at this frame",
+            args.text("param").replace('_', " ")
+        );
         Ok(())
     })?;
     if last {
-        match whose(edit, args)? {
-            Whose::Object(id, _) => super::objects::set(edit, &id, setting_of(&param), now)?,
-            Whose::Node(id, _) => edit.set(&id, setting_of(&param), now)?,
-        }
+        give(edit, thing.is_node(), thing.id(), setting_of(&param), now, true)?;
     }
     Ok(())
 }
@@ -608,9 +631,9 @@ fn as_map(channel: &Value) -> Map {
 }
 
 fn set_channel(edit: &mut Edit, args: &Args) -> Result<()> {
-    let param = args.text("param").to_string();
     let thing = whose(edit, args)?;
-    can_have_keys(&thing, &param)?;
+    let param = channel(&thing, args.text("param"))?;
+    let known = described(&thing, args.text("param"))?.0;
     let keys = match args.0.get("keys") {
         None | Some(Value::Null) => None,
         Some(Value::Text(t)) if t.trim().is_empty() => None,
@@ -624,7 +647,10 @@ fn set_channel(edit: &mut Edit, args: &Args) -> Result<()> {
         !(several && setting == param),
         "{} has several numbers. Name one: {}",
         setting.replace('_', " "),
-        channels_of(&setting, &now).join(", ")
+        (0..known.wide())
+            .map(|i| known.channel(i).to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     if let Some(keys) = &keys {
         let keys =
