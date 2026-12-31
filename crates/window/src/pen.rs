@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_gpu::{Card, Image, Work};
-use orrastra_ui::Brush;
+use orrastra_ui::{Brush, Frame};
 
 use crate::Picture;
 use crate::view_pen::ViewPen;
@@ -16,6 +16,8 @@ pub struct Pen {
     brush: Brush,
     view: ViewPen,
     gray: Image,
+    /// What was drawn last.
+    last: Option<Arc<Frame>>,
 }
 
 impl Pen {
@@ -24,12 +26,15 @@ impl Pen {
             brush: Brush::new(card, letters)?,
             view: ViewPen::new(card)?,
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
+            last: None,
         })
     }
 
     /// Gives a time when the view is only drawn roughly: if nothing changes until then, drawing the same again draws all of it.
     pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<Option<Duration>> {
-        let mut views = self.view.draw(work, &picture.views)?;
+        let again = self.last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &picture.frame));
+        self.last = Some(picture.frame.clone());
+        let mut views = self.view.draw(work, &picture.views, again)?;
         if views.is_empty() {
             views.push(&self.gray);
         }

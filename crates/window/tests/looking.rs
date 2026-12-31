@@ -315,6 +315,25 @@ fn a_view_that_moves_is_drawn_once() {
     }
 }
 
+/// Smooth edges take the card's time while nothing moves in the view, and letters came three times later when one typed then.
+#[test]
+fn smooth_edges_wait_for_a_hand_that_types() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let mut camera = Camera::new(&s);
+    for _ in 0..8 {
+        camera.take(&mut s);
+    }
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(200)); // the view has long been at rest
+        s.key("Right");
+        camera.take(&mut s);
+        let again = camera.again.expect("its edges are not smooth yet");
+        assert!(again.as_millis() > 50, "again after {again:?}");
+    }
+}
+
 /// The preferences and the menus say the same thing, and the hand and the words in the bar go by it.
 #[test]
 fn a_view_moves_as_the_person_prefers() {

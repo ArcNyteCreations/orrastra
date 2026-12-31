@@ -13,8 +13,8 @@ use orrastra_view::{Shown, Viewer};
 pub struct ViewPen {
     viewer: Viewer,
     views: Vec<Kept>,
-    /// When a view moved last.
-    moved: Instant,
+    /// Since when the window has asked for nothing new: no view moves, nobody types, nothing plays.
+    quiet: Instant,
     /// The view whose edges were made smoother last.
     softer: Option<usize>,
 }
@@ -78,13 +78,16 @@ impl ViewPen {
         Ok(ViewPen {
             viewer: Viewer::new(card)?,
             views: vec![],
-            moved: Instant::now(),
+            quiet: Instant::now(),
             softer: None,
         })
     }
 
-    /// Draws what is new, and gives the pictures of all.
-    pub fn draw(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])]) -> Result<Vec<&Image>> {
+    /// Draws what is new, and gives the pictures of all. `again`: the window is the same as the last time.
+    pub fn draw(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])], again: bool) -> Result<Vec<&Image>> {
+        if !again {
+            self.quiet = Instant::now();
+        }
         let new = || Kept {
             last: None,
             fewer: 1,
@@ -121,9 +124,6 @@ impl ViewPen {
                 .is_some_and(|l| l.shown.same_but_hover(shown) && l.size == *size)
         };
         let moves: Vec<bool> = self.views.iter().zip(views).map(is_new).collect();
-        if moves.contains(&true) {
-            self.moved = Instant::now();
-        }
         let whole: f32 = self
             .views
             .iter()
@@ -182,8 +182,8 @@ impl ViewPen {
                 self.viewer.draw(work, i, shown, size)?;
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
-            // never while another view moves, which needs the card
-            let rests = self.moved.elapsed() >= RESTS && last.fewer == 1 && kept.unsure == 0;
+            // never while anything else goes on: a hand that moves or types waits for no looks
+            let rests = self.quiet.elapsed() >= RESTS && last.fewer == 1 && kept.unsure == 0;
             if rests && !part_drawn && self.viewer.has_steps(i, SMOOTH) {
                 let (part, parts) = last.soft.unwrap_or_else(|| {
                     // the last one tells better than a guess from a rough picture
@@ -207,7 +207,7 @@ impl ViewPen {
 
     /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        // with several views, one can lack shapes though the last one drawn had all
+        // shapes are missing; with several views, also in one that was not drawn last
         if self.viewer.waits() || (0..self.views.len()).any(|i| !self.viewer.is_whole(i)) {
             return Some(Duration::ZERO);
         }
@@ -218,7 +218,7 @@ impl ViewPen {
         });
         let steps = (0..self.views.len()).any(|i| self.viewer.has_steps(i, SMOOTH));
         rough
-            .chain(steps.then(|| RESTS.saturating_sub(self.moved.elapsed())))
+            .chain(steps.then(|| RESTS.saturating_sub(self.quiet.elapsed())))
             .min()
     }
 }
