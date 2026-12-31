@@ -6,6 +6,7 @@
 //! map with `f`, `v`, `i` and more: handles `hl` and `hr` (frames and value, from the key), their type `ht`, the way `e` an easing
 //! goes, and `k`, what kind of key it is.
 
+use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
 use crate::{Map, Value};
@@ -52,6 +53,17 @@ impl<'a> Key<'a> {
 
     fn word(&self, name: &str) -> Option<&'a str> {
         self.more?.text(name).map(|t| &**t)
+    }
+
+    /// Whether a handle set by hand leads away from its value: between two keys of the same value the curve goes up or down then.
+    fn leaves(&self) -> bool {
+        let away = |handle: &Value| match handle.list() {
+            Some([_, Value::List(all)]) => all.iter().any(|v| v.number() != Some(0.0)),
+            Some([_, one]) => one.number() != Some(0.0),
+            _ => false,
+        };
+        self.more
+            .is_some_and(|m| ["hl", "hr"].iter().any(|side| m.get(side).is_some_and(away)))
     }
 
     fn handle(&self, side: &str, part: usize) -> Option<[f64; 2]> {
@@ -115,6 +127,7 @@ impl<'a> Channel<'a> {
                 [a, b] => Key::read(a).map(|k| k.value) != Key::read(b).map(|k| k.value),
                 _ => false,
             })
+            || self.keys.len() > 1 && self.keys.iter().filter_map(Key::read).any(|k| k.leaves())
     }
 
     /// The value at a frame. Yes and no, words and lists of them stay until the next key. None without a key.
@@ -152,15 +165,16 @@ impl<'a> Channel<'a> {
                 None => self.keyed(part, self.extrapolation, t),
             },
         };
+        let mut known = Known::of(&self.modifiers);
         match said {
-            None => modified(&mut keyed, &self.modifiers, start, frame)[0],
+            None => modified(&mut keyed, &self.modifiers, start, frame, &mut known)[0],
             Some(said) if self.modifiers.is_empty() => said(frame, keyed(frame)[0]),
             Some(said) => {
                 let mut both = |t: f64| {
                     let mut at = |t| said(t, keyed(t)[0]);
                     [at(t), (at(t + 0.01) - at(t - 0.01)) / 0.02]
                 };
-                modified(&mut both, &self.modifiers, start, frame)[0]
+                modified(&mut both, &self.modifiers, start, frame, &mut known)[0]
             }
         }
     }
@@ -534,21 +548,52 @@ fn on(m: &Map, name: &str) -> bool {
     m.get(name) == Some(&Value::Bool(true))
 }
 
-fn modified(base: &mut dyn FnMut(f64) -> Going, all: &[&Map], start: f64, t: f64) -> Going {
-    let Some((m, before)) = all.split_last() else {
+/// What one modifier said already while a number is worked out. A Smooth, a Lag or a Spring asks what lies below it at many
+/// frames; if each of those asked anew, the work would multiply with every modifier of a channel.
+#[derive(Default)]
+struct Known {
+    said: HashMap<u64, Going>,
+    /// How far a Lag or a Spring has come, to go on from there for a later frame.
+    run: Option<Run>,
+}
+
+/// A Lag or a Spring on its way: where it began, in quarter frames, the steps it took, where it is and what it goes after.
+struct Run {
+    first: f64,
+    steps: u64,
+    now: Swing,
+    goal: f64,
+}
+
+impl Known {
+    fn of(modifiers: &[&Map]) -> Vec<Known> {
+        modifiers.iter().map(|_| Known::default()).collect()
+    }
+}
+
+/// `known` has one for each modifier.
+fn modified(base: &mut dyn FnMut(f64) -> Going, all: &[&Map], start: f64, t: f64, known: &mut [Known]) -> Going {
+    let (Some((m, before)), Some((mine, below))) = (all.split_last(), known.split_last_mut()) else {
         return base(t);
     };
+    if let Some(said) = mine.said.get(&t.to_bits()) {
+        return *said;
+    }
     let [w, change] = weight(m, t);
-    if kind(m) == "cycles" || w == 0.0 && change == 0.0 {
-        return modified(base, before, start, t);
-    }
-    let mut under = |t| modified(base, before, start, t);
-    let [v, d] = one(&mut under, m, start, t);
-    if w == 1.0 && change == 0.0 {
-        return [v, d];
-    }
-    let [v0, d0] = under(t);
-    [v0 + w * (v - v0), d0 + w * (d - d0) + change * (v - v0)]
+    let said = if kind(m) == "cycles" || w == 0.0 && change == 0.0 {
+        modified(base, before, start, t, below)
+    } else {
+        let mut under = |t| modified(base, before, start, t, below);
+        let [v, d] = one(&mut under, m, start, t, &mut mine.run);
+        if w == 1.0 && change == 0.0 {
+            [v, d]
+        } else {
+            let [v0, d0] = under(t);
+            [v0 + w * (v - v0), d0 + w * (d - d0) + change * (v - v0)]
+        }
+    };
+    mine.said.insert(t.to_bits(), said);
+    said
 }
 
 /// How much a modifier counts at a frame, and how that changes.
@@ -569,11 +614,16 @@ fn weight(m: &Map, t: f64) -> Going {
     [w, d]
 }
 
-fn one(under: &mut dyn FnMut(f64) -> Going, m: &Map, start: f64, t: f64) -> Going {
+/// The most frames to either side that a Smooth looks at, and the most layers of a Noise: a file can say any number.
+const WIDEST: f64 = 1000.0;
+const DEEPEST: f64 = 32.0;
+
+fn one(under: &mut dyn FnMut(f64) -> Going, m: &Map, start: f64, t: f64, run: &mut Option<Run>) -> Going {
     match kind(m) {
-        "lag" | "spring" => return sprung(under, m, start, t),
+        "lag" | "spring" => return sprung(under, m, start, t, run),
         "smooth" => {
-            let (wide, sigma) = (get(m, "width", 6.0).ceil() as i64, get(m, "sigma", 2.0).max(1e-3));
+            let wide = get(m, "width", 6.0).ceil().min(WIDEST) as i64;
+            let sigma = get(m, "sigma", 2.0).max(1e-3);
             let bell = |k: i64| (-0.5 * (k as f64 / sigma).powi(2)).exp();
             let whole: f64 = (-wide..=wide).map(bell).sum();
             return (-wide..=wide).fold([0.0; 2], |sum, k| {
@@ -613,7 +663,7 @@ fn noisy([v, d]: Going, m: &Map, t: f64) -> Going {
     let scale = get(m, "scale", 1.0).max(1e-9);
     let x = (t - get(m, "offset", 0.0)) / scale + get(m, "phase", 0.0);
     let (mut n, mut rate, mut size, mut pitch, mut whole) = (0.0, 0.0, 1.0, 1.0, 0.0);
-    for k in 0..=get(m, "depth", 0.0) as i64 {
+    for k in 0..=get(m, "depth", 0.0).min(DEEPEST) as i64 {
         let [a, b] = noise(x * pitch, get(m, "seed", 0.0) as i64 + 7919 * k);
         (n, rate, whole) = (n + size * a, rate + size * pitch * b, whole + size);
         (size, pitch) = (size * get(m, "roughness", 0.5), pitch * get(m, "lacunarity", 2.0));
@@ -718,12 +768,14 @@ pub(crate) type Swing = [f64; 2];
 
 impl Spring {
     pub fn read(m: &Map) -> Spring {
+        // as many frames as a constraint takes at most: a file can say any number, and it looks back over all of them
+        let frames = |usual| get(m, "frames", usual).clamp(1e-6, 1e4);
         if kind(m) == "lag" {
-            let pace = 4.0 / get(m, "frames", 6.0).max(1e-6);
+            let pace = 4.0 / frames(6.0);
             return Spring { pace, damped: 1.0 };
         }
         Spring {
-            pace: TAU / get(m, "frames", 12.0).max(1e-6),
+            pace: TAU / frames(12.0),
             damped: get(m, "damping", 0.2).clamp(0.01, 1.0),
         }
     }
@@ -759,7 +811,8 @@ impl Spring {
     }
 }
 
-fn sprung(under: &mut dyn FnMut(f64) -> Going, m: &Map, start: f64, t: f64) -> Going {
+/// `run` is how far it came for an earlier frame of the same number.
+fn sprung(under: &mut dyn FnMut(f64) -> Going, m: &Map, start: f64, t: f64, run: &mut Option<Run>) -> Going {
     const QUARTER: f64 = 4.0;
     if t <= start || get(m, "frames", 1.0) <= 1e-6 {
         return under(t);
@@ -769,13 +822,27 @@ fn sprung(under: &mut dyn FnMut(f64) -> Going, m: &Map, start: f64, t: f64) -> G
     let first = (start * QUARTER).floor().max(long_ago);
     let steps = ((t * QUARTER).floor() - first) as u64;
     let step = spring.step(1.0 / QUARTER);
-    let mut goal = under((first / QUARTER).max(start))[0];
-    let mut now = [goal, 0.0];
-    for i in 1..=steps {
+    // where it began at the same quarter frame for an earlier one, it goes on from there
+    let mut on = match run.take() {
+        Some(run) if run.first == first && run.steps <= steps => run,
+        _ => {
+            let goal = under((first / QUARTER).max(start))[0];
+            Run {
+                first,
+                steps: 0,
+                now: [goal, 0.0],
+                goal,
+            }
+        }
+    };
+    for i in on.steps + 1..=steps {
         let next = under((first + i as f64) / QUARTER)[0];
-        now = spring.on(now, [goal, next], 1.0 / QUARTER, step);
-        goal = next;
+        on.now = spring.on(on.now, [on.goal, next], 1.0 / QUARTER, step);
+        on.goal = next;
     }
+    on.steps = steps;
+    let (now, goal) = (on.now, on.goal);
+    *run = Some(on);
     let left = t - (first + steps as f64) / QUARTER;
     if left <= 1e-9 {
         return now;

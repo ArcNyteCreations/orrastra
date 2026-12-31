@@ -64,7 +64,8 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
         std::thread::sleep(Duration::from_millis(2));
     };
     let mut surfaces = Arc::new(Surfaces::default());
-    let mut parts = Parts::of(scene, time, &results, &surfaces, &Parts::default(), || Ok(()));
+    let parts_of = |surfaces: &Surfaces| Parts::of(scene, version, time, &results, surfaces, &Parts::default(), None);
+    let mut parts = parts_of(&surfaces);
     ask(false); // nobody needs to hold them any longer
     // some shapes are drawn as a mesh, which gets finer step by step. Out of time, a rough one will do
     while let Ok(rough) = &parts
@@ -82,7 +83,7 @@ fn look(engine: &Engine, jobs: &Jobs, card: &str, shot: &Shot) -> Result<AiPictu
             after,
         );
         surfaces = Arc::new(more.recv()??);
-        parts = Parts::of(scene, time, &results, &surfaces, rough, || Ok(()));
+        parts = parts_of(&surfaces);
     }
     let parts = parts?;
 

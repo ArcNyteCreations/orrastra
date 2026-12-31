@@ -64,12 +64,20 @@ impl Inside {
         for (n, (_, area)) in views.iter().enumerate() {
             ui.picture(*area, (self.drawn.len() + n) as u32);
         }
-        ui.over_picture(|ui| self.over_views(ui, whole, &views, &parts, !gives_up));
+        ui.over_picture(|ui| self.over_views(ui, (panel, whole), &views, &parts, !gives_up));
     }
 
     /// All that lies over the pictures of these views, and the mouse in the one the person is in. The right button opens a `menu`
     /// there.
-    fn over_views(&mut self, ui: &mut Ui, whole: Rect, views: &[(usize, Rect)], parts: &Parts, menu: bool) {
+    fn over_views(
+        &mut self,
+        ui: &mut Ui,
+        (panel, whole): (u64, Rect),
+        views: &[(usize, Rect)],
+        parts: &Parts,
+        menu: bool,
+    ) {
+        let asked: Vec<usize> = views.iter().map(|(i, _)| *i).collect();
         ui.within(whole, |ui| {
             // words stay readable over bright things
             let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
@@ -112,6 +120,14 @@ impl Inside {
             });
         }
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
+            // a menu or a button of this picture can have split the panel anew: the numbers are other views then, or none.
+            // Each place still gets its picture, of the view the person is in, and the next picture has them all right.
+            let i = if self.look.views_of(panel) == asked {
+                i
+            } else {
+                ui.again(0.0);
+                self.look.at
+            };
             let camera = self.drawn_from(ui, i);
             let c = &camera;
             let eye = eye_of(c);
