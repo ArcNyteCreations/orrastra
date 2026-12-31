@@ -3,6 +3,7 @@
 
 #![allow(dead_code)] // each test uses some of it
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
@@ -12,26 +13,32 @@ use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_nodes::{Data, Engine, NodeCode, Results, Time, Want};
 use orrastra_scene::{Map, Node, Scene, Value, Wire};
-use orrastra_store::Store;
+use orrastra_store::{Budget, Store};
 
 pub struct Works {
     pub jobs: Jobs,
     pub store: Store,
     pub engine: Engine,
+    pub folder: PathBuf,
     version: AtomicU64,
-    _folder: tempfile::TempDir,
 }
 
 impl Works {
     pub fn new(threads: usize, hold: u64, more: &'static [NodeCode]) -> Works {
-        let folder = tempfile::tempdir().unwrap();
-        let (jobs, store) = (Jobs::new(threads), Store::new(folder.path().into(), hold));
+        let folder = tempfile::tempdir().unwrap().keep(); // it goes with the store
+        Works::in_folder(&folder, false, threads, hold, more)
+    }
+
+    pub fn in_folder(folder: &Path, stays: bool, threads: usize, hold: u64, more: &'static [NodeCode]) -> Works {
+        let budget = Budget::new(hold);
+        let store = Store::new(folder.into(), stays, &budget, 1 << 40, |_| None);
+        let jobs = Jobs::new(threads, &budget);
         Works {
             engine: Engine::new(&jobs, &store, more, || {}),
             jobs,
             store,
+            folder: folder.into(),
             version: AtomicU64::new(0),
-            _folder: folder,
         }
     }
 
@@ -112,6 +119,26 @@ pub fn geometry(results: &Results, node: &str) -> Arc<Geometry> {
     match results.all[&want(node)].data.as_deref() {
         Some([Data::Geometry(geometry), ..]) => geometry.clone(),
         _ => panic!("{node} made no geometry: {:?}", results.wrong),
+    }
+}
+
+/// The same as the window reads it: what was lost on the disk is made again.
+pub fn bytes_of(works: &Works, node: &str) -> Vec<u8> {
+    let began = Instant::now();
+    loop {
+        assert!(began.elapsed() < Duration::from_secs(20), "it stays lost");
+        let results = works.wait();
+        assert!(results.wrong.is_empty(), "{:?}", results.wrong);
+        let geometry = geometry(&results, node);
+        let mut all = vec![];
+        let read = geometry.blocks().try_for_each(|b| {
+            all.extend_from_slice(&b.read()?);
+            anyhow::Ok(())
+        });
+        match read {
+            Ok(()) => return all,
+            Err(e) => assert!(works.engine.mend(&e), "{e:#}"),
+        }
     }
 }
 
