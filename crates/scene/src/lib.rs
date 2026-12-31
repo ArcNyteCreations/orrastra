@@ -3,6 +3,7 @@
 
 mod actions;
 mod assets;
+mod base64;
 mod changes;
 mod collections;
 mod colors;
@@ -36,6 +37,7 @@ mod value;
 
 pub use actions::{Action, PARTS, Says, channel_at, constraint_of, node_at, object_at, setting_of, value_at};
 pub use assets::{ASSET, Asset, InnerInput, Opened};
+pub use base64::{base64, from_base64};
 pub use changes::Touched;
 pub use collections::{COLORS, Collection};
 pub use colors::color_settings;

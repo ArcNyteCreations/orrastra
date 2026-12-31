@@ -8,6 +8,7 @@
 //! a few at a time, whatever the size of the geometry.
 
 mod make;
+mod moved;
 mod record;
 mod soup;
 mod spill;
@@ -37,6 +38,9 @@ pub struct Levels {
     pub lost: Vec<(Arc<str>, [f64; 3])>,
     /// Copies in it lie deeper in each other than is shown.
     pub partly: bool,
+    /// Its patches are those of another geometry with the same faces, whose points were elsewhere. It is all right to look at, but
+    /// more of it is drawn than has to be.
+    pub moved: bool,
     /// A few triangles that look like it from far away, and how far they are from it.
     far: OnceLock<Arc<(Soup, f32)>>,
 }
@@ -63,7 +67,9 @@ pub struct Patch {
     /// How many copies it lists, and of how many things.
     pub copies: u32,
     groups: u32,
-    empty: [u32; 2],
+    /// See [`Held::merged`].
+    merged: u32,
+    empty: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -137,6 +143,11 @@ impl Patch {
         self.counts.iter().fold(0, |at, [points, corners]| {
             (at + u64::from(*points) * size_of::<MeshPoint>() as u64 + 4 * u64::from(*corners)).next_multiple_of(16)
         })
+    }
+
+    /// How many points its triangles, lines and dots have.
+    fn points(&self) -> u64 {
+        self.counts.iter().map(|[points, _]| u64::from(*points)).sum()
     }
 
     /// How many of its bytes, from the first on, a graphics card needs. The rest says which copy is which.
@@ -214,9 +225,24 @@ impl Held {
         self.many(self.patch.drawn() + ids, u64::from(self.patch.groups))
     }
 
-    fn cut(&self) -> &[u8] {
+    /// Where that starts which only this crate reads.
+    fn own(&self) -> u64 {
         let ids = 8 * u64::from(self.patch.copies);
-        let at = self.patch.drawn() + ids + (size_of::<Group>() * self.patch.groups as usize) as u64;
+        self.patch.drawn() + ids + (size_of::<Group>() * self.patch.groups as usize) as u64
+    }
+
+    /// Which row of the geometry's points each point is, those of its triangles first, then of its lines, then of its dots.
+    fn from(&self) -> &[u32] {
+        self.many(self.own(), self.patch.points())
+    }
+
+    /// Of the geometry itself: rows that have the same place as another one, which stands here for both.
+    fn merged(&self) -> &[[u32; 2]] {
+        self.many(self.own() + 4 * self.patch.points(), u64::from(self.patch.merged))
+    }
+
+    fn cut(&self) -> &[u8] {
+        let at = self.own() + 4 * self.patch.points() + 8 * u64::from(self.patch.merged);
         &self.bytes[at as usize..]
     }
 
@@ -226,8 +252,16 @@ impl Held {
 
     /// Its mesh without the hem, counted from where the geometry counts.
     fn soup(&self) -> Soup {
+        let mut soup = self.as_it_is();
+        soup.tidy();
+        soup
+    }
+
+    /// The same with each point where it is in the patch, whether something needs it or not.
+    fn as_it_is(&self) -> Soup {
         let mut soup = Soup::default();
         let mut cut = self.cut().iter().map(|c| *c != 0);
+        let mut from = self.from();
         for mesh in self.patch.meshes() {
             let part = &mut soup.parts[KINDS.len() - mesh.kind as usize];
             part.points = self.points(&mesh).to_vec();
@@ -235,9 +269,15 @@ impl Held {
                 p.at = std::array::from_fn(|k| (self.patch.middle[k] + f64::from(p.at[k])) as f32);
             }
             part.cut = cut.by_ref().take(part.points.len()).collect();
+            part.from = from.split_off(..part.points.len()).expect("one for each").to_vec();
             part.corners = self.surface(&mesh).to_vec();
+            // each side of the hem has four points and six corners, and they are the last ones
+            let hem = (mesh.many_corners as usize - part.corners.len()) / 6 * 4;
+            let own = part.points.len() - hem;
+            part.points.truncate(own);
+            part.from.truncate(own);
+            part.cut.truncate(own);
         }
-        soup.tidy();
         soup
     }
 }

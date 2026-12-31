@@ -18,6 +18,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
+| `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -284,6 +285,10 @@ An object has one material: what it is made of, how that looks, and what lies on
   has a mesh made from theirs, a quarter as fine. Copies are patches with a list of places, and what stands there has levels of its own. So a town costs its houses and its places, not their product, and from far away many copies in one patch are one plain mesh.
 - **A plain mesh of a crowd is some of its copies, made larger** (`levels/make.rs`, `some_of`): evenly spread over the place, and together as wide as all were, so the ground stays as covered and the picture as bright. Making one mesh of all and then simplifying it loses what is small first, and the ground shines through. So the small loose pieces of one mesh, such as the leaves of an imported tree, are taken as a crowd too, where making the mesh simpler loses a tenth of its area (`Soup::loose`).
 - **Levels are made once for each geometry,** in a job, a few patches at a time, whatever its size, and are blocks of the store: they count in the budget for memory and go to the disk like anything else. What took long to make is kept on the disk for the next time, once nothing has changed for 2 s. What a worker holds for a moment while it makes them is part of the job's share.
+- **Where only points moved, the levels move along** (`levels/moved.rs`): a frame of a simulation, or a mesh under a hand. Finding out which triangles a coarse patch can do without takes nearly all of the time, and with the same faces the answer of the frame before is still good. Each point of a
+  patch knows its row in the geometry, so it goes where that row went. How far a coarse patch is from the surface now is worked out from how the points right below it moved, so where the shape changed much, finer ones are drawn. The finest are the geometry itself, but a face of more than three corners keeps the way it was cut into triangles. Only while it plays or a hand drags: at rest they are made
+  anew, and are as if nothing had moved. Where faces, or how many points there are, change from frame to frame, or points in one place part, each frame is made from scratch.
+  While it plays that is done along with the objects (`Maker::at_once`): a frame that waits for the window three or four times in turn, once for each job, misses 24 a second at 60 pictures.
 - **Which copies lie together depends only on their places,** and is remembered for the last few crowds of up to 8 million (`Maker::order`). A hand that drags a number changes how copies look far more often than where they are, and then only their patches are made anew.
 - **The view draws what the camera can see** (`view/choose.rs`): patches outside the picture are left out, and one whose mesh is less than half a pixel from the real surface is drawn as it is. Else those it stands for are, once the card has them; until then the plainer one stays, so
   there is never a hole. What counts most in the picture comes first. Jobs read it, from the disk if need be, and lay it out where the card copies it from (`Pool::get_ready`), so whoever draws copies nothing and waits for no disk. At most 32 MB are on their way at a time.
@@ -625,6 +630,10 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Each frame goes through the camera in use then**, with the scene's cuts, and has that camera's size. A final can have one camera for all of it (*Render All Cameras* makes one final for each, all from the same simulation) or an eye of its own (*Render View*). Without a camera nothing begins.
 - **A part of a picture is made of the same paths as the whole one** (`render::Part`), to the bit: chance goes by the pixel's place in the whole. So a region can go into the file that is there, in the middle of what it shows, and *Overscan* adds around the picture without changing it. An EXR says where in the camera's picture its pixels lie.
 - **An EXR holds the light as it is**, linear with the colors of sRGB; with *Layers* also depth, the way surfaces face and the number of the object, under the names Blender gives them. PNG, TIFF and JPEG hold what the scene's view makes of it. `orrastra-render` does the same from a command line, without the two processes.
+- **A video is made of picture files that are there**, never of what is still in memory (`output::video`). So a render that ends for whatever reason has its pictures, a video can be made of them later without rendering (*Make Video*), and a drive that is full holds up the video only. It grows beside its place under a name that begins with a dot, and is moved when it is whole.
+  Each picture stays until the next one's turn comes, so with every second frame or a gap the rest keeps its speed and its place in the sound. A video of an EXR goes through the scene's view as the picture beside it does. In .mov, ProRes and DNxHR carry the number of the first frame as time code, so an editing program counts as we do.
+- **FFmpeg packs the videos, as a program of its own** in the folder `ffmpeg` beside ours: a fault in it can't take a render down. `ci/ffmpeg.sh` builds it with nothing inside but what we ask for. For tests, `ORRASTRA_FFMPEG` says where it is; on Linux the system's own does when there is none.
+- **Words are burned into what is to be looked at** (`output::words`): PNG, TIFF, JPEG and the video, never into the light of an EXR. A file says that it has them, so a video of it doesn't burn them a second time. A region that goes into a picture that is there gets none.
 
 ## Judging pictures
 
@@ -714,6 +723,21 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
 - **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
   something picked is behind something else. A new hover draws only the lines anew, not the view.
+
+## Brushes and strokes
+
+`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+
+- **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
+- **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
+  `Stroke::dabs` makes dabs of them: pressure, tilt, chance, dashes, the turn of the tip, copies. It goes by the stroke alone, so a file gives the same dabs.
+- **How quickly pictures come makes no difference,** because each sample is taken for itself, and rays ask the surface **as it was when the stroke began**. Whoever lays dabs keeps that surface until the hand lets go.
+- **What is laid stays,** but for strokes that are one thing until the hand lets go (a line, a stamp, one sized by the drag): `Laying::ready` says how many points are sure.
+- **One pass does what the strength says, at any spacing:** each dab gets its `share`, so that all that go over a place add up to 1. A point knows how far the next one was to be, as dabs lie no closer than a quarter of a pixel. `strength` is the most one stroke does to a place unless the brush accumulates, `flow` how much of it a dab lays.
+- **Round in the world, kept in the shape's space.** A stroke knows how the object was stretched when it was drawn (`Stroke::world`), so a brush is round on it and stays so.
+- **Copies are exact.** Places lie on a grid of 2^-30 m, on which mirroring loses no digit. A copy has the same numbers in the brush's own space, so it does the very same.
+- **In a file** a stroke is a map: `made` (the version of the code that makes dabs; a newer one is refused in words), the brush in full, seed, symmetry, where the person looked from, and the points as text, 36 bytes each. What others put beside that, such as the face it began on, is kept.
+- `Dab::reaches` says how much of a dab gets to a place. It is what a program for the card is held to.
 
 ## Measuring the window
 

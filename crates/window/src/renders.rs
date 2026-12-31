@@ -145,11 +145,21 @@ fn row(ui: &mut Ui, id: Id, r: Rect, one: &FinalNow, behind: bool) -> Option<&'s
         }
         row.cut_right(6.0);
     }
+    let many = one.of.frames.len() > 1 && one.of.renders && one.now.done + one.now.skipped > 0;
+    if many && stage.is_over() {
+        let r = row.cut_right(98.0).center(98.0, 28.0);
+        if ui.button(id.and("make_video"), r, "Make Video", false) {
+            does = Some("make_video");
+        }
+        row.cut_right(6.0);
+    }
     row.cut_right(6.0);
     let place = match &one.now.file {
         Some(file) => file.clone(),
         None => one.of.output.clone(),
     };
+    // a video that is still to come has no file to name
+    let place = one.of.video.clone().filter(|_| !one.of.renders).unwrap_or(place);
     let name = place.file_name().unwrap_or_default().to_string_lossy();
     let me = id.and("name");
     let line = row.top(20.0);
@@ -193,6 +203,7 @@ fn said(one: &FinalNow) -> String {
         Stage::Renders if one.wanted.stop => "Stops".into(),
         Stage::Renders if one.wanted.pause => "Pauses".into(),
         Stage::Renders if now.does == "Renders" => format!("Rendering {}", of.title),
+        Stage::Renders if now.does.is_empty() => format!("Begins {}", of.title),
         Stage::Renders => now.does.clone(),
         stage => format!("{} {}", of.title, stage.word()),
     }];
