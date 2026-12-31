@@ -11,7 +11,7 @@ use orrastra_core::{
     Allow, Desk, Eye, Final, FinalNow, Finals, Folders, RENDER, SIMULATE, Stage, Start, simulate_here,
 };
 use orrastra_output::{is_whole, render_here};
-use orrastra_scene::{Map, Name, Node, Object, Scene, Value, Wire};
+use orrastra_scene::{Map, Material, Name, Node, Object, SURFACE, Scene, Value, Wire, matter};
 use orrastra_store::Shelf;
 
 const EYE: Eye = Eye {
@@ -246,6 +246,15 @@ fn window_goes(home: &Path) {
         "settings",
         Value::read(&format!(r#"{{"frame_start": 1, "frame_end": {last}}}"#)).unwrap(),
     );
+    let glow = [("kind", "glow".into()), ("colour", [0.0, 0.5, 0.0].into())];
+    let glow = glow.map(|(n, v): (&str, Value)| (n.into(), v)).into_iter().collect();
+    scene.set_node("glow", Node::new("look_lobe", glow, [0.0; 2]));
+    let mut green = Material::new("Green", matter("plastic").unwrap());
+    green.feed(SURFACE, Some(("glow", "shader")));
+    scene.set_material("green", Some(green));
+    let mut ball = Object::clone(scene.objects().get("object ball").unwrap());
+    ball.set("material", "green".into());
+    scene.set_object("object ball", ball);
     let up = "app.set_object_param('object box', 'location', [0, 0, app.get_frame() * 0.01])";
     let scripts = [("Up", up, "frame"), ("Bad", "nonsense", "before_render")];
     let scripts = scripts.map(|(name, code, on)| {
@@ -282,9 +291,12 @@ fn window_goes(home: &Path) {
         let mut reader = png::Decoder::new(std::io::Cursor::new(&first)).read_info().unwrap();
         let mut all = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut all).unwrap();
-        (all[(12 * 32 + 16) * 3], all[2 * 3]) // on the ball, and in the sky
+        <[u8; 3]>::try_from(&all[(12 * 32 + 16) * 3..][..3]).unwrap() // on the ball
     };
-    assert!(middle.0 != middle.1, "the ball is there: {middle:?}");
+    assert!(
+        middle[1] > 60 && middle[0] < 30,
+        "the ball glows green, as its node says: {middle:?}"
+    );
     let all: std::collections::HashSet<_> = (1..=last).map(picture).collect();
     assert_eq!(all.len(), last, "each frame has its own picture");
     assert_eq!(

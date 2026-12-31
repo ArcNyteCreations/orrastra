@@ -5,7 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Kind, MATTER, Map, Material, Matter, Name, Setting, Value, material_setting, matter, stem};
+use orrastra_nodes::on_principled;
+use orrastra_scene::{
+    DISPLACEMENT, Kind, MATTER, MODELS, Map, Material, Matter, Name, SURFACE, Setting, Value, material_setting,
+    material_settings, matter, stem,
+};
 
 use super::settings::{Count, Task, params};
 use super::{Args, Command, PICKED, Run, maybe, new, objects, one_of, plain, text};
@@ -126,6 +130,39 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "shader principled bsdf graph tree",
+            inputs: vec![which("Its name or id"), new()],
+            long: true,
+            ..plain(
+                "use_material_nodes",
+                "Use Nodes for a Material...",
+                ("Object", 6),
+                "Let a node say how a material looks. A new Principled BSDF gets the numbers it has now",
+                change(use_nodes),
+            )
+        },
+        Command {
+            words: "shader wire connect output displacement texture color",
+            inputs: vec![
+                which("Its name or id"),
+                text(
+                    "param",
+                    "What",
+                    "surface: all of its look. displacement: the way its surface is moved. Or a setting, such as principled.roughness",
+                ),
+                text("node", "Node", "The node that gives it. Empty: none any more"),
+                text("output", "Output", "Of the node. Its first one that fits when empty"),
+            ],
+            long: true,
+            ..plain(
+                "feed_material",
+                "Let a Node Say a Setting...",
+                ("Object", 6),
+                "Let a node give a material its surface, its displacement or one of its settings",
+                change(feed),
+            )
+        },
+        Command {
             menu: None,
             ..plain(
                 "list_materials",
@@ -219,6 +256,14 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
             None => None,
         }
         .unwrap_or_else(|| scene.default_material().map_or(Material::usual(), |(_, m)| m).clone());
+        // its nodes are its own too, or a change to them would show elsewhere
+        let nodes: Vec<Name> = scene.nodes_of_materials([&new].into_iter()).into_iter().collect();
+        if !nodes.is_empty() {
+            let piece = scene.piece(&[], &nodes, &[]);
+            let ids = super::bring::put(edit, &piece, None)?;
+            new = new.with_nodes(&ids);
+        }
+        let scene = &edit.state.scene;
         let label = new.label().map_or("Material", |l| l).to_owned();
         new.set("label", scene.free_material_label(&label).as_str().into());
         let id = edit.id()?;
@@ -261,8 +306,7 @@ fn named(args: &Args) -> Result<Name> {
 
 fn set(edit: &mut Edit, args: &Args) -> Result<()> {
     let (id, asked) = (named(args)?, params(args)?);
-    let old = edit.state.scene.materials().get(&id);
-    let mut new = Material::clone(old.ok_or_else(|| anyhow!("There is no material {id}"))?);
+    let mut new = known(edit, &id)?;
     if let [one] = &asked[..]
         && **one == *"label"
     {
@@ -335,4 +379,103 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
     count.say(edit)?;
     edit.put_material(&id, new);
     Ok(())
+}
+
+/// How far a new node for a material lies from the ones before it in the node editor.
+const BELOW: f64 = 62.0;
+
+fn use_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = named(args)?;
+    let mut new = known(edit, &id)?;
+    if let Some((node, _)) = new.fed(SURFACE)
+        && let Some(node) = edit.state.scene.nodes().name(node).cloned()
+    {
+        edit.state.nodes = [node].into();
+        edit.say("A node says already how it looks. It is picked now".into());
+        return Ok(());
+    }
+    ensure!(
+        new.model() == MODELS[0],
+        "Its look is told as OpenPBR, and the node is a Principled BSDF. Change its model to Principled BSDF first"
+    );
+    let below = edit.state.scene.nodes().len() as f64 * BELOW;
+    let node = edit.add_node("look_surface", [0.0, below])?;
+    let mut left = vec![];
+    for s in material_settings(MODELS[0]).flat_map(|(_, all)| all) {
+        let Some(name) = s.id.strip_prefix("principled.") else {
+            continue;
+        };
+        let fed = new.fed(&s.id).map(|(node, out)| (node.to_owned(), out.to_owned()));
+        let now = new.setting(&s.id).cloned();
+        match on_principled(name) {
+            Some(to) => {
+                edit.set(&node, to, now.unwrap_or(s.default.clone()))?;
+                if let Some((from, out)) = fed {
+                    if edit.state.scene.nodes().get(&from).is_some() {
+                        edit.connect(&from, &out, &node, to)?;
+                    }
+                    new.feed(&s.id, None);
+                }
+            }
+            None if fed.is_some() || now.is_some_and(|now| now != s.default) => left.push(&*s.name),
+            None => {}
+        }
+    }
+    new.feed(SURFACE, Some((&node, "shader")));
+    edit.put_material(&id, new);
+    edit.state.nodes = [node].into();
+    if !left.is_empty() {
+        edit.say(format!(
+            "The node has no {}, so that shows no more",
+            left.join(" and no ")
+        ));
+    }
+    Ok(())
+}
+
+fn feed(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (id, to, node) = (named(args)?, args.text("param"), args.text("node"));
+    let mut new = known(edit, &id)?;
+    let setting = material_setting(to).filter(|s| matches!(s.kind, Kind::Number(_) | Kind::Color(_)));
+    let looks = setting.is_some_and(|s| !s.id.starts_with("made_of."));
+    if !looks && ![SURFACE, DISPLACEMENT].contains(&to) {
+        let all = MODELS
+            .iter()
+            .flat_map(|m| material_settings(m))
+            .flat_map(|(_, all)| all);
+        let all = all.map(|s| &*s.id).chain([SURFACE, DISPLACEMENT]);
+        bail!("No node can say {to} of a material{}", crate::near::meant(to, all));
+    }
+    if node.is_empty() {
+        new.feed(to, None);
+    } else {
+        let scene = &edit.state.scene;
+        let kind = scene
+            .kind(&edit.node(node)?)
+            .ok_or_else(|| anyhow!("Orrastra doesn't have this type of node"))?;
+        let fits = |carries: &str| match to {
+            SURFACE => carries == "shader",
+            _ => carries == "value",
+        };
+        let out = args.text("output");
+        let out = if out.is_empty() {
+            kind.outputs.iter().find(|o| fits(&o.carries))
+        } else {
+            kind.outputs.iter().find(|o| *o.id == *out).filter(|o| fits(&o.carries))
+        };
+        let out = out.ok_or_else(|| {
+            let what = if to == SURFACE { "a shader" } else { "a value" };
+            anyhow!("{} doesn't give {what} there", scene.title(node))
+        })?;
+        new.feed(to, Some((node, &out.id)));
+    }
+    edit.put_material(&id, new);
+    Ok(())
+}
+
+fn known(edit: &Edit, id: &Name) -> Result<Material> {
+    let old = edit.state.scene.materials().get(id);
+    Ok(Material::clone(
+        old.ok_or_else(|| anyhow!("There is no material {id}"))?,
+    ))
 }

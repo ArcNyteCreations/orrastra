@@ -1452,6 +1452,26 @@ fn a_material_is_given_and_weighed_by_hand() {
     };
     assert_eq!(number(&s), Some(0.75.into()));
 
+    // a node says how it looks from here on, and its settings stand where those of the material did
+    s.click_on("No node");
+    s.click_on("New Principled BSDF");
+    s.until(|n| n.scene.nodes().len() == 3);
+    picture(&mut s, "material-node");
+    typed(&mut s, "Metallic", "0.25");
+    s.until(|n| n.undo.as_deref() == Some("Set Metallic"));
+    let of_node = |s: &Stage| {
+        let now = s.now();
+        let node = now
+            .scene
+            .nodes()
+            .iter()
+            .find(|(_, n)| *n.kind == *"look_surface")
+            .unwrap()
+            .1;
+        ["roughness", "metallic"].map(|id| node.setting(id).cloned())
+    };
+    assert_eq!(of_node(&s), [Some(0.75.into()), Some(0.25.into())]);
+
     // the other cube gets it too, then one of its own
     s.window.desk().run("select_all", []);
     s.until(|n| n.picked.len() == 2);

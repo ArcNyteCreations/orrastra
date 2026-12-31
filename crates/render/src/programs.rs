@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The programs of a render, in the order they are made: what a first picture needs, then the rest.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute};
@@ -10,13 +10,36 @@ use crate::recipes;
 use crate::screen::SCREEN;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
-const SLOW: Code = orrastra_gpu::code!("slow");
 
-/// How first rays are asked on this card.
-fn by(card: &Card, own: bool) -> Code {
-    match card.asks_rays() && !own {
-        true => orrastra_gpu::code!("by_rays"),
-        false => orrastra_gpu::code!("by_own"),
+/// How first rays are asked on this card, for pictures without formulas or for all.
+fn by(card: &Card, own: bool, formulas: bool) -> Code {
+    match (card.asks_rays() && !own, formulas) {
+        (true, false) => orrastra_gpu::code!("by_rays"),
+        (true, true) => orrastra_gpu::code!("by_rays_formulas"),
+        (false, false) => orrastra_gpu::code!("by_own"),
+        (false, true) => orrastra_gpu::code!("by_own_formulas"),
+    }
+}
+
+fn slow(formulas: bool) -> Code {
+    match formulas {
+        true => orrastra_gpu::code!("slow_formulas"),
+        false => orrastra_gpu::code!("slow"),
+    }
+}
+
+/// Those that ask materials come twice: for pictures without formulas, and for all. The second is several times as long, so it is made only
+/// once there is a picture that needs it.
+struct Twice<T>([OnceLock<T>; 2]);
+
+impl<T> Twice<T> {
+    fn get(&self, formulas: bool, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+        let place = &self.0[usize::from(formulas)];
+        if let Some(made) = place.get() {
+            return Ok(made);
+        }
+        let made = make()?;
+        Ok(place.get_or_init(|| made))
     }
 }
 
@@ -24,7 +47,7 @@ fn by(card: &Card, own: bool) -> Code {
 pub(crate) struct First {
     /// For the shapes, see [`crate::recipes::Recipes`].
     pub sorting: Arc<[Compute; 4]>,
-    pub glance: Compute,
+    glance: Twice<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
 }
@@ -32,9 +55,8 @@ pub(crate) struct First {
 pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
-    pub bounce: Compute,
-    pub slow: Compute,
     pub show: Compute,
+    follow: Twice<[Compute; 2]>,
 }
 
 impl First {
@@ -43,13 +65,25 @@ impl First {
         let [take, cut, share, settle] = recipes::PROGRAMS;
         let [glance, screen, take, cut, share, settle] = side_by_side(
             card,
-            [(by(card, own), "glance"), (SCREEN, "screen"), take, cut, share, settle],
+            [
+                (by(card, own, false), "glance"),
+                (SCREEN, "screen"),
+                take,
+                cut,
+                share,
+                settle,
+            ],
         )?;
         Ok(First {
             sorting: Arc::new([take, cut, share, settle]),
-            glance,
+            glance: Twice([glance.into(), OnceLock::new()]),
             screen: Arc::new(screen),
         })
+    }
+
+    pub fn glance(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&Compute> {
+        let make = || Compute::new(card, by(card, own, formulas), "glance");
+        self.glance.get(formulas, make)
     }
 }
 
@@ -58,8 +92,8 @@ impl Rest {
         let [bounce, slow, plan, make, show] = side_by_side(
             card,
             [
-                (by(card, own), "bounce"),
-                (SLOW, "slow"),
+                (by(card, own, false), "bounce"),
+                (slow(false), "slow"),
                 (QUEUES, "plan"),
                 (QUEUES, "make"),
                 (QUEUES, "show"),
@@ -68,10 +102,15 @@ impl Rest {
         Ok(Rest {
             plan,
             make,
-            bounce,
-            slow,
             show,
+            follow: Twice([[bounce, slow].into(), OnceLock::new()]),
         })
+    }
+
+    /// What brings paths to their next surface, and what goes on with slow rays.
+    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 2]> {
+        let all = [(by(card, own, formulas), "bounce"), (slow(formulas), "slow")];
+        self.follow.get(formulas, || side_by_side(card, all))
     }
 }
 

@@ -470,7 +470,7 @@ The material's record with its four parts (made of, look, finishes, layers), of 
 
 *A person can* build a material from nodes, with pictures, and every node Cycles has gives its answer here or says in words why not.
 
-The node types as instructions; pictures with color space, alpha, tiles and sequences; normals, bump and displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
+The first half is built: [DESIGN.md](DESIGN.md), *Materials by nodes*. Still to come: pictures with color space, alpha, tiles and sequences; normal maps by a UV map; the nodes that send rays (Ambient Occlusion, Bevel, Raycast); Shader to RGB; displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
 
 The old app's 27 `look_*` types are node types here. Most are one of Blender's under another name. Four are not, and are built as what they were in the old app: `look_cel` (shading in steps), `look_lines` (drawn outlines, from the ids, depth and facing the engine gives out), `look_room` (a room that is only painted behind a window) and `look_seen` (which kinds of ray see a thing). Saved colors and the eyedropper anywhere on the screen come here too.
 

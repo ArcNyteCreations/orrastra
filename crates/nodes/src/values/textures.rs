@@ -15,7 +15,7 @@ use crate::{Call, Data, NodeCode};
 pub(super) const CODES: &[NodeCode] = &[
     quick("value_brick", brick),
     quick("value_checker", |call| {
-        let p = small_step(&(call.place("at") * call.value("scale")));
+        let p = small_step(&(call.at() * call.value("scale")));
         let [x, y, z] = p.floor().abs().picks().map(|c| rest(&c, &2.0.into()));
         let first = x.is(Compare::Equal, y).is(Compare::Equal, z);
         let made = first.choose(&call.color("colour_1"), &call.color("colour_2"));
@@ -25,7 +25,7 @@ pub(super) const CODES: &[NodeCode] = &[
         let mut from = ["frequency", "anisotropy"].map(|id| call.value(id)).to_vec();
         from.extend([call.angle("turn"), call.vector("axis")]);
         let flat = call.word("dimensions") == "2";
-        let p = call.place("at") * call.value("scale");
+        let p = call.at() * call.value("scale");
         from.push(if flat { p.sized(2) } else { p });
         let from: Vec<&Formula> = from.iter().collect();
         values(Formula::rows(RowMath::Gabor, &from, ValueKind::Vector).picks::<3>())
@@ -51,7 +51,7 @@ pub(super) const CODES: &[NodeCode] = &[
         ])
     }),
     quick("value_radial", |call| {
-        let ([x, y, _], sides) = (call.place("at").picks(), call.value("sides").max(2.0));
+        let ([x, y, _], sides) = (call.at().picks(), call.value("sides").max(2.0));
         let from = [&sides, &clamped(&call.value("roundness")), &x, &y];
         let how = RowMath::Radial(call.on("normalize"));
         let made = Formula::rows(how, &from, ValueKind::Several(4));
@@ -77,7 +77,7 @@ fn place(call: &Call, scale: Option<&str>) -> Formula {
         Some(id) => f * call.value(id),
         None => f,
     };
-    let (at, w) = (much(call.place("at")), much(call.value("w")));
+    let (at, w) = (much(call.at()), much(call.value("w")));
     match call.word("dimensions") {
         "1" => w,
         "2" => at.sized(2),
@@ -98,7 +98,7 @@ fn brick(call: &Call) -> Result<Vec<Data>> {
     };
     let ids = ["mortar", "smooth", "bias", "width", "height", "offset", "squash"];
     let mut from = ids.map(|id| call.value(id)).to_vec();
-    from.push((call.place("at") * call.value("scale")).sized(2));
+    from.push((call.at() * call.value("scale")).sized(2));
     let made = Formula::rows(how, &from.iter().collect::<Vec<_>>(), ValueKind::Several(2));
     let [tint, mortar] = made.picks();
     let [a, b, c] = ["colour_1", "colour_2", "mortar_colour"].map(|id| call.color(id));
@@ -106,7 +106,7 @@ fn brick(call: &Call) -> Result<Vec<Data>> {
 }
 
 fn gradient(call: &Call) -> Result<Vec<Data>> {
-    let p = call.place("at");
+    let p = call.at();
     let [x, y, _] = p.picks();
     let ball = || (0.999999 - p.length()).max(0.0);
     let made = match call.word("kind") {
@@ -126,7 +126,7 @@ fn gradient(call: &Call) -> Result<Vec<Data>> {
 
 fn magic(call: &Call) -> Result<Vec<Data>> {
     let (depth, d) = (call.number("depth") as usize, call.value("distortion"));
-    let p = call.place("at") * call.value("scale");
+    let p = call.at() * call.value("scale");
     let p = each([&p], |[c]| rest(&c, &TAU.into()));
     let sin = |f: Formula| f.math(Math::Sine);
     let cos = |f: Formula| f.math(Math::Cosine);
@@ -158,7 +158,7 @@ fn magic(call: &Call) -> Result<Vec<Data>> {
 }
 
 fn wave(call: &Call) -> Result<Vec<Data>> {
-    let p = small_step(&(call.place("at") * call.value("scale")));
+    let p = small_step(&(call.at() * call.value("scale")));
     let [x, y, z] = p.picks();
     let way = call.word("way");
     let n = if call.word("kind") == "bands" {
