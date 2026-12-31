@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Engine;
 use orrastra_scene::{Map, Name, Scene, Value};
+use orrastra_store::Store;
 
 use crate::commands::{Args, Command, Run, command, switched};
-use crate::memory::Memory;
-use crate::{Edit, Jobs, Python, Reading, Urgency, lock, reading};
+use crate::preferences::{Drawer, PreferenceChange, Preferences};
+use crate::{Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
-const STEPS: usize = 1000; // to undo; each costs only what it changed
 const PICKS: usize = 100; // to go back to
+const MESSAGES: usize = 200; // to read again
 
 /// The scene and what goes with it, at one moment. It never changes: the next one replaces it.
 #[derive(Clone, Default)]
@@ -79,7 +80,9 @@ pub struct History {
 pub struct Notice {
     pub text: Name,
     pub bad: bool,
+    /// When it was said last, and how many times in a row.
     pub at: Instant,
+    pub times: usize,
 }
 
 impl State {
@@ -183,13 +186,17 @@ struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
-    behind: AtomicU64, // what was asked for and is not done
+    behind: AtomicU64,                 // what was asked for and is not done
+    messages: Mutex<VecDeque<Notice>>, // the newest last
+    preferences: Mutex<Arc<Preferences>>,
+    drawer: Mutex<Option<Drawer>>,         // where those are on disk
+    changes: Mutex<Vec<PreferenceChange>>, // of those, on their way there
+    folders: Option<Folders>,
     /// What windows keep in the file outside undo, and the opened scene it belongs to.
     kept: Mutex<(u64, Map)>,
-    notice: Mutex<Option<Notice>>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
-    memory: Memory,
+    store: Store,
     jobs: Jobs,
     engine: Engine,
     python: Python,
@@ -204,8 +211,10 @@ impl Desk {
         Desk::open_in(None, wake)
     }
 
-    /// The same with a folder where the results of heavy scenes stay for the next time.
-    pub fn open_in(folder: Option<&Path>, wake: impl Fn() + Send + Sync + 'static) -> Desk {
+    /// The same with what belongs to the person. Without folders nothing of theirs is read or written.
+    pub fn open_in(folders: Option<Folders>, wake: impl Fn() + Send + Sync + 'static) -> Desk {
+        let drawer = folders.as_ref().map(Drawer::of);
+        let (preferences, wrong) = drawer.as_ref().map(Drawer::open).unwrap_or_default();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (to, from) = channel();
         let (used, drops) = channel::<Box<dyn Send>>();
@@ -215,9 +224,9 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let (wake, memory) = (Arc::new(wake), Memory::open(folder));
-        let jobs = Jobs::new(cores - 1, memory.store.budget()); // one stays free for the window and the scene
-        let engine = Engine::new(&jobs, &memory.store, &[], {
+        let (wake, store) = (Arc::new(wake), crate::memory::open(folders.as_ref(), &preferences));
+        let jobs = Jobs::new(cores - 1, store.budget()); // one stays free for the window and the scene
+        let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
             move || wake()
         });
@@ -228,11 +237,15 @@ impl Desk {
                 reading: Mutex::default(),
                 reads: Mutex::default(),
                 behind: AtomicU64::new(0),
+                messages: Mutex::default(),
+                preferences: Mutex::new(Arc::new(preferences)),
+                drawer: Mutex::new(drawer),
+                changes: Mutex::default(),
+                folders,
                 kept: Mutex::default(),
-                notice: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
-                memory,
+                store,
                 jobs,
                 engine,
                 python: Python::default(),
@@ -247,7 +260,68 @@ impl Desk {
             .name("scene".into())
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
+        wrong.iter().for_each(|w| desk.tell(w, true));
         desk
+    }
+
+    pub fn folders(&self) -> Option<&Folders> {
+        self.shared.folders.as_ref()
+    }
+
+    /// What the person chose, as it is now.
+    pub fn preferences(&self) -> Arc<Preferences> {
+        lock(&self.shared.preferences).clone()
+    }
+
+    /// Changes preferences. They count at once, and are written down by a job.
+    pub fn prefer(&self, changes: impl IntoIterator<Item = PreferenceChange>) {
+        let changes: Vec<PreferenceChange> = changes.into_iter().collect();
+        if changes.is_empty() {
+            return;
+        }
+        let before = {
+            let mut now = lock(&self.shared.preferences);
+            let new = Arc::new(now.with(&changes));
+            std::mem::replace(&mut *now, new)
+        };
+        self.follow_limits(&before);
+        self.wake();
+        let Some(drawer) = lock(&self.shared.drawer).clone() else {
+            return;
+        };
+        lock(&self.shared.changes).extend(changes);
+        let (desk, all) = (self.clone(), self.clone());
+        self.jobs().must(
+            "Saving preferences",
+            move |_| {
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = lock(&ONE);
+                let changes = std::mem::take(&mut *lock(&all.shared.changes));
+                if changes.is_empty() {
+                    return Ok(()); // the job before took them along
+                }
+                let did = drawer.save(&changes, &all.preferences());
+                if did.is_err() {
+                    lock(&all.shared.changes).splice(0..0, changes); // with the next ones
+                }
+                did
+            },
+            move |did| {
+                if let Err(e) = did {
+                    desk.tell(
+                        &format!("Your preferences could not be saved: {e:#}. They count until you close"),
+                        true,
+                    );
+                }
+            },
+        );
+    }
+
+    /// Everything as it comes with Orrastra, and nothing the person changes from here on is written down.
+    pub fn use_factory(&self) {
+        *lock(&self.shared.drawer) = None;
+        let before = std::mem::take(&mut *lock(&self.shared.preferences));
+        self.follow_limits(&before);
     }
 
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
@@ -260,8 +334,8 @@ impl Desk {
         lock(&self.shared.reading).clone()
     }
 
-    pub(crate) fn memory(&self) -> &Memory {
-        &self.shared.memory
+    pub(crate) fn store(&self) -> &Store {
+        &self.shared.store
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -326,17 +400,31 @@ impl Desk {
         lock(&self.shared.history).clone()
     }
 
+    /// What the person was told last.
     pub fn notice(&self) -> Option<Notice> {
-        lock(&self.shared.notice).clone()
+        lock(&self.shared.messages).back().cloned()
+    }
+
+    /// What the person was told, the newest last.
+    pub fn messages(&self) -> Vec<Notice> {
+        lock(&self.shared.messages).iter().cloned().collect()
     }
 
     /// Tells the person something.
     pub fn tell(&self, text: &str, bad: bool) {
-        *lock(&self.shared.notice) = Some(Notice {
-            text: text.into(),
-            bad,
-            at: Instant::now(),
-        });
+        {
+            let mut all = lock(&self.shared.messages);
+            let again = all.pop_back_if(|last| *last.text == *text && last.bad == bad);
+            all.push_back(Notice {
+                text: text.into(),
+                bad,
+                at: Instant::now(),
+                times: again.map_or(1, |last| last.times + 1),
+            });
+            if all.len() > MESSAGES {
+                all.pop_front();
+            }
+        }
         self.wake();
     }
 
@@ -353,7 +441,7 @@ impl Desk {
         }
         self.python().end();
         self.jobs().end();
-        self.memory().store.close();
+        self.store().close();
     }
 
     /// Asks the window for another picture, from any thread.
@@ -851,9 +939,10 @@ impl Now {
                 did: did.clone(),
                 bytes: edit.bytes,
             });
-            let most = desk.memory().undo() as usize;
             // the newest can always be undone, however big it is
-            while self.undo.len() > STEPS || self.undo.len() > 1 && bytes(&self.undo) > most {
+            let steps = desk.preferences().number("undo_steps") as usize;
+            let most = desk.undo_use()[1] as usize;
+            while self.undo.len() > steps || self.undo.len() > 1 && bytes(&self.undo) > most {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {
                     desk.tell("The oldest steps can no longer be undone, to save memory", false);

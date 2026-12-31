@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What Orrastra uses of memory and disk: a word in the bar at the bottom, and a box to see more, set limits and clear.
 
-use orrastra_core::{Job, Limits, size};
+use orrastra_core::{Job, Preferences, preferences, size};
 use orrastra_nodes::Engine;
-use orrastra_scene::{Name, Scene};
+use orrastra_scene::{Kind, Name, Scene};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Face, Id, Numeric, Rect, Ui, Unit, What, rect, theme as t};
+use orrastra_ui::{Button, Face, Id, Rect, Ui, What, rect, theme as t};
 
-use crate::form::middle;
-use crate::side::title;
+use crate::form::{after, middle, numeric};
+use crate::side::{shown_unit, title};
 use crate::{Inside, Worked};
 
-const GB: f64 = (1u64 << 30) as f64;
 const ROWS: usize = 50;
 
 /// What the box with memory and disk holds between pictures.
@@ -19,7 +18,7 @@ const ROWS: usize = 50;
 pub(crate) struct Memory {
     is_open: bool,
     /// Limits that are being dragged. They count once the mouse lets go, or a drag past little would empty the memory.
-    draft: Option<Limits>,
+    draft: Option<(&'static str, f64)>,
     heavy: Worked<Vec<Heavy>>,
 }
 
@@ -110,9 +109,9 @@ impl Inside {
         let work = move |_: &_, _: &Job| Ok(heaviest(&scene, &engine));
         self.memory.heavy.keep_up(&self.desk, "Biggest results", version, work);
         let heavy = self.memory.heavy.get();
-        let (used, limits) = (self.desk.use_now(), self.desk.limits());
+        let used = self.desk.use_now();
         let [undo, undo_most] = self.desk.undo_use();
-        let mut draft = self.memory.draft.unwrap_or(limits);
+        let mut draft = self.memory.draft;
 
         let rows = heavy.len().clamp(1, 8) as f32 * t::ROW;
         let area = middle(whole, 560.0, 262.0 + rows);
@@ -121,60 +120,28 @@ impl Inside {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
             ui.label(inner.top(28.0), "Memory and Disk", Face::Strong, t::TITLE, t::TEXT);
-            let (least, most, usual) = (Limits::LEAST, Limits::most(), Limits::usual());
             let lines = [
-                (
-                    "Memory",
-                    used.memory,
-                    &mut draft.memory,
-                    [least.memory, most.memory, usual.memory, limits.memory],
-                ),
-                (
-                    "Disk",
-                    used.disk,
-                    &mut draft.disk,
-                    [least.disk, most.disk, usual.disk, limits.disk],
-                ),
+                ("Memory", used.memory, used.most_memory, "memory_limit"),
+                ("Disk", used.disk, used.most_disk, "disk_limit"),
             ];
-            for (name, used, limit, [low, high, usual, set]) in lines {
+            for (name, used, most, id) in lines {
                 let mut row = inner.top(30.0);
                 inner.top(6.0);
-                let how = Numeric {
-                    low: low as f64 / GB,
-                    high: high as f64 / GB,
-                    usual: None,
-                    step: 1.0,
-                    decimals: 2,
-                    whole: false,
-                    stops: false,
-                    unit: Unit {
-                        kept: "GB",
-                        shown: "GB",
-                        scale: 1.0,
-                        split: false,
-                    },
-                    mixed: false,
-                    off: None,
-                    name: None,
-                    along: &[],
-                    group: None,
-                };
-                let label = format!("{name} limit");
+                let p = preferences().iter().find(|p| *p.setting.id == *id);
+                let setting = &p.expect("it is in the list").setting;
+                let Kind::Number(range) = &setting.kind else { continue };
+                let how = numeric(range, shown_unit(&self.units, &setting.unit));
+                let was = self.chosen.number(id);
+                let gb = draft.filter(|(of, _)| *of == id).map_or(was, |(_, gb)| gb);
                 let field = row.cut_right(130.0);
-                let gb = *limit as f64 / GB;
-                if let Some(change) = ui.number(id.and(name), field, &label, gb, &how) {
-                    *limit = match change.what {
-                        What::To(gb) | What::Slide { to: gb, .. } => (gb * GB) as u64,
-                        What::Add(more) => ((gb + more) * GB) as u64,
-                        What::Times(by) => (gb * by * GB) as u64,
-                        What::Row(all) => all.first().map_or(*limit, |gb| (gb * GB) as u64),
-                        What::Default => usual,
-                        What::Back => set,
-                    }
-                    .clamp(low, high);
+                if let Some(change) = ui.number(Id::of("memory").and(id), field, &setting.name, gb, &how) {
+                    draft = match change.what {
+                        What::Back => None,
+                        _ => Some((id, after(gb, setting.default.number().unwrap_or(gb), change))),
+                    };
                 }
                 ui.label(row.cut_right(66.0), "may be", Face::Plain, t::SMALL, t::TEXT_FAINT);
-                level(ui, row, name, used, *limit);
+                level(ui, row, name, used, most);
             }
             let mut row = inner.top(30.0);
             row.cut_right(196.0);
@@ -226,7 +193,7 @@ impl Inside {
             row.cut_right(8.0);
             clear = ui.button(id.and("clear"), row.cut_right(110.0), "Clear Cache", false);
         });
-        self.memory.draft = Some(draft).filter(|draft| *draft != limits);
+        self.memory.draft = draft;
         if !ui.held(Button::Left) {
             self.set_limits();
         }
@@ -246,8 +213,8 @@ impl Inside {
     }
 
     fn set_limits(&mut self) {
-        if let Some(limits) = self.memory.draft.take() {
-            self.desk.limit(limits);
+        if let Some((id, gb)) = self.memory.draft.take() {
+            self.desk.prefer([Preferences::set(id, gb.into())]);
         }
     }
 }

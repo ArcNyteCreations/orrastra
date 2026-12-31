@@ -57,7 +57,8 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "change last tool inputs f9",
+            keys: &["F9"],
+            words: "change last tool inputs redo",
             inputs: vec![text("inputs", "Inputs", "The inputs to change")],
             refuses: |s| s.last.is_none().then_some("The last thing done has nothing to adjust"),
             ..plain(

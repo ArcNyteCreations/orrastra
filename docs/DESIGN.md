@@ -137,7 +137,7 @@ can show one node, each with its own place and origin.
 
 ## Memory and disk
 
-- **One budget for memory** (`store::Budget`), half of the PC's until the person sets another. A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
+- **One budget for memory** (`store::Budget`), half of the PC's until the person sets another (`memory_limit`, a preference as `disk_limit` and `undo_memory`). A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
   ever waits for memory inside a job, and nothing can lock up.
   - Once a big job waits for room, later ones that are not more urgent don't pass it.
   - A job that turns out to need more asks for it (`Bench::needs`). When there is none now, it ends, gives everything back and starts anew once there is that much. When there never is, it fails in words.
@@ -201,6 +201,26 @@ same group takes them along; press and hold opens the ladder of steps.
 words, the text stays to be mended, and while a sum is typed its result shows beside it. Files hold meters and degrees; `scene::Units` says what is shown.
 
 **Colors** (`ui/color.rs`) are kept linear and picked as they look on screen. One visit to the picker is one undo step.
+
+## Preferences and keys
+
+What belongs to the person and not to a scene (`core/preferences.rs`): how Orrastra behaves, their keys, their favorites, what search found last. Nothing in it changes what is in a scene.
+
+- **A new preference is one entry in `preferences()`**: a `scene::Setting`, its section and search words. The page, search, reset, export and the file need no more. Read it with `desk.preferences()`.
+- The file is `preferences.json` in the person's folder (`core::Folders`), and holds only what differs from what comes with Orrastra. What a newer version wrote stays. Changes count at once; a job writes only
+  them into the file as it is then, under a lock (`preferences.lock`, which stays), so two running copies keep each other's. A value that doesn't fit falls back alone; a file that can't be read is kept beside it. The person is told.
+- **Keys** are kept by the command's id, all keys of a changed command together. An empty one is a place that was taken away, so the third key stays the third. The person's keys win: a key that comes
+  with a newer version and is taken already is left out. Whatever shows a key asks `Preferences::key`, never `Command::keys`.
+- A chosen graphics card that is gone or can't draw never stops the start: the best one draws, and the person is told.
+- `ORRASTRA_HOME` puts all folders elsewhere. `--factory` starts without the person's preferences and writes none; the speed trial does that too.
+
+**The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
+Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
+
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+
+**What a person is told** goes through `Desk::tell`. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
+mouse as a box, so whoever writes a good tooltip has written the help.
 
 ## Jobs
 

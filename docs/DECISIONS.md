@@ -62,6 +62,10 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
 - **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
 - **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
+- **A person's keys win over those of a new version** (stage 2). A key that a new tool brings and the person has given away is left out, and the tool has no key until they choose one.
+- **Two tools never share a key in one place** (stage 2). The page names the other one and offers to swap.
+- **Preferences are written at once** (stage 2), with no Save. Resetting everything asks and keeps a copy.
+- **Alt and a letter opens no menu** (stage 2): in Blender those are keys of tools (Alt+G, Alt+H). F10 opens the menus, and letters look for a line in the one that is open.
 
 ## Open
 
@@ -83,6 +87,5 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
   limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
-- **Where the limits for memory and disk are kept** (stage 2). In `limits.json` in the folder of this PC, until there are preferences (piece 17).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

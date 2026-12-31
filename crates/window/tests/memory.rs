@@ -3,7 +3,7 @@
 
 mod stage;
 
-use orrastra_core::Desk;
+use orrastra_core::{Desk, Folders};
 use orrastra_scene::{Map, Node, Object, Scene, Wire};
 use stage::{Camera, Stage};
 
@@ -29,23 +29,26 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("heavy.orrastra");
     orrastra_scene::save(&heavy(), &file, None).unwrap();
-    let local = folder.path().join("local");
-    let mut s = Stage::of(Desk::open_in(Some(&local), || {}));
+    let folders = Folders {
+        person: folder.path().join("person"),
+        local: folder.path().join("local"),
+    };
+    let mut s = Stage::of(Desk::open_in(Some(folders.clone()), || {}));
     s.window
         .desk()
         .run("load_scene", [("path", file.to_str().unwrap().into())]);
     s.until(|n| n.scene.objects().len() == 2);
 
     s.click_on("Memory and Disk");
-    for (field, gb) in [("Memory limit", "0.75"), ("Disk limit", "10 GB*2")] {
+    for (field, gb) in [("Memory Limit", "0.75"), ("Disk Limit", "10 GB*2")] {
         s.click_on(field);
         s.key("Ctrl+A");
         s.write(gb);
         s.key("Return");
     }
-    s.until(|_| true);
-    let used = s.window.desk().use_now();
-    assert_eq!((used.most_memory, used.most_disk), (3 << 28, 20 << 30));
+    let limits = |desk: &Desk| (desk.use_now().most_memory, desk.use_now().most_disk);
+    let desk = s.window.desk().clone();
+    s.until(|_| limits(&desk) == (3 << 28, 20 << 30)); // a moment later
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "memory");
     // four million points of twelve bytes are 46 MB
@@ -55,7 +58,7 @@ fn a_person_sees_what_takes_the_most_and_sets_how_much_there_may_be() {
     assert_eq!((&*now.picked[0], &*now.nodes[0]), ("Big Field", "Big Field moved"));
     s.window.desk().close();
 
-    let next = Desk::open_in(Some(&local), || {});
-    assert_eq!((next.limits().memory, next.limits().disk), (3 << 28, 20 << 30));
+    let next = Desk::open_in(Some(folders), || {});
+    assert_eq!(limits(&next), (3 << 28, 20 << 30));
     next.close();
 }
