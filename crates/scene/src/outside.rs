@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use anyhow::Result;
@@ -277,6 +277,46 @@ impl Scene {
             None
         });
         all
+    }
+
+    /// Whether a file may be opened whose name nodes put together, from pieces that nobody can take for a path. Only when it lies in
+    /// the scene's folder, or when the scene names it in full somewhere, where a person sees it and where an AI is held up.
+    pub fn may_open(&self, path: &str, frame: f64) -> bool {
+        self.has_at_home(&at_frame(path, frame)) || self.names(path)
+    }
+
+    fn names(&self, path: &str) -> bool {
+        let mut found = false;
+        // code knows no files, so nobody looks for paths there
+        self.changed(&[&NO_PATHS[..], &["code"]].concat(), &mut |_, value| {
+            paths(value, &mut |named| {
+                found |= **named == *path;
+                None
+            })
+        });
+        found
+    }
+
+    /// Goes by where the file really is, whatever links and dots its name has.
+    fn has_at_home(&self, path: &str) -> bool {
+        if waits(path).is_some() {
+            return false;
+        }
+        let real = |path: &Path| path.canonicalize().ok();
+        let (Some(home), Some(file)) = (self.home().and_then(real), real(Path::new(path))) else {
+            return false;
+        };
+        // a scene that lies in the person's own folder, or above it, has everything beside it
+        let own = std::env::home_dir().and_then(|own| real(&own));
+        if home.parent().is_none() || own.is_some_and(|own| own.starts_with(&home)) {
+            return false;
+        }
+        // hidden folders hold keys, and scenes are for Orrastra alone
+        let fine = |part: Component| {
+            let name = part.as_os_str().to_string_lossy().to_lowercase();
+            !(name.starts_with('.') || name.contains(':') || name.contains(".orrastra") || name.ends_with(".orrun"))
+        };
+        file.strip_prefix(&home).is_ok_and(|rest| rest.components().all(fine))
     }
 
     /// The scene with other paths in place of these.

@@ -40,6 +40,7 @@ pub struct Shared {
     /// The card of the main window, and which others there are.
     pub cards: Cards,
     pub player: Option<Player>,
+    pub trial_failed: bool,
 }
 
 pub struct Open {
@@ -212,8 +213,10 @@ impl Open {
                 all.player = Some(Player::new(None));
             }
             if let Some(player) = all.player.as_mut().filter(|_| all.clocks.started()) {
-                if let Some(report) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {
+                if let Some(ended) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {
                     all.player = None;
+                    all.trial_failed = ended.is_err();
+                    let report = ended.unwrap_or_else(|why| format!("{why:#}"));
                     println!("{report}");
                     all.inside.report(report);
                 }

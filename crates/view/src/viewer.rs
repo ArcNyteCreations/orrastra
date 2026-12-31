@@ -133,6 +133,11 @@ struct View {
     clock: u64,
     clear: f32,
     marks: u32,
+    shift: [f32; 2],
+    share: f32,
+    hover_share: f32,
+    mean: u32,
+    no_use: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -266,6 +271,12 @@ struct Held {
     marks: Option<Image>,
     /// Whether `color` is what was drawn, or a rough picture, is known on the card only: this is how it finds out.
     gate: Option<View>,
+    /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others. Made at the first rest.
+    mean: Option<Image>,
+    /// How many pictures `mean` has. The newest is in `color`, or the next one in part.
+    many: u32,
+    /// How many of them have the line around what a click would pick now.
+    hovered: u32,
     /// What `done` shows, if it is all there.
     shows: Option<Shown>,
     /// Else what was drawn of it, by [`Pool::news`]. The same again would show the same.
@@ -273,6 +284,14 @@ struct Held {
     /// See [`Chooser::new`].
     coarse: u32,
 }
+
+/// How far beside the first one a picture is taken, in pixels: spread evenly over a pixel, however many there are.
+fn shift(picture: u32) -> [f32; 2] {
+    [0.754_877_7, 0.569_840_3].map(|step| (0.5 + picture as f32 * step).fract() - 0.5)
+}
+
+/// In place of an image, where there is none: every smaller number can be one, 0 as well.
+const ALONE: u32 = u32::MAX;
 
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
@@ -476,6 +495,63 @@ impl Viewer {
         })
     }
 
+    /// Whether the last picture of a view shows all that it should.
+    pub fn is_whole(&self, view: usize) -> bool {
+        let last = self.images.get(view).and_then(|i| i.last());
+        last.is_some_and(|h| h.shows.is_some())
+    }
+
+    /// Whether the last picture of a view still has steps along its edges, which [`Viewer::soften_part`] takes away: it is the
+    /// mean of fewer than so many.
+    pub fn has_steps(&self, view: usize, many: u32) -> bool {
+        let last = self.images.get(view).and_then(|i| i.last());
+        last.is_some_and(|h| h.shows.is_some() && h.many < many)
+    }
+
+    /// Makes the edges of a view's last picture smoother, when it is all there: takes one more, a part of a
+    /// pixel beside, and shows the mean of all. In parts as in [`Viewer::draw_part`]. That picture must not be a
+    /// rough one. Gives whether this part is drawn: if not, it has to begin with the first part again.
+    pub fn soften_part(&mut self, work: &mut Work, view: usize, part: u32, parts: u32) -> Result<bool> {
+        let last = self.images.get(view).and_then(|i| i.last());
+        let Some((many, Some(shown))) = last.map(|h| (h.many, h.shows.clone())) else {
+            return Ok(false);
+        };
+        if many == 0 && part > 0 {
+            return Ok(false); // the first parts were of a picture that is gone
+        }
+        let mut held = self.images[view].pop().expect("it is there");
+        let (size, coarse) = (held.color.size(), held.coarse);
+        let list = self.list(work, view, &shown, &mut held, size, rows(size, part, parts))?;
+        if self.settles[view].waits || held.coarse != coarse {
+            if held.coarse != coarse {
+                held.shows = None; // the pictures of a mean have to show the same shapes
+            }
+            self.images[view].push(held);
+            return Ok(false);
+        }
+        if held.many == 0 {
+            if held.mean.is_none() {
+                held.mean = Some(Image::new(&self.card, size, Format::Light)?);
+            }
+            (held.many, held.hovered) = (1, 1);
+            self.finish(work, &shown, &mut held, 1.0)?;
+            held.gate = None; // the next ones are drawn whatever the clock says
+        }
+        let beside = View {
+            shift: shift(held.many),
+            ..View::default()
+        };
+        self.pass(work, &shown, [&held.color, &held.depth], &list, part, parts, beside)?;
+        if part + 1 == parts {
+            held.many += 1;
+            held.hovered += 1;
+            let share = 1.0 / held.many as f32;
+            self.finish(work, &shown, &mut held, share)?;
+        }
+        self.images[view].push(held);
+        Ok(true)
+    }
+
     /// Has the picture of this size drawn, unless it shows this already.
     fn held(
         &mut self,
@@ -502,6 +578,9 @@ impl Viewer {
                 done: image(Format::Color)?,
                 marks: None,
                 gate: None,
+                mean: None,
+                many: 0,
+                hovered: 0,
                 shows: None,
                 partly: None,
                 coarse: 0,
@@ -511,7 +590,8 @@ impl Viewer {
         let shows = held.shows.as_ref();
         if shows.is_some_and(|s| s.same_but_hover(shown)) {
             if !shows.is_some_and(|s| s.same(shown)) {
-                self.finish(work, shown, &mut held)?;
+                held.hovered = 1;
+                self.finish(work, shown, &mut held, 0.0)?;
                 held.shows = Some(shown.clone());
             }
         } else if let Some((partly, news)) = &held.partly
@@ -524,6 +604,7 @@ impl Viewer {
                 self.thin = Some(Look::new(&self.card, true)?);
                 self.card.save_programs();
             }
+            held.many = 0;
             let whole = draw(self, work, &mut held)?;
             let waits = self.settles.get(view).is_some_and(|s| s.waits);
             held.shows = (whole && !waits).then(|| shown.clone());
@@ -800,13 +881,13 @@ impl Viewer {
         let gate = held.gate.unwrap_or_default();
         self.pass(work, shown, [&held.color, &held.depth], list, part, parts, gate)?;
         if part + 1 == parts {
-            self.finish(work, shown, held)?;
+            self.finish(work, shown, held, 0.0)?;
         }
         Ok(())
     }
 
-    /// Puts the lines around things, and softens edges.
-    fn finish(&mut self, work: &mut Work, shown: &Shown, held: &mut Held) -> Result<()> {
+    /// Puts the lines around things, and softens edges. The picture becomes such a `share` of the mean, if there is one.
+    fn finish(&mut self, work: &mut Work, shown: &Shown, held: &mut Held, share: f32) -> Result<()> {
         let size = held.color.size();
         let list = self.list_marks(work, shown, held)?;
         let some = !list.runs.is_empty();
@@ -821,6 +902,14 @@ impl Viewer {
             to: held.done.number(),
             grid: view.grid | u32::from(some) << 3,
             marks: marks.map_or(0, Image::number),
+            shift: shift(held.many.saturating_sub(1)),
+            share,
+            hover_share: 1.0 / held.hovered.max(1) as f32,
+            mean: held
+                .mean
+                .as_ref()
+                .filter(|_| held.many > 0)
+                .map_or(ALONE, Image::number),
             most,
             rough,
             clock,
@@ -847,13 +936,20 @@ impl Viewer {
         list: &Listed,
         part: u32,
         parts: u32,
-        View { most, rough, clock, .. }: View,
+        View {
+            most,
+            rough,
+            clock,
+            shift,
+            ..
+        }: View,
     ) -> Result<()> {
         let size = color.size();
         let view = View {
             most,
             rough,
             clock,
+            shift,
             ..Self::view(shown, size)
         };
         let told = Told {

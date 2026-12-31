@@ -556,6 +556,7 @@ fn call(name: &str, all: &[&Formula]) -> Result<Formula> {
         let [x, y, z] = [0, 1, 2].map(place);
         let (how, kind) = match name {
             "curl" => (RowMath::PointCurl, ValueKind::Vector),
+            "noise3" => (RowMath::PointNoise, ValueKind::Vector),
             _ => (RowMath::PointNoise, ValueKind::Number),
         };
         Ok::<Formula, anyhow::Error>(Formula::rows(how, &[&or(1, 0.0), &octaves, &seed, &x, &y, &z], kind))
@@ -616,10 +617,7 @@ fn call(name: &str, all: &[&Formula]) -> Result<Formula> {
         ("rand", _) => random(0),
         ("rand3", _) => Formula::join([0, 1, 2].map(random)),
         ("noise", _) => noise(1.0.into(), or(2, 0.0))?,
-        ("noise3", _) => {
-            let part = |k: f64| noise(1.0.into(), &or(2, 0.0) + k);
-            Formula::join([part(0.0)?, part(101.0)?, part(202.0)?])
-        }
+        ("noise3", _) => noise(1.0.into(), or(2, 0.0))?,
         ("fbm", _) => noise(or(2, 3.0), or(3, 0.0))?,
         ("curl", _) => noise(or(2, 1.0), or(3, 0.0))?,
         _ => bail!("there is no function {name:?}"),

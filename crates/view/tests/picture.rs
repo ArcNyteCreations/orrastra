@@ -68,6 +68,68 @@ fn a_picture_that_would_take_too_long_stays_rough() {
     assert_eq!(card.mistakes(), 0);
 }
 
+/// At rest a view's edges get as smooth as if every pixel had been drawn as 64 of them, and nothing moves. A line around what
+/// the mouse is on comes and goes without starting that anew.
+#[test]
+fn edges_are_smooth_at_rest() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let size = [240, 136];
+    // more than once, as images of new viewers get the places of those that are gone, the card's first one as well
+    let kinds = [("field_box", false), ("box_mesh", false), ("box_mesh", true)];
+    for (kind, flat) in kinds.repeat(3) {
+        let (parts, _) = made(&desk, &scene(shape(kind, "{}"), &PLACES), &Parts::default());
+        let mut camera = Camera::FIRST;
+        (camera.distance, camera.flat) = (12.0, flat);
+        let shown = seen(&parts, &camera);
+        let large = pixels(
+            1,
+            &mut turns,
+            &mut Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
+            &shown,
+            size.map(|s| s * 8),
+        );
+        let light = |x: u8| f64::from(x).powi(2);
+        let best: Vec<f64> = (0..(size[0] * size[1]) as usize)
+            .map(|i| {
+                let (x, y) = (i % size[0] as usize * 8, i / size[0] as usize * 8);
+                let all = (0..64).map(|k| light(large[((y + k / 8) * size[0] as usize * 8 + x + k % 8) * 4]));
+                (all.sum::<f64>() / 64.0).sqrt()
+            })
+            .collect();
+        // how many pixels are far off
+        let off = |picture: &[u8]| {
+            let all = picture.chunks(4).zip(&best).map(|(p, b)| (f64::from(p[0]) - b).abs());
+            all.filter(|off| *off > 10.0).count()
+        };
+        let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+        let first = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let mut pictures = 1;
+        while viewer.has_steps(0, 16) {
+            for part in 0..3 {
+                let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+                viewer.soften_part(&mut work, 0, part, 3).unwrap();
+                work.send().unwrap();
+            }
+            pictures += 1;
+        }
+        let smooth = viewer.picture(0).unwrap().read(&mut turns).unwrap();
+        let (before, after) = (off(&first), off(&smooth));
+        println!("{kind}, flat {flat}: {before} off, after {pictures} pictures {after}");
+        assert!(after * 5 < before, "{kind}: {before} off at first, {after} at rest");
+        let hover = Shown {
+            hover: Some(parts.all[0].object.clone()),
+            ..shown.clone()
+        };
+        let lit = pixels(1, &mut turns, &mut viewer, &hover, size);
+        assert!(lit != smooth && !viewer.has_steps(0, 16), "{kind}: it starts anew");
+        let gone = pixels(1, &mut turns, &mut viewer, &shown, size);
+        let same = gone.iter().zip(&smooth).all(|(a, b)| a.abs_diff(*b) < 2);
+        assert!(same, "{kind}: the line stays");
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// In X-ray whatever is in front lets through what is behind it, recipes, triangles and lines alike and in any order.
 #[test]
 fn xray_shows_what_is_behind() {

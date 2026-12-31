@@ -1093,7 +1093,7 @@ node	scatter	2	Points, curves and copies as nodes
 node	scatter_near	5	Plants and scatter
 node	scatter_things	5	Plants and scatter
 node	scatter_where	5	Plants and scatter
-node	scene_bone	2	Math, value and text nodes
+node	scene_bone	5	Math, value and text nodes
 node	scene_camera	2	Math, value and text nodes
 node	scene_final	2	Math, value and text nodes
 node	sculpt_extract	4	Sculpting

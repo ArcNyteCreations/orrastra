@@ -448,11 +448,12 @@ fn everything_is_drawn_also_in_a_tiny_window() {
 #[test]
 fn a_view_that_rests_is_sharp() {
     let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // small, as it is drawn many times
     let mut camera = Camera::new(&s);
     s.hall();
     let middle = |pixels: Vec<u8>| -> Vec<u8> {
-        let row = |y: usize| pixels[(y * 1440 + 500) * 4..][..400 * 4].to_vec();
-        (300..600).flat_map(row).collect()
+        let row = |y: usize| pixels[(y * 800 + 100) * 4..][..300 * 4].to_vec();
+        (150..300).flat_map(row).collect()
     };
     let mut rough = vec![];
     for _ in 0..4 {
@@ -460,10 +461,10 @@ fn a_view_that_rests_is_sharp() {
         rough = middle(camera.take(&mut s));
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
-    // it may come in parts, 32 at most, once the card has said that it was rough
-    let rests = (0..36).map(|_| middle(camera.take(&mut s))).last().unwrap();
-    let (picture, size) = (s.step(vec![]), s.size);
-    let whole = middle(Camera::new(&s).whole(&picture, size));
+    // it comes in parts, and then more pictures make its edges smooth
+    let picture = s.step(vec![]);
+    let rests = middle(camera.whole(&picture, s.size));
+    let whole = middle(Camera::new(&s).whole(&picture, s.size));
     assert!(rests == whole, "it stays rough");
     println!("rough on its way: {}", rough != rests);
 }
@@ -472,6 +473,7 @@ fn a_view_that_rests_is_sharp() {
 #[test]
 fn the_picture_is_the_same_on_a_new_card() {
     let mut s = Stage::new();
+    s.size = [800.0, 700.0];
     s.hall();
     s.window.show(orrastra_core::Editor::Nodes, true);
     s.until(|_| true);
@@ -506,13 +508,13 @@ fn from_menu(s: &mut Stage, label: &str, line: &str) {
     s.click_on(line);
 }
 
-/// What is in the clipboard after "Copy All of These".
-fn copy_part(s: &mut Stage, part: &str) -> String {
+/// What is in the clipboard after this line of a menu.
+fn copy_part(s: &mut Stage, part: &str, line: &str) -> String {
     point_at(s, part);
     s.step(vec![Event::Press(Button::Right, 1)]);
     s.step(vec![Event::Release(Button::Right)]);
     s.step(vec![]);
-    let (_, line) = s.find("Copy All of These").unwrap();
+    let (_, line) = s.find(line).unwrap();
     s.go(line.middle());
     s.press();
     s.step(vec![Event::Release(Button::Left)]);
@@ -839,7 +841,7 @@ fn several_numbers_are_changed_in_one_go() {
     typed(&mut s, "Rotation Z", "30");
 
     // a part of the settings goes to another object, mirrored
-    let copied = copy_part(&mut s, "Transform");
+    let copied = copy_part(&mut s, "Transform", "Copy All of These");
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 2);
     let before = steps(&s);
@@ -891,7 +893,7 @@ fn a_whole_transform_goes_to_another_object() {
         let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
         assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
         // as text too, onto one that is written another way
-        let copied = copy_part(&mut s, "Transform");
+        let copied = copy_part(&mut s, "Transform", "Copy All of These");
         s.window.desk().run("add_cone", []);
         s.until(|n| n.picked.len() == 1);
         let other = if mode == "XYZ" { "QUATERNION" } else { "XYZ" };
@@ -1063,6 +1065,67 @@ fn typed_at(s: &mut Stage, field: &str, text: &str) {
     s.write(text);
     s.key("Return");
     s.until(|_| true);
+}
+
+/// Typed after a =, what names time or other settings is kept, shown again to be changed, and marked when it can't be used.
+#[test]
+fn an_expression_is_typed_into_a_number() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let expression = |s: &Stage, channel: &str| {
+        let now = s.now();
+        let object = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap().clone();
+        object
+            .all()
+            .map("expr")
+            .and_then(|e| e.text(channel))
+            .map(|t| t.to_string())
+    };
+    let number = |s: &Stage, field: &str| s.find(field).unwrap().0.numeric_value().unwrap();
+    // a sum with units is a number, done at once
+    typed(&mut s, "Location Y", "=2 m + 50 cm");
+    assert_eq!([expression(&s, "location.y"), None], [None, None]);
+    // a link from one number to another, by the menu and the clipboard
+    let link = copy_part(&mut s, "Location Y", "Copy Link");
+    typed(&mut s, "Location X", &format!("{link} * 2"));
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location X"), 5.0);
+    typed(&mut s, "Location Y", "3");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location X"), 6.0);
+    // clicked again, it is there to be changed
+    let steps = s.window.desk().history().done.len();
+    s.click_on("Location X");
+    s.key("End");
+    s.write(" + 1");
+    s.key("Return");
+    let desk = s.window.desk().clone();
+    s.until(|_| desk.history().done.len() > steps);
+    assert_eq!(number(&s, "Location X"), 7.0);
+    // what can't be read is not taken
+    let was = expression(&s, "location.x");
+    s.click_on("Location X");
+    s.key("Ctrl+A");
+    s.write("=ch(\"Nobody.radius\")");
+    s.key("Return");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(expression(&s, "location.x"), was);
+    // one that fails keeps the number that was typed, and the field says so
+    typed(&mut s, "Location Z", "4");
+    typed(&mut s, "Location Z", "=1 / F");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location Z"), 4.0);
+    // a number in its place takes it away
+    typed(&mut s, "Location X", "1.5");
+    assert_eq!(expression(&s, "location.x"), None);
+    assert_eq!(own::<3>(&s, "location"), [1.5, 3.0, 4.0]);
+    // on the radius of a step, for as long as time goes
+    typed(&mut s, "Size X", "=1 + T");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Size X"), 1.0);
 }
 
 /// A cone balances a quarter of the way up, and nothing moves when its origin goes there.

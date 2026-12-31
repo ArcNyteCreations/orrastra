@@ -74,6 +74,12 @@ wrong way costs a reader more than no name at all.
 | record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
+| expression, `nodes::Expression` | A sum typed into a setting, that gives its number at any moment | A formula, which has a number for every row |
+| says, `ui::Says` | What an expression on a number says it is, and why it can't if it is broken | |
+| thing, `nodes::Thing` | What has settings an expression can be on or read: a node or an object | |
+| link | An expression that only reads one other setting, `=ch("Ball.radius")` | A wire between nodes |
+| Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
+| look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
@@ -157,6 +163,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
+| `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
 | `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
 | `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |
