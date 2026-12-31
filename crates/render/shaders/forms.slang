@@ -3,49 +3,31 @@
 // only find the boxes.
 module forms;
 import field;
-import paths;
-import subject;
+import shapes;
 import plain;
+import recipe;
+import round;
 
-struct Round { float4 x, y, z, numbers; };
-
-float round_value(Round* r, uint kind, float3 p)
+// One line a kind that is marched, here and in `form_facing`. The others are in plain.slang.
+Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
 {
-    p = float3(dot(p, r.x.xyz), dot(p, r.y.xyz), dot(p, r.z.xyz));
-    float2 q = float2(length(p.xy), p.z);
-    float a = r.numbers.x, b = r.numbers.y, h = r.numbers.z;
-    if (kind == TORUS) return length(float2(q.x - a, q.y)) - b;
-    float2 k1 = float2(b, h), k2 = float2(b - a, 2 * h);
-    float2 ca = float2(q.x - min(q.x, q.y < 0 ? a : b), abs(q.y) - h);
-    float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
-    return (cb.x < 0 && ca.y < 0 ? -1 : 1) * sqrt(min(dot(ca, ca), dot(cb, cb)));
-}
-
-// What this path cost by now. All a ray does counts, places where nothing is as well: a work must end in time whatever it meets.
-public uint spent() { return solids + looks; }
-
-Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
-{
-    Round* r = (Round*)f.field.steps;
-    uint before = spent();
-    float far = 0.0;
-    for (uint i = 0; i < looks_most && spent() - before < solids_most; i++)
+    switch (f.kind)
     {
-        looks++;
-        float d = round_value(r, f.kind, from + way * far);
-        if (d < max(1.0e-3, 0.1 * (wide + cone * far))) return { far < most ? MET : PASSED, far, 0 };
-        far += d;
-        if (far >= most) return { PASSED, far, 0 };
+        case RECIPE: return march_recipe(f, from, way, most, wide, cone, looks_most, solids_most);
+        case CONE: case TORUS: return march_round(f, from, way, most, wide, cone, looks_most, solids_most);
+        default: return { PASSED, most, 0 };
     }
-    return { PAUSED, far, 0 };
 }
 
-float3 round_facing(Form* f, float3 p)
+// `way`: how the ray came that met it. At a crease that picks the side.
+float3 form_facing(Form* f, float3 p, float3 way)
 {
-    Round* r = (Round*)f.field.steps;
-    float2 k = float2(1, -1) * 0.05;
-    return normalize(k.xyy * round_value(r, f.kind, p + k.xyy) + k.yyx * round_value(r, f.kind, p + k.yyx)
-                     + k.yxy * round_value(r, f.kind, p + k.yxy) + k.xxx * round_value(r, f.kind, p + k.xxx));
+    switch (f.kind)
+    {
+        case RECIPE: return recipe_facing(f, p, way);
+        case CONE: case TORUS: return round_facing(f, p);
+        default: return -way;
+    }
 }
 
 // A ray in a form's own space, counted from where it comes into the box: far from 0 a card's numbers are too rough.
@@ -72,7 +54,7 @@ Inner inner(Thing t, Form* f, Asked a)
 
 // Looks for a thing in its box, no farther than `most`, and from `reached` on when it was there before. All are the ray's own lengths.
 // What it finds nearer than `most` depends on the ray and the thing alone.
-public Marched meet_thing(Subject* s, uint thing, Asked a, float most, float reached, uint looks_most, uint solids_most)
+public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, float reached, uint looks_most, uint solids_most)
 {
     Thing t = thing_at(s, thing, a.time);
     Form* f = s.forms + t.form;
@@ -81,9 +63,7 @@ public Marched meet_thing(Subject* s, uint thing, Asked a, float most, float rea
     i.leave = min(i.leave, most * i.scale * 1.000001 + 1.0e-3);
     if (i.enter >= i.leave) return { PASSED, most, 0 };
     float wide = (a.wide + a.grows * i.enter / i.scale) * t.least, grows = a.grows * t.least / i.scale;
-    Marched m = f.kind == RECIPE
-        ? march_some(f.field, i.from, i.way, 0.0, i.leave - i.enter, wide, grows, looks_most, solids_most)
-        : march_round(f, i.from, i.way, i.leave - i.enter, wide, grows, looks_most, solids_most);
+    Marched m = march_form(f, i.from, i.way, i.leave - i.enter, wide, grows, looks_most, solids_most);
     m.far = (i.enter + m.far) / i.scale;
     return m;
 }
@@ -97,7 +77,7 @@ public struct Touched
     public float off;            // how far from it another ray has to start, not to meet the same place again
 };
 
-public Touched touched(Subject* s, Asked a, Met m)
+public Touched touched(Shapes* s, Asked a, Met m)
 {
     Thing t = thing_at(s, m.thing, a.time);
     Form* f = s.forms + t.form;
@@ -105,7 +85,7 @@ public Touched touched(Subject* s, Asked a, Met m)
     if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off); return o; }
     Inner i = inner(t, f, a);
     o.own = i.from + i.way * (m.far * i.scale - i.enter);
-    float3 up = f.kind == RECIPE ? facing(f.field, o.own, i.way) : round_facing(f, o.own);
+    float3 up = form_facing(f, o.own, i.way);
     up = t.back[0] * up.x + t.back[1] * up.y + t.back[2] * up.z;
     float long_ = length(up);
     // no number that isn't one gets any farther: then it faces the eye

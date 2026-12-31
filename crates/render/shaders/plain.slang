@@ -6,8 +6,11 @@
 // Lines and dots are round, and as thick as so many pixels wherever they are: their radius grows with how far a place is from the
 // picture's eye. It has nothing to do with the ray, so whatever ray comes, it meets the same form.
 module plain;
+import cost;
 import field;
+import material;
 import paths;
+import shapes;
 import subject;
 
 struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat
@@ -88,7 +91,7 @@ float3 by(Out o, float3 v) { return float3(dot(o.rows[0], v), dot(o.rows[1], v),
 // A line between two places in the world, or a dot where both are the same.
 struct Wire { float3 a, b; float times; };
 
-float thick(Subject* s, float times, float far) { return times * (s.wire_wide + s.wire_grows * far); }
+float thick(Shapes* s, float times, float far) { return times * (s.wire_wide + s.wire_grows * far); }
 
 Wire wire(Plain* m, uint kind, uint i, Out o, float3 at)
 {
@@ -97,7 +100,7 @@ Wire wire(Plain* m, uint kind, uint i, Out o, float3 at)
 }
 
 // Where a ray comes in, and which place of the line is the middle there. A ray that starts inside passes.
-bool meet_wire(Subject* s, Wire w, float3 from, float3 way, out float far, out float3 middle)
+bool meet_wire(Shapes* s, Wire w, float3 from, float3 way, out float far, out float3 middle)
 {
     far = 0.0;
     middle = w.a;
@@ -133,12 +136,19 @@ bool meet_wire(Subject* s, Wire w, float3 from, float3 way, out float far, out f
 
 float3 wider_by(Thing t, float r) { return r * float3(length(t.back[0]), length(t.back[1]), length(t.back[2])); }
 
-// Goes through a form from its box `at` on, past `most` boxes at the most, and puts what is nearer into `met`. True once it is done.
-public bool meet_plain(Subject* s, uint page, uint thing, Asked a, inout Met met, inout uint at, uint most)
+// Whether what a shadow's ray met is the end of it.
+public bool ends_at(Subject* subject, Asked a, Met met)
 {
+    return a.any && met.thing != NONE && is_solid(subject.materials, material_of(&subject.shapes, met));
+}
+
+// Goes through a form from its box `at` on, past `most` boxes at the most, and puts what is nearer into `met`. True once it is done.
+public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout Met met, inout uint at, uint most)
+{
+    Shapes* s = &subject.shapes;
     Thing t = thing_at(s, thing, a.time);
     Form* f = s.forms + t.form;
-    Plain* m = (Plain*)f.field.steps;
+    Plain* m = (Plain*)f.data;
     uint kind = f.kind;
     bool round_ = kind != TRIANGLES;
     float times = kind == DOTS ? DOT : 1.0;
@@ -151,7 +161,7 @@ public bool meet_plain(Subject* s, uint page, uint thing, Asked a, inout Met met
     Out o = outward(t);
     for (uint i = 0; i < most; i++)
     {
-        float last = min(e.leave, met.far * e.scale) - e.enter;
+        float last = min(e.leave, looks_to(a, met) * e.scale) - e.enter;
         if (at >= m.boxes_many || !(last >= -1.0e-6 * abs(e.enter))) return true;
         looks++;
         Inside* box = m.boxes + at;
@@ -172,8 +182,11 @@ public bool meet_plain(Subject* s, uint page, uint thing, Asked a, inout Met met
                                  : meet_triangle(m, first + k, e.from, slant, far, unused);
             if (!is_met || !(far >= 0.0)) continue;
             far = round_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
-            if (far < met.far || (far == met.far && thing < met.thing)) met = { far, page, thing, first + k, 0 };
-            if (a.any && met.thing != NONE) return true;
+            if (!(far < looks_to(a, met)) && !is_nearer(far, thing, met)) continue;
+            Met now = { far, page, thing, first + k, 0 };
+            bool ends = ends_at(subject, a, now);
+            if (ends || is_nearer(far, thing, met)) met = now;
+            if (ends) return true;
         }
         at = box.past;
     }
@@ -181,25 +194,25 @@ public bool meet_plain(Subject* s, uint page, uint thing, Asked a, inout Met met
 }
 
 // How far away a triangle is that the ray hardware met: its own number is another one in the last digits than ours.
-public float triangle_far(Subject* s, uint thing, uint triangle, Asked a, float found)
+public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found)
 {
     Thing t = thing_at(s, thing, a.time);
     Form* f = s.forms + t.form;
     Entered e = entered(t, f, a, 0.0);
     float far;
     float3 part;
-    meet_triangle((Plain*)f.field.steps, triangle, e.from, slanted(e.way), far, part);
+    meet_triangle((Plain*)f.data, triangle, e.from, slanted(e.way), far, part);
     far = (e.enter + far) / e.scale;
     // hardly a triangle at all, or seen along its plane
     return abs(far - found) <= 1.0e-3 * found ? far : found;
 }
 
 // The place where a ray met one of them: what Touched in forms.slang holds.
-public void touch_plain(Subject* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off)
+public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off)
 {
     Thing t = thing_at(s, met.thing, a.time);
     Form* f = s.forms + t.form;
-    Plain* m = (Plain*)f.field.steps;
+    Plain* m = (Plain*)f.data;
     at = a.from + a.way * met.far;
     // where it is is as exact as the numbers around here
     float rough = 8.0e-7 * max(met.far, max(abs(at.x), max(abs(at.y), abs(at.z))));

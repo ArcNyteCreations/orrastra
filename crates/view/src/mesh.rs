@@ -3,7 +3,7 @@ use anyhow::Result;
 use orrastra_field::{Tree, V3, add, cross, dot, scale, sub};
 
 pub use orrastra_render::Point as MeshPoint;
-use orrastra_render::{Form, Kind};
+use orrastra_render::{Form, Kind, Plain};
 
 use crate::body::{Beam, Seen};
 
@@ -123,7 +123,7 @@ impl Mesh {
 
     /// What the picture engine makes of it.
     pub(crate) fn form(&self) -> Option<Form> {
-        let kind = match self.kind {
+        let kind: fn(Plain) -> Kind = match self.kind {
             MeshKind::Triangles => Kind::Triangles,
             MeshKind::Lines => Kind::Lines,
             MeshKind::Dots => Kind::Dots,

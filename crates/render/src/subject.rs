@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a render shows, as plain numbers: whoever has a scene makes one of these from it.
+//!
+//! **Light and color.** All colors and lights are linear, with the primaries of Rec. 709 and D65 as white. Light along a ray is in watts for
+//! each square meter and unit of solid angle, as in Blender, and 1.0 is what a screen shows as white at exposure 0. So a white matte surface
+//! under a [`Subject::sky`] of 1 comes out as 1, and so does one that faces a [`Sun`] of pi. Middle gray is 0.18. Nothing is held to what a
+//! screen can show: light may be any number from 0 up, and a color outside of Rec. 709 has parts below 0, which light in the engine can't
+//! have (`give` in shaders/engine.slang counts it as bad), so a wider space would be a change of these primaries here and in the step to the
+//! screen. Sums count in steps of a millionth of 1.0 (rounded by chance, so nothing dimmer is lost), and one path gives 16 million at most.
 
 use std::sync::Arc;
 
@@ -15,26 +22,26 @@ pub type Rows = [[f64; 4]; 3];
 #[derive(Clone, Debug)]
 pub struct Form {
     pub kind: Kind,
-    /// The steps of a recipe with their points ([`Recipe::packed`]), or the one that says what a cone or a torus is like.
-    pub steps: Arc<[Packed]>,
-    /// How many of them are steps.
-    pub many: u32,
-    pub cells: Cells,
     /// The box around it. It should be 100 to 1,000 units long: then the card's numbers are fine enough for it.
     pub low: V3,
     pub high: V3,
-    /// Of triangles, lines and dots, which have no steps: [`Form::plain`].
-    pub plain: Option<Plain>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Each with what it alone needs.
+#[derive(Clone, Debug)]
 pub enum Kind {
-    Recipe,
-    Cone,
-    Torus,
-    Triangles,
-    Lines,
-    Dots,
+    Recipe {
+        /// The steps with their points ([`Recipe::packed`]), and how many of them are steps.
+        steps: Arc<[Packed]>,
+        many: u32,
+        cells: Cells,
+    },
+    Cone(Packed),
+    Torus(Packed),
+    /// These three come from [`Form::plain`].
+    Triangles(Plain),
+    Lines(Plain),
+    Dots(Plain),
 }
 
 impl Form {
@@ -46,13 +53,13 @@ impl Form {
         let mut steps = recipe.packed()?;
         recipe.speed_up(&mut steps);
         Ok(Some(Form {
-            kind: Kind::Recipe,
-            steps: steps.into(),
-            many: recipe.steps.len() as u32,
-            cells,
+            kind: Kind::Recipe {
+                steps: steps.into(),
+                many: recipe.steps.len() as u32,
+                cells,
+            },
             low,
             high,
-            plain: None,
         }))
     }
 }
@@ -79,9 +86,9 @@ pub struct Material {
 pub struct Sun {
     /// The way to it.
     pub to: [f64; 3],
-    /// What falls on a surface that faces it.
+    /// What falls on a surface that faces it, in watts for each square meter.
     pub light: V3,
-    /// How wide it is in the sky, in degrees. The real one is 0.53.
+    /// How wide it is in the sky, in degrees. The real one is 0.53. Never less than a hundredth.
     pub wide: f64,
 }
 

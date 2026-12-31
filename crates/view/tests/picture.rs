@@ -11,7 +11,7 @@ use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, h
 use orrastra_field::Gauge;
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Data, Time, Wrong};
-use orrastra_render::{Kind, Limits, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Limits, Quality, Tracer, View};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, HOLD, Parts, Region, Shown, Surfaces, Viewer, reach, small};
 
@@ -1378,9 +1378,9 @@ fn the_picture_engine_shows_the_same() {
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
         let subject = parts.subject();
-        let kinds: Vec<_> = subject.forms.iter().map(|f| f.kind).collect();
-        assert!(!kinds.contains(&Kind::Recipe), "{name}: {kinds:?}");
-        assert_eq!(kinds.len(), if name == "faces" { 2 } else { 1 }, "{name}: {kinds:?}");
+        let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
+        assert!(!subject.forms.iter().any(marched), "{name}");
+        assert_eq!(subject.forms.len(), if name == "faces" { 2 } else { 1 }, "{name}");
         for (distance, flat) in [(9.0, false), (1.0, false), (9.0, true)] {
             let camera = Camera {
                 target: [0.0, 0.0, 0.3],
@@ -1412,7 +1412,8 @@ fn the_picture_engine_shows_the_same() {
                 let (far, part) = parts.hit(from, way, camera.wide(wide * 2.0 / h))?;
                 let place = |k: usize| from[k] + way[k] * far - at[k];
                 let depth = -(0..3).map(|k| place(k) * axes[2][k]).sum::<f64>();
-                Some((parts.places[&part.object], depth))
+                // from where its rays start
+                Some((parts.places[&part.object], depth + view.flat.unwrap_or(0.0)))
             };
             let (mut all, mut met, mut same) = (0, 0, 0);
             for (i, given) in given.iter().enumerate() {

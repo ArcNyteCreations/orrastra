@@ -3,7 +3,7 @@
 //! one along a single stretch.
 
 use orrastra_field::Packed;
-use orrastra_render::{Given, Subject, View};
+use orrastra_render::{Given, Kind, Subject, View};
 
 type P = [f64; 3];
 
@@ -30,7 +30,10 @@ fn dot(a: P, b: P) -> f64 {
 impl Exact {
     pub fn of(subject: &Subject) -> Exact {
         let solids = subject.forms.iter().map(|form| {
-            let steps = &form.steps[..form.many as usize];
+            let Kind::Recipe { steps, many, .. } = &form.kind else {
+                panic!("only recipes")
+            };
+            let steps = &steps[..*many as usize];
             let one = |s: &Packed| {
                 let bits = s[0][3].to_bits();
                 let v = |r: usize| [s[r][0], s[r][1], s[r][2]].map(f64::from);

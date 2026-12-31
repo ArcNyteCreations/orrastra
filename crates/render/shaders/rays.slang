@@ -3,7 +3,10 @@
 // taken up again. So a ray that is too much for one go starts anew in our own walk.
 module rays;
 import field;
+import cost;
 import paths;
+import shapes;
+import material;
 import subject;
 import forms;
 import plain;
@@ -14,18 +17,23 @@ static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 
 public struct Hardware : IWalk
 {
-    // The hardware goes through triangles by itself. True when the nearest it knows of is one, which is then in `met`.
-    static bool triangle(Subject* s, Asked a, RayQuery<RAY_FLAG_NONE> query, uint page, inout Met met)
+    // The hardware goes through triangles by itself. True when the nearest it knows of is one, and nearer than all else: then it is in `met`.
+    // It takes them all as solid. Triangles with a material that is not must be told to it as such, and come as candidates of their own.
+    static bool triangle(Subject* subject, Asked a, RayQuery<RAY_FLAG_NONE> query, uint page, inout Met met)
     {
         if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+        Shapes* s = &subject.shapes;
         uint thing = s.pages[page].first_thing + query.CommittedInstanceID(), triangle = query.CommittedPrimitiveIndex();
-        if (met.thing == thing && met.box == triangle) return true;
-        met = { triangle_far(s, thing, triangle, a, query.CommittedRayT()), page, thing, triangle, 0 };
+        if (met.page == page && met.thing == thing && met.box == triangle) return true;
+        Met now = { triangle_far(s, thing, triangle, a, query.CommittedRayT()), page, thing, triangle, 0 };
+        if (!ends_at(subject, a, now) && !is_nearer(now.far, thing, met)) return false;
+        met = now;
         return true;
     }
 
-    public static bool meet(Subject* s, Asked a, out Met met, out Stand stand)
+    public static bool meet(Subject* subject, Asked a, out Met met, out Stand stand)
     {
+        Shapes* s = &subject.shapes;
         stand = START;
         met = nothing(a.far);
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
@@ -47,12 +55,12 @@ public struct Hardware : IWalk
                 bool is_left = i == 0 || enter > last || (enter == last && k > last_page);
                 if (enter <= leave + 1.0e-6 * abs(leave) && is_left && enter < next) { next = enter; page = k; }
             }
-            if (page == NONE || next > met.far) break;
+            if (page == NONE || next > looks_to(a, met)) break;
             last = next;
             last_page = page;
             uint first = s.pages[page].first_thing;
             RayQuery<RAY_FLAG_NONE> query;
-            RayDesc ray = { a.from, a.near, a.way, met.far };
+            RayDesc ray = { a.from, a.near, a.way, looks_to(a, met) };
             query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, 0xff, ray);
             while (query.Proceed())
             {
@@ -64,34 +72,38 @@ public struct Hardware : IWalk
                     met = nothing(a.far);
                     return false;
                 }
-                if (triangle(s, a, query, page, met)) unsure = false;
+                if (triangle(subject, a, query, page, met)) unsure = false;
                 if (is_plain(s.forms[thing_at(s, thing, a.time).form].kind))
                 {
                     Met was = met;
                     uint at = 0;
-                    if (!meet_plain(s, page, thing, a, met, at, 4 * PLAIN_BOXES)) unseen = true;
-                    if (met.thing != thing || (was.thing == thing && was.far == met.far)) continue;
-                    if (a.any) { query.Abort(); return true; }
+                    if (!meet_plain(subject, page, thing, a, met, at, 4 * PLAIN_BOXES)) unseen = true;
+                    if (ends_at(subject, a, met)) { query.Abort(); return true; }
+                    if (a.any || met.thing != thing || (was.thing == thing && was.far == met.far)) continue;
                     unsure = false;
                     query.CommitProceduralPrimitiveHit(met.far);
                     continue;
                 }
-                Marched m = meet_thing(s, thing, a, met.far, -1.0, MARCH_LOOKS, MARCH_SOLIDS);
-                if (m.how == PASSED || !is_nearer(m.far, thing, met)) continue;
+                Marched m = meet_thing(s, thing, a, looks_to(a, met), -1.0, MARCH_LOOKS, MARCH_SOLIDS);
+                if (m.how == PASSED) continue;
+                Met now = { m.far, page, thing, 0, m.step };
                 if (a.any)
                 {
                     if (m.how == PAUSED) { unsure = true; continue; }
-                    met = { m.far, page, thing, 0, m.step };
+                    bool ends = is_solid(subject.materials, material_of(s, now));
+                    if (ends || is_nearer(m.far, thing, met)) met = now;
+                    if (!ends) continue;
                     query.Abort();
                     return true;
                 }
-                met = { m.far, page, thing, 0, m.step };
+                if (!is_nearer(m.far, thing, met)) continue;
+                met = now;
                 unsure = m.how == PAUSED;
                 query.CommitProceduralPrimitiveHit(m.far);
             }
-            if (triangle(s, a, query, page, met))
+            if (triangle(subject, a, query, page, met))
             {
-                if (a.any) return true;
+                if (ends_at(subject, a, met)) return true;
                 unsure = false;
             }
         }

@@ -3,8 +3,10 @@
 // ray is a slow one, so none keeps quick ones waiting.
 import random;
 import paths;
+import cost;
+import shapes;
+import material;
 import subject;
-import forms;
 import walk;
 import bounce;
 import engine;
@@ -27,18 +29,36 @@ void slow(uint i : SV_DispatchThreadID)
         ShadowRay* r = e.shadows + path;
         float2 wide = unpack_wide(r.wide);
         Asked a = { r.from, unpack_way(r.way), 0.0, r.far, wide.x, wide.y, float(r.time_wave & 0xffff) / 65535.0, true };
-        Met met = nothing(r.far);
+        Met met = { p.far, p.page, p.thing, p.box, p.step };
         Stand stand = { r.at, r.reached };
         bool done = walk(s, a, met, stand, BOXES, SOLIDS);
         InterlockedAdd(e.counts.slow_spent, spent());
-        if (!done)
+        bool goes = done && met.thing != NONE && !is_solid(s.materials, material_of(&s.shapes, met));
+        if (goes)
         {
+            float3 light = r.light;
+            goes = goes_through(s, a, met, light);
+            r.light = light;
+            r.from = a.from;
+            r.far = a.far;
+            r.wide = pack_wide(float2(a.wide, a.grows));
+            stand = START;
+            met = nothing(a.far);
+        }
+        if (!done || goes)
+        {
+            Path held = *p;
+            found(held, met);
+            *p = held;
             r.at = stand.at;
             r.reached = stand.reached;
             put_slow(e, path);
             return;
         }
         if (met.thing == NONE) give(e, r.pixel, sample_of(r.sample_sum), bounce_of(r.sample_sum), r.sample_sum >> 24, r.light);
+        Path held = *p;
+        found(held, nothing(ENDLESS));
+        *p = held;
         bool last = (p.sample_state & LAST) != 0;
         p.sample_state &= ~(SHADOW | LAST);
         if (last) end(e, path, p.pixel);

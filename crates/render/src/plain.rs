@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use orrastra_field::{Cells, Tree, V3};
+use orrastra_field::{Tree, V3};
 
 use orrastra_gpu::{Buffer, Card, TriangleTree, Triangles, Turns};
 
@@ -65,63 +65,65 @@ pub struct Plain {
 }
 
 impl Kind {
-    /// Corners of each triangle, line or dot. 0 for what is marched.
-    pub(crate) fn corners(self) -> usize {
+    /// What it is made of, unless it is marched.
+    fn plain(&self) -> Option<&Plain> {
         match self {
-            Kind::Triangles => 3,
-            Kind::Lines => 2,
-            Kind::Dots => 1,
-            _ => 0,
+            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) => Some(p),
+            _ => None,
         }
     }
 
-    pub(crate) fn is_wire(self) -> bool {
-        matches!(self, Kind::Lines | Kind::Dots)
+    pub(crate) fn is_wire(&self) -> bool {
+        matches!(self, Kind::Lines(_) | Kind::Dots(_))
     }
 }
 
 impl Form {
-    /// Triangles, lines or dots between points, with a tree of the box around each. `None` when there is nothing of it.
-    pub fn plain(kind: Kind, points: &[Point], corners: &[u32], tree: &Tree) -> Result<Option<Form>> {
-        let (each, boxes) = (kind.corners(), tree.steps());
-        ensure!(
-            each > 0 && corners.len() == each * tree.items().len() && tree.items().len() < 1 << 29,
-            "the tree is of something else"
-        );
+    /// Triangles, lines or dots between points, with a tree of the box around each. `kind` is the one of [`Kind`] it is to be. `None`
+    /// when there is nothing of it.
+    pub fn plain(kind: fn(Plain) -> Kind, points: &[Point], corners: &[u32], tree: &Tree) -> Result<Option<Form>> {
+        let (items, boxes) = (tree.items(), tree.steps());
+        let Some(all) = boxes.first() else {
+            ensure!(corners.is_empty(), "the tree is of something else");
+            return Ok(None);
+        };
         ensure!(
             corners.iter().all(|c| (*c as usize) < points.len()),
             "a corner is at a point that isn't there"
         );
-        let Some(all) = boxes.first() else { return Ok(None) };
         let long = (0..3).map(|k| all.high[k] - all.low[k]).fold(0.0, f32::max);
         if !long.is_finite() {
             return Ok(None);
         }
         // a flat one still has an inside for a ray to come into
         let more = long * 1e-4 + 1e-3;
-        let corners = tree.items().iter().flat_map(|i| &corners[*i as usize * each..][..each]);
         let inside = |b: &orrastra_field::TreeStep| Inside {
             low: b.low,
             past: b.past,
             high: b.high,
             items: if b.many == 0 { 0 } else { b.first << 3 | b.many },
         };
+        let each = corners.len() / items.len();
+        let sorted = items.iter().flat_map(|i| &corners[*i as usize * each..][..each]);
+        let kind = kind(Plain {
+            points: points.into(),
+            corners: sorted.copied().collect(),
+            boxes: boxes.iter().map(inside).collect(),
+        });
+        let right = match kind {
+            Kind::Triangles(_) => 3,
+            Kind::Lines(_) => 2,
+            Kind::Dots(_) => 1,
+            _ => 0,
+        };
+        ensure!(
+            each == right && corners.len() == each * items.len() && items.len() < 1 << 29,
+            "the tree is of something else"
+        );
         Ok(Some(Form {
             kind,
-            steps: [].into(),
-            many: 0,
-            cells: Cells {
-                low: [0.0; 3],
-                size: 1.0,
-                count: [0; 3],
-            },
             low: all.low.map(|x| x - more),
             high: all.high.map(|x| x + more),
-            plain: Some(Plain {
-                points: points.into(),
-                corners: corners.copied().collect(),
-                boxes: boxes.iter().map(inside).collect(),
-            }),
         }))
     }
 }
@@ -129,8 +131,8 @@ impl Form {
 /// What the card has of all plain forms of a subject.
 #[derive(Default)]
 pub(crate) struct PlainThere {
-    /// For each form of the subject that is plain: where it lies.
-    pub at: Vec<Option<u64>>,
+    /// For each form of the subject where its record lies, if it is plain.
+    pub at: Vec<u64>,
     /// And if it is triangles that the ray hardware knows.
     pub trees: Vec<Option<TriangleTree>>,
     held: Vec<Buffer>,
@@ -138,10 +140,10 @@ pub(crate) struct PlainThere {
 
 impl PlainThere {
     pub fn new(card: &Arc<Card>, turns: &mut Turns, forms: &[Arc<Form>]) -> Result<PlainThere> {
-        let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.plain.as_ref()).collect();
+        let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.kind.plain()).collect();
         if plain.is_empty() {
             return Ok(PlainThere {
-                at: vec![None; forms.len()],
+                at: vec![0; forms.len()],
                 trees: forms.iter().map(|_| None).collect(),
                 held: vec![],
             });
@@ -174,13 +176,13 @@ impl PlainThere {
         let mut tables = tables.iter().enumerate();
         for (i, form) in forms.iter().enumerate() {
             trees.push(None);
-            let Some(plain) = &form.plain else {
-                at.push(None);
+            let Some(plain) = form.kind.plain() else {
+                at.push(0);
                 continue;
             };
             let (number, table) = tables.next().expect("one for each");
-            at.push(Some(table_at(number)));
-            if form.kind == Kind::Triangles && card.asks_rays() {
+            at.push(table_at(number));
+            if matches!(form.kind, Kind::Triangles(_)) && card.asks_rays() {
                 triangles.push((
                     i,
                     Triangles {
@@ -226,7 +228,7 @@ pub(crate) struct Wires {
 }
 
 impl Wires {
-    /// A dot is so much thicker than a line: `DOT` in shaders/subject.slang.
+    /// A dot is so much thicker than a line: `DOT` in shaders/shapes.slang.
     const DOT: f32 = 1.5;
 
     /// A line is two pixels wide, and a little more in a large picture.

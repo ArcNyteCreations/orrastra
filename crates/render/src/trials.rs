@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use orrastra_field::{Edge, Join, Outline, Place, Recipe, Solid, Step, Tree, V3};
 
-use crate::plain::Point;
+use crate::plain::{Plain, Point};
 use crate::subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
 
 /// A block around its middle, from half its sides.
@@ -39,10 +39,14 @@ pub fn recipe(solids: &[(Solid, Join)]) -> Recipe {
     }
 }
 
-/// Triangles, lines or dots, each with a facing of its points or none.
-pub fn plain(kind: Kind, points: &[(V3, Option<V3>)], corners: &[u32]) -> Result<Form> {
+/// Triangles, lines or dots, by the points of each. A point has a facing or none.
+pub fn plain<const EACH: usize>(
+    kind: fn(Plain) -> Kind,
+    points: &[(V3, Option<V3>)],
+    corners: &[[u32; EACH]],
+) -> Result<Form> {
     let points: Vec<Point> = points.iter().map(|(at, up)| Point::new(*at, *up)).collect();
-    let boxes = corners.chunks(kind.corners()).map(|all| {
+    let boxes = corners.iter().map(|all| {
         let all = all.iter().map(|c| points[*c as usize].at);
         all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
             [
@@ -52,7 +56,7 @@ pub fn plain(kind: Kind, points: &[(V3, Option<V3>)], corners: &[u32]) -> Result
         })
     });
     let tree = Tree::new(&boxes.collect::<Vec<_>>(), &|| Ok(()))?;
-    Form::plain(kind, &points, corners, &tree)?.context("nothing of it")
+    Form::plain(kind, &points, corners.as_flattened(), &tree)?.context("nothing of it")
 }
 
 /// A ball of triangles, `around` of them from one side to the other.
@@ -75,15 +79,15 @@ pub fn ball(radius: f32, around: u32, smooth: bool) -> Result<Form> {
             let at = |i: u32, k: u32| i * wide + k % wide;
             // at its two ends there is only one point
             if i > 0 {
-                corners.extend([at(i, k), at(i + 1, k), at(i, k + 1)]);
+                corners.push([at(i, k), at(i + 1, k), at(i, k + 1)]);
             }
             if i + 1 < high {
-                corners.extend([at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)]);
+                corners.push([at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)]);
             }
         }
     }
     // all points at an end are the same one
-    corners.iter_mut().for_each(|c| {
+    corners.iter_mut().flatten().for_each(|c| {
         if *c < wide {
             *c = 0;
         } else if *c >= high * wide {
@@ -217,7 +221,7 @@ pub fn mixed(around: u32, many: u32) -> Result<(Subject, View)> {
         [250.0 * turn.cos(), 250.0 * turn.sin(), up]
     };
     let line: Vec<_> = (0..many).map(|i| (coil(i), None)).collect();
-    let ends: Vec<u32> = (0..many - 1).flat_map(|i| [i, i + 1]).collect();
+    let ends: Vec<_> = (0..many - 1).map(|i| [i, i + 1]).collect();
     let cloud: Vec<_> = (0..many)
         .map(|i| {
             (
@@ -226,7 +230,7 @@ pub fn mixed(around: u32, many: u32) -> Result<(Subject, View)> {
             )
         })
         .collect();
-    let dots: Vec<u32> = (0..many).collect();
+    let dots: Vec<_> = (0..many).map(|i| [i]).collect();
     let mut things = vec![(0, upright([0.0, 0.0, -0.1], 0.02))];
     for i in 0..30 {
         let at = [f64::from(i % 6) * 1.4 - 3.5, f64::from(i / 6) * 1.5 - 3.0, 0.3];
