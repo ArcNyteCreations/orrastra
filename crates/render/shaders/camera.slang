@@ -3,7 +3,7 @@
 // src/camera.rs says the same once more in 64 bits.
 module camera;
 import paths;
-import subject;
+import shapes;
 import light;
 
 // Kinds, in the order of `Kind` in src/camera.rs.

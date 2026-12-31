@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What keeps a work short. Every loop has a limit and is counted here.
+module cost;
+import field;
+
+// So much of a march is done at once. What a ray meets in a thing depends on the ray and the thing alone only because these are the same
+// everywhere: a march that stops starts again a little differently.
+public static const uint MARCH_LOOKS = 96;
+public static const uint MARCH_SOLIDS = 512;
+
+// What this path cost by now. All a ray does counts, places where nothing is as well: a work must end in time whatever it meets. So
+// whoever adds a loop adds to `looks` with each turn.
+public uint spent() { return solids + looks; }

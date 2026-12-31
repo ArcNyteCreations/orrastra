@@ -64,8 +64,6 @@ pub struct Limits {
     pub in_line: usize,
     /// How long one may take, in milliseconds.
     pub work: f32,
-    /// Bounces of one path in one work.
-    pub at_once: u32,
     /// So many paths and slow rays in every work, instead of what fits its time.
     pub fixed: Option<[u32; 2]>,
     /// Things on one page of the ray hardware.
@@ -80,7 +78,6 @@ impl Default for Limits {
             paths: 1 << 20,
             in_line: 3,
             work: 4.0,
-            at_once: 1,
             fixed: None,
             page: 1 << 20,
             own_walk: false,
@@ -501,7 +498,6 @@ impl Tracer {
         }
         let most = self.limits.fixed.unwrap_or([self.pace[0].many(), self.pace[1].many()]);
         [told.most, told.most_slow] = most;
-        told.at_once = self.limits.at_once;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
         // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
         let much = |speed: f32| (speed * self.limits.work * 2.0).clamp(1e5, SPENT_MOST * self.limits.work);

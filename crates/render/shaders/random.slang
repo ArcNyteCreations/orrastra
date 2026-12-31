@@ -57,7 +57,7 @@ public struct Chance
     public uint sample;
     public uint seed;       // of the whole picture
 
-    // Two numbers from 0 up to, but never quite, 1.
+    // Two numbers from 0 up to, but never quite, 1. `bounce`: or `turn_at`.
     public float2 two(uint bounce, uint what)
     {
         uint purpose = mix(seed, bounce * FOR_BOUNCES + what), i, own;
@@ -68,5 +68,8 @@ public struct Chance
         return min(float2(p) * 2.3283064365386963e-10, 0.99999994);
     }
 };
+
+// A path that goes straight on through a surface doesn't count that as a bounce, but every surface needs numbers of its own.
+public uint turn_at(uint bounce, uint passed) { return bounce + 64 * passed; }
 
 public Chance chance_of(uint2 pixel, uint sample, uint seed) { return { pixel, sample, seed }; }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // For the test in src/camera.rs: a point on the ray of each pixel, and where the camera says it is.
 import camera;
+import shapes;
 import light;
-import subject;
 
 struct ThereAndBack { View* view; float4* found; uint2 size; float away; };
 [[vk::push_constant]] ThereAndBack asks;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What the programs share with us, byte for byte: the other half of shaders/paths.slang, subject.slang, camera.slang and engine.slang.
+//! What the programs share with us, byte for byte: the other half of the records in `shaders`.
 
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::V3;
@@ -15,7 +15,7 @@ pub(crate) const SUMS: usize = 5;
 pub(crate) const USED: [usize; 2] = [0, 1];
 
 macro_rules! shared {
-    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty,)* }) => {
+    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty),* $(,)? }) => {
         $(#[$of])*
         #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
         #[repr(C)]
@@ -33,11 +33,12 @@ shared!(Field {
 });
 
 shared!(FormOnCard {
-    field: Field,
     low: V3,
     kind: u32,
     high: V3,
     spare: u32,
+    /// The record of its kind.
+    data: u64,
 });
 
 shared!(ThingOnCard {
@@ -58,13 +59,24 @@ shared!(Page {
 });
 
 shared!(SubjectOnCard {
+    shapes: ShapesOnCard,
+    /// [`MaterialsOnCard`] and [`LightsOnCard`].
+    materials: u64,
+    lights: u64,
+});
+
+shared!(ShapesOnCard {
     forms: u64,
     things: u64,
     nodes: u64,
     pages: u64,
-    materials: u64,
     pages_many: u32,
     nodes_many: u32,
+});
+
+shared!(MaterialsOnCard { all: u64 });
+
+shared!(LightsOnCard {
     sun: V3,
     sun_wide: f32,
     sunlight: V3,
@@ -149,5 +161,5 @@ shared!(Told {
     bright: f32,
     rows: [u32; 2],
     spent_most: u32,
-    at_once: u32,
+    spare: u32,
 });

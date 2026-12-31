@@ -183,7 +183,9 @@ impl Inside {
             self.tool_button(ui, r, id, icon);
         }
         // in what is left; they fold up when that is little
-        let menus = ["View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object", "Camera"];
+        let menus = [
+            "View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object", "Camera",
+        ];
         self.menus(ui, &mut bar, &menus);
     }
 

@@ -5,17 +5,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use orrastra_field::V3;
+use orrastra_field::{Cells, Packed, V3};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
-use crate::paths::{Field, FormOnCard, Page, SubjectOnCard, ThingOnCard};
+use crate::paths::{Field, FormOnCard, LightsOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard};
 use crate::programs::First;
-use crate::subject::{Kind, Rows, Subject};
+use crate::subject::{Form, Kind, Rows, Subject};
 use crate::tree::{NONE, Node, Tree};
 
 /// So many bytes at most go to the card in one work, and so many solids are worked out to sort steps into cells.
 const BYTES: usize = 32 << 20;
 const SOLIDS: u64 = 4 << 20;
+
+/// The kinds of form as shaders/shapes.slang numbers them.
+const RECIPE: u32 = 0;
+const CONE: u32 = 1;
+const TORUS: u32 = 2;
 
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
@@ -45,34 +50,52 @@ impl SubjectThere {
             Ok(at)
         };
 
-        // the steps of all forms one after the other, and the cells
-        let (mut steps, mut forms, mut cells) = (vec![], Vec::with_capacity(subject.forms.len()), 0);
-        for form in &subject.forms {
-            let field = Field {
-                steps: steps.len() as u64,
-                cells,
-                low: form.cells.low,
-                size: form.cells.size,
-                count: form.cells.count,
-                many: form.many,
+        // what each kind needs, all of a kind one after the other: first counted from 0, then from where it came to lie
+        let (mut steps, mut fields, mut rounds, mut cells) = (vec![], vec![], vec![], 0);
+        let place = |form: &Arc<Form>| {
+            let (kind, data) = match &form.kind {
+                Kind::Recipe {
+                    steps: own,
+                    many,
+                    cells: sorted,
+                } => {
+                    fields.push(Field {
+                        steps: steps.len() as u64,
+                        cells,
+                        low: sorted.low,
+                        size: sorted.size,
+                        count: sorted.count,
+                        many: *many,
+                    });
+                    steps.extend_from_slice(bytemuck::cast_slice(own));
+                    cells += sorted.many() * Cells::BYTES;
+                    (RECIPE, fields.len() - 1)
+                }
+                Kind::Cone(one) => (CONE, add(&mut rounds, *one)),
+                Kind::Torus(one) => (TORUS, add(&mut rounds, *one)),
             };
-            steps.extend_from_slice(bytemuck::cast_slice(&form.steps));
-            if form.kind == Kind::Recipe {
-                cells += form.cells.many() * orrastra_field::Cells::BYTES;
-            }
-            forms.push(FormOnCard {
-                field,
+            FormOnCard {
                 low: form.low,
-                kind: form.kind as u32,
+                kind,
                 high: form.high,
                 spare: 0,
-            });
-        }
+                data: data as u64,
+            }
+        };
+        let mut forms: Vec<FormOnCard> = subject.forms.iter().map(place).collect();
         let steps = send(turns, &steps)?;
         let room = Buffer::new(card, cells.max(1), Memory::Card)?;
+        for field in &mut fields {
+            field.steps += steps;
+            field.cells += room.address();
+        }
+        let fields_at = send(turns, bytemuck::cast_slice(&fields))?;
+        let rounds_at = send(turns, bytemuck::cast_slice(&rounds))?;
         for form in &mut forms {
-            form.field.steps += steps;
-            form.field.cells += room.address();
+            form.data = match form.kind {
+                RECIPE => fields_at + form.data * size_of::<Field>() as u64,
+                _ => rounds_at + form.data * size_of::<Packed>() as u64,
+            };
         }
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
 
@@ -123,7 +146,9 @@ impl SubjectThere {
             .iter()
             .map(|m| [m.color[0], m.color[1], m.color[2], 0.0])
             .collect();
-        let materials_at = send(turns, bytemuck::cast_slice(&materials))?;
+        let all = send(turns, bytemuck::cast_slice(&materials))?;
+        let materials_at = send(turns, bytemuck::bytes_of(&MaterialsOnCard { all }))?;
+        let lights_at = send(turns, bytemuck::bytes_of(&lights(subject)))?;
 
         // the ray hardware's trees, one a page
         let (mut trees, mut pages, mut one_box) = (vec![], vec![], None);
@@ -168,13 +193,8 @@ impl SubjectThere {
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
         // which steps matter in which cell, as many forms in one work as fit
-        let recipes: Vec<Field> = forms
-            .iter()
-            .filter(|f| f.kind == Kind::Recipe as u32)
-            .map(|f| f.field)
-            .collect();
         let solids = |f: &Field| f.count.iter().map(|c| u64::from(*c)).product::<u64>() * u64::from(f.many);
-        let mut left = &recipes[..];
+        let mut left = &fields[..];
         while !left.is_empty() {
             let mut much = 0;
             let fit = left.iter().take_while(|f| {
@@ -193,22 +213,18 @@ impl SubjectThere {
         }
 
         held.push(room);
-        let sun = subject.sun;
-        let way = sun.map_or([0.0, 0.0, 1.0], |s| unit(s.to));
         Ok(SubjectThere {
             told: SubjectOnCard {
-                forms: forms_at,
-                things: things_at,
-                nodes: nodes_at,
-                pages: pages_at,
+                shapes: ShapesOnCard {
+                    forms: forms_at,
+                    things: things_at,
+                    nodes: nodes_at,
+                    pages: pages_at,
+                    pages_many,
+                    nodes_many: nodes.len() as u32,
+                },
                 materials: materials_at,
-                pages_many,
-                nodes_many: nodes.len() as u32,
-                sun: way.map(|x| x as f32),
-                sun_wide: sun.map_or(1.0, |s| (s.wide.to_radians() / 2.0).cos()) as f32,
-                sunlight: sun.map_or([0.0; 3], |s| s.light),
-                sky: subject.sky,
-                ..Default::default()
+                lights: lights_at,
             },
             middle,
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
@@ -216,6 +232,23 @@ impl SubjectThere {
             _trees: trees,
             _box: one_box,
         })
+    }
+}
+
+fn add<T>(all: &mut Vec<T>, one: T) -> usize {
+    all.push(one);
+    all.len() - 1
+}
+
+fn lights(subject: &Subject) -> LightsOnCard {
+    let sun = subject.sun;
+    let half = sun.map_or(1.0, |s| s.wide.max(0.01)).to_radians() / 2.0;
+    LightsOnCard {
+        sun: sun.map_or([0.0, 0.0, 1.0], |s| unit(s.to)).map(|x| x as f32),
+        sun_wide: (2.0 * (half / 2.0).sin().powi(2)) as f32, // 1 - cos, without losing its digits
+        sunlight: sun.map_or([0.0; 3], |s| s.light),
+        sky: subject.sky,
+        ..Default::default()
     }
 }
 
