@@ -15,10 +15,11 @@ use orrastra_ui::{
     theme as t,
 };
 
+use crate::Inside;
 use crate::form::numeric;
+use crate::names;
 use crate::nodes::shade;
 use crate::same::{Named, Same};
-use crate::{Inside, names};
 
 /// Whose setting it is.
 #[derive(Clone, Copy)]
@@ -187,7 +188,14 @@ impl Inside {
         head.left(4.0);
         let many = object.is_some() && self.many();
         let more = match object {
-            Some(_) if many => format!("{} objects change together", self.now.picked.len()),
+            Some(_) if many => {
+                let same = self.same.get();
+                let hidden = match same.hidden {
+                    many if many > 0 && same.fits(&self.now) => format!(", {many} hidden"),
+                    _ => String::new(),
+                };
+                format!("{} objects change together{hidden}", self.now.picked.len())
+            }
             None if self.now.nodes.len() > 1 => format!("and {} more", self.now.nodes.len() - 1),
             _ => String::new(),
         };
@@ -196,6 +204,7 @@ impl Inside {
         ui.label(head.cut_right(w), &more, Face::Plain, t::SMALL, t::AMBER);
         ui.label(head, &name, Face::Strong, t::BODY, t::TEXT);
         if many {
+            ui.say(Id::of("many").and("said"), Role::Label, &more, area, |_| {});
             let about = "The settings are those of the active object\nHold Alt to change only that one";
             ui.tip(Id::of("many"), area, ui.over(area), about);
         }
@@ -528,9 +537,15 @@ impl Inside {
         if mirrored {
             mirror(&mut new);
         }
+        // also what doesn't show here now: a rotation comes with the mode it is written in
+        let part = object_settings().find(|(part, _)| matches!(of, Of::Object(..)) && *part == title);
+        let takes = |id: &Name| match part {
+            Some((_, whole)) => whole.iter().any(|s| s.id == *id),
+            None => all.iter().any(|s| s.id == *id),
+        };
         let new: Vec<_> = new
             .iter()
-            .filter(|(id, _)| all.iter().any(|s| s.id == **id))
+            .filter(|(id, _)| takes(id))
             .map(|(id, value)| (id.clone(), value.clone()))
             .collect();
         let locked = new.iter().filter(|(id, _)| of.locked(id)).count();

@@ -95,7 +95,8 @@ can show one node, each with its own place and origin.
 - **Switches add up.** An object is seen when its own switches let it and at least one of its collections does, with all that this one is in. So hiding a collection changes nothing in the objects, and showing it brings back the mix that was there. *In View* is for a while: H and Alt+H change it. *In Viewports* is for good, and
   Alt+H leaves it alone. *Include* off takes a collection out of everything. `core::hidden_by` says every reason why an object isn't seen, for the list, scripts and AI alike.
 - **Isolating a collection** notes on it which others it switched, so the same again brings back exactly what was there. What is made in between stays on.
-- **Tools leave hidden things alone,** and say so (`Command::in_view`). H unpicks what it hides; a switch in the list keeps what is picked, as people compare things that way. Over the scene list and in its menus a command works on all that is picked, because hidden things are in sight there. So do scripts.
+- **Tools leave hidden things alone,** and say so (`Command::in_view`). H unpicks what it hides; a switch in the list keeps what is picked, as people compare things that way. Over the scene list and in its menus a command works on all that is picked, because hidden things are in sight there. So do scripts. So do the settings, whose head says how many change together and how many
+  of them are hidden.
 - **Delete leaves what is locked** (not selectable), and says so. Being hidden or excluded is not being locked.
 - **The active collection** is where new objects go. It is part of the state like what is picked: undo puts it back, and choosing one is no step.
 - **The order by hand is the order of the tables** in the scene, which is also the order in the file. Nothing else has to be kept.
@@ -134,6 +135,26 @@ can show one node, each with its own place and origin.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
+
+## Groups, assets and zones
+
+- **A group is only a look** (`scene/groups.rs`). The graph stays flat: a node says which group it is in, and nothing that works nodes out knows of groups. So making or opening one changes no result. Files hold them as "nets", as the old app did.
+- **An asset is a type of node made of nodes.** The scene holds every version that it uses. Before anything is worked out, each node of such a type is opened up into the nodes inside (`scene::Opened`); the node itself lets through what they made. Opening it in the editor turns it into a group for a while,
+  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused.
+- **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. A node in between that is looked at by itself shows the first run.
+- **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
+
+## The node editor
+
+- **Everything about a node is on its card:** its settings, to change there with the same fields as in the sidebar (`Inside::setting`), then what it made, what it added or changed, how long it took, and a small picture for those that have it switched on. Long ones fold their less used settings away. The sidebar shows the same once more.
+- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. `window/nodes` draws it and takes the hand.
+- **One look at every zoom.** A card is its body and its colored head, near and far. Below 45% its words are lines, below 25% fields go, and below 15%, or with more than 1,500 cards on screen, all is drawn from a `Sheet` that a job made once, so moving costs the same for ten cards as for 50,000. Below 3% wires that lie on each other are one.
+- **What cards tell comes from the engine** (`window/nodes/info.rs`), asked for under the name "cards" and only for those on screen, 200 at most. A value that differs from point to point is worked out on the first 4,096 points of the geometry it ends up on. Small pictures are drawn by a job without the graphics card (`view/small.rs`).
+- **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
+- **Who takes a press first:** what is held, then the overview, then the fields on the cards, then the canvas.
+- **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
+- **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
+- **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
 
 ## When a result is "the same"
 

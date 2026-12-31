@@ -53,8 +53,14 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **A change in the settings goes to all picked objects** (stage 2); with Alt held only to the active one. Blender does it the other way round (Alt means all). Ours is what the
   panel says it does: it names how many objects change together and shows "differs" where they do. For the owner to try.
 - **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
+- **Settings change picked objects that are hidden too** (stage 2), as the scene list does, and the panel says how many those are. Tools in the view leave them alone.
+- **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
 - **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
 - **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
+- **A preview of a node is no part of the scene** (stage 2) and no undo step, as Blender's viewer would be. So nobody saves or renders one by mistake. *Make It the Object's Shape* is the step that changes what an object shows.
+- **Shift+D leaves nothing behind when it is given up** (stage 2): Escape takes the copies back. Blender leaves them on top of the old ones, where nobody sees them.
+- **Cards hold all settings, and the sidebar the same once more** (stage 2, the owner's wish): the old app had them only beside the canvas.
+- **The small picture is off until it is switched on for a node** (stage 2). It needs the whole result, where the counts need only its facts.
 
 ## Open
 
@@ -78,3 +84,5 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **How "the same" is judged for pictures against the old app's** (stage 3).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.
+- **How cards look from far away** (stage 2). They keep their body and colored head at every zoom, and words turn into lines when they are too small to read. The owner wanted one look at every zoom in the old app. For the owner to say.
+- **Assets in files of their own** (stage 4): today a scene holds the assets it uses, and copying a node takes its asset along.

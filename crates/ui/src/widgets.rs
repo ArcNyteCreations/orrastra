@@ -269,11 +269,13 @@ impl Ui {
             lines: false,
             framed: true,
         };
-        if let Some(Typed::Now(text)) = self.text_field(id, r, "", how)
-            && let Some(popup) = &mut self.popup
-        {
-            (popup.query, popup.row) = (text, None);
-            self.again(0.0);
+        match (self.text_field(id, r, "", how), &mut self.popup) {
+            (Some(Typed::Now(text)), Some(popup)) => {
+                (popup.query, popup.row) = (text, None);
+                self.again(0.0);
+            }
+            (Some(Typed::Back(_)), _) => self.shut(),
+            _ => {}
         }
     }
 

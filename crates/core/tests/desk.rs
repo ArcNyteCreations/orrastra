@@ -838,6 +838,14 @@ fn no_command_takes_long_in_a_huge_scene() {
         ("move", args([("by", [1.0, 0.0, 0.0].into())])),
         ("rotate", args([("by", [0.0, 0.0, 9.0].into())])),
         ("apply_rotation_scale", args([])),
+        (
+            "set_object_param",
+            args([
+                ("object", many.0.get("objects").unwrap().clone()),
+                ("param", "dimensions.x".into()),
+                ("value", 2.0.into()),
+            ]),
+        ),
         ("group", args([])),
         ("hide_others", args([])),
         ("show_all", args([])), // picks all it shows

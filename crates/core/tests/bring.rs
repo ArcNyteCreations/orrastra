@@ -163,7 +163,7 @@ fn copied_nodes_keep_their_wires_and_expressions() {
         };
         let [table, leg, own] = [copy("field_box", false), copy("field_box", true), copy("asset.", false)];
         let comes: Vec<_> = now.scene.wires_in(own).map(|w| w.from.clone()).collect();
-        assert_eq!(comes, [table.clone()]);
+        assert!(comes.iter().eq([table]));
         let looks = now.scene.nodes().get(leg).unwrap().all().get("expr").unwrap();
         let looks = looks.map().unwrap().text("radius").unwrap();
         assert_eq!(**looks, format!("ch(\"{table}.size.x\") / 10"));

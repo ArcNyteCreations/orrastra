@@ -231,11 +231,6 @@ impl Object {
         to
     }
 
-    /// Whether any setting changes by itself: with keys, or by an expression.
-    pub fn moves(&self) -> bool {
-        driven(&self.all).next().is_some()
-    }
-
     pub fn is_driven(&self, setting: &str) -> bool {
         is_driven(&self.all, setting)
     }
@@ -246,6 +241,11 @@ impl Object {
 
     pub fn lock(&mut self, setting: &str, on: bool) {
         lock(&mut self.all, setting, on);
+    }
+
+    /// Whether any setting changes by itself: with keys, or by an expression.
+    pub fn moves(&self) -> bool {
+        driven(&self.all).next().is_some()
     }
 
     /// Which settings of its place change by themselves: with keys, or by an expression.

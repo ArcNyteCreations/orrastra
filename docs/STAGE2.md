@@ -58,7 +58,8 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 - Kinds: copies (a thing and a column of places), lists, text, named groups of points or faces, columns of text (8, 10).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
-- Loops, groups, assets and simulations on `Sort::Upstream` (12, 20). What a node asks for at another frame has to be in its key.
+- Simulations on `Sort::Upstream` (20). What a node asks for at another frame has to be in its key.
+- The number of the run inside a zone, for expressions (8): it has to go into the key like `Given`.
 - A change to one copy, kept by its id (10). Ids of scattered rows come from the seed and the number (10).
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
 - Geometry in the 3D view (10): until then a node that makes points or faces shows its counts and nothing in the view.
@@ -189,7 +190,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 9 | Keys, time, constraints | `nodes/channels`, `scene/places.rs`, new `window/time.rs` | 1, 2 |
 | 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
-| 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
+| 12 | Node editor: done, see DESIGN.md | | |
 | 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
@@ -277,12 +278,6 @@ Key curves with every kind of in-between and their modifiers, on nodes and objec
 `field` grows from a list of solids to a full recipe (bend, repeat, mirror, shell, joins of joins), exact where it can be. The card draws what stage 1 draws; the rest shows through a simple mesh of its surface until stage 3 draws recipes in full.
 
 *Passes if* all answers are the same; moving, turning and mirroring keep it exact; the distance never says more than the true one, so no ray can jump through a wall; the cutting test keeps its speed.
-
-### 12. Node editor
-
-*A person can* add, wire, cut, insert, swap, mute, group, frame, note, copy and paste nodes, make a group into an asset of their own and open it, run part of a graph for each piece or many times, and look at what any wire carries.
-
-*Passes if* zones, assets and groups give the old answers; pasted nodes keep their expressions and wires between them; 50,000 nodes still pan at the screen's pace at 4K, and how cards look from far away is shown to the owner, who wanted one look at every zoom in the old app; each is one undo step.
 
 ### 13. Scripts and AI
 

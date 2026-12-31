@@ -94,7 +94,6 @@ struct Inside {
     search: String,
     found: usize,
     settings_filter: String,
-    list: List,
     changed_only: bool,
     /// What lengths and angles are shown in.
     units: orrastra_scene::Units,
@@ -116,6 +115,7 @@ struct Inside {
     menu_part: Option<usize>,
     /// What is being pasted goes to the other side.
     mirrors: bool,
+    list: List,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
     picked: Arc<[orrastra_scene::Name]>,
@@ -297,7 +297,6 @@ impl Window {
                 search: String::new(),
                 found: 0,
                 settings_filter: String::new(),
-                list: List::default(),
                 changed_only: false,
                 units: now.scene.units(),
                 same: Worked::default(),
@@ -311,6 +310,7 @@ impl Window {
                 dropper: None,
                 menu_part: None,
                 mirrors: false,
+                list: List::default(),
                 folded: Default::default(),
                 picked: now.picked.clone(),
                 is_picked: now.picked.iter().cloned().collect(),

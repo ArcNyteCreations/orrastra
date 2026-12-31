@@ -18,6 +18,8 @@ pub struct Same {
     differs: HashSet<(Option<Name>, Name)>,
     /// How many of the picked have this step.
     have: HashMap<Name, usize>,
+    /// How many of the picked can't be seen, though they change too.
+    pub hidden: usize,
 }
 
 impl Same {
@@ -54,6 +56,8 @@ impl Same {
             if i % 256 == 0 {
                 job.check()?;
             }
+            let seen = scene.objects().get(id).is_some_and(|o| scene.shows(o, "view"));
+            new.hidden += usize::from(!seen);
             let Some(other) = scene.objects().get(id).filter(|_| Some(id) != state.active.as_ref()) else {
                 continue;
             };

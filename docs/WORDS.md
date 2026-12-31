@@ -39,6 +39,13 @@ wrong way costs a reader more than no name at all.
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
+| canvas, `core::Canvas` | Where the node editor's cards, wires, frames and notes lie | |
+| plug, `core::Plug` | Where a wire goes into a card or comes out: a socket, or one place of an input that takes many | `scene::Socket`, which describes it for the type |
+| group (of nodes) | Nodes that show as one card. Changes no result. Files say "net" | `NodeKind::group`: the family a type is listed in |
+| asset, `scene::Asset` | A type of node that is made of nodes | |
+| opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
+| zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
 | want, `nodes::Want` | A node whose result someone asks for | |
@@ -54,6 +61,7 @@ wrong way costs a reader more than no name at all.
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | picture | One finished image of the whole window | A frame of an animation |
+| frame, `core::NodeFrame` | A titled box around nodes, as in Blender | |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
 | part, `view::Part` | One object as the 3D view draws it | `core::Part`: a part of the speed trial. `Work::part`: a named stretch of card time |
 
@@ -67,6 +75,7 @@ wrong way costs a reader more than no name at all.
 | `core::Desk` | The way to the scene's thread from any thread: ask for a change, read the newest state, start jobs and scripts |
 | `core::Edit` | The state a command is changing. It replaces the old one when the command succeeds |
 | `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
+| `nodes::Upstream` | The nodes before one, which it has worked out itself as often as it wants |
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
@@ -93,7 +102,11 @@ wrong way costs a reader more than no name at all.
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
+| `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
+| `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |
+| `window::Finder` | The list that opens over the canvas: nodes to add, types to change into, nodes to find |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |

@@ -33,9 +33,10 @@ fn scene() -> Edit {
         nodes.join(","),
         links.join(",")
     );
-    let mut state = State::default();
-    state.scene = Scene::read(&text).unwrap();
-    Edit::new(state)
+    Edit::new(State {
+        scene: Scene::read(&text).unwrap(),
+        ..State::default()
+    })
 }
 
 fn go(edit: &mut Edit, id: &str, given: Args) {
@@ -50,9 +51,7 @@ fn refused(edit: &Edit, id: &str, given: Args) -> String {
     let given = command(id).unwrap().ready(&given);
     format!(
         "{:#}",
-        change(&mut Edit::new(edit.state.clone()), id, &given)
-            .err()
-            .expect("this can't be done")
+        change(&mut Edit::new(edit.state.clone()), id, &given).expect_err("this can't be done")
     )
 }
 
