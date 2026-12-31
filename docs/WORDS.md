@@ -111,7 +111,7 @@ wrong way costs a reader more than no name at all.
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
-| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons | The panel itself |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons, AI | The panel itself |
 | area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
@@ -176,6 +176,10 @@ wrong way costs a reader more than no name at all.
 | `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
 | `field::Tiles` | Distances near a surface that no formula describes: what a filter made |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
+| `core::ai::Ai`, `Agent`, `Call`, `Level` | What AI programs can do and did; one program; one script it ran; how much it may do |
+| `core::ai::Question` | What only the person can allow, waiting on the screen |
+| `core::ai::Shot`, `Shown` | A picture an AI asks for; what it gets |
+| `core::ai::Changes` | What is different between two versions of a scene |
 | `gpu::Screen` | The window's surface: shows finished pictures |
 | `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |

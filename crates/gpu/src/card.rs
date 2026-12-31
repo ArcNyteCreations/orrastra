@@ -108,7 +108,12 @@ impl Card {
     /// Opens the best card. `display` is the window system a [`crate::Screen`] will be made on; `None` when only
     /// pictures are drawn.
     pub fn open(display: Option<RawDisplayHandle>) -> Result<Card> {
-        Card::open_after(display, Checker::default(), "")
+        Card::open_named(display, "")
+    }
+
+    /// The same, but the card of this name when there is one that can do the work.
+    pub fn open_named(display: Option<RawDisplayHandle>, name: &str) -> Result<Card> {
+        Card::open_after(display, Checker::default(), name)
     }
 
     /// The same, but the card of this name when there is one that can do the work, and with a checker that goes on counting.

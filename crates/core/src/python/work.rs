@@ -13,6 +13,7 @@ use super::host::{Said, Turn};
 use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
+use crate::ai::Watch;
 use crate::commands::{Args, Command, Run, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
@@ -41,6 +42,8 @@ pub(crate) struct Work {
     head: Option<String>,
     tools: u64,
     idle: HashSet<Name>,
+    /// Looks at what a script of an AI does.
+    watch: Option<Watch>,
 }
 
 impl Work {
@@ -66,19 +69,64 @@ impl Work {
             head: None,
             tools: 0,
             idle: HashSet::new(),
+            watch: None,
+        }
+    }
+
+    pub fn of_ai(desk: &Desk, watch: Watch) -> Work {
+        Work {
+            watch: Some(watch),
+            ..Work::new(desk, Who::Script, false)
+        }
+    }
+
+    /// What it began with and what it made of that, once nothing in it can reach further than it may.
+    pub fn scenes(&mut self) -> Result<(Scene, Scene)> {
+        if let Some(watch) = &mut self.watch {
+            watch.look(&self.desk, &self.edit.state.scene)?;
+        }
+        Ok((self.from.scene.clone(), self.edit.state.scene.clone()))
+    }
+
+    /// What it did, by the names of the tools it used.
+    pub fn label(&self) -> Name {
+        let mut names: Vec<&str> = vec![];
+        for (id, _) in &self.asked.commands {
+            let name = command(id).map_or(&**id, |c| c.name.trim_end_matches("..."));
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let more = names.len().saturating_sub(3);
+        names.truncate(3);
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        format!("{}{more}", names.join(", ")).into()
+    }
+
+    /// What it prints, and what there is to say about it. For an AI that is part of the answer, for people it is in the output.
+    fn print(&mut self, text: &str, kind: LineKind) {
+        match &self.watch {
+            Some(watch) if kind == LineKind::Note => watch.print(&format!("{text}\n")),
+            Some(watch) => watch.print(text),
+            None if kind == LineKind::Note => self.desk.python().say(&self.desk, text, kind),
+            None => {
+                self.say_head();
+                self.desk.python().print(&self.desk, text, kind);
+            }
         }
     }
 
     /// Has a Python do something, and does what that asks for. An error is why it failed, in words.
     pub fn run(&mut self, turn: &Turn, what: Map) -> Result<Option<Map>> {
-        let python = self.desk.python().clone();
         turn.talk(what, &mut |said| {
             if let Some(text) = said.text("print") {
-                self.say_head();
-                python.print(&self.desk, text, LineKind::Printed);
+                self.print(text, LineKind::Printed);
             } else if let Some(text) = said.text("bad") {
-                self.say_head();
-                python.print(&self.desk, text, LineKind::Bad);
+                self.print(text, LineKind::Bad);
             } else if let Some(done) = said.get("progress").and_then(Value::numbers) {
                 turn.host().show(|r| {
                     r.progress = Some(done);
@@ -87,7 +135,7 @@ impl Work {
             } else if let (Some(id), Some(args)) = (said.text("call"), said.map("args")) {
                 turn.host().show(|r| r.tools += 1);
                 return Ok(Said::Answer(self.call(turn, id, &Args(args.clone()))));
-            } else if let Some(at) = said.text("begin") {
+            } else if let Some(at) = said.text("begin").filter(|_| self.watch.is_none()) {
                 let name = turn.host().running().map(|r| r.name).unwrap_or_default();
                 self.head = (*name != *CONSOLE).then(|| format!("{name}   {at}"));
                 if self.who == Who::Script {
@@ -108,11 +156,15 @@ impl Work {
     /// One tool or question of a script.
     fn call(&mut self, turn: &Turn, id: &Name, args: &Args) -> Result<Value> {
         self.tools += 1;
+        let most = if self.watch.is_some() { crate::ai::MOST } else { MOST };
         ensure!(
-            self.tools <= MOST,
-            "A script may use {MOST} tools at most, and this one wants more. Most tools take many objects at once"
+            self.tools <= most,
+            "A script may use {most} tools at most, and this one wants more. Most tools take many objects at once"
         );
         let command = command(id).ok_or_else(|| unknown(id))?;
+        if let Some(watch) = &mut self.watch {
+            watch.may(&self.desk, command, args)?;
+        }
         let began = Instant::now();
         let said = self.call_it(turn, command, id, args);
         self.desk.has_run(command.id, began.elapsed());
@@ -130,6 +182,9 @@ impl Work {
                 Ok(said)
             }
             Run::Data(read) => {
+                if let Some(watch) = &mut self.watch {
+                    watch.look(&self.desk, &self.edit.state.scene)?; // working it out reads the files it names
+                }
                 let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
                 let scene = &self.edit.state.scene;
                 let said = read(&self.desk, scene, &args, turn.host())?;
@@ -176,7 +231,7 @@ impl Work {
         let picked = self.edit.state.all_picked() != next.state.all_picked();
         if !next.changed && !picked && self.idle.insert(command.id.into()) {
             let text = format!("app.{} changed nothing", command.id);
-            self.desk.python().say(&self.desk, &text, LineKind::Note);
+            self.print(&text, LineKind::Note);
         }
         let given = given(&next.state, &next.made, picked);
         let mut saved = self.edit.saved.take();

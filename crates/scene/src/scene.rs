@@ -524,7 +524,7 @@ impl Scene {
 
     /// What the graph has besides nodes, wires, objects and collections: "assets", nodes that are made of nodes, and "nets", the
     /// frames around nodes.
-    pub(crate) fn graph_part(&self, name: &str) -> Option<&Map> {
+    pub fn graph_part(&self, name: &str) -> Option<&Map> {
         self.graph.map(name)
     }
 
@@ -773,6 +773,35 @@ impl Scene {
         apart(ours.into_iter(), theirs.into_iter(), |(node, _)| {
             all.insert(node.clone());
         });
+        all
+    }
+
+    /// The same for objects, collections, the scene's own settings by the names of the file, with the parts of its graph beside the
+    /// nodes, and actions. An object whose keys are others is another one too.
+    pub fn differs_beside(&self, other: &Scene) -> [BTreeSet<Name>; 4] {
+        let mut all = [const { BTreeSet::new() }; 4];
+        apart(self.objects.iter(), other.objects.iter(), |id| {
+            all[0].insert(id.clone());
+        });
+        apart(self.collections.iter(), other.collections.iter(), |id| {
+            all[1].insert(id.clone());
+        });
+        apart(self.actions.iter(), other.actions.iter(), |action| {
+            all[0].extend(self.objects_acting(action).cloned());
+            all[3].insert(action.clone());
+        });
+        let names = self.top.iter().chain(other.top.iter()).map(|(name, _)| name);
+        all[2].extend(
+            names
+                .filter(|n| ***n != *"graph" && self.top(n) != other.top(n))
+                .cloned(),
+        );
+        let parts = ["assets", "nets"].into_iter();
+        all[2].extend(
+            parts
+                .filter(|n| self.graph_part(n) != other.graph_part(n))
+                .map(Name::from),
+        );
         all
     }
 

@@ -371,7 +371,12 @@ fn a_script_being_typed_survives_a_crash() {
     beside.scripts().add("Beside", "3");
     std::thread::sleep(Duration::from_millis(1200)); // no closing: what is on disk by now has to do
     let crashed = home.0.join("crashed");
-    copy(&home.0.join("person"), &crashed.join("person"));
+    // both still run, and a file they write anew has another name until it is whole: once more when one goes meanwhile
+    let began = Instant::now();
+    while let Err(e) = copy(&home.0.join("person"), &crashed.join("person")) {
+        assert!(began.elapsed() < Duration::from_secs(20), "{e}");
+        fs::remove_dir_all(&crashed).unwrap();
+    }
     let after = Home(crashed, None);
     let desk_after = after.open(Start::default());
     let pages = desk_after.scripts().pages();
@@ -391,15 +396,16 @@ fn a_script_being_typed_survives_a_crash() {
     }
 }
 
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for file in fs::read_dir(from).unwrap().flatten() {
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for file in fs::read_dir(from)?.flatten() {
         let to = to.join(file.file_name());
         match file.path().is_dir() {
-            true => copy(&file.path(), &to),
-            false => drop(fs::copy(file.path(), to).unwrap()),
+            true => copy(&file.path(), &to)?,
+            false => drop(fs::copy(file.path(), to)?),
         }
     }
+    Ok(())
 }
 
 /// Another editor saved the same file. Nobody's text is lost.

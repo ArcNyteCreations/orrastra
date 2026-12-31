@@ -13,7 +13,7 @@ use crate::keyed::{Keyed, part_of};
 
 pub(super) fn list() -> Vec<Command> {
     let alike = Setting {
-        help: "The same step in the shapes of these changes too".into(),
+        help: "Other objects whose shapes have the same step: it changes in them too".into(),
         ..objects()
     };
     vec![Command {

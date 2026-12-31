@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use orrastra_scene::{Map, Name, Value};
 
-pub(crate) use data::{get_data, list_data, sum};
-pub use host::Running;
+pub(crate) use data::{get_data, list_data, measure, sum};
 pub(crate) use host::{Host, Turn};
+pub use host::{Running, wall_is_at};
 pub use log::{Line, LineKind};
-use work::Work;
+pub(crate) use work::Work;
 
 use crate::{Desk, Who, lock};
 

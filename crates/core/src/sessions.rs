@@ -367,11 +367,7 @@ impl Found {
                 after,
                 journal,
                 name: entry.text("name").cloned().unwrap_or_default(),
-                who: if entry.text("who").is_some_and(|w| **w == *"script") {
-                    Who::Script
-                } else {
-                    Who::Person
-                },
+                who: Who::read(entry.text("who").map_or("", |w| &**w)),
                 bytes: number(&entry, "bytes").unwrap_or(0) as usize,
                 change: match change {
                     Some(Value::Map(change)) => change,

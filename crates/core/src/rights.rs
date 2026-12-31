@@ -101,6 +101,15 @@ impl Rights {
         self.set_in("scripts", contents, Some(name.into()));
     }
 
+    /// What is set for AI programs: `on`, and under `levels` how much each may do.
+    pub fn ai(&self) -> Map {
+        lock(&self.0.all).map("ai").cloned().unwrap_or_default()
+    }
+
+    pub fn set_ai(&self, to: Map) {
+        self.set("ai", Value::Map(to));
+    }
+
     /// What is set for an add-on: `on`, and its own settings under `settings`.
     pub fn addon(&self, id: &str) -> Map {
         let all = lock(&self.0.all);
