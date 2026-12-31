@@ -3,6 +3,7 @@
 //! it just as the window does.
 
 mod addons;
+mod camera;
 mod clocks;
 mod commands;
 mod complete;
@@ -26,15 +27,18 @@ mod tools;
 mod trial;
 
 pub use addons::{Addon, Addons, Offer, Panel as AddonPanel, PanelRow};
+pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, EXAMPLES, Found, Run, Where, command, commands, custom_values, help, search};
+pub use commands::{
+    Args, Command, EXAMPLES, Found, Run, STEPS, Where, WhichStep, command, commands, custom_values, help, search,
+};
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Desk, History, Last, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, Kept, kept};
 pub use folders::Folders;
 pub use lines::{line, lines, python as python_value};
-pub use look::{Camera, Look, Panel, Seen, Shading, Workspace};
+pub use look::{Alone, Kinds, Look, Navigation, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;

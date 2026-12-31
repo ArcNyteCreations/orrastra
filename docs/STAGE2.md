@@ -303,9 +303,7 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 
 ### 15. Numbers
 
-*A person can* click any number and type units and sums, drag it finely, change it for all picked objects at once, copy it, and put it back.
-
-*Passes if* its lists do; a table of typed texts gives the right numbers ("5mm" is 5 millimeters: today the unit is read and ignored, and it gives 5 meters; comma and point both work); opening a field and leaving it never changes the exact number behind the rounded one; whatever a setting declares (unit, limits, default) shows without code of its own; differing values are shown as such.
+Done, see [DESIGN.md](DESIGN.md), "Settings and numbers".
 
 ### 17. Preferences, keys, messages
 
@@ -315,10 +313,7 @@ One rule for how every tool starts, shows, confirms and cancels, so each tool of
 
 ### 18. Looking around
 
-*A person can* turn about what is under the pointer, zoom and slide without getting stuck, frame, look from the sides, walk, look through a camera, split the view in several, and use a pen, a touchpad, a 3D mouse or no middle button. Navigation starts as in Blender; the ways of Maya, 3ds Max
-and Houdini are presets.
-
-*Passes if* its lists do; a drag that turns the view never edits; looking close at 0.1 mm and at a whole town never loses the thing in sight; four views while dragging keep the pace of one at 4K.
+Done, see DESIGN.md. The pace at 4K on the owner's PC, a real pen, touchpad and 3D mouse are not tried yet.
 
 ### 19. Panels and windows
 

@@ -34,6 +34,9 @@ wrong way costs a reader more than no name at all.
 | version | The number of a state. Two states with the same number hold the same scene | The file format, which is `FORMAT` |
 | command | A tool as data: a name plus inputs. The one list is `core::commands()` | |
 | ask, `core::Ask` | A command on its way to the scene's thread | A question to the person: that is a form |
+| setting, channel | One value of a node, an object or the scene, `scene::Setting`; one number or switch of it, as scripts call it: `location.x` | `param` is what commands call both |
+| unit | What a number is kept in, and what it is shown and typed in: `ui::Unit`. `scene::Units` is what one scene shows | |
+| locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | job | Long work on a worker thread. Never changes the scene itself | Work for the card |
 | result | What a node made. It never changes, and is known by its key | |
@@ -52,6 +55,9 @@ wrong way costs a reader more than no name at all.
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | picture | One finished image of the whole window | A frame of an animation |
 | frame, `ui::Frame` | The list of things to draw for one picture | To frame: to bring into view (`Look::frame`, as Blender's Frame All) |
+| view, `core::View` | One 3D view: its camera and what it shows. `Look::views` are those of all panels | `scene::Object`'s setting "view": whether it is seen there |
+| turn, tilt, roll | The three angles of a camera: around the vertical, up and down, and about the line of sight | `gpu::Turns` |
+| ways, `core::Ways` | Which button does what to a view: as in Blender, Maya, 3ds Max or Houdini | |
 | part, `view::Part` | One object as the 3D view draws it | `core::Part`: a part of the speed trial. `Work::part`: a named stretch of card time |
 
 ## Who is who
@@ -71,7 +77,11 @@ wrong way costs a reader more than no name at all.
 | `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
 | `core::Kept`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
-| `core::Look` | What belongs to the window and not to the scene: camera, workspace, open panels. Not undone |
+| `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Look` | What belongs to the window and not to the scene: views, workspace, open panels. Not undone |
+| `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
+| `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
+| `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
@@ -88,11 +98,15 @@ wrong way costs a reader more than no name at all.
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
 | `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
+| `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
+| `ui::Entry` | What typing came to: a value, or a change by one |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
 | `window::Window` | Everything inside the window. Opens no window itself, so tests use it without a screen |
 | `window::Pen` | Draws a whole picture: the 3D view with `ViewPen`, then the rest with `Brush`. `ViewPen` draws fewer pixels while the view moves |
 | `app::Hands` | Mouse and keys, from winit's events to `ui::Input` |
+| `app::Puck` | What a 3D mouse says |

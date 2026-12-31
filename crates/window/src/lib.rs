@@ -10,6 +10,7 @@ mod navigate;
 mod nodes;
 mod overlays;
 mod pen;
+mod same;
 mod script;
 mod side;
 mod view;
@@ -21,8 +22,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command,
-    commands,
+    Args, Command, Desk, Drag, Job, Look, Panel, Reading, Run, Speeds, State, Tool, Urgency, Where, command, commands,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -36,6 +36,8 @@ use form::Form;
 use list::List;
 use nodes::Nodes;
 pub use pen::Pen;
+use same::{Named, Same};
+use side::Dropper;
 
 /// All of Orrastra's window but the window.
 pub struct Window {
@@ -47,13 +49,13 @@ pub struct Window {
 #[derive(Clone)]
 pub struct Picture {
     frame: Arc<Frame>,
-    view: Option<(Shown, [u32; 2])>,
+    views: Vec<(Shown, [u32; 2])>,
 }
 
 impl Picture {
     /// What the 3D view shows, for tests.
     pub fn shown(&self) -> Option<&Shown> {
-        self.view.as_ref().map(|(shown, _)| shown)
+        self.views.first().map(|(shown, _)| shown)
     }
 }
 
@@ -78,6 +80,7 @@ struct Inside {
     wanted: (u64, Option<Name>),
     told: Worked<Told>,
     nodes: Nodes,
+    hand: navigate::Hand,
     /// What the tool that was asked for last works on, when that is not all that is picked.
     on: Option<Value>,
     /// What is dragged in the view, and whether the mouse was in the view yet.
@@ -85,6 +88,8 @@ struct Inside {
     /// Ctrl and Shift, as the drag last saw them.
     held: (bool, bool),
     view_area: Rect,
+    /// The 3D views of the picture that is being made.
+    drawn: Vec<(Shown, [u32; 2])>,
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
@@ -97,6 +102,27 @@ struct Inside {
     search: String,
     found: usize,
     settings_filter: String,
+    changed_only: bool,
+    /// What lengths and angles are shown in.
+    units: orrastra_scene::Units,
+    /// Which settings differ among what is picked. The number counts what it was worked out for.
+    same: Worked<Same>,
+    same_for: (u64, Option<(u64, Option<orrastra_scene::Name>, usize)>),
+    /// The objects a field that takes one offers, for a version and a query.
+    named: Worked<Named>,
+    named_for: (u64, (u64, String)),
+    /// What the numbers on screen are called in scripts, and whose they are.
+    fields: std::collections::HashMap<Id, orrastra_scene::Name>,
+    fields_of: orrastra_scene::Name,
+    /// Whose setting is being typed: its id and its name.
+    typed_for: Option<(orrastra_scene::Name, orrastra_scene::Name)>,
+    /// The switches the mouse was swept over, in which drag and of whom.
+    swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
+    dropper: Option<Dropper>,
+    /// Which of several numbers the open menu is about.
+    menu_part: Option<usize>,
+    /// What is being pasted goes to the other side.
+    mirrors: bool,
     list: List,
     /// Parts of the settings that were folded or unfolded by hand.
     folded: std::collections::HashMap<Id, bool>,
@@ -269,10 +295,12 @@ impl Window {
                 wanted: (0, None),
                 told: Worked::default(),
                 nodes: Nodes::default(),
+                hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
                 held: (false, false),
                 view_area: Rect::default(),
+                drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
                 start: None,
@@ -282,6 +310,19 @@ impl Window {
                 search: String::new(),
                 found: 0,
                 settings_filter: String::new(),
+                changed_only: false,
+                units: now.scene.units(),
+                same: Worked::default(),
+                same_for: (0, None),
+                named: Worked::default(),
+                named_for: (0, (0, String::new())),
+                fields: Default::default(),
+                fields_of: "".into(),
+                typed_for: None,
+                swept: ((0, "".into()), vec![]),
+                dropper: None,
+                menu_part: None,
+                mirrors: false,
                 list: List::default(),
                 folded: Default::default(),
                 picked: now.picked.clone(),
@@ -370,21 +411,22 @@ impl Window {
     pub fn picture(&mut self, input: Input) -> (Picture, Option<TreeUpdate>) {
         self.ui.begin(input);
         self.inside.number_area = Rect::default();
-        let view = self.inside.show(&mut self.ui);
+        let views = self.inside.show(&mut self.ui);
         let title = self.title();
         let (frame, access) = self.ui.end(&title);
         let frame = Arc::new(frame);
-        (Picture { frame, view }, access)
+        (Picture { frame, views }, access)
     }
 }
 
 impl Inside {
-    fn show(&mut self, ui: &mut Ui) -> Option<(Shown, [u32; 2])> {
+    fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
         let now = self.desk.now();
         if !Arc::ptr_eq(&now, &self.now) {
             if !Arc::ptr_eq(&now.nodes, &self.now.nodes) {
                 self.nodes_picked = now.nodes.iter().cloned().collect();
             }
+            self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
         }
         // what a script asked of the window
@@ -441,6 +483,8 @@ impl Inside {
             self.begin_drag(ui, tool);
         }
 
+        self.views_go();
+
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
         ui.fill(whole, t::APP, 0.0);
@@ -472,13 +516,14 @@ impl Inside {
                 Panel::Addons => self.addons(ui, area),
             }
         }
-        let view = self.view(ui, rest);
+        self.view(ui, 0, rest);
         self.messages(ui, rest);
         self.over_everything(ui, whole);
         self.about_command(ui);
         self.shortcuts(ui, rest);
         self.leave(ui, whole);
-        view
+        self.desk.keep(self.now.opened, "look", self.look.write());
+        std::mem::take(&mut self.drawn)
     }
 
     /// Does a command as a button, a menu or a key asks for it.
@@ -516,6 +561,8 @@ impl Inside {
                 self.next = Some((Tool::Move, self.now.picked.clone()));
                 self.run_on(command.id);
             }
+            ("save_view", _) => self.save_view(),
+            ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
             ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
@@ -565,9 +612,11 @@ impl Inside {
 
     fn shortcuts(&mut self, ui: &mut Ui, view: Rect) {
         // What lies over the window has the keys to itself.
-        if self.drag.is_some() || self.form.is_some() || self.look.search || ui.something_open() {
+        let walks = self.hand.walk.is_some();
+        if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
+        let drags = self.drag.is_some();
         let at = match () {
             () if self.nodes.area.has(ui.mouse().unwrap_or([-1.0; 2])) && self.look.panel == Some(Panel::Nodes) => {
                 Where::Nodes
@@ -578,13 +627,23 @@ impl Inside {
         for command in commands() {
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
-            let Some(key) = command.keys.iter().position(|k| here && ui.key(k)) else {
+            // while a tool is dragged only the view goes on
+            let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
+            if drags && !moves {
+                continue;
+            }
+            let digits = self.look.navigation.digits && at == Where::View;
+            let numbers = command.keys.len() == 10; // a key for each number
+            if numbers && digits {
+                continue; // they turn the view
+            }
+            let mut pressed = |k: &&str| ui.key(k) || digits && k.contains("Num ") && ui.key(&k.replace("Num ", ""));
+            let Some(key) = command.keys.iter().position(|k| here && pressed(k)) else {
                 continue;
             };
             match (command.refuses)(&self.now) {
                 Some(why) => self.desk.tell(why, true),
-                // a key for each number
-                None if command.keys.len() == 10 => {
+                None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }
                 None if self.look.sidebar && ui.over(self.list.area) => self.go_for(ui, command, None),
@@ -593,36 +652,10 @@ impl Inside {
         }
     }
 
-    /// Changes a setting, from any field that shows it.
-    fn set(&self, of: side::Of, setting: &str, value: Value, drag: Option<u64>) {
-        let (id, owner, name) = match of {
-            side::Of::Node(name, _) => ("set_node_param", "node", name),
-            side::Of::Object(name, _) => ("set_object_param", "object", name),
-            side::Of::Addon(addon, _) => return self.desk.addons().set_setting(&self.desk, &addon.id, setting, value),
-            side::Of::Custom(object, _) => {
-                let mut args: Args = [("name".into(), setting.into()), ("value".into(), value)]
-                    .into_iter()
-                    .collect();
-                if let Some(object) = object {
-                    args.0.set("object", Value::Text(object.clone()));
-                }
-                let id = "set_custom".into();
-                return self.desk.ask(Ask { id, args, drag });
-            }
-        };
-        let args = [
-            (owner, Value::Text(name.clone())),
-            ("param", setting.into()),
-            ("value", value),
-        ];
-        self.desk.ask(Ask {
-            id: id.into(),
-            args: args.into_iter().map(|(n, v)| (n.into(), v)).collect(),
-            drag,
-        });
-    }
-
-    fn select(&self, objects: &[orrastra_scene::Name], how: &str) {
+    fn select(&mut self, objects: &[orrastra_scene::Name], how: &str) {
+        if self.drop_on(objects.last()) {
+            return;
+        }
         self.desk
             .run("select", [("objects", names(objects)), ("how", how.into())]);
     }

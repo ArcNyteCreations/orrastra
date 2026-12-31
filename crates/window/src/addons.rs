@@ -137,7 +137,8 @@ impl Inside {
             }
             y += 8.0;
             for s in &a.settings {
-                self.setting(ui, rect(area.x, y, wide.min(520.0), 28.0), Of::Addon(a, false), s, None);
+                let r = rect(area.x, y, wide.min(520.0), 28.0);
+                self.setting(ui, r, Id::of("addon settings"), Of::Addon(a), s, None);
                 y += 28.0;
             }
         });

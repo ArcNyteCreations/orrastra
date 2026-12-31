@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect as AccessRect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 
+use crate::color::{Mixing, Rgb};
 use crate::draw::{Color, Draw, Frame, Quad, Rect, Sheet, rect};
+use crate::number::{Nudge, Scrub};
 use crate::text_field::Editing;
 use crate::theme as t;
 use crate::{Face, Text};
@@ -74,6 +76,8 @@ pub enum Event {
     Access(ActionRequest),
     /// What Paste brought.
     Paste(String),
+    /// The person went to another window.
+    Away,
 }
 
 /// What happened since the last picture, and the window as it is now. In points; a point is `scale` pixels.
@@ -86,6 +90,10 @@ pub struct Input {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// The keys that are down, by where they are: "W" is the key that types W on an American keyboard.
+    pub down: Vec<String>,
+    /// How far a 3D mouse is pushed and turned, from -1 to 1: to the right, up, toward the person, then about these.
+    pub push: [f32; 6],
     pub events: Vec<Event>,
 }
 
@@ -110,6 +118,8 @@ pub struct Asks {
     pub paste: bool,
     /// Text is being typed here: where the input method's own window goes, in points.
     pub typing: Option<Rect>,
+    /// The mouse goes on where the screen ends: what is dragged has no end.
+    pub endless: bool,
     /// Make another picture after this many seconds, though nothing happens.
     pub again: Option<f64>,
 }
@@ -135,17 +145,16 @@ pub(crate) struct Popup {
     fresh: bool,
     /// Picked with the keys.
     pub row: Option<usize>,
+    /// What was typed to find a line of a long list.
+    pub query: String,
 }
 
-/// A number that is being dragged.
-pub(crate) struct Scrub {
-    pub id: Id,
-    pub from: f64,
-    /// What the drag gave last.
-    pub sent: f64,
-    /// How far the mouse went, with Shift and Ctrl as they were at each moment.
-    pub by: f64,
-    pub went: bool,
+/// Something Tab reaches.
+struct Stop {
+    id: Id,
+    r: Rect,
+    /// The part it scrolls with, and where that is.
+    scroll: Option<(Id, Rect)>,
 }
 
 const LAYERS: usize = 3; // the window, what is open over it, the tooltip
@@ -160,9 +169,25 @@ pub struct Ui {
     /// Counts drags, so every command of one has the same number.
     pub drag: u64,
     pub(crate) scrub: Option<Scrub>,
+    pub(crate) nudge: Option<Nudge>,
+    /// The number whose digits are stepped while it is typed in, and the gesture that makes.
+    pub(crate) rolls: Option<(Id, u64)>,
+    /// Numbers beside the one that is typed in, which get the same.
+    pub(crate) along: Vec<Id>,
+    /// The number that waits for what is on the clipboard.
+    pub(crate) pastes: Option<Id>,
+    /// The color that is being picked, and those picked before.
+    pub(crate) mixing: Option<Mixing>,
+    pub(crate) recent: Vec<Rgb>,
+    /// Something to say about one field, and until when.
+    remark: Option<(Id, String, f64)>,
+    /// What a press on a switch turned it to. Others the mouse comes over get the same.
+    sweep: Option<bool>,
     pub(crate) typed: Vec<Event>,
     pressed: [u8; 3],
-    released: [bool; 3],
+    pub(crate) released: [bool; 3],
+    /// The person went to another window: what they held is let go of.
+    pub away: bool,
     held: [bool; 3],
     /// Where the mouse went down.
     pub start: [f32; 2],
@@ -170,14 +195,22 @@ pub struct Ui {
     pub(crate) active: Option<(Id, Button)>,
     pub focus: Option<Id>,
     focus_shown: bool, // moved by keys: draw a ring
-    stops: Vec<Id>,
-    clip: Vec<Rect>,
+    stops: Vec<Stop>,
+    /// The field Tab was pressed in.
+    pub(crate) left: Option<Id>,
+    /// The number Tab went to from another: it opens to be typed in.
+    pub(crate) opens: Option<Id>,
+    /// Whether anything was changed in the field that was typed in last.
+    pub(crate) touched: bool,
+    pub(crate) clip: Vec<Rect>,
     pub(crate) layer: usize,
     layers: [Vec<Quad>; LAYERS],
     sheets: Vec<(usize, Draw)>,
     pub(crate) editors: HashMap<Id, Editing>,
     pub(crate) popup: Option<Popup>,
     pub(crate) scrolls: HashMap<Id, f32>,
+    /// The parts that scroll around what is described now, the innermost last.
+    pub(crate) scrollers: Vec<(Id, Rect)>,
     hover_since: Option<(Id, f64)>,
     /// A line of a menu that was clicked with the right button.
     pub(crate) asked: Option<(Id, usize)>,
@@ -199,9 +232,18 @@ impl Default for Ui {
             wheel: [0.0; 2],
             drag: 0,
             scrub: None,
+            nudge: None,
+            rolls: None,
+            along: vec![],
+            pastes: None,
+            mixing: None,
+            recent: vec![],
+            remark: None,
+            sweep: None,
             typed: vec![],
             pressed: [0; 3],
             released: [false; 3],
+            away: false,
             held: [false; 3],
             start: [0.0; 2],
             last_mouse: [0.0; 2],
@@ -209,6 +251,9 @@ impl Default for Ui {
             focus: None,
             focus_shown: false,
             stops: vec![],
+            left: None,
+            opens: None,
+            touched: false,
             clip: vec![],
             layer: 0,
             layers: Default::default(),
@@ -217,6 +262,7 @@ impl Default for Ui {
             popup: None,
             asked: None,
             scrolls: HashMap::new(),
+            scrollers: vec![],
             hover_since: None,
             tip: None,
             access_on: false,
@@ -235,6 +281,7 @@ impl Ui {
         self.last_mouse = self.input.mouse.unwrap_or(self.last_mouse);
         (self.pressed, self.released, self.wheel) = ([0; 3], [false; 3], [0.0; 2]);
         self.keys.clear();
+        self.away = false;
         self.typed.clear();
         self.actions.clear();
         for event in input.events.drain(..) {
@@ -245,17 +292,24 @@ impl Ui {
                     self.start = input.mouse.unwrap_or_default();
                     self.focus_shown = false;
                     self.drag += 1;
+                    self.nudge = None;
+                    self.remark = None;
                 }
                 Event::Release(b) => {
                     self.released[b as usize] = true;
                     self.held[b as usize] = false;
+                    self.sweep = None;
                 }
                 Event::Wheel(by) => self.wheel = [self.wheel[0] + by[0], self.wheel[1] + by[1]],
                 Event::Key(k) => {
+                    if !["Up", "Down", "Left", "Right"].contains(&&*k.key) {
+                        self.nudge = None;
+                    }
                     self.typed.push(Event::Key(k.clone()));
                     self.keys.push(k);
                 }
                 Event::Access(a) => self.actions.push(a),
+                Event::Away => self.away = true,
                 e => self.typed.push(e),
             }
         }
@@ -284,15 +338,28 @@ impl Ui {
         // Tab goes on to the next thing that takes keys.
         for (i, back) in [("Tab", false), ("Shift+Tab", true)] {
             if self.key(i) && !self.stops.is_empty() {
-                let at = self.focus.and_then(|f| self.stops.iter().position(|s| *s == f));
-                let n = self.stops.len();
+                let left = self.left.take();
+                let from = left.or(self.focus);
+                let mut all: Vec<&Stop> = self.stops.iter().collect();
+                // whoever types goes round in the same panel
+                if let Some(here) = left.and_then(|l| all.iter().find(|s| s.id == l)?.scroll) {
+                    all.retain(|s| s.scroll.is_some_and(|s| s.0 == here.0));
+                }
+                let at = from.and_then(|f| all.iter().position(|s| s.id == f));
+                let n = all.len();
                 let next = match (at, back) {
                     (None, false) => 0,
                     (None, true) => n - 1,
                     (Some(i), false) => (i + 1) % n,
                     (Some(i), true) => (i + n - 1) % n,
                 };
-                self.focus = Some(self.stops[next]);
+                let Stop { id, r, scroll } = *all[next];
+                if let Some((part, area)) = scroll {
+                    let by = self.scrolls.entry(part).or_default();
+                    *by = (*by + (r.bottom() + 4.0 - area.bottom()).max(0.0) - (area.y + 4.0 - r.y).max(0.0)).max(0.0);
+                }
+                self.focus = Some(id);
+                self.opens = left.map(|_| id);
                 self.focus_shown = true;
                 self.asks.again = Some(0.0);
             }
@@ -310,8 +377,12 @@ impl Ui {
         {
             self.active = None;
         }
+        self.left = None;
         if let Some((near, tip)) = self.tip.take() {
             self.draw_tip(near, &tip);
+        }
+        if self.remark.as_ref().is_some_and(|r| r.2 <= self.input.time) {
+            self.remark = None;
         }
         self.editors.retain(|_, e| std::mem::take(&mut e.seen)); // the field is gone
         if self.text.full() {
@@ -355,6 +426,11 @@ impl Ui {
 
     pub fn mouse(&self) -> Option<[f32; 2]> {
         self.input.mouse
+    }
+
+    /// Whether the key at this place is down.
+    pub fn down(&self, key: &str) -> bool {
+        self.input.down.iter().any(|k| k == key)
     }
 
     /// How far the mouse came since the last picture.
@@ -429,24 +505,79 @@ impl Ui {
     /// The same for something that also takes keys: Tab reaches it, Enter and Space press it.
     pub fn press(&mut self, id: Id, r: Rect) -> Touch {
         let mut touch = self.touch(id, r);
-        self.stop(id);
+        self.stop(id, r);
         if touch.focus && (self.key("Return") || self.key("Space")) {
             touch.clicked = true;
         }
-        if touch.focus && self.focus_shown {
+        if touch.focus {
+            self.ring(r);
+        }
+        touch
+    }
+
+    /// Shows where the keys go, once Tab was used.
+    pub(crate) fn ring(&mut self, r: Rect) {
+        if self.focus_shown {
             self.quad(
                 Quad::plain(self.px(r.inside(-2.0)), Color::NONE)
                     .round(self.at(t::RADIUS + 2.0))
                     .border(t::AMBER, self.at(1.5)),
             );
         }
-        touch
+    }
+
+    /// A press for something that is on or off. It counts at once, and holding on turns all others the mouse comes over the
+    /// same way.
+    pub fn turn(&mut self, id: Id, r: Rect, on: bool) -> (Touch, bool) {
+        let mut touch = self.press(id, r);
+        let by_key = touch.clicked && !self.released[Button::Left as usize];
+        let over = touch.pressed && self.held(Button::Left);
+        if over {
+            self.sweep = Some(!on);
+        }
+        let swept = self.sweep.is_some_and(|to| to != on) && self.held(Button::Left) && self.over(r);
+        touch.clicked = by_key;
+        (touch, by_key || over || swept)
+    }
+
+    /// Whether the right button went down here, for a menu.
+    pub fn asks_menu(&mut self, id: Id, r: Rect) -> bool {
+        let asked = self.pressed(Button::Right) && self.over(r) && self.scrub.is_none();
+        if asked {
+            let [x, y] = self.start;
+            self.open(id, rect(x, y, 0.0, 0.0));
+        }
+        asked
+    }
+
+    /// Says something about one field, beside it, for a few seconds.
+    pub fn remark(&mut self, id: Id, what: &str) {
+        self.remark = Some((id, what.to_owned(), self.input.time + 5.0));
+        self.again(0.0);
+    }
+
+    pub(crate) fn show_remark(&mut self, id: Id, r: Rect) {
+        if let Some((_, what, until)) = self.remark.as_ref().filter(|m| m.0 == id) {
+            self.tip = Some((r, what.clone()));
+            self.again(until - self.input.time);
+        }
+    }
+
+    /// Shows this beside a part now, whether the mouse rests or not.
+    pub(crate) fn tell(&mut self, r: Rect, what: String) {
+        self.tip = Some((r, what));
+    }
+
+    /// Whether somebody types anywhere.
+    pub fn is_typing(&self) -> bool {
+        !self.editors.is_empty()
     }
 
     /// Tab stops here.
-    pub fn stop(&mut self, id: Id) {
+    pub fn stop(&mut self, id: Id, r: Rect) {
         if self.popup.is_none() || self.layer > 0 {
-            self.stops.push(id);
+            let scroll = self.scrollers.last().copied();
+            self.stops.push(Stop { id, r, scroll });
         }
     }
 
@@ -590,8 +721,14 @@ impl Ui {
             area: by,
             fresh: true,
             row: None,
+            query: String::new(),
         });
         self.asks.again = Some(0.0);
+    }
+
+    /// What was typed to find a line in the list that is open.
+    pub fn query(&self) -> &str {
+        self.popup.as_ref().map_or("", |p| &p.query)
     }
 
     pub fn is_open(&self, id: Id) -> bool {

@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Name, Setting, Value, read_setting};
 
 use crate::commands::{Args, Command, Run, Unseen, Where, set_more};
+use crate::edit::checked;
 use crate::python::Host;
 use crate::rights::Rights;
 use crate::{Desk, Urgency, Who, commands, lock};
@@ -387,10 +388,11 @@ impl Addons {
     pub fn set_setting(&self, desk: &Desk, id: &str, setting: &str, value: Value) {
         let Ok(addon) = self.get(id) else { return };
         let known = addon.settings.iter().find(|s| *s.id == *setting);
-        if let Some(why) = known.and_then(|s| s.refuses(&value)) {
-            desk.tell(&why, true);
-            return;
-        }
+        let value = match known.map(|s| checked(s, value.clone())) {
+            Some(Err(why)) => return desk.tell(&why.to_string(), true),
+            Some(Ok(value)) => value,
+            None => value,
+        };
         let mut set = addon.set;
         set.set(setting, value);
         self.set(id, "settings", Value::Map(set.clone()));

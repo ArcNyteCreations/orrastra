@@ -617,7 +617,7 @@ impl Ui {
     pub fn code(&mut self, id: Id, r: Rect, code: &mut Code, how: CodeLook) -> CodeDid {
         let mut did = CodeDid::default();
         let touch = self.touch(id, r);
-        self.stop(id);
+        self.stop(id, r);
         if touch.hover {
             self.asks.cursor = Cursor::Text;
         }

@@ -1919,6 +1919,7 @@ dependencies = [
  "accesskit_winit",
  "anyhow",
  "arboard",
+ "bytemuck",
  "orrastra-core",
  "orrastra-gpu",
  "orrastra-scene",

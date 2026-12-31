@@ -292,7 +292,7 @@ pub(super) fn list() -> Vec<Command> {
                 "toggle_script_names",
                 "Script Names",
                 ("Script", 3),
-                "Have tooltips say what scripts call each tool and setting",
+                "Have tooltips say what scripts call each tool, as those of settings always do",
                 Run::Window(|l, _| l.script_names = !l.script_names),
             )
         },
@@ -471,7 +471,9 @@ pub fn help(command: &Command) -> String {
         let takes = match &input.kind {
             Kind::Number(r) if r.whole => "a whole number".into(),
             Kind::Number(_) => "a number".into(),
-            Kind::Numbers(_) => "3 numbers".into(),
+            Kind::Numbers(_) => format!("{} numbers", input.wide()),
+            Kind::Color(_) => "red, green and blue, where 1 is white".into(),
+            Kind::Object => "an object, by its id or its name".into(),
             Kind::Switch => "True or False".into(),
             Kind::Switches => "3 times True or False".into(),
             Kind::Choice(all) => all.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(" or "),
