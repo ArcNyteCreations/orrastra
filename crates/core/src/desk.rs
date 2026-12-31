@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
+use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
@@ -22,6 +22,7 @@ use crate::commands::{
     switched, these, unknown,
 };
 use crate::events::{self, Allow, Events, SceneScript};
+use crate::finals::{Final, Finals, FinalsShown};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
 use crate::picks::same;
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
@@ -511,6 +512,8 @@ pub struct Start {
     pub offline: bool,
     /// Only a script runs, which can run again: what is done is not kept for after a crash.
     pub passing: bool,
+    /// For a process that renders: how many bytes results may take in memory and on the disk. It asks for no renders itself.
+    pub limits: Option<[u64; 2]>,
 }
 
 fn of_gb(gb: f64) -> u64 {
@@ -580,6 +583,7 @@ pub(crate) struct Shared {
     journal: Option<Journal>,
     pub conflict: Mutex<Option<Conflict>>,
     pub simulations: Simulations,
+    pub finals: FinalsShown,
 }
 
 impl Desk {
@@ -602,7 +606,10 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let (wake, store) = (Arc::new(wake), crate::memory::open(folders.as_ref(), &preferences));
+        let (wake, store) = (
+            Arc::new(wake),
+            crate::memory::open(folders.as_ref(), &preferences, start.limits),
+        );
         let jobs = Jobs::new(cores - 1, store.budget()); // one stays free for the window and the scene
         let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
@@ -620,6 +627,11 @@ impl Desk {
         let rights = Rights::open(rights, start.offline, failed.clone());
         let addons = folders.as_ref().map(|f| f.local.join("addons"));
         let (simulations, begin) = Simulations::new();
+        let own = folders
+            .as_ref()
+            .filter(|_| start.limits.is_none())
+            .map(|f| f.local.clone());
+        let (finals, begin_finals) = FinalsShown::new(own);
         let desk = Desk {
             to,
             shared: Arc::new(Shared {
@@ -663,6 +675,7 @@ impl Desk {
                 journal,
                 conflict: Mutex::default(),
                 simulations,
+                finals,
             }),
         };
         let mine = desk.clone();
@@ -674,6 +687,7 @@ impl Desk {
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
         begin(desk.clone());
+        begin_finals(desk.clone());
         wrong.iter().for_each(|w| desk.tell(w, true));
         for server in desk.preferences().text("servers").split(',').map(str::trim) {
             orrastra_scene::outside::trust(&format!("//{server}/"));
@@ -1120,6 +1134,7 @@ impl Desk {
             let _ = ended.recv(); // a save that was just asked for is a job by now
         }
         self.shared.over.store(true, Ordering::Release);
+        self.shared.finals.look();
         self.ai().end();
         self.python().host().end();
         self.shared.simulations.end();
@@ -1357,6 +1372,46 @@ impl Desk {
             file_name(path)
         );
         Ok(())
+    }
+
+    /// Opens the scene of a final as it was, and waits until it is there. The frames of its simulations are those the scene has.
+    pub fn open_final(&self, finals: &Finals, one: &Final) -> Result<()> {
+        one.servers
+            .iter()
+            .for_each(|server| orrastra_scene::outside::trust(&format!("//{server}/")));
+        let beside = one.beside.clone().unwrap_or_else(|| finals.scene_file(&one.id));
+        let put = Put {
+            beside: Some(beside),
+            older: true,
+            ..Put::new(finals.scene(one)?)
+        };
+        let before = self.now().opened;
+        self.put(put, self.now().version);
+        self.settle();
+        ensure!(self.now().opened != before, "The scene of this render was not opened");
+        Ok(())
+    }
+
+    pub(crate) fn scripts_with_render(&self, scene: &Scene) -> Vec<Name> {
+        self.shared.events.of_render(scene, &self.shared.rights)
+    }
+
+    /// Runs the scripts of a scene that go with a render at this moment of it, one after the other. The names of those that failed.
+    pub fn run_with_final(&self, one: &Final, event: &str) -> Vec<Name> {
+        let all = crate::events::scene_scripts(&self.now().scene).into_iter();
+        let runs = all.filter(|s| *s.when == *event && one.scripts.contains(&s.name));
+        let fails = runs.filter(|script| {
+            let run = crate::Script {
+                name: script.name.to_string(),
+                code: script.code.to_string(),
+                event: true,
+                ..crate::Script::default()
+            };
+            !self.python().wait(self, run)
+        });
+        let fails = fails.map(|s| s.name).collect();
+        self.settle();
+        fails
     }
 
     /// Saves the scene to its file and waits for it.
@@ -2556,10 +2611,46 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last
-            .command
-            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
+        let mut args = args.at(desk.frame());
+        if let Some(about) = self.same_middle(&last, &args)? {
+            args.0.set("about", about.into());
+        }
+        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
+    }
+
+    /// The point to turn or size about when `last` is done again with these inputs. It was the middle of what was picked then, or the
+    /// place of the active object: now it is that of what is picked now. None for a point of its own, such as the 3D cursor.
+    fn same_middle(&self, last: &Arc<Last>, args: &Args) -> Result<Option<V3>> {
+        let Some(about) = last.args.0.get("about").and_then(Value::numbers::<3>) else {
+            return Ok(None);
+        };
+        // an undone step has the scene after it, where that point is the same
+        let steps = self.undo.iter().chain(&self.redo);
+        let is_it = |s: &&Step| s.did.as_ref().is_some_and(|did| Arc::ptr_eq(did, last));
+        let Some(step) = steps.rev().find(is_it) else {
+            return Ok(None);
+        };
+        let points = |state: &State, args: &Args, picked: &Arc<[Name]>| -> Result<Vec<V3>> {
+            let mut edit = Edit::new(state.clone());
+            edit.frame = args.frame();
+            edit.state.picked = picked.clone();
+            let mut places = edit.places();
+            let objects = args.objects(&edit.state)?;
+            Ok(objects.iter().filter_map(|o| Some(places.frame(o)?.at)).collect())
+        };
+        let then = points(&step.before, &last.args, &last.picked)?;
+        let now = points(&self.state, args, &self.state.picked)?;
+        let middle = |all: &[V3]| -> Option<V3> {
+            let sum = |i: usize| all.iter().map(|p| p[i]).sum::<f64>();
+            (!all.is_empty()).then(|| std::array::from_fn(|i| sum(i) / all.len() as f64))
+        };
+        let is_about = |p: Option<V3>| p.is_some_and(|p| (0..3).all(|i| (p[i] - about[i]).abs() < 1e-6));
+        Ok(match () {
+            () if is_about(middle(&then)) => middle(&now),
+            () if is_about(then.last().copied()) => now.last().copied(), // the active one was picked last
+            () => None,
+        })
     }
 
     fn take_back(&mut self, desk: &Desk, drag: u64) {

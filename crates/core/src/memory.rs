@@ -48,9 +48,9 @@ pub(crate) fn passing_folder() -> PathBuf {
 }
 
 /// Where results go. With folders they stay there for the next time. Without, they go when Orrastra ends.
-pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences) -> Store {
+pub(crate) fn open(folders: Option<&Folders>, preferences: &Preferences, most: Option<[u64; 2]>) -> Store {
     let results = folders.map(results).unwrap_or_else(passing_folder);
-    let [hold, disk] = limits(preferences);
+    let [hold, disk] = most.unwrap_or_else(|| limits(preferences));
     Store::new(results, folders.is_some(), &Budget::new(hold), disk, drive)
 }
 

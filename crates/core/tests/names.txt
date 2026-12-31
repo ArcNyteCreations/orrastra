@@ -127,6 +127,7 @@ clear_parent_from_here
 clear_parent_from_here.objects - None
 clear_parent_jump
 clear_parent_jump.objects - None
+clear_render_region
 clear_rotation
 clear_rotation.deltas - False
 clear_rotation.objects - None
@@ -145,6 +146,7 @@ color_nodes.nodes - None
 comment_nodes
 comment_nodes.comment - ""
 comment_nodes.nodes - None
+compare_shown
 compare_with_render
 connect
 connect.input - ""
@@ -309,6 +311,7 @@ get_objects
 get_objects.names - None
 get_parts
 get_picked
+get_render_settings
 get_view_settings
 give_material
 give_material.material - ""
@@ -542,6 +545,8 @@ paste
 paste.at - None
 paste.group - None
 paste.piece - ""
+pause_render
+pause_render.render - None
 pick_collections
 pick_collections.collections - None
 pick_empties
@@ -589,6 +594,8 @@ remove_from_collection.collections - None
 remove_from_collection.objects - None
 remove_material
 remove_material.material - ""
+remove_render
+remove_render.render - None
 remove_script
 remove_script.name - ""
 remove_unused
@@ -611,6 +618,59 @@ rename_view.label - ""
 rename_view.name - ""
 rename_workspace
 rename_workspace.name - ""
+render_animation
+render_animation.anyway - False
+render_animation.camera - None
+render_animation.eye - None
+render_animation.frames - None
+render_animation.height px None
+render_animation.output - None
+render_animation.picked - False
+render_animation.spp - None
+render_animation.width px None
+render_final
+render_final.anyway - False
+render_final.camera - None
+render_final.eye - None
+render_final.frames - None
+render_final.height px None
+render_final.output - None
+render_final.picked - False
+render_final.spp - None
+render_final.width px None
+render_region
+render_sooner
+render_sooner.render - None
+render_still
+render_still.anyway - False
+render_still.at - None
+render_still.camera - None
+render_still.eye - None
+render_still.height px None
+render_still.output - None
+render_still.picked - False
+render_still.spp - None
+render_still.width px None
+render_takes
+render_takes.anyway - False
+render_takes.cameras - None
+render_takes.frames - None
+render_takes.height px None
+render_takes.output - None
+render_takes.picked - False
+render_takes.spp - None
+render_takes.width px None
+render_view
+render_view.anyway - False
+render_view.at - None
+render_view.eye - None
+render_view.height px None
+render_view.output - None
+render_view.picked - False
+render_view.spp - None
+render_view.width px None
+renders
+renders.wait - False
 repeat_last
 repeat_step
 repeat_step.step - 0
@@ -618,6 +678,8 @@ reset_console
 reset_layout
 reset_layouts
 restore_undone
+resume_render
+resume_render.render - None
 revert
 roll_left
 roll_right
@@ -808,6 +870,36 @@ set_origins
 set_origins.bake_keys - False
 set_origins.objects - None
 set_origins.points - ""
+set_render_settings
+set_render_settings.animate_seed - None
+set_render_settings.bits - None
+set_render_settings.exr_codec - None
+set_render_settings.exr_half - None
+set_render_settings.frame_list - None
+set_render_settings.frame_step - None
+set_render_settings.height px None
+set_render_settings.layers - None
+set_render_settings.max_bounces - None
+set_render_settings.metadata - None
+set_render_settings.note - None
+set_render_settings.output - None
+set_render_settings.overscan % None
+set_render_settings.overwrite - None
+set_render_settings.percent % None
+set_render_settings.pixel_aspect - None
+set_render_settings.placeholders - None
+set_render_settings.preview - None
+set_render_settings.quality - None
+set_render_settings.region - None
+set_render_settings.region_crop - None
+set_render_settings.region_x0 - None
+set_render_settings.region_x1 - None
+set_render_settings.region_y0 - None
+set_render_settings.region_y1 - None
+set_render_settings.seed - None
+set_render_settings.spp - None
+set_render_settings.time_limit s None
+set_render_settings.width px None
 set_sticky_note
 set_sticky_note.note - ""
 set_sticky_note.rect - None
@@ -860,6 +952,7 @@ show_only_collection.number - 1
 show_pictures
 show_pictures.nodes - None
 show_recent
+show_renders
 show_shapes
 show_unused
 simulate
@@ -898,6 +991,8 @@ snap_with_pivot
 split_side
 split_top
 stop_jobs
+stop_render
+stop_render.render - None
 stop_script
 stop_simulating
 swap_node

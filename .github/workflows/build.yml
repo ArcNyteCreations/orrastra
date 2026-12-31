@@ -123,7 +123,7 @@ jobs:
           cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
           cp licences/cutting.txt cutting/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
-          cp target/release/orrastra.exe target/release/orrastra-run.exe LICENSE dist/
+          cp target/release/orrastra.exe target/release/orrastra-run.exe target/release/orrastra-render.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
           cp target/release/orrastra-mcp.exe target/release/orrastra-wall.exe dist/
           mkdir -p dist/FONT_AND_ICON_LICENCES
@@ -203,20 +203,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes  # as the view draws them: every file of its tests that is not in the next two parts
-            crates: -p orrastra-view --lib --test '[!dp]*'
+          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
+            crates: -p orrastra-view --lib --test '[!dep]*'
           - part: shapes in detail
             crates: -p orrastra-view --test 'd*'
             pack: shapes
           - part: shapes seen  # whole pictures of them
             crates: -p orrastra-view --test 'p*'
             pack: shapes
+          - part: render view  # what the picture engine gets of the view
+            crates: -p orrastra-view --test 'e*'
+            pack: shapes
           - part: field
             crates: -p orrastra-field -p orrastra-cutting
           - part: window
             crates: -p orrastra-window --lib --test 'w*'
           - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!w]*'
+            crates: -p orrastra-window --test '[!wr]*'
+          - part: window renders  # two renders into a file, each with a card of its own, as below
+            crates: -p orrastra-window --test 'r*'
+            pack: panels
           - part: program  # started, used from outside, and killed
             crates: -p orrastra
           - part: AI link
@@ -241,8 +247,29 @@ jobs:
             crates: -p orrastra-render --test pictures
             later: card_is_lost
             pack: render
+          # Renders from start to file. Each is a process with a card of its own, two minutes on a slow machine: a part starts four at
+          # most. A new test lands in the first one by itself.
+          - part: files
+            crates: -p orrastra-output
+            later: '-- --skip cuts_and --skip a_region --skip killed_again --skip pause_stop'
+          - part: files cameras
+            crates: -p orrastra-output --test finals
+            later: cuts_and
+            pack: files
+          - part: files region
+            crates: -p orrastra-output --test finals
+            later: a_region
+            pack: files
+          - part: files killed
+            crates: -p orrastra-output --test finals
+            later: killed_again
+            pack: files
+          - part: files stopped
+            crates: -p orrastra-output --test finals
+            later: pause_stop
+            pack: files
           - part: rest
-            crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time.
@@ -300,10 +327,12 @@ jobs:
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
           - part: window tests
             crates: -p orrastra-window
+          - part: files
+            crates: -p orrastra-output
           - part: render
             crates: -p orrastra-render
           - part: tests
-            crates: --workspace --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
+            crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
       GALLIVM_PERF: ${{ matrix.part == 'render' && 'nopt' || '' }}  # as above, for the picture engine's programs

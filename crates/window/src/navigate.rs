@@ -16,6 +16,7 @@ use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, th
 use orrastra_view::{Empty, Part, Parts};
 
 use crate::Inside;
+use crate::cameras::camera_of;
 use crate::overlays::{X, Y, Z, lines_of, shows_empty};
 use crate::view::pointer;
 
@@ -25,13 +26,21 @@ const PATIENCE: Duration = Duration::from_millis(4);
 /// How long a view glides, in seconds.
 const GLIDES: f64 = 0.2;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxFor {
+    /// The view fills with it.
+    Zoom,
+    /// Renders make only that part of the camera's picture.
+    Region,
+}
+
 /// What a hand is doing to the views.
 #[derive(Default)]
 pub(crate) struct Hand {
     grip: Option<Grip>,
     pub walk: Option<Walk>,
-    /// The next box is zoomed to.
-    pub zooms: bool,
+    /// What the next box is for, when it doesn't pick.
+    pub boxes: Option<BoxFor>,
     /// What the wheel zooms to, while the mouse stays there: a point of the scene.
     wheel: Option<([f32; 2], V3)>,
     /// When a 3D mouse moved the view last.
@@ -143,7 +152,7 @@ impl Inside {
 
     /// The view the hand is busy in is not seen any more.
     pub(crate) fn let_go_of_view(&mut self) {
-        (self.hand.grip, self.hand.walk, self.hand.zooms) = (None, None, false);
+        (self.hand.grip, self.hand.walk, self.hand.boxes) = (None, None, None);
         self.picking.start = None;
     }
 
@@ -407,7 +416,12 @@ impl Inside {
                 };
                 self.center(i, spot(ui, view, mouse), parts);
             }
-            Task::ZoomBox => self.hand.zooms = true,
+            Task::ZoomBox => self.hand.boxes = Some(BoxFor::Zoom),
+            Task::RenderRegion if self.look.views[i].through.is_none() => self.desk.tell(
+                "A region is a part of the camera's picture. Pick the camera and look through it first: View > Look Through Object",
+                true,
+            ),
+            Task::RenderRegion => self.hand.boxes = Some(BoxFor::Region),
             Task::Walk if self.look.views[i].locked => self.desk.tell("Turning is locked in this view", true),
             Task::Walk => {
                 let mut before = self.look.views[i].clone();
@@ -462,23 +476,7 @@ impl Inside {
                     before,
                 });
             }
-            Task::Through => {
-                let used = self.camera_in_use(self.time());
-                let look = &mut self.look.views[i];
-                if let Some(through) = look.through.take() {
-                    look.go(through.before);
-                } else if let Some(object) = active.or(used.clone()) {
-                    look.through = Some(Through {
-                        cuts: used.as_ref() == Some(&object),
-                        object,
-                        before: look.camera,
-                        moves: false,
-                    });
-                    look.glide = None;
-                } else {
-                    self.desk.tell("Pick an object to look through, or add a camera", true);
-                }
-            }
+            Task::Through => self.look_through(i, active),
             Task::Follow => {
                 let time = self.time();
                 let look = &mut self.look.views[i];
@@ -718,12 +716,44 @@ impl Inside {
             self.tool_button(ui, r, command, icon);
         }
         let Some(r) = next(ui) else { return };
+        let on = self.look.views[view].through.is_some();
+        let help = if on {
+            "Leave the Camera\nBack to where you looked from before"
+        } else {
+            "Look Through the Camera\nThe one that is picked, or else the one in use"
+        };
+        if ui.tool(Id::of(("camera view", view)), r, "view_camera", help, on, None) {
+            let picked = self.now.active.clone();
+            let picked = picked.filter(|a| camera_of(&self.now.scene, a).is_some());
+            self.look_through(view, picked);
+            ui.again(0.0);
+        }
+        let Some(r) = next(ui) else { return };
         let list = Id::of(("saved views", view));
         let help = "Saved Views\nPlaces to look from that are kept with the scene";
-        if ui.tool(list.and("button"), r, "view_camera", help, ui.is_open(list), None) {
+        if ui.tool(list.and("button"), r, "pinned", help, ui.is_open(list), None) {
             ui.open(list, r);
         }
         self.saved_list(ui, list);
+    }
+
+    /// Goes to what an object sees, or without one the camera in use, and back.
+    fn look_through(&mut self, view: usize, object: Option<Name>) {
+        let used = self.camera_in_use(self.time());
+        let look = &mut self.look.views[view];
+        if let Some(through) = look.through.take() {
+            look.go(through.before);
+        } else if let Some(object) = object.or(used.clone()) {
+            look.through = Some(Through {
+                cuts: used.as_ref() == Some(&object),
+                object,
+                before: look.camera,
+                moves: false,
+            });
+            look.glide = None;
+        } else {
+            self.desk.tell("Pick an object to look through, or add a camera", true);
+        }
     }
 
     // What moves a view
@@ -763,6 +793,7 @@ impl Inside {
 
     /// Moves a view by hand: it stops gliding, and the object it looks through goes along or is left.
     fn moved(&mut self, view: usize, how: impl FnOnce(&mut Camera)) {
+        self.desk.hand_moves();
         let look = &mut self.look.views[view];
         look.glide = None;
         how(&mut look.camera);
@@ -1104,9 +1135,12 @@ impl Inside {
         if look.xray {
             all.push(format!("X-ray, {:.0} % clear", look.clear * 100.0));
         }
-        if self.hand.zooms {
-            all.push("Draw a box to fill the view with it. Escape: don't".into());
-        }
+        all.extend(self.hand.boxes.map(|what| match what {
+            BoxFor::Zoom => "Draw a box to fill the view with it. Escape: don't".into(),
+            BoxFor::Region => {
+                "Draw a box: renders make only this part. Outside the picture: all of it. Escape: don't".into()
+            }
+        }));
         if look.alone.is_some() {
             all.push("Not all objects are shown here. / shows them".into());
         }

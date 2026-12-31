@@ -2,11 +2,13 @@
 // How a ray meets each kind of form, and which way that faces there. The same code for the card's ray hardware and for our own tree: both
 // only find the boxes.
 module forms;
+import plain;
 import recipe;
 import shapes;
 import recipes;
 
-// One line a kind, here and in `form_facing`. `inside`: the ray starts inside and goes to where it comes out. With `asks` more than 0 nobody
+// One line a kind that is marched, here and in `form_facing`. The others are in plain.slang. `inside`: the ray starts inside and goes to where
+// it comes out. With `asks` more than 0 nobody
 // knows that yet: it does when it starts deeper than this, and `inside` says so from then on. That is asked here, as it takes the same
 // formulas, and a card's driver takes long for a program that has them twice.
 Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, float asks, inout bool inside, uint looks_most, uint solids_most)
@@ -92,8 +94,9 @@ public Touched touched(Shapes* s, Asked a, Met m)
 {
     Thing t = thing_at(s, m.thing, a.time);
     Form* f = s.forms + t.form;
-    Inner i = inner(t, f, a);
     Touched o;
+    if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off); return o; }
+    Inner i = inner(t, f, a);
     o.own = i.from + i.way * (m.far * i.scale - i.enter);
     float3 up = form_facing(f, o.own, i.way);
     up = t.back[0] * up.x + t.back[1] * up.y + t.back[2] * up.z;

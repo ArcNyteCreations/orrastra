@@ -6,7 +6,7 @@ use orrastra_core::SHAPE;
 use orrastra_scene::{Kind, Name, Range, Setting, Units, Value};
 use orrastra_tools::{Control, Of, Strip, Turned};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Change, Color, Face, Id, Item, Rect, TextField, Typed, Ui, What, rect, theme as t};
+use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, What, rect, theme as t};
 
 use crate::Inside;
 use crate::form::{after, numeric};
@@ -111,50 +111,6 @@ pub(crate) struct Strips {
     at_mouse: Option<[f32; 2]>,
     /// It opens with the next picture: what asked for it closes first.
     opens: bool,
-    /// Where it lies over the view in this picture.
-    pub area: Option<Rect>,
-}
-
-/// A line over the view, but not over what lies there already.
-pub(crate) fn line_beside(ui: &mut Ui, but: Option<Rect>, a: [f32; 2], b: [f32; 2], wide: f32, color: Color) {
-    // the part of the way that is inside
-    let (mut on, mut off) = (0.0f32, 1.0f32);
-    let r = but.unwrap_or(rect(f32::MAX, f32::MAX, 0.0, 0.0));
-    for (from, to, low, high) in [(a[0], b[0], r.x, r.right()), (a[1], b[1], r.y, r.bottom())] {
-        let way = to - from;
-        if way.abs() < 1e-6 {
-            if from <= low || from >= high {
-                (on, off) = (1.0, 0.0);
-            }
-            continue;
-        }
-        let (x, y) = ((low - from) / way, (high - from) / way);
-        (on, off) = (on.max(x.min(y)), off.min(x.max(y)));
-    }
-    let at = |part: f32| [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
-    if on >= off {
-        return ui.line(a, b, wide, color);
-    }
-    if on > 0.0 {
-        ui.line(a, at(on), wide, color);
-    }
-    if off < 1.0 {
-        ui.line(at(off), b, wide, color);
-    }
-}
-
-/// The same for a color over a part of the view.
-pub(crate) fn fill_beside(ui: &mut Ui, but: Option<Rect>, r: Rect, color: Color) {
-    let but = but.unwrap_or(rect(r.x, r.y, 0.0, 0.0));
-    let (left, right) = (but.x.clamp(r.x, r.right()), but.right().clamp(r.x, r.right()));
-    let (top, bottom) = (but.y.clamp(r.y, r.bottom()), but.bottom().clamp(r.y, r.bottom()));
-    if left >= right || top >= bottom {
-        return ui.fill(r, color, 0.0);
-    }
-    ui.fill(rect(r.x, r.y, r.w, top - r.y), color, 0.0);
-    ui.fill(rect(r.x, bottom, r.w, r.bottom() - bottom), color, 0.0);
-    ui.fill(rect(r.x, top, left - r.x, bottom - top), color, 0.0);
-    ui.fill(rect(right, top, r.right() - right, bottom - top), color, 0.0);
 }
 
 /// A setting that has room in a strip.
@@ -224,9 +180,13 @@ impl Inside {
         if std::mem::take(&mut self.strips.opens) {
             ui.open_at_mouse(id);
         }
-        let strip = self.strip_of_last().filter(|_| ui.is_open(id));
+        let open = ui.is_open(id);
+        let strip = self.strip_of_last().filter(|_| open);
         let Some(strip) = strip.and_then(|s| Laid::new(ui, s, whole.w - 40.0)) else {
             self.strips.at_mouse = None;
+            if open {
+                self.desk.note("The last step has nothing to adjust here");
+            }
             return;
         };
         let [w, h] = strip.size();
@@ -241,7 +201,6 @@ impl Inside {
 
     /// The one that stays over the view, at the lower left.
     pub(crate) fn strip(&mut self, ui: &mut Ui, view: Rect) {
-        self.strips.area = None;
         if self.strips.at_mouse.is_some() || self.form.is_some() {
             return;
         }
@@ -257,7 +216,6 @@ impl Inside {
         if view.h < h + 190.0 {
             return; // the view is what counts
         }
-        self.strips.area = Some(r);
         self.draw_strip(ui, r, &strip);
     }
 

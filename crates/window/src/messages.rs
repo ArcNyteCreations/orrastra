@@ -100,6 +100,11 @@ impl Inside {
         }
     }
 
+    /// The message that shows is of the scene before this one, or told elsewhere.
+    pub(crate) fn message_is_old(&mut self) {
+        self.said.shut = self.said.errors.0;
+    }
+
     fn count_errors(&mut self, newest: Instant) {
         let read = self.said.read;
         let is_new = |n: &&Notice| n.bad && read.is_none_or(|read| n.at > read);

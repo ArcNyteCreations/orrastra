@@ -19,6 +19,7 @@ use crate::Inside;
 use crate::cameras::camera_of;
 use crate::grab::{Found, Twins};
 use crate::many::{FromHere, Swept};
+use crate::navigate::BoxFor;
 use crate::overlays::{lines_of, shows_empty};
 use crate::view::{eye_of, pointer};
 
@@ -580,13 +581,13 @@ impl Inside {
             && !ui.something_open()
             && self.form.is_none();
         let ends = self.picking.start.is_some() && (ui.pressed(Button::Right) || ui.away);
-        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.zooms;
+        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.boxes.is_some();
         if ends || free && (busy || self.picking.start.is_some()) && ui.key("Escape") {
-            let nothing = self.picking.start.is_none() && self.look.outline.is_none() && !self.hand.zooms;
+            let nothing = self.picking.start.is_none() && self.look.outline.is_none() && self.hand.boxes.is_none();
             if nothing {
                 self.look.tool = None;
             }
-            (self.look.outline, self.hand.zooms) = (None, false);
+            (self.look.outline, self.hand.boxes) = (None, None);
             self.picking.start = None;
             ui.again(0.0);
             return;
@@ -622,7 +623,17 @@ impl Inside {
             if self.has_brush() && touch.hover {
                 self.draw_brush(ui, mouse, &[]);
             }
-            return self.hover(ui, view, touch, parts);
+            let lit = self.picking.hover.clone();
+            self.hover(ui, view, touch, parts);
+            // the bar and the marks of this picture were made before it was known
+            let same = match (&self.picking.hover, &lit) {
+                (Some(now), Some(lit)) => now.same(lit),
+                (now, lit) => now.is_none() && lit.is_none(),
+            };
+            if !same {
+                ui.again(0.0);
+            }
+            return;
         };
         self.picking.hover = None;
         let line = &mut self.picking.line;
@@ -633,14 +644,14 @@ impl Inside {
         let went = self.look.outline == Some(Outline::Brush) || line.iter().any(far);
         let lasso = match self.look.outline {
             Some(outline) => outline == Outline::Lasso,
-            None => self.picking.by_ctrl && !self.hand.zooms,
+            None => self.picking.by_ctrl && self.hand.boxes.is_none(),
         };
-        if went && self.look.outline.is_none() && !self.hand.zooms && self.pulls() {
+        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls() {
             self.picking.start = None;
             return;
         }
         if went
-            && !self.hand.zooms
+            && self.hand.boxes.is_none()
             && self.look.outline.is_none()
             && let Some(tool) = self.dragged_by()
         {
@@ -665,7 +676,7 @@ impl Inside {
             ui.framed(area, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
         }
         let how = self.how(ui, went);
-        if went && !self.hand.zooms {
+        if went && self.hand.boxes.is_none() {
             let sign = match how {
                 "more" => "+",
                 "less" => "-",
@@ -679,9 +690,11 @@ impl Inside {
             return;
         }
         self.picking.start = None;
-        if std::mem::take(&mut self.hand.zooms) {
-            if went {
-                self.zoom_to(ui, view, area, parts);
+        if let Some(what) = self.hand.boxes.take() {
+            match what {
+                _ if !went => {}
+                BoxFor::Zoom => self.zoom_to(ui, view, area, parts),
+                BoxFor::Region => self.render_region(view, area),
             }
             return;
         }
@@ -751,7 +764,7 @@ impl Inside {
     /// What the bar below says while a box or a lasso is drawn, or about to be.
     pub(crate) fn picking_says(&self) -> Option<&'static str> {
         let went = self.picking.line.len() > 1 && self.picking.start.is_some();
-        if self.hand.zooms || !(went || self.look.outline.is_some()) {
+        if self.hand.boxes.is_some() || !(went || self.look.outline.is_some()) {
             return None;
         }
         Some(match went {

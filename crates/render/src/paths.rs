@@ -79,6 +79,10 @@ shared!(ShapesOnCard {
     pages: u64,
     pages_many: u32,
     nodes_many: u32,
+    eye: V3,
+    wire_wide: f32,
+    wire_grows: f32,
+    spare: u32,
 });
 
 shared!(MaterialsOnCard {
@@ -93,7 +97,15 @@ shared!(LightsOnCard {
     sunlight: V3,
     spare: u32,
     sky: V3,
-    spare2: u32,
+    spare_too: u32,
+});
+
+shared!(PlainOnCard {
+    points: u64,
+    corners: u64,
+    boxes: u64,
+    boxes_many: u32,
+    spare: u32,
 });
 
 shared!(ViewOnCard {
@@ -113,6 +125,8 @@ shared!(ViewOnCard {
     grows: f32,
     bends: u32,
     number: [f32; 8],
+    whole: [u32; 2],
+    begin: [i32; 2],
 });
 
 shared!(Pixels {

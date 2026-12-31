@@ -212,6 +212,7 @@ pub enum Aim {
 pub enum Opens {
     Messages,
     Jobs,
+    Renders,
     Help,
     About,
     Favorites,
@@ -293,6 +294,8 @@ pub enum Task {
     Center,
     /// The next box that is drawn is filled with what is in it.
     ZoomBox,
+    /// The next box that is drawn is all that renders make of the camera's picture.
+    RenderRegion,
     Walk,
     Alone,
     /// Leaves out what is picked.

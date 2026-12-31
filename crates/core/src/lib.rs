@@ -13,6 +13,7 @@ mod desk;
 mod edit;
 mod events;
 mod family;
+mod finals;
 mod folders;
 mod graph;
 mod home;
@@ -58,7 +59,11 @@ pub use commands::{
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, PickParts, Start, State, Who, change};
 pub use edit::Edit;
-pub use events::{Allow, SceneScript, scene_scripts};
+pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
+pub use finals::{
+    Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, Wanted, Wish, apart, file_of, frames_in,
+    is_full, long, output_now,
+};
 pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
