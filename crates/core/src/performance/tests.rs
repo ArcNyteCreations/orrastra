@@ -33,7 +33,10 @@ fn second(workers: f32, processor: f32, no_room: usize, disk: u64) -> Second {
 #[test]
 fn an_idle_processor_beside_work_is_explained() {
     assert_eq!(second(31.0, 97.0, 0, 0).why_idle(), "");
-    assert_eq!(second(0.0, 1.0, 0, 0).why_idle(), "");
+    assert_eq!(second(0.7, 4.0, 0, 0).why_idle(), "", "a number is dragged");
+    let mut drawing = second(3.0, 10.0, 0, 0);
+    drawing.load.card = Some(86.0);
+    assert_eq!(drawing.why_idle(), "");
     let why = second(3.0, 10.0, 0, 0).why_idle();
     assert_eq!(why, "only 3.0 of 31 workers have something to do");
     assert!(

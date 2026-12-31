@@ -268,7 +268,9 @@ impl Second {
     /// Why there is work and the processor is not busy, as far as it can be seen.
     fn why_idle(&self) -> String {
         let (busy, threads) = (self.workers(), self.threads as f32);
-        if busy < 0.5 || self.load.processor > 75.0 {
+        // short work between pictures is no reason for more, and with a busy card the PC is not idle
+        let card = self.load.card.unwrap_or(0.0);
+        if busy < 0.9 || self.load.processor > 75.0 || card > 75.0 {
             return String::new();
         }
         let used = self.load.processor_ours / 100.0 * (threads + 1.0);
