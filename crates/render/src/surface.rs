@@ -328,11 +328,13 @@ fn clear(t: &Tables, film: &Film, cos: f64, ior: f64, f0: P) -> P {
     }
     let with = std::array::from_fn(|k| {
         let f = film.on_clear(t, k, cos, ior);
-        if real > 1.0e-5 && f < 1.0 {
-            f * mix(1.0, f0[k] / real, ((1.0 - f) / (1.0 - real)).clamp(0.0, 1.0))
+        // seen through a coat a thing can shine more than its own numbers say (f0 over real), but nothing gives more than it gets
+        let more = if real > 1.0e-5 {
+            mix(1.0, f0[k] / real, ((1.0 - f) / (1.0 - real)).clamp(0.0, 1.0))
         } else {
-            f
-        }
+            1.0
+        };
+        (f * more).min(1.0)
     });
     mixed(bare, with, film.weight)
 }
@@ -679,7 +681,12 @@ impl Surface {
                 if spot.inside {
                     o.glass_film.ior *= o.glass_ior;
                 }
-                let more = scaled(much, t.glass(alpha, cos, o.glass_ior));
+                // what goes straight on loses nothing between the facets
+                let more = if o.glass_sharp() {
+                    much
+                } else {
+                    scaled(much, t.glass(alpha, cos, o.glass_ior))
+                };
                 o.glass_off = times(more, if spot.inside { [1.0; 3] } else { off });
                 o.glass_through = times(more, tints);
             }
@@ -1367,6 +1374,26 @@ mod tests {
                 }),
             ),
             (
+                "rough glass that bends nothing",
+                0.01,
+                principled(&|p| {
+                    p.transmission_weight = 1.0;
+                    p.roughness = 1.0;
+                    p.ior = 1.0;
+                }),
+            ),
+            (
+                "its film on a pane below a coat",
+                0.01,
+                open_pbr(&|p| {
+                    p.transmission_weight = 1.0;
+                    p.specular_ior = 1.1;
+                    p.geometry_thin_walled = true;
+                    p.thin_film_weight = 1.0;
+                    p.coat_weight = 1.0;
+                }),
+            ),
+            (
                 "its dust",
                 0.01,
                 open_pbr(&|p| {
@@ -1591,6 +1618,53 @@ mod tests {
     }
 
     /// The card's answers are those of this file, for materials nobody would make, on a thing that is turned and small.
+    /// White things of all kinds, mixed by chance. Near grazing a few give a little too much, as the tables are for one lobe at a time; a wrong
+    /// mixture gives many times what it gets.
+    #[test]
+    fn no_mixture_makes_light() {
+        let mut dice = Dice(21);
+        for _ in 0..3000 {
+            let mut look = dice.look();
+            match &mut look {
+                Look::Principled(p) => {
+                    p.base_color = [1.0; 3];
+                    (p.specular_tint, p.coat_tint, p.sheen_tint) = ([1.0; 3], [1.0; 3], [1.0; 3]);
+                    p.ior = if dice.number() < 0.2 {
+                        1.0
+                    } else {
+                        dice.between(1.0, 3.0)
+                    };
+                }
+                Look::OpenPbr(p) => {
+                    (p.base_weight, p.base_color, p.specular_color) = (1.0, [1.0; 3], [1.0; 3]);
+                    (p.transmission_color, p.subsurface_color) = ([1.0; 3], [1.0; 3]);
+                    (p.coat_color, p.fuzz_color) = ([1.0; 3], [1.0; 3]);
+                }
+            }
+            let cos = [1.0, 0.7, 0.4, 0.15, 0.04][(dice.number() * 5.0) as usize];
+            let spot = Spot {
+                place: [0.3, 0.2, 0.0],
+                up: [0.0, 0.0, 1.0],
+                eye: [f64::sqrt(1.0 - cos * cos), 0.0, cos],
+                wide: 0.0,
+                inside: dice.number() < 0.4,
+                seen: true,
+            };
+            let m = Material::new(look);
+            let (surface, many) = (m.at(&spot), 2000.0);
+            let (mut light, mut squares) = (0.0, 0.0);
+            for _ in 0..many as u32 {
+                let way = surface.goes_on([dice.number(), dice.number()], dice.number());
+                let share = way.map_or(0.0, |w| mean(w.share));
+                assert!(share >= 0.0, "{m:?} from {cos}: {share}");
+                light += share / many;
+                squares += share * share;
+            }
+            let grain = squares.sqrt() / many;
+            assert!(light < 1.35 + 4.0 * grain, "{m:?} from {cos}: {light}");
+        }
+    }
+
     /// Parts that stand on different sides, as a shine on a relief and a coat above it, must not answer for each other's ways.
     #[test]
     fn ways_are_taken_as_often_as_it_is_said() {

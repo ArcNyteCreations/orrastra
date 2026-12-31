@@ -19,12 +19,11 @@ float round_value(Round* r, uint kind, float3 p)
     return (cb.x < 0 && ca.y < 0 ? -1 : 1) * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
 
-public Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, float within, uint looks_most, uint solids_most)
+public Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, bool inside, uint looks_most, uint solids_most)
 {
     Round* r = (Round*)f.data;
     uint before = spent();
     float far = 0.0;
-    bool inside = within < ENDLESS && round_value(r, f.kind, from) < -within;
     for (uint i = 0; i < looks_most && spent() - before < solids_most; i++)
     {
         looks++;
@@ -36,6 +35,8 @@ public Marched march_round(Form* f, float3 from, float3 way, float most, float w
     }
     return { PAUSED, far, 0 };
 }
+
+public float round_depth(Form* f, float3 p) { return -round_value((Round*)f.data, f.kind, p); }
 
 public float3 round_facing(Form* f, float3 p)
 {

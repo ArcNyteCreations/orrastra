@@ -5,6 +5,7 @@ mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use orrastra_field::{Join, Outline, Place, Solid};
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
 use orrastra_render::{
@@ -131,6 +132,99 @@ fn small_and_far() -> (Subject, View) {
     (subject, view)
 }
 
+/// Panes, glass, chalk and half open things, all with holes and standing in each other. Every second one is upright, so many of them share a
+/// plane. Shadows go through several, and some rays are too much for one go in one walk and not in the other.
+fn heap() -> (Subject, View) {
+    let mut seed = 4_u32;
+    let mut dice = |many: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) % many
+    };
+    let form = |half: [f32; 3]| {
+        let mut steps = vec![(block(half), Join::Add)];
+        for k in 0..9_u8 {
+            let middle = [k % 3, k / 3].map(|c| f32::from(c) - 1.0);
+            let hole = Solid {
+                outline: Outline::Circle,
+                half: [0.25 * half[0].min(half[1]), 0.0],
+                low: -900.0,
+                high: 900.0,
+                place: Place::on(
+                    [middle[0] * half[0] * 0.65, middle[1] * half[1] * 0.65, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                ),
+                ..block([0.0; 3])
+            };
+            steps.push((hole, Join::Cut));
+        }
+        Arc::new(Form::recipe(&recipe(&steps), 12).unwrap().unwrap())
+    };
+    let material = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled::default();
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    let things = (0..40).map(|id| {
+        // every second one stands askew
+        let mut part = || {
+            if id % 2 == 0 {
+                0.0
+            } else {
+                f64::from(dice(1000)) / 500.0 - 1.0
+            }
+        };
+        let (a, b, c) = (part(), part(), part());
+        let long = 1.0 + a * a + b * b + c * c;
+        let turned = [
+            [1.0 + a * a - b * b - c * c, 2.0 * (a * b - c), 2.0 * (a * c + b)],
+            [2.0 * (a * b + c), 1.0 - a * a + b * b - c * c, 2.0 * (b * c - a)],
+            [2.0 * (a * c - b), 2.0 * (b * c + a), 1.0 - a * a - b * b + c * c],
+        ];
+        Thing {
+            form: dice(3),
+            place: std::array::from_fn(|r| {
+                let at = (f64::from(dice(9)) - 4.0) * 0.25;
+                std::array::from_fn(|c| match c {
+                    3 if r == 2 && id % 2 == 0 => 0.0,
+                    3 => at,
+                    _ => 0.002 * turned[r][c] / long,
+                })
+            }),
+            material: dice(4),
+            id,
+        }
+    });
+    let subject = Subject {
+        things: things.collect(),
+        forms: vec![
+            form([125.0, 125.0, 250.0]),
+            form([250.0, 125.0, 60.0]),
+            form([375.0, 250.0, 3.0]),
+        ],
+        materials: vec![
+            material(&|p| p.alpha = 0.6),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.roughness = 0.2;
+            }),
+            material(&|p| {
+                p.transmission_weight = 1.0;
+                p.thin_wall = true;
+                p.roughness = 0.0;
+            }),
+            Material::plain([0.8; 3]),
+        ],
+        sun: Some(Sun {
+            to: [0.3, 0.5, 0.8],
+            light: [2.0; 3],
+            wide: 5.0,
+        }),
+        sky: [0.3; 3],
+    };
+    (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
+}
+
 /// However the work is cut up and whichever way rays are asked, not a bit of the picture changes.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
@@ -141,6 +235,7 @@ fn the_same_picture_whatever_the_works_are_like() {
         (trials::leaves(300).unwrap(), [64, 48]),
         (small_and_far(), [64, 48]),
         (trials::plates(trials::looks::clear_and_shiny()).unwrap(), [96, 24]),
+        (heap(), [48, 32]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
         for (name, limits) in [

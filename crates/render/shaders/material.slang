@@ -281,7 +281,7 @@ float3 clear(float* t, Film film, float cos_, float ior, float3 f0)
     if (!film.is_there()) return bare;
     float3 with = film_on_clear(t, film, cos_, ior);
     if (real > 1.0e-5) with *= lerp(1.0, f0 / real, saturate((1.0 - with) / left));
-    return lerp(bare, with, film.weight);
+    return lerp(bare, min(with, 1.0), film.weight);
 }
 
 float3 metals(float* t, Film film, float cos_, float3 f0, float3 bend)
@@ -539,7 +539,9 @@ public Surface surface_at(Shapes* s, Materials* all, Spot spot)
             o.glass_f0 = f0;
             o.glass_film = o.film;
             if (spot.inside) o.glass_film.ior *= o.glass_ior;
-            float3 more = much / in_cube(t + (o.glass_ior < 1.0 ? GLASSES_INSIDE : GLASSES), rough_of(alpha), sqrt(c), o.glass_ior);
+            // what goes straight on loses nothing between the facets
+            float3 more = much;
+            if (!o.glass_sharp()) more /= in_cube(t + (o.glass_ior < 1.0 ? GLASSES_INSIDE : GLASSES), rough_of(alpha), sqrt(c), o.glass_ior);
             o.glass_off = more * (spot.inside ? 1.0 : off);
             o.glass_through = more * (open_pbr ? tints : sqrt(tints));
         }
