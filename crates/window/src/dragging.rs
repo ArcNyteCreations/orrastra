@@ -362,6 +362,9 @@ impl Inside {
                 return ui.again(0.0);
             }
         }
+        if run.typing.is_empty() && run.drag.draws_points() && ui.key("Backspace") {
+            self.told(&mut run, Input::Back, &camera);
+        }
         // the tool goes on with another, and what this one did is taken back
         if run.typing.is_empty() {
             let others = self.other_tools(&run.drag);

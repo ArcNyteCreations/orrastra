@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use orrastra_core::{Args, Camera, Target, Targets};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Name, Rotation, Scene, Turn, V3, Value, minus, neat, unit};
+use orrastra_scene::{Map, Name, Rotation, Scene, Turn, V3, Value, minus, neat, unit};
 use orrastra_tools::{Follows, Hold, Input, Landing, tool};
 use orrastra_ui::{Button, Cursor, Rect, Touch, Ui};
 use orrastra_view::Parts;
@@ -28,8 +28,8 @@ pub(crate) fn is_cutter(tool: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Cutter {
     /// Where an outline would begin, as it was found last, and what is being found.
-    under: Option<(Asked, Option<Start>)>,
-    finds: Option<(Asked, Receiver<Option<Start>>)>,
+    under: Option<(Asked, Found)>,
+    finds: Option<(Asked, Receiver<Found>)>,
     press: Option<Press>,
 }
 
@@ -54,6 +54,17 @@ struct Press {
     end: Option<[f32; 2]>,
 }
 
+type Found = Result<Start, Nothing>;
+
+/// Why no outline can begin there.
+#[derive(Clone)]
+enum Nothing {
+    /// Nothing is there.
+    Air,
+    /// This object is there, and it is no shape.
+    Geometry(Name),
+}
+
 /// Where an outline begins: on a face, with X along it and Z out of it.
 #[derive(Clone)]
 struct Start {
@@ -61,13 +72,25 @@ struct Start {
     axes: Turn,
     face: Anchor,
     object: Name,
+    /// From one corner of the box around it to the other.
+    wide: f64,
     /// What it snapped to.
     on: Option<Landing>,
 }
 
 impl Asked {
     /// Not on the window's thread: it asks the shapes.
-    fn start(&self, scene: &Scene) -> Option<Start> {
+    fn start(&self, scene: &Scene) -> Found {
+        let spot = &self.spot;
+        self.on_face(scene).ok_or_else(|| {
+            let [from, way] = spot.camera.ray(spot.at);
+            let hits = spot.parts.hits(from, way, [0.0; 2], |p| spot.counts(p));
+            let plain = hits.first().filter(|(_, p)| p.shape.shape().is_none());
+            plain.map_or(Nothing::Air, |(_, p)| Nothing::Geometry(p.object.clone()))
+        })
+    }
+
+    fn on_face(&self, scene: &Scene) -> Option<Start> {
         let spot = &self.spot;
         let faces = Kinds {
             points: false,
@@ -77,6 +100,7 @@ impl Asked {
         let found = spot.handles(faces).into_iter().next()?;
         let face = found.grip.as_ref()?.anchor.clone();
         let part = spot.parts.all.get(*spot.parts.places.get(&found.object)? as usize)?;
+        let (low, high) = Parts::bounds(std::iter::once(part))?;
         let [x, _, z] = face.axes?;
         let mut at = part.place.point(face.at);
         let goes = |way: V3| {
@@ -120,6 +144,7 @@ impl Asked {
             axes,
             face,
             object: found.object,
+            wide: minus(high, low).iter().map(|x| x * x).sum::<f64>().sqrt(),
             on,
         })
     }
@@ -202,10 +227,19 @@ impl Inside {
             self.cutter.press = Some(press);
             return true;
         }
-        let Some(start) = self.cutter.under.take().and_then(|u| u.1) else {
-            self.desk
-                .note("Begin on a face of a shape: the cut goes into it from there");
-            return true;
+        let start = match self.cutter.under.take().map(|u| u.1) {
+            Some(Ok(start)) => start,
+            Some(Err(Nothing::Geometry(object))) => {
+                let name = self.now.scene.label(&object);
+                let why = format!("{name} is geometry, not a shape, and that can't be cut by hand yet");
+                self.desk.tell(&why, true);
+                return true;
+            }
+            _ => {
+                self.desk
+                    .note("Begin on a face of a shape: the cut goes into it from there");
+                return true;
+            }
         };
         self.start_cut(ui, id, view, start, parts, press.end);
         true
@@ -224,7 +258,7 @@ impl Inside {
             match answer.try_recv() {
                 Ok(start) => self.cutter.under = Some((of, start)),
                 Err(TryRecvError::Empty) => self.cutter.finds = Some((of, answer)),
-                Err(TryRecvError::Disconnected) => self.cutter.under = Some((of, None)),
+                Err(TryRecvError::Disconnected) => self.cutter.under = Some((of, Err(Nothing::Air))),
             }
         }
         let known = self.cutter.under.as_ref().is_some_and(|(of, _)| of.same(&asked));
@@ -238,7 +272,7 @@ impl Inside {
 
     /// Without a drag: the cut that was clicked, to change it in the strip, or another object.
     fn click_with_cutter(&mut self, ui: &mut Ui, spot: Spot) {
-        let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref());
+        let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref().ok());
         let on = under.filter(|s| self.is_picked.contains(&s.object) && !ui.input.shift);
         if let Some(start) = on {
             let by = &start.face.handle.of[start.face.on].by;
@@ -276,8 +310,15 @@ impl Inside {
             // the same step all the while it is drawn
             ("new", new),
         ];
+        let mut given: Map = given.into_iter().map(|(name, value)| (name.into(), value)).collect();
+        if self.chosen.of_tool(tool.command.id).get("depth").is_none() {
+            // the first one ever: it suits the part, a ring as well as a hull
+            let deep = 0.05 * start.wide;
+            let step = 10f64.powf(deep.log10().floor());
+            given.set("depth", orrastra_core::round_to(deep, step).into());
+        }
         let hold = Hold {
-            given: given.into_iter().map(|(name, value)| (name.into(), value)).collect(),
+            given,
             middle: start.at,
             axes: start.axes,
             snapping: self.look.handling.snapping,
@@ -302,7 +343,7 @@ impl Inside {
 
     /// Where the next outline begins, before there is one.
     pub(crate) fn cut_marks(&self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera) {
-        let Some((_, Some(start))) = self
+        let Some((_, Ok(start))) = self
             .cutter
             .under
             .as_ref()
@@ -339,7 +380,7 @@ impl Inside {
                 "Enter: keep   Escape: leave it   Tab: next number   =: sums   Backspace: delete".into()
             }
             Some(Follows::Drawn { free: false }) => {
-                "Click: next point   First point, Enter: close it   Shift: straight   Ctrl: snap   Ctrl+Z: point back   \
+                "Click: next point   First point, Enter: close it   Shift: straight   Ctrl: snap   Backspace: point back   \
                  Escape: leave it"
                     .into()
             }

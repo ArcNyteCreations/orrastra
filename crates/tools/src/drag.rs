@@ -423,6 +423,13 @@ impl Drag {
         !draws && self.next_by_hand((at + 1).min(self.moved.len())) >= self.moved.len()
     }
 
+    /// Whether it is an outline without depth: that changes nothing.
+    fn is_empty(&self) -> bool {
+        let depth = (0..self.moved.len()).find(|i| self.follows_of(*i) == Some(Follows::In));
+        let through = self.setting_now("until").is_some_and(|v| v.text() == Some("through"));
+        depth.is_some_and(|i| self.numbers(i)[0] == 0.0) && !through
+    }
+
     /// Whether the hand draws an outline, and there is no number yet.
     pub fn draws(&self) -> bool {
         matches!(self.follows(), Some(Follows::Drawn { .. }))
@@ -663,6 +670,12 @@ impl Drag {
                     return refused("An outline needs three points: click them, and then the first one again");
                 }
                 return self.take(Input::Next, camera);
+            }
+            Input::Keep if self.is_empty() => {
+                return Told {
+                    refused: Some("The depth is 0, so nothing was cut".into()),
+                    ..self.take(Input::GiveUp, camera)
+                };
             }
             Input::Keep => {
                 self.over = true;

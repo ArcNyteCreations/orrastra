@@ -294,6 +294,7 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     let done = desk.history().done.len();
 
     use_it(2, Input::Keep);
+    until(&desk, |_| !desk.behind()); // the moves before the last one say other numbers
     let now = until(&desk, |s| s.last.as_ref().is_some_and(|l| l.command.id == "set_units"));
     assert_eq!(desk.history().done.len(), done + 1, "one step");
     let strip = Strip::of_last(&now).unwrap();

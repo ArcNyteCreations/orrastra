@@ -54,6 +54,9 @@ wrong way costs a reader more than no name at all.
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | tool, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag` | A command, which people also find among the tools |
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
+| cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
+| outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
+| stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
 | ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
 | guide, `tools::Guide` | A line that a tool shows over the view | |

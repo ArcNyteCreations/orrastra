@@ -119,6 +119,13 @@ fn a_cut_is_where_the_hand_drew_it() {
     let mut kept = Map::default();
     let mut bx = hand("cut_box", &kept);
     assert!(bx.does(Input::Next).ask.is_none(), "nothing was drawn");
+    // no depth: nothing is left of it
+    let mut flat = hand("cut_box", &kept);
+    flat.to([0.4, -0.3, 0.0]);
+    flat.does(Input::Next);
+    flat.does(Input::Typed(0, Some(0.0)));
+    let told = flat.drag.take(Input::Keep, &flat.camera);
+    assert!(told.refused.is_some() && matches!(told.end, Some(End::GivenUp(_))));
     let mut bx = hand("cut_box", &kept);
     bx.to([0.4, -0.3, 0.0]);
     bx.has("size", &[0.4, -0.3]);
