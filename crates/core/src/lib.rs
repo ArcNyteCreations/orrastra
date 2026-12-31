@@ -18,7 +18,7 @@ mod tools;
 mod trial;
 
 pub use clocks::{Clocks, Speeds};
-pub use commands::{Args, Command, Found, Run, Where, command, commands, search};
+pub use commands::{Args, Command, Found, Run, STEPS, Where, WhichStep, command, commands, search};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use home::{Home, Recent};
