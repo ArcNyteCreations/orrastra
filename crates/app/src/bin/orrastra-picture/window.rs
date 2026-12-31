@@ -2,6 +2,7 @@
 //! The picture in a window while it gets cleaner, and whether that window keeps its pace: it draws anew with every refresh of the screen, as
 //! one does in which something plays, while the engine keeps the same card busy.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ enum Told {
 struct Tally {
     /// Milliseconds from one picture of the window to the next.
     gaps: Vec<f32>,
+    /// And from asking for one until the card was done with it.
+    lags: Vec<f32>,
     last: Option<Instant>,
     done: Done,
     load: Load,
@@ -42,22 +45,28 @@ struct Tally {
 impl Tally {
     fn text(&mut self, name: &str) -> String {
         self.gaps.sort_by(f32::total_cmp);
-        let at = |part: f32| {
-            let last = self.gaps.len().saturating_sub(1);
-            self.gaps.get((last as f32 * part) as usize).copied().unwrap_or(0.0)
+        self.lags.sort_by(f32::total_cmp);
+        let of = |all: &[f32], part: f32| {
+            let last = all.len().saturating_sub(1);
+            all.get((last as f32 * part) as usize).copied().unwrap_or(0.0)
         };
+        let at = |part: f32| of(&self.gaps, part);
         let over = self.gaps.iter().filter(|g| **g > 33.4).count();
         let s = self.seconds.max(1e-6);
         format!(
             "{name}\n    window: {} pictures, half under {:.1} ms, 99 of 100 under {:.1}, longest {:.1}, {over} over 33.4\n    \
-             engine: {:.1} million paths/s, card busy {:.0} %, longest work {:.1} ms, {} pictures, the first after {}\n",
+             from asked to done: 99 of 100 under {:.1} ms, longest {:.1}\n    \
+             engine: {:.1} million paths/s, card busy {:.0} %, longest work {:.1} ms, beside the paths {:.1}, {} pictures, the first after {}\n",
             self.gaps.len(),
             at(0.5),
             at(0.99),
             at(1.0),
+            of(&self.lags, 0.99),
+            of(&self.lags, 1.0),
             self.done.samples as f32 / s / 1e6,
             self.load.busy / 10.0 / s,
             self.load.longest,
+            self.load.longest_other,
             self.pictures,
             self.first.map_or("?".into(), |f| format!("{:.1} ms", f * 1e3)),
         )
@@ -100,6 +109,8 @@ struct App {
     now: (Now, Instant),
     tally: Tally,
     report: String,
+    /// When the pictures on their way were asked for.
+    asked_at: VecDeque<Instant>,
 }
 
 pub fn run(asked: Asked) -> Result<()> {
@@ -121,6 +132,7 @@ pub fn run(asked: Asked) -> Result<()> {
         now: (Now::Renders, Instant::now()),
         tally: Tally::default(),
         report: String::new(),
+        asked_at: VecDeque::new(),
     };
     events.run_app(&mut app)?;
     app.desk.close();
@@ -177,7 +189,10 @@ impl App {
         Ok(())
     }
 
-    fn show(&self) {
+    fn show(&mut self) {
+        if self.asked.measure.is_some() {
+            self.asked_at.push_back(Instant::now());
+        }
         if let Some(open) = &self.open {
             open.painter.show((), open.window.inner_size().into());
         }
@@ -240,6 +255,7 @@ impl App {
                 t.load.works += load.works;
                 t.load.busy += load.busy;
                 t.load.longest = t.load.longest.max(load.longest);
+                t.load.longest_other = t.load.longest_other.max(load.longest_other);
                 t.load.waited += load.waited;
                 t.seconds += seconds;
             }
@@ -285,7 +301,10 @@ impl App {
         };
         self.now = (next, Instant::now());
         match next {
-            Now::Rests(_) => self.open.iter().for_each(|o| o.renderer.rest()),
+            Now::Rests(_) => {
+                self.asked_at.clear();
+                self.open.iter().for_each(|o| o.renderer.rest());
+            }
             Now::Moves(_) => {
                 self.eye[0] += 0.1;
                 self.order();
@@ -330,6 +349,11 @@ impl ApplicationHandler<Told> for App {
                 }
             }
             Told::Window(News::Shown(at)) => {
+                if let Some(asked) = self.asked_at.pop_front() {
+                    self.tally
+                        .lags
+                        .push(at.saturating_duration_since(asked).as_secs_f32() * 1e3);
+                }
                 if let Some(last) = self.tally.last.replace(at) {
                     let gap = at.saturating_duration_since(last).as_secs_f32() * 1e3;
                     self.tally.gaps.push(gap);

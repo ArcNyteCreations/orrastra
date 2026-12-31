@@ -245,6 +245,8 @@ pub struct Load {
     /// Milliseconds on the card, and the longest of one work.
     pub busy: f32,
     pub longest: f32,
+    /// The longest work that was not for the paths: a first look, bringing a picture to the screen.
+    pub longest_other: f32,
     /// How long it waited for room in the line, in milliseconds: the longer, the less it holds the card up.
     pub waited: f32,
     /// Paths and slow rays that were in line for the next work, when last seen.
@@ -409,20 +411,16 @@ impl Tracer {
         };
         self.engine = Some(sent(&self.card, &mut self.turns, bytemuck::bytes_of(&engine))?);
         let counts = Buffer::of(&self.card, &[self.counted])?;
-        let mut work = begun(&mut self.turns)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         work.copy(&counts, 0, &pool.counts, 0, COUNTS);
         work.copy(&pool.all, 0, &pool.rings, pool.ring(2), pool.all.bytes());
         work.send()?;
+        // without `saved` what is there from the last picture stays: `make` empties a pixel when its first path begins
         for (i, (to, _)) in pixels.all().enumerate() {
-            let Some(saved) = saved else {
-                let mut work = begun(&mut self.turns)?;
-                work.empty(to, 0, to.bytes());
-                work.send()?;
-                continue;
-            };
+            let Some(saved) = saved else { break };
             for (k, piece) in saved.all[i].chunks(STRIP).enumerate() {
                 let from = Buffer::of(&self.card, piece)?;
-                let mut work = begun(&mut self.turns)?;
+                let mut work = begun_beside(&mut self.turns, &mut self.load)?;
                 work.copy(&from, 0, to, (k * STRIP) as u64, piece.len() as u64);
                 work.send()?;
             }
@@ -435,7 +433,7 @@ impl Tracer {
         let [width, high] = self.pixels.as_ref().context("no picture was begun")?.size;
         let (mut rows, mut from) = (32, 0);
         while from < high {
-            let mut work = begun(&mut self.turns)?;
+            let mut work = begun_beside(&mut self.turns, &mut self.load)?;
             if let Some(took) = took(&work, "glance") {
                 rows = if took < self.limits.work / 3.0 { rows * 2 } else { rows };
                 rows = if took > self.limits.work { rows / 2 } else { rows };
@@ -607,7 +605,7 @@ impl Tracer {
     pub fn show(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
-        let mut work = begun(&mut self.turns)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         if let Some(took) = took(&work, "show") {
             self.show_took = took;
         }
@@ -631,7 +629,7 @@ impl Tracer {
         ensure!(into.size() == size, "the image has another size than the picture");
         let mut told = told(&self.engine)?;
         (told.into, told.bright) = (into.number(), bright);
-        let mut work = begun(&mut self.turns)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         work.part("screen");
         work.compute(&self.first.screen, &told, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
         work.send()
@@ -641,7 +639,7 @@ impl Tracer {
     pub fn given(&mut self) -> Result<Vec<Given>> {
         let given = &self.pixels.as_ref().context("no picture was begun")?.given;
         let to = Buffer::new(&self.card, given.bytes(), Memory::Read)?;
-        let mut work = begun(&mut self.turns)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         work.copy(given, 0, &to, 0, given.bytes());
         work.send()?;
         self.turns.finish()?;
@@ -749,6 +747,14 @@ fn told(engine: &Option<Buffer>) -> Result<Told> {
         engine: engine.as_ref().context("no picture was begun")?.address(),
         ..Default::default()
     })
+}
+
+/// The same for what does not follow paths.
+fn begun_beside<'a>(turns: &'a mut Turns, load: &mut Load) -> Result<Work<'a>> {
+    let work = begun(turns)?;
+    let took = work.times().iter().map(|t| t.1).sum();
+    load.longest_other = load.longest_other.max(took);
+    Ok(work)
 }
 
 fn begun(turns: &mut Turns) -> Result<Work<'_>> {
