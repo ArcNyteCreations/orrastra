@@ -420,6 +420,11 @@ impl Inside {
         for notice in &all[all.len().saturating_sub(30)..] {
             text += &format!("{}\n", line_of(notice));
         }
+        let log = self.desk.performance();
+        text += &format!("\nHow busy the PC was:\n{}", log.text());
+        if self.broke.is_some() {
+            text += &format!("\nBefore it broke:\n{}\n", log.before());
+        }
         match std::env::home_dir().filter(|h| h.components().count() > 1) {
             Some(home) => text.replace(&*home.to_string_lossy(), "(home)"),
             None => text,

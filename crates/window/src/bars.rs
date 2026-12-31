@@ -617,8 +617,12 @@ impl Inside {
         if self.look.meter {
             let s = self.speeds;
             let (slow, what) = self.desk.slowest();
+            let load = self.desk.performance().now().map_or(String::new(), |now| {
+                let card = now.load.card.map_or(String::new(), |c| format!("   card {c:.0} %"));
+                format!("processor {:.0} %{card}   ", now.load.processor)
+            });
             let text = format!(
-                "stop {:.0} ms   picture gap {:.0} ms   hand to picture {:.0} ms   slowest tool {:.1} ms {what}",
+                "{load}stop {:.0} ms   picture gap {:.0} ms   hand to picture {:.0} ms   slowest tool {:.1} ms {what}",
                 ms(s.stop),
                 ms(s.gap),
                 ms(s.lag),

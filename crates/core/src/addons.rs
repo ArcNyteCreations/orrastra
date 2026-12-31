@@ -370,7 +370,7 @@ impl Addons {
     }
 
     /// Does something to the folder in a job, reads it again, and says how it went.
-    fn change(&self, desk: &Desk, name: &str, what: impl FnOnce(&Addons) -> Result<String> + Send + 'static) {
+    fn change(&self, desk: &Desk, name: &'static str, what: impl FnOnce(&Addons) -> Result<String> + Send + 'static) {
         let (all, then, own) = (self.clone(), desk.clone(), desk.clone());
         let work = move |_: &Arc<crate::Job>| {
             let _busy = lock(&all.0.busy);

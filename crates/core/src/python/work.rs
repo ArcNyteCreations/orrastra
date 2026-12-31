@@ -4,6 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Name, Scene, Value};
@@ -164,6 +165,13 @@ impl Work {
         if let Some(watch) = &mut self.watch {
             watch.may(&self.desk, command, args)?;
         }
+        let began = Instant::now();
+        let said = self.call_it(turn, command, id, args);
+        self.desk.has_run(command.id, began.elapsed());
+        said
+    }
+
+    fn call_it(&mut self, turn: &Turn, command: &'static Command, id: &Name, args: &Args) -> Result<Value> {
         match command.run {
             Run::Answer(_) => {
                 let args = &args.clone().at(self.edit.frame);

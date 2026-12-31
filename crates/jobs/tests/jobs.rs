@@ -131,3 +131,29 @@ fn a_big_job_gets_its_turn() {
     jobs.end();
     began.expect("the big one never began");
 }
+
+/// The performance log goes by it, also for work that takes longer than from one look to the next.
+#[test]
+fn what_the_workers_do_is_counted_while_they_do_it() {
+    let jobs = Jobs::new(2, &Budget::new(1000));
+    let (go, wait) = channel::<()>();
+    let (tell, began) = channel();
+    jobs.start_asking(1000, "Big", Urgency::View, move |_| {
+        tell.send(())?;
+        Ok(wait.recv()?)
+    });
+    began.recv().unwrap();
+    jobs.start_asking(10, ("Small", "secret.orrastra"), Urgency::View, |_| Ok(()));
+    jobs.worked();
+    std::thread::sleep(Duration::from_millis(60));
+    let worked = jobs.worked();
+    let [("Big", took)] = worked.kinds[..] else {
+        panic!("{worked:?}")
+    };
+    assert!(
+        took >= Duration::from_millis(60) && took < Duration::from_secs(5),
+        "{took:?}"
+    );
+    assert_eq!(worked.no_room, 1);
+    go.send(()).unwrap();
+}

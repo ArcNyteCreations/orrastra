@@ -235,6 +235,19 @@ impl Card {
         &self.driver
     }
 
+    /// The number Windows knows it by until the PC is started again, to find it among Windows' own counters.
+    pub fn number(&self) -> Option<[u8; 8]> {
+        let mut ids = vk::PhysicalDeviceIDProperties::default();
+        let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
+        // SAFETY: only reads what the card is called, which every Vulkan 1.1 has.
+        unsafe {
+            self.vulkan
+                .instance
+                .get_physical_device_properties2(self.physical, &mut all)
+        };
+        (ids.device_luid_valid == vk::TRUE).then_some(ids.device_luid)
+    }
+
     /// The names of all cards in this PC that Orrastra can work with, the best first.
     pub fn all(&self) -> &[String] {
         &self.all

@@ -34,9 +34,9 @@ impl Player {
 
     /// Does the next bit. Gives the report when all is done.
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
-        let Some((part, t)) = self.trial.now(clocks) else {
+        let Some((part, t)) = self.trial.now(clocks, window.desk().performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
-            return Some(self.trial.report().to_owned());
+            return Some(self.trial.report());
         };
         if self.part != Some(part) {
             self.begin(part, window, hands);
