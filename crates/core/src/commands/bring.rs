@@ -65,7 +65,7 @@ pub(super) fn list() -> Vec<Command> {
 pub(super) fn copy(
     desk: &crate::Desk,
     state: &State,
-    name: &str,
+    name: &'static str,
     piece: impl FnOnce(&State) -> Result<Scene> + Send + 'static,
 ) {
     let (state, desk) = (state.clone(), desk.clone());

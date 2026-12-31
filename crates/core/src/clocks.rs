@@ -3,9 +3,10 @@
 //! pictures while something moves, and how long from the hand to the picture that shows it.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::Pulse;
+use crate::{Pulse, lock};
 
 /// The worst of each since the last look.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,9 +24,55 @@ struct Asked {
     hand: Option<Instant>,
 }
 
+/// What the window did since the performance log asked last.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WindowSecond {
+    pub pictures: u32,
+    pub speeds: Speeds,
+    /// What the hand did, or what moved by itself.
+    pub doing: Vec<&'static str>,
+    /// What the card worked for pictures, in milliseconds for each part of them.
+    pub card: Vec<(&'static str, f32)>,
+}
+
+/// Where the performance log hears of the window, from any thread. Copies are the same.
+#[derive(Clone)]
+pub struct WindowMeter {
+    pulse: Pulse,
+    now: Arc<Mutex<WindowSecond>>,
+}
+
+impl WindowMeter {
+    /// What is going on while a picture is made, in words of the program.
+    pub fn doing(&self, what: &'static str) {
+        let mut now = lock(&self.now);
+        if !now.doing.contains(&what) {
+            now.doing.push(what);
+        }
+    }
+
+    /// What the card took for the parts of a picture.
+    pub fn card_took(&self, parts: &[(&'static str, f32)]) {
+        let mut now = lock(&self.now);
+        for (part, took) in parts {
+            match now.card.iter_mut().find(|p| p.0 == *part) {
+                Some(p) => p.1 += took,
+                None => now.card.push((part, *took)),
+            }
+        }
+    }
+
+    pub(crate) fn take(&self) -> WindowSecond {
+        let mut last = std::mem::take(&mut *lock(&self.now));
+        last.speeds.stop = self.pulse.longest_logged();
+        last
+    }
+}
+
 /// Belongs to the window's thread.
 pub struct Clocks {
     pulse: Pulse,
+    meter: WindowMeter,
     next: Option<Asked>,
     drawing: VecDeque<Asked>,
     last: Option<Instant>,
@@ -35,13 +82,22 @@ pub struct Clocks {
 impl Clocks {
     /// `ask` wakes the window's thread the way its toolkit does; it then calls [`Clocks::beat`].
     pub fn start(ask: impl Fn() + Send + 'static) -> Clocks {
+        let pulse = Pulse::start(ask);
         Clocks {
-            pulse: Pulse::start(ask),
+            meter: WindowMeter {
+                pulse: pulse.clone(),
+                now: Arc::default(),
+            },
+            pulse,
             next: None,
             drawing: VecDeque::new(),
             last: None,
             worst: Speeds::default(),
         }
+    }
+
+    pub fn meter(&self) -> &WindowMeter {
+        &self.meter
     }
 
     pub fn beat(&self) {
@@ -70,10 +126,16 @@ impl Clocks {
         let Some(asked) = self.drawing.pop_front() else { return };
         // The person has waited since the last picture, or since there was a reason for a new one.
         let from = self.last.map_or(asked.why, |l| l.max(asked.why));
-        self.worst.gap = self.worst.gap.max(at.saturating_duration_since(from));
-        if let Some(hand) = asked.hand {
-            self.worst.lag = self.worst.lag.max(at.saturating_duration_since(hand));
+        let gap = at.saturating_duration_since(from);
+        let lag = asked
+            .hand
+            .map_or(Duration::ZERO, |hand| at.saturating_duration_since(hand));
+        let mut logged = lock(&self.meter.now);
+        logged.pictures += 1;
+        for worst in [&mut self.worst, &mut logged.speeds] {
+            (worst.gap, worst.lag) = (worst.gap.max(gap), worst.lag.max(lag));
         }
+        drop(logged);
         if self.last.is_none() {
             // The window has only now appeared: nobody waited for an answer in it before.
             self.drawing
