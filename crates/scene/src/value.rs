@@ -37,6 +37,11 @@ impl Map {
         self.0.iter().map(|(n, v)| (n, v))
     }
 
+    /// Whether both are one and the same in memory.
+    pub(crate) fn shares(&self, other: &Map) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -292,6 +297,11 @@ pub(crate) fn group<T>(
 
 pub(crate) fn quoted(out: &mut String, text: &str) {
     out.push('"');
+    if !text.bytes().any(|b| b < b' ' || b == b'"' || b == b'\\') {
+        out.push_str(text);
+        out.push('"');
+        return;
+    }
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -311,15 +321,15 @@ pub(crate) fn quoted(out: &mut String, text: &str) {
 /// As Python writes it: the shortest digits that read back the same, `1e-06` for the very small, always a sign of
 /// being no whole number.
 fn real(out: &mut String, x: f64) {
+    if x == 0.0 || (1e-4..1e16).contains(&x.abs()) {
+        write!(out, "{x:?}").expect("text takes all");
+        return;
+    }
     let short = format!("{x:e}"); // digits, one before the point, and the power
     let (digits, power) = short.split_once('e').expect("always there");
     let power: i32 = power.parse().expect("always a number");
-    if x != 0.0 && !(-4..16).contains(&power) {
-        let sign = if power < 0 { '-' } else { '+' };
-        write!(out, "{digits}e{sign}{:02}", power.abs()).expect("text takes all");
-    } else {
-        write!(out, "{x:?}").expect("text takes all");
-    }
+    let sign = if power < 0 { '-' } else { '+' };
+    write!(out, "{digits}e{sign}{:02}", power.abs()).expect("text takes all");
 }
 
 struct Reader<'a> {

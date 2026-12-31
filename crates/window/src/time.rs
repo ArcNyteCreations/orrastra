@@ -105,8 +105,10 @@ impl Inside {
                 opened: self.now.opened,
                 ..Clock::default()
             };
-            let look = self.now.scene.top("window").and_then(|w| w.map()?.map("look"));
-            let frame = look.and_then(|l| l.get("frame")?.number()).filter(|f| f.abs() < 1e6);
+            let look = self.desk.kept(&self.now, "look");
+            let frame = look
+                .and_then(|l| l.map()?.get("frame")?.number())
+                .filter(|f| f.abs() < 1e6);
             (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
@@ -162,7 +164,11 @@ impl Inside {
             }
             self.clock.shown.retain(|t| now - t <= 1.0);
         }
-        self.desk.go_to(self.time().frame);
+        let frame = self.time().frame;
+        self.desk.go_to(frame);
+        if !self.look.plays && self.look.time.is_some() {
+            self.desk.keep(self.now.opened, "frame", frame.into());
+        }
     }
 
     /// Shows a frame. When it plays it goes on from there, at the next picture.

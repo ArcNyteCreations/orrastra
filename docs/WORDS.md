@@ -79,6 +79,15 @@ wrong way costs a reader more than no name at all.
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| session, `core::Session` | The folder with all that a crash would lose of one open scene | |
+| journal | The file in it that every change is added to, a line each | What a script prints |
+| change | What one step made different: each setting, object and wire as it was and as it is | |
+| touched, `scene::Touched` | The nodes, objects and wires that a change may be in | |
+| copy (in a session) | A whole scene at one version, written beside the person's file | Copy and paste; an instance of an object |
+| mark, `History::marks` | A name under which a scene is held | |
+| stamp, `scene::Stamp` | Size, date and sum of a file, to see that it is another one now | |
+| conflict, `core::Conflict` | The file on the disk is not the one that was opened or saved here | |
+| thumbnail | A small picture of the 3D view, kept in a session | A picture, which is the whole window |
 | copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
 | thing, `Geometry::things` | What copies are copies of | An object of the scene |
 | real | Of copies: as points and faces of their own (Blender's Realize) | |
@@ -126,6 +135,8 @@ wrong way costs a reader more than no name at all.
 | `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
+| `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
 | `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
