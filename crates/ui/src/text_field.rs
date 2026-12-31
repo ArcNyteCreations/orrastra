@@ -8,7 +8,7 @@ use parley::PlainEditor;
 use crate::draw::{Quad, Rect, rect};
 use crate::theme as t;
 use crate::ui::{Button, Cursor, Event, Id, Ui};
-use crate::{Face, Text};
+use crate::{Face, Item, Text};
 
 /// Every letter typed lays out the whole text again, so longer ones would hold up the window.
 const LONGEST: usize = 50_000;
@@ -19,11 +19,22 @@ pub(crate) struct Editing {
     first: String,
     /// To undo, with where the cursor was.
     old: Vec<(String, usize)>,
+    /// To redo.
+    undone: Vec<(String, usize)>,
     last: f64, // when it last changed or the cursor moved
     scale: f32,
     by: [f32; 2], // scrolled
     pub(crate) seen: bool,
+    touched: bool,
 }
+
+/// What a right click on a text offers, and the key it stands for.
+const EDITS: [(&str, &str); 4] = [
+    ("Cut", "Ctrl+X"),
+    ("Copy", "Ctrl+C"),
+    ("Paste", "Ctrl+V"),
+    ("Select All", "Ctrl+A"),
+];
 
 /// How a field looks and works.
 #[derive(Clone, Copy)]
@@ -61,10 +72,12 @@ impl Ui {
             editor: Text::editor(Face::Plain, 1.0, value),
             first: value.into(),
             old: vec![],
+            undone: vec![],
             last: self.input.time,
             scale: 0.0,
             by: [0.0; 2],
             seen: true,
+            touched: false,
         };
         let mut driver = editing.editor.driver(&mut self.text.fonts, &mut self.text.layouts);
         if all {
@@ -74,6 +87,25 @@ impl Ui {
         }
         self.editors.insert(id, editing);
         self.focus = Some(id);
+    }
+
+    /// The text that is being typed here, and where the cursor is in it.
+    pub(crate) fn text_so_far(&self, id: Id) -> Option<(&str, usize)> {
+        let e = &self.editors.get(&id)?.editor;
+        Some((e.raw_text(), e.raw_selection().focus().index()))
+    }
+
+    /// Puts another text in place of what is being typed.
+    pub(crate) fn retype(&mut self, id: Id, text: &str, at: usize) {
+        let Some(e) = self.editors.get_mut(&id) else { return };
+        let before = (e.editor.raw_text().to_owned(), e.editor.raw_selection().focus().index());
+        e.old.push(before);
+        e.undone.clear();
+        e.editor.set_text(text);
+        e.editor
+            .driver(&mut self.text.fonts, &mut self.text.layouts)
+            .move_to_byte(at);
+        (e.last, e.touched) = (self.input.time, true);
     }
 
     /// A field with this text in it. Escape brings the old text back.
@@ -86,7 +118,7 @@ impl Ui {
             return None;
         }
         let touch = self.touch(id, r);
-        self.stop(id);
+        self.stop(id, r);
         if touch.hover {
             self.asks.cursor = Cursor::Text;
         }
@@ -129,8 +161,29 @@ impl Ui {
         let inner = r.shrink(8.0, if how.lines { 6.0 } else { 0.0 });
         let before = e.editor.raw_text().to_owned();
         let mut over: Option<fn(String) -> Typed> = None;
-        self.follow_mouse(&mut e, r, inner, touch.pressed && !fresh, how.lines && fresh);
-        let gone = self.focus != Some(id) || (0..3).any(|b| self.pressed(Button::ALL[b])) && !self.over(r);
+        let menu = id.and("edits");
+        let on_menu = self.is_open(menu);
+        if !on_menu {
+            let left = touch.pressed && !self.pressed(Button::Right);
+            self.follow_mouse(&mut e, r, inner, left && !fresh, how.lines && fresh);
+            self.asks_menu(menu, r);
+        } else if let Some(chosen) = self.menu(
+            menu,
+            &EDITS.map(|(text, keys)| Item {
+                text,
+                keys,
+                ..Item::default()
+            }),
+        ) {
+            let stroke = crate::Stroke {
+                key: EDITS[chosen].1.trim_start_matches("Ctrl+").into(),
+                ctrl: true,
+                ..Default::default()
+            };
+            self.typed.push(Event::Key(stroke));
+        }
+        let away = (0..3).any(|b| self.pressed(Button::ALL[b])) && !self.over(r) && !on_menu;
+        let gone = self.focus != Some(id) || away;
         if gone {
             if self.focus == Some(id) {
                 self.focus = None;
@@ -152,6 +205,7 @@ impl Ui {
                     "C",
                     "V",
                     "X",
+                    "Y",
                     "Z",
                     "Left",
                     "Right",
@@ -171,12 +225,17 @@ impl Ui {
         let text = e.editor.raw_text().to_owned();
         if text != before {
             e.last = self.input.time;
+            e.touched = true;
         }
+        self.touched = e.touched;
         self.show_typing(&mut e, id, r, inner, how);
         match over {
             Some(typed) => {
                 if self.focus == Some(id) {
                     self.focus = None;
+                }
+                if self.keys.iter().any(|k| k.key == "Tab") {
+                    self.left = Some(id);
                 }
                 self.asks.again = Some(0.0);
                 let back = typed(String::new()) == Typed::Back(String::new());
@@ -197,7 +256,12 @@ impl Ui {
         let p = [mouse[0] * s - at[0], mouse[1] * s - at[1]];
         let times = self.times(Button::Left);
         let extend = self.input.shift;
-        let moved = self.moved() != [0.0; 2];
+        // beyond its edge the text goes on by itself
+        let beyond = self.held(Button::Left) && r.has(self.start) && !inner.has(mouse);
+        if beyond {
+            self.again(0.03);
+        }
+        let moved = self.moved() != [0.0; 2] || beyond;
         let drags = self.held(Button::Left) && moved && r.has(self.start);
         let mut driver = e.editor.driver(&mut self.text.fonts, &mut self.text.layouts);
         match (pressed || first, times) {
@@ -240,6 +304,7 @@ impl Ui {
             if e.old.last().is_none_or(|o| o.0 != now.0) {
                 e.old.push(now);
             }
+            e.undone.clear();
         };
         let time = self.input.time;
         let (fonts, layouts) = (&mut self.text.fonts, &mut self.text.layouts);
@@ -265,10 +330,17 @@ impl Ui {
                 }
             }
             Event::Key(k) if !e.editor.is_composing() => {
-                if k.ctrl && k.key == "Z" {
-                    let now = e.editor.raw_text().to_owned();
-                    while let Some((text, at)) = e.old.pop() {
-                        if text != now {
+                if k.ctrl && matches!(&*k.key, "Z" | "Y") {
+                    let forth = k.shift || k.key == "Y";
+                    let (from, to) = if forth {
+                        (&mut e.undone, &mut e.old)
+                    } else {
+                        (&mut e.old, &mut e.undone)
+                    };
+                    let now = (e.editor.raw_text().to_owned(), e.editor.raw_selection().focus().index());
+                    while let Some((text, at)) = from.pop() {
+                        if text != now.0 {
+                            to.push(now);
                             e.editor.set_text(&text);
                             e.editor.driver(fonts, layouts).move_to_byte(at);
                             break;
@@ -477,114 +549,4 @@ impl Ui {
             }
         });
     }
-}
-
-/// Works out what a person typed for a number in this unit: `2`, `1/3`, `2*(1+0.5)`, `5 mm + 2 cm`, also with a comma for a
-/// point. Nothing when a unit doesn't fit.
-pub fn reckon(text: &str, unit: &str) -> Option<f64> {
-    let text: Vec<char> = text.replace(',', ".").chars().filter(|c| !c.is_whitespace()).collect();
-    let mut at = 0;
-    let x = sum(&text, &mut at, unit)?;
-    (at == text.len() && x.is_finite()).then_some(x)
-}
-
-/// How many meters, or degrees, one of these is.
-const UNITS: [&[(&str, f64)]; 2] = [
-    &[
-        ("um", 1e-6),
-        ("µm", 1e-6),
-        ("mm", 1e-3),
-        ("cm", 1e-2),
-        ("m", 1.0),
-        ("km", 1e3),
-        ("in", 0.0254),
-        ("\"", 0.0254),
-        ("ft", 0.3048),
-        ("'", 0.3048),
-        ("yd", 0.9144),
-        ("mi", 1609.344),
-    ],
-    &[("°", 1.0), ("deg", 1.0), ("rad", 180.0 / std::f64::consts::PI)],
-];
-
-/// What a number in the unit written here has to be multiplied by. 1 when there is none.
-fn factor(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
-    let sign = |c: &&char| c.is_alphabetic() || matches!(c, '°' | '%' | '"' | '\'');
-    let written: String = t[*at..].iter().take_while(sign).collect();
-    *at += written.chars().count();
-    if written.is_empty() || written == unit {
-        return Some(1.0);
-    }
-    if written == "%" && unit.is_empty() {
-        return Some(0.01);
-    }
-    UNITS.iter().find_map(|all| {
-        let size = |u: &str| all.iter().find(|x| x.0 == u).map(|x| x.1);
-        Some(size(&written)? / size(unit)?)
-    })
-}
-
-fn sum(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
-    let mut x = product(t, at, unit)?;
-    while let Some(c @ ('+' | '-')) = t.get(*at) {
-        *at += 1;
-        let y = product(t, at, unit)?;
-        x = if *c == '+' { x + y } else { x - y };
-    }
-    Some(x)
-}
-
-fn product(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
-    let mut x = part(t, at, unit)?;
-    while let Some(c @ ('*' | '/')) = t.get(*at) {
-        *at += 1;
-        let y = part(t, at, unit)?;
-        x = if *c == '*' { x * y } else { x / y };
-    }
-    Some(x)
-}
-
-fn part(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
-    let mut sign = 1.0;
-    while let Some(c @ ('+' | '-')) = t.get(*at) {
-        *at += 1;
-        sign = if *c == '-' { -sign } else { sign };
-    }
-    let x = plain(t, at, unit)?;
-    Some(sign * x * factor(t, at, unit)?)
-}
-
-fn plain(t: &[char], at: &mut usize, unit: &str) -> Option<f64> {
-    let c = *t.get(*at)?;
-    *at += 1;
-    match c {
-        '(' => {
-            if *at > 60 {
-                return None;
-            }
-            let x = sum(t, at, unit)?;
-            (t.get(*at) == Some(&')')).then(|| *at += 1)?;
-            return Some(x);
-        }
-        'p' if t.get(*at) == Some(&'i') => {
-            *at += 1;
-            return Some(std::f64::consts::PI);
-        }
-        _ => {}
-    }
-    let start = *at - 1;
-    let digit = |i: usize| t.get(i).is_some_and(|c| c.is_ascii_digit() || *c == '.');
-    while digit(*at) {
-        *at += 1;
-    }
-    if t.get(*at).is_some_and(|c| *c == 'e') {
-        let signed = usize::from(matches!(t.get(*at + 1), Some('-' | '+')));
-        if digit(*at + 1 + signed) {
-            *at += 1 + signed;
-            while digit(*at) {
-                *at += 1;
-            }
-        }
-    }
-    t[start..*at].iter().collect::<String>().parse().ok()
 }
