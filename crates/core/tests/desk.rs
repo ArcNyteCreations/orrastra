@@ -303,6 +303,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("join", args([])),
         ("delete", args([])),
         ("delete_hierarchy", objects("Capsule")),
+        ("set_unloaded", objects("Sphere")),
+        ("load", objects("Sphere")),
+        ("link_scene", args([("path", "/tmp/district.orrastra".into())])),
+        (
+            "change_copy",
+            args([("object", "district".into()), ("copy", "5/7".into())]),
+        ),
         ("select_nodes", args([("nodes", "Cube".into())])),
         (
             "set_node_param",
@@ -1474,10 +1481,10 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; and how
-            // every type of node is added, which are found as nodes.
+            // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
+            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
-                || ["keep_bakes", "select_parts", "add_step", "add_object"].contains(&c.id),
+                || ["keep_bakes", "select_parts", "set_unloaded", "add_step", "add_object"].contains(&c.id),
             "{} has no place on screen",
             c.id
         );

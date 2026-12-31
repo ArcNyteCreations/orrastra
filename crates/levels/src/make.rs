@@ -14,7 +14,7 @@ use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Geometry};
 use orrastra_store::{Block, Bytes, Store};
 
 use crate::record;
-use crate::soup::{KINDS, MeshPoint, Soup, V3, morton};
+use crate::soup::{KINDS, MeshPoint, Soup, V3, morton, sub};
 use crate::spill::{HEAP, Heap, heaps, read};
 use crate::{Group, Levels, Patch, Spot};
 
@@ -129,9 +129,11 @@ impl Maker {
     /// Writes what took long to make to the disk, for the next time, as far as someone still has it. For when nobody changes
     /// anything: a drag makes a lot that is gone at once.
     pub fn keep(&self, bench: &Bench) -> Result<()> {
-        let unkept = std::mem::take(&mut *self.unkept.lock().unwrap_or_else(PoisonError::into_inner));
-        for (key, levels) in unkept {
-            bench.job.check()?;
+        let next = || self.unkept.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        // one by one: when the job is stopped, the rest is there for the next one
+        while bench.job.check().is_ok()
+            && let Some((key, levels)) = next()
+        {
             if let Some(levels) = levels.upgrade().filter(|_| bench.store.keeps()) {
                 // a full disk only means that they are made again the next time
                 let _ = bench
@@ -139,7 +141,7 @@ impl Maker {
                     .keep(&key, &record::write(&levels), levels.all_blocks().iter());
             }
         }
-        Ok(())
+        bench.job.check()
     }
 
     fn of(&self, bench: &Bench, geometry: &Arc<Geometry>, deep: usize) -> Result<Arc<Levels>> {
@@ -311,8 +313,10 @@ impl Levels {
         }
         let mut far = (Soup::default(), 0.0);
         if let Some(patch) = self.patches.first() {
+            let mut crowd = vec![];
             far.0 = self.read(0)?.soup();
-            far.1 = patch.error + far.0.fewer(FAR);
+            far.1 = simpler(&mut far.0, &mut crowd, patch.error, FAR);
+            crowd.iter().for_each(|one| far.0.add(&one.soup()));
         }
         Ok(self.far.get_or_init(|| Arc::new(far)))
     }
@@ -545,7 +549,9 @@ fn joined(bench: &Bench, mut nodes: Vec<(Node, Vec<Stand>)>, most: usize) -> Res
             }
             let finer = finer.into_iter().map(Branch::read).collect::<Result<_>>()?;
             let above = above(&store, finer, most)?;
-            Ok((above.node, above.crowd))
+            // a mesh is read again, with what is loose in it
+            let crowd = if above.soup.many() == 0 { above.crowd } else { vec![] };
+            Ok((above.node, crowd))
         })?;
     }
     nodes.pop().map(Branch::read).transpose()
@@ -646,6 +652,24 @@ struct More {
 }
 
 impl Stand {
+    /// A piece of a mesh that hangs together with nothing else.
+    fn piece(mut soup: Soup) -> Stand {
+        let [low, high] = soup.bounds().expect("it has triangles");
+        let place = std::array::from_fn(|k| (f64::from(low[k]) + f64::from(high[k])) / 2.0);
+        for p in &mut soup.parts[0].points {
+            p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - place[k]) as f32);
+        }
+        let wide = sub(high, low).map(f64::from);
+        Stand {
+            what: Arc::new((soup, 0.0)),
+            turn: std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)))),
+            place,
+            foot: [0.0, 0.0, -wide[2] / 2.0],
+            long: wide.iter().map(|x| x * x).sum::<f64>().sqrt(),
+            stretch: 1.0,
+        }
+    }
+
     fn soup(&self) -> Soup {
         let away = for_normals(&self.turn);
         self.what.0.placed(
@@ -806,7 +830,22 @@ fn simpler(soup: &mut Soup, crowd: &mut Vec<Stand>, error: f32, most: usize) -> 
         return error;
     }
     let share = (own * most / all).max(1);
+    let before = soup.clone();
     let soft = error + soup.fewer(share);
+    // small pieces, such as the leaves of a tree, are lost with that: they are a crowd too
+    if soup.area() < 0.9 * before.area() {
+        let mut rest = before;
+        let mut loose: Vec<_> = rest.loose(FAR).into_iter().map(Stand::piece).collect();
+        if !loose.is_empty() {
+            *soup = rest;
+            let own = soup.many();
+            let share = own * most / all;
+            let soft = error + if own > 0 { soup.fewer(share.max(1)) } else { 0.0 };
+            loose.append(crowd);
+            *crowd = loose;
+            return soft.max(error + fewer(crowd, most - share.min(most - 1)));
+        }
+    }
     // those of a crowd were not moved, however many times some were left out
     soft.max(fewer(crowd, most - share.min(most - 1)))
 }
@@ -825,9 +864,12 @@ fn coarser(store: &Store, mut root: Branch) -> Result<Branch> {
         }
         let (mut soup, mut crowd) = (root.soup.clone(), root.crowd.clone());
         let error = simpler(&mut soup, &mut crowd, patch.error, (many / WIDE).max(FAR));
-        let kinds = |soup: &Soup| soup.parts.each_ref().map(|part| part.corners.is_empty());
+        let kinds = |soup: &Soup, crowd: &[Stand]| {
+            let all = || crowd.iter().map(|one| &one.what.0).chain([soup]);
+            [0, 1, 2].map(|kind| all().all(|soup| soup.parts[kind].corners.is_empty()))
+        };
         let left = soup.many() + crowd.iter().map(Stand::many).sum::<usize>();
-        if 4 * left > 3 * many || kinds(&soup) != kinds(&root.soup) {
+        if 4 * left > 3 * many || kinds(&soup, &crowd) != kinds(&root.soup, &root.crowd) {
             return Ok(root); // it doesn't get any simpler
         }
         let end = |end: V3| -> [f64; 3] { std::array::from_fn(|k| patch.middle[k] + f64::from(end[k])) };

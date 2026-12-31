@@ -156,42 +156,47 @@ fn a_crowd_looks_as_dense_from_far_away() {
             "instance_on_points",
             r#"{"random_turn": 180, "random_size": 0.5}"#,
         ),
+        ("one_mesh", "instance_realize", "{}"),
         ("all", "merge_geometry", "{}"),
     ];
-    let wires = [
-        "places.geometry crowd.points",
-        "box.geometry crowd.things",
-        "ground.geometry all.geometry",
-        "crowd.geometry all.geometry",
-    ];
-    let parts = made(&desk, &wired(&nodes, &wires), &Parts::default()).0;
-    let mut turns = Turns::new(&card).unwrap();
-    let mut camera = Camera::FIRST;
-    (camera.distance, camera.tilt) = (300.0, 0.5);
-    let shown = seen(&parts, &camera);
-    const SMALL: [usize; 2] = [320, 180];
-    // so many times as large it has all the detail; how bright each of 8 x 4 fields is
-    let mut fields = |larger: usize, room: u64| -> Vec<f64> {
-        let room = CardMemory::new(room);
-        let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
-        let size = SMALL.map(|s| (s * larger) as u32);
-        let picture = pixels(1, &mut turns, &mut viewer, &shown, size);
-        let mut fields = vec![0.0; 8 * 4];
-        let [wide, high] = [40 * larger, 45 * larger];
-        for (i, p) in picture.as_chunks::<4>().0.iter().enumerate() {
-            let (x, y) = (i % size[0] as usize, i / size[0] as usize);
-            fields[y / high * 8 + x / wide] += f64::from(p[0]) / (wide * high) as f64;
+    // copies, and as many loose pieces of one mesh: a third of the light of those was lost
+    for crowd in ["crowd.geometry all.geometry", "one_mesh.geometry all.geometry"] {
+        let wires = [
+            "places.geometry crowd.points",
+            "box.geometry crowd.things",
+            "ground.geometry all.geometry",
+            "crowd.geometry one_mesh.geometry",
+            crowd,
+        ];
+        let parts = made(&desk, &wired(&nodes, &wires), &Parts::default()).0;
+        let mut turns = Turns::new(&card).unwrap();
+        let mut camera = Camera::FIRST;
+        (camera.distance, camera.tilt) = (300.0, 0.5);
+        let shown = seen(&parts, &camera);
+        const SMALL: [usize; 2] = [320, 180];
+        // so many times as large it has all the detail; how bright each of 8 x 4 fields is
+        let mut fields = |larger: usize, room: u64| -> Vec<f64> {
+            let room = CardMemory::new(room);
+            let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
+            let size = SMALL.map(|s| (s * larger) as u32);
+            let picture = pixels(1, &mut turns, &mut viewer, &shown, size);
+            let mut fields = vec![0.0; 8 * 4];
+            let [wide, high] = [40 * larger, 45 * larger];
+            for (i, p) in picture.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i % size[0] as usize, i / size[0] as usize);
+                fields[y / high * 8 + x / wide] += f64::from(p[0]) / (wide * high) as f64;
+            }
+            fields
+        };
+        let real = fields(5, 1 << 30);
+        for (room, most) in [(1 << 30, 5.0), (4 << 20, 8.0)] {
+            let far = fields(1, room);
+            let off = real.iter().zip(&far).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            assert!(
+                off < most,
+                "{crowd} with {room} bytes: a part of it is {off} of 255 brighter or darker"
+            );
         }
-        fields
-    };
-    let real = fields(5, 1 << 30);
-    for (room, most) in [(1 << 30, 5.0), (4 << 20, 8.0)] {
-        let far = fields(1, room);
-        let off = real.iter().zip(&far).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        assert!(
-            off < most,
-            "with {room} bytes a part of it is {off} of 255 brighter or darker"
-        );
     }
 }
 

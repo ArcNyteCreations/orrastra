@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use orrastra_field::{Bend, Contour, Gauge, Mesher, Operation, Pulled, Seam, ShapeKind, add, scale, sub};
-use orrastra_geometry::{Column, Cuts};
+use orrastra_field::{Bend, Contour, Gauge, Mesher, Operation, Pulled, Seam, Shape, ShapeKind, add, scale, sub};
+use orrastra_geometry::{Bench, Column, Cuts, Geometry};
 
 use super::meshes::built;
 use super::{P3, shape, straight, weighed};
@@ -23,9 +23,8 @@ pub(super) fn needs(call: &Call) -> Result<u64> {
 
 pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
     let mut of = call.shape("field")?;
-    let cells = call.number("resolution");
-    let boxed = call.word("bounds") == "box";
-    let bounds = if boxed {
+    let mut bounds = None;
+    if call.word("bounds") == "box" {
         let [low, high] = ["bounds_min", "bounds_max"].map(|id| call.numbers::<3>(id));
         ensure!((0..3).all(|k| high[k] > low[k]), "Max has to be above Min each way");
         let size = scale(sub(high, low), 0.5);
@@ -47,13 +46,41 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
                 seam: Seam::SHARP,
             },
         );
-        [low, high]
+        bounds = Some([low, high]);
+    }
+    let how = How {
+        cells: call.number("resolution"),
+        sharp: call.on("sharp"),
+        quads: call.word("faces") == "quads",
+        bounds,
+    };
+    Ok(vec![mesh(call.bench, &of, how)?.into()])
+}
+
+pub(crate) struct How {
+    /// Along its longest side.
+    pub cells: f64,
+    pub sharp: bool,
+    pub quads: bool,
+    /// Where to look for it, if not wherever it is.
+    pub bounds: Option<[P3; 2]>,
+}
+
+pub(crate) fn mesh(bench: &Bench, of: &Arc<Shape>, how: How) -> Result<Geometry> {
+    let How {
+        cells,
+        sharp,
+        quads,
+        bounds,
+    } = how;
+    let gauge = Arc::new(Gauge::new(of));
+    let bounds = if let Some(bounds) = bounds {
+        bounds
     } else {
-        let gauge = Gauge::new(&of);
         let [low, high] = gauge.whole();
         let long = (0..3).map(|k| high[k] - low[k]).fold(f64::NEG_INFINITY, f64::max);
         if long < 0.0 {
-            return Ok(vec![built(call.bench, &[], &[[0usize; 4]; 0], true)?.into()]);
+            return built(bench, &[], &[[0usize; 4]; 0], true);
         }
         ensure!(
             !gauge.is_endless(),
@@ -62,35 +89,33 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
         let room = 2.0 * long / cells;
         [low.map(|x| x - room), high.map(|x| x + room)]
     };
-    let gauge = Arc::new(Gauge::new(&of));
     let mesher = Mesher::new(bounds, cells as u32)?;
     let of = gauge.clone();
     let heavy = |made: &Vec<_>| HEAVY * made.len();
-    let pieces = weighed(call, mesher.pieces(), heavy, move |i| {
+    let pieces = weighed(bench, mesher.pieces(), heavy, move |i| {
         let mut probe = of.probe();
         let made = mesher.piece(i, &mut probe);
         probe.check()?;
         Ok(made)
     })?;
-    let meshed = Arc::new(mesher.join(pieces, call.on("sharp")));
-    let quads = call.word("faces") == "quads";
+    let meshed = Arc::new(mesher.join(pieces, sharp));
     let mut made = if quads {
         let all: Vec<_> = meshed.faces.iter().map(|f| f.map(|p| p as usize)).collect();
-        built(call.bench, &meshed.place, &all, true)?
+        built(bench, &meshed.place, &all, true)?
     } else {
         let point = |(face, k): (u32, u8)| meshed.faces[face as usize][usize::from(k)] as usize;
         let all: Vec<_> = meshed.triangles().into_iter().map(|t| t.map(point)).collect();
-        built(call.bench, &meshed.place, &all, true)?
+        built(bench, &meshed.place, &all, true)?
     };
     if meshed.place.is_empty() {
-        return Ok(vec![made.into()]);
+        return Ok(made);
     }
     let normals = meshed.normal.iter().flatten().map(|x| *x as f32).collect();
     let points = made.points.cuts.clone();
-    made.points.set("N", Column::from_vec(call.bench, &points, 3, normals)?);
+    made.points.set("N", Column::from_vec(bench, &points, 3, normals)?);
     // whoever made the middle of a face made the face
     let (of, on) = (gauge.clone(), meshed.clone());
-    let owners = call.bench.job.share(meshed.faces.len().div_ceil(PIECE), move |i| {
+    let owners = bench.job.share(meshed.faces.len().div_ceil(PIECE), move |i| {
         let mut probe = of.probe();
         let all = &on.faces[i * PIECE..((i + 1) * PIECE).min(on.faces.len())];
         let owner = |face: &[u32; 4]| {
@@ -107,11 +132,10 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
         .iter()
         .flat_map(|(leaf, _)| [i64::from(*leaf); 2].into_iter().take(each))
         .collect();
-    made.faces
-        .set("shape_id", Column::from_vec(call.bench, &faces, 1, ids)?);
+    made.faces.set("shape_id", Column::from_vec(bench, &faces, 1, ids)?);
     let texts = |of: Vec<Arc<str>>, pick: fn((u32, Option<u32>)) -> Option<u32>| {
         let owners = owners.clone();
-        Column::texts(call.bench, &faces, move |rows| {
+        Column::texts(bench, &faces, move |rows| {
             let text =
                 |row: u64| pick(owners[row as usize / each]).map_or_else(|| "".into(), |i| of[i as usize].clone());
             Ok(rows.map(text).collect())
@@ -129,7 +153,7 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
     }
     if gauge.has_rings() {
         let (of, on) = (gauge.clone(), meshed.clone());
-        let rings = Column::make(call.bench, &points, 1, move |rows| {
+        let rings = Column::make(bench, &points, 1, move |rows| {
             let mut probe = of.probe();
             let ring = |p: &P3| probe.owner(*p).1.ring.unwrap_or(0.0) as f32;
             Ok(on.place[rows.start as usize..rows.end as usize]
@@ -139,5 +163,5 @@ pub(super) fn to_mesh(call: &Call) -> Result<Vec<Data>> {
         })?;
         made.points.set("inside", rings);
     }
-    Ok(vec![made.into()])
+    Ok(made)
 }

@@ -10,7 +10,7 @@ use anyhow::Result;
 use orrastra_core::{Camera, Job, Nets, Outline, PickParts, SHAPE, Urgency, command};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
-use orrastra_scene::Name;
+use orrastra_scene::{Name, Value};
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
@@ -18,7 +18,7 @@ use crate::Inside;
 use crate::cameras::camera_of;
 use crate::grab::{Found, Twins};
 use crate::many::FromHere;
-use crate::overlays::lines_of;
+use crate::overlays::{lines_of, shows_empty};
 use crate::view::{eye_of, pointer};
 
 /// The lines of an empty, and shapes that look very small, are picked from this far, in points.
@@ -48,6 +48,9 @@ pub(crate) struct Picking {
     pub deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
     list: Arc<[Found]>,
+    /// What the menu of an object was opened on, when it has copies, and the copy that is being found there.
+    copies: Option<(Spot, Name)>,
+    copy: Option<(Name, Receiver<Option<Vec<i64>>>)>,
     /// What a click would pick now.
     pub hover: Option<Found>,
 }
@@ -136,7 +139,11 @@ impl Spot {
     }
 
     fn counts_empty(&self, empty: &Empty) -> bool {
-        self.empties && empty.selectable && !self.hidden.contains(&empty.object)
+        let kinds = orrastra_core::Kinds {
+            shapes: self.shapes,
+            empties: self.empties,
+        };
+        shows_empty(kinds, empty) && empty.selectable && !self.hidden.contains(&empty.object)
     }
 
     /// All that a click could mean, the likeliest first: the lines of empties, which lie over everything, then shapes from the
@@ -304,7 +311,7 @@ impl Inside {
         }
     }
 
-    /// Does a rule from what is under the pointer on. True when there was one to do.
+    /// Does a rule that begins at what is under the pointer.
     pub(crate) fn ask_rule(&mut self, ui: &mut Ui, view: Rect, rule: FromHere, how: &'static str, parts: &Parts) {
         let Some(mouse) = ui.mouse() else { return };
         let mut spot = self.spot(ui, view, mouse, parts);
@@ -317,6 +324,25 @@ impl Inside {
         }
         self.ask_pick(What::Rule(rule), spot, how);
         self.settle_picks(ui);
+    }
+
+    /// Whether the menu of an object was opened on one with copies.
+    pub(crate) fn is_on_copies(&self) -> bool {
+        self.picking.copies.is_some()
+    }
+
+    /// Lets the copy that the menu was opened on have settings of its own, once it is known which that is.
+    pub(crate) fn change_copy_here(&mut self) {
+        let Some((spot, object)) = self.picking.copies.take() else {
+            return;
+        };
+        let (engine, of) = (self.desk.engine().clone(), object.clone());
+        let answer = self.work_out(move |job| {
+            let [from, way] = spot.camera.ray(spot.at);
+            spot.parts
+                .copy_at(&of, from, way, spot.camera.wide(0.0), &engine.bench(job))
+        });
+        self.picking.copy = Some((object, answer));
     }
 
     fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
@@ -335,6 +361,18 @@ impl Inside {
             match answer.try_recv() {
                 Ok(found) => self.picking.under = Some((spot, found.into())),
                 Err(std::sync::mpsc::TryRecvError::Empty) => self.picking.finds = Some((spot, answer)),
+                Err(_) => {}
+            }
+        }
+        if let Some((object, answer)) = self.picking.copy.take() {
+            match answer.try_recv() {
+                Ok(None) => self.desk.tell("There is no copy under the mouse", false),
+                Ok(Some(way)) => {
+                    let way: Vec<String> = way.iter().map(i64::to_string).collect();
+                    let args = [("object", Value::Text(object)), ("copy", (*way.join("/")).into())];
+                    self.desk.run("change_copy", args);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.picking.copy = Some((object, answer)),
                 Err(_) => {}
             }
         }
@@ -397,6 +435,9 @@ impl Inside {
                     if !found.first().is_some_and(|f| self.is_picked.contains(&f.object)) {
                         self.pick_all(found.get(..1).unwrap_or_default(), "new");
                     }
+                    let object = found.first().map(|f| &f.object);
+                    let object = object.filter(|object| asked.spot.parts.has_copies(object));
+                    self.picking.copies = object.map(|object| (asked.spot.clone(), object.clone()));
                     self.front = self.window; // it is shown there
                     ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("object menu")));
                 }
