@@ -25,20 +25,22 @@ impl Levels {
             corners: vec![],
         });
         let own = |i: &usize| self.patches[*i].finer().is_empty() && self.patches[*i].copies == 0;
-        let own: Vec<usize> = (0..self.patches.len()).filter(own).collect();
-        let long = own.iter().flat_map(|i| {
-            let patch = &self.patches[*i];
-            (0..3).map(|k| f64::from(patch.high[k] - patch.low[k]))
-        });
-        let mut places = Places::new(long.fold(0.0, f64::max));
-        for i in &own {
-            let held = self.read(*i)?;
+        let long = |i: usize| {
+            let patch = &self.patches[i];
+            (0..3).map(|k| patch.high[k] - patch.low[k]).fold(0.0, f32::max)
+        };
+        let mut own: Vec<(usize, f32)> = (0..self.patches.len()).filter(own).map(|i| (i, long(i))).collect();
+        // the small ones know their places best
+        own.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut places = Places::default();
+        for (i, long) in own {
+            let held = self.read(i)?;
+            places.next(long.into());
             for mesh in held.patch.meshes() {
                 let whole = &mut all[kinds.len() - mesh.kind as usize];
                 let first = whole.points.len() as u32;
                 whole.points.extend(held.points(&mesh).iter().map(|p| {
-                    let at = std::array::from_fn(|k| held.patch.middle[k] + f64::from(p.at[k]));
-                    let at = if own.len() > 1 { places.one(at) } else { at };
+                    let at = places.one(held.patch.middle, p.at);
                     let mut point = *p;
                     point.at = std::array::from_fn(|k| (at[k] - self.patches[0].middle[k]) as f32);
                     point
@@ -51,40 +53,73 @@ impl Levels {
 }
 
 /// Each patch rounds its points on its own, so where two meet they have the same place a little apart, and light would come through
-/// between them. Here such places are one again.
+/// between them. Here such places are one again. Two of the same patch never become one, however close they are.
+#[derive(Default)]
 struct Places {
-    /// So far apart they can be.
-    off: f64,
-    known: HashMap<[i64; 3], Vec<[f64; 3]>>,
+    known: Vec<Known>,
+    /// So many of them are in `cells`. The others are of the patch that is asked about now.
+    before: usize,
+    cells: HashMap<[i64; 3], Vec<u32>>,
+    /// How wide a cell is.
+    wide: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Known {
+    at: [f64; 3],
+    /// So far from its true place it can be.
+    off: [f64; 3],
 }
 
 impl Places {
-    /// So many times [`Places::off`] a cell is wide. Then a place is seldom near the side of one.
-    const CELL: f64 = 64.0;
+    /// A number of 32 bits is off by 2^-24 of itself at the most. The rest is for the 64 bits it is worked out in.
+    const OFF: f64 = 1.01 / (1u64 << 24) as f64;
 
-    /// For patches that are at most so long.
-    fn new(long: f64) -> Places {
-        Places {
-            // a number of 32 bits is off by 2^-25 of itself at the most, and it is half as long as the patch
-            off: (long * f64::from(f32::EPSILON)).max(f64::MIN_POSITIVE),
-            known: HashMap::new(),
+    /// Begins with a patch that is so long, and no shorter than those before.
+    fn next(&mut self, long: f64) {
+        // no place of it is farther off than half of this, and seldom one is near the side of a cell
+        let least = (16.0 * long * Places::OFF).max(1e-12);
+        if least > self.wide {
+            self.wide = 4.0 * least;
+            self.cells.clear();
+            self.before = 0;
         }
+        for i in self.before..self.known.len() {
+            let cell = self.cell(self.known[i].at);
+            self.cells.entry(cell).or_default().push(i as u32);
+        }
+        self.before = self.known.len();
     }
 
-    fn one(&mut self, at: [f64; 3]) -> [f64; 3] {
-        let cell = |more: f64| at.map(|x| ((x + more) / (Places::CELL * self.off)).floor() as i64);
-        let (low, high) = (cell(-self.off), cell(self.off));
+    fn cell(&self, at: [f64; 3]) -> [i64; 3] {
+        at.map(|x| (x / self.wide).floor() as i64)
+    }
+
+    /// The place of a point that lies so far from the middle of the patch.
+    fn one(&mut self, middle: [f64; 3], from: [f32; 3]) -> [f64; 3] {
+        let at = std::array::from_fn(|k| middle[k] + f64::from(from[k]));
+        let off = from.map(|x| f64::from(x.abs()) * Places::OFF);
+        // what is known already is off by no more than the longest side of this patch allows
+        let most = self.wide / 16.0;
+        let (low, high) = (self.cell(at.map(|x| x - most)), self.cell(at.map(|x| x + most)));
+        let mut best = (f64::MAX, None);
         for x in low[0]..=high[0] {
             for y in low[1]..=high[1] {
                 for z in low[2]..=high[2] {
-                    let mut known = self.known.get(&[x, y, z]).into_iter().flatten();
-                    if let Some(same) = known.find(|p| (0..3).all(|k| (p[k] - at[k]).abs() <= self.off)) {
-                        return *same;
+                    for i in self.cells.get(&[x, y, z]).into_iter().flatten() {
+                        let known = &self.known[*i as usize];
+                        let apart: [f64; 3] = std::array::from_fn(|k| (known.at[k] - at[k]).abs());
+                        let far = apart.iter().fold(0.0, |a: f64, b| a.max(*b));
+                        if far < best.0 && (0..3).all(|k| apart[k] <= known.off[k] + off[k]) {
+                            best = (far, Some(known.at));
+                        }
                     }
                 }
             }
         }
-        self.known.entry(cell(0.0)).or_default().push(at);
-        at
+        best.1.unwrap_or_else(|| {
+            self.known.push(Known { at, off });
+            at
+        })
     }
 }

@@ -40,13 +40,15 @@ fn height(x: f32, y: f32) -> f32 {
 
 /// Hills over 10 by 10 meters, as many squares along each side.
 fn hills(bench: &Bench, along: u64) -> Geometry {
+    land(bench, along, |[x, y]| [x, y, height(x, y)])
+}
+
+/// Squares over 10 by 10 meters, with each point where `there` puts it.
+fn land(bench: &Bench, along: u64, there: fn([f32; 2]) -> [f32; 3]) -> Geometry {
     let side = along + 1;
     let points = Cuts::even(side * side);
     let step = 10.0 / along as f32;
-    let place = move |i: u64| {
-        let [x, y] = [i % side, i / side].map(|i| i as f32 * step);
-        [x, y, height(x, y)]
-    };
+    let place = move |i: u64| there([i % side, i / side].map(|i| i as f32 * step));
     let place = Column::make(bench, &points, 3, move |rows| Ok(rows.flat_map(place).collect())).unwrap();
     let (corners, faces) = (Cuts::even(4 * along * along), Cuts::even(along * along));
     let point = move |i: u64| {
@@ -255,25 +257,36 @@ fn lines_and_dots_grow_fewer() {
 }
 
 /// Whoever asks for all of it in one piece gets each triangle, and no gap where two patches meet: they round their places on their own.
+/// So too where squares of a tenth of a millimeter grow to squares of hundreds of meters, in one mesh: none becomes a line or a point.
 #[test]
 fn the_whole_has_no_gaps() {
     const ALONG: u64 = 150;
-    let (whole, _store) = work(256 << 20, |bench| {
-        let levels = Maker::new().make(bench, &Arc::new(hills(bench, ALONG)))?;
-        assert!(levels.patches.len() > 10);
-        levels.whole()
-    });
-    let [whole] = &whole[..] else { panic!("only triangles") };
-    assert_eq!(whole.corners.len() as u64, 6 * ALONG * ALONG);
-    let place = |i: u32| whole.points[i as usize].at.map(|x| (x + 0.0).to_bits());
-    let mut sides = std::collections::HashMap::new();
-    for t in whole.corners.as_chunks::<3>().0 {
-        for [a, b] in [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]] {
-            let side = [place(a).min(place(b)), place(a).max(place(b))];
-            *sides.entry(side).or_insert(0) += 1;
+    let lands: [(&str, fn([f32; 2]) -> [f32; 3]); 2] = [
+        ("hills", |[x, y]| [x, y, height(x, y)]),
+        ("all sizes", |all| {
+            let [x, y] = all.map(|x| 5e-4 * ((x - 5.0) * 3.2).sinh());
+            [x, y, 0.0]
+        }),
+    ];
+    for (name, there) in lands {
+        let (whole, _store) = work(256 << 20, move |bench| {
+            let levels = Maker::new().make(bench, &Arc::new(land(bench, ALONG, there)))?;
+            assert!(levels.patches.len() > 10);
+            levels.whole()
+        });
+        let [whole] = &whole[..] else { panic!("only triangles") };
+        assert_eq!(whole.corners.len() as u64, 6 * ALONG * ALONG, "{name}");
+        let place = |i: u32| whole.points[i as usize].at.map(|x| (x + 0.0).to_bits());
+        let mut sides = std::collections::HashMap::new();
+        for t in whole.corners.as_chunks::<3>().0 {
+            for [a, b] in [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]] {
+                assert_ne!(place(a), place(b), "{name}");
+                let side = [place(a).min(place(b)), place(a).max(place(b))];
+                *sides.entry(side).or_insert(0) += 1;
+            }
         }
+        // only the edge of the land has a side with one triangle
+        let alone = sides.values().filter(|many| **many == 1).count();
+        assert_eq!(alone as u64, 4 * ALONG, "{name}");
     }
-    // only the edge of the land has a side with one triangle
-    let alone = sides.values().filter(|many| **many == 1).count();
-    assert_eq!(alone as u64, 4 * ALONG);
 }
