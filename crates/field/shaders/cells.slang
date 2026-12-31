@@ -42,15 +42,17 @@ public static const uint WORK_BLOCKS = 4096;
 // Takes the next blocks, as many as one work may do.
 public void take(Waiting* w, uint work)
 {
-    uint made = min(w.made, w.most), from = min(w.taken, made), many = 0, cost = 0, notes = 0;
+    uint made = min(w.made, w.most), from = min(w.taken, made), many = 0, notes = 0;
+    uint64_t cost = 0;
     while (many < WORK_BLOCKS && from + many < made)
     {
         Block* b = w.blocks + from + many;
         uint room = 64 * b.many;
+        uint64_t more = uint64_t(room) * b.cost;
         // one that is too much alone is done alone
-        if (many > 0 && (cost + room * b.cost > work || notes + room > w.notes_most)) break;
+        if (many > 0 && (cost + more > work || notes + room > w.notes_most)) break;
         b.notes = notes;
-        cost += room * b.cost;
+        cost += more;
         notes += room;
         many++;
     }
@@ -265,9 +267,10 @@ public void refine(Waiting* waiting, uint job, uint cell)
     for (uint i = 0; same && i < many; i++) same = notes[i] == r.lists[first + i];
     if (!same)
     {
-        uint at;
-        InterlockedAdd(waiting.lists, k.many, at);
-        if (at + k.many <= waiting.lists_most)
+        // once it is full nobody counts on: what is left over can be so much that the counter would begin anew
+        uint at = waiting.lists;
+        if (at < waiting.lists_most) InterlockedAdd(waiting.lists, k.many, at);
+        if (at < waiting.lists_most && k.many <= waiting.lists_most - at)
         {
             for (uint i = 0; i < k.many; i++) r.lists[at + i] = notes[i];
             first = at;

@@ -4,7 +4,8 @@
 mod dice;
 
 use orrastra_field::{
-    Change, Contour, Gauge, Operation, Pulled, Seam, SeamKind, ShapeKind, Spot, add, scale, sub, unit,
+    Change, Contour, Gauge, Operation, Profile, Pulled, Seam, SeamKind, ShapeKind, Spot, Stop, Sweep, add, scale, sub,
+    unit,
 };
 
 use dice::{Dice, block, shape};
@@ -78,6 +79,43 @@ fn moving_turning_and_mirroring_change_nothing_else() {
                     now == is || (now - is).abs() < 1e-9,
                     "{name}: {now}, not {is}, at {p:?} in {recipe:?}"
                 );
+            }
+        }
+    }
+}
+
+/// Half of the way after a corner was at 0, neither inside nor outside, and a mesh of it had a hole there.
+#[test]
+fn a_bar_is_full_on_both_sides_of_a_corner() {
+    let square = Profile::Drawn(vec![[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]]);
+    let ends = [[1.0, 1.0, 0.0], [1.0, -0.6, 0.8], [0.2, 0.6, 0.0], [1.8, 0.6, 0.0]];
+    for (end, profile) in ends
+        .iter()
+        .flat_map(|e| [(*e, Profile::Box([0.1; 2], 0.02)), (*e, square.clone())])
+    {
+        let stops = [[0.0; 3], [1.0, 0.0, 0.0], end, add(end, [0.0, 0.3, 1.0])].map(|at| Stop {
+            at,
+            size: 1.0,
+            tilt: 0.0,
+        });
+        let bar = shape(ShapeKind::Sweep(Sweep {
+            stops: stops.to_vec(),
+            profile,
+            flat: true,
+            closed: false,
+        }));
+        let gauge = Gauge::new(&bar);
+        let mut probe = gauge.probe();
+        let mut dice = Dice(9);
+        for (leg, to) in stops.windows(2).zip([1.0, 1.0, 0.9]) {
+            let way = sub(leg[1].at, leg[0].at);
+            for _ in 0..2000 {
+                // a ball of 9 cm along the middle fits in it everywhere
+                let on = add(leg[0].at, scale(way, dice.roll(0.1, to)));
+                let off = dice.place(0.08 / 3f64.sqrt());
+                let far = off.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let v = probe.value(add(on, off));
+                assert!(v < -0.4 * (0.1 - far), "{v} at {on:?} and {off:?} in {bar:?}");
             }
         }
     }

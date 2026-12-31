@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orrastra_field::{Gauge, Shape, add, scale, sub, unit};
+use orrastra_field::{Change, Gauge, Operation, Pattern, Seam, Shape, ShapeKind, add, scale, sub, unit};
 
 use super::*;
 use crate::programs::side_by_side;
@@ -88,6 +88,12 @@ impl Part {
         std::array::from_fn(|c| (0..3).map(|r| self.rows[r][c] * d[r]).sum::<f64>() / by)
     }
 
+    /// Whether a place is in its box.
+    fn holds(&self, p: P3) -> bool {
+        let p = self.inside(p, true);
+        (0..3).all(|k| p[k] > f64::from(self.written.low[k]) && p[k] < f64::from(self.written.high[k]))
+    }
+
     /// Meters of one of its units.
     fn unit(&self) -> f64 {
         (0..3).map(|r| self.rows[r][0].powi(2)).sum::<f64>().sqrt()
@@ -145,7 +151,14 @@ impl Bench {
 
 /// What is wrong with what the card says a ray meets. Beside an edge both may be right, so it is the surface that is asked.
 /// Where the shape bends so much that nobody knows how far it reaches, what lies outside of its box, before `enter`, is left out.
-fn wrong(gauge: &Gauge, (from, way): (P3, P3), enter: f64, hit: Option<f64>, close: f64) -> Option<String> {
+fn wrong(
+    gauge: &Gauge,
+    parts: &[Part],
+    (from, way): (P3, P3),
+    enter: f64,
+    hit: Option<f64>,
+    close: f64,
+) -> Option<String> {
     let mut probe = gauge.probe();
     let begins = add(from, scale(way, enter));
     let there = probe.hit(begins, way, 1e3).map(|found| found.far + enter);
@@ -155,18 +168,29 @@ fn wrong(gauge: &Gauge, (from, way): (P3, P3), enter: f64, hit: Option<f64>, clo
         && there.is_none_or(|there| far < there - close)
     {
         let v = probe.distance(at(far));
-        return (v > close).then(|| format!("{far} is {v} off the surface, which is at {there:?}"));
+        // where something bent is stretched, the card's value is less than the distance
+        return (v > 4.0 * close).then(|| format!("{far} is {v} off the surface, which is at {there:?}"));
     }
     let there = there?;
+    if hit.is_some_and(|far| far < there + 20.0 * close) {
+        return None; // where the value jumps, a wall may be seen that much too late
+    }
     if there < enter + 1e-9 || there > 40.0 {
         return None; // it begins inside, or beyond what is shown of a shape without an end
     }
+    // Of what is bent, or goes on without an end, no more is shown than half its size around the box it says it has. Where it can't say
+    // one, the card has to be right only in the box it was given.
+    let [low, high] = gauge.whole();
+    let size = (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
+    let by = if size < 1e6 { 0.5 * size } else { -size };
+    let is_shown =
+        |p: P3| (0..3).all(|k| p[k] > low[k] - by && p[k] < high[k] + by) || parts.iter().any(|part| part.holds(p));
     let end = hit.unwrap_or(there + 20.0).min(there + 20.0);
     let (mut far, mut step) = (there, 0.3 * close);
     while far < end {
         let v = probe.distance(at(far));
         // less than that a ray may miss where it only grazes a shape
-        if v < -10.0 * close {
+        if v < -10.0 * close && is_shown(at(far)) {
             return Some(format!(
                 "{hit:?} is behind the surface at {there}: it is {v} deep at {far}"
             ));
@@ -211,7 +235,7 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
                 near = Some((far, hit));
             }
         }
-        if let Some(what) = wrong(&gauges[*i], (*from, *way), enter, near.map(|n| n.0), close) {
+        if let Some(what) = wrong(&gauges[*i], parts, (*from, *way), enter, near.map(|n| n.0), close) {
             bad.push(format!(
                 "{i} {what} (close: {close}, {near:?}) from {from:?} to {way:?} in {:?}",
                 recipes[*i]
@@ -275,6 +299,9 @@ fn chance_shapes_are_met_where_they_are() {
         let wrong = compare(&mut bench, &recipes, 40, &mut Dice(seed)).1;
         bad.extend(wrong.into_iter().map(|one| format!("{seed}/{one}")));
     }
+    // Found among thousands: bent and then made thicker. Cells near the middle of the bend had forgotten a part, for few rays to see
+    let found = compare(&mut bench, &[chance_shape(71_001)], 10_000, &mut Dice(3)).1;
+    bad.extend(found.into_iter().map(|one| format!("71/{one}")));
     // of each shape one, and the shortest first
     bad.sort();
     bad.dedup_by_key(|one| one.split(' ').next().map(str::to_owned));
@@ -301,6 +328,39 @@ fn chance_shapes_are_met_where_they_are() {
         without.is_empty(),
         "no shape had these, they belong into the dice: {without:?}"
     );
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// A lattice goes on without an end. What is cut out of it does not, whatever is done to it then, and it is seen.
+#[test]
+fn a_shelled_piece_of_a_lattice_is_met() {
+    let lattice = dice::shape(ShapeKind::Lattice {
+        pattern: Pattern::Gyroid,
+        cell: 0.4,
+        thickness: 0.06,
+    });
+    let piece = dice::shape(ShapeKind::Joined {
+        a: dice::shape(ShapeKind::Pulled(dice::block([1.0, 0.8, 0.6]))),
+        b: vec![lattice],
+        how: Operation::Intersect,
+        seam: Seam::SHARP,
+    });
+    let changed = [Change::Shell(0.02), Change::Offset(0.005)].map(|change| {
+        dice::shape(ShapeKind::Changed {
+            of: piece.clone(),
+            change,
+        })
+    });
+    let mut bench = Bench::new();
+    for shape in &changed {
+        let gauge = Gauge::new(shape);
+        let parts = bench.parts(std::slice::from_ref(&gauge)).remove(0).unwrap();
+        let part = &parts[0];
+        let long = f64::from(part.written.high[0] - part.written.low[0]) * part.unit();
+        assert!(long < 2.2, "a piece 2 m long is in a box of {long} m");
+    }
+    let (asked, bad) = compare(&mut bench, &changed, 200, &mut Dice(5));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }
 

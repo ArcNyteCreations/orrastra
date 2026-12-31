@@ -12,7 +12,7 @@ use anyhow::{Error, Result, anyhow, bail, ensure};
 
 use crate::V3;
 use crate::deform::{Deform, Deformed};
-use crate::gauge::{Box3, Gauge, Group, Joined, Node};
+use crate::gauge::{Box3, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
 use crate::leaf::{Along, Leaf, Outline, Outlined};
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
@@ -302,7 +302,7 @@ impl Written {
     fn of(of: &Gauge, needs: &[Needs], nodes: &[usize]) -> Result<Written> {
         let all = |k: usize| {
             let boxes = nodes.iter().map(|n| match &of.nodes[*n] {
-                Node::Leaf(_, leaf) => leaf.bounds()[k],
+                Node::Leaf(_, leaf) => leaf.bounds()[k % 2],
                 _ => of.boxes[*n][k],
             });
             boxes.reduce(|[a, b], [c, d]| {
@@ -310,18 +310,26 @@ impl Written {
                 [std::array::from_fn(low), std::array::from_fn(high)]
             })
         };
-        let [whole, hold] = [all(0), all(1)].map(|b| b.expect("there is a node"));
-        // The box that surely holds it, but for bent things, where that can be far too large.
+        let [whole, hold, bounds] = [all(0), all(1), all(2)].map(|b| b.expect("there is a node"));
         let long = |b: Box3| (0..3).map(|k| b[1][k] - b[0][k]).fold(0.0, f64::max);
-        let [low, high] = if long(hold) <= 1.25 * long(whole) { hold } else { whole };
-        // a solid without an end says so by a box for whoever looks at it, and one 1000 times as large that surely holds it
-        let endless = long([low, high]) > 2.0 * SHOWN && long(hold) > 900.0 * long(whole);
-        let near = [low.map(|x| x.max(-SHOWN)), high.map(|x| x.min(SHOWN))];
-        let [low, high] = if endless && (0..3).all(|k| near[0][k] < near[1][k]) {
-            near
-        } else {
-            [low, high]
-        };
+        // How far a seam beside something bent bulges may not be known at all, and then this is larger than anything is: nothing in it
+        // would be seen.
+        let known = long(whole) < 1e6 || (0..3).any(|k| bounds[0][k] >= bounds[1][k]);
+        let near = if known { whole } else { bounds };
+        // The box that surely holds it, but for bent things, where that can be far too large: no more than half as far again there.
+        let by = 0.5 * long(near);
+        let mut held: Box3 = [
+            std::array::from_fn(|k| hold[0][k].max(near[0][k] - by)),
+            std::array::from_fn(|k| hold[1][k].min(near[1][k] + by)),
+        ];
+        // a solid without an end says so by a box for whoever looks at it, and one some hundred times as large that surely holds it
+        if long(near) > 2.0 * SHOWN && long(hold) > 100.0 * long(near) || long(near) >= 1e6 {
+            let shown = [near[0].map(|x| x.max(-SHOWN)), near[1].map(|x| x.min(SHOWN))];
+            if (0..3).all(|k| shown[0][k] < shown[1][k]) {
+                held = shown;
+            }
+        }
+        let [low, high] = held;
         let longest = long([low, high]);
         ensure!(longest.is_finite() && longest > 0.0, "it has no size");
         let unit = (longest.max(1e-6) / 1000.0).log2().ceil().exp2();
@@ -790,19 +798,24 @@ impl Writer<'_> {
         };
         let first = self.data(rows);
         let numbers: Vec<f64> = std::iter::once(first).chain(numbers).collect();
-        // how much smaller a value gets on the way out, at most
-        let mut most = 1f64;
-        for i in 0..125 {
-            let part = [i % 5, i / 5 % 5, i / 25];
-            let p: P3 = std::array::from_fn(|c| hold[0][c] + f64::from(part[c]) / 4.0 * (hold[1][c] - hold[0][c]));
-            most = most.max(made.back(p, 0.0, &mut |_, _| {})[1]);
-        }
+        // A value out here comes from one that is as many times as large as the stretch: what matters is within `deep` of the shape. In
+        // the middle of a bend, and for what has no end, that is anything
+        let [low, high] = grown(*hold, deep / k);
+        let part: P3 = std::array::from_fn(|c| (high[c] - low[c]) / 10.0);
+        let stretch = |i: usize| {
+            let at = [i % 5, i / 5 % 5, i / 25].map(|x| f64::from(2 * x as u32 + 1));
+            let p = std::array::from_fn(|c| low[c] + at[c] * part[c]);
+            made.back(p, long(part), &mut |_, _| {})[1]
+        };
+        let inside = if deep == 0.0 {
+            0.0
+        } else if long(part) < 1e6 {
+            deep * (0..125).map(stretch).fold(1.0, f64::max)
+        } else {
+            f64::INFINITY
+        };
         self.fold(&step(kind, f, &numbers, 0.0, 0.0), cost)?;
-        self.node(
-            a,
-            &Frame::even([0.0; 3], k),
-            if deep > 0.0 { 2.0 * deep * most.min(1e3) } else { 0.0 },
-        )?;
+        self.node(a, &Frame::even([0.0; 3], k), inside)?;
         self.back(f, deep)
     }
 

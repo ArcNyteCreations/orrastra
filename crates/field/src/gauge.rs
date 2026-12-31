@@ -32,8 +32,8 @@ const MOST: u32 = 1 << 22;
 #[derive(Debug)]
 pub struct Gauge {
     pub(crate) nodes: Vec<Node>,
-    /// Around each node that is a shape: [`Gauge::whole`] and [`Gauge::hold`] of it.
-    pub(crate) boxes: Vec<[Box3; 2]>,
+    /// Around each node that is a shape: [`Gauge::whole`], [`Gauge::hold`] and [`Gauge::bounds`] of it.
+    pub(crate) boxes: Vec<[Box3; 3]>,
     /// How many use each.
     users: Vec<u32>,
     pub(crate) root: usize,
@@ -229,7 +229,7 @@ fn with_room([low, high]: Box3) -> Box3 {
     grown([low, high], 0.01 * long)
 }
 
-fn grown([low, high]: Box3, by: f64) -> Box3 {
+pub(crate) fn grown([low, high]: Box3, by: f64) -> Box3 {
     [low.map(|x| x - by), high.map(|x| x + by)]
 }
 
@@ -274,8 +274,9 @@ impl Gauge {
         for shape in order {
             let of = |s: &Arc<Shape>| (known[&key(s)], used[&key(s)] == 1);
             let made = gauge.add(shape, &of);
-            gauge.boxes.resize(gauge.nodes.len(), [EMPTY; 2]);
-            gauge.boxes[made.node] = [round_both(with_room(made.said), made.seams), made.hold];
+            gauge.boxes.resize(gauge.nodes.len(), [EMPTY; 3]);
+            let bounds = with_room(made.said);
+            gauge.boxes[made.node] = [round_both(bounds, made.seams), made.hold, bounds];
             known.insert(key(shape), made);
         }
         let Known {
@@ -543,8 +544,14 @@ impl Gauge {
         }
         let sharp = seam.kind == SeamKind::Sharp || seam.size <= 0.0;
         let r = if sharp { 0.0 } else { seam.size };
-        let near = a.near.min(b.near);
-        let slow = a.slow.max(b.slow);
+        let (mut near, mut slow) = (a.near.min(b.near), a.slow.max(b.slow));
+        if how == Operation::Intersect && !marks {
+            // what is cut out of a lattice moves out no farther than what cut it: it stays in both
+            let is_in = |a: &Known, b: &Known| common(a.hold, b.hold) == a.hold && common(a.seams, b.seams) == a.seams;
+            if let Some(one) = [(&a, &b), (&b, &a)].iter().find(|(a, b)| is_in(a, b)) {
+                (near, slow) = (one.0.near, one.0.slow);
+            }
+        }
         let pad = r * match seam.kind {
             SeamKind::Sharp => 0.0,
             SeamKind::Round => 1.0 - std::f64::consts::FRAC_1_SQRT_2,

@@ -248,14 +248,16 @@ float goes_on(Swept w, int begin, float3 p, float deep)
             float3 stop = w.leg(one).to, z = w.leg(one).z, from = at - stop;
             Turn turn = turn_at(w, one);
             float3 start = turn.is_one ? turn.next : z;
-            float3 first = stop + into(from, -z, -z), second = stop + into(from, z, start);
+            // beside a corner a place may lie beside both legs: the other one is reached only past the end of its own
+            float3 first = stop + into(from, -z, after ? -z : -start), second = stop + into(from, after ? z : start, start);
             for (int j = 0; j < (turn.is_one ? 3 : 2); j++)
             {
+                if (j == 1 && !after && k == 0) continue; // it begins there, or around the other end
                 float3 to = j == 0 ? first : j == 1 ? second : at;
                 float2 d = at_leg(w, j == 1 ? two : one, to, j == 2, turn);
-                deep = min(deep, max(j == 2 ? d.y - length(at - p) : length(to - p), -d.x));
+                deep = min(deep, max(j == 2 ? max(d.y - length(at - p), length(at - p)) : length(to - p), -d.x));
             }
-            at = after ? second : stop + into(from, -start, -start);
+            at = after ? second : first;
             solids += 4;
             if (length(at - p) >= deep) break;
             i = next;
@@ -593,7 +595,8 @@ public float ball(Recipe* r, Step* s, float3 l, float3 q, float d)
     if (kind == BEND)
     {
         float3 other = q;
-        if (two_ends(s, l, other) < d && beside(other, data[2].xyz, data[3].xyz) < most) return most + length(other - q);
+        // however far the shape is from there: what comes after the bend may grow it, or look for what is nearest
+        if (two_ends(s, l, other) < d) return most + length(other - q);
     }
     return most;
 }
@@ -652,10 +655,10 @@ public Value out_of(Recipe* r, Step* s, float3 l, float3 q, Value a)
     for (int i = 0; i < 2; i++)
         if (around[i] < FAR) around[i] /= kind == CAGE ? r.data[uint(s.a) + 6].w : stretch(r, s, l, off, around[i] / most).y;
     float free = around.x, grows = a.grows * stretch(r, s, l, off, free).y / most;
-    if (kind == BEND) grows += abs(v / s.b);
-    else if (kind == TWIST) grows += abs(v * s.b);
-    else if (kind == TAPER) grows += 2.0 * abs(v * s.b);
-    else if (kind == CAGE) grows = a.grows * r.data[uint(s.a) + 6].w / most;
+    // what it was divided by changes as well: the farther from the surface, the more that does
+    float turns = kind == BEND ? 1.0 / s.b : kind == TWIST ? 0.5 * s.b : kind == TAPER ? 3.5 * s.b : kind == CURVE ? r.data[uint(s.a) + 4].y : 0.0;
+    grows += abs(a.v * turns);
+    if (kind == CAGE) grows = a.grows * r.data[uint(s.a) + 6].w / most;
     grows = max(grows, 1.0);
     float2 jump = jump_of(r, s, l, q, most);
     free = min(free, v > 0.0 ? max(jump.x, jump.y / grows) : jump.x);
