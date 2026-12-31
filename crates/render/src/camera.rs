@@ -183,7 +183,7 @@ impl View {
             Projection::Flat { half, before } => (1, vec![half, before], 2.0 * half / tall * self.pixel.max(1.0)),
             Projection::Globe { up, round } => (2, two(up, round), most(round, up)),
             Projection::CubeFace => (3, vec![], PI / 2.0 / wide.min(tall)),
-            Projection::MirrorBall => (4, vec![], 8.0 / wide / least),
+            Projection::MirrorBall => (4, vec![], 4.0 / wide / least),
             Projection::Fisheye { sees } => (5, vec![sees / 2.0], sees / wide / least),
             Projection::FisheyeLens { sees, long } => (6, vec![sees / 2.0, long], 2.0 / wide / long),
             Projection::FisheyeMeasured { sees, numbers } => {

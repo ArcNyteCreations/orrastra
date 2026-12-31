@@ -68,9 +68,8 @@ fn the_picture_engine_shows_the_same() {
             };
             let (at, axes) = (camera.eye(), camera.axes());
             let mut view = View::plain(at, axes, camera.spread);
-            let before = if flat { camera.before() } else { 0.0 };
             if flat {
-                let half = camera.half();
+                let (half, before) = (camera.half(), camera.before());
                 view.kind = Projection::Flat { half, before };
             }
             let one = Quality {
@@ -90,8 +89,7 @@ fn the_picture_engine_shows_the_same() {
                 let (far, part) = parts.hit(from, way, camera.wide(wide * 2.0 / h))?;
                 let place = |k: usize| from[k] + way[k] * far - at[k];
                 let depth = -(0..3).map(|k| place(k) * axes[2][k]).sum::<f64>();
-                // from where its rays start
-                Some((parts.places[&part.object], depth + before))
+                Some((parts.places[&part.object], depth))
             };
             let (mut all, mut met, mut same) = (0, 0, 0);
             for (i, given) in given.iter().enumerate() {

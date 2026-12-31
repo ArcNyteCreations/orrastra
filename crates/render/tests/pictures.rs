@@ -332,6 +332,20 @@ fn every_kind_of_camera_shows_what_is_there() {
         sky: [1.0; 3],
         ..Default::default()
     };
+    // a dot far ahead, three pixels wide, and up to three times as tall where pixels are wider than they show
+    let dot = Subject {
+        forms: vec![Arc::new(
+            trials::plain(Kind::Dots, &[([0.0; 3], None)], &[[0]]).unwrap(),
+        )],
+        things: vec![Thing {
+            form: 0,
+            place: upright(std::array::from_fn(|k| eye.at[k] - 9.0 * eye.axes[2][k]), 0.001),
+            material: 0,
+            id: 0,
+        }],
+        materials: vec![Material::plain([0.5; 3])],
+        ..nothing.clone()
+    };
     let mut tracer = stage.tracer(SMALL);
     let of = |kind| View { kind, ..eye };
     let bend = Bend {
@@ -380,6 +394,12 @@ fn every_kind_of_camera_shows_what_is_there() {
             wrong.len(),
             &wrong[..wrong.len().min(5)]
         );
+        if view.clip[1] > 9.0 && view.shift == [0.0; 2] {
+            tracer.begin(&dot, false, &view, size, quality(1), None).unwrap();
+            finish(&mut tracer);
+            let many = tracer.given().unwrap().iter().filter(|g| g.thing == 0).count();
+            assert!((4..=24).contains(&many), "{view:?} shows a dot in {many} pixels");
+        }
         tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
         for (i, got) in light(&mut tracer).into_iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
@@ -402,12 +422,8 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
     let size = [64, 48];
     let (yard, eye) = trials::yard().unwrap();
     // a block of 1 m, whose middle is 5 m away
-    let one = Subject {
-        forms: vec![Arc::new(
-            Form::recipe(&recipe(&[(block([500.0; 3]), Join::Add)]), 12)
-                .unwrap()
-                .unwrap(),
-        )],
+    let one = |form: Form| Subject {
+        forms: vec![Arc::new(form)],
         things: vec![Thing {
             form: 0,
             place: upright([0.0; 3], 0.001),
@@ -416,6 +432,12 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
         }],
         ..yard.clone()
     };
+    let blocks = [
+        one(Form::recipe(&recipe(&[(block([500.0; 3]), Join::Add)]), 12)
+            .unwrap()
+            .unwrap()),
+        one(block_of_triangles([500.0; 3])),
+    ];
     let straight = look([5.0, 0.0, 0.0], [0.0; 3], 0.05);
     for own_walk in [false, true] {
         let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
@@ -427,13 +449,15 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
         };
         for (start, thing, depth) in [(4.0, 7, 4.5), (5.0, 7, 5.5), (5.4, 7, 5.5), (6.0, u32::MAX, 0.0)] {
             let clip = [start, 100.0];
-            let all = given(&one, &View { clip, ..straight });
-            let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
-            assert!(
-                off.is_none(),
-                "from {start} m on, own walk {own_walk}: {:?}",
-                off.map(|g| (g.thing, g.depth))
-            );
+            for one in &blocks {
+                let all = given(one, &View { clip, ..straight });
+                let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
+                assert!(
+                    off.is_none(),
+                    "from {start} m on, own walk {own_walk}: {:?}",
+                    off.map(|g| (g.thing, g.depth))
+                );
+            }
         }
         // a flat view and one through a lens, among many blocks with holes
         for step in 0..8 {
@@ -646,12 +670,8 @@ fn nothing_shines_through_triangles() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
-/// A block of twelve triangles gives the picture of the block itself: its place, its shadow, and the light it hands on.
-#[test]
-fn a_block_of_triangles_looks_like_the_block() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
-    let half = [300.0, 200.0, 250.0];
+/// A block, from half its sides, made of twelve triangles.
+fn block_of_triangles(half: [f32; 3]) -> Form {
     let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { -half[k] } else { half[k] });
     let points: Vec<_> = (0..8).map(|i| (corner(i), None)).collect();
     let sides = [
@@ -666,13 +686,22 @@ fn a_block_of_triangles_looks_like_the_block() {
         .iter()
         .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*c, *b, *d]])
         .collect();
+    trials::plain(Kind::Triangles, &points, &corners).unwrap()
+}
+
+/// A block of twelve triangles gives the picture of the block itself: its place, its shadow, and the light it hands on.
+#[test]
+fn a_block_of_triangles_looks_like_the_block() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let half = [300.0, 200.0, 250.0];
     let (mut subject, view) = trials::yard().unwrap();
     let size = [120, 80];
     let forms = [
         Form::recipe(&recipe(&[(block(half), orrastra_field::Join::Add)]), 4)
             .unwrap()
             .unwrap(),
-        trials::plain(Kind::Triangles, &points, &corners).unwrap(),
+        block_of_triangles(half),
     ]
     .map(Arc::new);
     let look_of = |change: &dyn Fn(&mut Principled)| {
