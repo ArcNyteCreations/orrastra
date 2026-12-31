@@ -210,7 +210,7 @@ jobs:
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time.
-      GALLIVM_PERF: ${{ contains(fromJSON('["render", "render thread", "panels", "program", "rest"]'), matrix.part) && 'nopt' || '' }}
+      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || contains(fromJSON('["panels", "program", "rest"]'), matrix.part)) && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -268,7 +268,7 @@ jobs:
             crates: --workspace --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ matrix.part == 'tests' && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ endsWith(matrix.part, 'tests') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code

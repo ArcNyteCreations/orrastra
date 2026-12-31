@@ -292,8 +292,8 @@ mod tests {
         assert_eq!(name("v{version}/a_####.png"), "v008/a_####.png");
         std::fs::write(home.path().join("a_v002_0001.png"), "").unwrap();
         assert_eq!(name("a_v{version}_####.png"), "a_v003_####.png");
-        let shown = example("/a_v{version}/{camera}.png", None, &words(), 12).unwrap();
-        assert_eq!(shown, "/a_v{version}/Wide_0012.png");
+        let shown = example("a_v{version}/{camera}.png", Some(Path::new("")), &words(), 12).unwrap();
+        assert_eq!(shown, "a_v{version}/Wide_0012.png");
     }
 
     #[test]

@@ -22,8 +22,9 @@ fn wait(s: &mut Stage, what: &str, is: impl Fn(&Stage) -> bool) {
     let began = Instant::now();
     while !is(s) {
         let all = s.window.desk().finals();
+        // a slow PC without a card makes its programs for half a minute
         assert!(
-            began.elapsed() < Duration::from_secs(25),
+            began.elapsed() < Duration::from_secs(150),
             "{what} never came: {all:?} {:?}",
             s.window.desk().messages()
         );
