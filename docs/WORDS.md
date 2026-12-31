@@ -200,6 +200,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
 | `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `judge::Picture`, `Map`, `Score`, `Limits` | A picture as light; how different two look, pixel by pixel; that in three numbers; the most that still counts as the same |
+| `render::Reference` | A render so long that others are held to it, made of two halves with different grain, and how much those differ |
 | `judge::Flicker`, `LightError`, `Stray` | How much a clip changes that its reference does not; how far the light is off; one of the worst pixels |
 | `judge::blind` | Pairs of pictures for a person, who isn't told which is which. The key says it, once all are answered |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
