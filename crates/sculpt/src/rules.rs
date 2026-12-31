@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What each kind of brush does.
+
+use std::sync::LazyLock;
+
+use anyhow::{Result, bail};
+use orrastra_field::dot;
+use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, read_setting, way};
+use orrastra_strokes::{Brush, Dab, Stroke};
+
+static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
+    let all = Value::read(include_str!("settings.json")).expect("it is JSON");
+    let all = all.map().expect("it is a map").iter();
+    all.map(|(id, m)| read_setting(id, m.map().expect("each is a map")).expect("it has a default"))
+        .collect()
+});
+
+/// What a brush for sculpting has besides the settings of every brush.
+pub fn sculpt_settings() -> &'static [Setting] {
+    &SETTINGS
+}
+
+/// The brushes that Orrastra comes with, those in sight first.
+pub fn brushes() -> &'static [Brush] {
+    static ALL: LazyLock<Vec<Brush>> = LazyLock::new(|| {
+        let all = Value::read(include_str!("brushes.json")).expect("it is JSON");
+        let read = |v: &Value| Brush::read(v.map().expect("each is a map")).expect("its settings fit");
+        all.list().expect("it is a list").iter().map(read).collect()
+    });
+    &ALL
+}
+
+/// By its name, `does` in a brush.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Does {
+    Draw,
+    Inflate,
+    Clay,
+    Flatten,
+    Fill,
+    Scrape,
+    Smooth,
+    Crease,
+    Pinch,
+    Nudge,
+    SnakeHook,
+    Twist,
+    Grab,
+    Erase,
+}
+
+impl Does {
+    fn read(name: &str) -> Result<Does> {
+        Ok(match name {
+            "" | "draw" => Does::Draw,
+            "inflate" => Does::Inflate,
+            "clay" => Does::Clay,
+            "flatten" => Does::Flatten,
+            "fill" => Does::Fill,
+            "scrape" => Does::Scrape,
+            "smooth" => Does::Smooth,
+            "crease" => Does::Crease,
+            "pinch" => Does::Pinch,
+            "nudge" => Does::Nudge,
+            "snake_hook" => Does::SnakeHook,
+            "twist" => Does::Twist,
+            "grab" => Does::Grab,
+            "erase" => Does::Erase,
+            _ => bail!("No brush of this Orrastra does \"{name}\""),
+        })
+    }
+
+    /// Goes by a plane through the surface under the brush.
+    pub fn levels(self) -> bool {
+        matches!(self, Does::Clay | Does::Flatten | Does::Fill | Does::Scrape)
+    }
+
+    /// Moves what is there to the side. All of these moves of a stroke are added up and done once, on the surface as it was when
+    /// the stroke began: done one after the other, each would blur it a little.
+    pub fn moves(self) -> bool {
+        matches!(
+            self,
+            Does::Crease | Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist
+        )
+    }
+
+    /// What it does adds up from dab to dab, and has no end that it goes toward.
+    fn adds_up(self) -> bool {
+        matches!(self, Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist)
+    }
+}
+
+/// A stroke as its dabs need it.
+#[derive(Clone, Debug)]
+pub(crate) struct Rule {
+    pub does: Does,
+    /// 1, or -1 when it takes away what the brush would add.
+    pub sign: f64,
+    pub height: f64,
+    /// Goes on adding where the stroke comes by again.
+    pub build_up: bool,
+    pub plane_offset: f64,
+    pub keep_plane: bool,
+    pub pinch: f64,
+    pub auto_smooth: f64,
+    /// How fine its cells are.
+    pub fine: i32,
+}
+
+/// Cells smaller than 8 thousandths of a millimeter, or larger than 1 km, are a mistake.
+const FINES: [i32; 2] = [-10, 17];
+
+impl Rule {
+    pub fn of(stroke: &Stroke) -> Result<Rule> {
+        let brush = &stroke.brush;
+        let of = |id: &str| match brush.get(id) {
+            Value::Null => {
+                let usual = SETTINGS.iter().find(|s| &*s.id == id).map(|s| s.default.clone());
+                usual.expect("it is one of ours")
+            }
+            value => value,
+        };
+        for setting in &*SETTINGS {
+            if let Some(why) = setting.refuses(&of(&setting.id)) {
+                bail!(why);
+            }
+        }
+        let number = |id: &str| of(id).number().unwrap_or_default();
+        let radius = stroke.points.first().map_or(1.0, |p| p.radius);
+        // the brush is round in the world: in the shape it is as small as the object was made large
+        let small = radius / lengths(&stroke.world).into_iter().fold(0.0, f64::max);
+        let fine = (number("detail") / small).log2().ceil();
+        Ok(Rule {
+            does: Does::read(brush.get("does").text().unwrap_or_default())?,
+            sign: if stroke.invert { -1.0 } else { 1.0 },
+            height: number("height"),
+            build_up: brush.is("build_up"),
+            plane_offset: number("plane_offset"),
+            keep_plane: of("keep_plane") == Value::Bool(true),
+            pinch: number("pinch"),
+            auto_smooth: number("auto_smooth"),
+            fine: (fine as i32).clamp(FINES[0], FINES[1]),
+        })
+    }
+
+    /// How much of a dab reaches a place.
+    pub fn reach(&self, press: &Press, p: V3) -> f64 {
+        if self.build_up || self.does.adds_up() {
+            press.dab.reaches(p)
+        } else {
+            press.passes(p)
+        }
+    }
+
+    /// How much of its strength a dab lays, for one that ends at the strength. That much more than its share brings it there
+    /// while the middle of the brush goes by: afterwards less of the brush is there, and it would stay below.
+    pub fn quick(&self) -> f64 {
+        if self.build_up { 1.0 } else { 3.0 }
+    }
+
+    /// The part of the way that a dab goes toward what it is after, so that a whole pass goes as far as the strength says.
+    pub fn part(&self, dab: &Dab) -> f64 {
+        let part = 1.0 - (1.0 - 0.98 * dab.strength).powf(4.0 * dab.share);
+        part * dab.flow
+    }
+}
+
+/// A plane that a brush levels to, in the shape's own space: a place in it, and the way it faces, one long.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plane {
+    pub at: V3,
+    pub out: V3,
+}
+
+impl Plane {
+    /// How far a place is above it.
+    pub fn over(&self, p: V3) -> f64 {
+        dot(minus(p, self.at), self.out)
+    }
+}
+
+/// A dab with what is worked out once for all places.
+#[derive(Clone, Debug)]
+pub(crate) struct Press {
+    pub dab: Dab,
+    /// From the brush's own space back into the shape's.
+    pub back: Turn,
+    /// Turns the steepness of a value in the shape's space into that in the brush's.
+    pub slope: Turn,
+    /// The way from the last dab to this one, in the shape's space.
+    pub step: V3,
+    pub plane: Plane,
+    /// The box it stays in.
+    pub reach: [V3; 2],
+}
+
+impl Press {
+    pub fn new(dab: Dab, step: V3, through: Option<[V3; 2]>) -> Press {
+        let back = back(&dab.frame).expect("a stroke lies on something with a size");
+        // the tip can be square, and as thick as it is wide
+        let far: V3 = std::array::from_fn(|k| dab.radius * back[k].iter().map(|x| x.abs()).sum::<f64>());
+        let near = |k: usize| if step[k].abs() < far[k] { step[k] } else { 0.0 };
+        let reach = through.unwrap_or([
+            std::array::from_fn(|k| dab.at[k] - far[k] - near(k).max(0.0)),
+            std::array::from_fn(|k| dab.at[k] + far[k] - near(k).min(0.0)),
+        ]);
+        Press {
+            plane: Plane {
+                at: dab.at,
+                out: orrastra_field::unit(way(&flipped(&dab.frame), [0.0, 0.0, 1.0])),
+            },
+            slope: flipped(&back),
+            back,
+            step,
+            reach,
+            dab,
+        }
+    }
+
+    /// How much of the brush reaches a place on its way here from the last dab. That way is short, but going by the dabs alone
+    /// would leave waves as long as it is.
+    pub fn passes(&self, p: V3) -> f64 {
+        let dab = &self.dab;
+        let step = way(&dab.frame, self.step);
+        let far = dot(step, step);
+        if far == 0.0 || far > (0.5 * dab.radius).powi(2) {
+            return dab.reaches(p);
+        }
+        let before = (-dot(way(&dab.frame, minus(p, dab.at)), step) / far).clamp(0.0, 1.0);
+        dab.reaches(std::array::from_fn(|k| p[k] + before * self.step[k]))
+    }
+
+    /// A step in the brush's own space, in meters of the world, as one in the shape's.
+    pub fn there(&self, step: V3) -> V3 {
+        way(&self.back, step)
+    }
+
+    /// How long a meter of the world is in the shape at most.
+    pub fn longest(&self) -> f64 {
+        lengths(&self.back).into_iter().fold(0.0, f64::max)
+    }
+}

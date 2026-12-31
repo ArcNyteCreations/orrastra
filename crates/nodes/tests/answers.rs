@@ -195,7 +195,7 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs beside this looks at cuts; crates/view/tests/picture.rs, simulations.rs, copies.rs and linked.rs look at these
+    // cut.rs beside this looks at cuts; crates/view/tests/picture.rs, simulations.rs, copies.rs, linked.rs and sculpt.rs look at these
     let others = [
         "cut",
         "field_stretch",
@@ -203,6 +203,7 @@ fn nodes_answer_as_the_old_app() {
         "push_apart",
         "change_copy",
         "linked_scene",
+        "sculpt_layer",
     ];
     seen.extend(others.map(String::from));
     here.iter()

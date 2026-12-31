@@ -192,7 +192,8 @@ impl Page {
     };
 
     fn put(&mut self, i: usize, tile: Option<Arc<Tile>>) {
-        let named = |tile: &Arc<Tile>| mix(tile.sum, i as u64);
+        // the place goes in twice: once would only change a few low digits before all are added up
+        let named = |tile: &Arc<Tile>| mix(mix(i as u64, tile.sum), i as u64);
         let new = tile.as_ref().map(|t| (t.span, named(t)));
         let old = std::mem::replace(&mut self.tiles[i], tile);
         if let Some(old) = old {
@@ -341,9 +342,19 @@ impl Tiles {
             return;
         }
         let page = Arc::make_mut(self.pages.entry(at).or_insert_with(|| Arc::new(Page::new())));
+        let gone = new.is_none();
         page.put(i, new);
         if page.many == 0 {
             self.pages.remove(&at);
+        }
+        let on_rim = |[low, high]: [I3; 2]| (0..3).any(|k| tile[k] == low[k] || tile[k] == high[k]);
+        if gone && self.around.is_some_and(on_rim) {
+            let round = |all: Option<[I3; 2]>, (at, _): (I3, _)| {
+                let [low, high] = all.unwrap_or([at; 2]);
+                let (low, high) = (|k: usize| low[k].min(at[k]), |k: usize| high[k].max(at[k]));
+                Some([std::array::from_fn(low), std::array::from_fn(high)])
+            };
+            self.around = self.iter().fold(None, round);
         }
     }
 
@@ -364,12 +375,23 @@ impl Tiles {
         let many = |low: I3, high: I3| (0..3).map(|k| high[k] as f64 - low[k] as f64 + 1.0).product::<f64>();
         let (mut all, mut gap) = (None::<Span>, false);
         let mut take = |span: Span| all = Some(all.map_or(span, |all| all.with(span)));
+        let on_tile = |k: usize, x: i64| (on[k] - x as f64 * size).clamp(0.0, size);
+        // the place in the tile that is nearest to the middle of the ball: from there it is no farther to any other
+        let near = |i: I3, tile: &Tile| tile.span.near(tile.at(std::array::from_fn(|k| on_tile(k, i[k]))), far);
+        // when there are fewer than places to look at, those there are
+        if self.pages.len() <= 2 && many(low, high) > (2 * self.many()) as f64 {
+            let some = self
+                .iter()
+                .filter(|(i, _)| (0..3).all(|k| low[k] <= i[k] && i[k] <= high[k]));
+            some.for_each(|(i, tile)| take(near(i, tile)));
+            return (all, true);
+        }
         // a few one by one, more of them by their pages
         if many(low, high) > PAGE.pow(3) as f64 {
             let [low, high] = [low, high].map(|t| t.map(|x| x.div_euclid(PAGE)));
             if many(low, high) > self.pages.len() as f64 {
-                let near = |at: &I3| (0..3).all(|k| low[k] <= at[k] && at[k] <= high[k]);
-                let some = self.pages.iter().filter(|(at, _)| near(at));
+                let here = |at: &I3| (0..3).all(|k| low[k] <= at[k] && at[k] <= high[k]);
+                let some = self.pages.iter().filter(|(at, _)| here(at));
                 some.for_each(|(_, page)| take(page.span));
                 return (all, true);
             }
@@ -392,9 +414,7 @@ impl Tiles {
                         gap = true;
                         continue;
                     };
-                    // the place in the tile that is nearest to the middle of the ball: from there it is no farther to any other
-                    let place = std::array::from_fn(|k| (on[k] - i[k] as f64 * size).clamp(0.0, size));
-                    take(tile.span.near(tile.at(place), far));
+                    take(near(i, tile));
                 }
             }
         }

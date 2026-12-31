@@ -499,7 +499,7 @@ fn what_is_wrong_in_a_file_is_said() {
     assert_eq!(with("world", flat), "The stroke lies on an object without a size");
     // one that some turn of the brush would find flat
     let sheet = Value::List(
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1e-10]]
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1e-12]]
             .map(Value::from)
             .into(),
     );

@@ -1597,6 +1597,7 @@ impl Desk {
             journal.whole(); // it may still start from the file as it was opened, and this is about to be another
         }
         let older = self.preferences().number("save_versions") as usize;
+        let scene = &orrastra_nodes::with_tiles(scene);
         let files = orrastra_scene::save(scene, to, orrastra_scene::How { from, older })?;
         let stamp = Stamp::of(to).ok();
         let mut saves = lock(&self.shared.saves);

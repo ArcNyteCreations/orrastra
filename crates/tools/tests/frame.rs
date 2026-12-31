@@ -305,7 +305,12 @@ fn one_use_is_one_step_and_the_same_strip_goes_on_after_it() {
     let mut args = args.0;
     desk.run("adjust_last", [("inputs", args.take("inputs").unwrap())]);
     assert_eq!(&*id, "adjust_last");
-    let there = |s: &State| s.scene.write().contains("2.5");
+    // the number itself: on its way a drag comes by others that begin with 2.5
+    let scale = |s: &State| {
+        let settings = s.scene.top("settings").and_then(Value::map)?;
+        settings.get("unit_scale").and_then(Value::number)
+    };
+    let there = |s: &State| scale(s) == Some(2.5);
     let now = until(&desk, there);
     assert_eq!(desk.history().done.len(), done + 1, "still one step");
     assert!(!strip.is_current(&now), "it is of what was there before");

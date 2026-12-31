@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The tiles a stroke works on, with the distances at their corners as they were and as they are now.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use orrastra_field::Tiles;
+
+use crate::clay::{Ground, I3, P3, Slot, touching};
+
+const SIDE: usize = Tiles::SIDE;
+const CELLS: i64 = Tiles::CELLS as i64;
+pub(crate) const MANY: usize = Tiles::CORNERS;
+/// From one corner to the next along X, Y and Z.
+pub(crate) const STEPS: [usize; 3] = [SIDE * SIDE, SIDE, 1];
+
+pub(crate) fn on(i: usize) -> [usize; 3] {
+    [i / STEPS[0], i / SIDE % SIDE, i % SIDE]
+}
+
+fn number(on: [usize; 3]) -> usize {
+    (0..3).map(|k| on[k] * STEPS[k]).sum()
+}
+
+/// The corners on the outside of a tile.
+pub(crate) fn border() -> impl Iterator<Item = usize> {
+    (0..MANY).filter(|i| on(*i).iter().any(|x| [0, SIDE - 1].contains(x)))
+}
+
+#[derive(Clone)]
+pub(crate) struct Block {
+    /// Of the shape below all strokes.
+    pub base: Arc<[f32]>,
+    /// When the stroke began.
+    pub start: Arc<[f32]>,
+    pub now: Vec<f32>,
+    /// How much the stroke did here so far, up to its strength.
+    pub laid: Vec<f32>,
+    /// From here to where that came from which is here now, for a brush that moves things.
+    pub moved: Vec<[f32; 3]>,
+    /// What such a brush added besides.
+    pub added: Vec<f32>,
+}
+
+pub(crate) type Blocks = HashMap<Slot, Arc<Block>>;
+
+/// All there is at one moment of a stroke.
+#[derive(Clone)]
+pub(crate) struct Now {
+    pub ground: Arc<Ground>,
+    pub blocks: Arc<Blocks>,
+    /// How fine the blocks are, the finest first.
+    fines: Arc<[i32]>,
+}
+
+impl Now {
+    pub fn new(ground: &Arc<Ground>, blocks: &Arc<Blocks>) -> Now {
+        let mut fines: Vec<i32> = blocks.keys().map(|s| s.fine).collect();
+        fines.sort_unstable_by(|a, b| b.cmp(a));
+        fines.dedup();
+        Now {
+            ground: ground.clone(),
+            blocks: blocks.clone(),
+            fines: fines.into(),
+        }
+    }
+
+    /// These are other now. There are no new ones among them.
+    pub fn put(&mut self, new: impl Iterator<Item = (Slot, Block)>) {
+        let blocks = Arc::make_mut(&mut self.blocks);
+        for (slot, block) in new {
+            blocks.insert(slot, Arc::new(block));
+        }
+    }
+
+    /// The value at a corner that several tiles of a kind may share, from the first of them that is being worked on.
+    fn shared(&self, fine: i32, corner: I3, of: &impl Fn(&Block) -> &[f32]) -> Option<f32> {
+        let from = corner.map(|x| x.div_euclid(CELLS));
+        let edge: [bool; 3] = std::array::from_fn(|k| corner[k].rem_euclid(CELLS) == 0);
+        (0..8_usize)
+            .filter(|i| (0..3).all(|k| edge[k] || i >> k & 1 == 0))
+            .find_map(|i| {
+                let at: I3 = std::array::from_fn(|k| from[k] - (i >> k & 1) as i64);
+                let block = self.blocks.get(&Slot { fine, at })?;
+                let on = std::array::from_fn(|k| (corner[k] - at[k] * CELLS) as usize);
+                Some(of(block)[number(on)])
+            })
+    }
+
+    /// The numbers of a block and the first beside it on each of its six sides: `[side of X, Y or Z][low or high][64]`. What lies
+    /// beside nothing goes on as inside.
+    pub fn around(&self, slot: Slot, of: &impl Fn(&Block) -> &[f32]) -> Around {
+        let own = of(&self.blocks[&slot]);
+        let mut beside = [[[0f32; SIDE * SIDE]; 2]; 3];
+        let others = self.others(slot);
+        for (k, sides) in beside.iter_mut().enumerate() {
+            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+            for (high, side) in sides.iter_mut().enumerate() {
+                let mut way = [0; 3];
+                way[k] = 2 * high as i64 - 1;
+                if let Some(next) = self.blocks.get(&slot.beside(way)) {
+                    // the second row of the one beside: the first is ours too
+                    let (next, row) = (of(next), if high == 0 { SIDE - 2 } else { 1 });
+                    for (j, value) in side.iter_mut().enumerate() {
+                        *value = next[row * STEPS[k] + j / SIDE * STEPS[a] + j % SIDE * STEPS[b]];
+                    }
+                    continue;
+                }
+                for (j, value) in side.iter_mut().enumerate() {
+                    let mut at = [0; 3];
+                    (at[a], at[b]) = (j / SIDE, j % SIDE);
+                    at[k] = high * (SIDE - 1);
+                    let (edge, inner) = (number(at), number(at) + STEPS[k] - 2 * high * STEPS[k]);
+                    let mut corner: I3 = std::array::from_fn(|i| slot.at[i] * CELLS + at[i] as i64);
+                    corner[k] += 2 * high as i64 - 1;
+                    let there = self.shared(slot.fine, corner, of).or_else(|| {
+                        let p = corner.map(|x| x as f64 * slot.cell());
+                        others.iter().find_map(|o| self.read(*o, p, of))
+                    });
+                    *value = there.unwrap_or(2.0 * own[edge] - own[inner]);
+                }
+            }
+        }
+        Around { beside }
+    }
+
+    /// Tiles of other sizes that are being worked on and touch this one.
+    fn others(&self, slot: Slot) -> Vec<Slot> {
+        let (low, size, cell) = (slot.low(), slot.size(), slot.cell());
+        let mut all = vec![];
+        for fine in self.fines.iter().copied().filter(|f| *f != slot.fine) {
+            let first = Slot::of(low.map(|x| x - cell), fine).at;
+            let last = Slot::of(low.map(|x| x + size + cell), fine).at;
+            for x in first[0]..=last[0] {
+                for y in first[1]..=last[1] {
+                    for z in first[2]..=last[2] {
+                        let other = Slot { fine, at: [x, y, z] };
+                        if self.blocks.contains_key(&other) {
+                            all.push(other);
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    /// Between the corners of a block, if the place is in it.
+    fn read(&self, slot: Slot, p: P3, of: &impl Fn(&Block) -> &[f32]) -> Option<f32> {
+        let (low, cell) = (slot.low(), slot.cell());
+        let on: P3 = std::array::from_fn(|k| (p[k] - low[k]) / cell);
+        if on.iter().any(|x| !(0.0..=CELLS as f64).contains(x)) {
+            return None;
+        }
+        let all = of(self.blocks.get(&slot)?);
+        Some(between(on, |i| f64::from(all[i])) as f32)
+    }
+
+    /// What the blocks have at a place, if it is in one.
+    pub fn worked(&self, p: P3, of: &impl Fn(&Block) -> &[f32]) -> Option<f64> {
+        let fines = || self.fines.iter().copied();
+        let one = |slot: Slot| self.read(slot, p, of).map(f64::from);
+        let inside = fines().find_map(|fine| one(Slot::of(p, fine)));
+        inside.or_else(|| fines().find_map(|fine| touching(p, fine).find_map(one)))
+    }
+
+    /// What is there now at a place that has a tile. None where only the shape below is.
+    pub fn over(&self, p: P3, base: &mut impl FnMut(P3) -> f64) -> Option<f64> {
+        self.worked(p, &|b| &b.now).or_else(|| {
+            let [value, weight] = self.ground.over(p)?;
+            Some(if weight >= 1.0 {
+                value
+            } else {
+                (1.0 - weight) * base(p) + value
+            })
+        })
+    }
+}
+
+/// Straight between the eight corners of the cell that a place is in, counted in cells.
+pub(crate) fn between(p: P3, of: impl Fn(usize) -> f64) -> f64 {
+    let first = p.map(|x| (x as usize).min(SIDE - 2));
+    let part: P3 = std::array::from_fn(|k| p[k] - first[k] as f64);
+    let from = number(first);
+    (0..8).fold(0.0, |all, i| {
+        let near = |k: usize| i >> k & 1 == 1;
+        let by: f64 = (0..3).map(|k| if near(k) { part[k] } else { 1.0 - part[k] }).product();
+        let at: usize = (0..3).filter(|k| near(*k)).map(|k| STEPS[k]).sum();
+        if by == 0.0 { all } else { all + by * of(from + at) }
+    })
+}
+
+pub(crate) struct Around {
+    beside: [[[f32; SIDE * SIDE]; 2]; 3],
+}
+
+impl Around {
+    /// The two numbers beside a corner along an axis.
+    pub fn pair(&self, own: &[f32], i: usize, k: usize) -> [f64; 2] {
+        let at = on(i);
+        let side = |high: usize| f64::from(self.beside[k][high][at[(k + 1) % 3] * SIDE + at[(k + 2) % 3]]);
+        [
+            if at[k] == 0 {
+                side(0)
+            } else {
+                f64::from(own[i - STEPS[k]])
+            },
+            if at[k] == SIDE - 1 {
+                side(1)
+            } else {
+                f64::from(own[i + STEPS[k]])
+            },
+        ]
+    }
+
+    /// How steep it is at a corner, for a cell of this size.
+    pub fn slope(&self, own: &[f32], i: usize, cell: f64) -> P3 {
+        std::array::from_fn(|k| {
+            let [before, after] = self.pair(own, i, k);
+            (after - before) / (2.0 * cell)
+        })
+    }
+
+    /// The middle of the six beside a corner.
+    pub fn middle(&self, own: &[f32], i: usize) -> f64 {
+        (0..3).flat_map(|k| self.pair(own, i, k)).sum::<f64>() / 6.0
+    }
+}

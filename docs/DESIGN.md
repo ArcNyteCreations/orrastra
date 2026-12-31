@@ -19,6 +19,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `strokes` | Brushes and strokes: from what a hand does to where each dab lies | shapes, the card, windows |
+| `sculpt` | What a brush does to a shape, and what it leaves there | nodes, the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `output` | The processes that render: a scene in, picture files out | windows |
@@ -777,7 +778,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 
 ## Brushes and strokes
 
-`crates/strokes`. Nothing in the program uses it yet; sculpting, paint and hair do (docs/STAGE4.md, pieces 18 to 21).
+`crates/strokes`. Sculpting uses it; paint and hair will (docs/STAGE4.md, pieces 18 to 21).
 
 - **A brush is its settings by name** (`strokes/src/settings.json`, described like those of nodes), and curves. Whoever needs more for what a dab does puts it there too, and it is kept.
 - **The hand becomes points, the points become dabs.** `Laying` takes the samples of the hand one by one: the middle of the last few, a string that pulls the brush, a curve through the places, and along it a point at each spacing, measured in meters of the world on the surface.
@@ -803,6 +804,18 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What a rule asks of the surface** (curvature, cracks, how open and how thick it is) is read as the attributes `sh_curvature`, `sh_cavity`, `sh_open` and `sh_thick`. Nothing measures them yet; without them a surface counts as flat, open and thick, and rules that need them show nothing.
 - **Chance is the old app's** (`geometry/src/grain.rs`), number for number, so old scenes wear off at the same places. The picture engine doesn't have it yet, and says so.
 - Blur and Sharpen need the paint around a place, which formulas can't read. They say so.
+
+## Sculpting
+
+`crates/sculpt`. The node `sculpt_layer` holds a map of strokes; what comes out is the shape below with `Change::Tiles`.
+
+- **A stroke works on whole distances** at the corners of the tiles it reaches (`Block`): of the shape below, when the stroke began, and now. A rule (`Does`, by the brush's `does`) says what a dab makes of them. All tiles of a dab are worked out at once, and each sees the others as they were before it, so the number of threads changes nothing.
+- **A cell is a part of the brush** (`detail`), always a power of two of a meter. A finer brush parts the tiles it goes over; a coarser one works on the finer tiles that lie there. No place has tiles of two sizes.
+- **A dab reaches back to the last one**, or what one stroke leaves would have waves as long as the way between dabs. Copies of a dab (mirrors) are laid together: a place gets the most of them, not their sum, so there is no ridge.
+- **Brushes that move things** add up their ways over the stroke and read once, from what was there when it began: reading again and again would blur. Grab is done anew from the start each time.
+- **When the stroke ends** (`settle.rs`) values that became too steep or too flat are brought back toward distances, and what is kept is the difference to the shape below. Only where that shape has an edge, or the crease that goes on from one, whole distances are kept, by a weight that is 0 where the stroke did nothing. The sides of a tile are those of its neighbor, finer ones follow coarser ones.
+- **Undo plays nothing:** `sculpt::clay` keeps what the last strokes left, by the shape below and the strokes themselves.
+- **Opening plays nothing** (`saved.rs`): a save adds the finished tiles to the node's setting `tiles`, one text for each page of 8 x 8 x 8 tiles, so only pages that changed are written into the packs. Values are whole numbers of a 4096th of a cell, so the file has them to the last digit. With them stand the sum of the strokes they are of (later ones are played on top), the sum of the shape below, and some of its distances in each tile. Another build may write the same shape down otherwise: then those distances say whether it is still the same. If not, or if a page is damaged, the strokes are played. The scene in memory does without the tiles, so neither undo nor the journal carries them; after a crash the strokes since the last save are played.
 
 ## Measuring the window
 

@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Strokes laid on shapes, and what is there afterwards, felt with rays.
+
+use std::sync::Arc;
+
+use orrastra_field::{Bend, Contour, Ends, Gauge, Pulled, Shape, ShapeKind};
+use orrastra_jobs::{Job, Jobs, Urgency};
+use orrastra_scene::Value;
+use orrastra_sculpt::{Clay, Sculpting, brushes, play};
+use orrastra_store::Budget;
+use orrastra_strokes::{Point, Stroke};
+
+type P3 = [f64; 3];
+
+fn work<T: Send + 'static>(work: impl FnOnce(&Arc<Job>) -> T + Send + 'static) -> T {
+    let jobs = Jobs::new(4, &Budget::new(1 << 32));
+    let (done, made) = std::sync::mpsc::channel();
+    let _job = jobs.start(
+        "",
+        "strokes",
+        Urgency::Hand,
+        move |job| Ok(work(job)),
+        move |is| {
+            done.send(is.unwrap()).ok();
+        },
+    );
+    made.recv().unwrap()
+}
+
+fn shape(kind: ShapeKind) -> Arc<Shape> {
+    Shape::new(kind, &"step".into())
+}
+
+fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
+    let bend = Bend {
+        size: round,
+        flat: false,
+    };
+    shape(ShapeKind::Pulled(Pulled {
+        at: [0.0; 3],
+        degrees: [0.0; 3],
+        off: [0.0; 3],
+        outline: Contour::Box,
+        half,
+        tall,
+        corner: bend,
+        low: bend,
+        high: bend,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    }))
+}
+
+/// The shape with what strokes left on it.
+fn with(below: &Arc<Shape>, clay: &Clay) -> Gauge {
+    let change = clay.change(&Gauge::new(below));
+    Gauge::new(&shape(ShapeKind::Changed {
+        of: below.clone(),
+        change,
+    }))
+}
+
+/// A stroke of one of our brushes over these places, each on the surface below with the way it faces.
+fn stroke(name: &str, radius: f64, settings: &[(&str, Value)], places: impl Iterator<Item = [P3; 2]>) -> Stroke {
+    let mut brush = brushes()
+        .iter()
+        .find(|b| b.get("name").text() == Some(name))
+        .unwrap()
+        .clone();
+    for (id, value) in settings {
+        brush.set(id, value.clone()).unwrap();
+    }
+    let mut stroke = Stroke::new(brush);
+    let apart = 0.2 * radius;
+    stroke.points = places
+        .enumerate()
+        .map(|(i, [at, out])| Point {
+            at,
+            out,
+            radius,
+            apart,
+            pressure: 1.0,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            time: 0.01 * i as f64,
+        })
+        .collect();
+    stroke
+}
+
+/// Along X on the top of a block, at this height.
+fn along(radius: f64, from: f64, to: f64, y: f64, z: f64) -> impl Iterator<Item = [P3; 2]> {
+    let many = ((to - from) / (0.2 * radius)).round() as usize;
+    (0..=many).map(move |i| [[from + 0.2 * radius * i as f64, y, z], [0.0, 0.0, 1.0]])
+}
+
+/// How high the surface is.
+fn high(gauge: &Gauge, x: f64, y: f64) -> f64 {
+    gauge
+        .probe()
+        .hit([x, y, 2.0], [0.0, 0.0, -1.0], 4.0)
+        .map_or(f64::NAN, |found| found.at[2])
+}
+
+/// Lays strokes one after the other.
+fn laid(below: &Arc<Shape>, strokes: Vec<Stroke>) -> Clay {
+    let gauge = Arc::new(Gauge::new(below));
+    work(move |job| {
+        let lay = |clay, stroke: &Stroke| play(job, &gauge, &clay, stroke).unwrap();
+        strokes.iter().fold(Clay::default(), lay)
+    })
+}
+
+fn no_pen() -> (&'static str, Value) {
+    ("pressure_strength", Value::Bool(false))
+}
+
+/// The largest step in the value from one side of a tile's border to the other, near the surface, as a part of its cell.
+fn largest_gap(gauge: &Gauge, cell: f64, [low, high]: [P3; 2]) -> f64 {
+    let mut probe = gauge.probe();
+    let size = 7.0 * cell;
+    let mut most = 0f64;
+    for k in 0..3 {
+        let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+        let mut plane = (low[k] / size).ceil() * size;
+        while plane < high[k] {
+            for i in 0..80 {
+                for j in 0..80 {
+                    let mut p = [plane; 3];
+                    p[a] = low[a] + (high[a] - low[a]) * (f64::from(i) + 0.37) / 80.0;
+                    p[b] = low[b] + (high[b] - low[b]) * (f64::from(j) + 0.41) / 80.0;
+                    let [x, y] = [-1e-9, 1e-9].map(|by| {
+                        let mut p = p;
+                        p[k] += by;
+                        probe.value(p)
+                    });
+                    if x.abs().min(y.abs()) < 2.0 * cell || x * y < 0.0 {
+                        most = most.max((x - y).abs());
+                    }
+                }
+            }
+            plane += size;
+        }
+    }
+    most / cell
+}
+
+#[test]
+fn a_stroke_beside_a_sharp_edge_leaves_it_sharp() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    for name in ["Draw", "Clay", "Smooth", "Flatten", "Crease", "Pinch", "Trim", "Grab"] {
+        let bump = stroke("Draw", 0.06, &[], along(0.06, -0.2, 0.2, 0.42, 1.0));
+        let then = stroke(name, 0.06, &[], along(0.06, -0.2, 0.2, 0.43, 1.0));
+        let now = with(&below, &laid(&below, vec![bump, then]));
+        assert!(high(&now, 0.0, 0.42) > 1.002);
+        let mut probe = now.probe();
+        for i in 0..200 {
+            let x = -0.3 + 0.003 * f64::from(i);
+            for (p, is) in [
+                ([x, 0.4999, 1.0], 0.0),
+                ([x, 0.5, 0.9999], 0.0),
+                ([x, 0.501, 1.0], 0.001),
+                ([x, 0.498, 0.998], -0.002),
+            ] {
+                let v = probe.value(p);
+                assert!((v - is).abs() < 1e-6, "{name}: {v} at {p:?}, not {is}");
+            }
+        }
+    }
+}
+
+#[test]
+fn copies_at_a_mirror_leave_no_ridge() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    for name in ["Draw", "Clay", "Crease", "Draw Sharp"] {
+        let one = stroke(name, 0.06, &[], along(0.06, -0.2, 0.2, 0.0, 1.0));
+        let mut two = one.clone();
+        two.symmetry.mirror = [false, true, false];
+        let [one, two] = [one, two].map(|s| with(&below, &laid(&below, vec![s])));
+        for i in -10..=10 {
+            let y = 0.006 * f64::from(i);
+            let (a, b) = (high(&one, 0.0, y), high(&two, 0.0, y));
+            assert!((a - b).abs() < 1e-6, "{name}");
+        }
+    }
+}
+
+#[test]
+fn tiles_of_two_sizes_meet_without_a_crack() {
+    let below = block([0.5, 0.5], 1.0, 0.02);
+    let large = stroke("Draw", 0.2, &[], along(0.2, -0.2, 0.2, 0.1, 1.0));
+    let small = stroke("Clay", 0.04, &[], along(0.04, -0.2, 0.2, 0.05, 1.05));
+    let smaller = stroke("Smooth", 0.02, &[], along(0.02, -0.1, 0.1, 0.03, 1.05));
+    let again = stroke("Draw", 0.2, &[], along(0.2, -0.1, 0.1, -0.05, 1.05));
+    let clay = laid(&below, vec![large, small, smaller, again]);
+    let cell = clay.sizes().map(|s| s.0).fold(1.0, f64::min);
+    let now = with(&below, &clay);
+    let gap = largest_gap(&now, cell, [[-0.4, -0.4, 0.95], [0.4, 0.4, 1.12]]);
+    assert!(gap < 0.01, "{gap}");
+}
+
+#[test]
+fn grab_takes_what_is_under_it_along() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    // also three times as far as the brush is wide
+    for up in [0.03, 0.1, 0.3] {
+        let places = (0..=10).map(|i| [[0.0, 0.0, 1.0 + up * 0.1 * f64::from(i)], [0.0, 0.0, 1.0]]);
+        let now = with(&below, &laid(&below, vec![stroke("Grab", 0.1, &[no_pen()], places)]));
+        let [top, side, rim, out] = [0.0, 0.05, 0.095, 0.11].map(|y| high(&now, 0.0, y) - 1.0);
+        assert!((top - up).abs() < 0.002, "{top} instead of {up}");
+        assert!(
+            top > side && side > rim && rim > 0.0 && out.abs() < 1e-6,
+            "{side} {rim} {out}"
+        );
+    }
+}
+
+/// Going on after each few points, as a hand does, gives the bits that playing it whole gives.
+#[test]
+fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let gauge = Arc::new(Gauge::new(&below));
+    for brush in brushes() {
+        let name = brush.get("name").text().unwrap().to_owned();
+        let first = stroke("Draw", 0.08, &[], along(0.08, -0.2, 0.2, 0.45, 1.0));
+        let then = stroke(&name, 0.06, &[], along(0.06, -0.1, 0.1, 0.47, 1.0));
+        let gauge = gauge.clone();
+        let same = work(move |job| {
+            let clay = play(job, &gauge, &Clay::default(), &first).unwrap();
+            let whole = play(job, &gauge, &clay, &then).unwrap();
+            let mut hand = Sculpting::new(job, &gauge, &clay, &then).unwrap();
+            for from in (0..then.points.len()).step_by(3) {
+                hand.lay(&then, from..then.points.len().min(from + 3)).unwrap();
+                hand.clay().unwrap();
+            }
+            assert!(whole != clay, "it did nothing");
+            hand.clay().unwrap() == whole
+        });
+        assert!(same, "{name}");
+    }
+}
+
+/// A bank along X at Y 0, 14 mm high, and a groove at Y 0.1 as deep. Each brush goes over both once.
+#[test]
+fn each_brush_does_what_it_is_called() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let strong = [no_pen(), ("strength", Value::from(1.0))];
+    let bank = |y: f64| stroke("Draw", 0.05, &strong, along(0.05, -0.2, 0.2, y, 1.0));
+    let mut groove = bank(0.1);
+    groove.invert = true;
+    let before = laid(&below, vec![bank(0.0), groove]);
+    let gauge = Arc::new(Gauge::new(&below));
+    // how high the bank, the middle and the groove are, in millimeters, and how far the bank's side at half its height is from it
+    let look = |clay: &Clay| {
+        let now = with(&below, clay);
+        let mm = |y: f64| 1000.0 * (high(&now, 0.0, y) - 1.0);
+        let half = (0..100).map(|i| 0.001 * f64::from(i)).find(|y| mm(*y) < mm(0.0) / 2.0);
+        [mm(0.0), mm(0.05), mm(0.1), 1000.0 * half.unwrap_or(1.0)]
+    };
+    let was = look(&before);
+    let after = |name: &str, settings: &[(&str, Value)], invert: bool| {
+        let mut over = stroke(name, 0.1, settings, along(0.1, -0.2, 0.2, 0.05, 1.0));
+        over.invert = invert;
+        let (gauge, before) = (gauge.clone(), before.clone());
+        look(&work(move |job| play(job, &gauge, &before, &over).unwrap()))
+    };
+    let lower = |a: f64, b: f64| assert!(a < b, "{a} is not below {b}");
+    let same = |a: f64, b: f64, by: f64| assert!((a - b).abs() < by, "{a}, not {b}");
+    let all = |name: &str| [after(name, &[], false), after(name, &[], true)];
+
+    for name in ["Draw", "Inflate", "Clay", "Clay Strips", "Draw Sharp"] {
+        let [up, down] = all(name);
+        lower(was[1] + 10.0, up[1]);
+        lower(down[1], was[1] - 10.0);
+    }
+    same(all("Draw")[0][1], 14.7, 0.2); // 0.3 of the radius, times half the strength
+    let [cut, ridge] = all("Crease");
+    lower(cut[1], -9.0);
+    lower(9.0, ridge[1]);
+    for name in ["Smooth", "Flatten", "Erase"] {
+        let [less, _] = all(name);
+        lower(less[0], was[0] - 1.0);
+        lower(was[2] + 1.0, less[2]);
+        same(less[1], 0.0, 0.5);
+    }
+    let [fill, scrape] = all("Fill");
+    same(fill[0], was[0], 0.1);
+    lower(was[2] + 2.0, fill[2]);
+    lower(scrape[0], was[0] - 2.0);
+    same(scrape[2], was[2], 0.1);
+    let [together, apart] = all("Pinch");
+    lower(was[3] + 1.0, together[3]); // the side of the bank comes nearer to the stroke
+    lower(apart[3], was[3] - 1.0);
+    // what goes along with the stroke changes nothing along the bank
+    for name in ["Nudge", "Snake Hook"] {
+        (0..3).for_each(|k| same(all(name)[0][k], was[k], 0.3));
+    }
+
+    // over again in one stroke: the same height, unless it accumulates
+    let there_and_back = |settings: &[(&str, Value)]| {
+        let mut one = stroke("Draw", 0.1, settings, along(0.1, -0.2, 0.2, 0.05, 1.0));
+        let back: Vec<_> = one.points.iter().rev().copied().collect();
+        one.points.extend(back);
+        high(&with(&below, &laid(&below, vec![one])), 0.0, 0.05) - 1.0
+    };
+    same(1000.0 * there_and_back(&[]), 14.7, 0.2);
+    lower(0.025, there_and_back(&[("build_up", true.into())]));
+}
+
+/// Nothing may lie nearer than the shape says, or rays go through it.
+#[test]
+fn a_sculpted_shape_never_says_too_much() {
+    let below = block([0.3, 0.3], 0.6, 0.0);
+    let mut wrong = vec![];
+    for name in ["Clay", "Smooth", "Crease", "Trim", "Snake Hook", "Grab"] {
+        let first = stroke("Draw", 0.1, &[], along(0.1, -0.2, 0.2, 0.28, 0.6));
+        let then = stroke(name, 0.07, &[], along(0.07, -0.1, 0.34, 0.25, 0.6));
+        let now = with(&below, &laid(&below, vec![first, then]));
+        let mut probe = now.probe();
+        let mut seed = 7u64;
+        let mut roll = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 40) as f64 / (1 << 24) as f64
+        };
+        for _ in 0..1000 {
+            let p = [roll() * 0.8 - 0.4, roll() * 0.3 + 0.1, roll() * 0.4 + 0.4];
+            let far = probe.distance(p);
+            for _ in 0..12 {
+                let way = orrastra_field::unit([roll() - 0.5, roll() - 0.5, roll() - 0.5]);
+                let by = far.abs() * (0.5 + 0.499 * roll());
+                let q = std::array::from_fn(|k| p[k] + by * way[k]);
+                if probe.value(q) * far.signum() < -1e-9 {
+                    wrong.push(format!("{name}: {p:?} {far} {q:?} {}", probe.value(q)));
+                }
+            }
+        }
+        probe.check().unwrap();
+    }
+    assert!(wrong.is_empty(), "{} {:?}", wrong.len(), &wrong[..3.min(wrong.len())]);
+}
+
+/// How the surface faces along a line of rays, in degrees from Z toward Y, and the largest turn from one to the next.
+fn facing(gauge: &Gauge, eps: f64, rays: impl Iterator<Item = [P3; 2]>) -> (Vec<f64>, f64) {
+    let mut probe = gauge.probe();
+    let all: Vec<f64> = rays
+        .filter_map(|[from, way]| probe.hit(from, way, 4.0))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|found| {
+            let n = gauge.probe().normal(found.at, eps);
+            n[1].atan2(n[2]).to_degrees()
+        })
+        .collect();
+    let most = all.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max);
+    (all, most)
+}
+
+/// The corner runs on through the solid below as a crease of its distances, and must not show where the brush took the edge off.
+#[test]
+fn a_smoothed_edge_is_round_and_turns_sharp_again_behind_the_stroke() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let d = 0.5f64.sqrt();
+    let places = || along(0.05, -0.2, 0.2, 0.5, 1.0).map(move |[p, _]| [p, [0.0, d, d]]);
+    let settings = [no_pen(), ("strength", Value::from(1.0))];
+    let now = with(
+        &below,
+        &laid(
+            &below,
+            (0..4).map(|_| stroke("Smooth", 0.05, &settings, places())).collect(),
+        ),
+    );
+    let turns = |x: f64| {
+        let rays = (-60..=60).map(|i| {
+            let t = 0.0005 * f64::from(i);
+            [[x, 1.0 + t * d, 1.5 - t * d], [0.0, -d, -d]]
+        });
+        facing(&now, 0.0005, rays).1
+    };
+    let (round, sharp) = (turns(0.0), turns(0.26));
+    assert!(round < 9.0, "{round} degrees within half a millimeter");
+    assert!(sharp > 30.0, "{sharp}");
+}
+
+/// Along the middle and near the rim of a strip askew over something round. Clay goes by the surface it just made, so any unevenness
+/// of it can grow from dab to dab.
+#[test]
+fn clay_on_something_round_has_no_ripples() {
+    let below = block([0.5, 0.5], 1.0, 0.499);
+    let place = |turn: f64, aside: f64| {
+        let along = [0.8 * turn.sin(), 0.6 * turn.sin(), turn.cos()];
+        let out = [-0.6, 0.8, 0.0];
+        std::array::from_fn(|k| along[k] * aside.cos() + out[k] * aside.sin())
+    };
+    let from_middle = |way: P3, far: f64| [way[0] * far, way[1] * far, 0.5 + way[2] * far];
+    let round = (0..=50).map(|i| place(0.04 * f64::from(i) - 1.0, 0.0));
+    for name in ["Clay", "Clay Strips"] {
+        let over = round.clone().map(|way| [from_middle(way, 0.5), way]);
+        let now = with(&below, &laid(&below, vec![stroke(name, 0.1, &[no_pen()], over)]));
+        let mut probe = now.probe();
+        for aside in [0.0, 0.1] {
+            let mut mm = |i: i32| {
+                let way = place(0.005 * f64::from(i), aside);
+                let found = probe.hit(from_middle(way, 1.0), way.map(|x| -x), 1.0).unwrap();
+                let from = [found.at[0], found.at[1], found.at[2] - 0.5];
+                1000.0 * (from.iter().map(|x| x * x).sum::<f64>().sqrt() - 0.5)
+            };
+            let all: Vec<f64> = (-100..=100).map(&mut mm).collect();
+            let high = all.iter().sum::<f64>() / all.len() as f64;
+            // against the middle of what is two dabs to both sides
+            let wave = all.windows(33).map(|w| (w[16] - w.iter().sum::<f64>() / 33.0).abs());
+            let wave = wave.fold(0.0, f64::max);
+            assert!(
+                high > 5.0 && wave < 0.015 * high,
+                "{name} at {aside}: {high:.2} mm high, waves of {wave:.3} mm"
+            );
+        }
+    }
+}

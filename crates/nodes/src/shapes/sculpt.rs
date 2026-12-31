@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What brushes did to a shape, as a step of it.
+
+use anyhow::Result;
+use orrastra_scene::{Name, Node, Scene};
+use orrastra_sculpt::Strokes;
+
+use super::changed;
+use crate::{Call, Data};
+
+/// Bytes that a stroke holds while it is played: some thousand tiles at most, however large the brush is.
+const PLAYING: u64 = 100 << 20;
+
+pub(super) fn needs(call: &Call) -> Result<u64> {
+    let any = !Strokes::read(call.setting("strokes"))?.is_empty();
+    Ok(if any { PLAYING } else { 0 })
+}
+
+pub(super) fn layer(call: &Call) -> Result<Vec<Data>> {
+    let below = call.shape("field")?;
+    let strokes = Strokes::read(call.setting("strokes"))?;
+    let opacity = call.number("opacity");
+    if strokes.is_empty() || opacity == 0.0 {
+        return Ok(vec![Data::Field(below)]);
+    }
+    let (gauge, clay) = orrastra_sculpt::clay(&call.bench.job, &below, &strokes, call.setting("tiles"))?;
+    if clay.is_empty() {
+        return Ok(vec![Data::Field(below)]);
+    }
+    let change = clay.faded(opacity).change(&gauge);
+    Ok(vec![Data::Field(changed(call, below, change))])
+}
+
+/// The scene as its file is to have it: with what the strokes left, as far as it was worked out. The scene itself does without,
+/// so no change of it has to carry them along.
+pub fn with_tiles(scene: &Scene) -> Scene {
+    let mut with = scene.clone();
+    let all = scene.nodes().in_order().into_iter();
+    let all: Vec<(&Name, _)> = all.filter(|(_, node)| *node.kind == *"sculpt_layer").collect();
+    for (id, node) in all {
+        let strokes = node.setting("strokes").and_then(|all| Strokes::read(all).ok());
+        let strokes = strokes.filter(|all| !all.is_empty());
+        if let Some(tiles) = strokes.and_then(|all| orrastra_sculpt::finished(&all)) {
+            let mut node = Node::clone(node);
+            node.set("tiles", tiles);
+            with.set_node(id, node);
+        }
+    }
+    with
+}

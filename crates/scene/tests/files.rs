@@ -933,13 +933,15 @@ fn files_that_differ_in_capitals_are_kept_apart_for_windows() {
 
 #[test]
 fn a_piece_says_what_could_not_come_along() {
-    let scene = r#"{"graph": {"nodes": {"clay": {"type": "sculpt_layer"}, "a": {"type": "x"}}}}"#;
+    let scene = r#"{"graph": {"nodes": {"a": {"type": "x"}, "b": {"type": "x"}}, "objects": {"a": {"node": "a"}, "b": {"node": "b"}}},
+        "bricks": [{"name": "rock"}]}"#;
     let scene = Scene::read(scene).unwrap();
-    let left = |node: &str| {
-        let piece = scene.piece(&[], &[node.into()], &[]).write();
+    let left = |objects: &[Name]| {
+        let piece = scene.piece(objects, &[], &[]).write();
         Scene::read(&piece).unwrap().left_out()
     };
-    assert_eq!((left("clay"), left("a")), (vec!["clay".into()], vec![]));
+    assert_eq!(left(&["a".into(), "b".into()]), ["rock".into()]);
+    assert!(left(&["a".into()]).is_empty());
 }
 
 #[test]

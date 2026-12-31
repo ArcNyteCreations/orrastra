@@ -50,6 +50,7 @@ pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture};
 pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::outline::drawn_names;
+pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use world::{BAKED, Run, Step, Wish};
