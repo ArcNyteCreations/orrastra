@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a person does in the window with mouse and keys, and what they get.
 
+#[path = "window/recover.rs"]
+mod recover;
 mod stage;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::command;
 use orrastra_nodes::Time;
-use orrastra_scene::{Kind, Name, Value, kind};
+use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
@@ -491,13 +494,13 @@ fn from_menu(s: &mut Stage, label: &str, line: &str) {
     s.click_on(line);
 }
 
-/// What is in the clipboard after "Copy All of These".
-fn copy_part(s: &mut Stage, part: &str) -> String {
+/// What is in the clipboard after this line of a menu.
+fn copy_part(s: &mut Stage, part: &str, line: &str) -> String {
     point_at(s, part);
     s.step(vec![Event::Press(Button::Right, 1)]);
     s.step(vec![Event::Release(Button::Right)]);
     s.step(vec![]);
-    let (_, line) = s.find("Copy All of These").unwrap();
+    let (_, line) = s.find(line).unwrap();
     s.go(line.middle());
     s.press();
     s.step(vec![Event::Release(Button::Left)]);
@@ -824,7 +827,7 @@ fn several_numbers_are_changed_in_one_go() {
     typed(&mut s, "Rotation Z", "30");
 
     // a part of the settings goes to another object, mirrored
-    let copied = copy_part(&mut s, "Transform");
+    let copied = copy_part(&mut s, "Transform", "Copy All of These");
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 2);
     let before = steps(&s);
@@ -876,7 +879,7 @@ fn a_whole_transform_goes_to_another_object() {
         let far = turns[0].iter().flatten().zip(turns[1].iter().flatten());
         assert!(far.into_iter().all(|(a, b)| (a - b).abs() < 1e-9), "{mode}: {turns:?}");
         // as text too, onto one that is written another way
-        let copied = copy_part(&mut s, "Transform");
+        let copied = copy_part(&mut s, "Transform", "Copy All of These");
         s.window.desk().run("add_cone", []);
         s.until(|n| n.picked.len() == 1);
         let other = if mode == "XYZ" { "QUATERNION" } else { "XYZ" };
@@ -1050,6 +1053,67 @@ fn typed_at(s: &mut Stage, field: &str, text: &str) {
     s.until(|_| true);
 }
 
+/// Typed after a =, what names time or other settings is kept, shown again to be changed, and marked when it can't be used.
+#[test]
+fn an_expression_is_typed_into_a_number() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let expression = |s: &Stage, channel: &str| {
+        let now = s.now();
+        let object = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap().clone();
+        object
+            .all()
+            .map("expr")
+            .and_then(|e| e.text(channel))
+            .map(|t| t.to_string())
+    };
+    let number = |s: &Stage, field: &str| s.find(field).unwrap().0.numeric_value().unwrap();
+    // a sum with units is a number, done at once
+    typed(&mut s, "Location Y", "=2 m + 50 cm");
+    assert_eq!([expression(&s, "location.y"), None], [None, None]);
+    // a link from one number to another, by the menu and the clipboard
+    let link = copy_part(&mut s, "Location Y", "Copy Link");
+    typed(&mut s, "Location X", &format!("{link} * 2"));
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location X"), 5.0);
+    typed(&mut s, "Location Y", "3");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location X"), 6.0);
+    // clicked again, it is there to be changed
+    let steps = s.window.desk().history().done.len();
+    s.click_on("Location X");
+    s.key("End");
+    s.write(" + 1");
+    s.key("Return");
+    let desk = s.window.desk().clone();
+    s.until(|_| desk.history().done.len() > steps);
+    assert_eq!(number(&s, "Location X"), 7.0);
+    // what can't be read is not taken
+    let was = expression(&s, "location.x");
+    s.click_on("Location X");
+    s.key("Ctrl+A");
+    s.write("=ch(\"Nobody.radius\")");
+    s.key("Return");
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(expression(&s, "location.x"), was);
+    // one that fails keeps the number that was typed, and the field says so
+    typed(&mut s, "Location Z", "4");
+    typed(&mut s, "Location Z", "=1 / F");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Location Z"), 4.0);
+    // a number in its place takes it away
+    typed(&mut s, "Location X", "1.5");
+    assert_eq!(expression(&s, "location.x"), None);
+    assert_eq!(own::<3>(&s, "location"), [1.5, 3.0, 4.0]);
+    // on the radius of a step, for as long as time goes
+    typed(&mut s, "Size X", "=1 + T");
+    s.until(|_| true);
+    assert_eq!(number(&s, "Size X"), 1.0);
+}
+
 /// A cone balances a quarter of the way up, and nothing moves when its origin goes there.
 #[test]
 fn an_origin_goes_to_the_center_of_mass() {
@@ -1069,4 +1133,47 @@ fn an_origin_goes_to_the_center_of_mass() {
     s.window.desk().run("origin_to_volume", []);
     s.until(|n| n.scene.objects().get(&cone).unwrap().transform().origin[2] < -0.1);
     assert!(place(&s).same(&before, 1.0));
+}
+
+/// The mesh of such a shape is made after the shape. The next frame must not take its turn, or it would stand still.
+#[test]
+fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
+    // so many that their meshes take longer than a frame
+    let many = 0..12;
+    let node = |i| format!(r#""leans{i}": {{"type": "field_stretch", "action": "lean"}}"#);
+    let object = |i| format!(r#""leaner{i}": {{"node": "leans{i}", "action": "walk"}}"#);
+    let all = |one: &dyn Fn(i32) -> String| many.clone().map(one).collect::<Vec<_>>().join(", ");
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, NODES},
+        "objects": {OBJECTS},
+        "actions": {
+            "walk": {"channels": {"location.x": [[0, 0], [240, 1]]}},
+            "lean": {"channels": {"shear.x": [[0, 0.1], [240, 1]]}}}}}"#;
+    let mut scene = Scene::read(&text.replace("NODES", &all(&node)).replace("OBJECTS", &all(&object))).unwrap();
+    for i in many.clone() {
+        scene.add_wire(Wire::new("box", "field", &format!("leans{i}"), "field"));
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("leans.orrastra");
+    orrastra_scene::save(&scene, &path, How::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    s.until(|n| n.scene.objects().len() == 12);
+    s.window.look().plays = true;
+    let (began, mut seen) = (Instant::now(), vec![]);
+    while seen.len() < 3 {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "it stands still after {} shapes",
+            seen.len()
+        );
+        let shape = s
+            .step(vec![])
+            .shown()
+            .and_then(|shown| Some(shown.parts.all.first()?.shape.clone()));
+        if let Some(shape) = shape.filter(|shape| seen.last().is_none_or(|last| !Arc::ptr_eq(last, shape))) {
+            seen.push(shape);
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
 }

@@ -32,6 +32,8 @@ wrong way costs a reader more than no name at all.
 | constraint, `scene::Constraint` | A rule that moves an object from where its parent and its own numbers put it | |
 | target | What a constraint goes by | |
 | driven | Changes by itself over time: has keys or an expression | |
+| mover, `Scene::movers` | An object that can stand elsewhere, or be another way, at another frame: driven itself, or going along with one that is | |
+| frames, `nodes::Outcome` | Of a result: the frames at which it is this same one | |
 | bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
 | time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
@@ -79,11 +81,26 @@ wrong way costs a reader more than no name at all.
 | record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
+| expression, `nodes::Expression` | A sum typed into a setting, that gives its number at any moment | A formula, which has a number for every row |
+| says, `ui::Says` | What an expression on a number says it is, and why it can't if it is broken | |
+| thing, `nodes::Thing` | What has settings an expression can be on or read: a node or an object | |
+| link | An expression that only reads one other setting, `=ch("Ball.radius")` | A wire between nodes |
+| Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
+| look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| session, `core::Session` | The folder with all that a crash would lose of one open scene | |
+| journal | The file in it that every change is added to, a line each | What a script prints |
+| change | What one step made different: each setting, object and wire as it was and as it is | |
+| touched, `scene::Touched` | The nodes, objects and wires that a change may be in | |
+| copy (in a session) | A whole scene at one version, written beside the person's file | Copy and paste; an instance of an object |
+| mark, `History::marks` | A name under which a scene is held | |
+| stamp, `scene::Stamp` | Size, date and sum of a file, to see that it is another one now | |
+| conflict, `core::Conflict` | The file on the disk is not the one that was opened or saved here | |
+| thumbnail | A small picture of the 3D view, kept in a session | A picture, which is the whole window |
 | copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
 | thing, `Geometry::things` | What copies are copies of | An object of the scene |
 | real | Of copies: as points and faces of their own (Blender's Realize) | |
@@ -132,6 +149,8 @@ wrong way costs a reader more than no name at all.
 | `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
+| `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
 | `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
@@ -149,6 +168,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
+| `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
 | `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
 | `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_nodes::{Time, at};
 use orrastra_scene::{Action, Name, Opened, Scene, Value, node_at};
 
 struct Chance(u64);
@@ -27,14 +28,23 @@ impl Chance {
 fn scene(chance: &mut Chance) -> Edit {
     let many = 6 + chance.below(5);
     let (mut nodes, mut links) = (vec![], vec![]);
-    for i in 0..many {
-        let kind = ["field_sphere", "field_transform", "field_boolean", "field_boolean"][chance.below(4)];
+    let kinds = ["field_sphere", "field_transform", "field_boolean", "field_boolean"];
+    let kinds: Vec<&str> = (0..many).map(|_| kinds[chance.below(4)]).collect();
+    for (i, kind) in kinds.iter().copied().enumerate() {
+        let size = i + 1;
         let keys = match chance.below(3) {
-            0 => format!(r#", "anim": {{"radius": [[1, {i}, "linear"], [24, 9, "linear"]]}}"#),
+            0 => format!(r#", "anim": {{"radius": [[1, {size}, "linear"], [24, 9, "linear"]]}}"#),
+            _ => String::new(),
+        };
+        // some read another one, also one that comes later, or one that is gone
+        let from = chance.below(many + 1);
+        let has = |i: usize| kinds.get(i).is_none_or(|kind| *kind != "field_transform");
+        let expr = match chance.below(2) {
+            0 if has(i) && has(from) => format!(r#", "expr": {{"radius": "ch('n{from}.radius') + value"}}"#),
             _ => String::new(),
         };
         nodes.push(format!(
-            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {i}}}{keys}}}"#
+            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {size}}}{keys}{expr}}}"#
         ));
         let inputs: &[&str] = match kind {
             "field_boolean" => &["a", "b", "b", "b"],
@@ -63,7 +73,7 @@ fn scene(chance: &mut Chance) -> Edit {
     })
 }
 
-/// A node, its settings, their keys and all before it, with every asset opened up.
+/// A node, its settings at two frames and all before it, with every asset opened up.
 fn told(scene: &Scene, id: &str, out: &str) -> String {
     let Some(node) = scene.nodes().get(id) else {
         return "nothing".into();
@@ -82,10 +92,12 @@ fn told(scene: &Scene, id: &str, out: &str) -> String {
             before.push(format!("{}: {}", input.id, told(scene, &wire.from, &wire.out)));
         }
     }
-    let action = node.action().and_then(|a| scene.actions().get(a));
-    let keys = action.and_then(|a| a.channel("radius"));
-    let radius = node.setting("radius");
-    format!("{} {radius:?} {keys:?} ({})", node.kind, before.join(", "))
+    let radius = [1.0, 11.0].map(|frame| {
+        let time = Time { frame, fps: 24.0 };
+        let now = (at(time).node)(scene, &Name::from(id), node, time);
+        now.setting("radius").and_then(Value::number)
+    });
+    format!("{} {radius:?} ({})", node.kind, before.join(", "))
 }
 
 fn shapes(scene: &Scene) -> BTreeMap<Name, String> {

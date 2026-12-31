@@ -6,6 +6,7 @@ mod bring;
 mod collections;
 mod constraints;
 mod custom;
+mod expressions;
 mod files;
 mod frames;
 mod groups;
@@ -26,6 +27,7 @@ mod tools;
 mod view;
 
 pub use custom::custom_values;
+pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
 pub use scripts::{EXAMPLES, help};
@@ -553,6 +555,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         parents::list(),
         constraints::list(),
         keys::list(),
+        expressions::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

@@ -375,7 +375,7 @@ fn join(call: &Call) -> Result<Vec<Data>> {
             }
             to.all()
         }
-        _ => close(call.bench, &held, &rows, reach, false)?,
+        _ => close(call.bench, &held.place, &rows, reach, false)?,
     };
     Ok(vec![as_one(call.bench, &geometry, &held, &to)?.into()])
 }

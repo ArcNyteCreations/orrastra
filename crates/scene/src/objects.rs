@@ -117,6 +117,13 @@ impl Object {
         self.all.text("parent").filter(|p| !p.is_empty())
     }
 
+    /// Whether other objects can have a say in where it is.
+    pub(crate) fn goes_by_others(&self) -> bool {
+        ["parent", "parent_later", "constraints"]
+            .iter()
+            .any(|k| self.all.get(k).is_some())
+    }
+
     /// The collections it is in, in the order it came into them.
     pub fn collections(&self) -> impl Iterator<Item = &str> {
         let all = self.all.get("collections").and_then(Value::list).unwrap_or_default();

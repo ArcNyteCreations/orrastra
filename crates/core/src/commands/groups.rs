@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{ASSET, Action, GROUP, Map, Name, Node, Scene, Socket, Value, Wire};
+use orrastra_nodes::{Thing, looked_at};
+use orrastra_scene::{
+    ASSET, Action, GROUP, Map, Name, Node, Object, Scene, Socket, User, Value, Wire, replace_names, setting_of,
+};
 
 use super::frames::open_group;
 use super::nodes::STEP;
@@ -13,6 +16,7 @@ use super::{Args, Command, NODES_PICKED, Run, Where, maybe, new, nodes, number, 
 use crate::Edit;
 use crate::canvas::names;
 use crate::graph::{self, FRAMES, Item, NOTES, item, map};
+use crate::keyed::Keyed;
 
 pub(super) fn list() -> Vec<Command> {
     let (change, answer) = (Run::Change, Run::Answer);
@@ -784,6 +788,11 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     let known = |id: &Name| scene.nodes().get(id);
     let within = holds(&scene, nodes.iter().filter_map(known).map(|n| &n.kind), asset.id);
     ensure!(!within, "{} can't have itself inside", asset.name);
+    let of = if write {
+        shows_what_is_read(&scene, of, &nodes)
+    } else {
+        of
+    };
     let (inputs, outputs) = edge(edit, &of, &nodes);
     ensure!(
         !outputs.is_empty(),
@@ -933,6 +942,13 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         keys = Action::with_setting(keys, name, theirs.map(|a| &**a), setting);
     }
     with_keys(edit, node, new, keys);
+    if !write {
+        edit.say_who_reads(&nodes);
+    }
+    point_to(edit, &scene, &|id, setting| {
+        let (name, ..) = shown.iter().find(|(_, of, s, _)| of == id && **s == *setting)?;
+        Some((node.clone(), name.clone()))
+    });
     // the wires across the edge end at the new node, each in its place among the others
     let of_asset = edit.state.scene.kind_of(asset.id);
     let has = |name: &str| of_asset.is_some_and(|k| k.outputs.iter().any(|o| *o.id == *name));
@@ -978,6 +994,106 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
     }
     edit.state.nodes = [node.clone()].into();
     Ok(())
+}
+
+/// The names of settings in the expressions that a thing has, all of them or those of one setting.
+fn read_by(all: &Map, setting: Option<&str>) -> Vec<String> {
+    let mut names = vec![];
+    let said = all.map("expr").into_iter().flat_map(Map::iter);
+    for (_, text) in said.filter(|(channel, _)| setting.is_none_or(|s| setting_of(channel) == s)) {
+        replace_names(text.text().unwrap_or_default(), &mut |name| {
+            names.push(name.to_owned());
+            None
+        });
+    }
+    names
+}
+
+/// What says of a group which settings show on its card, with those that an expression outside reads and those whose own
+/// expression reads something outside: from inside an asset neither would find the other. What says a setting that shows
+/// counts as outside.
+fn shows_what_is_read(scene: &Scene, mut group: Map, nodes: &[Name]) -> Map {
+    let own: HashSet<&Name> = nodes.iter().collect();
+    let mut shown: HashSet<(Name, Name)> = targets(&group, "params").into_iter().map(|(n, s, _)| (n, s)).collect();
+    let of = |(node, setting): &(Name, Name)| {
+        let node = scene.nodes().get(node).filter(|_| own.contains(node));
+        node.map_or(vec![], |node| read_by(node.all(), Some(setting)))
+    };
+    let mut left: Vec<String> = shown.iter().flat_map(of).collect();
+    let outside = scene.nodes().iter().filter(|(id, _)| !own.contains(id));
+    left.extend(outside.flat_map(|(_, node)| read_by(node.all(), None)));
+    left.extend(
+        scene
+            .objects()
+            .iter()
+            .flat_map(|(_, object)| read_by(object.all(), None)),
+    );
+    let is_outside = |name: &String| {
+        let user = looked_at(scene, name).map(|(user, ..)| user);
+        user.is_ok_and(|user| !matches!(user, User::Node(id) if own.contains(&id)))
+    };
+    for (id, node) in nodes.iter().filter_map(|id| scene.nodes().full(id)) {
+        for (channel, _) in node.all().map("expr").into_iter().flat_map(Map::iter) {
+            if read_by(node.all(), Some(setting_of(channel))).iter().any(is_outside) {
+                left.push(format!("{id}.{channel}"));
+            }
+        }
+    }
+    let mut all = group.get("params").and_then(Value::list).unwrap_or_default().to_vec();
+    let names = all.iter().filter_map(|v| v.map()?.text("name"));
+    let mut taken = names.map(|name| name.to_string()).collect();
+    while let Some(name) = left.pop() {
+        let Ok((User::Node(id), Thing::Node(node), channel)) = looked_at(scene, &name) else {
+            continue;
+        };
+        let known = scene.kind(node).and_then(|k| k.setting(setting_of(channel)));
+        let Some(setting) = known.filter(|_| own.contains(&id)) else {
+            continue;
+        };
+        let one = (id, setting.id.clone());
+        if !shown.contains(&one) {
+            all.push(param_entry(&one.0, &one.1, &setting.name, &mut taken));
+            left.extend(of(&one));
+            shown.insert(one);
+        }
+    }
+    if !all.is_empty() {
+        group.set("params", Value::List(all.into()));
+    }
+    group
+}
+
+/// Has expressions read other settings: what `how` gives for the setting of a node. Their names are those of `scene`.
+fn point_to(edit: &mut Edit, scene: &Scene, how: &dyn Fn(&Name, &str) -> Option<(Name, Name)>) {
+    let new = |all: &Map| {
+        let new = all.map("expr")?.changed(&[], &mut |text| {
+            let new = replace_names(text.text()?, &mut |name| {
+                let (User::Node(id), _, channel) = looked_at(scene, name).ok()? else {
+                    return None;
+                };
+                let setting = setting_of(channel);
+                let (id, other) = how(&id, setting)?;
+                Some(format!("{id}.{other}{}", &channel[setting.len()..]))
+            });
+            Some(Value::Text(new?.into()))
+        });
+        new.map(Value::Map)
+    };
+    let now = edit.state.scene.clone();
+    for (id, node) in now.nodes().iter() {
+        if let Some(new) = new(node.all()) {
+            let mut node = Node::clone(node);
+            node.put("expr", new);
+            edit.put_bare_node(id, node);
+        }
+    }
+    for (id, object) in now.objects().iter() {
+        if let Some(new) = new(object.all()) {
+            let mut object = Object::clone(object);
+            object.put_all("expr", new);
+            edit.put_bare_object(id, object);
+        }
+    }
 }
 
 /// Puts in a node, and keys of its own that it has.
@@ -1100,14 +1216,22 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
         }
     }
     for (inner, _) in &asset.nodes {
-        let Some((mut one, keys)) = asset.inside(inner, &node, keys.map(|k| &**k)) else {
+        let Some((mut one, keys)) = asset.inside(inner, &node, keys.map(|k| &**k), &new) else {
             continue;
         };
         let around = one.all().text(GROUP).and_then(|g| new.get(g)).unwrap_or(&group).clone();
-        one = one.with_ids(&new);
         one.put(GROUP, Value::Text(around));
-        with_keys(edit, &renamed(inner), one, keys.map(|k| k.with_ids(&new)));
+        with_keys(edit, &renamed(inner), one, keys);
     }
+    point_to(edit, &scene, &|of, setting| {
+        let shown = asset
+            .kind
+            .settings
+            .iter()
+            .position(|s| *of == id && *s.id == *setting)?;
+        let (inner, setting) = &asset.settings[shown];
+        Some((renamed(inner), setting.clone()))
+    });
     for list in [FRAMES, NOTES] {
         for one in all.get(list).and_then(Value::list).unwrap_or_default() {
             let Value::Map(one) = one else { continue };

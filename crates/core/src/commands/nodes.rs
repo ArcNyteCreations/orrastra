@@ -471,8 +471,7 @@ fn each_wire(edit: &mut Edit, args: &Args, change: impl Fn(&mut Vec<Wire>, usize
     Ok(())
 }
 
-/// Puts a wire at the place that is asked for, among those into the same input.
-/// At the place it says, counted from 1. One behind the last is as if it said none.
+/// Puts in a wire, at the place the arguments say, counted from 1. One behind the last is as if it said none.
 fn connect(edit: &mut Edit, wire: &Wire, args: &Args) -> Result<()> {
     let there = edit
         .state
@@ -491,6 +490,7 @@ fn connect(edit: &mut Edit, wire: &Wire, args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// Puts a wire at the place that is asked for, among those into the same input.
 fn order(edit: &mut Edit, wire: &Wire, args: &Args) {
     let Some(place) = args.0.get("place").and_then(Value::number) else {
         return;

@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 use anyhow::Result;
 use orrastra_field::{Gauge, Shape};
+use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
@@ -132,11 +133,7 @@ static DIFFERENT: LazyLock<BTreeSet<[String; 2]>> = LazyLock::new(|| {
 /// The first sources as our own nodes make them: the file has 7 digits of a number, and some answers need them all.
 static EXACT: OnceLock<Geometry> = OnceLock::new();
 
-#[test]
-fn nodes_answer_as_the_old_app() {
-    let works = Works::new(4, 1 << 30, MORE);
-    let bench = works.bench();
-    let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
+fn make_exact(works: &Works) {
     let mut scene = Scene::new();
     for name in ["flat", "bent", "harder"] {
         let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
@@ -156,7 +153,15 @@ fn nodes_answer_as_the_old_app() {
         panic!("no geometry")
     };
     EXACT.get_or_init(|| Geometry::clone(made));
-    let mut seen = BTreeSet::new();
+}
+
+#[test]
+fn nodes_answer_as_the_old_app() {
+    let works = Works::new(4, 1 << 30, MORE);
+    let bench = works.bench();
+    let here: BTreeSet<&str> = codes().map(|code| code.of).collect();
+    make_exact(&works);
+    let (mut seen, mut different) = (BTreeSet::new(), BTreeSet::new());
     let (mut checked, mut later, mut wrong) = (BTreeMap::new(), BTreeMap::new(), vec![]);
     for file in FAMILIES {
         for case in lines(&format!("{file}.jsonl")) {
@@ -168,8 +173,9 @@ fn nodes_answer_as_the_old_app() {
             let name = text(&case, "name").unwrap();
             let is_different = DIFFERENT.contains(&[of.into(), name.into()]);
             match check(&works, &bench, &case) {
-                Ok(None) if is_different => wrong.push(format!("{of}, {name}: is the same, but listed as different")),
-                Err(_) if is_different => *later.entry("different on purpose").or_insert(0) += 1,
+                Err(_) if is_different => {
+                    different.insert([of.to_string(), name.to_string()]);
+                }
                 Ok(None) => *checked.entry(of.to_string()).or_insert(0) += 1,
                 Ok(Some(what)) => *later.entry(what).or_insert(0) += 1,
                 Err(why) => wrong.push(format!("{of}, {name}: {why}")),
@@ -177,6 +183,11 @@ fn nodes_answer_as_the_old_app() {
         }
     }
     println!("checked: {checked:?}\nnot yet: {later:?}");
+    let same: Vec<_> = DIFFERENT
+        .difference(&different)
+        .filter(|[of, _]| here.contains(&**of))
+        .collect();
+    assert!(same.is_empty(), "listed as different, but they are the same: {same:?}");
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     let sources = GRAPH.map("nodes").unwrap().iter();
     seen.extend(sources.filter_map(|(_, node)| match node {
@@ -186,6 +197,71 @@ fn nodes_answer_as_the_old_app() {
     seen.insert("field_stretch".into()); // not in the old app: crates/view/tests/picture.rs looks at it
     here.iter()
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
+}
+
+#[test]
+fn point_code_does_what_it_did() {
+    let works = Works::new(4, 1 << 30, MORE);
+    make_exact(&works);
+    let sheet = SOURCE["sheet.geometry"]
+        .map("attributes")
+        .unwrap()
+        .map("point")
+        .unwrap();
+    let mut wrong = vec![];
+    for case in lines("../tables/point-code.jsonl") {
+        let code = text(&case, "code").unwrap();
+        // longer than code may be, and only told of in the file; names that the old app kept for itself
+        if code.ends_with(" spaces") || code == "A_x = 1" {
+            continue;
+        }
+        let mut scene = Scene::new();
+        source(&mut scene, "sheet.geometry", &Map::default()).unwrap();
+        let numbers = [("a", 1.5), ("b", 0.25), ("c", -2.0), ("d", 10.0)].map(|(id, x)| (id, Value::from(x)));
+        let settings = [("code", Value::from(code))].into_iter().chain(numbers);
+        let settings = settings.map(|(id, value)| (id.into(), value)).collect();
+        scene.set_node("it", Node::new("point_code", settings, [0.0; 2]));
+        wire(&mut scene, "sheet.geometry", "it.geometry");
+        let time = Time { frame: 10.0, fps: 24.0 };
+        let results = works.ask_at(&scene, time, vec![want("it")], Urgency::View);
+        let outcome = &results.all[&want("it")];
+        let check = || match (case.map("result"), &outcome.wrong) {
+            (None, Some(_)) => Ok(()),
+            (None, None) => Err(format!("the old app refused it: {:?}", case.get("refused"))),
+            (Some(_), Some(why)) => Err(why.to_string()),
+            (Some(result), None) => {
+                let Data::Geometry(made) = &outcome.data.as_ref().unwrap()[0] else {
+                    panic!("no geometry")
+                };
+                let mut known: BTreeMap<&str, &Value> = sheet.iter().map(|(name, column)| (&**name, column)).collect();
+                let changed = result.map("attributes").and_then(|all| all.map("point"));
+                known.extend(
+                    changed
+                        .iter()
+                        .flat_map(|all| all.iter())
+                        .map(|(name, column)| (&**name, column)),
+                );
+                let ours: BTreeSet<&str> = made.points.attributes.iter().map(|(name, _)| &**name).collect();
+                if !ours.iter().eq(known.keys()) {
+                    return Err(format!("it has {ours:?}, not {:?}", known.keys()));
+                }
+                known.into_iter().try_for_each(|(name, theirs)| {
+                    let Value::Map(theirs) = theirs else {
+                        panic!("no column")
+                    };
+                    let ours = made.points.get(name).unwrap();
+                    match text(theirs, "type") {
+                        Some("text") => same_texts(name, ours, theirs),
+                        _ => same_numbers(name, ours, theirs),
+                    }
+                })
+            }
+        };
+        if let Err(why) = check() {
+            wrong.push(format!("{code}: {why}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
 /// Gives what a case needs that is not here yet, or how it differs.
@@ -210,7 +286,15 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
         }
         _ => {}
     }
+    if case.get("final").is_some() {
+        return Ok(Some("the final picture"));
+    }
     let mut scene = Scene::new();
+    if let Some(view) = case.map("view") {
+        let size = ["width", "height"].map(|name| (name.into(), view.get(name).unwrap().clone()));
+        let camera = ("camera".into(), Value::Map(view.clone()));
+        scene.set_top("render", Value::Map(size.into_iter().chain([camera]).collect()));
+    }
     for (name, one) in case.map("nodes").unwrap().iter() {
         let Value::Map(one) = one else { panic!("no node") };
         let mut settings = one.map("params").cloned().unwrap_or_default();
@@ -339,11 +423,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
                 return Err(format!("{name} has {ours:?}, not {theirs:?}"));
             }
             let mut pairs = made.iter().zip(want.iter());
-            pairs.try_for_each(|((name, made), (_, want))| {
-                // each says of which kind it is
-                let Value::Map(want) = want else { panic!("{want:?}") };
-                same_data(bench, name, made, want.iter().next().unwrap().1, case)
-            })
+            pairs.try_for_each(|((name, made), (_, want))| same_data(bench, name, made, want, case))
         }
         _ => Err(format!("{name} is not {want:?}")),
     }
@@ -357,12 +437,9 @@ fn source(scene: &mut Scene, from: &str, case: &Map) -> Result<String, &'static 
         return Ok(from.into());
     }
     let made = SOURCE.get(from);
-    if name == "fog" {
-        return Err("volumes");
-    }
     if made.is_some_and(|made| text(made, "is") == Some("geometry")) && name != "letters" {
         node(scene, name, SOURCE_NODE[0], [(SOURCE_NODE[1], from.into())]);
-        return Ok(from.into());
+        return Ok(format!("{name}.geometry")); // also of a list, which the stand-in has no output for
     }
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
@@ -381,8 +458,62 @@ fn source(scene: &mut Scene, from: &str, case: &Map) -> Result<String, &'static 
     Err("wired to a type that is not here yet")
 }
 
+/// The volume of the old answers, made from the ball as the old app did it: the file has not all of its voxels.
+fn fog(bench: &Bench) -> Result<Geometry> {
+    const WIDE: f64 = 0.15;
+    const BAND: f64 = 3.0 * WIDE;
+    let ball = read(bench, "ball.geometry")?.held(bench)?;
+    let on = &|| Ok(());
+    let faces = Triangles::new(&ball, on)?;
+    let facing = Facing::new(&ball, &faces);
+    let (mut voxels, mut distance) = (vec![], vec![]);
+    for i in 0..19 * 19 * 19 {
+        let voxel = [i / 361, i / 19 % 19, i % 19].map(|x| f64::from(x) - 9.0);
+        let p = voxel.map(|x| x * WIDE);
+        let near = faces.nearest(p).unwrap();
+        let far = near.far.sqrt()
+            * if facing.behind(&ball, &faces, p, &near) {
+                -1.0
+            } else {
+                1.0
+            };
+        if far <= BAND {
+            voxels.extend(voxel.map(|x| x as f32));
+            distance.push(far.max(-BAND) as f32);
+        }
+    }
+    assert_eq!(distance.len(), 493, "as many as the old app had");
+    let cuts = Cuts::even(493);
+    let place = voxels.iter().map(|x| (f64::from(*x) * WIDE) as f32).collect();
+    let mut made = Geometry::points(Column::from_vec(bench, &cuts, 3, place)?, cuts.clone());
+    let density = distance.iter().map(|d| (-d / 0.1).clamp(0.0, 1.0)).collect();
+    let numbers = voxels.iter().map(|x| x + 8.0).collect();
+    for (name, size, all) in [
+        ("voxel", 3, numbers),
+        ("density", 1, density),
+        ("distance", 1, distance),
+    ] {
+        made.points.set(name, Column::from_vec(bench, &cuts, size, all)?);
+    }
+    made.points
+        .set_group("gas", Column::from_vec(bench, &cuts, 1, vec![1u8; 493])?);
+    let told: [(&str, &[f32]); 3] = [
+        ("gas_origin", &[-1.275; 3]),
+        ("gas_dx", &[WIDE as f32]),
+        ("outside_distance", &[BAND as f32]),
+    ];
+    for (name, all) in told {
+        let column = Column::from_vec(bench, &Cuts::even(1), all.len(), all.to_vec())?;
+        made.whole.set(name, column);
+    }
+    Ok(made)
+}
+
 /// A source as geometry.
 fn read(bench: &Bench, name: &str) -> Result<Geometry> {
+    if name == "fog.geometry" {
+        return fog(bench);
+    }
     let from = &SOURCE[name];
     let many = |of: &str| from.map("counts").unwrap().get(of).and_then(Value::number).unwrap() as u64;
     let [points, corners, faces] = ["point", "vertex", "prim"].map(many);

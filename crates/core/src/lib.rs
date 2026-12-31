@@ -15,6 +15,7 @@ mod family;
 mod folders;
 mod graph;
 mod home;
+mod journal;
 mod keyed;
 mod lines;
 mod look;
@@ -27,10 +28,12 @@ mod practice;
 mod preferences;
 mod pulse;
 mod python;
+mod recover;
 mod remake;
 mod rights;
 mod scripts;
 mod search;
+mod sessions;
 mod tools;
 mod trial;
 
@@ -42,8 +45,8 @@ pub use canvas::{
 };
 pub use clocks::{Clocks, Speeds, WindowMeter};
 pub use commands::{
-    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help,
-    saved, unused,
+    Args, Command, EXAMPLES, Run, STEPS, Where, WhichStep, command, commands, count_pattern, custom_values, help, link,
+    saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, History, Last, Notice, Start, State, Who, change};
@@ -65,8 +68,10 @@ pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
+pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};
+pub use sessions::Session;
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 

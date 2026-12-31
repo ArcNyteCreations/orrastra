@@ -134,7 +134,11 @@ impl Reader<'_> {
 fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Option<Asset> {
     let graph = all.map("graph")?;
     let wires = graph.get("links")?.list()?.iter();
-    let wires = wires.filter_map(Wire::read).collect();
+    let wires = wires.filter_map(|wire| match wire {
+        Value::Map(all) => Wire::read(all.clone()),
+        _ => None,
+    });
+    let wires = wires.collect();
     let actions = graph.map("actions").into_iter().flat_map(Map::iter);
     let actions = actions.filter_map(|(id, one)| Some((id.clone(), Action::read(one.map()?.clone()))));
     let actions = actions.collect();
@@ -214,10 +218,18 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
 
 impl Asset {
     /// A node inside as it is in one that was opened: with the settings of `node`, the asset's own, and with its keys beside it.
-    /// Those of `node` are in `keys`.
-    pub fn inside(&self, id: &str, node: &Node, keys: Option<&Action>) -> Option<(Node, Option<Action>)> {
-        let mut one = self.nodes.iter().find(|(inner, _)| **inner == *id)?.1.clone();
-        let mut own = one.action().and_then(|a| self.actions.get(a)).cloned();
+    /// Those of `node` are in `keys`. `names` says what those inside are called there.
+    pub fn inside(
+        &self,
+        id: &str,
+        node: &Node,
+        keys: Option<&Action>,
+        names: &HashMap<Name, Name>,
+    ) -> Option<(Node, Option<Action>)> {
+        let one = &self.nodes.iter().find(|(inner, _)| **inner == *id)?.1;
+        let own = one.action().and_then(|a| self.actions.get(a));
+        // before it gets what is said outside, which names other nodes
+        let (mut one, mut own) = (one.with_ids(names), own.map(|own| own.with_ids(names)));
         for ((of, setting), shown) in self.settings.iter().zip(&self.kind.settings) {
             if **of == *id {
                 one.take_setting(setting, node, &shown.id, &shown.default);
@@ -369,6 +381,8 @@ impl Opened {
             }
         }
         changed.extend(more);
+        all.new_stamp(); // it has other nodes than the scene that it comes from
+        all.touched = None;
         (self.own, self.all) = (scene, all);
         changed
     }
@@ -392,11 +406,21 @@ fn open(
     around.push(&asset.kind.id);
     let name = |inner: &str| format!("{id}/{inner}");
     let keys = node.action().and_then(|a| all.actions.get(a)).cloned();
+    // where the asset has an expression, the node inside reads what that comes to
+    let mut node = node.clone();
+    if let Some(said) = node.all.map("expr").filter(|_| !id.contains(['"', '\\'])) {
+        let read = |(channel, _): (&Name, &Value)| (channel.clone(), format!("ch(\"{id}.{channel}\")").as_str().into());
+        let read = said.iter().map(read).collect();
+        node.all.set("expr", Value::Map(read));
+    }
+    let node = &node;
+    let names = asset.nodes.iter().map(|(inner, _)| (inner.clone(), name(inner).into()));
+    let names: HashMap<Name, Name> = names.collect();
     for (inner, _) in &asset.nodes {
-        let Some((mut one, own)) = asset.inside(inner, node, keys.as_deref()) else {
+        let Some((mut one, own)) = asset.inside(inner, node, keys.as_deref(), &names) else {
             continue;
         };
-        let inner = Name::from(name(inner));
+        let inner = names[inner].clone();
         if all.nodes.get(&inner).is_some() {
             return Err(TAKEN);
         }

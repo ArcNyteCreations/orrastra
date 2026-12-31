@@ -124,7 +124,7 @@ impl Infos {
         };
         let all: Vec<Duration> = results.all.values().filter_map(|o| o.took).collect();
         new.slow = Duration::from_millis(30).max(all.iter().sum::<Duration>() / 4);
-        for (node, wrong) in &results.wrong {
+        for (node, wrong) in results.wrong.iter() {
             new.wrong.insert(node.clone(), (wrong.clone(), in_words(scene, wrong)));
         }
         for card in cards {

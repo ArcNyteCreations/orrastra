@@ -26,11 +26,32 @@ pub struct Numeric<'a> {
     pub mixed: bool,
     /// Why it can't be changed.
     pub off: Option<&'a str>,
+    /// What is typed after a = may be kept, and give the number at every moment.
+    pub says: Option<Says<'a>>,
     /// Its name on screen can be dragged like the number itself. With it go the others of `along`.
     pub name: Option<Rect>,
     pub along: &'a [Id],
     /// A drag straight down takes in other numbers of the same group.
     pub group: Option<Id>,
+}
+
+/// Why an expression can't be kept; or else what it gives now, or why it gives nothing now.
+pub type Tried = Result<Result<f64, String>, String>;
+
+/// An expression, as far as a field has to know it.
+#[derive(Clone, Copy)]
+pub struct Says<'a> {
+    /// The one it has, without the =.
+    pub now: Option<&'a dyn Fn() -> String>,
+    /// Why that gives no number now.
+    pub wrong: Option<&'a str>,
+    pub tries: &'a dyn Fn(&str) -> Tried,
+}
+
+impl std::fmt::Debug for Says<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:?}, {:?}", self.now.map(|now| now()), self.wrong)
+    }
 }
 
 /// What the person wants of a number.
@@ -57,6 +78,8 @@ pub enum What {
     Times(f64),
     /// Several numbers were typed or pasted: they are for this one and those beside it.
     Row(Vec<f64>),
+    /// An expression was typed, here without its =.
+    Says(String),
     Default,
     /// The gesture was given up. Everything is as before it.
     Back,
@@ -152,6 +175,9 @@ impl Numeric<'_> {
 
     /// What a field begins with when it is opened to type in.
     fn typed(&self, x: f64) -> String {
+        if let Some(says) = self.says.and_then(|s| s.now) {
+            return format!("={}", says());
+        }
         let places = if self.whole { 0 } else { self.places() + 2 };
         trimmed(&plain(self.unit.out(x), places)).to_owned()
     }
@@ -171,6 +197,35 @@ impl Numeric<'_> {
             format!("{x:e}")
         };
         format!("{text} {unit}").trim_end().to_owned()
+    }
+
+    fn is_driven(&self) -> bool {
+        self.says.is_some_and(|s| s.now.is_some())
+    }
+
+    /// What typed or pasted text asks for, or why it can't be read. Sums of numbers with units are done at once, also after a =.
+    fn read(&self, text: &str) -> Result<What, String> {
+        let bare = text.trim();
+        let kept = bare.strip_prefix(['=', '#']);
+        let why = match reckon(kept.filter(|_| bare.starts_with('#')).unwrap_or(bare), &self.unit) {
+            Ok(Entry::To(x)) => return Ok(What::To(x)),
+            Ok(Entry::Add(by)) => return Ok(What::Add(by)),
+            Ok(Entry::Times(by)) => return Ok(What::Times(by)),
+            Err(why) => why,
+        };
+        if let Some(all) = reckon_all(text, &self.unit) {
+            return Ok(What::Row(all));
+        }
+        match (self.says, kept) {
+            (Some(says), Some(kept)) => {
+                let kept = kept.trim();
+                (says.tries)(kept).map(|_| What::Says(kept.into()))
+            }
+            (Some(says), None) if (says.tries)(bare).is_ok() => {
+                Err("Begin with = to have this worked out at every moment".into())
+            }
+            _ => Err(why),
+        }
     }
 
     fn fit(&self, x: f64) -> f64 {
@@ -262,8 +317,17 @@ impl Ui {
                 self.remark(id, why);
             }
         } else {
-            new = self.steps(id, r, touch.hover, touch.focus, x, how);
-            if (touch.pressed && self.held(Button::Left)) || touch.pressed && self.held(Button::Middle) {
+            let driven = how.is_driven();
+            if !driven {
+                new = self.steps(id, r, touch.hover, touch.focus, x, how);
+            } else if touch.down
+                && self.moved()[0] != 0.0
+                && (self.mouse().is_some_and(|m| (m[0] - self.start[0]).abs() > STILL))
+            {
+                self.remark(id, "An expression says what this is. Click it to change that");
+            }
+            if driven {
+            } else if (touch.pressed && self.held(Button::Left)) || touch.pressed && self.held(Button::Middle) {
                 self.begin_scrub(id, r, touch.hover && !on_name, x, how, on_name);
             }
             if let Some(change) = self.scrub(id, r, touch.pressed, how) {
@@ -338,14 +402,6 @@ impl Ui {
             lines: false,
             framed: true,
         };
-        let read = |text: &str| -> Result<What, String> {
-            match reckon(text, &how.unit) {
-                Ok(Entry::To(x)) => Ok(What::To(x)),
-                Ok(Entry::Add(by)) => Ok(What::Add(by)),
-                Ok(Entry::Times(by)) => Ok(What::Times(by)),
-                Err(why) => reckon_all(text, &how.unit).map(What::Row).ok_or(why),
-            }
-        };
         let typed = self.text_field(id, r, "", field);
         let (done, stays) = match typed {
             Some(Typed::Enter(text)) => (text, true),
@@ -357,7 +413,7 @@ impl Ui {
             }
             Some(Typed::Now(_)) | None => {
                 if let Some(text) = rolled
-                    && let Ok(What::To(to)) = read(&text)
+                    && let Ok(What::To(to)) = how.read(&text)
                 {
                     let number = gesture.unwrap_or_else(|| self.gesture());
                     self.rolls = Some((id, number));
@@ -372,7 +428,7 @@ impl Ui {
                         .chars()
                         .all(|c| c.is_ascii_digit() || c == '.');
                     let relative = how.mixed || !self.along.is_empty();
-                    match read(text) {
+                    match how.read(text) {
                         _ if text.is_empty() || clear && !text.is_empty() && text != "." => None,
                         Ok(What::To(to)) => Some(format!("= {}", how.exact(to))),
                         Ok(What::Add(by)) if relative => Some(format!("Each one and {}", how.exact(by))),
@@ -382,6 +438,13 @@ impl Ui {
                         Ok(What::Row(all)) => {
                             let all: Vec<String> = all.iter().map(|x| how.show(*x)).collect();
                             Some(format!("= {}", all.join(", ")))
+                        }
+                        Ok(What::Says(text)) => {
+                            let now = how.says.and_then(|s| (s.tries)(&text).ok());
+                            now.map(|now| match now {
+                                Ok(x) => format!("= {} now", how.exact(how.fit(x))),
+                                Err(why) => format!("Not now: {why}"),
+                            })
                         }
                         Ok(_) => None,
                         Err(why) => Some(why),
@@ -400,7 +463,7 @@ impl Ui {
             self.rolls = None;
             return None;
         }
-        match read(&done) {
+        match how.read(&done) {
             Ok(what) => {
                 self.rolls = None;
                 let limited = |ui: &mut Ui, x: f64| {
@@ -412,6 +475,8 @@ impl Ui {
                 };
                 let what = match what {
                     What::To(to) => What::To(limited(self, to)),
+                    What::Add(by) if how.is_driven() && !several => What::To(limited(self, x + by)),
+                    What::Times(by) if how.is_driven() && !several => What::To(limited(self, x * by)),
                     What::Add(by) if !several => What::Add(limited(self, x + by) - x),
                     What::Times(by) if !several && how.fit(x * by) != x * by => What::To(limited(self, x * by)),
                     other => other,
@@ -489,7 +554,7 @@ impl Ui {
         }
         let what = if self.key("Backspace") {
             What::Default
-        } else if self.key("-") || self.key("Num -") {
+        } else if !how.is_driven() && (self.key("-") || self.key("Num -")) {
             if how.fit(-x) == -x || how.mixed {
                 What::Times(-1.0)
             } else {
@@ -516,23 +581,19 @@ impl Ui {
 
     fn pasted(&mut self, id: Id, how: &Numeric) -> Option<Change> {
         let text = self.pasted_text(id)?;
-        let what = match reckon(&text, &how.unit) {
-            Ok(Entry::To(x)) => {
+        let what = match how.read(&text) {
+            Ok(What::To(x)) => {
                 let (x, said) = how.limit(x);
                 if let Some(said) = said {
                     self.remark(id, &said);
                 }
                 What::To(x)
             }
-            Ok(Entry::Add(by)) => What::Add(by),
-            Ok(Entry::Times(by)) => What::Times(by),
-            Err(why) => match reckon_all(&text, &how.unit) {
-                Some(all) => What::Row(all),
-                None => {
-                    self.remark(id, &format!("What was copied is no number. {why}"));
-                    return None;
-                }
-            },
+            Ok(what) => what,
+            Err(why) => {
+                self.remark(id, &format!("What was copied is no number. {why}"));
+                return None;
+            }
         };
         Some(Change {
             what,
@@ -772,6 +833,8 @@ impl Ui {
         let waits = self.is_typing() && self.along.contains(&id);
         let edge = match () {
             () if goes || waits => t::AMBER,
+            () if how.says.is_some_and(|s| s.wrong.is_some()) => t::ERROR,
+            () if how.is_driven() => t::DRIVEN,
             () if (hover || focus) && how.off.is_none() => t::BUTTON_EDGE,
             () => t::EDGE,
         };
@@ -793,7 +856,14 @@ impl Ui {
             self.fill(rect(track.x, track.y, track.w * part, 2.0), color, 1.0);
         }
         let mut inner = r.shrink(6.0, 0.0);
-        if hover && how.off.is_none() && r.w >= 5.0 * ARROW && self.scrub.is_none() {
+        if let Some(says) = how.says.filter(|s| s.now.is_some()) {
+            let mark = inner.left(10.0);
+            inner.w += 3.0;
+            match says.wrong {
+                Some(_) => self.icon(mark, "error", 12.0, t::ERROR),
+                None => self.centered(mark, "=", Face::Mono, t::SMALL, t::DRIVEN),
+            }
+        } else if hover && how.off.is_none() && r.w >= 5.0 * ARROW && self.scrub.is_none() {
             for (x, sign) in [(r.x, "‹"), (r.right() - ARROW, "›")] {
                 self.centered(rect(x, r.y, ARROW, r.h), sign, Face::Plain, t::TITLE, t::TEXT_FAINT);
             }

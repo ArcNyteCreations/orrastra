@@ -359,7 +359,7 @@ fn keys_go_with_what_has_them() {
             scene.nodes().get(&node).unwrap(),
         );
         let time = Time { frame, fps: 24.0 };
-        orrastra_nodes::setting_at(scene, node, kind.setting("corner_radius").unwrap(), time, &mut vec![]).number()
+        orrastra_nodes::setting_at(scene, "", node, kind.setting("corner_radius").unwrap(), time, None).number()
     };
     assert_eq!([0.0, 4.0, 8.0].map(|f| at(&edit, f)), [Some(0.1), Some(0.2), Some(0.3)]);
     let why = tried(
@@ -474,4 +474,134 @@ fn baking_keeps_a_turn_that_stands_still() {
     let before = corner(&edit, "Cube");
     go(&mut edit, 0.0, "bake_motion", args([]));
     same(&before, &corner(&edit, "Cube"), "baked");
+}
+
+/// An expression is typed with names and kept with ids, so a new name changes nothing. Taken away, the number stays.
+#[test]
+fn an_expression_follows_what_it_names() {
+    let mut edit = Edit::new(State::default());
+    for (tool, name) in [("add_cube", "Table"), ("add_empty", "Lamp")] {
+        go(&mut edit, 0.0, tool, args([]));
+        let added = edit.state.picked[0].clone();
+        go(
+            &mut edit,
+            0.0,
+            "set_object_param",
+            args([
+                ("object", Value::Text(added)),
+                ("param", "label".into()),
+                ("value", name.into()),
+            ]),
+        );
+    }
+    let says = |object: &str, param: &str, text: &str| {
+        args([
+            ("object", object.into()),
+            ("param", param.into()),
+            ("text", text.into()),
+        ])
+    };
+    let x = |edit: &Edit, frame: f64| {
+        let scene = &edit.state.scene;
+        places(scene, Time { frame, fps: 24.0 })
+            .world(&id(edit, "Lamp"))
+            .unwrap()
+            .at[0]
+    };
+    let lamp = id(&edit, "Lamp");
+    let on_lamp = |param: &str, text: &str| says(&lamp, param, text);
+    let to = |edit: &mut Edit, object: &str, param: &str, value: f64| {
+        let object = id(edit, object);
+        let args = args([
+            ("object", Value::Text(object)),
+            ("param", param.into()),
+            ("value", value.into()),
+        ]);
+        tried(edit, 0.0, "set_object_param", args)
+    };
+    go(
+        &mut edit,
+        0.0,
+        "set_expression",
+        on_lamp("location.x", "=ch(\"Table.location.y\") + F"),
+    );
+    to(&mut edit, "Table", "location.y", 3.0).unwrap();
+    assert_eq!([x(&edit, 0.0), x(&edit, 10.0)], [3.0, 13.0]);
+    let table = id(&edit, "Table");
+    go(
+        &mut edit,
+        0.0,
+        "set_object_param",
+        args([
+            ("object", Value::Text(table.clone())),
+            ("param", "label".into()),
+            ("value", "Desk".into()),
+        ]),
+    );
+    assert_eq!(x(&edit, 10.0), 13.0);
+    let kept = object(&edit, "Lamp")
+        .all()
+        .map("expr")
+        .unwrap()
+        .text("location.x")
+        .unwrap()
+        .clone();
+    let read = orrastra_core::with_labels(&edit.state.scene, None, &kept);
+    assert_eq!(read, "ch(\"Desk.location.y\") + F");
+
+    // the number it is on takes nothing else, its neighbors do
+    assert!(
+        to(&mut edit, "Lamp", "location.x", 5.0)
+            .unwrap_err()
+            .contains("expression")
+    );
+    to(&mut edit, "Lamp", "location.y", 5.0).unwrap();
+    // what can't be is refused, and nothing is changed
+    let before = edit.state.scene.clone();
+    for (param, text, why) in [
+        ("location.z", "ch(\"Table.location.y\")", "Table"),
+        ("location.z", "ch(\"Desk.nothing.y\")", "nothing"),
+        ("location.z", "ch(\"Desk.location\")", "several"),
+        ("location.z", "2 +", "missing"),
+        ("location.z", "ch(\"Lamp.location.z\")", "itself"),
+        ("rotation_mode", "F", "can't"),
+    ] {
+        let said = tried(&mut edit, 0.0, "set_expression", on_lamp(param, text)).unwrap_err();
+        assert!(said.contains(why), "{text}: {said}");
+    }
+    assert_eq!(before.objects().get(&lamp), edit.state.scene.objects().get(&lamp));
+    let round = says(&table, "location.y", "ch(\"Lamp.location.x\")");
+    assert!(
+        tried(&mut edit, 0.0, "set_expression", round)
+            .unwrap_err()
+            .contains("itself")
+    );
+
+    go(&mut edit, 7.0, "set_expression", on_lamp("location.x", ""));
+    assert_eq!([x(&edit, 0.0), x(&edit, 10.0)], [10.0, 10.0]);
+    assert!(object(&edit, "Lamp").all().get("expr").is_none());
+}
+
+/// A key on each frame is none at all when nothing moves. The record of the keys goes then, and the object names none.
+#[test]
+fn keys_that_are_baked_away_leave_no_name() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, 0.0, "add_cube", args([]));
+    // a curve held at one value: moving its keys along can't make it another
+    let held = args([
+        ("object", "Cube".into()),
+        ("param", "location.x".into()),
+        (
+            "keys",
+            r#"{"keys": [[0, 0, "linear"], [10, 5, "linear"]], "modifiers": [{"type": "limits", "min": 3, "max": 3}]}"#
+                .into(),
+        ),
+    ]);
+    go(&mut edit, 0.0, "set_channel", held);
+    let before = corner(&edit, "Cube");
+    let origin = args([("at", [1.0, 0.0, 0.0].into()), ("bake_keys", true.into())]);
+    go(&mut edit, 5.0, "set_origin", origin);
+    same(&before, &corner(&edit, "Cube"), "origin moved");
+    assert_eq!(object(&edit, "Cube").action(), None);
+    assert_eq!(edit.state.scene.actions().len(), 0);
 }

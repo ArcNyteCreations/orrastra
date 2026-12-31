@@ -31,7 +31,8 @@ fn open(folder: &std::path::Path, name: &str, text: &str) -> Desk {
     std::fs::write(&path, text).unwrap();
     let desk = Desk::open(|| ());
     desk.run("load_scene", [("path", path.to_string_lossy().as_ref().into())]);
-    until(&desk, |s| s.file.as_ref().map(drop));
+    let now = until(&desk, |s| s.file.is_some().then(|| s.clone()));
+    assert_eq!(now.scene.home(), Some(folder), "nodes may open what lies there");
     desk
 }
 

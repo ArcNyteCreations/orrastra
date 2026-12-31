@@ -64,6 +64,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
 - **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **What a crash could cost is kept beside the person's file, never in it** (stage 2): in the local app folder of their PC, which no cloud folder copies. Closed sessions stay seven days, so *Don't Save* by mistake can be taken back.
+- **A journal of changes in our file's own form** (stage 2), one line of text for each step, and not a database: it can be read by eye, a cut line costs only itself, and it is written by adding to the end.
+- **Orrastra doesn't hold up Windows when it shuts down** (stage 2). It writes for four seconds at most and lets it go on, because nothing is lost and the next start offers it.
 - **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
   installed. What an AI writes gets a real wall (piece 13, second part).
 - **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
@@ -71,6 +74,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
 - **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
+- **Curve modifiers have three bounds** (bug hunt after stage 2). A Spring or Lag counts at most 10,000 frames, a Smooth is at most 1,000 frames wide, a Noise at most 32 deep. A scene that holds more keeps its number in the file and is worked out with the bound, because beyond them one number took seconds.
 - **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 - **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
   from outside comes too late or is wrong; a card without a clock draws all of it.

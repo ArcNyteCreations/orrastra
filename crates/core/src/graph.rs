@@ -203,8 +203,8 @@ impl Edit {
         }
     }
 
-    /// Takes nodes out, with everything that names them. Says what will miss them.
-    pub(crate) fn take_out(&mut self, nodes: &[Name]) {
+    /// Says whose expressions read from these nodes, which are about to go.
+    pub(crate) fn say_who_reads(&mut self, nodes: &[Name]) {
         let gone: HashMap<Name, Name> = nodes.iter().map(|n| (n.clone(), "gone".into())).collect();
         let scene = &self.state.scene;
         let miss = scene
@@ -221,6 +221,12 @@ impl Edit {
                 ),
             });
         }
+    }
+
+    /// Takes nodes out, with everything that names them. Says what will miss them.
+    pub(crate) fn take_out(&mut self, nodes: &[Name]) {
+        self.say_who_reads(nodes);
+        let gone: HashSet<&Name> = nodes.iter().collect();
         for node in nodes {
             self.remove_node(node);
         }
@@ -228,8 +234,8 @@ impl Edit {
             for frame in all {
                 let Value::Map(frame) = frame else { continue };
                 let old = names(frame, "nodes");
-                if old.iter().any(|n| gone.contains_key(n)) {
-                    frame.set("nodes", list_of(old.into_iter().filter(|n| !gone.contains_key(n))));
+                if old.iter().any(|n| gone.contains(n)) {
+                    frame.set("nodes", list_of(old.into_iter().filter(|n| !gone.contains(n))));
                 }
             }
         });
@@ -247,7 +253,7 @@ impl Edit {
             let mut changed = false;
             for list in ["params", "sockets"] {
                 let all = group.get(list).and_then(Value::list).unwrap_or_default();
-                let left = all.iter().filter(|one| of(one).is_none_or(|n| !gone.contains_key(&n)));
+                let left = all.iter().filter(|one| of(one).is_none_or(|n| !gone.contains(&n)));
                 let left: Vec<Value> = left.cloned().collect();
                 if left.len() != all.len() {
                     group.set(list, Value::List(left.into()));

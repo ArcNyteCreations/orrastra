@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::{Map, Name, Scene, Value};
+use crate::{Map, Name, Node, Scene, Value};
 
 /// What a node, a frame or a note says about the group it is in.
 pub const GROUP: &str = "net";
@@ -91,19 +91,22 @@ impl Scene {
             let mut asset = self.nodes().get(outer).and_then(|n| self.asset(n));
             for part in inner.split('/') {
                 let node = asset.and_then(|a| a.nodes.iter().find(|(id, _)| **id == *part));
-                let own = node.map(|(_, node)| self.titled(node)).unwrap_or(part.to_owned());
+                let own = node.map_or(part, |(_, node)| self.titled(node));
                 title = format!("{own} in {title}");
                 asset = node.and_then(|(_, node)| self.asset(node));
             }
             return title;
         };
-        self.titled(node)
+        self.titled(node).to_owned()
     }
 
-    fn titled(&self, node: &crate::Node) -> String {
-        if let Some(label) = node.all().text("label").filter(|l| !l.is_empty()) {
-            return label.to_string();
-        }
-        self.kind(node).map_or(&node.kind, |k| &k.name).to_string()
+    fn titled<'a>(&self, node: &'a Node) -> &'a str {
+        let label = node.all().text("label").filter(|l| !l.is_empty());
+        label.unwrap_or_else(|| self.kind(node).map_or(&node.kind, |k| &k.name))
+    }
+
+    /// Whether people know a node by this name.
+    pub fn is_called(&self, node: &Node, name: &str) -> bool {
+        self.titled(node) == name
     }
 }

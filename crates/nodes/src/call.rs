@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{Name, NodeKind, Time, Value, outside};
+use orrastra_scene::{Map, Name, NodeKind, Scene, Time, Value, outside};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -27,12 +27,16 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// The time, but only for as long as [`orrastra_scene::motion`] makes another place of its settings at another frame.
+    Motion,
     /// Its own id: a shape says who made each of its faces.
     Id,
     /// Only when this setting isn't 0: how fast something moves.
     TimeUnless0(&'static str),
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
+    /// The camera that the scene is rendered with.
+    Camera,
 }
 
 /// How much a node holds and how long it may take.
@@ -64,6 +68,9 @@ pub struct Call<'a> {
     pub(crate) frame: f64,
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
+    pub(crate) camera: Option<&'a Map>,
+    /// The scene, when the name of a file comes in by a wire: it says which may be opened.
+    pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
 }
 
@@ -110,10 +117,23 @@ impl Call<'_> {
         there(&file.expect("its code says it reads this file").1)
     }
 
-    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name.
+    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name. Opens
+    /// only what [`Scene::may_open`] lets it.
     pub fn file_named(&self, name: &str) -> Result<PathBuf> {
         ensure!(!self.files.is_empty(), "This type of node reads no files");
-        there(&outside::at_frame(name.trim(), self.frame))
+        let name = name.trim();
+        ensure!(
+            self.names.is_none_or(|scene| scene.may_open(name, self.frame)),
+            "{name} is not in the scene's folder. A name that comes by a wire opens only files there. For any other, type its whole \
+             path into one text"
+        );
+        there(&outside::at_frame(name, self.frame))
+    }
+
+    /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture.
+    pub fn camera(&self) -> Result<&Map> {
+        self.camera
+            .ok_or_else(|| anyhow!("The scene has no render camera yet: set one in the render settings"))
     }
 
     /// The graph before it, for a type that has it worked out itself.
@@ -220,10 +240,7 @@ impl Call<'_> {
 
     /// The text that is wired in, else the setting of the same name.
     pub fn text(&self, id: &str) -> Arc<str> {
-        let wired = self.all(id).find_map(|data| match data {
-            Data::Text(text) => Some(text.clone()),
-            _ => None,
-        });
+        let wired = self.texts(id).next().cloned();
         wired.unwrap_or_else(|| self.word(id).into())
     }
 

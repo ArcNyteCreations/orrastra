@@ -2,6 +2,7 @@
 //! Keys and time: setting and removing keys, moving them, and which frames there are.
 
 use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Thing;
 use orrastra_scene::{
     Action, Channel, EXTRAPOLATIONS, IN_BETWEENS, Kind, Map, Name, Object, PARTS, Range, SAME_FRAME, Scene, Setting,
     Value, constraint_of, each_key, setting_of, tidy, with_key, without_key,
@@ -308,19 +309,33 @@ fn each(edit: &mut Edit, args: &Args, run: impl Fn(&mut Edit, &Name) -> Result<(
 }
 
 /// An object or a node, by what the command was given.
-enum Whose {
+pub(super) enum Whose {
     Object(Name, Object),
     Node(Name, orrastra_scene::Node),
 }
 
 impl Whose {
-    fn id(&self) -> &Name {
+    pub fn of(edit: &Edit, is_node: bool, id: &Name) -> Result<Whose> {
+        Ok(match is_node {
+            true => Whose::Node(id.clone(), edit.bare_node(id)?),
+            false => Whose::Object(id.clone(), edit.bare_object(id)?),
+        })
+    }
+
+    pub fn thing(&self) -> Thing<'_> {
+        match self {
+            Whose::Object(_, object) => Thing::Object(object),
+            Whose::Node(_, node) => Thing::Node(node),
+        }
+    }
+
+    pub fn id(&self) -> &Name {
         match self {
             Whose::Object(id, _) | Whose::Node(id, _) => id,
         }
     }
 
-    fn is_node(&self) -> bool {
+    pub fn is_node(&self) -> bool {
         matches!(self, Whose::Node(..))
     }
 }
@@ -376,7 +391,11 @@ fn with_action(edit: &mut Edit, args: &Args, change: impl FnOnce(&mut Action) ->
 }
 
 /// The setting a script means, and which number of it.
-fn described<'a>(scene: &Scene, thing: &'a Whose, param: &'a str) -> Result<(&'a Setting, &'a str, Option<usize>)> {
+pub(super) fn described<'a>(
+    scene: &Scene,
+    thing: &'a Whose,
+    param: &'a str,
+) -> Result<(&'a Setting, &'a str, Option<usize>)> {
     let (setting, part) = split(param);
     let known = match thing {
         Whose::Object(_, object) => {
@@ -414,7 +433,7 @@ fn described<'a>(scene: &Scene, thing: &'a Whose, param: &'a str) -> Result<(&'a
 
 /// The channel for what a script means. Channels count the numbers of a setting as X, Y, Z, W, also those of a color, and of a
 /// turn that begins with W.
-fn channel(scene: &Scene, thing: &Whose, param: &str) -> Result<String> {
+pub(super) fn channel(scene: &Scene, thing: &Whose, param: &str) -> Result<String> {
     let (_, setting, part) = described(scene, thing, param)?;
     Ok(match part {
         Some(i) => {

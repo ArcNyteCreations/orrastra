@@ -16,9 +16,16 @@ pub struct Table<T> {
     next: u64,
 }
 
-struct Entry<T> {
-    place: u64,
-    what: Arc<T>,
+pub(crate) struct Entry<T> {
+    pub place: u64,
+    pub what: Arc<T>,
+}
+
+impl<T> Entry<T> {
+    /// Whether it is the very same, in the same place.
+    pub fn same(&self, other: &Entry<T>) -> bool {
+        self.place == other.place && Arc::ptr_eq(&self.what, &other.what)
+    }
 }
 
 impl<T> Clone for Entry<T> {
@@ -73,6 +80,45 @@ impl<T> Table<T> {
         };
         let what = what.into();
         self.all.insert_cow(name, Entry { place, what });
+    }
+
+    pub(crate) fn entry(&self, name: &str) -> Option<&Entry<T>> {
+        self.all.get(name)
+    }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&Name, &Entry<T>)> {
+        self.all.into_iter()
+    }
+
+    /// Puts something at a place in the order, or takes it away.
+    pub(crate) fn put(&mut self, name: &str, what: Option<(u64, T)>) {
+        let Some((place, what)) = what else {
+            self.all.remove_cow(name);
+            return;
+        };
+        self.next = self.next.max(place);
+        let (name, what) = (self.name(name).cloned().unwrap_or_else(|| name.into()), Arc::new(what));
+        self.all.insert_cow(name, Entry { place, what });
+    }
+
+    /// The places of all, in order.
+    pub(crate) fn numbers(&self) -> Vec<u64> {
+        let mut all: Vec<u64> = self.all.into_iter().map(|(_, e)| e.place).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Gives them other places, in the order they have.
+    pub(crate) fn number(&mut self, places: &[u64]) {
+        let all: Vec<(Name, Arc<T>)> = self
+            .in_order()
+            .into_iter()
+            .map(|(n, t)| (n.clone(), t.clone()))
+            .collect();
+        self.next = places.last().copied().unwrap_or(0);
+        for ((name, what), place) in all.into_iter().zip(places) {
+            self.all.insert_cow(name, Entry { place: *place, what });
+        }
     }
 
     /// Changes many at once, which is far quicker than one after the other. `how` says None for one that stays as it is.

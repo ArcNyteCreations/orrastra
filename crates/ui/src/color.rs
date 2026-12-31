@@ -191,7 +191,16 @@ impl Ui {
             return new;
         }
         let by = self.in_window(r);
-        if let Some(rgb) = self.unzoomed(|ui| ui.mix(by, &mut m, [low, high])) {
+        let (rgb, said) = self.unzoomed(|ui| ui.mix(by, &mut m, how));
+        if let Some((number, text)) = said {
+            self.shut();
+            return Some(Change {
+                what: What::Says(text),
+                drag: None,
+                also: vec![number],
+            });
+        }
+        if let Some(rgb) = rgb {
             m.now = fit(rgb);
             new = Some(whole(rgb, Some(m.number)));
         }
@@ -200,7 +209,8 @@ impl Ui {
     }
 
     /// The picker itself, in the points of the window.
-    fn mix(&mut self, by: Rect, m: &mut Mixing, [low, high]: [f64; 2]) -> Option<Rgb> {
+    fn mix(&mut self, by: Rect, m: &mut Mixing, of: &Numeric) -> (Option<Rgb>, Option<(Id, String)>) {
+        let (low, high) = (of.low, of.high);
         let [ww, wh] = self.input.size;
         let x = (by.right() - WIDE).clamp(4.0, (ww - WIDE - 4.0).max(4.0));
         let below = by.bottom() + 4.0;
@@ -212,7 +222,7 @@ impl Ui {
         let y = if below + tall > wh { by.y - tall - 4.0 } else { below };
         let area = rect(x, y.clamp(4.0, (wh - tall - 4.0).max(4.0)), WIDE, tall);
         let id = m.id;
-        let mut new = None;
+        let (mut new, mut said) = (None, None);
         self.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(10.0);
@@ -303,6 +313,7 @@ impl Ui {
                 unit: Unit::plain(unit),
                 mixed: false,
                 off: None,
+                says: of.says.filter(|_| name == 0),
                 name: None,
                 along: &[],
                 group: None,
@@ -326,6 +337,10 @@ impl Ui {
                         Some(What::Times(by)) => Some(x * by),
                         Some(What::Row(all)) if kind == 0 && all.len() == 3 => {
                             new = Some([all[0], all[1], all[2]]);
+                            None
+                        }
+                        Some(What::Says(text)) => {
+                            said = Some((id.and(name), text));
                             None
                         }
                         _ => None,
@@ -360,7 +375,7 @@ impl Ui {
                 row.left(5.0);
             }
         });
-        new
+        (new, said)
     }
 
     /// What the clipboard held, for the field that asked for it with [`Ui::paste_into`].

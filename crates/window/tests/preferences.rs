@@ -189,6 +189,7 @@ fn menus_go_by_drag_by_arrows_and_by_letters() {
 
     // a right click in the view is about what is under the mouse
     right_click(&mut s, [300.0, 700.0]);
+    s.until(|_| true); // what is under the mouse is found beside the window
     s.click_on("Select All");
 }
 

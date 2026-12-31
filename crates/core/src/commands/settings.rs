@@ -10,6 +10,7 @@ use orrastra_scene::{
     object_settings, unit_settings,
 };
 
+use super::expressions::is_said;
 use super::{Args, Command, Run, maybe, objects, one_of, plain, switch, text};
 use crate::edit::checked;
 use crate::keyed::Keyed;
@@ -210,7 +211,7 @@ pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option
 }
 
 /// The input that names what the settings are of: one, or a list.
-fn owners(args: &Args, input: &str) -> Result<Vec<Name>> {
+pub(super) fn owners(args: &Args, input: &str) -> Result<Vec<Name>> {
     let all = match args.0.get(input) {
         Some(Value::Text(one)) if !one.is_empty() => vec![one.clone()],
         Some(Value::List(_)) => args.given(input)?.unwrap_or_default(),
@@ -220,7 +221,7 @@ fn owners(args: &Args, input: &str) -> Result<Vec<Name>> {
     Ok(all)
 }
 
-fn params(args: &Args) -> Result<Vec<Name>> {
+pub(super) fn params(args: &Args) -> Result<Vec<Name>> {
     let all = args.given("param")?.unwrap_or_default();
     ensure!(!all.is_empty(), "Which setting?");
     Ok(all)
@@ -449,7 +450,7 @@ fn set_reaching(edit: &mut Edit, id: &Name, task: &Task, over: bool) -> Result<b
         &edit.label(id),
         &s.name,
         object.locked(setting) && !over,
-        object.has_expression(setting),
+        is_said(object.all(), s, setting, task.channel.as_deref()),
     )?;
     let now = Keyed::get(&object, &edit.state.scene, setting).unwrap_or_else(|| s.default.clone());
     let (new, stopped) = task.of(s, &now)?;
@@ -469,7 +470,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
         &label,
         &s.name,
         object.locked(setting) && !over,
-        object.has_expression(setting),
+        is_said(object.all(), s, setting, task.channel.as_deref()),
     )?;
     if sizes {
         return set_size(scene, &label, object, task);
@@ -548,7 +549,7 @@ fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -
         &kind.name,
         &s.name,
         node.locked(&s.id) && !over,
-        node.has_expression(&s.id),
+        is_said(node.all(), s, &s.id, task.channel.as_deref()),
     )?;
     let now = node.setting(&s.id).unwrap_or(&s.default).clone();
     let (new, stopped) = task.of(s, &now)?;
@@ -559,7 +560,7 @@ fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -
 }
 
 /// The node that is named, and the same step in the shapes of the objects, each once. And how many of these have none.
-fn alike_nodes(edit: &Edit, args: &Args) -> Result<(Vec<Name>, usize)> {
+pub(super) fn alike_nodes(edit: &Edit, args: &Args) -> Result<(Vec<Name>, usize)> {
     let node = owners(args, "node")?.remove(0);
     let Some(objects) = args.given("objects")? else {
         return Ok((vec![node], 0));

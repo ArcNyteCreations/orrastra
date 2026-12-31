@@ -6,10 +6,11 @@ mod works;
 
 use std::time::{Duration, Instant};
 
-use orrastra_nodes::Wrong;
-use orrastra_scene::{Scene, Value};
+use orrastra_jobs::Urgency;
+use orrastra_nodes::{Time, Wrong};
+use orrastra_scene::{Node, Scene, Value};
 
-use works::{Works, bytes, geometry, node, wire};
+use works::{Works, bytes, geometry, node, want, wire};
 
 /// Each piece of a grid and a line goes up twice by `up`. The zone goes from `a` to `b`, the one inside from `c` to `d`.
 fn zones(scene: &mut Scene, from: &str, up: f64) {
@@ -184,4 +185,58 @@ fn what_would_never_end_or_fill_the_memory_is_refused_in_words() {
     let results = works.work(&scene, ["it", "a"]);
     assert!(matches!(&results.wrong["it"], Wrong::Failed(why) if why.contains("more than 100,000 nodes")));
     assert!(matches!(&results.wrong["a"], Wrong::Failed(why) if why.contains("is the most")));
+}
+
+/// A node inside reads its neighbor there, which gets its setting from outside, by an expression too.
+#[test]
+fn expressions_reach_into_assets_and_out() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let say = |scene: &mut Scene, id: &str, channel: &str, text: &str| {
+        let mut node = Node::clone(scene.nodes().get(id).unwrap());
+        node.put(
+            "expr",
+            Value::Map([(channel.into(), text.into())].into_iter().collect()),
+        );
+        scene.set_node(id, node);
+    };
+    let mut inner = Scene::new();
+    node(&mut inner, "base", "value_position_set", []);
+    node(&mut inner, "lift", "value_position_set", []);
+    wire(&mut inner, "base.geometry", "lift.geometry");
+    say(&mut inner, "lift", "offset.z", "ch('base.offset.z') * 10 + F");
+    let part = asset("part", &inner, "base.geometry", "lift.geometry", "base.offset");
+    let mut scene = with_assets(things(), &[("part", part)]);
+    // it has the name of the one inside, and is another one
+    node(
+        &mut scene,
+        "base",
+        "value_position_set",
+        [("offset", [0.0, 0.0, 1.0].into())],
+    );
+    for id in ["it", "other"] {
+        node(&mut scene, id, "asset.part", []);
+        wire(&mut scene, "line.geometry", &format!("{id}.geometry"));
+    }
+    say(&mut scene, "it", "up.z", "ch('base.offset.z') + 1");
+    let at = |scene: &Scene, id: &str, frame: f64| {
+        let time = Time { frame, fps: 24.0 };
+        let results = works.ask_at(scene, time, vec![want(id)], Urgency::View);
+        let made = geometry(&results, id);
+        made.points.get("P").unwrap().all::<f32>().unwrap()[2]
+    };
+    let rest = at(&scene, "line", 0.0);
+    assert_eq!([0.0, 5.0].map(|f| at(&scene, "it", f) - rest), [22.0, 27.0]);
+    assert_eq!([0.0, 5.0].map(|f| at(&scene, "other", f) - rest), [0.0, 5.0]);
+    node(
+        &mut scene,
+        "base",
+        "value_position_set",
+        [("offset", [0.0, 0.0, 2.0].into())],
+    );
+    assert_eq!([5.0, 0.0].map(|f| at(&scene, "it", f) - rest), [38.0, 33.0]);
+    // what is outside can read a setting of the asset
+    node(&mut scene, "after", "value_position_set", []);
+    wire(&mut scene, "line.geometry", "after.geometry");
+    say(&mut scene, "after", "offset.z", "ch('it.up.z')");
+    assert_eq!(at(&scene, "after", 0.0) - rest, 3.0);
 }

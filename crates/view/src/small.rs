@@ -8,7 +8,7 @@ use anyhow::Result;
 use orrastra_field::Gauge;
 use orrastra_jobs::Job;
 use orrastra_nodes::Data;
-use orrastra_scene::{Matrix, V3};
+use orrastra_scene::{Frames, Matrix, V3};
 
 use crate::Surfaces;
 use crate::parts::{Bodies, Part, Parts, Source, source_of};
@@ -141,8 +141,10 @@ fn alone(shape: Bodies) -> Arc<Part> {
         node: "".into(),
         place: Matrix::moved([0.0; 3]),
         back: Matrix::moved([0.0; 3]),
+        origin: [0.0; 3],
         shape: Arc::new(shape),
         color: [1.0; 3],
         selectable: true,
+        frames: Frames::ALL,
     })
 }

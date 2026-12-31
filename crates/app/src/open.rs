@@ -40,6 +40,7 @@ pub struct Shared {
     /// The card of the main window, and which others there are.
     pub cards: Cards,
     pub player: Option<Player>,
+    pub trial_failed: bool,
 }
 
 pub struct Open {
@@ -74,7 +75,8 @@ fn screen(monitor: &MonitorHandle) -> (Rect, f32) {
 
 fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) -> WindowAttributes {
     let look = Window::default_attributes().with_title("Orrastra").with_visible(false); // a screen reader has to know it before it is seen
-    if trial {
+    // tests/killed.rs asks for the versions, and not for how fast it is
+    if trial && std::env::var_os("ORRASTRA_TELL_VERSIONS").is_none() {
         // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
         return look.with_inner_size(TARGET).with_max_inner_size(TARGET);
     }
@@ -119,6 +121,10 @@ impl Open {
         let window = Arc::new(events.create_window(attributes(events, number, spot, trial))?);
         #[cfg(windows)]
         crate::devices::open(&window);
+        #[cfg(windows)]
+        if number == 0 {
+            crate::shutdown::watch(&window, all.inside.desk());
+        }
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, all.to.clone());
         if number == 0 {
             all.clipboard = Some(Clipboard::open(&window, all.to.clone()));
@@ -207,8 +213,10 @@ impl Open {
                 all.player = Some(Player::new(None));
             }
             if let Some(player) = all.player.as_mut().filter(|_| all.clocks.started()) {
-                if let Some(report) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {
+                if let Some(ended) = player.play(&mut all.inside, &mut self.hands, &mut all.clocks) {
                     all.player = None;
+                    all.trial_failed = ended.is_err();
+                    let report = ended.unwrap_or_else(|why| format!("{why:#}"));
                     println!("{report}");
                     all.inside.report(report);
                 }

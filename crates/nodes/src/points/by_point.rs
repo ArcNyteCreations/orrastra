@@ -4,7 +4,7 @@
 use std::array::from_fn;
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_geometry::noise::{curl, noise, rand};
+use orrastra_geometry::noise::{SEEDS, curl, noise, rand};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Loaded};
 
 use super::{code, group, named};
@@ -254,11 +254,13 @@ fn make_noise(call: &Call) -> Result<Vec<Data>> {
     let reads: Vec<&Read> = [&place].into_iter().chain(&old).collect();
     worked(call, geometry, name, want, &reads, move |rows| {
         let p = from_fn(|k| rows[0][k] / wide);
-        let noise = |k: f32| noise(p, time, octaves, seed + k);
         let made = match &*kind {
             "swirl" => curl(p, time, octaves, seed),
-            "vector" => [noise(0.0), noise(101.0), noise(202.0)],
-            _ => [noise(0.0); 3],
+            "vector" => {
+                let seeds = SEEDS.map(|more| [seed + more]);
+                noise(p.map(|x| [x]), [time], [octaves], seeds).map(|[x]| x)
+            }
+            _ => [noise(p.map(|x| [x]), [time], [octaves], [[seed]])[0][0]; 3],
         };
         let of = |k: usize| strength * made.get(k).copied().unwrap_or(made[0]);
         from_fn(|k| {

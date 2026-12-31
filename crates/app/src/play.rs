@@ -2,7 +2,9 @@
 //! Plays the speed trial: moves the mouse and presses keys as a person would, from the same place winit's events come in.
 
 use std::f32::consts::TAU;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use anyhow::{Result, anyhow};
 use orrastra_core::{Clocks, Editor, Part, Seen, Trial};
 use orrastra_ui::{Button, Event, Rect, Stroke};
 use orrastra_window::Window;
@@ -18,6 +20,10 @@ pub struct Player {
     typed: u32,
     held: Option<Button>,
     asked: bool,
+    /// Which opened scene was there before the one that is being opened. The rest is worth nothing without that one.
+    before: Option<u64>,
+    /// Prints which version of the scene is there at each picture, for tests/killed.rs.
+    tells: bool,
 }
 
 impl Player {
@@ -29,16 +35,31 @@ impl Player {
             typed: 0,
             held: None,
             asked: false,
+            before: None,
+            tells: std::env::var_os("ORRASTRA_TELL_VERSIONS").is_some(),
         }
     }
 
-    /// Does the next bit. Gives the report when all is done.
-    pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
-        let Some((part, t)) = self.trial.now(clocks, window.desk().performance()) else {
+    /// Does the next bit. Gives the report when all is done, or why it stopped before that.
+    pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<Result<String>> {
+        let desk = window.desk();
+        if self.tells {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            println!("at {} version {}", now.as_millis(), desk.now().version);
+        }
+        let opens = self.before == Some(desk.now().opened);
+        let goes_on = opens && (desk.behind() || !desk.jobs().now().is_empty());
+        let Some((part, t)) = self.trial.now(clocks, goes_on, desk.performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
-            return Some(self.trial.report());
+            return Some(Ok(self.trial.report()));
         };
         if self.part != Some(part) {
+            if opens {
+                self.let_go(hands);
+                let why = desk.notice().map(|n| format!(": {}", n.text)).unwrap_or_default();
+                return Some(Err(anyhow!("The trial stopped, because its scene did not open{why}")));
+            }
+            self.before = None;
             self.begin(part, window, hands);
             (self.part, self.typed, self.asked) = (Some(part), 0, false);
             return None; // the window shows what is new before a hand reaches for it
@@ -55,7 +76,9 @@ impl Player {
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
                 let [x, y] = number.middle();
-                self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);
+                // pressed in the middle: it may be three numbers in a row, with a gap beside the middle one
+                let by = self.held.map_or(0.0, |_| (t * 4.0 * TAU).sin() * 60.0);
+                self.hold(hands, Button::Left, [x + by, y]);
             }
             Part::Type => {
                 if !std::mem::replace(&mut self.asked, true) {
@@ -80,15 +103,21 @@ impl Player {
     }
 
     fn begin(&mut self, part: Part, window: &mut Window, hands: &mut Hands) {
-        self.release(hands);
+        self.let_go(hands);
+        if self.part == Some(Part::Type) {
+            key(hands, "Escape"); // the field. While a scene opens, it would stop that
+        }
         let desk = window.desk().clone();
         window.show(Editor::Nodes, part == Part::PanNodes);
         let look = window.look();
         match part {
-            Part::Open | Part::Type => match &self.scene {
-                Some(file) => desk.run("load_scene", [("path", file.as_str().into())]),
-                None => desk.run("open_practice", []),
-            },
+            Part::Open | Part::Type => {
+                self.before = Some(desk.now().opened);
+                match &self.scene {
+                    Some(file) => desk.run("load_scene", [("path", file.as_str().into())]),
+                    None => desk.run("open_practice", []),
+                }
+            }
             Part::PanNodes => look.nodes_seen = Some(Seen::All),
             Part::Turn => look.frame = Some(Seen::All),
             Part::Close => look.view_mut().camera.distance *= 0.3,
@@ -122,11 +151,6 @@ impl Player {
             hands.add(Event::Release(button));
         }
     }
-
-    fn release(&mut self, hands: &mut Hands) {
-        self.let_go(hands);
-        key(hands, "Escape"); // whatever is being typed
-    }
 }
 
 fn key(hands: &mut Hands, name: &str) {
@@ -134,4 +158,44 @@ fn key(hands: &mut Hands, name: &str) {
         key: name.into(),
         ..Stroke::default()
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use orrastra_core::Desk;
+
+    use super::*;
+
+    /// Plays until this is so, or the trial ends.
+    fn play(scene: Option<String>, until: impl Fn(&Desk) -> bool) -> Option<Result<String>> {
+        let mut window = Window::new(Desk::open(|| {}));
+        let (mut hands, mut clocks) = (Hands::default(), Clocks::start(|| {}));
+        let (mut player, began) = (Player::new(scene), Instant::now());
+        while !until(window.desk()) {
+            assert!(began.elapsed() < Duration::from_secs(60), "it never came");
+            let ended = player.play(&mut window, &mut hands, &mut clocks);
+            if ended.is_some() {
+                return ended;
+            }
+            loop {
+                let input = hands.input([1440, 810], 1.0, began.elapsed().as_secs_f64());
+                window.picture_in(0, input);
+                if !hands.more() {
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_trial_plays_with_its_scene_or_says_why_not() {
+        let opened = |desk: &Desk| desk.now().scene.objects().len() > 2000;
+        assert!(play(None, opened).is_none(), "the hall opens");
+        let why = play(Some("nowhere.orrastra".into()), |_| false).unwrap().unwrap_err();
+        let why = why.to_string();
+        assert!(why.contains("did not open") && why.contains("nowhere"), "{why}");
+    }
 }

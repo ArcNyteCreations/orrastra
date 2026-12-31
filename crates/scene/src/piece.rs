@@ -453,6 +453,11 @@ fn setting(channel: &str, how: How) -> Option<String> {
 
 /// An expression where `ch("table.size.x")` looks at something else. None when all stays.
 fn looked_at(text: &str, how: How) -> Option<String> {
+    replace_names(text, &mut |channel| setting(channel, how))
+}
+
+/// An expression with other names in its `ch("...")`: what `how` gives for each. None when all stay.
+pub fn replace_names(text: &str, how: &mut dyn FnMut(&str) -> Option<String>) -> Option<String> {
     let (mut new, mut rest, mut any) = (String::new(), text, false);
     while let Some(at) = rest.find("ch(") {
         let (before, after) = rest.split_at(at + 3);
@@ -467,7 +472,7 @@ fn looked_at(text: &str, how: How) -> Option<String> {
             continue;
         };
         let channel = &rest[skipped..skipped + end];
-        if let Some(other) = setting(channel, how) {
+        if let Some(other) = how(channel) {
             any = true;
             new.push_str(&rest[..skipped]);
             new.push_str(&other);
