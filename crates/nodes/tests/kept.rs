@@ -211,6 +211,7 @@ fn two_share_the_folder_and_go_on_without_it() {
 
     for turn in 0..2 {
         fs::remove_dir_all(folder.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(1100)); // they look into the folder once a second
         for works in [&one, &other] {
             assert!(ask(works, &scene) == right, "turn {turn}");
         }
