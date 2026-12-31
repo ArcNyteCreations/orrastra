@@ -275,7 +275,7 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                 ..switch(
                     "drag_threshold",
                     "Drag Threshold",
-                    "How far the mouse goes with a button down before it is a drag and no click. More helps an unsteady hand or a pen",
+                    "How far the mouse goes with a button down before a click is a drag. More helps an unsteady hand or a pen",
                     true,
                 )
             },
