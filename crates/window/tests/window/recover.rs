@@ -83,7 +83,7 @@ fn what_a_crash_left_is_offered_and_opened() {
     assert_eq!(s.window.look().view().camera.distance, 3.0);
     assert_eq!(s.window.look().time, Some(12.0));
     assert!(s.now().changed());
-    assert_eq!(s.window.title(), "*untitled - Orrastra");
+    assert_eq!(s.window.title(0), "*untitled - Orrastra");
 
     // what was put away is in the list, and is deleted with a second click
     s.click_on("File");

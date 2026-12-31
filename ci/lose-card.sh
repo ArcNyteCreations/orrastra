@@ -32,7 +32,7 @@ seen() {
 # Whether the cube is on the screen: its light front is where the search and the empty view are dark.
 cube() {
     seen > /dev/null
-    [ "$(tail -c $((900 * 600 * 4)) "$work/seen" | od -An -tu1 -j $(((314 * 900 + 271) * 4)) -N 1)" -gt 90 ]
+    [ "$(tail -c $((900 * 600 * 4)) "$work/seen" | od -An -tu1 -j $(((323 * 900 + 300) * 4)) -N 1)" -gt 90 ]
 }
 
 # Waits until it looks like that.

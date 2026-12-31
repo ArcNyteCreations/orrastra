@@ -36,6 +36,11 @@ impl Ui {
             () => (t::BUTTON, t::BUTTON_EDGE),
         };
         self.framed(r, ground, edge, t::RADIUS);
+        if on {
+            // seen without its color too
+            let line = rect(r.x + r.w * 0.25, r.bottom() - 4.0, r.w * 0.5, 2.0);
+            self.fill(line, t::AMBER, 1.0);
+        }
     }
 
     pub fn button(&mut self, id: Id, r: Rect, label: &str, on: bool) -> bool {
@@ -147,7 +152,9 @@ impl Ui {
         let shown: Vec<Item> = some.iter().map(|i| all[*i].clone()).collect();
         let chosen = self.lines(id, &shown, true).map(|i| some[i]);
         if let Some(popup) = &mut self.popup {
-            popup.over = popup.over.and_then(|i| some.get(i).copied());
+            for line in [&mut popup.over, &mut popup.lit] {
+                *line = line.and_then(|i| some.get(i).copied());
+            }
         }
         chosen
     }
@@ -199,6 +206,7 @@ impl Ui {
                 self.scroll_to(id.and("menu"), seen, y, y + t::ROW + 6.0);
             }
         }
+        let mut lit_line = None;
         let mut chosen = row
             .or((find && !all.is_empty()).then_some(0))
             .filter(|_| self.key("Return"));
@@ -239,6 +247,7 @@ impl Ui {
                         }
                         let lit = (over || row == Some(i)) && item.off.is_none();
                         if lit {
+                            lit_line = Some(i);
                             ui.fill(r, t::ROW_PICKED, t::RADIUS);
                         }
                         let color = if item.off.is_some() { t::TEXT_OFF } else { t::TEXT };
@@ -260,6 +269,9 @@ impl Ui {
                         }
                         ui.say(me, Role::MenuItem, item.text, r, |n| {
                             n.add_action(Action::Click);
+                            if let Some(on) = item.on {
+                                n.set_toggled(on.into());
+                            }
                             if item.off.is_some() {
                                 n.set_disabled();
                             }
@@ -272,7 +284,8 @@ impl Ui {
             });
         });
         if let Some(popup) = &mut self.popup {
-            (popup.row, popup.over, popup.is_menu) = (row, under, true);
+            (popup.row, popup.lit) = (row, lit_line);
+            (popup.over, popup.is_menu) = (under, true);
             popup.by_hold = by_hold.filter(|b| !self.released[*b as usize]);
         }
         if chosen.is_some() {
@@ -348,20 +361,5 @@ impl Ui {
     pub fn scroll_to(&mut self, id: Id, r: Rect, from: f32, to: f32) {
         let by = self.scrolls.entry(id).or_default();
         *by = by.min(from).max(to - r.h);
-    }
-
-    /// The gap between two parts: drag it. Gives how far.
-    pub fn split(&mut self, id: Id, r: Rect, wide: bool) -> f32 {
-        let touch = self.touch(id, r);
-        if touch.hover || touch.down {
-            self.asks.cursor = if wide { Cursor::Wide } else { Cursor::Tall };
-            let thin = if wide { r.center(2.0, r.h) } else { r.center(r.w, 2.0) };
-            self.fill(thin, t::AMBER, 1.0);
-        }
-        if touch.down && !touch.pressed {
-            self.moved()[usize::from(!wide)]
-        } else {
-            0.0
-        }
     }
 }

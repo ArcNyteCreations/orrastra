@@ -117,7 +117,7 @@ impl Inside {
                 .objects()
                 .get(object)
                 .map_or(0, |o| o.constraints().count());
-            self.adding = Some((object.clone(), has));
+            self.sheet.adding = Some((object.clone(), has));
             self.desk.run(
                 "add_constraint",
                 [("object", Value::Text(object.clone())), ("type", kinds[i].id.into())],

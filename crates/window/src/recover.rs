@@ -40,9 +40,9 @@ pub(crate) struct Recover {
 }
 
 impl Recover {
-    /// Those the window shows, and the one it would like of the 3D view.
-    pub fn thumbnails(&mut self) -> (Vec<Arc<Thumbnail>>, Option<Arc<Wanted>>) {
-        let wanted = self.wanted.as_ref().map(|w| &w.0).filter(|w| w.is_open());
+    /// Those the window shows, and the one it would like of its 3D view, when it has one.
+    pub fn thumbnails(&mut self, has_view: bool) -> (Vec<Arc<Thumbnail>>, Option<Arc<Wanted>>) {
+        let wanted = self.wanted.as_ref().map(|w| &w.0).filter(|w| has_view && w.is_open());
         (std::mem::take(&mut self.shows), wanted.cloned())
     }
 }

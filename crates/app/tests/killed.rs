@@ -86,8 +86,13 @@ fn kill_once(wait: Duration) {
     child.wait().unwrap();
 
     let kept = last_version(home.path());
-    let missed = said().into_iter().find(|[_, version]| *version > kept);
-    let lost = missed.map_or(0, |[when, _]| killed.saturating_sub(when));
+    // from when it was last seen: a drag that is taken back goes back to an older version
+    let said = said();
+    let missed = match said.iter().rposition(|[_, version]| *version == kept) {
+        Some(last) => said.get(last + 1),
+        None => said.iter().find(|[_, version]| *version > kept),
+    };
+    let lost = missed.map_or(0, |[when, _]| killed.saturating_sub(*when));
     println!("killed after {wait:?} of dragging: version {kept} was kept, {lost} ms are lost");
     assert!(lost <= 1000, "{lost} ms are lost");
 
