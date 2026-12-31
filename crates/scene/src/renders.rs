@@ -329,6 +329,112 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             "Render File",
             one("note", "Note", "Goes into the files too", "", Kind::Text, "".into()),
         ),
+        (
+            "Render Words",
+            switch(
+                "burn_in",
+                "Burn In",
+                "Writes the words below into the picture itself, at the bottom. An EXR stays clean: its PNG and a video made of it get them. \
+                 A region without Crop to Region gets none",
+                false,
+            ),
+        ),
+        (
+            "Render Words",
+            one(
+                "burn_what",
+                "Words",
+                "Which, in this order: scene, date, time, frame, camera, lens, focus, size, samples, seconds, note",
+                "",
+                Kind::Text,
+                "scene frame camera lens".into(),
+            ),
+        ),
+        (
+            "Render Words",
+            one(
+                "burn_size",
+                "Letter Size",
+                "Of the picture's height",
+                "%",
+                number([0.5, 20.0], [1.0, 6.0], 0.1, 1),
+                2.4.into(),
+            ),
+        ),
+        (
+            "Render Words",
+            switch(
+                "burn_back",
+                "Dark Behind",
+                "The words stand on a dark box, so they can be read on anything",
+                true,
+            ),
+        ),
+        (
+            "Render Video",
+            switch(
+                "video",
+                "Make a Video",
+                "The pictures of an animation become a video too, once all are there. They stay, and Render > Make Video makes another one of them at any time",
+                false,
+            ),
+        ),
+        (
+            "Render Video",
+            one(
+                "video_file",
+                "Video File",
+                "Empty: beside the pictures, with their name. Takes the same words in braces as Render File",
+                "",
+                Kind::Text,
+                "".into(),
+            ),
+        ),
+        (
+            "Render Video",
+            one(
+                "video_codec",
+                "Video Codec",
+                "h264 is small and plays everywhere (.mp4). prores and dnxhr are for editing programs (.mov). prores_4444 also keeps what is see-through. \
+                 ffv1 loses nothing (.mkv)",
+                "",
+                words(&["h264", "prores", "prores_4444", "dnxhr", "ffv1"]),
+                "h264".into(),
+            ),
+        ),
+        (
+            "Render Video",
+            one(
+                "video_quality",
+                "Video Quality",
+                "Of h264: 100 is a large file that hardly loses anything. The others have the quality they are made for",
+                "",
+                number([0.0, 100.0], [40.0, 100.0], 1.0, 0),
+                80.into(),
+            ),
+        ),
+        (
+            "Render Video",
+            one(
+                "video_keys",
+                "Keyframe Interval",
+                "Of h264: so many frames from one whole picture to the next. 1 is the quickest to scrub through, more makes a smaller file",
+                "",
+                number([1.0, 1000.0], [1.0, 48.0], 1.0, 0),
+                12.into(),
+            ),
+        ),
+        (
+            "Render Video",
+            one(
+                "video_sound",
+                "Sound",
+                "A sound file that goes into the video. It begins with the first frame of the scene",
+                "",
+                Kind::Text,
+                "".into(),
+            ),
+        ),
     ]
 });
 

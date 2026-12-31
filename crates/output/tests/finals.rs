@@ -125,6 +125,8 @@ fn ask(home: &Path, id: &str, scene: &Scene, frames: &[i64], output: &str, every
         frames: frames.into(),
         still: frames.len() == 1,
         output: home.join(output),
+        renders: true,
+        video: None,
         card: "".into(),
         limits: [1 << 30, 1 << 30],
         servers: Arc::new([]),
@@ -236,6 +238,7 @@ fn window_goes(home: &Path) {
         ("height", 18.into()),
         ("spp", 1.into()),
         ("output", "out/{scene}_####.png".into()),
+        ("video", true.into()),
     ];
     let mut scene = scene(&settings);
     let last = 40;
@@ -269,7 +272,8 @@ fn window_goes(home: &Path) {
     assert_eq!((one.now.stage, one.now.done), (Stage::Done, last), "{one:?}");
     assert!(one.now.why.contains("The script Bad failed"), "{one:?}");
     until(home, "the word that it is done", || {
-        desk.messages().iter().any(|m| m.text.contains("40 pictures"))
+        let said = |m: &str| m.contains("40 pictures") && m.contains("shot.mp4");
+        desk.messages().iter().any(|m| said(&m.text))
     });
     desk.close();
     let picture = |frame: usize| read(home.join(format!("out/shot_{frame:04}.png")));
@@ -283,7 +287,11 @@ fn window_goes(home: &Path) {
     assert!(middle.0 != middle.1, "the ball is there: {middle:?}");
     let all: std::collections::HashSet<_> = (1..=last).map(picture).collect();
     assert_eq!(all.len(), last, "each frame has its own picture");
-    assert_eq!(fs::read_dir(home.join("out")).unwrap().count(), last);
+    assert_eq!(
+        fs::read_dir(home.join("out")).unwrap().count(),
+        last + 1,
+        "and the video"
+    );
 }
 
 fn paused(home: &Path) {

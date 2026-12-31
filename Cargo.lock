@@ -2932,6 +2932,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-view",
  "png",
+ "swash",
  "tempfile",
  "tiff 0.10.3",
  "windows-sys 0.61.2",

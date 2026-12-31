@@ -59,8 +59,8 @@ pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start,
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
-    Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, Wanted, Wish, apart, file_of, frames_in,
-    is_full, long, output_now,
+    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
+    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};

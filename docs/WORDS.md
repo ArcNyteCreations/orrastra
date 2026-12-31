@@ -82,6 +82,8 @@ wrong way costs a reader more than no name at all.
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |

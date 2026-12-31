@@ -162,16 +162,9 @@ fn work_out(
     let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
-        let mut surfaces = known;
-        loop {
-            let old = Parts::for_renders();
-            let parts = Parts::of(&scene, version, time, &results, &surfaces, &old, &bench)?;
-            // a view shows what is ready so far, and a render needs all of it
-            if !surfaces.lack(&parts, true) {
-                return Ok((parts.subject(&scene)?, surfaces));
-            }
-            surfaces = Arc::new(surfaces.more(&parts, &bench)?);
-        }
+        let old = Parts::for_renders();
+        let (parts, surfaces) = Parts::whole(&scene, version, time, &results, known, &old, &bench)?;
+        Ok((parts.subject(&scene)?, surfaces))
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);

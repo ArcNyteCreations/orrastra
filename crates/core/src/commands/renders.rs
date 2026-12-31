@@ -7,7 +7,7 @@ use orrastra_scene::{Kind, Map, Name, Object, Scene, Setting, Value, render_sett
 
 use super::{Args, Command, Run, Where, maybe, number, plain, switch, text};
 use crate::edit::checked;
-use crate::finals::{Act, Wish, to_value};
+use crate::finals::{Act, VideoOf, Wish, to_value};
 use crate::look::{Opens, Task};
 use crate::python::Host;
 use crate::{Desk, Eye, Stage, State};
@@ -148,6 +148,40 @@ pub(super) fn list() -> Vec<Command> {
                 "Renders these frames into files. A script goes on at once; renders(wait=True) waits for the files",
                 outside(|d, s, a| {
                     d.render(s, vec![wish(a, false)?]);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "movie film encode ffmpeg mp4 mov prores dnxhr h264 sequence export",
+            inputs: vec![
+                maybe(text(
+                    "pictures",
+                    "Pictures",
+                    "Where they are: shots/shot_####.exr, or the name of one of them. Left out: what Render File says",
+                )),
+                maybe(text(
+                    "render",
+                    "Render",
+                    "In place of that the id of a render in the list, whose pictures are meant",
+                )),
+                maybe(setting("video_file").clone()),
+                maybe(setting("video_codec").clone()),
+                maybe(setting("video_sound").clone()),
+                switch(
+                    "anyway",
+                    "Make It Anyway",
+                    "Also when frames are missing: the picture before stays until the next one",
+                ),
+            ],
+            ..plain(
+                "make_video",
+                "Make Video...",
+                menu(0),
+                "Make a video of pictures that are rendered already, without rendering again. The pictures stay. The other settings are in the scene's \
+                 settings, under Render Video",
+                outside(|d, s, a| {
+                    d.render(s, vec![video(d, a)?]);
                     Ok(())
                 }),
             )
@@ -361,6 +395,36 @@ fn wish(args: &Args, still: bool) -> Result<Wish> {
         settings,
         anyway: args.is("anyway"),
         picked: args.is("picked"),
+        video_of: None,
+    })
+}
+
+/// A video of pictures that are there.
+fn video(desk: &Desk, args: &Args) -> Result<Wish> {
+    let mut settings = Map::default();
+    for id in ["video_file", "video_codec", "video_sound"] {
+        if let Some(value) = args.0.get(id).filter(|v| **v != Value::Null) {
+            settings.set(id, checked(setting(id), value.clone())?);
+        }
+    }
+    let of = match args.text("render") {
+        "" => VideoOf::Named(args.text("pictures").into()),
+        id => {
+            let all = desk.finals();
+            let one = all.iter().find(|f| *f.of.id == *id);
+            VideoOf::Files(
+                one.context("This render is not in the list any more")?
+                    .of
+                    .output
+                    .clone(),
+            )
+        }
+    };
+    Ok(Wish {
+        settings,
+        anyway: args.is("anyway"),
+        video_of: Some(of),
+        ..Wish::default()
     })
 }
 
