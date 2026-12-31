@@ -873,10 +873,11 @@ impl Inside {
         }
     }
 
-    /// Another one when there is something new in the results or in the frames of simulations.
+    /// Another one when there is something new in the view's results or in the frames of simulations. Not for what cards and
+    /// panels asked for: the view would be worked out again each time one of those is done.
     fn results_number(&self) -> u64 {
         let engine = self.desk.engine();
-        engine.number() + engine.runs().number()
+        engine.number_of(&["view"]) + engine.runs().number()
     }
 
     fn title(&self, window: u32) -> String {
@@ -951,8 +952,9 @@ impl Inside {
         if let Some(left) = held.filter(|left| !left.is_zero()) {
             ui.again(left.as_secs_f64());
         }
+        let both = (number, version.1 + engine.number_of(&["picked"]), version.2);
         self.told
-            .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
+            .keep_up(&self.desk, "Told", both, move |_, _| Ok(Told::of(&of.0, &of.1)));
         let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
         // while it plays each frame needs its rough ones first
         let finer = !ui.held(Button::Left) && !self.look.plays;

@@ -721,7 +721,7 @@ impl Inside {
         }
         let version = (
             self.now.version,
-            version_of((engine.number(), mine)),
+            version_of((engine.number_of(&["cards"]), mine)),
             time.frame.to_bits(),
         );
         let (of, shown, units) = (engine.clone(), cards.clone(), self.units.clone());

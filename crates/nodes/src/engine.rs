@@ -111,6 +111,8 @@ pub(crate) struct Shared {
 struct Asked {
     next: Option<Next>,
     planning: bool,
+    /// Counts how many times they were told of something new.
+    told: Arc<AtomicU64>,
 }
 
 pub(crate) struct State {
@@ -241,6 +243,8 @@ struct Who {
     changes: u64,
     /// They were told, and did not look yet.
     told: bool,
+    /// Counts how many times they were told: the one of [`Asked`].
+    tells: Arc<AtomicU64>,
     results: Arc<Results>,
 }
 
@@ -333,6 +337,14 @@ impl Engine {
         self.0.number.load(Ordering::Acquire)
     }
 
+    /// The same for what only these want: another number means that [`Engine::results`] has something new for them. Whoever works
+    /// something out of their results goes by this one, or does it again each time somebody else gets theirs. Takes no time.
+    pub fn number_of(&self, who: &[&str]) -> u64 {
+        let asked = lock(&self.0.asked);
+        let told = |who: &&str| asked.get(*who).map_or(0, |a| a.told.load(Ordering::Acquire));
+        who.iter().map(told).sum()
+    }
+
     /// The newest there is for someone. Goes through all they want, so for jobs.
     pub fn results(&self, who: &str) -> Arc<Results> {
         self.state().results(who)
@@ -366,8 +378,10 @@ impl Engine {
 
     /// Finds out what there is to do for the newest version someone asked for.
     fn plan_next(&self, name: &Name) {
-        let next = lock(&self.0.asked).get_mut(name).and_then(|a| a.next.take());
-        let Some(next) = next else { return };
+        let next = lock(&self.0.asked)
+            .get_mut(name)
+            .and_then(|a| Some((a.next.take()?, a.told.clone())));
+        let Some((next, told)) = next else { return };
         let plan = self.state().whos.get_mut(name).and_then(|who| {
             let plan = who.plan.take()?;
             who.runs = plan.runs();
@@ -394,6 +408,7 @@ impl Engine {
         if state.goes_on(name, &next.scene, next.version, next.time, &mut wants) {
             let who = state.whos.get_mut(name).expect("it goes on");
             who.plan = Some(plan);
+            who.tells = told;
             let news = who.news();
             drop(state); // the wants of before can be many, so they go after it
             if news {
@@ -402,6 +417,9 @@ impl Engine {
             return;
         }
         let (old, hurry) = state.begin(name, next.version, next.urgency, wants, plan);
+        if let Some(who) = state.whos.get_mut(name) {
+            who.tells = told;
+        }
         self.0.jobs.hurry(&hurry, next.urgency);
         self.go_on(&mut state);
         let news = state.news([name.clone()]);
@@ -1374,7 +1392,11 @@ impl Who {
     /// Counts that there is something new. Whether they have to be told.
     fn news(&mut self) -> bool {
         self.number += 1;
-        !std::mem::replace(&mut self.told, true)
+        let tell = !std::mem::replace(&mut self.told, true);
+        if tell {
+            self.tells.fetch_add(1, Ordering::AcqRel);
+        }
+        tell
     }
 
     /// Takes over the newest good results.

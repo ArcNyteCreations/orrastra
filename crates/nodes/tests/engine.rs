@@ -494,6 +494,44 @@ fn a_reason_stays_when_someone_else_asks() {
     assert!(matches!(results.wrong.get("reads"), Some(Wrong::Failed(_))));
 }
 
+/// The view is worked out from what the view asked for. When cards got their numbers, it was told too, and worked out all it shows
+/// once more for nothing: dragging a number was slower with the node editor open.
+#[test]
+fn news_for_one_is_no_news_for_another() {
+    let works = Works::new(3, 1 << 28, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "shown", "grid", []);
+    node(&mut scene, "elsewhere", "grid", []);
+    let time = Time::first(&scene);
+    let ask = |who: &str, version: u64, node: &'static str| {
+        works.engine.want(who, version, &scene, time, Urgency::View, move |_| {
+            vec![works::want(node)]
+        });
+    };
+    let done = |who: &str, version: u64| {
+        let began = Instant::now();
+        loop {
+            let results = works.engine.results(who);
+            if results.done && results.version == version && works.jobs.now().is_empty() {
+                return;
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "it never ends");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    ask("view", 1, "shown");
+    done("view", 1);
+    let (view, all) = (works.engine.number_of(&["view"]), works.engine.number());
+    assert!(view > 0);
+    ask("cards", 1, "elsewhere");
+    done("cards", 1);
+    assert!(works.engine.number_of(&["cards"]) > 0 && works.engine.number() > all);
+    assert_eq!(works.engine.number_of(&["view"]), view, "nothing came for the view");
+    ask("view", 2, "elsewhere");
+    done("view", 2);
+    assert!(works.engine.number_of(&["view"]) > view);
+}
+
 static BEGAN: AtomicU64 = AtomicU64::new(0);
 static LATER: AtomicUsize = AtomicUsize::new(0);
 
