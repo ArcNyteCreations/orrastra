@@ -191,6 +191,7 @@ jobs:
         include:
           - part: shapes
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
+            later: -- --skip the_picture_engine
           - part: window
             crates: -p orrastra-window --lib --test 'w*'
           - part: panels  # every other file of the window's tests
@@ -227,7 +228,12 @@ jobs:
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --locked --no-fail-fast ${{ matrix.crates }}  # so one run says all that Windows does otherwise
+          cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
+      - name: Test the picture engine in the view
+        if: matrix.part == 'shapes'
+        env:
+          GALLIVM_PERF: nopt  # as above; what the view itself draws is slower with it
+        run: cargo test --locked --no-fail-fast ${{ matrix.crates }} the_picture_engine
       - name: Leave only the outside code to save
         id: tidy
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' }}
@@ -256,6 +262,7 @@ jobs:
           # apart from the others: the software driver takes long for them, and twice as long on a slow machine
           - part: shapes
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view
+            later: -- --skip the_picture_engine
           - part: window tests
             crates: -p orrastra-window
           - part: tests
@@ -294,8 +301,13 @@ jobs:
       - name: Build
         id: build
         run: cargo ${{ matrix.crates && format('test --no-run {0}', matrix.crates) || 'build' }} --locked
-      - run: cargo test --locked ${{ matrix.crates }}
+      - run: cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
         if: matrix.crates
+      - name: Test the picture engine in the view
+        if: matrix.part == 'shapes'
+        env:
+          GALLIVM_PERF: nopt
+        run: cargo test --locked ${{ matrix.crates }} the_picture_engine
       - name: Resize, hide and close the window under Vulkan's checker
         if: matrix.part == 'window'
         run: |
