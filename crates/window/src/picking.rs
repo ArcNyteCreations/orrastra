@@ -674,7 +674,7 @@ impl Inside {
             Some(outline) => outline == Outline::Lasso,
             None => self.picking.by_ctrl && self.hand.boxes.is_none(),
         };
-        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls() {
+        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls(parts) {
             self.picking.start = None;
             return;
         }

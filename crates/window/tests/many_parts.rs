@@ -383,6 +383,15 @@ fn a_box_over_fifty_thousand_parts_is_quick() {
         s.step(vec![]);
         println!("a picture with {lines} marks: {:?}", began.elapsed());
     }
+    // when others are picked the marks don't go out until the new ones are worked out
+    let before = s.now().parts.clone();
+    s.window.desk().run("parts_grow", []);
+    let mut after = 0;
+    while after < 20 {
+        after += usize::from(s.now().parts.len() != before.len());
+        let [seen, hidden] = marks(&mut s).map(|all| all.len());
+        assert!(seen + hidden > pockets, "{seen} marks, {after} pictures after");
+    }
 }
 
 /// The lines of picked parts in a picture, by how long they are: those that are seen, and those that something hides.
@@ -510,4 +519,30 @@ fn what_the_shape_hides_of_an_edge_is_drawn_faint() {
     // the post is a fifth as wide as the plate
     let part = hidden / (seen + hidden);
     assert!((0.15..0.35).contains(&part), "{hidden} of {} are hidden", seen + hidden);
+}
+
+/// A part stands on a floor: a box from beside it begins on the floor's face, and is still a box.
+#[test]
+fn a_box_begins_on_what_lies_behind() {
+    let mut s = Stage::new();
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    look_at_all(&mut s);
+    s.key("Escape");
+    let cube = s.now().picked[0].clone();
+    desk.run("add_cube", []);
+    desk.run("scale", [("by", [30.0, 30.0, 0.1].into())]);
+    desk.run("move", [("by", [0.0, 0.0, -0.6].into())]);
+    desk.run("select", [("objects", Value::Text(cube.clone()))]);
+    s.until(|n| n.scene.objects().len() == 2 && *n.picked == [cube.clone()]);
+    s.key("Tab");
+    let v = view(&s);
+    let from = [v.x + 60.0, v.bottom() - 15.0];
+    s.go(from);
+    s.until(|_| true);
+    s.drag(from, [v.right() - 60.0, v.y + 80.0]);
+    s.until(|n| !n.parts.is_empty());
+    let all_on_it = s.now().parts.iter().all(|p| p.object.as_ref() == Some(&cube));
+    assert!(all_on_it && s.now().parts.len() > 10, "{}", s.now().parts.len());
 }

@@ -228,10 +228,10 @@ impl Inside {
             on: on.iter().filter_map(|o| part_of(parts, o)).cloned().collect(),
             seen: (*camera, [view.w, view.h]),
         };
-        marks.made.take_if(|m| !m.of.same_parts(&of));
+        // what was drawn stays until the new is there, or the marks would go out with each click and each change of the shape
         let known = marks.made.as_ref().is_some_and(|m| m.of.same(&of));
         if i == self.look.at && !known {
-            if turns && marks.made.is_some() {
+            if turns && marks.made.as_ref().is_some_and(|m| m.of.same_parts(&of)) {
                 ui.again(0.05); // while the view turns it stays as it was
             } else if marks.coming.is_none() {
                 let (asks, nets) = (of.clone(), self.desk.nets().clone());

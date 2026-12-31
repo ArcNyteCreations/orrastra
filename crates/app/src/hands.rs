@@ -167,6 +167,12 @@ impl Hands {
         }
     }
 
+    /// The mouse is nowhere now. False when it still counts, as with a button held down.
+    pub fn leave(&mut self) -> bool {
+        let goes = self.held.is_empty() && !self.endless.on;
+        goes && self.mouse.take().is_some()
+    }
+
     /// False when the event changes nothing.
     pub fn take(&mut self, event: WindowEvent, scale: f32) -> bool {
         match event {
@@ -176,7 +182,7 @@ impl Hands {
                         .moved([position.x as f32 / scale, position.y as f32 / scale]),
                 );
             }
-            WindowEvent::CursorLeft { .. } if self.held.is_empty() && !self.endless.on => self.mouse = None,
+            WindowEvent::CursorLeft { .. } => return self.leave(),
             WindowEvent::ModifiersChanged(keys) => self.keys = keys.state(),
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {

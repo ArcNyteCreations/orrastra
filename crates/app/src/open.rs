@@ -23,6 +23,9 @@ use crate::{What, lost, outside, registry};
 /// A 4K screen.
 const TARGET: PhysicalSize<u32> = PhysicalSize::new(3840, 2160);
 
+/// How long after Windows said wrongly that the mouse left it is looked for again.
+const LOOKS: Duration = Duration::from_millis(200);
+
 /// What all windows share.
 pub struct Shared {
     pub to: EventLoopProxy<What>,
@@ -56,6 +59,8 @@ pub struct Open {
     pub acts: bool,
     /// Make a picture then, though nothing happens.
     pub again: Option<Instant>,
+    /// Windows says that the mouse left, and it is still over the window: look again then.
+    pub looks: Option<Instant>,
     /// The window went somewhere else, or has another size.
     pub moves: bool,
     /// There is no graphics card right now, so no picture and no question can be shown.
@@ -181,6 +186,7 @@ impl Open {
             stale: true,
             acts: false,
             again: None,
+            looks: None,
             moves: false,
             waits: false,
             typing: false,
@@ -348,10 +354,28 @@ impl Open {
         self.window.scale_factor() as f32 * all.inside.size()
     }
 
+    /// Whether the mouse has gone after all, and Windows said nothing of it.
+    pub fn has_left(&mut self, now: Instant) -> bool {
+        if self.looks.is_none_or(|at| at > now) {
+            return false;
+        }
+        let is_over = crate::devices::is_over(&self.window);
+        self.looks = is_over.then_some(now + LOOKS);
+        !is_over && self.hands.leave()
+    }
+
     /// Hands on what happened to the window. True when it has something new to show.
     pub fn event(&mut self, event: winit::event::WindowEvent) -> bool {
-        if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) && crate::devices::is_over(&self.window) {
-            return false;
+        match event {
+            winit::event::WindowEvent::CursorLeft { .. } if crate::devices::is_over(&self.window) => {
+                self.looks = Some(Instant::now() + LOOKS);
+                return false;
+            }
+            // from here on Windows tells of the mouse again
+            winit::event::WindowEvent::CursorMoved { .. } | winit::event::WindowEvent::CursorLeft { .. } => {
+                self.looks = None;
+            }
+            _ => {}
         }
         let took = self.hands.take(event, self.scale);
         if took {

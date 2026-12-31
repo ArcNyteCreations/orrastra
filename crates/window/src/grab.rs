@@ -466,9 +466,11 @@ impl Inside {
         self.pick_parts(parts, how);
     }
 
-    /// A drag that begins on a part. True when it is not for a box.
-    pub(crate) fn pulls(&mut self) -> bool {
-        let part = self.grab.under_hand.take_if(|f| f.grip.is_some());
+    /// A drag that begins on a part of what the hand is at. True when it is not for a box: with anything else behind, a box begins there.
+    pub(crate) fn pulls(&mut self, parts: &Parts) -> bool {
+        let on = self.lit_objects(parts);
+        let counts = |f: &mut Found| f.grip.is_some() && on.as_ref().is_none_or(|on| on.contains(&f.object));
+        let part = self.grab.under_hand.take_if(counts);
         if part.is_some() {
             let not = "Pulling points, edges and faces is not here yet. A click picks one, a drag from beside the shape draws a box";
             self.desk.note(not);
