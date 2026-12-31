@@ -730,3 +730,36 @@ fn slow_springs_in_a_row_are_quick_far_from_the_start() {
     let took = began.elapsed();
     assert!(took.as_secs() < 10, "{took:?}");
 }
+
+/// Each frame has a trail of its own then, and all of them were kept: 750 MB for this one object.
+#[test]
+fn a_trail_whose_settings_have_keys_takes_little_memory() {
+    let mut edit = moving();
+    let cube = || ("object", "Cube".into());
+    go(
+        &mut edit,
+        0.0,
+        "add_constraint",
+        args([cube(), ("type", "spring".into())]),
+    );
+    let rule = object(&edit, "Cube").constraints().next().unwrap().id().to_owned();
+    let setting = |name: &str| ("param", format!("constraints.{rule}.{name}").as_str().into());
+    let damping = args([cube(), setting("damping"), ("value", 0.1.into())]);
+    go(&mut edit, 0.0, "set_object_param", damping);
+    for (frame, frames) in [(0.0, 100.0), (3000.0, 60.0)] {
+        let key = args([cube(), setting("frames"), ("value", frames.into())]);
+        go(&mut edit, frame, "set_key", key);
+    }
+    let cube = id(&edit, "Cube");
+    let mut played = places(&edit.state.scene, Time::default());
+    for frame in 0..=3000 {
+        played.go_to(f64::from(frame));
+        played.frame(&cube).unwrap();
+    }
+    // the most this program ever had, with the other tests: only Linux says it without more ado
+    if let Ok(says) = std::fs::read_to_string("/proc/self/status") {
+        let most = says.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+        let most: u64 = most.split_whitespace().next().unwrap().parse().unwrap();
+        assert!(most < 300 << 10, "{} MB", most >> 10);
+    }
+}

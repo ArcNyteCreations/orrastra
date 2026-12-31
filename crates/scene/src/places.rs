@@ -229,8 +229,9 @@ pub struct Places<'a> {
     objects: HashMap<(u64, &'a str), Object>,
     /// Those that no circle can be reached from.
     free: HashSet<&'a str>,
-    /// By object, constraint, the frame it was begun at and its settings, which can have keys: how something trails, frame by frame.
-    trails: HashMap<(&'a str, usize, i64, [u64; 2]), Vec<Trail>>,
+    /// By object and constraint: how something trails, frame by frame. Only the last run: with keys on its settings each frame has
+    /// one of its own, and all of them took hundreds of megabytes.
+    trails: HashMap<(&'a str, usize), Run>,
     /// By object, for those that trail.
     ready: HashMap<&'a str, Ready>,
     /// By object and constraint: what trails go after at each whole frame. Many trails go after the same.
@@ -264,6 +265,14 @@ struct Trail {
     at: [Swing; 3],
     turn: [Swing; 4],
     goal: Goal,
+}
+
+/// A trail from the frame it was begun at, with these settings.
+#[derive(Default)]
+struct Run {
+    first: i64,
+    settings: [u64; 2],
+    frames: Vec<Trail>,
 }
 
 /// A place, and a turn as a quaternion.
@@ -596,24 +605,27 @@ impl<'a> Places<'a> {
         if at <= first as f64 {
             return None; // it begins where it is
         }
-        let key = (one, i, first, spring.key());
-        let mut run = self.trails.remove(&key).unwrap_or_default();
+        let mut run = self.trails.remove(&(one, i)).unwrap_or_default();
+        if (run.first, run.settings) != (first, spring.key()) {
+            (run.first, run.settings) = (first, spring.key());
+            run.frames.clear();
+        }
         let step = spring.step(1.0);
         let mut goals = self.goals.remove(&(one, i)).unwrap_or_default();
-        for frame in first + run.len() as i64..=last {
+        for frame in first + run.frames.len() as i64..=last {
             let goal = *goals.entry(frame).or_insert_with(|| match frame as f64 {
                 frame if frame == at => goal(now),
                 frame => goal(&self.before(frame, one, i)),
             });
-            let next = match run.last() {
+            let next = match run.frames.last() {
                 Some(before) => before.on(spring, goal, 1.0, step),
                 None => Trail::begin(goal),
             };
-            run.push(next);
+            run.frames.push(next);
         }
         self.goals.insert((one, i), goals);
-        let mut trail = run[(last - first) as usize];
-        self.trails.insert(key, run);
+        let mut trail = run.frames[(last - first) as usize];
+        self.trails.insert((one, i), run);
         let left = at - last as f64;
         if left > 1e-9 {
             trail = trail.on(spring, goal(now), left, spring.step(left));
