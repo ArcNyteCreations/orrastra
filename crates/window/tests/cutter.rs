@@ -125,6 +125,20 @@ fn a_cut_is_drawn_on_a_face_and_stays_changeable() {
     s.until(|n| n.scene.nodes().len() == 1);
     assert_eq!(s.now().scene.write(), before);
 
+    // on another side it goes into that one, along its edges
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[0.5, -0.2, 0.3], [0.5, 0.2, 0.6]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    photo(&mut s, &mut camera, "cut-side-face");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let all = cuts(&s);
+    has(&all[0], "size", &[0.4, 0.3]);
+    has(&all[0], "center", &[0.5, 0.0, -0.05]);
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+
     // a circle, begun and let go of before anyone knew what is there, with a typed depth
     s.window.desk().run("undo", []);
     s.window.desk().run("redo", []);
