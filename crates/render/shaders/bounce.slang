@@ -120,6 +120,10 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
     float3 light = p.through * given_on.light * lamp.light * weigh(lamp.chance, given_on.chance);
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    // The next way is chosen before the lamp is asked: nothing of the surface, which is a lot, has to be kept while that ray is followed. It
+    // would take so much of a card's registers that all rays get slower.
+    float2 layer = chance.two(turn, WHICH_LAYER);
+    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     if (any(light > 0.0))
     {
         InterlockedAdd(e.counts.shadows, 1);
@@ -155,8 +159,6 @@ public uint shade<W : IWalk>(Engine* e, uint path, inout Path p)
         else give(e, p.pixel, sample, bounce, sum, light);
     }
 
-    float2 layer = chance.two(turn, WHICH_LAYER);
-    Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     p.through *= way.share;
     float most = max(p.through.x, max(p.through.y, p.through.z));
     bool ends = (way.straight ? p.passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
