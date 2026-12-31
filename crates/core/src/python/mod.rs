@@ -4,6 +4,7 @@
 mod data;
 mod host;
 mod log;
+mod shared;
 mod work;
 
 use std::sync::mpsc::{Receiver, Sender, channel};

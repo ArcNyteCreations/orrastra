@@ -198,13 +198,19 @@ fn a_broken_addon_or_start_script_never_stops_the_start() {
         "local/addons/later/addon.json",
         r#"{"id": "later", "name": "Later", "version": "1", "orrastra": {"from": "999"}}"#,
     );
+    put("local/addons/port/main.py", "");
+    put(
+        "local/addons/port/addon.json",
+        r#"{"id": "com1", "name": "Port", "version": "1"}"#,
+    );
     put("person/startup/1.py", "1 / 0");
     put("person/startup/2.py", "app.add_cube()");
     let desk = home.open(Start::default());
     assert_eq!(desk.now().scene.objects().len(), 1, "the second script ran");
     let said = desk.notice().unwrap().text;
-    assert!(said.contains("1.py, junk, Later."), "{said}");
+    assert!(said.contains("1.py, junk, Later, Port."), "{said}");
     assert!(logged(&desk, "It needs Orrastra 999 or newer") && logged(&desk, "ZeroDivisionError"));
+    assert!(logged(&desk, "Windows keeps that name"));
     desk.close();
 
     let desk = home.open(Start {

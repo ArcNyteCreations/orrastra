@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The numbers of a shape for a script: millions of them, so they go through a file both can see and not through the pipe.
+//! The numbers of a shape for a script: millions of them, so they go through memory both can see and not through the pipe.
 
-use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Ids};
 use orrastra_nodes::{Data, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
+use orrastra_store::Block;
 
 use super::Host;
+use super::shared::Shared;
 use crate::commands::Args;
 use crate::{Desk, Urgency};
 
@@ -24,7 +25,7 @@ const DOMAINS: [(&str, Domain); 4] = [
     ("object", Domain::Whole),
 ];
 
-/// The answer to `get_data`: a file, and how to read it.
+/// The answer to `get_data`: what the memory is called, and how to read it.
 pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> Result<Value> {
     let shape = shape(desk, scene, args, host)?;
     let (domain, name) = (args.text("domain"), args.text("attribute"));
@@ -47,13 +48,14 @@ pub(crate) fn get_data(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> 
     let rows = shape.rows(kind(domain)).many() as i64;
     let mut sides = vec![Value::Int(rows)];
     sides.extend((size > 1).then_some(Value::Int(size as i64)));
-    let path = if rows == 0 {
-        PathBuf::new()
-    } else {
-        write(column.bytes(), blocks)?
-    };
+    let mut name = String::new();
+    if rows > 0 {
+        let shared = share(desk, host, column.bytes(), blocks)?;
+        name = shared.name();
+        host.hand(shared);
+    }
     let said = [
-        ("shared file", Value::from(&*path.to_string_lossy())),
+        ("shared", Value::from(&*name)),
         ("of", of.into()),
         ("shape", Value::List(sides.into())),
     ];
@@ -183,88 +185,36 @@ pub(crate) fn sum(scene: &Scene, args: &Args) -> Result<u64> {
     Ok(hash.finish())
 }
 
-/// Writes blocks into a new file only this person can read, in memory where the system has such a place.
-fn write(long: u64, blocks: &[orrastra_store::Block]) -> Result<PathBuf> {
-    let memory = Path::new("/dev/shm");
-    if cfg!(target_os = "linux") && memory.is_dir() {
-        // a small one can be full
-        if let Ok(path) = write_in(memory, long, blocks) {
-            return Ok(path);
-        }
-    }
-    write_in(&std::env::temp_dir(), long, blocks).context("There is no room to hand over the numbers")
-}
-
-fn write_in(folder: &Path, long: u64, blocks: &[orrastra_store::Block]) -> Result<PathBuf> {
-    clean(folder);
-    let mut chance = [0; 16];
-    getrandom::fill(&mut chance).map_err(|e| anyhow!("{e}"))?;
-    let path = folder.join(format!("orrastra-data-{:032x}", u128::from_le_bytes(chance)));
-    let mut how = OpenOptions::new();
-    how.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
-    let file = how.open(&path)?;
-    let did = fill(&file, long, blocks);
-    if did.is_err() {
-        let _ = std::fs::remove_file(&path);
-    }
-    did.map(|()| path)
-}
-
-fn fill(file: &File, long: u64, blocks: &[orrastra_store::Block]) -> Result<()> {
-    file.set_len(long)?;
+/// Puts blocks beside each other into memory that Python can see too. Workers do it, and a stop reaches them.
+fn share(desk: &Desk, host: &Host, long: u64, blocks: &[Block]) -> Result<Arc<Shared>> {
     let mut starts = Vec::with_capacity(blocks.len());
     let mut at = 0;
     for block in blocks {
         starts.push(at);
         at += block.len() as u64;
     }
-    let next = AtomicUsize::new(0);
-    let some = || -> Result<()> {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(block) = blocks.get(i) else { return Ok(()) };
-            write_at(file, &block.read()?, starts[i])?;
-        }
-    };
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    std::thread::scope(|s| {
-        let all: Vec<_> = (0..threads.min(blocks.len())).map(|_| s.spawn(some)).collect();
-        all.into_iter()
-            .try_for_each(|t| t.join().map_err(|_| anyhow!("The numbers could not be written"))?)
-    })
-}
-
-#[cfg(unix)]
-fn write_at(file: &File, bytes: &[u8], at: u64) -> std::io::Result<()> {
-    std::os::unix::fs::FileExt::write_all_at(file, bytes, at)
-}
-
-#[cfg(windows)]
-fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> std::io::Result<()> {
-    while !bytes.is_empty() {
-        let n = std::os::windows::fs::FileExt::seek_write(file, bytes, at)?;
-        if n == 0 {
-            return Err(std::io::ErrorKind::WriteZero.into());
-        }
-        (bytes, at) = (&bytes[n..], at + n as u64);
-    }
-    Ok(())
-}
-
-/// Takes away what scripts of days ago left. Windows keeps such a file as long as a script looks at it, and Python can't
-/// take it away then.
-fn clean(folder: &Path) {
-    let day = Duration::from_secs(24 * 60 * 60);
-    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let ours = file.file_name().to_string_lossy().starts_with("orrastra-data-");
-        let old = || {
-            let made = file.metadata().and_then(|m| m.modified()).ok()?;
-            SystemTime::now().duration_since(made).ok()
-        };
-        if ours && old().is_some_and(|age| age > day) {
-            let _ = std::fs::remove_file(file.path());
+    let blocks = blocks.to_vec();
+    let (to, done) = channel();
+    let job = desk.jobs().start(
+        &format!("numbers for {}", host.who()),
+        "Numbers for a script",
+        Urgency::Hand,
+        move |job| {
+            let shared = Arc::new(Shared::new(long).context("There is no room to hand over the numbers")?);
+            let all = shared.clone();
+            job.share(blocks.len(), move |i| all.write(&blocks[i].read()?, starts[i]))?;
+            Ok(shared)
+        },
+        move |did| drop(to.send(did)),
+    );
+    loop {
+        match done.recv_timeout(Duration::from_millis(5)) {
+            Ok(did) => return did,
+            Err(RecvTimeoutError::Timeout) if !host.stopped() => {}
+            Err(_) => {
+                job.stop();
+                bail!("Stopped");
+            }
         }
     }
 }

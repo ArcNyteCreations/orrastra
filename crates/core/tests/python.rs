@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Scripts, in the real Python. Set `ORRASTRA_PYTHON` where `python3` (Windows: `python`) is not in the path.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, LineKind, Who};
@@ -371,4 +372,41 @@ fn the_examples_run() {
         assert!(desk.python().mistake().is_none(), "{name}: {said}");
         desk.close();
     }
+}
+
+/// Millions of numbers for each frame would fill the memory or the disk.
+#[test]
+fn numbers_a_script_has_read_do_not_stay() {
+    let left = || {
+        let of = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let all = of("/dev/shm".into()).chain(of(std::env::temp_dir()));
+        all.filter(|f| f.file_name().to_string_lossy().starts_with("orrastra-data-"))
+            .count()
+    };
+    let gone = || {
+        let began = Instant::now(); // another test may be reading some just now
+        while left() > 0 {
+            assert!(began.elapsed() < Duration::from_secs(20), "{} are still there", left());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let desk = Desk::open(|| {});
+    let read = "g = app.add_node(type='grid')\nold = app.get_data(node=g)\n\
+                for i in range(20):\n    p = app.get_data(node=g)\n    assert p.tolist() == old.tolist()\n";
+    assert_eq!(run(&desk, &format!("{read}print(len(old) > 3)")), "True");
+    gone();
+    desk.run(
+        "run_script",
+        [(
+            "code",
+            format!("{read}print(1)\nwhile True: app.get_data(node=g)")
+                .as_str()
+                .into(),
+        )],
+    );
+    speaks(&desk);
+    desk.run("stop_script", []);
+    ended(&desk);
+    gone();
+    desk.close();
 }

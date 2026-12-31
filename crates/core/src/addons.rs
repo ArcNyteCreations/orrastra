@@ -488,6 +488,7 @@ impl Addons {
             let (folder, id) = (all.folder()?, offer.addon.id.clone());
             let new = folder.join(format!(".new-{id}"));
             remove(&new)?;
+            let _new = Gone(new.clone());
             unpack(&offer.path, &new)?;
             let addon = read(&new)?;
             let same = |a: &Addon| (a.id.clone(), a.version.clone(), a.uses.clone());
@@ -497,11 +498,17 @@ impl Addons {
             );
             let (place, old) = (folder.join(&*id), before(folder, &id));
             all.end_one(&id);
-            if place.is_dir() {
+            let instead = place.is_dir();
+            if instead {
                 remove(&old)?;
                 rename(&place, &old)?;
             }
-            rename(&new, &place)?;
+            if let Err(e) = rename(&new, &place) {
+                if instead {
+                    rename(&old, &place)?; // the one from before stays
+                }
+                return Err(e);
+            }
             all.set(&id, "on", true.into());
             Ok(format!("{} {} is installed", addon.name, addon.version))
         });
@@ -569,6 +576,15 @@ fn remove(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Takes a folder away in the end, however that comes.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn rename(from: &Path, to: &Path) -> Result<()> {
     to.parent().map(fs::create_dir_all).transpose()?;
     fs::rename(from, to).with_context(|| format!("{} can't be moved", from.display()))
@@ -599,8 +615,10 @@ fn unpack(from: &Path, to: &Path) -> Result<()> {
     let mut left = BIGGEST;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i)?;
+        let whole = file.name()?.starts_with(['/', '\\']);
         let name = file
             .enclosed_name()
+            .filter(|_| !whole)
             .ok_or_else(|| anyhow!("A file in it wants to be outside of it"))?;
         ensure!(!file.is_symlink(), "It has links in it, and an add-on can't have any");
         let Ok(name) = name.strip_prefix(&within) else { continue };
@@ -656,6 +674,10 @@ fn read(folder: &Path) -> Result<Addon> {
         is_name(&id),
         "\"{id}\" is no id: take small letters, digits and _, and begin with a letter"
     );
+    ensure!(
+        !kept_by_windows(&id),
+        "An add-on can't be called \"{id}\": Windows keeps that name for itself"
+    );
     fits(&all)?;
     ensure!(folder.join("main.py").is_file(), "There is no main.py in it");
     let uses = names(&all, "uses", &USES)?;
@@ -693,6 +715,12 @@ fn read(folder: &Path) -> Result<Addon> {
 fn is_name(text: &str) -> bool {
     let fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
     text.len() <= 64 && text.starts_with(|c: char| c.is_ascii_lowercase()) && text.chars().all(fine)
+}
+
+/// Names of devices, which no folder can have there.
+fn kept_by_windows(name: &str) -> bool {
+    let port = name.strip_prefix("com").or(name.strip_prefix("lpt"));
+    ["con", "prn", "aux", "nul"].contains(&name) || port.is_some_and(|n| matches!(n.as_bytes(), [b'0'..=b'9']))
 }
 
 /// Whether it is for this Orrastra: `"orrastra": {"from": "0.1", "until": "2"}`, or only the first of them.

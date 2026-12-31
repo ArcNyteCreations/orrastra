@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use orrastra_scene::{Map, Name, Value};
 
+use super::shared::Shared;
 use crate::{family, lock};
 
 const CODE: &str = include_str!("host.py");
@@ -22,9 +23,9 @@ const LONGEST: u64 = 64 << 20;
 
 /// One Python. It does one thing at a time, and starts when there is something to do.
 #[derive(Clone)]
-pub struct Host(Arc<Shared>);
+pub struct Host(Arc<Inner>);
 
-struct Shared {
+struct Inner {
     who: Name,           // for the engine: what it wants replaces what it wanted before
     addon: Mutex<Value>, // what host.py is told of it when it starts
     memory: AtomicU64,
@@ -32,6 +33,7 @@ struct Shared {
     family: Mutex<Option<Family>>,
     going: Mutex<Option<Going>>,
     number: Mutex<u64>,
+    handed: Mutex<Option<Arc<Shared>>>, // what the script got last, until it surely has it open
 }
 
 struct Going {
@@ -80,7 +82,7 @@ struct Process {
 impl Host {
     /// `memory` in bytes is all it may have; `addon` is what host.py has to know of one.
     pub fn new(who: &str, memory: u64, addon: Value) -> Host {
-        Host(Arc::new(Shared {
+        Host(Arc::new(Inner {
             who: format!("script {who}").into(),
             addon: Mutex::new(addon),
             memory: AtomicU64::new(memory),
@@ -88,6 +90,7 @@ impl Host {
             family: Mutex::default(),
             going: Mutex::default(),
             number: Mutex::default(),
+            handed: Mutex::default(),
         }))
     }
 
@@ -113,6 +116,11 @@ impl Host {
         if let Some(going) = lock(&self.0.going).as_mut() {
             change(&mut going.shown);
         }
+    }
+
+    /// Keeps this until the script asks for something else or is over.
+    pub fn hand(&self, shared: Arc<Shared>) {
+        *lock(&self.0.handed) = Some(shared);
     }
 
     /// Takes it for one thing. None when it is at another.
@@ -269,6 +277,9 @@ impl Turn {
                     continue;
                 }
             };
+            if said.get("call").is_some() {
+                lock(&shared.handed).take(); // host.py has opened it before it asks for more
+            }
             if let Some(failed) = said.get("done") {
                 *lock(&shared.process) = Some(process);
                 return Ok(match failed {
@@ -287,6 +298,7 @@ impl Turn {
 
 impl Drop for Turn {
     fn drop(&mut self) {
+        lock(&self.0.0.handed).take();
         loop {
             let mut going = lock(&self.0.0.going);
             let stopped = going.as_ref().is_some_and(|g| g.stopped);

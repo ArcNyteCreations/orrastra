@@ -9,10 +9,12 @@ import io
 import itertools
 import json
 import linecache
+import math
 import mmap
 import os
 import queue
 import signal
+import struct
 import sys
 import threading
 import time
@@ -139,10 +141,12 @@ class App:
             _say_now()
             _send(call=command, args=inputs)
             said = _answers.get()
-        if "error" in said:
-            raise Error(said["error"])
-        ok = said["ok"]
-        return _data(ok["shared file"], ok["of"], ok["shape"]) if isinstance(ok, dict) and "shared file" in ok else ok
+            if "error" in said:
+                raise Error(said["error"])
+            ok = said["ok"]
+            if isinstance(ok, dict) and "shared" in ok and "shape" in ok:
+                return _data(ok["shared"], ok["of"], ok["shape"])  # before the next call: it is only there until then
+            return ok
 
     def help(self, command=""):
         """Prints what a tool does and takes."""
@@ -157,26 +161,33 @@ class App:
 
     def set_data(self, name, value, object=None):
         """Keeps something of this add-on in the scene, or with an object. It stays there when the add-on is gone."""
-        self.run("set_custom", name=name, value=value, object=object, owner=_how["addon"]["id"])
+        self.run("set_custom", name=name, value=value, object=object, owner=_addon_id())
 
     def data(self, name, default=None, object=None):
         """What was kept with set_data."""
-        said = self.run("get_custom", object=object, owner=_how["addon"]["id"])
+        said = self.run("get_custom", object=object, owner=_addon_id())
         return said.get(name, default)
 
 
-def _data(path, of, shape):
-    """Numbers that Orrastra left in a file both can see. Nothing is copied: numpy.asarray takes it as it is."""
+def _addon_id():
+    if not _how["addon"]:
+        raise Error("set_data and data are for add-ons. A script keeps things in the scene with app.set_custom")
+    return _how["addon"]["id"]
+
+
+def _data(name, of, shape):
+    """Numbers in memory that Orrastra shares. Nothing is copied: numpy.asarray takes it as it is."""
     if not all(shape):
         return memoryview(b"").cast(of)
     _ours.on = True
     try:
-        with open(path, "rb") as file:
-            shared = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
+        if os.name == "nt":
+            shared = mmap.mmap(-1, math.prod(shape) * struct.calcsize(of), tagname=name, access=mmap.ACCESS_READ)
+        else:
+            with open(name, "rb") as file:
+                shared = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
     finally:
         _ours.on = False
-    if os.name == "posix":
-        os.unlink(path)  # it lives as long as someone looks at it
     return memoryview(shared).cast(of, shape)
 
 
