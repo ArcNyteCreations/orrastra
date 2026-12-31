@@ -173,6 +173,8 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         of_objects("move", Follows::Place, 0.0),
         of_objects("rotate", Follows::Turn, 0.0),
         of_objects("scale", Follows::Times, 1.0),
+        of_objects("move_origin", Follows::Place, 0.0),
+        of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),
         copies("duplicate_linked"),
     ];

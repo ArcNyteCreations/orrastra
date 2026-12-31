@@ -75,7 +75,7 @@ pub(super) fn list() -> Vec<Command> {
             "vertexsel",
             &["Tab"],
             "Points, edges and faces of a shape light up, and a click picks them. Hold the key to have it for a moment",
-            |l, _| l.tool = Some(SHAPE),
+            |l, _| (l.tool, l.only_origins) = (Some(SHAPE), false),
         ),
         (
             "tool_cut",
@@ -462,8 +462,47 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             ),
             |l, _| l.aim = (l.aim != Some(Aim::Pivot)).then_some(Aim::Pivot),
         ),
+        (
+            (
+                "pin_pivot",
+                "Pin Pivot",
+                &[],
+                "keep temporary hold",
+                "Keep the point of Pivot at a Point when something else is picked. Any other pivot lets go of it",
+            ),
+            |l, _| l.pivot_pinned = !l.pivot_pinned,
+        ),
     ];
-    said("Tools", 1, axes).chain(said("Tools", 2, pivots))
+    let origins: Vec<(Said, Does)> = vec![
+        (
+            (
+                "toggle_only_origins",
+                "Only Origins",
+                &["D"],
+                "affect pivot gizmo edit origin mode",
+                "Move and Rotate take only the origins of what is picked; the shapes stay. Tap the key to switch, or hold it",
+            ),
+            |l, _| {
+                l.only_origins = !l.only_origins;
+                if l.tool == Some(SHAPE) {
+                    l.tool = None;
+                }
+            },
+        ),
+        (
+            (
+                "origin_here",
+                "Origin to a Place...",
+                &[],
+                "click pick point edge face hole pivot",
+                "Click a point, an edge, a face or a hole: the origin of what is picked goes there, with its axes along it",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::Origin)).then_some(Aim::Origin),
+        ),
+    ];
+    said("Tools", 1, axes)
+        .chain(said("Tools", 2, pivots))
+        .chain(said("Object", 3, origins))
 }
 
 /// What the magnet does.

@@ -85,7 +85,7 @@ impl Patient<'_> {
         self,
         scene: &Scene,
         time: Time,
-        (mut surfaces, known): (Arc<Surfaces>, Parts),
+        (surfaces, known): (Arc<Surfaces>, Parts),
         finer: bool,
     ) -> Result<(Parts, Arc<Results>)> {
         let ask = |many: bool| {
@@ -114,6 +114,7 @@ impl Patient<'_> {
             let (scene, results, surfaces, known) = (scene.clone(), results.clone(), surfaces.clone(), known.clone());
             self.worked(move |bench| Parts::of(&scene, version, time, &results, &surfaces, &known, bench))
         };
+        let mut surfaces = Arc::new(surfaces.exact());
         let mut parts = parts_of(&surfaces);
         ask(false); // nobody needs to hold them any longer
         // some shapes are drawn as a mesh, which gets finer step by step. Out of time, a rough one will do

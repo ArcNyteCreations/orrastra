@@ -71,7 +71,7 @@ pub fn adding(state: &State, of: &str) -> Adding {
     }
 }
 
-pub(super) fn is_shape(socket: &Socket) -> bool {
+pub(crate) fn is_shape(socket: &Socket) -> bool {
     matches!(&*socket.carries, "geometry" | "field" | "objects")
 }
 
@@ -183,7 +183,7 @@ pub(super) fn put_on(edit: &mut Edit, object: &Name, first: &Name, last: &Name) 
 }
 
 /// What runs through a wire, as people call it.
-fn in_words(carries: &str) -> &'static str {
+pub(super) fn in_words(carries: &str) -> &'static str {
     match carries {
         "field" => "a solid",
         "geometry" => "points and faces",
