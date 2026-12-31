@@ -229,8 +229,12 @@ pub struct Places<'a> {
     objects: HashMap<(u64, &'a str), Object>,
     /// Those that no circle can be reached from.
     free: HashSet<&'a str>,
-    /// By object, constraint and the frame it was begun at: how something trails, frame by frame.
-    trails: HashMap<(&'a str, usize, i64), Vec<Trail>>,
+    /// By object, constraint, the frame it was begun at and its settings, which can have keys: how something trails, frame by frame.
+    trails: HashMap<(&'a str, usize, i64, [u64; 2]), Vec<Trail>>,
+    /// By object, for those that trail.
+    ready: HashMap<&'a str, Ready>,
+    /// By object and constraint: what trails go after at each whole frame. Many trails go after the same.
+    goals: HashMap<(&'a str, usize), HashMap<i64, Goal>>,
     paths: HashMap<(u64, &'a str), Option<Arc<CurvePath>>>,
 }
 
@@ -245,13 +249,25 @@ struct Stand {
     leads: Matrix,
 }
 
+/// What spares a trail from looking at each of its frames again.
+#[derive(Clone, Copy, Default)]
+struct Ready {
+    /// No key and no expression changes its constraints.
+    stays: bool,
+    /// From this whole frame to that all that it goes by is in `stands`.
+    frames: Option<(i64, i64)>,
+}
+
 /// Where a thing that trails is, and what it goes after.
 #[derive(Clone, Copy)]
 struct Trail {
     at: [Swing; 3],
     turn: [Swing; 4],
-    goal: ([f64; 3], [f64; 4]),
+    goal: Goal,
 }
+
+/// A place, and a turn as a quaternion.
+type Goal = ([f64; 3], [f64; 4]);
 
 /// A trail begins at a whole number of these, so the frames after it share it.
 const BLOCK: i64 = 32;
@@ -265,6 +281,8 @@ impl<'a> Places<'a> {
             objects: HashMap::new(),
             free: HashSet::new(),
             trails: HashMap::new(),
+            ready: HashMap::new(),
+            goals: HashMap::new(),
             paths: HashMap::new(),
         }
     }
@@ -410,11 +428,13 @@ impl<'a> Places<'a> {
         let rules: Vec<Constraint> = object.constraints().filter(|c| !c.muted()).collect();
         let targets: Vec<&'a str> = rules.iter().filter_map(|c| self.by(one, c.target()?)).collect();
         let last = (at + 1e-9).floor() as i64;
-        let before = self
-            .trails_from(at, one, &object)
-            .into_iter()
-            .flat_map(|first| first..=last);
-        let before = before.map(|f| f as f64).filter(|f| *f != at);
+        let first = self.trails_from(at, one, &object);
+        let Ready { stays, frames: ready } = self.ready.get(one).copied().unwrap_or_default();
+        // the trails of nearby frames have nearly all in common
+        let is_ready = |f: &i64| ready.is_some_and(|(from, to)| from <= *f && *f <= to);
+        let before = first.into_iter().flat_map(|first| first..=last);
+        let before = before.filter(|f| !is_ready(f)).map(|f| f as f64).filter(|f| *f != at);
+        let many = todo.len();
         for at in std::iter::once(at).chain(before) {
             let stage = stage(&object, at);
             let parent = stage.parent().filter(|_| !on_a_part(&stage));
@@ -425,6 +445,12 @@ impl<'a> Places<'a> {
                 }
             }
         }
+        if let Some(first) = first.filter(|_| stays && todo.len() == many) {
+            let joined = ready.filter(|(from, to)| first <= to + 1 && *from <= last + 1);
+            let (from, to) = joined.unwrap_or((first, last));
+            let frames = Some((from.min(first), to.max(last)));
+            self.ready.insert(one, Ready { stays, frames });
+        }
     }
 
     /// The first whole frame that counts for where an object is at a frame, when something of it trails. A rule that trails goes by
@@ -433,12 +459,25 @@ impl<'a> Places<'a> {
         let first = |all: &Self, c: &Constraint, at: f64| (!c.muted() && c.trails()).then(|| all.trail_from(c, at).0);
         let rules: Vec<Constraint> = object.constraints().collect();
         let last = (at + 1e-9).floor() as i64;
-        // their settings can have keys
+        if !rules.iter().any(Constraint::can_trail) {
+            return None;
+        }
+        let scene = self.scene;
+        let ready = self.ready.entry(one).or_insert_with(|| {
+            let object = scene.objects().get(one);
+            Ready {
+                stays: object.is_some_and(|o| !scene.drives_constraints(o)),
+                frames: None,
+            }
+        });
+        let stays = ready.stays;
         let mut then: HashMap<i64, Vec<Constraint>> = HashMap::new();
         let mut from: Option<i64> = None;
         for (i, rule) in rules.iter().enumerate().rev().filter(|(_, c)| c.can_trail()) {
             let mut earliest = first(self, rule, at);
-            for frame in from.into_iter().flat_map(|from| from..=last) {
+            // the earlier the frame, the farther back, unless its settings have keys
+            let frames = from.map(|from| from..=if stays { from } else { last });
+            for frame in frames.into_iter().flatten() {
                 let rules = then
                     .entry(frame)
                     .or_insert_with(|| self.object_at(frame as f64, one).constraints().collect());
@@ -557,23 +596,27 @@ impl<'a> Places<'a> {
         if at <= first as f64 {
             return None; // it begins where it is
         }
-        let key = (one, i, first);
+        let key = (one, i, first, spring.key());
         let mut run = self.trails.remove(&key).unwrap_or_default();
         let step = spring.step(1.0);
+        let mut goals = self.goals.remove(&(one, i)).unwrap_or_default();
         for frame in first + run.len() as i64..=last {
-            let frame = frame as f64;
-            let goal = if frame == at { *now } else { self.goal(frame, one, i) };
+            let goal = *goals.entry(frame).or_insert_with(|| match frame as f64 {
+                frame if frame == at => goal(now),
+                frame => goal(&self.before(frame, one, i)),
+            });
             let next = match run.last() {
-                Some(before) => before.on(spring, &goal, 1.0, step),
-                None => Trail::begin(&goal),
+                Some(before) => before.on(spring, goal, 1.0, step),
+                None => Trail::begin(goal),
             };
             run.push(next);
         }
+        self.goals.insert((one, i), goals);
         let mut trail = run[(last - first) as usize];
         self.trails.insert(key, run);
         let left = at - last as f64;
         if left > 1e-9 {
-            trail = trail.on(spring, now, left, spring.step(left));
+            trail = trail.on(spring, goal(now), left, spring.step(left));
         }
         let (place, turn, _) = split(now);
         let [x, y, z, w] = trail.turn.map(|s| s[0]);
@@ -588,7 +631,7 @@ impl<'a> Places<'a> {
     }
 
     /// Where an object is before one of its constraints.
-    fn goal(&mut self, at: f64, one: &'a str, i: usize) -> Matrix {
+    fn before(&mut self, at: f64, one: &'a str, i: usize) -> Matrix {
         let object = self.object_at(at, one);
         let held = self.held_at(at, one, &object);
         let own = object.transform().frame();
@@ -596,11 +639,14 @@ impl<'a> Places<'a> {
     }
 }
 
+fn goal(stands: &Matrix) -> Goal {
+    let (at, turn, _) = split(stands);
+    let [w, x, y, z] = quaternion(&turn);
+    (at, [x, y, z, w])
+}
+
 impl Trail {
-    fn begin(goal: &Matrix) -> Trail {
-        let (at, turn, _) = split(goal);
-        let [w, x, y, z] = quaternion(&turn);
-        let turn = [x, y, z, w];
+    fn begin((at, turn): Goal) -> Trail {
         Trail {
             at: at.map(|x| [x, 0.0]),
             turn: turn.map(|x| [x, 0.0]),
@@ -608,7 +654,7 @@ impl Trail {
         }
     }
 
-    fn on(&self, spring: Spring, goal: &Matrix, h: f64, step: [f64; 4]) -> Trail {
+    fn on(&self, spring: Spring, goal: Goal, h: f64, step: [f64; 4]) -> Trail {
         let mut next = Trail::begin(goal);
         let same: f64 = next.goal.1.iter().zip(self.goal.1).map(|(a, b)| a * b).sum();
         if same < 0.0 {
