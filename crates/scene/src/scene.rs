@@ -1125,6 +1125,10 @@ impl Scene {
         self.top.set(name, value);
     }
 
+    pub fn take_top(&mut self, name: &str) -> Option<Value> {
+        self.top.take(name)
+    }
+
     /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.
     pub fn remove_node(&mut self, name: &str) {
         let title = self.title(name);

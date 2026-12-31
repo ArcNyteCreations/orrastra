@@ -1,32 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The scene's own thread: the one place where the scene changes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
+use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
+use crate::commands::drops::{self, Drops, Falling, Landed, Underway};
+use crate::commands::{
+    Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
+    switched, these, unknown,
+};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::finals::{Final, Finals, FinalsShown};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
+use crate::picks::same;
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::simulations::Simulations;
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Scripts, Urgency, home, lock, python,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Nets, On, PerformanceLog, Python, Scripts, Urgency, home, lock,
+    python,
 };
 
 /// Dropping as many undone steps is told.
@@ -84,6 +90,8 @@ pub struct Last {
     pub collections: Arc<[Name]>,
     /// The ids of what it made.
     pub made: Vec<Name>,
+    /// The points, edges and faces that were picked before a rule picked others.
+    pub began: Option<Arc<[Anchor]>>,
 }
 
 impl Last {
@@ -94,6 +102,7 @@ impl Last {
             picked: before.picked.clone(),
             collections: before.collections.clone(),
             made: edit.made.clone(),
+            began: None,
         }
     }
 }
@@ -195,6 +204,56 @@ impl State {
     }
 }
 
+/// Parts that were found beside the window, to be picked. The command `select_parts` does the same with what a script wrote.
+pub struct PickParts {
+    /// Each once.
+    pub parts: Arc<[Anchor]>,
+    pub how: &'static str,
+    /// The objects that are picked stay so.
+    pub stay: bool,
+    /// The scene they were found in. Nothing is picked on a shape that is another one by the time they come.
+    pub from: Arc<State>,
+    /// The shapes they are on, where a part that has its name with others can be among them. Without: a name is a part.
+    pub on: On,
+    /// What a person should know about it.
+    pub note: Option<String>,
+    /// What found them.
+    pub(crate) rule: Option<ByRule>,
+}
+
+impl PickParts {
+    pub fn new(parts: Arc<[Anchor]>, how: &'static str, stay: bool, from: Arc<State>) -> PickParts {
+        PickParts {
+            parts,
+            how,
+            stay,
+            from,
+            on: vec![],
+            note: None,
+            rule: None,
+        }
+    }
+}
+
+/// A rule that picked parts, so that its settings can be changed afterwards.
+pub(crate) struct ByRule {
+    pub command: &'static Command,
+    pub args: Args,
+    /// What was picked when it was first asked.
+    pub began: Arc<[Anchor]>,
+    /// Which one it is, as they were asked.
+    pub number: u64,
+}
+
+/// Goes with the job of a rule. However that ends, the next rule can begin then.
+pub(crate) struct Under(Desk, pub u64);
+
+impl Drop for Under {
+    fn drop(&mut self) {
+        self.0.tell_scene(Message::RuleOver(self.1));
+    }
+}
+
 /// A command on its way.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -230,6 +289,9 @@ pub struct Dragged {
 
 pub(crate) enum Message {
     Ask(Ask),
+    Pick(PickParts),
+    /// The job of this rule has ended.
+    RuleOver(u64),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
     /// Takes back these scripts of an AI, if they are the last steps. The answer: what the steps were called.
@@ -252,6 +314,8 @@ pub(crate) enum Message {
     },
     /// Something went wrong elsewhere, in words.
     Tell(String),
+    /// Where dropped objects come to rest.
+    Landed(Box<Landed>),
     /// Only answers.
     Here(Sender<()>),
     /// Everything before this is done.
@@ -502,6 +566,7 @@ pub(crate) struct Shared {
     card_memory: Arc<CardMemory>,
     jobs: Jobs,
     engine: Engine,
+    nets: Arc<Nets>,
     /// The person has something in hand, and nobody else may change the scene under it.
     held: AtomicBool,
     ai: Ai,
@@ -510,6 +575,8 @@ pub(crate) struct Shared {
     addons: Addons,
     rights: Rights,
     events: Events,
+    /// Works out where things land. Set by who knows how things look.
+    pub drops: OnceLock<Box<Drops>>,
     folders: Option<Folders>,
     safe: AtomicBool,
     over: AtomicBool,
@@ -594,6 +661,7 @@ impl Desk {
                 store,
                 jobs,
                 engine,
+                nets: Arc::default(),
                 held: AtomicBool::new(false),
                 ai: Ai::new(folders.as_ref().map(|f| f.local.join("ai")), rights.clone()),
                 python: Python::new(of_gb(rights.memory())),
@@ -601,6 +669,7 @@ impl Desk {
                 addons: Addons::new(addons, rights.clone()),
                 rights,
                 events: Events::default(),
+                drops: OnceLock::new(),
                 folders,
                 safe: AtomicBool::new(start.safe),
                 over: AtomicBool::new(false),
@@ -617,8 +686,14 @@ impl Desk {
         };
         let mine = desk.clone();
         std::thread::spawn(move || drops.into_iter().for_each(drop));
-        let (budget, still) = (desk.store().budget().clone(), Arc::downgrade(&desk.shared));
-        std::thread::spawn(move || crate::memory::tidy(&budget, || still.strong_count() > 0));
+        let still = Arc::downgrade(&desk.shared);
+        std::thread::spawn(move || {
+            crate::memory::tidy(|| {
+                let shared = still.upgrade()?;
+                let undo = lock(&shared.history).bytes as u64;
+                Some((shared.store.clone(), undo))
+            })
+        });
         std::thread::Builder::new()
             .name("scene".into())
             .spawn(move || run(&mine, &from))
@@ -719,6 +794,11 @@ impl Desk {
     /// Works out nodes for whoever shows something.
     pub fn engine(&self) -> &Engine {
         &self.shared.engine
+    }
+
+    /// All points, edges and faces of the shapes that were asked last.
+    pub fn nets(&self) -> &Arc<Nets> {
+        &self.shared.nets
     }
 
     pub(crate) fn journal(&self) -> Option<&Journal> {
@@ -850,6 +930,11 @@ impl Desk {
         self.used(old);
     }
 
+    /// Picks points, edges and faces, however many.
+    pub fn pick(&self, what: PickParts) {
+        self.tell_scene(Message::Pick(what));
+    }
+
     /// The last drag, also after its end.
     pub fn dragged(&self) -> Option<Arc<Dragged>> {
         lock(&self.shared.dragged).clone()
@@ -923,6 +1008,11 @@ impl Desk {
     /// Without someone who waits for the answer the person is told.
     pub(crate) fn take_back_calls(&self, calls: Vec<u64>, answer: Option<Sender<Result<Vec<Name>, String>>>) {
         self.tell_scene(Message::TakeBackCalls(calls, answer));
+    }
+
+    /// What works out where dropped objects land.
+    pub fn drops(&self, drops: impl Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync + 'static) {
+        let _ = self.shared.drops.set(Box::new(drops)); // the first one does
     }
 
     pub(crate) fn tell_scene(&self, what: Message) {
@@ -1633,6 +1723,9 @@ pub(crate) fn answer(state: &State, id: &str, args: &Args) -> Result<Value> {
 
 /// Stands for what a script would find out now.
 fn seen(desk: &Desk, state: &State, id: &str, args: &Args) -> Result<u64> {
+    if drops::drops(id) {
+        return Ok(state.version);
+    }
     match command(id).map(|c| c.run) {
         Some(Run::Data(_)) => python::sum(desk, &state.scene, args),
         _ => Ok(number(&answer(state, id, args)?)),
@@ -1694,6 +1787,9 @@ struct Now {
     redo: VecDeque<Step>,
     dropped: bool,
     drag: Option<Going>, // the last one that began
+    /// The drop that is being worked out, and those that begin after it.
+    falling: Option<Underway>,
+    falls_later: VecDeque<(&'static Command, Args)>,
     /// What was picked before, and after going back there.
     earlier: VecDeque<Picked>,
     later: Vec<Picked>,
@@ -1704,6 +1800,11 @@ struct Now {
     marks: Vec<(Name, Arc<State>)>,
     /// What the last change touched, for the journal.
     touched: Option<Touched>,
+    /// The rule that is being worked out, and how many there were.
+    rule: Option<u64>,
+    rules: u64,
+    /// What goes on from what that rule finds, and the picks after it.
+    waits: VecDeque<Message>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -1721,6 +1822,8 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         redo: VecDeque::new(),
         dropped: false,
         drag: None,
+        falling: None,
+        falls_later: VecDeque::new(),
         earlier: VecDeque::new(),
         later: vec![],
         used: None,
@@ -1728,6 +1831,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         spare: None,
         marks: vec![],
         touched: None,
+        rule: None,
+        rules: 0,
+        waits: VecDeque::new(),
     };
     if let Some(journal) = desk.journal() {
         journal.scene(Origin::New, now.moment(), None);
@@ -1758,7 +1864,12 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
             message,
-            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
+            Message::Ask(_)
+                | Message::Pick(_)
+                | Message::RuleOver(_)
+                | Message::TakeBack(_)
+                | Message::TakeBackCalls(..)
+                | Message::Landed(_)
         );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
@@ -1775,6 +1886,27 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = catch_unwind(AssertUnwindSafe(|| now.ask(desk, &ask)));
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
+            }
+            Message::Landed(landed) => {
+                let id = landed.of.command.id.into();
+                let did = catch_unwind(AssertUnwindSafe(|| now.land(desk, *landed)));
+                let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
+                (id, did)
+            }
+            Message::Pick(what) => {
+                let did = catch_unwind(AssertUnwindSafe(|| now.pick_or_wait(desk, what)));
+                let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the pick is as it was")));
+                ("select_parts".into(), did)
+            }
+            Message::RuleOver(rule) => {
+                if now.rule == Some(rule) {
+                    now.rule = None;
+                    // in the order they were asked, and before all that came since
+                    let waited = std::mem::take(&mut now.waits);
+                    desk.shared.behind.fetch_add(waited.len() as u64, Ordering::AcqRel);
+                    waited.into_iter().rev().for_each(|message| line.push_front(message));
+                }
+                ("select_parts".into(), Ok(()))
             }
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
@@ -1965,9 +2097,16 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
 impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
         let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
+        if self.waits(command, ask) {
+            return Ok(());
+        }
         if let Run::Outside(run) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
+            if drops::drops(command.id) {
+                return self.run(desk, command, args);
+            }
             match command.id {
+                "undo" if self.take_back_drop(desk) => {}
                 "undo" => self.back(desk, 1, true),
                 "redo" => self.back(desk, 1, false),
                 "go_to_step" => {
@@ -1998,6 +2137,11 @@ impl Now {
                 _ => run(desk, &self.state, &args)?,
             }
             return Ok(());
+        }
+        if let Run::Picks(_) = command.run {
+            let args = command.inputs(&self.state, &ask.args)?;
+            let began = self.state.parts.clone();
+            return self.pick_by(desk, command, args, began);
         }
         if let Run::Addon(addon) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
@@ -2062,6 +2206,21 @@ impl Now {
 
     /// Runs a command on the newest state, with inputs that are complete.
     fn run(&mut self, desk: &Desk, command: &'static Command, args: Args) -> Result<()> {
+        if drops::drops(command.id) {
+            // what is picked now, and not when its turn comes
+            let mut args = args;
+            let all: Vec<Value> = args.objects(&self.state)?.into_iter().map(Value::Text).collect();
+            args.0.set("objects", Value::List(all.into()));
+            // one after the other, so the second finds the first where it came to rest
+            let same = |of: &'static Command, inputs: &Args| of.id == command.id && *inputs == args;
+            match (&self.falling, self.falls_later.back()) {
+                (None, _) => self.falling = Some(drops::start(desk, &self.state, command, args, None)?),
+                (_, Some((of, inputs))) if same(of, inputs) => {}
+                (Some(first), None) if !first.adjusts && same(first.command, &first.inputs) => {}
+                _ => self.falls_later.push_back((command, args)),
+            }
+            return Ok(());
+        }
         let mut edit = Edit::new(State::clone(&self.state));
         run_change(&mut edit, command, &args)?;
         if let Some(said) = &edit.said {
@@ -2070,6 +2229,185 @@ impl Now {
         let name = named(command, &args, &self.state);
         let did = Last::new(command, args, &self.state, &edit);
         self.take(desk, edit, name, Who::Person, Some(did));
+        Ok(())
+    }
+
+    /// Takes in where dropped objects came to rest, and begins the next drop.
+    fn land(&mut self, desk: &Desk, landed: Landed) -> Result<()> {
+        let waited = |of: &mut Underway| Arc::ptr_eq(&of.given_up, &landed.of.given_up);
+        if self.falling.take_if(waited).is_none() {
+            return Ok(()); // the same with other inputs took its place, or another scene was opened
+        }
+        let mut done = self.put_down(desk, landed);
+        while self.falling.is_none()
+            && let Some((command, args)) = self.falls_later.pop_front()
+        {
+            done = done.and(self.run(desk, command, args));
+        }
+        done
+    }
+
+    /// Undo while something still falls: the newest drop doesn't happen, and that is all. One that was only changed in the strip goes back
+    /// as a step.
+    fn take_back_drop(&mut self, desk: &Desk) -> bool {
+        let waited = self.falls_later.pop_back().is_some();
+        let old = if waited { None } else { self.falling.take() };
+        let is_new = waited || old.as_ref().is_some_and(|of| !of.adjusts);
+        if let Some(old) = old {
+            old.give_up();
+        }
+        if is_new {
+            desk.note("The drop was taken back before it landed");
+        }
+        is_new
+    }
+
+    /// Puts dropped objects where they came to rest, as a step of the command that dropped them.
+    fn put_down(&mut self, desk: &Desk, Landed { of, found }: Landed) -> Result<()> {
+        let Underway {
+            command,
+            inputs,
+            over,
+            adjusts,
+            ..
+        } = of;
+        let (moves, said) = found?;
+        ensure!(
+            self.state.version == over,
+            "Nothing was dropped, because the scene changed meanwhile. Try again"
+        );
+        let before = self.undo.back().filter(|_| adjusts).map(|step| step.before.clone());
+        let before = before.unwrap_or_else(|| self.state.clone());
+        let mut edit = Edit::new(State::clone(&before));
+        if let Some(moves) = &moves {
+            let put = crate::command("put_down").expect("it is one of ours");
+            run_change(&mut edit, put, moves)?;
+        }
+        if let Some(said) = &edit.said {
+            said.tell(desk);
+        }
+        if let Some(said) = said {
+            desk.note(&said);
+        }
+        if adjusts {
+            // also when it now changes nothing: the step stays, to adjust it further
+            edit.changed = true;
+            // what was picked while it fell stays picked
+            edit.state.pick_again(&self.state.all_picked());
+            self.undo.pop_back();
+            desk.used(std::mem::replace(&mut self.state, before));
+        }
+        let name = named(command, &inputs, &self.state);
+        let did = Last::new(command, inputs, &self.state, &edit);
+        self.take(desk, edit, name, Who::Person, Some(did));
+        Ok(())
+    }
+
+    fn pick_by(&mut self, desk: &Desk, command: &'static Command, args: Args, began: Arc<[Anchor]>) -> Result<()> {
+        self.rules += 1;
+        self.rule = Some(self.rules);
+        let under = Under(desk.clone(), self.rules);
+        pick_by(desk, &self.state, command, args, began, under)
+    }
+
+    /// Whether this waits for the rule before it. In a row of changes to the settings of one the newest counts.
+    fn waits(&mut self, command: &Command, ask: &Ask) -> bool {
+        let goes_on = matches!(command.run, Run::Picks(_)) || ["adjust_last", "hide_parts"].contains(&command.id);
+        if self.rule.is_none() || !goes_on {
+            return false;
+        }
+        let which = |ask: &Ask| -> Option<Vec<Name>> {
+            let given = ask.args.0.get("inputs").filter(|_| *ask.id == *"adjust_last")?;
+            Some(given.map()?.iter().map(|(name, _)| name.clone()).collect())
+        };
+        let new = which(ask);
+        self.waits
+            .pop_back_if(|last| new.is_some() && matches!(last, Message::Ask(last) if which(last) == new));
+        self.waits.push_back(Message::Ask(ask.clone()));
+        true
+    }
+
+    /// A pick by hand that goes on from what is picked waits for the rule before it, and all do when something else waits. A new pick
+    /// alone takes its place at once.
+    fn pick_or_wait(&mut self, desk: &Desk, what: PickParts) -> Result<()> {
+        if self.rule.is_some() && what.rule.is_none() {
+            if what.how != "new" || !self.waits.is_empty() {
+                self.waits.push_back(Message::Pick(what));
+                return Ok(());
+            }
+            self.rule = None;
+        }
+        self.pick(desk, what)
+    }
+
+    /// The rule comes to nothing, and so does what was to go on from it. The next pick begins anew.
+    fn drop_waiting(&mut self) {
+        let pick = self.waits.iter().position(|m| matches!(m, Message::Pick(_)));
+        self.waits.drain(..pick.unwrap_or(self.waits.len()));
+    }
+
+    fn pick(&mut self, desk: &Desk, mut what: PickParts) -> Result<()> {
+        let state = self.state.clone();
+        let (from, now) = (&what.from, &state);
+        if from.opened != now.opened {
+            return Ok(()); // it was about the scene before
+        }
+        if let Some(rule) = &what.rule {
+            if self.rule != Some(rule.number) {
+                return Ok(()); // a click has taken its place
+            }
+            if from.parts != now.parts || from.picked != now.picked {
+                self.drop_waiting();
+                return Ok(()); // something else was picked meanwhile
+            }
+        }
+        let on: BTreeSet<&Name> = what.parts.iter().filter_map(|p| p.object.as_ref()).collect();
+        let others = (from.version != now.version).then(|| now.scene.differs(&from.scene));
+        let node = |state: &State, object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
+        let is_as_before = |object: &&Name| {
+            let is = node(now, object);
+            let steps = || now.scene.steps(is.as_ref().expect("asked before"), 100_000);
+            let same = |others: &BTreeSet<Name>| !steps().iter().any(|step| others.contains(step));
+            is.is_some() && is == node(from, object) && others.as_ref().is_none_or(same)
+        };
+        if !on.iter().all(is_as_before) {
+            if what.rule.is_some() {
+                self.drop_waiting();
+            }
+            bail!("The shape changed before it was known what to pick there, so nothing was picked. Pick again");
+        }
+        let (hidden, before) = (hidden_as_written(&now.scene), hidden_as_written(&from.scene));
+        if !Arc::ptr_eq(&hidden, &before) && !hidden.is_empty() {
+            // some may have been hidden since
+            let hidden = read_hidden(&hidden);
+            let which = |p| (Anchor::name(p), same(&what.on, p));
+            let hidden: HashSet<_> = hidden.iter().map(which).collect();
+            let left = what.parts.iter().filter(|p| !hidden.contains(&which(p)));
+            what.parts = left.cloned().collect();
+        }
+        if let Some(rule) = what.rule.as_ref().filter(|r| r.command.id == HIDE_OTHERS) {
+            let hide = command("hide_parts").ok_or_else(|| unknown(rule.command.id))?;
+            let args = hide.inputs(now, &hide.ready(&these(&what.parts)))?;
+            return self.run(desk, hide, args);
+        }
+        let mut edit = Edit::new(State::clone(now));
+        pick_these(&mut edit, &what);
+        if let Some(said) = &edit.said {
+            said.tell(desk);
+        }
+        self.take(desk, edit, "Pick".into(), Who::Person, None);
+        if let Some(rule) = what.rule.filter(|r| !r.command.inputs.is_empty()) {
+            let state = Arc::make_mut(&mut self.state);
+            // no step to undo, but its settings can be changed as long as nothing else is picked or done
+            state.last = Some(Arc::new(Last {
+                command: rule.command,
+                args: rule.args,
+                picked: state.picked.clone(),
+                collections: state.collections.clone(),
+                made: vec![],
+                began: Some(rule.began),
+            }));
+        }
         Ok(())
     }
 
@@ -2258,6 +2596,8 @@ impl Now {
             redo: back.redo.into_iter().rev().map(step).collect(),
             dropped: back.dropped,
             drag: None,
+            falling: None,
+            falls_later: VecDeque::new(),
             earlier: VecDeque::new(),
             later: vec![],
             used: None,
@@ -2265,6 +2605,9 @@ impl Now {
             spare: None,
             marks: back.marks.into_iter().map(|(name, then)| (name, state(then))).collect(),
             touched: None,
+            rule: None,
+            rules: self.rules,
+            waits: VecDeque::new(),
         };
         let old = std::mem::replace(self, new);
         desk.used((old.state, old.undo.into_iter().map(|s| s.before).collect::<Vec<_>>()));
@@ -2319,6 +2662,10 @@ impl Now {
         self.later.clear();
         self.repeat = None;
         self.drag = None;
+        self.falls_later.clear();
+        if let Some(old) = self.falling.take() {
+            old.give_up();
+        }
         self.spare = None;
         self.marks.clear();
         self.touched = None;
@@ -2339,13 +2686,32 @@ impl Now {
             },
             _ => bail!("Which inputs?"),
         };
-        let mut args = last.args.clone();
+        let going = self.falling.as_ref();
+        ensure!(
+            going.is_none_or(|of| of.adjusts),
+            "Something is still falling. Change this once it has landed"
+        );
+        // what was changed a moment ago counts too, though it has not landed yet
+        let is_newest = |of: &&Underway| of.over == self.state.version && of.command.id == last.command.id;
+        let newest = going.filter(is_newest).map(|of| &of.inputs);
+        let mut args = newest.unwrap_or(&last.args).clone();
         for (name, value) in given.iter() {
             args.0.set(name, value.clone());
+        }
+        if let Some(began) = &last.began {
+            let args = last.command.inputs(&self.state, &args)?;
+            return self.pick_by(desk, last.command, args, began.clone());
         }
         let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
         let before = step.before.clone();
         let args = last.command.inputs(&before, &args)?;
+        if drops::drops(last.command.id) {
+            let going = drops::start(desk, &self.state, last.command, args, Some(&before))?;
+            if let Some(old) = self.falling.replace(going) {
+                old.give_up();
+            }
+            return Ok(());
+        }
         let mut edit = Edit::new(State::clone(&before));
         run_change(&mut edit, last.command, &args)?;
         // also when it now changes nothing: the step stays, to adjust it further

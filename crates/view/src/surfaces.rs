@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, sub, unit};
 use orrastra_geometry::{Bench, Geometry};
+use orrastra_jobs::Urgency;
 use orrastra_levels::{Levels, Maker, MeshPoint};
 use orrastra_scene::{Name, V3};
 use orrastra_store::Lost;
@@ -29,7 +30,7 @@ const SHOWN: f64 = 50.0;
 const ROUND: f64 = 0.86;
 
 /// So long new meshes are made before the picture is told: one by one, hundreds of them would mean hundreds of rounds.
-const AT_ONCE: Duration = Duration::from_millis(100);
+pub(crate) const AT_ONCE: Duration = Duration::from_millis(100);
 
 /// Geometry with more corners, or points without faces, than this is made ready beside the picture, which goes on with what was
 /// there before.
@@ -47,6 +48,8 @@ pub struct Surfaces {
     /// The same of what has some of its meshes, but not all.
     begun: HashMap<Name, Ready>,
     maker: Arc<Maker>,
+    /// See [`Surfaces::exact`].
+    is_exact: bool,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
 }
@@ -86,6 +89,18 @@ impl Surfaces {
         }
     }
 
+    /// The same for someone who measures: with no levels that were only moved, however urgent it is.
+    pub fn exact(&self) -> Surfaces {
+        let made = self.levels.iter().filter(|(_, (_, made))| !is_moved(made));
+        Surfaces {
+            all: self.all.clone(),
+            levels: made.map(|(key, made)| (*key, made.clone())).collect(),
+            is_exact: true,
+            number: self.number + 1,
+            ..self.anew()
+        }
+    }
+
     /// Whether [`Surfaces::keep`] has something to do.
     pub fn has_unkept(&self) -> bool {
         self.maker.has_unkept()
@@ -100,13 +115,17 @@ impl Surfaces {
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
         let has = |need: &Source| match need {
             Source::Shape(shape) => self.get(shape).is_some_and(|made| !finer || made.cells == made.most),
-            Source::Geometry(_) => self.levels(need).is_some(),
+            Source::Geometry(geometry) => match self.levels(need) {
+                Some(made) => !finer || !is_moved(&made),
+                None => !finer && !self.is_exact && self.maker.has_soon(geometry).is_some(),
+            },
         };
         !parts.needs.iter().all(has)
     }
 
     /// These and more: what has no mesh gets a rough one, then each a finer one, as far as it gets in [`AT_ONCE`]. What `parts`
-    /// don't need goes.
+    /// don't need goes. For a job of the hand, geometry with the faces of the one before is that one's levels moved, until nothing
+    /// is missing any more.
     pub fn more(&self, parts: &Parts, bench: &Bench) -> Result<Surfaces> {
         let began = Instant::now();
         // what is begun goes on, though a hand may be at another shape by now: with a new one in each round none would ever be done
@@ -123,13 +142,7 @@ impl Surfaces {
             (node.clone(), old.cloned().unwrap_or_else(new))
         });
         let waiting: Vec<(Name, Ready)> = waiting.collect();
-        let shapes = || {
-            parts.needs.iter().filter_map(|need| match need {
-                Source::Shape(shape) => Some(shape),
-                Source::Geometry(_) => None,
-            })
-        };
-        let is_new = shapes().any(|shape| self.get(shape).is_none());
+        let is_new = parts.needs.iter().any(|need| !self.has(need));
         let (mut all, mut levels) = (HashMap::new(), HashMap::new());
         let begun = waiting.iter().flat_map(|(_, ready)| ready.bodies.needs());
         for need in parts.needs.iter().cloned().chain(begun) {
@@ -158,9 +171,15 @@ impl Surfaces {
                     };
                     all.insert(key(shape), Surface::new(shape, cells, bench)?);
                 }
-                Source::Geometry(_) if levels.contains_key(&need.key()) => continue,
                 Source::Geometry(geometry) => {
-                    let new = self.make(geometry, bench)?;
+                    let new = match levels.get(&need.key()) {
+                        None if !self.is_exact && bench.job.urgency() <= Urgency::Hand => {
+                            self.read(self.maker.soon(bench, geometry), bench)?
+                        }
+                        None => self.make(geometry, bench)?,
+                        Some((_, made)) if !is_new && is_moved(made) => self.make(geometry, bench)?,
+                        Some(_) => continue,
+                    };
                     levels.insert(need.key(), (need, new));
                 }
             }
@@ -179,6 +198,7 @@ impl Surfaces {
             begun,
             levels,
             maker: self.maker.clone(),
+            is_exact: self.is_exact,
             number: self.number + 1,
         })
     }
@@ -200,9 +220,26 @@ impl Surfaces {
         self.maker.has(geometry).is_some() || many(geometry) <= QUICK
     }
 
+    /// Whether what stands for a geometry has to be as if it had never moved.
+    pub(crate) fn is_exact(&self) -> bool {
+        self.is_exact
+    }
+
+    /// The levels of the frame before moved, when that is all there is to do. See [`Maker::at_once`].
+    pub(crate) fn at_once(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
+        match self.is_exact {
+            true => Ok(None),
+            false => self.maker.at_once(bench, geometry),
+        }
+    }
+
     /// Fails when it is to stop, and when something is lost that can be made again. `None`: it can't be read.
     pub(crate) fn make(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
-        match self.maker.make(bench, geometry) {
+        self.read(self.maker.make(bench, geometry), bench)
+    }
+
+    fn read(&self, made: Result<Arc<Levels>>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
+        match made {
             Ok(made) => Ok(Some(made)),
             Err(e) if e.chain().any(|e| e.is::<Lost>()) => Err(e),
             Err(_) => bench.job.check().map(|()| None),
@@ -224,6 +261,11 @@ impl Surfaces {
     pub(crate) fn get(&self, shape: &Arc<Shape>) -> Option<&Arc<Surface>> {
         self.all.get(&key(shape)).filter(|made| Arc::ptr_eq(&made.shape, shape))
     }
+}
+
+/// See [`Levels::moved`].
+fn is_moved(made: &Option<Arc<Levels>>) -> bool {
+    made.as_ref().is_some_and(|made| made.moved)
 }
 
 fn key(shape: &Arc<Shape>) -> usize {

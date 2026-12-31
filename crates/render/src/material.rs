@@ -1,22 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What a surface is like, as data: the numbers of one of two models, and instructions that change them from place to place. A few fixed
+//! What a surface is like, as data: the numbers of one of two models, and formulas that change them from place to place. A few fixed
 //! programs read all of it (shaders/material.slang), so no material ever has to be compiled. [`crate::surface`] says what light does there.
 
-use bytemuck::{Pod, Zeroable};
+mod formulas;
+
+use std::sync::Arc;
+
 use orrastra_field::V3;
+use orrastra_geometry::{Formula, Picture};
+
+pub use formulas::KNOWN;
+pub(crate) use formulas::at_a_surface;
+use formulas::{Constants, words};
 
 /// One material. Its look keeps the names, the units and the numbers of its own model, and is never turned into the other's.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Material {
     pub look: Look,
-    /// Work out some of the look's numbers for each place. Made with [`Instructions`].
-    pub instructions: Instructions,
+    /// These numbers of the look are worked out for each place: see [`Material::set`]. What a formula can read there is in [`KNOWN`].
+    pub given: Vec<(Slot, Formula)>,
+    pub reliefs: Vec<Relief>,
+    pub lobe: Lobe,
+    /// Where this is there, the material is made of others, and its own look, numbers and reliefs count for nothing.
+    pub mixture: Option<Mixture>,
     /// Shadow rays go through its holes. Off: its shadow is that of a solid thing.
     pub open_shadows: bool,
     /// The eye looks through it from behind. It is still there for all other light.
     pub hidden_back: bool,
     /// Shadow rays go through it from behind too.
     pub hidden_back_shadows: bool,
+}
+
+/// Which way of answering light a look is kept to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lobe {
+    #[default]
+    All,
+    /// Clear, and all light goes through: Blender's Refraction.
+    Refraction,
+    /// What is scattered comes in steps, as in a drawing. How rough it is says how wide the lit part is, and how rough the coat is how soft
+    /// its edge.
+    Toon,
+    /// The same around the way that a mirror would send it.
+    ToonShine,
+}
+
+/// Several materials in one place. At each hit one of them answers, as often as it brings light, so all together come out right.
+#[derive(Clone, Debug, Default)]
+pub struct Mixture {
+    pub parts: Vec<Mixed>,
+    /// Light that goes straight on, by color. Nothing of it is taken from the parts.
+    pub open: Option<Formula>,
+    /// Light the surface gives by itself, by color.
+    pub glow: Option<Formula>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mixed {
+    /// How much of it there is, one number or one for each color.
+    pub much: Formula,
+    /// Not a mixture itself. What it says of its back and its shadows counts for nothing.
+    pub of: Material,
+}
+
+impl Mixture {
+    /// As in the old app. The nodes know it too: `nodes::Shader::PARTS_MOST`.
+    pub const PARTS_MOST: usize = 24;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,7 +224,10 @@ impl Material {
     pub fn new(look: Look) -> Material {
         Material {
             look,
-            instructions: Instructions::default(),
+            given: vec![],
+            reliefs: vec![],
+            lobe: Lobe::All,
+            mixture: None,
             open_shadows: true,
             hidden_back: false,
             hidden_back_shadows: false,
@@ -192,7 +244,25 @@ impl Material {
     }
 }
 
-/// A number of a look, by the place it has in the list the programs read, or one that instructions keep for themselves.
+/// Noise as a real relief of the surface. What of it is too fine to see from where the eye is becomes roughness, so brushed steel seen from
+/// afar shines as steel does from afar.
+#[derive(Clone, Debug)]
+pub struct Relief {
+    /// Where the noise is read, along the axes of the form: "sh_own", or something made of it that is as long.
+    pub place: Formula,
+    /// Waves in a meter, along each axis.
+    pub scale: V3,
+    /// Another one is another noise.
+    pub offset: V3,
+    /// 8 at most.
+    pub octaves: u32,
+    /// How strong each octave is against the one before, which has waves twice as long.
+    pub roughness: f32,
+    /// In meters.
+    pub high: f32,
+}
+
+/// A number of a look, by the place it has in the list the programs read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot(pub(crate) u8);
 
@@ -255,237 +325,18 @@ slots! {
     COAT_SLOPE = 46;
     /// How much slopes too small to see differ, squared, to each axis. The programs make roughness of it.
     LOST = 49;
-    /// Which way the surface is brushed, in its own space. None: around its z axis.
+    /// Which way the surface is brushed, in the world. None: around the z axis of its form.
     TANGENT = 52;
+    /// Which way it faces, in the world and on the side of the eye. None: as its shape does. A slope comes on top.
+    NORMAL = 55;
+    /// The same of the coat.
+    COAT_NORMAL = 58;
 }
 
-pub(crate) const LOOK_SLOTS: usize = 55;
-/// Of the look, constants and what instructions keep.
-pub(crate) const SLOTS: usize = 256;
-pub(crate) const INSTRUCTIONS_MOST: usize = 256;
-pub(crate) const OCTAVES_MOST: usize = 8;
-
-/// What one instruction does with the numbers in its slots a, b, c, d. One entry a line, the same as in shaders/values.slang.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum Does {
-    Copy = 0,
-    Add = 1,
-    Multiply = 2,
-    Mix = 3,
-    /// From 0 at b to 1 at c, gently.
-    Smooth = 4,
-    Least = 5,
-    Most = 6,
-    /// e to the power of a.
-    Exp = 7,
-    Power = 8,
-    /// The place in the form's own space, in meters. Three.
-    Place = 9,
-    /// Perlin's noise at the three numbers from a on, b octaves, each c as strong as the one before.
-    Noise = 10,
-    /// The slopes of a relief of such noise, and those too small to see: added to the three from `into` on, and to the lost ones.
-    Relief = 11,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
-#[repr(C)]
-pub(crate) struct Instruction {
-    pub does: u8,
-    pub into: u8,
-    pub from: [u8; 6],
-}
-
-/// A list of instructions, as it is built: each call adds one and says where its answer is.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Instructions {
-    pub(crate) list: Vec<Instruction>,
-    /// What is in the slots after the look's before the first instruction.
-    pub(crate) kept: Vec<f32>,
-    /// Which of them never change: one that is asked for twice is kept once.
-    constant: Vec<Slot>,
-    /// The same for three in a row.
-    threes: Vec<Slot>,
-    /// It asked for more than the programs have room for.
-    pub(crate) too_many: bool,
-}
-
-/// Noise as a relief or as a number: how long its waves are, how strong it is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Noise {
-    /// Waves in a meter, along each axis of the form.
-    pub scale: V3,
-    /// Another one is another noise.
-    pub offset: V3,
-    pub octaves: u32,
-    /// How strong each octave is against the one before, which has waves twice as long.
-    pub roughness: f32,
-}
-
-impl Instructions {
-    /// Room for so many numbers, with this in them.
-    fn keep(&mut self, what: &[f32]) -> Slot {
-        let at = LOOK_SLOTS + self.kept.len();
-        if at + what.len() > SLOTS {
-            self.too_many = true;
-            return Slot(LOOK_SLOTS as u8);
-        }
-        self.kept.extend_from_slice(what);
-        Slot(at as u8)
-    }
-
-    fn add(&mut self, does: Does, into: Slot, from: &[Slot]) -> Slot {
-        if self.list.len() == INSTRUCTIONS_MOST {
-            self.too_many = true;
-            return into;
-        }
-        let mut all = [0; 6];
-        for (to, slot) in all.iter_mut().zip(from) {
-            *to = slot.0;
-        }
-        self.list.push(Instruction {
-            does: does as u8,
-            into: into.0,
-            from: all,
-        });
-        into
-    }
-
-    fn one(&mut self, does: Does, from: &[Slot]) -> Slot {
-        let into = self.keep(&[0.0]);
-        self.add(does, into, from)
-    }
-
-    /// A number that stays as it is: nothing may be [`Instructions::set`] there.
-    pub fn number(&mut self, x: f32) -> Slot {
-        let same = |s: &&Slot| self.kept[s.0 as usize - LOOK_SLOTS].to_bits() == x.to_bits();
-        if let Some(slot) = self.constant.iter().find(same) {
-            return *slot;
-        }
-        let slot = self.keep(&[x]);
-        if !self.too_many {
-            self.constant.push(slot);
-        }
-        slot
-    }
-
-    fn three(&mut self, x: V3) -> Slot {
-        let bits = |x: &[f32]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        let same = |s: &&Slot| bits(&self.kept[s.0 as usize - LOOK_SLOTS..][..3]) == bits(&x);
-        if let Some(slot) = self.threes.iter().find(same) {
-            return *slot;
-        }
-        let slot = self.keep(&x);
-        if !self.too_many {
-            self.threes.push(slot);
-        }
-        slot
-    }
-
-    pub fn plus(&mut self, a: Slot, b: Slot) -> Slot {
-        self.one(Does::Add, &[a, b])
-    }
-
-    pub fn times(&mut self, a: Slot, b: Slot) -> Slot {
-        self.one(Does::Multiply, &[a, b])
-    }
-
-    pub fn mix(&mut self, a: Slot, b: Slot, share: Slot) -> Slot {
-        self.one(Does::Mix, &[a, b, share])
-    }
-
-    pub fn smooth(&mut self, x: Slot, from: f32, to: f32) -> Slot {
-        let (from, to) = (self.number(from), self.number(to));
-        self.one(Does::Smooth, &[x, from, to])
-    }
-
-    pub fn least(&mut self, a: Slot, b: Slot) -> Slot {
-        self.one(Does::Least, &[a, b])
-    }
-
-    pub fn most(&mut self, a: Slot, b: Slot) -> Slot {
-        self.one(Does::Most, &[a, b])
-    }
-
-    pub fn exp(&mut self, a: Slot) -> Slot {
-        self.one(Does::Exp, &[a])
-    }
-
-    pub fn power(&mut self, a: Slot, b: Slot) -> Slot {
-        self.one(Does::Power, &[a, b])
-    }
-
-    /// The place on the thing, in meters along its own axes. Three.
-    pub fn place(&mut self) -> Slot {
-        let into = self.keep(&[0.0; 3]);
-        self.add(Does::Place, into, &[])
-    }
-
-    fn told(&mut self, noise: &Noise) -> [Slot; 4] {
-        [
-            self.three(noise.scale),
-            self.three(noise.offset),
-            self.number(noise.octaves.min(OCTAVES_MOST as u32) as f32),
-            self.number(noise.roughness),
-        ]
-    }
-
-    /// About -1 to 1 at `place`.
-    pub fn noise(&mut self, place: Slot, noise: &Noise) -> Slot {
-        let [scale, offset, octaves, roughness] = self.told(noise);
-        self.one(Does::Noise, &[place, scale, offset, octaves, roughness])
-    }
-
-    /// Gives the surface a relief of noise, so many meters high. What of it is too fine to see from where the eye is becomes roughness,
-    /// so brushed steel seen from afar shines as steel does from afar.
-    pub fn relief(&mut self, place: Slot, noise: &Noise, high: f32) {
-        let [scale, offset, octaves, roughness] = self.told(noise);
-        let high = self.number(high);
-        self.add(
-            Does::Relief,
-            Slot::SLOPE,
-            &[place, scale, offset, octaves, roughness, high],
-        );
-    }
-
-    /// Puts an answer where the look has a number.
-    pub fn set(&mut self, into: Slot, from: Slot) {
-        self.add(Does::Copy, into, &[from]);
-    }
-
-    /// Puts so many answers, one after the other, where the look has a color or a way.
-    pub fn set_three(&mut self, into: Slot, from: [Slot; 3]) {
-        for (k, from) in from.into_iter().enumerate() {
-            self.set(Slot(into.0 + k as u8), from);
-        }
-    }
-
-    /// Only what these slots depend on, in the same order.
-    fn only_for(&self, slots: &[Slot]) -> Vec<Instruction> {
-        let mut wanted = [false; SLOTS];
-        slots.iter().for_each(|s| wanted[s.0 as usize] = true);
-        let mut kept = vec![];
-        for i in self.list.iter().rev() {
-            let (into, from): (&[u8], &[u8]) = match i.does {
-                d if d == Does::Place as u8 => (&[0, 1, 2], &[]),
-                d if d == Does::Noise as u8 => (&[0], &[0, 1, 2, 10, 11, 12, 20, 21, 22, 30, 40]),
-                d if d == Does::Relief as u8 => continue, // it has no part in what is open
-                _ => (&[0], &[0, 10, 20]),
-            };
-            let into = into.iter().map(|k| usize::from(i.into + k));
-            if !into.clone().any(|at| wanted[at]) {
-                continue;
-            }
-            into.for_each(|at| wanted[at] = false);
-            for f in from {
-                wanted[usize::from(i.from[usize::from(f / 10)] + f % 10)] = true;
-            }
-            kept.push(*i);
-        }
-        kept.reverse();
-        kept
-    }
-}
+pub(crate) const LOOK_SLOTS: usize = 78;
+/// What the formulas of a mixture give instead: three numbers for each part from 0 on, and these.
+pub(crate) const MIXED_GLOW: Slot = Slot(72);
+pub(crate) const MIXED_OPEN: Slot = Slot(75);
 
 /// Of a material, as the programs know them: shaders/material.slang.
 pub(crate) mod flags {
@@ -495,27 +346,57 @@ pub(crate) mod flags {
     /// Light may go straight through: a shadow ray that meets it has to ask.
     pub const OPEN_SHADOWS: u32 = 8;
     pub const HIDDEN_BACK_SHADOWS: u32 = 16;
+    pub const MIXED: u32 = 32;
+    pub const TOON: u32 = 64;
+    pub const TOON_SHINE: u32 = 128;
+    pub const NO_REFLECTION: u32 = 256;
+    /// Thin, and light goes through. Only for whoever mixes it.
+    pub const CLEAR: u32 = 512;
 }
 
 /// A material as the programs read it.
 #[derive(Clone, Debug)]
 pub(crate) struct Packed {
+    /// The look's numbers, and what the formulas name.
     pub values: Vec<f32>,
-    pub instructions: Vec<Instruction>,
+    pub words: Vec<u32>,
     /// Only what says how open it is.
-    pub open: Vec<Instruction>,
+    pub open: Vec<u32>,
+    pub pictures: Vec<Arc<Picture>>,
     pub flags: u32,
+    /// Of a mixture.
+    pub parts: Vec<Packed>,
+    pub cost: u64,
 }
 
 impl Material {
+    /// Has a number of the look worked out for each place, or the three of a color or a way.
+    pub fn set(&mut self, slot: Slot, f: impl Into<Formula>) {
+        let f = f.into();
+        let parts = (0..f.size() as u8).map(|k| (slot.part(k), f.pick(k.into())));
+        self.given.extend(parts);
+    }
+
     /// Why this material can't be drawn as it says, in words for a person. What is shown for it is [`Material::cannot`].
     pub fn wrong(&self) -> Option<String> {
-        self.instructions.too_many.then(|| {
-            format!(
-                "This material is too big: at most {INSTRUCTIONS_MOST} steps and {} numbers fit. Take some nodes out",
-                SLOTS - LOOK_SLOTS
-            )
-        })
+        self.worded().err()
+    }
+
+    /// Attributes its formulas read that no surface has here: they count as 0.
+    pub fn lacks(&self) -> Vec<Arc<str>> {
+        let mut all: Vec<Formula> = self.given.iter().map(|(_, f)| f.clone()).collect();
+        if let Some(mixture) = &self.mixture {
+            all.extend(mixture.given().into_iter().map(|(_, f)| f));
+            all.extend(
+                mixture
+                    .parts
+                    .iter()
+                    .flat_map(|p| p.of.given.iter().map(|(_, f)| f.clone())),
+            );
+        }
+        let mut all = Formula::attributes(&all);
+        all.retain(|name| !formulas::is_known(name));
+        all.into_iter().collect()
     }
 
     /// What stands for a material that can't be drawn: pink, by its own light, so nobody takes it for a look.
@@ -530,9 +411,47 @@ impl Material {
     }
 
     pub(crate) fn packed(&self) -> Packed {
-        if self.wrong().is_some() {
-            return Material::cannot().packed();
+        self.worded()
+            .unwrap_or_else(|_| Material::cannot().one_worded().expect("it has no formulas"))
+    }
+
+    fn worded(&self) -> Result<Packed, String> {
+        let Some(mixture) = &self.mixture else {
+            return self.one_worded();
+        };
+        if mixture.parts.len() > Mixture::PARTS_MOST {
+            return Err(format!(
+                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF",
+                mixture.parts.len(),
+                Mixture::PARTS_MOST
+            ));
         }
+        let parts: Vec<Packed> = mixture
+            .parts
+            .iter()
+            .map(|p| p.of.one_worded())
+            .collect::<Result<_, _>>()?;
+        let mut constants = Constants::new(vec![0.0; LOOK_SLOTS]);
+        let all = words(&mixture.given(), &[], &mut constants)?;
+        let open = words(&single(MIXED_OPEN, &mixture.all_open()), &[], &mut constants)?;
+        let any = |which: u32| parts.iter().any(|p| p.flags & which != 0);
+        // thin and clear: how much light gets through is known only once its layers are
+        let clear = parts.iter().any(|p| p.flags & flags::CLEAR != 0);
+        let mut flags = flags::MIXED | (parts.len() as u32) << 16;
+        let mut flag = |on: bool, which: u32| flags |= if on { which } else { 0 };
+        flag(clear, flags::THIN);
+        flag(
+            (mixture.open.is_some() || any(flags::OPEN_SHADOWS)) && self.open_shadows,
+            flags::OPEN_SHADOWS,
+        );
+        let cost = all.cost + parts.iter().map(|p| p.cost).max().unwrap_or(0);
+        if cost > formulas::COST_MOST {
+            return Err(formulas::too_big());
+        }
+        Ok(self.with_flags_of_sides(constants.packed(all, open, flags, parts, cost)))
+    }
+
+    fn one_worded(&self) -> Result<Packed, String> {
         let mut values = vec![0.0; LOOK_SLOTS];
         let mut put = |at: Slot, what: &[f32]| values[at.0 as usize..at.0 as usize + what.len()].copy_from_slice(what);
         let (model, thin) = match &self.look {
@@ -596,8 +515,7 @@ impl Material {
                 (flags::OPEN_PBR, p.geometry_thin_walled)
             }
         };
-        let list = &self.instructions.list;
-        let sets = |slot: Slot| list.iter().any(|i| i.into == slot.0);
+        let sets = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
         let value = |slot: Slot| values[slot.0 as usize];
         let clear = thin && (value(Slot::TRANSMISSION) > 0.0 || sets(Slot::TRANSMISSION));
         // anything but a sure 1 has to be looked at, a broken number as well
@@ -605,23 +523,68 @@ impl Material {
         let mut flags = model;
         let mut flag = |on: bool, which: u32| flags |= if on { which } else { 0 };
         flag(thin, flags::THIN);
-        flag(self.hidden_back, flags::HIDDEN_BACK);
+        flag(clear, flags::CLEAR);
         flag((holes || clear) && self.open_shadows, flags::OPEN_SHADOWS);
-        flag(self.hidden_back_shadows, flags::HIDDEN_BACK_SHADOWS);
-        let open = if clear {
-            list.clone()
-        } else {
-            self.instructions.only_for(&[Slot::ALPHA])
-        };
-        values.extend_from_slice(&self.instructions.kept);
-        // a place that belongs to another list reads as 0, not as what the material before left there
-        let named = list.iter().flat_map(|i| i.from).max().map_or(0, |k| k as usize + 1);
-        values.resize(values.len().max(named), 0.0);
-        Packed {
-            values,
-            instructions: list.clone(),
-            open,
-            flags,
+        flag(self.lobe == Lobe::Toon, flags::TOON);
+        flag(self.lobe == Lobe::ToonShine, flags::TOON_SHINE);
+        flag(self.lobe == Lobe::Refraction, flags::NO_REFLECTION);
+        let mut constants = Constants::new(values);
+        let all = words(&self.given, &self.reliefs, &mut constants)?;
+        let open: Vec<_> = self.given.iter().filter(|(s, _)| *s == Slot::ALPHA).cloned().collect();
+        let open = words(&open, &[], &mut constants)?;
+        let cost = all.cost;
+        Ok(self.with_flags_of_sides(constants.packed(all, open, flags, vec![], cost)))
+    }
+
+    fn with_flags_of_sides(&self, mut packed: Packed) -> Packed {
+        for (on, flag) in [
+            (self.hidden_back, flags::HIDDEN_BACK),
+            (self.hidden_back_shadows, flags::HIDDEN_BACK_SHADOWS),
+        ] {
+            packed.flags |= if on { flag } else { 0 };
         }
+        packed
+    }
+
+    /// How much light goes straight through its holes, 0 to 1.
+    fn openness(&self) -> Formula {
+        let formula = self
+            .given
+            .iter()
+            .rev()
+            .find(|(s, _)| *s == Slot::ALPHA)
+            .map(|(_, f)| f.clone());
+        let alpha = formula.unwrap_or_else(|| {
+            Formula::number(f64::from(match &self.look {
+                Look::Principled(p) => p.alpha,
+                Look::OpenPbr(p) => p.geometry_opacity,
+            }))
+        });
+        1.0 - alpha.max(0.0).min(1.0)
+    }
+}
+
+/// A slot for each number of it.
+fn single(slot: Slot, f: &Formula) -> Vec<(Slot, Formula)> {
+    (0..3).map(|k| (slot.part(k), f.sized(3).pick(k.into()))).collect()
+}
+
+impl Mixture {
+    /// What its own formulas give: how much there is of each part, and what it does as a whole.
+    pub(crate) fn given(&self) -> Vec<(Slot, Formula)> {
+        let parts = self.parts.iter().enumerate();
+        let mut all: Vec<_> = parts.flat_map(|(k, p)| single(Slot(3 * k as u8), &p.much)).collect();
+        for (slot, f) in [(MIXED_GLOW, &self.glow), (MIXED_OPEN, &self.open)] {
+            all.extend(f.iter().flat_map(|f| single(slot, f)));
+        }
+        all
+    }
+
+    /// All the light that goes straight on, with that through the holes of the parts.
+    fn all_open(&self) -> Formula {
+        let start = self.open.clone().unwrap_or_else(|| 0.0.into()).sized(3);
+        self.parts.iter().fold(start, |sum, p| {
+            sum + p.much.max(0.0).sized(3) * p.of.openness().sized(3)
+        })
     }
 }

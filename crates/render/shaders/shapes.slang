@@ -28,6 +28,7 @@ public struct Thing
     public uint form;
     public uint material;
     public uint id;              // what is given out for it
+    public uint object;          // which one it belongs to: see values.slang
 };
 
 // A box of our own tree. The nodes of a tree lie one after the other, a box before what is in it, so a walk is one number that only
@@ -70,6 +71,7 @@ public struct Asked
     public float wide, grows;    // its width where it starts, and how much wider it is with each meter
     public float time;           // in the shutter, 0 to 1
     public bool any;             // whatever is met will do: a shadow
+    public bool asks;            // it may start inside of something, and nobody knows. Few rays do, and to ask costs all of them a lot
 };
 
 // What it met. `far` is as far as it was asked when it met nothing.

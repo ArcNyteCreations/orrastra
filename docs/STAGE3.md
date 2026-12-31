@@ -446,6 +446,8 @@ How it is built:
 
 *Measured* on the RTX 4090 at 3840 x 2160, single runs, against the simpler recipe of piece 1: open hall 78 million paths and 438 million rays a second (68 and 382 before), closed hall 27 and 195 (17 and 125), a sun low over a floor 444 million paths (433), 500 slots 122 (130), 20,000 leaves 263 (294), by our own walk the open hall 36 (42). The hall's 2,406 forms are ready after 31 ms and take 20 MB. One cut moved, to the end of the first picture, middle and longest of the times: 50 cuts 6.9 and 8.1 ms, 500 cuts 8.6 and 10.0, 10,000 cuts 47 and 51. The slowest left is a corridor along its wall: 13 million paths a second (14 before), with 8,800 rays in a million too long for one go.
 
+*Measured again* once the surface models of piece 5 were in: they took the open hall from 68 to 32 million paths a second and the closed one from 17 to 11. With only those rays asking whether they start inside of something that can, and with the hall in its old chalk, it is 58 to 60 and 21 to 22 (45 and 20 when every ray asked). What is still missing is most likely the size of the program that does both, following rays and working out surfaces; the two apart is the next thing to try.
+
 What is not done, or is not known: a second box for shapes that leave theirs mostly empty, and the bounds over a stretch of a ray. Both are ways to be quicker. The second is the one to try for the corridor, and for cuts in parts of thousands of steps nothing is tried yet. A ray may miss a dent that it only grazes by up to a 20,000th of a shape's size. Rarely it is more, a thousandth of the size at most as far as thousands of chance shapes showed, where a shape is bent so that its own distance jumps or is stretched. Inside a few such shapes, as inside a bar laid back over itself, a ray in glass creeps to where it comes out, and takes thousands of goes. A shape with more than 12 values put aside, or 4 bends inside each other, is left out; `Written::all` says why, but nobody shows that yet.
 
 ### 4. The view is the engine
@@ -468,7 +470,7 @@ The material's record with its four parts (made of, look, finishes, layers), of 
 
 *A person can* build a material from nodes, with pictures, and every node Cycles has gives its answer here or says in words why not.
 
-The node types as instructions; pictures with color space, alpha, tiles and sequences; normals, bump and displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
+The first half is built: [DESIGN.md](DESIGN.md), *Materials by nodes*. Still to come: pictures with color space, alpha, tiles and sequences; normal maps by a UV map; the nodes that send rays (Ambient Occlusion, Bevel, Raycast); Shader to RGB; displacement as a setting; color ramp and curve fields; the small preview and the views of one input.
 
 The old app's 27 `look_*` types are node types here. Most are one of Blender's under another name. Four are not, and are built as what they were in the old app: `look_cel` (shading in steps), `look_lines` (drawn outlines, from the ids, depth and facing the engine gives out), `look_room` (a room that is only painted behind a window) and `look_seen` (which kinds of ray see a thing). Saved colors and the eyedropper anywhere on the screen come here too.
 
@@ -602,7 +604,9 @@ How it is built is in [DESIGN.md](DESIGN.md), *Renders into files*. The old app'
 
 *How 24 GB an hour and 5 minutes go together.* At 3840 x 2160 a save is up to 2 GB: 12 an hour are 24 GB. A larger one, as with groups of lamps, comes less often, so the drive never gets more: with 5.2 GB every 13 minutes, and a crash costs up to that. The two files together take twice the size of one save. Because they take turns, a tile that is finished is written once more into the other file and then never again.
 
-*Left to others or to a second half:* the picture of the view as it stands (*Save the View's Picture*) comes with piece 4, when the view is the engine's; a window that shows a render come, and more layers, with 24; groups of lamps with 18; video from the frames, and words burned into the picture, as a second half of this piece.
+*Left to others or to a second half:* the picture of the view as it stands (*Save the View's Picture*) comes with piece 4, when the view is the engine's; a window that shows a render come, and more layers, with 24; groups of lamps with 18.
+
+*Second half:* a video of the frames, made after a render or later, and words burned into the picture. *Passes if* every codec gives the colors and the number of pictures it was given; the sound begins with the scene's first frame, whichever frames are rendered; FFmpeg ended by force, a broken picture or a full drive leaves the pictures and an older video as they were.
 
 ### 24. Render window, passes, compare
 

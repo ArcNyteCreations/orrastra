@@ -121,7 +121,8 @@ impl Strip {
         let control = |setting: &Setting| {
             // what was left out has nothing to go on from
             let value = last.args.0.get(&setting.id).filter(|v| **v != Value::Null)?;
-            (!names_things(setting) && !is_inner(setting)).then(|| Control::plain(setting, value.clone()))
+            let from_here = ["seen_from", "seen_along"].contains(&&*setting.id); // it is the view, not a choice
+            (!names_things(setting) && !is_inner(setting) && !from_here).then(|| Control::plain(setting, value.clone()))
         };
         Some(Strip {
             of: Of::Last(state.version),

@@ -10,9 +10,9 @@ use orrastra_core::{Camera, Desk, Preferences, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::Time;
 use orrastra_scene::{Node, Object, Value, Wire};
-use orrastra_store::CardMemory;
+use orrastra_store::{CardMemory, Short};
 use orrastra_view::{Parts, Shown, Surfaces, Viewer};
-use stage::{in_a_job, made, of, pixels, seen, wired};
+use stage::{in_a_job, in_a_job_at, made, of, pixels, seen, wired};
 
 /// Rough ground of 320,000 triangles, and 20,000 rough rocks of 7,200 on it: 145 million, and more in the picture than its pixels.
 fn rocks() -> orrastra_scene::Scene {
@@ -95,6 +95,7 @@ fn it_looks_the_same_with_little_room() {
         assert!(others < 0.005, "{others} of the picture differs at {distance} m");
         let used = room.use_now();
         assert!(used.taken <= ROOM && used.left_out == 0, "{used:?}");
+        assert!(used.coarse > 1.0 && used.short == Short::Limit, "{used:?}");
         assert_eq!(desk.card_memory().use_now().coarse, 1.0);
         before.push(few);
     }
@@ -210,24 +211,11 @@ fn a_drag_shows_what_is_ready_so_far() {
         wired(&[("grid", "grid", &settings)], &[])
     };
     let wide = |parts: &Parts| Parts::bounds(parts.all.iter()).unwrap().1[0] * 2.0;
-    let results = |scene: &orrastra_scene::Scene, version: u64| {
-        let (engine, time) = (desk.engine(), Time::first(scene));
-        engine.want("view", version, scene, time, Urgency::View, move |scene| {
-            Parts::wants(scene, time)
-        });
-        loop {
-            let results = engine.results("view");
-            if results.done && results.version == version {
-                return results;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
     let mut shown = Parts::default();
     let mut surfaces = Arc::<Surfaces>::default();
     for size in 1..6 {
         let (scene, version) = (grid(size), 1000 + u64::from(size));
-        let results = results(&scene, version);
+        let results = worked_out(&desk, &scene, version);
         shown = of(&desk, &scene, version, results.time, &results, &surfaces, &shown);
         if size > 1 {
             assert_eq!(wide(&shown).round(), f64::from(size - 1), "the value before is shown");
@@ -237,6 +225,89 @@ fn a_drag_shows_what_is_ready_so_far() {
         surfaces = Arc::new(in_a_job(&desk, move |bench| surfaces.more(&parts, bench)));
         if size == 1 {
             shown = of(&desk, &scene, version, results.time, &results, &surfaces, &shown);
+        }
+    }
+}
+
+fn worked_out(desk: &Desk, scene: &orrastra_scene::Scene, version: u64) -> Arc<orrastra_nodes::Results> {
+    let (engine, time) = (desk.engine(), Time::first(scene));
+    engine.want("view", version, scene, time, Urgency::View, move |scene| {
+        Parts::wants(scene, time)
+    });
+    loop {
+        let results = engine.results("view");
+        if results.done && results.version == version {
+            return results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Under a hand, and while it plays, levels are those of the value before, moved. At rest they are made anew.
+#[test]
+fn moved_levels_do_not_stay_at_rest() {
+    let desk = Desk::open(|| {});
+    let mut surfaces = Arc::<Surfaces>::default();
+    let mut shown = Parts::default();
+    for (size, urgency) in [(1, Urgency::View), (2, Urgency::Hand)] {
+        let settings = format!(r#"{{"size": [{size}, 1, 0], "rows": 300, "columns": 300}}"#);
+        let (scene, version) = (wired(&[("grid", "grid", &settings)], &[]), 2000 + size);
+        let time = Time::first(&scene);
+        let results = worked_out(&desk, &scene, version);
+        let parts = |surfaces: &_, old: &_| of(&desk, &scene, version, time, &results, surfaces, old);
+        shown = parts(&surfaces, &shown);
+        assert!(surfaces.lack(&shown, false));
+        let more = |surfaces: &Arc<Surfaces>, shown: &Parts, urgency| {
+            let (old, shown) = (surfaces.clone(), shown.clone());
+            Arc::new(in_a_job_at(&desk, urgency, move |bench| old.more(&shown, bench)))
+        };
+        surfaces = more(&surfaces, &shown, urgency);
+        shown = parts(&surfaces, &shown);
+        assert!(!surfaces.lack(&shown, false));
+        assert_eq!(surfaces.lack(&shown, true), urgency == Urgency::Hand);
+        if urgency == Urgency::Hand {
+            surfaces = more(&surfaces, &shown, Urgency::View);
+            let rests = parts(&surfaces, &shown);
+            assert!(!Arc::ptr_eq(&rests.all[0].shape, &shown.all[0].shape), "it stays moved");
+            assert!(!surfaces.lack(&rests, true));
+        }
+    }
+}
+
+/// While it plays each picture of the window that a frame waits for is a frame less: at 60 pictures a second, two are too many.
+#[test]
+fn a_frame_that_only_moves_is_ready_in_one_go() {
+    let desk = Desk::open(|| {});
+    let mut surfaces = Arc::<Surfaces>::default();
+    let mut shown = Parts::default();
+    for size in 1..=3 {
+        let settings = format!(r#"{{"size": [{size}, 1, 0], "rows": 300, "columns": 300}}"#);
+        let (scene, version) = (wired(&[("grid", "grid", &settings)], &[]), 3000 + size);
+        let time = Time::first(&scene);
+        let results = worked_out(&desk, &scene, version);
+        let again = (scene.clone(), results.clone());
+        let (old, made) = (shown.clone(), surfaces.clone());
+        shown = in_a_job_at(&desk, Urgency::Hand, move |bench| {
+            Parts::of(&scene, version, time, &results, &made, &old, bench)
+        });
+        // the first is made, and the second gets ready what others are moved from
+        assert_eq!(surfaces.lack(&shown, false), size < 3);
+        assert_eq!(shown.shows(version, time), size == 3);
+        assert!(surfaces.lack(&shown, true), "it stays moved");
+        let of = shown.clone();
+        surfaces = Arc::new(in_a_job_at(&desk, Urgency::Hand, move |bench| {
+            surfaces.more(&of, bench)
+        }));
+        if size == 3 {
+            // who measures, as dropping does, never gets them, though it is as urgent
+            let (exact, old, new) = (surfaces.exact(), shown.clone(), again.clone());
+            let exact = in_a_job_at(&desk, Urgency::Hand, move |bench| {
+                let parts = |surfaces: &_| Parts::of(&new.0, version, time, &new.1, surfaces, &old, bench);
+                let before = parts(&exact)?;
+                let more = exact.more(&before, bench)?;
+                Ok((before.shows(version, time), more.lack(&parts(&more)?, true)))
+            });
+            assert_eq!(exact, (false, false));
         }
     }
 }

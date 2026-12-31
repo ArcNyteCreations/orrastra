@@ -13,15 +13,16 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Call, Data, NodeCode, Reads, Sort, Time, codes};
+use orrastra_nodes::{Call, Data, FILLING, Lobe, NodeCode, Reads, Shader, Sort, Time, codes};
 use orrastra_scene::{Action, Map, Node, Scene, Value};
 
 use works::{Works, muted, node, want, wire};
 
 const DOMAINS: [&str; 4] = ["point", "vertex", "prim", "detail"];
-const FAMILIES: [&str; 10] = [
+const FAMILIES: [&str; 11] = [
     "curves-and-surfaces",
     "lists-and-functions",
+    "materials",
     "moves",
     "near-and-volumes",
     "points",
@@ -391,6 +392,128 @@ fn on_points(bench: &Bench, data: &Data, on: &str) -> Result<Vec<Column>, String
     Ok(names.map(|(name, _)| on.points.get(name).unwrap().clone()).collect())
 }
 
+/// What the old app called the numbers of a surface, and what they are in a material.
+const SURFACE: [(&str, &str); 20] = [
+    ("base", "base_color"),
+    ("metallic", "metallic"),
+    ("roughness", "roughness"),
+    ("ior", "ior"),
+    ("n", "normal"),
+    ("diff_rough", "diffuse_roughness"),
+    ("spec_level", "specular_ior_level"),
+    ("spec", "specular_tint"),
+    ("transmission", "transmission_weight"),
+    ("coat_w", "coat_weight"),
+    ("coat_rough", "coat_roughness"),
+    ("coat_ior", "coat_ior"),
+    ("coat", "coat_tint"),
+    ("sheen_w", "sheen_weight"),
+    ("sheen_rough", "sheen_roughness"),
+    ("sheen", "sheen_tint"),
+    ("sss", "subsurface_weight"),
+    ("aniso", "anisotropic"),
+    ("axis", "tangent"),
+    ("tf_ior", "thin_film_ior"),
+];
+
+/// The same surfaces, as much of each, and the same light beside them. A number that only one of the two tells has to be as usual.
+fn same_shader(bench: &Bench, made: &Shader, want: &Map, case: &Map) -> Result<(), String> {
+    let value = |name: &str, f: &Formula, want: &Value| {
+        let Value::Map(theirs) = want else { panic!("no value") };
+        let f = f.named(value_kind(theirs).unwrap());
+        same_data(bench, name, &Data::Value(f), want, case)
+    };
+    if let Some(theirs) = want.get("lobes").and_then(Value::list) {
+        return match theirs.len() == made.parts.len() {
+            true => Ok(()), // inside of a bundle the old app told it in another form
+            false => Err(format!("it has {} surfaces", made.parts.len())),
+        };
+    }
+    let none = Map::default();
+    let (parts, made_parts) = (want.map("parts").unwrap_or(&none), &made.parts);
+    if parts.iter().count() != made_parts.len() {
+        return Err(format!("it has {} surfaces", made_parts.len()));
+    }
+    let start = |f: &Option<Formula>| f.clone().unwrap_or_else(|| Formula::fixed(&[0.0; 3], ValueKind::Color));
+    let (mut open, mut glow) = (start(&made.open), start(&made.glow));
+    for (i, part) in made_parts.iter().enumerate() {
+        let theirs = parts.map(&i.to_string()).unwrap();
+        let mode = match part.lobe {
+            Lobe::Refraction => "refraction",
+            Lobe::Toon => "toon",
+            Lobe::ToonShine => "toon_glossy",
+            Lobe::All if part.thin && text(theirs, "mode") == Some("translucent") => "translucent",
+            Lobe::All => "",
+        };
+        if text(theirs, "mode") != Some(mode) {
+            return Err(format!("a surface is {mode:?}, not {:?}", text(theirs, "mode")));
+        }
+        // what the old app took apart beforehand
+        let alpha = part
+            .has
+            .iter()
+            .find(|(n, _)| *n == "alpha")
+            .map(|(_, f)| f.max(0.0).min(1.0));
+        let alpha = alpha.unwrap_or_else(|| 1.0.into());
+        value("how much", &(&part.much * &alpha), theirs.get("weight").unwrap())?;
+        open = open + &part.much * (1.0 - &alpha);
+        if let Some((_, f)) = part.has.iter().find(|(n, _)| *n == "emission_color") {
+            glow = glow + f * &part.much * alpha;
+        }
+        let has = theirs.map("has").unwrap_or(&none);
+        let ours = |name: &str| part.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f);
+        for (old, new) in SURFACE {
+            match (ours(new), has.get(old)) {
+                (Some(f), Some(want)) => value(new, f, want)?,
+                // left to the shape itself: it says so of old
+                (None, None) | (None, Some(_)) if matches!(new, "normal" | "tangent") => {}
+                (None, None) => {}
+                (Some(f), None) if f.everywhere().is_some() => {}
+                _ => return Err(format!("only one of the two has {new}")),
+            }
+        }
+        if let (Some(scale), Some(radius)) = (ours("subsurface_scale"), has.get("radius")) {
+            value("radius", &(ours("subsurface_radius").unwrap() * scale), radius)?;
+        }
+        if let (Some(film), Some(want)) = (ours("thin_film_thickness"), has.get("tf_thick")) {
+            value("film", &(film * 0.001), want)?;
+        }
+    }
+    // the light through a thin wall is worked out by the engine, with the rest of the wall
+    let is_wall = made_parts.iter().any(|p| p.thin && p.lobe == Lobe::All);
+    let hole = made.hole.clone().unwrap_or_else(|| 0.0.into());
+    for (name, ours) in [("emit", glow), ("through", open), ("hole", hole)] {
+        match want.get(name) {
+            _ if is_wall && name == "through" => {}
+            Some(want) => value(name, &ours, want)?,
+            None => {
+                let ours = on_points(bench, &Data::Value(ours), text(case, "on").unwrap_or("sheet"))?;
+                if all(&ours[0]).iter().any(|x| *x != 0.0) {
+                    return Err(format!("only ours has {name}"));
+                }
+            }
+        }
+    }
+    let volume = want.map("volume").unwrap_or(&none);
+    let named = FILLING
+        .into_iter()
+        .zip(["density", "colour", "absorb", "anisotropy", "glow"]);
+    for (name, old) in named {
+        match (made.filling.iter().find(|(n, _)| *n == name), volume.get(old)) {
+            (None, None) => {}
+            (Some((_, f)), Some(want)) => value(name, f, want)?,
+            _ => return Err(format!("only one of the two has {name}")),
+        }
+    }
+    let layers = want.map("outs").unwrap_or(&none);
+    if layers.iter().count() != made.layers.len() {
+        return Err(format!("it has {} layers", made.layers.len()));
+    }
+    made.layers
+        .iter()
+        .try_for_each(|(name, f)| value(name, f, layers.get(name).ok_or("no such layer")?))
+}
+
 /// `on` names the geometry on whose points a value is worked out.
 fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -> Result<(), String> {
     let on = text(case, "on").unwrap_or("sheet");
@@ -398,6 +521,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
     match (made, want) {
         (Data::Nothing, Value::Null) => Ok(()),
         (Data::Text(made), Value::Text(want)) if made == want => Ok(()),
+        (Data::Shader(made), Value::Map(want)) => same_shader(bench, made, want, case),
         (Data::Text(made), _) => Err(format!("{name} is {made:?}, not {want:?}")),
         (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => {
             same(bench, text(case, "type").unwrap(), made, want, frame)

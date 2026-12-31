@@ -17,6 +17,8 @@ use orrastra_core::Format;
 use orrastra_render::{Given, Part};
 use orrastra_scene::Scene;
 
+use crate::words::{About, BURNED, Burn, Level};
+
 /// Keeps the error of a write as it was: not every format hands it on, and a full drive is waited for.
 struct Watched<W> {
     to: W,
@@ -57,7 +59,9 @@ pub struct Picture {
     /// For the layers beside the light. Empty: none.
     pub given: Vec<Given>,
     /// What the file says about it, by name.
-    pub about: Vec<(&'static str, String)>,
+    pub about: About,
+    /// Burned into it, but for an EXR.
+    pub words: Vec<String>,
 }
 
 /// How the scene wants its files.
@@ -69,7 +73,8 @@ pub struct How {
     quality: u8,
     pub preview: bool,
     /// For pictures that are looked at. An EXR has the light as it is.
-    colors: Arc<Colors>,
+    pub colors: Arc<Colors>,
+    pub burn: Option<Burn>,
 }
 
 impl How {
@@ -92,6 +97,7 @@ impl How {
             quality: get("quality").number().unwrap_or(90.0) as u8,
             preview: is("preview"),
             colors: Arc::new(Colors::new(&scene.grade(), Output::Srgb, Check::None, None)),
+            burn: Burn::of(scene),
         }
     }
 }
@@ -148,15 +154,51 @@ impl Picture {
     }
 
     fn all_bytes(&self, place: &Path, how: &How) -> Vec<u8> {
-        self.filled(self.bytes(how), 3, 0, || {
+        let all = self.filled(self.bytes(how), 3, 0, || {
             Some(self.before(place)?.into_rgb8().into_raw())
-        })
+        });
+        self.burned(all, how)
+    }
+
+    /// With its words, where the camera's picture ends at the bottom. What is around a region has its own already.
+    fn burned<T: Level>(&self, mut all: Vec<T>, how: &How) -> Vec<T> {
+        if let (Some(burn), false) = (&how.burn, self.fill) {
+            let ends = [0, 1].map(|k| {
+                let from = -i64::from(self.part.begin[k]);
+                [from, from + i64::from(self.part.whole[k])].map(|e| e.clamp(0, i64::from(self.size[k])) as usize)
+            });
+            let within = [0, 1].map(|end| ends.map(|e| e[end]));
+            burn.into(&mut all, self.size[0] as usize, 3, within, &self.words);
+        }
+        all
+    }
+
+    /// What its file says, and whether there are words in it.
+    fn said(&self, place: &Path, how: &How) -> About {
+        let mut all = self.about.clone();
+        let words = match (self.fill, &how.burn) {
+            // those of the picture that stays around it
+            (true, _) => {
+                let before = Format::of(place)
+                    .and_then(|format| says(place, format))
+                    .unwrap_or_default();
+                before
+                    .into_iter()
+                    .find(|(name, _)| name == BURNED)
+                    .map(|(_, text)| text)
+            }
+            (false, Some(_)) => Some(self.words.join(", ")),
+            (false, None) => None,
+        };
+        all.extend(words.filter(|w| !w.is_empty()).map(|words| (BURNED, words)));
+        all
     }
 
     fn all_sixteens(&self, place: &Path, how: &How) -> Vec<u16> {
-        self.filled(self.sixteens(how), 3, 0, || {
+        let all = self.filled(self.sixteens(how), 3, 0, || {
             Some(self.before(place)?.into_rgb16().into_raw())
-        })
+        });
+        self.burned(all, how)
     }
 
     /// Writes it to its place, and the one for the screen beside an EXR when that is wanted.
@@ -180,13 +222,14 @@ impl Picture {
         }
     }
 
-    fn encode_to(&self, mut to: &mut (impl Write + Seek), place: &Path, format: Format, how: &How) -> Result<()> {
+    fn encode_to(&self, to: &mut (impl Write + Seek), place: &Path, format: Format, how: &How) -> Result<()> {
         match format {
             Format::Exr => self.exr(to, place, how)?,
             Format::Png => self.png(to, place, how)?,
             Format::Tiff => self.tiff(to, place, how)?,
             Format::Jpeg => {
-                let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut to, how.quality);
+                let mut all = vec![];
+                let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut all, how.quality);
                 let [width, height] = self.wide_and_high();
                 encoder.write_image(
                     &self.all_bytes(place, how),
@@ -194,6 +237,16 @@ impl Picture {
                     height,
                     image::ExtendedColorType::Rgb8,
                 )?;
+                // the format has a place for a remark, right behind its beginning
+                let about = lines_of(&self.said(place, how));
+                let (begin, rest) = all.split_at(2);
+                to.write_all(begin)?;
+                if let (Ok(long @ 3..), false) = (u16::try_from(about.len() + 2), about.is_empty()) {
+                    to.write_all(&[0xff, REMARK])?;
+                    to.write_all(&long.to_be_bytes())?;
+                    to.write_all(about.as_bytes())?;
+                }
+                to.write_all(rest)?;
             }
         }
         Ok(())
@@ -210,8 +263,8 @@ impl Picture {
         };
         info.srgb = Some(png::SrgbRenderingIntent::RelativeColorimetric);
         let mut encoder = png::Encoder::with_info(to, info)?;
-        for (name, text) in &self.about {
-            encoder.add_itxt_chunk((*name).into(), text.clone())?;
+        for (name, text) in self.said(place, how) {
+            encoder.add_itxt_chunk(name.into(), text)?;
         }
         let mut writer = encoder.write_header()?;
         if how.sixteen {
@@ -230,12 +283,7 @@ impl Picture {
     fn tiff(&self, to: &mut (impl Write + Seek), place: &Path, how: &How) -> Result<()> {
         use tiff::encoder::{TiffEncoder, colortype::RGB8, colortype::RGB16};
         let mut encoder = TiffEncoder::new(to)?.with_compression(tiff::encoder::Compression::Lzw);
-        let about = self
-            .about
-            .iter()
-            .map(|(name, text)| format!("{name}: {text}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let about = lines_of(&self.said(place, how));
         // the format says that a text there has only plain letters
         let about: String = about.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
         let [width, height] = self.wide_and_high();
@@ -341,6 +389,55 @@ impl Picture {
     }
 }
 
+/// In a JPEG, what comes before a remark.
+const REMARK: u8 = 0xfe;
+
+fn lines_of(about: &[(&str, String)]) -> String {
+    let all: Vec<String> = about.iter().map(|(name, text)| format!("{name}: {text}")).collect();
+    all.join("\n")
+}
+
+/// What a picture file of ours says about itself, by name. An EXR says it where its light is read.
+pub fn says(place: &Path, format: Format) -> Result<Vec<(String, String)>> {
+    let mut file = io::BufReader::new(File::open(place)?);
+    let lines = match format {
+        Format::Exr => return Ok(vec![]),
+        Format::Png => {
+            let reader = png::Decoder::new(file).read_info()?;
+            let all = &reader.info().utf8_text;
+            let all = all.iter().map(|t| Ok((t.keyword.clone(), t.get_text()?)));
+            return all.collect();
+        }
+        Format::Tiff => {
+            let mut reader = tiff::decoder::Decoder::new(file)?;
+            reader.get_tag_ascii_string(tiff::tags::Tag::ImageDescription)?
+        }
+        Format::Jpeg => {
+            let mut first = [0; 6];
+            file.read_exact(&mut first)?;
+            ensure!(first[2..4] == [0xff, REMARK], "it has no remark");
+            let mut all = vec![0; usize::from(u16::from_be_bytes([first[4], first[5]])).saturating_sub(2)];
+            file.read_exact(&mut all)?;
+            String::from_utf8(all)?
+        }
+    };
+    let lines = lines.lines().filter_map(|l| l.split_once(": "));
+    Ok(lines.map(|(name, text)| (name.into(), text.into())).collect())
+}
+
+/// Moves a finished file to its place. What was there is gone then.
+pub fn put_there(fresh: &Path, place: &Path) -> Result<()> {
+    let mut did = fs::rename(fresh, place);
+    for _ in 0..50 {
+        if did.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20)); // a program that shows the old one, or looks for viruses
+        did = fs::rename(fresh, place);
+    }
+    did.with_context(|| format!("{} can't be written", place.display()))
+}
+
 /// Has `write` fill a file beside the place, and moves it there.
 fn whole(place: &Path, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
     let name = place.file_name().context("The picture has no name")?.to_string_lossy();
@@ -349,20 +446,14 @@ fn whole(place: &Path, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
         write(&file)?;
         file.sync_all()?;
         drop(file);
-        let mut did = fs::rename(&fresh, place);
-        for _ in 0..50 {
-            if did.is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20)); // a program that shows the old one, or looks for viruses
-            did = fs::rename(&fresh, place);
-        }
-        Ok(did?)
+        Ok(())
     });
+    let did = did.with_context(|| format!("{} can't be written", place.display()));
+    let did = did.and_then(|()| put_there(&fresh, place));
     if did.is_err() {
         let _ = fs::remove_file(&fresh);
     }
-    did.with_context(|| format!("{} can't be written", place.display()))
+    did
 }
 
 /// Whether something else than a picture of the kind its name says is there, however broken that may be.
@@ -462,6 +553,7 @@ mod tests {
             light,
             given: vec![given; 1200],
             about: vec![("Scene", "Häll".into())],
+            words: vec![],
         }
     }
 
@@ -551,6 +643,76 @@ mod tests {
             let of = e.downcast_ref::<io::Error>().map(io::Error::kind);
             assert_eq!(of, Some(io::ErrorKind::StorageFull), "{name}: {e:#}");
         }
+    }
+
+    /// Words go into the pictures people look at, once, and never into the light of an EXR. A video gets them from there.
+    #[test]
+    fn words_are_burned_in_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut scene = Scene::new();
+        let plain = How::of(&scene);
+        scene.set_render("burn_in", true.into());
+        scene.set_render("burn_size", 12.into());
+        scene.set_render("burn_what", "scene, frame".into());
+        let how = How::of(&scene);
+        let about = vec![("Scene", "Häll".to_owned()), ("Frame", "7".to_owned())];
+        let picture = Picture {
+            size: [400, 100],
+            part: Part {
+                whole: [400, 100],
+                begin: [0; 2],
+            },
+            light: vec![[0.5; 3]; 40_000],
+            given: vec![],
+            words: how.burn.as_ref().unwrap().words(&about),
+            about,
+            ..picture()
+        };
+        assert_eq!(picture.words, ["Häll", "Frame    7"]);
+        let burn = how.burn.as_ref();
+        let numbers = |frame: &crate::frames::Frame| frame.bytes([400, 100], false, false);
+        for name in ["a.exr", "a.png", "a.tif", "a.jpg"] {
+            let place = folder.path().join(name);
+            picture.write(&place, &how).unwrap();
+            let read = |burn| crate::frames::Frame::read(&place, &how.colors, burn, &vec![]).unwrap();
+            let [with, as_it_is] = [read(burn), read(None)].map(|frame| numbers(&frame));
+            let row = |all: &[u8], y: usize| all[y * 1200..][..1200].to_vec();
+            let differ = |all: &[u8], y| row(all, y).iter().any(|c| c.abs_diff(all[0]) > 20);
+            assert!(
+                differ(&with, 88) && !differ(&with, 40),
+                "{name}: at the bottom, and only there"
+            );
+            match name {
+                "a.exr" => assert!(!differ(&as_it_is, 88), "its light stays clean"),
+                _ => assert!(with == as_it_is, "{name}: not a second time"),
+            }
+        }
+        // a region that goes into it leaves its words and the mark that they are there
+        let place = folder.path().join("a.png");
+        let part = Picture {
+            size: [10, 10],
+            part: Part {
+                whole: [400, 100],
+                begin: [5, 5],
+            },
+            fill: true,
+            light: vec![[0.0; 3]; 100],
+            ..picture
+        };
+        let before = read_rows(&place);
+        part.write(&place, &how).unwrap();
+        assert!(read_rows(&place)[70 * 1200..] == before[70 * 1200..]);
+        assert!(
+            says(&place, Format::Png)
+                .unwrap()
+                .iter()
+                .any(|(name, _)| name == BURNED)
+        );
+        assert!(plain.burn.is_none());
+    }
+
+    fn read_rows(place: &Path) -> Vec<u8> {
+        image::open(place).unwrap().into_rgb8().into_raw()
     }
 
     /// Read back by other code than ours.

@@ -25,7 +25,7 @@ public struct Path
     public uint sum_links;       // which sum its light goes to; the links of the surface it left
     public uint swatch;          // the one it waits for
     public uint record;          // of learned directions
-    public uint passed;          // how many surfaces it went straight through
+    public uint history;         // what it did on its way: see below
 };
 
 // Flags of a path, in the top 8 bits of `sample_state`.
@@ -35,12 +35,33 @@ public static const uint SHADOW = 1u << 26;      // its shadow ray did, and has 
 public static const uint LAST = 1u << 27;        // it ends with that shadow ray
 public static const uint COARSE = 1u << 28;      // it met something coarser than it asked for
 public static const uint WAITS = 1u << 29;       // a swatch is missing
+public static const uint ASKS = 1u << 30;        // it may start inside of something: it comes from the eye, or the path went through a surface or began inside
+public static const uint INSIDE = 1u << 31;      // it does start inside of something. Looked at for the ray from the eye alone
+// ASKS is also for a shadow ray, in `sample_sum`.
 
-// 68 bytes.
+// The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
+// from a mirror and went through, and what the last of them was.
+public static const uint PASSES = 1023;
+public static const uint DIFFUSE_ONE = 1u << 10;
+public static const uint GLOSSY_ONE = 1u << 16;
+public static const uint THROUGH_ONE = 1u << 22;
+public static const uint WAS_DIFFUSE = 1u << 28;
+public static const uint WAS_GLOSSY = 1u << 29;  // sharp as well
+public static const uint WAS_SHARP = 1u << 30;
+public static const uint WAS_THROUGH = 1u << 31;
+static const uint COUNTS = WAS_DIFFUSE - 1;
+
+// The same after a bounce of this kind, one of the four above or several. Counted as Cycles does: light that goes through counts there alone.
+public uint after(uint history, uint was)
+{
+    return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
+}
+
+// 72 bytes.
 public struct ShadowRay
 {
     public uint pixel;
-    public uint sample_sum;      // the sample in the low 18 bits, then 6 of the bounce, then the sum its light goes to
+    public uint sample_sum;      // the sample in the low 18 bits, then 6 of the bounce, then the sum its light goes to, then ASKS
     public float3 from;
     public float2 way;
     public float far;
@@ -50,6 +71,7 @@ public struct ShadowRay
     public uint wide;
     public uint time_wave;
     public uint at; public float reached;
+    public uint history;         // of its path
 };
 
 // The five sums of a pixel. One entry a line.
@@ -86,6 +108,7 @@ public struct Pixels
 
 public uint sample_of(uint state) { return state & 0x3ffff; }
 public uint bounce_of(uint state) { return (state >> 18) & 63; }
+public uint sum_of(uint state) { return (state >> 24) & 7; }
 
 // A way as two numbers: a ball pressed flat onto a square.
 public float2 pack_way(float3 w)
@@ -122,7 +145,7 @@ public uint pack_color(float3 c) { uint3 u = uint3(round(saturate(c) * 255.0)); 
 void sizes()
 {
     static_assert(sizeof(Path) == 112, "a path changed its size");
-    static_assert(sizeof(ShadowRay) == 68, "a shadow ray changed its size");
+    static_assert(sizeof(ShadowRay) == 72, "a shadow ray changed its size");
     static_assert(sizeof(Sum) == 48, "a sum changed its size");
     static_assert(sizeof(Given) == 32, "what is given out changed its size");
 }

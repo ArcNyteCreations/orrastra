@@ -72,6 +72,21 @@ fn a_cut_is_as_its_settings_say() {
         ],
     );
 
+    // its mouth is well open, also for the ray of a pixel that is a tenth as wide as it
+    assert!(Gauge::new(&pocket).probe().value([0.1, 0.0, 0.04]) > 0.003);
+
+    // but in the floor of a slot a large pocket leaves the slot's roof as it is
+    let slot = r#"{"size": [1, 0.005], "center": [0, -0.13, 0.0025], "rotation": [90, 0, 0], "until": "through"}"#;
+    let pocket = r#"{"on": [], "center": [0, 0, 0], "size": [0.3, 0.2], "depth": 0.01}"#;
+    holds(
+        &cut(&[("slot", "cut", with(slot))], pocket),
+        &[
+            ([0.0, 0.0, 0.0055], true),
+            ([0.0, 0.0, 0.004], false),
+            ([0.0, 0.0, -0.009], false),
+        ],
+    );
+
     // through, however thick the part gets
     let thick = [("plate", "field_box", with(r#"{"size": [0.4, 0.26, 2.0]}"#))];
     holds(
@@ -167,6 +182,76 @@ fn a_cut_goes_along_with_its_face() {
     holds(
         &cut(&gone, r#"{"depth": 0.03}"#),
         &[([0.1, 0.0, 0.03], false), ([0.1, 0.0, 0.0], true)],
+    );
+}
+
+/// What is put on a thin part is not seen from behind, however large it and its bevel are.
+#[test]
+fn a_boss_does_not_come_out_behind() {
+    for (thick, size, bevel) in [
+        (0.02, 0.2, 0.01),
+        (0.01, 0.2, 0.01),
+        (0.004, 0.2, 0.0),
+        (0.004, 0.1, 0.01),
+        (0.001, 0.2, 0.002),
+    ] {
+        let panel = [(
+            "plate",
+            "field_box",
+            with(&format!(r#"{{"size": [0.4, 0.4, {thick}]}}"#)),
+        )];
+        let top = 0.5 * thick;
+        let boss = cut(
+            &panel,
+            &format!(
+                r#"{{"mode": "add", "size": [{size}, {size}], "depth": 0.03, "bevel": {bevel}, "center": [0, 0, {top}],
+                "on": [{{"kind": "face", "of": [{{"shape": "plate", "face": "+z"}}], "rest": [0, 0, {top}], "at": [0, 0, {top}]}}]}}"#
+            ),
+        );
+        let gauge = Gauge::new(&boss);
+        let mut probe = gauge.probe();
+        for i in 0..41 {
+            let x = 0.19 * f64::from(i) / 40.0;
+            for y in [0.0, 0.4 * size, 0.5 * size + 0.001] {
+                let v = probe.value([x, y, -top - 2e-5]);
+                assert!(v > 0.0, "{thick} thick, bevel {bevel}: {v} behind it at {x}, {y}");
+            }
+        }
+        holds(
+            &boss,
+            &[
+                ([0.0, 0.0, top + 0.029], true),
+                ([0.4 * size, 0.0, top + 1e-5], true),
+                ([0.0, 0.0, 0.0], true),
+            ],
+        );
+    }
+    // on a pipe with a wall of 3 mm, wide enough that its edges lie lower than the bore does in the middle
+    let mut pipe = vec![("plate", "field_cylinder", with(r#"{"radius": 0.025, "height": 0.4}"#))];
+    pipe.push(("pipe", "field_shell", with(r#"{"thickness": 0.003}"#)));
+    let boss = cut(
+        &pipe,
+        r#"{"mode": "add", "shape": "circle", "size": [0.036, 0.036], "depth": 0.02, "center": [0.0265, 0, 0], "rotation": [0, 90, 0],
+        "bevel": 0.001,
+        "on": [{"kind": "face", "of": [{"shape": "plate", "face": "wall"}], "rest": [0.025, 0, 0], "at": [0.0265, 0, 0]}]}"#,
+    );
+    let round = |r: f64, turn: f64, z: f64| [r * turn.cos(), r * turn.sin(), z];
+    for i in 0..60 {
+        let turn = -1.2 + 0.04 * f64::from(i);
+        for z in [0.0, 0.01, 0.017] {
+            holds(
+                &boss,
+                &[(round(0.02345, turn, z), false), (round(0.0262, turn, z), true)],
+            );
+        }
+    }
+    holds(
+        &boss,
+        &[
+            ([0.046, 0.0, 0.0], true),
+            ([0.04, 0.0175, 0.0], true),
+            ([0.021, 0.0165, 0.0], true),
+        ],
     );
 }
 

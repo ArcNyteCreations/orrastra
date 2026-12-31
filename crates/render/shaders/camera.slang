@@ -4,7 +4,6 @@
 module camera;
 import paths;
 import shapes;
-import light;
 
 // Kinds, in the order of `Kind` in src/camera.rs.
 public static const uint EYE = 0;            // straight lines stay straight, far things are small
@@ -159,6 +158,7 @@ public Asked camera_ray(View v, uint2 pixel, float2 inside, float2 lens, float t
     a.grows = v.kind == FLAT ? 0.0 : v.grows;
     a.time = time;
     a.any = false;
+    a.asks = true;
     return a;
 }
 

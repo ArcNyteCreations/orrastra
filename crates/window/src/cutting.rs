@@ -113,11 +113,9 @@ impl Asked {
         };
         let out = goes(faces)?;
         let axes = axes_of(&Landing {
-            at,
-            target: Target::Face,
             out: Some(out),
             along: goes(x),
-            object: None,
+            ..Landing::new(Target::Face, at)
         })?;
         let seeks = Seeks {
             to: Targets::of(&[

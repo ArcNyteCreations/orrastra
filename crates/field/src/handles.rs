@@ -5,7 +5,9 @@
 //! A side is followed as if it had no end ([`crate::gauge`]'s routes), so where two or three meet is worked out exactly. What
 //! is found that way counts only if there is surface on each of them right beside it.
 
-use std::cell::Cell;
+mod net;
+
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,6 +16,8 @@ use crate::hang::Stand;
 use crate::leaf::area;
 use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
+
+pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint};
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
@@ -111,6 +115,12 @@ impl Course {
     pub fn is_straight(&self) -> bool {
         self.ends.is_some() && self.center.is_none() && self.line.len() == 2
     }
+
+    /// Of a circle, or a part of one: two ways from its center to places on it, not along each other.
+    pub fn arms(&self) -> Option<[P3; 2]> {
+        let center = self.center?;
+        Some([0, self.line.len() / 3].map(|i| sub(self.line[i], center)))
+    }
 }
 
 /// What a name comes to in a shape.
@@ -195,6 +205,30 @@ fn meet([(a, x), (b, y), (c, z)]: [(P3, f64); 3]) -> Option<P3> {
     Some(scale(to, 1.0 / all))
 }
 
+/// One for each thread, see [`Twin::sight`].
+pub struct Sight<'a> {
+    twin: &'a Twin,
+    real: Probe<'a>,
+    sharp: Probe<'a>,
+}
+
+impl Sight<'_> {
+    /// Whether nothing of the shape hides a place on its sharp self.
+    pub fn sees(&mut self, eye: &Eye, p: P3) -> bool {
+        self.twin.seen(&mut self.real, &mut self.sharp, eye, p)
+    }
+
+    /// The face that is seen at a pixel, and where.
+    pub fn face(&mut self, eye: &Eye, at: P2) -> Option<(Face, P3)> {
+        let [from, way] = eye.ray(at);
+        let p = add(
+            from,
+            scale(way, walk(&mut self.real, eye, from, way, 0.05, f64::INFINITY)?),
+        );
+        Some((self.real.face(p)?, p))
+    }
+}
+
 impl Twin {
     pub fn new(shape: &Arc<Shape>) -> Twin {
         let sharp = sharp(shape);
@@ -234,15 +268,16 @@ impl Twin {
         };
         all.sort_by(|a, b| a.handle.kind.cmp(&b.handle.kind).then(off(a).total_cmp(&off(b))));
         if let Some(far) = middle.filter(|_| kinds.faces) {
-            all.extend(self.face(&mut real, add(from, scale(way, far)), eye));
+            let p = add(from, scale(way, far));
+            all.extend(self.face(&mut real, p, 0.1 * eye.pixel(p)));
         }
         all
     }
 
-    /// The face at a place on the shape as it is drawn.
-    fn face(&self, real: &mut Probe, p: P3, eye: &Eye) -> Option<Reached> {
+    /// The face at a place on the shape as it is drawn, or no farther than `fine` from it.
+    fn face(&self, real: &mut Probe, p: P3, fine: f64) -> Option<Reached> {
         // onto the surface: whose it is beside it says little where two are near
-        let normal = real.normal(p, 0.01 * eye.pixel(p));
+        let normal = real.normal(p, 0.1 * fine);
         let mut p = p;
         for _ in 0..3 {
             p = sub(p, scale(normal, real.value(p)));
@@ -251,7 +286,7 @@ impl Twin {
         let mut own = face.clone();
         own.side.clear();
         let who = real.owner(p).1;
-        let route = self.real.routes(p, 0.1 * eye.pixel(p) + 1e-9 * self.real.long());
+        let route = self.real.routes(p, fine + 1e-9 * self.real.long());
         let route = route.into_iter().find(|r| {
             r.leaf == who.leaf && {
                 let called = self.real.called(r, String::new());
@@ -271,7 +306,7 @@ impl Twin {
             on: 0,
             rest: self.real.rest(&side.route, who.at),
             out: vec![normal],
-            axes: axes(&self.real, &side.route, p, 0.01 * eye.pixel(p)),
+            axes: axes(&self.real, &side.route, p, 0.1 * fine),
             radius: self.real.leaf(&side.route).radius(side.side),
             sides: vec![side],
         })
@@ -370,10 +405,29 @@ impl Twin {
         }
     }
 
+    /// Says of many places whether they are seen.
+    pub fn sight(&self) -> Sight<'_> {
+        let sharp = self.sharp.as_ref().unwrap_or(&self.real);
+        Sight {
+            twin: self,
+            real: self.real.probe(),
+            sharp: sharp.probe(),
+        }
+    }
+
     /// Whether nothing hides a place of the sharp shape. What only fills an inside edge doesn't count.
     fn seen(&self, real: &mut Probe, sharp: &mut Probe, eye: &Eye, p: P3) -> bool {
         let [from, way] = eye.ray(eye.sees(p));
         let (px, far) = (eye.pixel(p), dot(sub(p, from), way));
+        // most hidden places are so soon found to be: a few places before them are in the material
+        let most = self.real.long().min(if eye.flat { f64::INFINITY } else { far });
+        let steps = std::iter::successors(Some(4.0 * px), |d| Some(2.0 * d)).take_while(|d| *d < most);
+        for d in steps {
+            let q = add(from, scale(way, far - d));
+            if sharp.value(q) < -0.1 * px && real.value(q) < -0.1 * px {
+                return false;
+            }
+        }
         // beside a round edge more is seen than past the sharp one
         let Some(hit) = walk(real, eye, from, way, 0.001, far - 3.0 * px) else {
             return true;
@@ -572,6 +626,41 @@ impl Twin {
         }
     }
 
+    /// Where an edge goes through a plane, exactly. `course` is where the edge goes. None of an edge that lies in it.
+    pub fn crossings(&self, edge: &Reached, course: &Course, [at, out]: [P3; 2]) -> Vec<P3> {
+        let [a, b] = &edge.sides[..] else { return vec![] };
+        let find = self.finder(1e-6 * self.real.long());
+        let off = |p: P3| dot(sub(p, at), out);
+        // at a mirror an edge ends, and that is known less exactly than this
+        let near = 1e-5 * self.real.long();
+        let mut all: Vec<P3> = vec![];
+        for two in course.line.windows(2) {
+            let [from, to] = [off(two[0]), off(two[1])];
+            let beside = from.abs().min(to.abs()) > near;
+            if from.abs().max(to.abs()) <= near || beside && (from < 0.0) == (to < 0.0) {
+                continue;
+            }
+            let share = (from / (from - to)).clamp(0.0, 1.0);
+            let mut p = add(two[0], scale(sub(two[1], two[0]), share));
+            for _ in 0..8 {
+                let [(v, g), (w, h)] = [a, b].map(|side| find.slope(side, p));
+                let Some(by) = meet([(g, v), (h, w), (out, off(p))]) else {
+                    break;
+                };
+                p = sub(p, by);
+                if long(by) <= 1e-15 * long(p) {
+                    break;
+                }
+            }
+            let is_near = |q: P3| long(sub(p, q)) <= near;
+            let between = two.iter().any(|q| long(sub(p, *q)) <= long(sub(two[1], two[0])) + near);
+            if between && off(p).abs() <= near && !all.iter().any(|q| is_near(*q)) {
+                all.push(p);
+            }
+        }
+        all
+    }
+
     /// The middle of a flat side of a solid, as the solid has it: what is cut out of the side doesn't move it. None when the side
     /// is round, or something was joined on there.
     pub fn middle(&self, face: &Reached) -> Option<P3> {
@@ -582,6 +671,38 @@ impl Twin {
         let there = find.forth(&side.route, own, None)?;
         let at = find.meet(&[side], there, self.real.long())?;
         (self.real.probe().value(at) > -find.fine).then_some(at)
+    }
+
+    /// Of a round wall: the middle of what it goes round, as far as the wall is seen there, and the way that goes, of length 1. None
+    /// for anything else.
+    pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
+        let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
+        let find = self.finder(1e-6 * self.real.long());
+        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let there = |p: P3| find.forth(&side.route, p, None);
+        let (a, b) = (there(low)?, there(high)?);
+        let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
+        // a drill sticks out of what it cut, so go by what is left of its wall
+        let probe = RefCell::new(self.real.probe());
+        let seen = line.and_then(|[low, high]| {
+            let line = [there(low)?, there(high)?];
+            let whole = sub(line[1], line[0]);
+            let start = dot(sub(face.at, line[0]), whole) / dot(whole, whole);
+            let on = |s: f64| (0.0..=1.0).contains(&s) && probe.borrow_mut().value(along(line, s)).abs() <= find.fine;
+            let end = |way: f64| {
+                let (mut far, mut step) = (start, 1.0 / 256.0);
+                while step > 1e-9 {
+                    if on(far + way * step) {
+                        far += way * step
+                    } else {
+                        step *= 0.5
+                    }
+                }
+                far
+            };
+            on(start).then(|| 0.5 * (end(-1.0) + end(1.0)))
+        });
+        Some([along([a, b], seen.unwrap_or(0.5)), unit(sub(b, a))])
     }
 }
 
@@ -807,7 +928,9 @@ impl<'a> Finder<'a> {
             let out = turns.iter().zip(next).find_map(|(a, b)| {
                 let middle = 0.5 * (a + b);
                 let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
-                self.surface(s, *n, add(p, scale(to, self.fine)))
+                // farther out in a narrow one, to stay clear of its borders
+                let far = self.fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                self.surface(s, *n, add(p, scale(to, far)))
             });
             if let Some(out) = out {
                 all.push(((*s).clone(), out));
@@ -824,11 +947,12 @@ impl<'a> Finder<'a> {
             p = sub(p, scale(n, self.value(s, p)));
         }
         let back = self.of.back(&s.route, p);
-        let step = 0.1 * self.fine;
+        // shorter than a thin wedge is thick here
+        let step = 0.02 * self.fine;
         let own = back.by * self.of.leaf(&s.route).value(back.at) + back.plus;
         self.asked.set(self.asked.get() + 10); // the whole shape is asked as well
         // and nothing else in front of it, however close
-        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.01 * step {
+        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.05 * step {
             return None;
         }
         let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));

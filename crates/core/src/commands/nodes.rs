@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Nodes: the recipe of a shape, step by step. Here: making them, their settings and the wires between them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Name, Node, Setting, Value, Wire, setting_of};
@@ -735,6 +735,18 @@ fn swap(edit: &mut Edit, id: &str, to: &str) -> Result<()> {
             left.push(format!("the wire from {}", wire.out));
         }
     }
+    for (material, to, was_out) in edit.fed_by(id) {
+        let carries = was.and_then(|k| k.outputs.iter().find(|o| o.id == was_out));
+        let mut fits = new
+            .outputs
+            .iter()
+            .filter(|o| Some(&o.carries) == carries.map(|o| &o.carries));
+        let out = fits.clone().find(|o| o.id == was_out).or_else(|| fits.next());
+        edit.feed(&material, &to, out.map(|o| (id, &*o.id)));
+        if out.is_none() {
+            left.push(format!("the look of {}", edit.material_label(&material)));
+        }
+    }
     if !left.is_empty() {
         edit.say(format!("{} has no place for: {}", new.name, left.join(", ")));
     }
@@ -819,6 +831,11 @@ fn delete(edit: &mut Edit, args: &Args, join: bool) -> Result<()> {
     let nodes = graph::nodes_of(&edit.state.scene, &rest);
     let gone: HashSet<&Name> = nodes.iter().collect();
     let mut lost = vec![];
+    let feeds = |edit: &Edit| -> HashMap<Name, usize> {
+        let all = edit.state.scene.materials().iter();
+        all.map(|(id, m)| (id.clone(), m.feeds().count())).collect()
+    };
+    let fed = feeds(edit);
     for node in &nodes {
         // an object goes on with the last step that stays; one that has none left is nothing
         let shown: Vec<Name> = edit.state.scene.objects_of(node).cloned().collect();
@@ -828,7 +845,25 @@ fn delete(edit: &mut Edit, args: &Args, join: bool) -> Result<()> {
         }
         if join {
             edit.bridge(node)?;
+        } else {
+            for (material, to, _) in edit.fed_by(node) {
+                edit.feed(&material, &to, None);
+            }
         }
+    }
+    // a material that goes on with the step before has lost nothing
+    let mut dull = feeds(edit);
+    dull.retain(|id, many| *many < fed[id]);
+    if let Some(first) = dull.keys().min() {
+        let more = if dull.len() > 1 {
+            format!(" and {} more", dull.len() - 1)
+        } else {
+            String::new()
+        };
+        let first = edit.material_label(first);
+        edit.say(format!(
+            "{first}{more} lost what nodes gave, and goes by the numbers of the material there"
+        ));
     }
     if let Some(first) = lost.first() {
         let first = edit.label(first);

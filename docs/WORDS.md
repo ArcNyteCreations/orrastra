@@ -57,6 +57,12 @@ wrong way costs a reader more than no name at all.
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
+| brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
+| stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
+| dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
+| touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
+| sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |
+| share, `Dab::share` | What part of a stroke's strength falls to each dab, as they lie over each other | `store::Budget`'s |
 | strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
 | ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
 | guide, `tools::Guide` | A line that a tool shows over the view | |
@@ -68,6 +74,10 @@ wrong way costs a reader more than no name at all.
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
 | target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| crossing | A target: where an edge goes through a mirror of its shape or the work plane | Two crossing outlines |
+| laid, `Landing::laid`, `Snapping::laid` | Taken to where it lies in the work plane | |
+| side, `tools::plane::Side` | A picked point, edge or face as a work plane goes by it | `field`'s side of a solid |
+| drop, `view::Fall` | Things go one way until they rest on something: `Faller` is what goes together, `Rest` how far, `Toward` which way | Dropping a file or a card with the mouse |
 | base, `core::Base` | What of the moved thing lands | |
 | axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
 | gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
@@ -85,6 +95,8 @@ wrong way costs a reader more than no name at all.
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
@@ -111,6 +123,8 @@ wrong way costs a reader more than no name at all.
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
+| held, `Budget::held` | All memory that counts in the budget: blocks, shares and what is beside them | `History::marks`: a scene that is held |
+| short, `store::Short` | Why the view shows less detail: the limit, the card, or so that it stays quick | |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
@@ -136,6 +150,10 @@ wrong way costs a reader more than no name at all.
 | `off` | Where the middle of a solid or an outline lies from its own axes, along them. A pulled side moves the middle, never the axes | How far away: that is *far* |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
+| net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
+| sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
+| rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
+| among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
@@ -165,7 +183,7 @@ wrong way costs a reader more than no name at all.
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
-| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons, AI | The panel itself |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, steps, nodes, Python, add-ons, AI | The panel itself |
 | area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
@@ -202,6 +220,7 @@ wrong way costs a reader more than no name at all.
 | `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
 | `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
+| `core::Steps`, `StepRow`, `Chain` | The nodes below a shape as a list, first to last; one line of it; steps that are done one after the other |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
 | `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
@@ -247,6 +266,7 @@ wrong way costs a reader more than no name at all.
 | `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
+| `strokes::Laying`, `Surface` | A stroke that is being drawn; what it asks for the place under the hand |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
@@ -254,7 +274,10 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
-| `render::Instructions`, `Slot`, `Noise` | The nodes of a material as a list that fixed programs read; one of the 256 places for a number that the list and the look share; one kind of noise in it |
+| `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
+| `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |
+| `render::Object` | What nodes can ask of the object a thing belongs to |
+| `nodes::Shader`, `Part`, `Lobe` | What a wire between shader nodes carries, before the picture engine knows of it |
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
@@ -282,6 +305,7 @@ wrong way costs a reader more than no name at all.
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::StepList`, `Made` | What one step list remembers; the steps of the active object, for all lists, and the one that made what was clicked on |
 | `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
 | `window::Canvases` | What all node editors share, and the scene with its node on show |
 | `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |

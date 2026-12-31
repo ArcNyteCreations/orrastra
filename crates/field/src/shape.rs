@@ -8,7 +8,7 @@ use crate::hang::mark;
 use crate::nurbs::Surface;
 use crate::sweep::Sweep;
 use crate::tiles::{Tiles, Within};
-use crate::vec3::{add, dot, long, scale, sub};
+use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 /// What runs through a wire that carries a shape: how it is made, step by step, in meters and 64 bits. Nothing is worked out
 /// here and nothing has a limit. A [`crate::Gauge`] measures it, and what the card can draw is made into
@@ -364,6 +364,65 @@ impl fmt::Debug for Shape {
 }
 
 impl Shape {
+    /// The planes it is mirrored across: a point on each, and which way it faces, of length 1. None of what is bent after that, for there
+    /// the plane is bent too. Of a shape of very many steps and copies only some.
+    pub fn mirrors(self: &Arc<Shape>) -> Vec<[[f64; 3]; 2]> {
+        const STEPS: usize = 4000;
+        const PLANES: usize = 32;
+        // where X, Y and Z point there, and where its middle is
+        type There = [[f64; 3]; 4];
+        let goes = |there: &There, p: [f64; 3]| (0..3).fold([0.0; 3], |all, k| add(all, scale(there[k], p[k])));
+        let within = |there: &There, own: &There| -> There {
+            let at = add(there[3], goes(there, own[3]));
+            [goes(there, own[0]), goes(there, own[1]), goes(there, own[2]), at]
+        };
+        let spot = |s: &Spot| {
+            [
+                scale(s.axes[0], s.size),
+                scale(s.axes[1], s.size),
+                scale(s.axes[2], s.size),
+                s.at,
+            ]
+        };
+        let mut all: Vec<[[f64; 3]; 2]> = vec![];
+        let mut next = vec![(self, spot(&Spot::HERE))];
+        let mut left = STEPS;
+        while let Some((shape, there)) = next.pop()
+            && left > 0
+            && all.len() < PLANES
+        {
+            left -= 1;
+            match &shape.kind {
+                ShapeKind::Placed(at, of) => next.push((of, within(&there, &spot(at)))),
+                ShapeKind::Joined { a, b, .. } => next.extend(b.iter().chain([a]).map(|of| (of, there))),
+                ShapeKind::Changed { of, change } => match change {
+                    Change::Mirror(axis) => {
+                        // square to the two ways that lie in the plane, also when they are slanted
+                        let out = unit(cross(there[(axis + 1) % 3], there[(axis + 2) % 3]));
+                        let same = |[at, n]: &[[f64; 3]; 2]| {
+                            let off = sub(there[3], *at);
+                            dot(*n, out).abs() > 1.0 - 1e-12 && dot(off, *n).abs() <= 1e-9 * (1.0 + long(off))
+                        };
+                        if !all.iter().any(same) {
+                            all.push([there[3], out]);
+                        }
+                        let mut beyond = there;
+                        beyond[*axis] = scale(beyond[*axis], -1.0);
+                        next.extend([(of, beyond), (of, there)]);
+                    }
+                    Change::Matrix(own) => next.push((of, within(&there, own))),
+                    Change::Deform(_) => {}
+                    change => match change.spots() {
+                        Some(spots) => next.extend(spots.iter().take(PLANES).map(|s| (of, within(&there, &spot(s))))),
+                        None => next.push((of, there)),
+                    },
+                },
+                _ => {}
+            }
+        }
+        all
+    }
+
     /// How many solids it is made of, those that cut too. Counts no further than a million.
     pub fn many(self: &Arc<Shape>) -> u64 {
         let (mut left, mut many) = (vec![self], 0u64);

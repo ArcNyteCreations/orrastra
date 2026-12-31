@@ -634,6 +634,18 @@
 "solver": {
 "type": "rigid_solver",
 "params": {}
+},
+"glassy": {
+"type": "look_lobe",
+"params": {
+"kind": "glass"
+}
+},
+"wavy": {
+"type": "value_noise",
+"params": {
+"scale": 3.0
+}
 }
 },
 "wires": [

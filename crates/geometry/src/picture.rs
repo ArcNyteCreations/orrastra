@@ -38,6 +38,13 @@ pub fn light(x: f32) -> f32 {
     }
 }
 
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [wide, high] = self.size();
+        write!(f, "a picture of {wide} by {high}")
+    }
+}
+
 impl Picture {
     /// `wide` dots in a row, at least one row.
     pub fn new(wide: usize, dots: Dots) -> Picture {
@@ -47,6 +54,10 @@ impl Picture {
         };
         assert!(wide > 0 && many > 0 && many.is_multiple_of(wide), "full rows of dots");
         Picture { wide, dots }
+    }
+
+    pub fn dots(&self) -> &Dots {
+        &self.dots
     }
 
     /// Dots across and up.

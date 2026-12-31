@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_core::{Desk, Final, Finals, Folders, Progress, SIMULATE, Stage, Start, Wish, long, simulate_here};
+use orrastra_core::{
+    Desk, Final, Finals, Folders, Progress, SIMULATE, Stage, Start, VideoOf, Wish, long, simulate_here,
+};
 use orrastra_output::{Awake, work};
 
 const HELP: &str = "\
@@ -20,6 +22,8 @@ Renders a scene into files, without a window.
   --frame 12           one frame as a still
   --camera NAME        through this camera only. Left out: the one in use, with the scene's cuts
   --output NAME        where the pictures go, such as renders/shot_####.exr. The ending says the format
+  --video              also makes a video of the pictures once all are there; --set video_codec=prores and others say how
+  --pictures NAME      renders nothing, and makes a video of pictures that are there, such as renders/shot_####.exr
   --set NAME=VALUE     another render setting for this time, such as --set spp=64. May be given many times
   --card NAME          the graphics card, by a part of its name
   --anyway             also when files are missing that the scene uses
@@ -76,6 +80,8 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Job>> {
                 let (name, value) = set.split_once('=').context("Write --set name=value")?;
                 wish.set(name, value)?;
             }
+            "--video" => wish.set("video", "true")?,
+            "--pictures" => wish.video_of = Some(VideoOf::Named(next("The name")?.as_str().into())),
             "--card" => card = Some(next("The card")?),
             "--anyway" => wish.anyway = true,
             "--quiet" => quiet = true,
@@ -142,7 +148,11 @@ fn run(job: Job) -> Result<bool> {
     let _ = std::fs::remove_dir_all(finals.folder()); // else the next one does
     did?;
     let all = now.stage == Stage::Done;
-    if !job.quiet {
+    let video = now.file.as_ref().filter(|f| Some(*f) == one.video.as_ref());
+    if let Some(video) = video {
+        println!("{}", video.display());
+    }
+    if !job.quiet && one.renders {
         eprintln!(
             "{} pictures made, {} were there, in {}",
             now.done,
@@ -156,7 +166,10 @@ fn run(job: Job) -> Result<bool> {
     if !all || !now.why.is_empty() {
         eprintln!("{}", now.why);
     }
-    ensure!(all || now.done > 0 || !now.failed.is_empty(), "Nothing was rendered");
+    ensure!(
+        all || !one.renders || now.done > 0 || !now.failed.is_empty(),
+        "Nothing was rendered"
+    );
     Ok(all)
 }
 
@@ -191,12 +204,15 @@ fn name_files(finals: &Finals, one: &Final, told: &mut Vec<i64>) {
 
 fn line(now: &Progress, one: &Final) -> String {
     let mut parts = vec![];
-    if let Some(frame) = now.frame.filter(|_| !now.does.is_empty()) {
+    if !now.does.is_empty() {
         parts.push(now.does.clone());
-        parts.push(format!("frame {frame}, {:.0} %", now.part * 100.0));
+        let frame = now.frame.map_or(String::new(), |f| format!("frame {f}, "));
+        parts.push(format!("{frame}{:.0} %", now.part * 100.0));
     }
     let over = now.done + now.skipped + now.failed.len();
-    parts.push(format!("{over} of {} pictures", one.frames.len()));
+    if one.renders {
+        parts.push(format!("{over} of {} pictures", one.frames.len()));
+    }
     parts.extend(now.left.map(|left| format!("{} left", long(left))));
     parts.join(" | ")
 }

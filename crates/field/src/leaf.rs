@@ -224,6 +224,16 @@ impl Leaf {
         }
     }
 
+    /// Whether two sides of it can meet at an edge. A few that can't may be said to.
+    pub fn touch(&self, a: u32, b: u32) -> bool {
+        let (Leaf::Pulled(o), true) = (self, a.min(b) >= WALL) else {
+            return a != b;
+        };
+        let (i, k, n) = ((a - WALL) / 2, (b - WALL) / 2, o.around());
+        let next = (i + 1) % n == k || (k + 1) % n == i;
+        (a + b).is_multiple_of(2) && (next || matches!(o.outline, Outline::Box))
+    }
+
     pub fn is_flat(&self, side: u32) -> bool {
         match self {
             Leaf::Pulled(o) => side < WALL || !matches!(o.outline, Outline::Circle),
@@ -241,6 +251,22 @@ impl Leaf {
             }
             _ => None,
         }
+    }
+
+    /// What a round wall goes round, from end to end, and the straight line on the wall through a place on it, where it has one.
+    pub fn axis(&self, side: u32, p: P3) -> Option<([P3; 2], Option<[P3; 2]>)> {
+        let radii = match self {
+            Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => Some([1.0, 1.0]),
+            Leaf::Cone([low, high, _]) if side >= WALL => Some([*low, *high]),
+            Leaf::Revolved(_) | Leaf::Torus(_) => None,
+            _ => return None,
+        };
+        let [[.., low], [.., high]] = self.bounds()[0];
+        let line = radii.map(|r| {
+            let here = r[0] + (r[1] - r[0]) * (p[2] - low) / (high - low);
+            [(r[0], low), (r[1], high)].map(|(r, z)| [p[0] * r / here, p[1] * r / here, z])
+        });
+        Some(([[0.0, 0.0, low], [0.0, 0.0, high]], line))
     }
 
     /// The middle of a flat side.

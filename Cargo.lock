@@ -2933,6 +2933,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-view",
  "png",
+ "swash",
  "tempfile",
  "tiff 0.10.3",
  "windows-sys 0.61.2",
@@ -2948,6 +2949,7 @@ dependencies = [
  "exr",
  "orrastra-color",
  "orrastra-field",
+ "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-slang",
  "png",
@@ -2989,6 +2991,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-strokes"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orrastra-scene",
+]
+
+[[package]]
 name = "orrastra-tools"
 version = "0.0.1"
 dependencies = [
@@ -3017,6 +3027,7 @@ name = "orrastra-view"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "bytemuck",
  "orrastra-core",
  "orrastra-cutting",

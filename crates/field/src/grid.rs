@@ -87,7 +87,8 @@ impl Making<'_> {
             1.0
         };
         let cell = (at[1] * self.n + at[0]) as usize;
-        self.cells[cell] = if least - reach > self.exact {
+        // Next to nothing would pass for the surface, so one distance for all of a cell has to be as large as the cell.
+        self.cells[cell] = if least - reach > self.exact.max(reach) {
             [0.0, 0.0, sign, sign * (least - reach)]
         } else {
             let many = kept.len() as f32;

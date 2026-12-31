@@ -8,6 +8,7 @@ mod collections;
 mod constraints;
 mod custom;
 mod cut;
+pub(crate) mod drops;
 mod expressions;
 mod files;
 mod frames;
@@ -23,6 +24,7 @@ mod objects;
 mod origins;
 mod panels;
 mod parents;
+mod parts;
 mod places;
 mod planes;
 mod pull;
@@ -31,6 +33,7 @@ mod scripts;
 mod select;
 mod settings;
 pub(crate) mod simulations;
+mod step_list;
 mod steps;
 mod tools;
 mod view;
@@ -39,10 +42,15 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
+pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
+pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
+pub(crate) use step_list::moved;
+pub(crate) use steps::is_shape;
 pub use steps::{Adding, adding};
 
 use std::collections::HashSet;
@@ -114,6 +122,8 @@ pub enum Run {
     Answer(fn(&State, &Args) -> Result<Value>),
     /// The same, for what has to be worked out first. A script waits for it.
     Data(fn(&Desk, &Scene, &Args, &Host) -> Result<Value>),
+    /// Finds points, edges and faces by a rule, and has them picked.
+    Picks(crate::picks::Rule),
     /// Does something outside the scene: files, scripts, jobs, undo. Never done again by itself.
     Outside(fn(&Desk, &State, &Args) -> Result<()>),
     /// Has the add-on of this id do it.
@@ -149,7 +159,7 @@ impl FromIterator<(Name, Value)> for Args {
 
 /// The inputs that name objects, nodes, collections and materials. A person writes names, everything inside goes by ids.
 pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
-pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const NODES: [&str; 5] = ["nodes", "node", "source", "target", "after"];
 pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 pub(crate) const MATERIALS: [&str; 1] = ["material"];
 
@@ -177,6 +187,10 @@ impl Args {
             self.0.set("frame", frame.into());
         }
         self
+    }
+
+    pub(crate) fn number(&self, name: &str) -> f64 {
+        self.0.get(name).and_then(Value::number).unwrap_or_default()
     }
 
     pub(crate) fn is(&self, name: &str) -> bool {
@@ -270,9 +284,11 @@ impl Command {
             Run::Answer(_) | Run::Data(_) => Does::Reads,
             // a script in the scene is written by one and run by another
             Run::Change(_) if ["keep_script", "remove_script"].contains(&self.id) => Does::Beyond,
-            Run::Change(_) => Does::Changes,
+            Run::Change(_) | Run::Picks(_) => Does::Changes,
             Run::Window(_) => Does::Shows,
             Run::Addon(_) => Does::Addon,
+            // it is worked out beside the scene, and then it changes that as any other
+            Run::Outside(_) if drops::drops(self.id) => Does::Changes,
             Run::Outside(_) => Does::Beyond,
         }
     }
@@ -613,6 +629,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cameras::list(),
         history::list(),
         select::list(),
+        parts::list(),
         tools::list(),
         view::list(),
         panels::list(),
@@ -621,6 +638,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         planes::list(),
         loading::list(),
         origins::list(),
+        drops::list(),
         parents::list(),
         constraints::list(),
         keys::list(),
@@ -629,6 +647,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        step_list::list(),
         steps::list(),
         cut::list(),
         pull::list(),

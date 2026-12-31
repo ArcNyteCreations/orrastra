@@ -26,7 +26,7 @@ pub(super) fn list() -> Vec<Command> {
     const WINDOW: &str = "Window";
     const PANEL: &str = "Panel";
     const SPACE: &str = "Workspace";
-    let rows: [Row; 38] = [
+    let rows: [Row; 40] = [
         (
             "Sidebar",
             "toggle_sidebar",
@@ -35,6 +35,15 @@ pub(super) fn list() -> Vec<Command> {
             "properties panel outliner",
             "Show or hide the object list and settings",
             ask!(Arrange::Sidebar),
+        ),
+        (
+            "Steps",
+            "toggle_steps",
+            &["Shift+F5"],
+            (WINDOW, 1),
+            "modifier stack history cuts operations",
+            "Show or hide the steps the active object is made of",
+            ask!(Arrange::Toggle(Editor::Steps)),
         ),
         (
             "Node Editor",
@@ -197,6 +206,15 @@ pub(super) fn list() -> Vec<Command> {
             "editor type properties",
             "Show the settings in this panel",
             ask!(Arrange::Become(Editor::Settings)),
+        ),
+        (
+            "Steps Here",
+            "panel_steps",
+            &[],
+            (PANEL, 0),
+            "editor type modifier stack history",
+            "Show the steps of the active object in this panel",
+            ask!(Arrange::Become(Editor::Steps)),
         ),
         (
             "Nodes Here",

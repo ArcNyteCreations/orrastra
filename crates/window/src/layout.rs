@@ -147,15 +147,16 @@ impl Side {
 /// A panel can't be made smaller by hand: its button and a few lines are always there to reach, and numbers can be read.
 fn least(editor: Editor) -> [f32; 2] {
     match editor {
-        Editor::Objects | Editor::Settings => [260.0, 100.0],
+        Editor::Objects | Editor::Settings | Editor::Steps => [260.0, 100.0],
         _ => [180.0, 100.0],
     }
 }
 
-const NAMES: [(Editor, &str); 7] = [
+const NAMES: [(Editor, &str); 8] = [
     (Editor::View, "view"),
     (Editor::Objects, "objects"),
     (Editor::Settings, "settings"),
+    (Editor::Steps, "steps"),
     (Editor::Nodes, "nodes"),
     (Editor::Python, "python"),
     (Editor::Addons, "addons"),
@@ -521,7 +522,13 @@ impl Layout {
             one(Editor::Nodes, name != "Shading"),
             one(Editor::Python, true),
         );
-        let side = two(false, 0.42, one(Editor::Objects, false), one(Editor::Settings, false));
+        let settings = two(
+            false,
+            0.4,
+            one(Editor::Steps, name != "Modeling"),
+            one(Editor::Settings, false),
+        );
+        let side = two(false, 0.42, one(Editor::Objects, false), settings);
         Room {
             area: two(true, 0.77, two(false, 0.5, view, below), side),
             full: None,
@@ -606,9 +613,16 @@ impl Layout {
                 };
                 let (placed, _) = room.area.place(rect(0.0, 0.0, 1600.0, 900.0));
                 let placed = placed.iter().filter(|(p, _)| room.area.splits(p.id, 0));
+                let placed_settings = placed
+                    .clone()
+                    .find(|(p, _)| p.editor == Editor::Settings)
+                    .map(|(p, _)| p);
                 let largest = placed.max_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h)));
                 let Some((beside, _)) = largest else { return false };
+                // the steps go with the settings of the one that is picked
+                let beside = placed_settings.filter(|_| *editor == Editor::Steps).unwrap_or(beside);
                 let (side, share) = match editor {
+                    Editor::Steps => (Side::Top, 0.4),
                     Editor::Objects | Editor::Settings => (Side::Right, 0.25),
                     _ => (Side::Bottom, 0.5),
                 };

@@ -110,8 +110,9 @@ impl Form {
     /// What it asks for. Not the id of what is made. What gets a new name is what was active when the form opened.
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
-            // a place on the canvas is for scripts and the hand
-            "new" | "among" | "at" => false,
+            // a place on the canvas and where one looks from are for scripts and the hand
+            "new" | "among" | "at" | "seen_from" | "seen_along" => false,
+            "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
             "objects" | "nodes" => self.command.id != "rename",
             _ => true,
@@ -219,7 +220,9 @@ impl Inside {
                         .and_then(Value::text)
                         .unwrap_or_default()
                         .to_owned();
-                    if all.len() > 5 {
+                    let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
+                    let longest = all.iter().map(|c| c.len()).max().unwrap_or(0);
+                    if all.len() > 5 || longest as f32 * 8.0 + 8.0 > w {
                         let items: Vec<Item> = all
                             .iter()
                             .map(|c| Item {
@@ -233,7 +236,6 @@ impl Inside {
                         }
                         continue;
                     }
-                    let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
                     for c in &all {
                         if ui.state_button(me.and(&**c), row.left(w), c, now == **c) {
                             form.values.set(&input.id, Value::Text(c.clone()));

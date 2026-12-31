@@ -14,6 +14,7 @@ mod kept;
 mod key;
 mod language;
 mod linked;
+mod materials;
 mod measure;
 mod moves;
 mod plan;
@@ -42,6 +43,7 @@ pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
+pub use materials::{FILLING, Lobe, Part, Shader, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use runs::{Bake, Frames as RunFrames, Runs};
@@ -66,6 +68,7 @@ pub enum Data {
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
     Text(Arc<str>),
+    Shader(Arc<Shader>),
     Bundle(Arc<Bundle>),
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
@@ -118,6 +121,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     all.chain([
         linked::CODES,
         camera::CODES,
+        materials::CODES,
         moves::CODES,
         shapes::CODES,
         zones::CODES,
