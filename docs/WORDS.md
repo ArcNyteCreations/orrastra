@@ -32,6 +32,8 @@ wrong way costs a reader more than no name at all.
 | constraint, `scene::Constraint` | A rule that moves an object from where its parent and its own numbers put it | |
 | target | What a constraint goes by | |
 | driven | Changes by itself over time: has keys or an expression | |
+| mover, `Scene::movers` | An object that can stand elsewhere, or be another way, at another frame: driven itself, or going along with one that is | |
+| frames, `nodes::Outcome` | Of a result: the frames at which it is this same one | |
 | bare | Of an object or node: as the scene has it, without what its keys make of it at a frame | |
 | time, `scene::Time` | A frame, whole or not, and how many go by in a second | Time on the clock |
 | picked, active | The objects or nodes that tools work on; the one of them other tools go by, whose settings show | |
@@ -77,12 +79,23 @@ wrong way costs a reader more than no name at all.
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| session, `core::Session` | The folder with all that a crash would lose of one open scene | |
+| journal | The file in it that every change is added to, a line each | What a script prints |
+| change | What one step made different: each setting, object and wire as it was and as it is | |
+| touched, `scene::Touched` | The nodes, objects and wires that a change may be in | |
+| copy (in a session) | A whole scene at one version, written beside the person's file | Copy and paste; an instance of an object |
+| mark, `History::marks` | A name under which a scene is held | |
+| stamp, `scene::Stamp` | Size, date and sum of a file, to see that it is another one now | |
+| conflict, `core::Conflict` | The file on the disk is not the one that was opened or saved here | |
+| thumbnail | A small picture of the 3D view, kept in a session | A picture, which is the whole window |
 | copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
 | thing, `Geometry::things` | What copies are copies of | An object of the scene |
 | real | Of copies: as points and faces of their own (Blender's Realize) | |
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
 | crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
+| performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
+| kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
 | editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons | The panel itself |
@@ -122,6 +135,8 @@ wrong way costs a reader more than no name at all.
 | `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
+| `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
+| `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
 | `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
@@ -132,6 +147,7 @@ wrong way costs a reader more than no name at all.
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
+| `core::WindowMeter` | Where the performance log hears what the window did |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
 | `store::Use` | How much memory and disk is used now, and how much may be |

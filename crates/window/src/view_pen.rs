@@ -205,8 +205,20 @@ impl ViewPen {
         Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
     }
 
+    /// A view as it was drawn last.
+    pub fn picture(&self, view: usize) -> Option<&Image> {
+        self.viewer.picture(view)
+    }
+
     /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
+        let steps = (0..self.views.len()).any(|i| self.viewer.has_steps(i, SMOOTH));
+        let smooth = steps.then(|| RESTS.saturating_sub(self.quiet.elapsed()));
+        self.rough().into_iter().chain(smooth).min()
+    }
+
+    /// The same for one that is only drawn roughly.
+    pub fn rough(&self) -> Option<Duration> {
         // shapes are missing; with several views, also in one that was not drawn last
         if self.viewer.waits() || (0..self.views.len()).any(|i| !self.viewer.is_whole(i)) {
             return Some(Duration::ZERO);
@@ -216,9 +228,6 @@ impl ViewPen {
             let last = k.last.as_ref()?;
             (last.fewer > 1 || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
         });
-        let steps = (0..self.views.len()).any(|i| self.viewer.has_steps(i, SMOOTH));
-        rough
-            .chain(steps.then(|| RESTS.saturating_sub(self.quiet.elapsed())))
-            .min()
+        rough.min()
     }
 }

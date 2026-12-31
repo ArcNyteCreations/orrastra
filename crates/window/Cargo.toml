@@ -14,6 +14,7 @@ orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
 orrastra-ui = { path = "../ui" }
 orrastra-view = { path = "../view" }
+png = "0.18"
 
 [lints]
 workspace = true

@@ -2,6 +2,7 @@
 //! Plays the speed trial: moves the mouse and presses keys as a person would, from the same place winit's events come in.
 
 use std::f32::consts::TAU;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_core::{Clocks, Editor, Part, Seen, Trial};
 use orrastra_ui::{Button, Event, Rect, Stroke};
@@ -18,6 +19,8 @@ pub struct Player {
     typed: u32,
     held: Option<Button>,
     asked: bool,
+    /// Prints which version of the scene is there at each picture, for tests/killed.rs.
+    tells: bool,
 }
 
 impl Player {
@@ -29,14 +32,19 @@ impl Player {
             typed: 0,
             held: None,
             asked: false,
+            tells: std::env::var_os("ORRASTRA_TELL_VERSIONS").is_some(),
         }
     }
 
     /// Does the next bit. Gives the report when all is done.
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<String> {
-        let Some((part, t)) = self.trial.now(clocks) else {
+        if self.tells {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            println!("at {} version {}", now.as_millis(), window.desk().now().version);
+        }
+        let Some((part, t)) = self.trial.now(clocks, window.desk().performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
-            return Some(self.trial.report().to_owned());
+            return Some(self.trial.report());
         };
         if self.part != Some(part) {
             self.begin(part, window, hands);
@@ -55,7 +63,9 @@ impl Player {
             Part::Drag | Part::Type if number.w == 0.0 && self.held.is_none() && !self.asked => {} // not there yet
             Part::Drag => {
                 let [x, y] = number.middle();
-                self.hold(hands, Button::Left, [x + (t * 4.0 * TAU).sin() * 60.0, y]);
+                // pressed in the middle: it may be three numbers in a row, with a gap beside the middle one
+                let by = self.held.map_or(0.0, |_| (t * 4.0 * TAU).sin() * 60.0);
+                self.hold(hands, Button::Left, [x + by, y]);
             }
             Part::Type => {
                 if !std::mem::replace(&mut self.asked, true) {
@@ -125,7 +135,9 @@ impl Player {
 
     fn release(&mut self, hands: &mut Hands) {
         self.let_go(hands);
-        key(hands, "Escape"); // whatever is being typed
+        if self.part == Some(Part::Type) {
+            key(hands, "Escape"); // only then: it would also stop a scene that is being opened
+        }
     }
 }
 

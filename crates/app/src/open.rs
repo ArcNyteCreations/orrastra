@@ -74,7 +74,8 @@ fn screen(monitor: &MonitorHandle) -> (Rect, f32) {
 
 fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) -> WindowAttributes {
     let look = Window::default_attributes().with_title("Orrastra").with_visible(false); // a screen reader has to know it before it is seen
-    if trial {
+    // tests/killed.rs asks for the versions, and not for how fast it is
+    if trial && std::env::var_os("ORRASTRA_TELL_VERSIONS").is_none() {
         // the screen we aim at, also on a PC with a smaller one: Windows lets a window be that large when its most is
         return look.with_inner_size(TARGET).with_max_inner_size(TARGET);
     }
@@ -119,6 +120,10 @@ impl Open {
         let window = Arc::new(events.create_window(attributes(events, number, spot, trial))?);
         #[cfg(windows)]
         crate::devices::open(&window);
+        #[cfg(windows)]
+        if number == 0 {
+            crate::shutdown::watch(&window, all.inside.desk());
+        }
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, all.to.clone());
         if number == 0 {
             all.clipboard = Some(Clipboard::open(&window, all.to.clone()));
@@ -128,7 +133,12 @@ impl Open {
         let letters = all.inside.ui_of(number).text.letters();
         let mut losses = (number == 0).then(lost::losses).into_iter().flatten();
         let programs = Folders::usual().map(|f| f.local.join("programs"));
+        let (meter, desk) = (all.clocks.meter().clone(), all.inside.desk().clone());
         let prepare = move |card: &Arc<Card>| {
+            if number == 0 {
+                let log = desk.performance();
+                log.draws_on(card.name(), card.driver(), card.number());
+            }
             if let Some(after) = losses.next() {
                 lost::lose(card, after);
             }
@@ -136,7 +146,11 @@ impl Open {
                 card.keep_programs(folder);
             }
             let mut pen = Pen::new(card, letters.clone())?;
-            Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
+            let meter = meter.clone();
+            Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+                meter.card_took(work.times());
+                pen.draw(work, canvas, picture)
+            })
         };
         let desk = all.inside.desk().clone();
         std::thread::Builder::new().name("opens a card".into()).spawn(move || {
@@ -214,6 +228,9 @@ impl Open {
         let tells = std::mem::take(&mut self.acts)
             || all.inside.arranged() != arranged
             || all.inside.carries() == Some(self.number);
+        if let Some(what) = all.inside.doing() {
+            all.clocks.meter().doing(what);
+        }
         if main {
             all.clocks.sent();
             if all.player.is_some() {

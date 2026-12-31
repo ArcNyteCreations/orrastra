@@ -213,8 +213,7 @@ impl Inside {
                 self.look.first();
             }
             (self.hand.pivot, self.hand.wheel, self.hand.walk, self.hand.grip) = (None, None, None, None);
-            let window = self.now.scene.top("window").and_then(Value::map);
-            let look = window.and_then(|w| w.get("look")).cloned();
+            let look = self.desk.kept(&self.now, "look");
             let says = look.is_some_and(|look| self.chosen.is("scene_views") && self.look.read(&look));
             if says {
                 self.views_find_panels();

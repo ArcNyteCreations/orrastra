@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Name, Node, NodeKind, Scene, Value, kind};
+use orrastra_scene::{Frames, Name, Node, NodeKind, Scene, Value, kind, still_frames};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
@@ -28,6 +28,8 @@ pub(crate) struct Spec {
     pub how: How,
     /// The input it goes to, what comes in there, and by which of its outputs.
     pub inputs: Vec<(usize, Arc<Spec>, usize)>,
+    /// At these frames of the same scene it is the same result.
+    pub frames: Frames,
 }
 
 pub(crate) enum How {
@@ -83,6 +85,7 @@ impl Spec {
             key: self.key.beside("facts"),
             how: How::Facts,
             inputs: (0..outputs.max(1)).map(|i| (i, self.clone(), i)).collect(),
+            frames: self.frames,
         })
     }
 }
@@ -107,8 +110,8 @@ pub(crate) struct Plan {
     found: HashMap<Name, Arc<Spec>>,
     /// The same at other frames, where a node holds what comes before it. Only as long as the frame is the same.
     held: HashMap<Name, Vec<(u64, Arc<Spec>)>>,
-    /// Those that change with the frame.
-    timed: HashSet<Name>,
+    /// Those that change with the frame, and the frames at which they are as they were found.
+    timed: HashMap<Name, Frames>,
     /// By node: whose expressions read its settings.
     read_by: HashMap<Name, HashSet<Name>>,
 }
@@ -120,7 +123,7 @@ impl Plan {
             within,
             found: HashMap::new(),
             held: HashMap::new(),
-            timed: HashSet::new(),
+            timed: HashMap::new(),
             read_by: HashMap::new(),
         }
     }
@@ -140,7 +143,9 @@ impl Plan {
     pub fn go_to(&mut self, scene: Scene, time: Time) {
         let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
         if self.within.time != time {
-            changed.extend(self.timed.drain());
+            let same_pace = self.within.time.fps == time.fps;
+            let others = self.timed.extract_if(|_, frames| !same_pace || !frames.has(time.frame));
+            changed.extend(others.map(|(name, _)| name));
             self.held.clear();
         }
         // a wire of a node that is new or of another type now may have led nowhere before
@@ -261,7 +266,7 @@ impl Plan {
         if is_muted(node) || all.is_empty() {
             return Before { all, at };
         }
-        self.timed.insert(name.clone());
+        self.timed.insert(name.clone(), Frames::NONE);
         let time = self.time_at(at);
         let kind = kind(&node.kind).expect("it has code");
         let setting = |id: &str| {
@@ -321,6 +326,7 @@ impl Plan {
                 key: given.key,
                 how: How::There(given.data.clone()),
                 inputs: vec![],
+                frames: Frames::ALL,
             };
         }
         let scene = &self.within.scene;
@@ -345,18 +351,29 @@ impl Plan {
         let settings: Vec<Value> = settings.collect();
         let muted = is_muted(node);
         let changes = moves(scene, node);
-        let timed = code.reads.iter().any(|reads| match reads {
-            Reads::Time => true,
-            Reads::Id | Reads::File(_) => false,
-            Reads::TimeUnless0(id) => {
-                let i = kind.settings.iter().position(|s| *s.id == **id);
-                settings[i.expect("a setting of this type")].number() != Some(0.0)
+        let setting = |id: &str| -> &Value {
+            let at = kind.settings.iter().position(|s| *s.id == *id);
+            &settings[at.expect("a setting of this type")]
+        };
+        let (mut time, mut frames) = (None, Frames::ALL);
+        for reads in code.reads.iter().filter(|_| !muted) {
+            match reads {
+                Reads::Time => (time, frames) = (Some(now), Frames::NONE),
+                Reads::TimeUnless0(id) if setting(id).number() != Some(0.0) => {
+                    (time, frames) = (Some(now), Frames::NONE);
+                }
+                Reads::Motion => {
+                    frames = still_frames(&setting, now);
+                    // one frame stands for all at which it is still, so they share a key
+                    let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
+                    time = Some(now.at(frame.unwrap_or(now.frame)));
+                }
+                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) => {}
             }
-        });
-        let time = (!muted && timed).then_some(now);
+        }
         let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
-        let mut by_wire = false;
+        let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
             let Reads::File(setting) = *read else { continue };
             let place = kind.settings.iter().position(|s| *s.id == *setting);
@@ -364,9 +381,7 @@ impl Plan {
             let wired = kind.inputs.iter().position(|i| *i.id == *setting);
             let wired = wired.is_some_and(|i| before.all.iter().any(|(into, ..)| *into == i));
             by_wire |= wired;
-            if wired || outside::has_frames(path) {
-                self.timed.insert(name.clone());
-            }
+            by_frame |= wired || outside::has_frames(path);
             files.push((setting, outside::at_frame(path, now.frame)));
         }
         let known = |(into, from, out)| {
@@ -433,9 +448,16 @@ impl Plan {
                 })
             }),
         };
-        if time.is_some() || changes {
-            self.timed.insert(name.clone());
+        let held = matches!(code.sort, Sort::Held(_));
+        if by_frame || !muted && (changes || held) {
+            frames = Frames::NONE;
         }
+        if frames != Frames::ALL {
+            // it may be known at another frame as well, where a node holds it
+            let known = self.timed.entry(name.clone()).or_insert(frames);
+            *known = known.and(frames);
+        }
+        let frames = inputs.iter().fold(frames, |all, (_, from, _)| all.and(from.frames));
         for read in reads {
             self.read_by.entry(read).or_default().insert(name.clone());
         }
@@ -445,6 +467,7 @@ impl Plan {
             key: key.done(),
             how,
             inputs,
+            frames,
         }
     }
 }
@@ -475,5 +498,6 @@ fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
         key: key.done(),
         how: How::Cannot(why),
         inputs: vec![],
+        frames: Frames::ALL,
     }
 }

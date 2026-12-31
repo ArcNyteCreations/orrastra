@@ -229,6 +229,11 @@ fn views_side_by_side_are_drawn() {
         assert!(colors.len() > 20, "nothing at {x} {y}");
     }
     camera.save(&mut s, "four views");
+    // back to one from the menu, which changes the views while they are drawn
+    s.click_on("View");
+    s.click_on("One View");
+    rest(&mut s);
+    assert_eq!(s.window.look().views.len(), 1);
 }
 
 /// One thing left far away by mistake used to make all the others too small to see.

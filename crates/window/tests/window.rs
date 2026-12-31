@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a person does in the window with mouse and keys, and what they get.
 
+#[path = "window/recover.rs"]
+mod recover;
 mod stage;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::command;
 use orrastra_nodes::Time;
-use orrastra_scene::{Kind, Name, Value, kind};
+use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
@@ -1083,4 +1086,47 @@ fn an_origin_goes_to_the_center_of_mass() {
     s.window.desk().run("origin_to_volume", []);
     s.until(|n| n.scene.objects().get(&cone).unwrap().transform().origin[2] < -0.1);
     assert!(place(&s).same(&before, 1.0));
+}
+
+/// The mesh of such a shape is made after the shape. The next frame must not take its turn, or it would stand still.
+#[test]
+fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
+    // so many that their meshes take longer than a frame
+    let many = 0..12;
+    let node = |i| format!(r#""leans{i}": {{"type": "field_stretch", "action": "lean"}}"#);
+    let object = |i| format!(r#""leaner{i}": {{"node": "leans{i}", "action": "walk"}}"#);
+    let all = |one: &dyn Fn(i32) -> String| many.clone().map(one).collect::<Vec<_>>().join(", ");
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, NODES},
+        "objects": {OBJECTS},
+        "actions": {
+            "walk": {"channels": {"location.x": [[0, 0], [240, 1]]}},
+            "lean": {"channels": {"shear.x": [[0, 0.1], [240, 1]]}}}}}"#;
+    let mut scene = Scene::read(&text.replace("NODES", &all(&node)).replace("OBJECTS", &all(&object))).unwrap();
+    for i in many.clone() {
+        scene.add_wire(Wire::new("box", "field", &format!("leans{i}"), "field"));
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("leans.orrastra");
+    orrastra_scene::save(&scene, &path, How::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    s.until(|n| n.scene.objects().len() == 12);
+    s.window.look().plays = true;
+    let (began, mut seen) = (Instant::now(), vec![]);
+    while seen.len() < 3 {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "it stands still after {} shapes",
+            seen.len()
+        );
+        let shape = s
+            .step(vec![])
+            .shown()
+            .and_then(|shown| Some(shown.parts.all.first()?.shape.clone()));
+        if let Some(shape) = shape.filter(|shape| seen.last().is_none_or(|last| !Arc::ptr_eq(last, shape))) {
+            seen.push(shape);
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
 }
