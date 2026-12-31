@@ -6,6 +6,7 @@ mod bring;
 pub(crate) mod cameras;
 mod collections;
 mod constraints;
+pub(crate) mod copies;
 mod custom;
 pub(crate) mod drops;
 mod expressions;
@@ -16,8 +17,11 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod lines;
 mod loading;
+mod matching;
 mod materials;
+mod naming;
 mod nodes;
 mod objects;
 mod origins;
@@ -29,11 +33,13 @@ mod planes;
 mod renders;
 mod scripts;
 mod select;
+mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
 mod tools;
+mod towards;
 mod view;
 
 pub use custom::custom_values;
@@ -624,6 +630,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         bring::list(),
+        matching::list(),
         cameras::list(),
         history::list(),
         select::list(),
@@ -632,11 +639,16 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         view::list(),
         panels::list(),
         objects::list(),
+        separate::list(),
+        naming::list(),
         places::list(),
         planes::list(),
         loading::list(),
+        copies::list(),
         origins::list(),
         drops::list(),
+        lines::list(),
+        towards::list(),
         parents::list(),
         constraints::list(),
         keys::list(),

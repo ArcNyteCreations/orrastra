@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 blake3 = "1"
+fancy-regex = "0.20" # the one Python uses for its re
 zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
 icu_normalizer = "2.1"

@@ -132,6 +132,10 @@ pub struct Look {
     pub pivot_pinned: bool,
     /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
     pub only_origins: bool,
+    /// The next X, Y or Z mirrors what is picked across that axis.
+    pub mirrors: bool,
+    /// What is added goes where the next click says.
+    pub adds_by_click: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -211,6 +215,10 @@ pub enum Aim {
     Plane,
     /// The origins of what is picked, or of what is clicked.
     Origin,
+    /// What this command adds.
+    New(&'static str),
+    /// What is picked, which then turns towards it.
+    Towards,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }
@@ -601,6 +609,8 @@ impl Default for Look {
             pivot_at: None,
             pivot_pinned: false,
             only_origins: false,
+            mirrors: false,
+            adds_by_click: false,
             outline: None,
             wholly: false,
             see_through: false,

@@ -97,9 +97,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         keeps: vec![],
         leaves: false,
     };
-    let copies = |id: &str| Tool {
-        leaves: true,
-        ..of_objects(id, Follows::Place, 0.0)
+    let copies = |id: &str| {
+        let mut tool = of_objects(id, Follows::Place, 0.0);
+        tool.numbers.push(Number {
+            input: "count",
+            follows: Follows::Wheel,
+            from: 1.0,
+        });
+        tool.leaves = true;
+        tool
     };
     let all = [
         of_objects("move", Follows::Place, 0.0),

@@ -99,6 +99,8 @@ enum Placed {
     Pivot,
     Plane,
     Origin,
+    Towards,
+    New(&'static str),
     PlaneFacing,
 }
 
@@ -346,6 +348,8 @@ impl Inside {
             (_, Some(Aim::Pivot)) => Some(Placed::Pivot),
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
             (_, Some(Aim::Origin)) => Some(Placed::Origin),
+            (_, Some(Aim::Towards)) => Some(Placed::Towards),
+            (_, Some(Aim::New(id))) => Some(Placed::New(id)),
             (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
             _ => None,
@@ -453,8 +457,19 @@ impl Inside {
                 return;
             }
             Placed::Origin => return self.put_origin(placing, landing),
+            Placed::Towards => {
+                let Some(landing) = landing else {
+                    return self.desk.note("There is nothing here to turn towards");
+                };
+                return self.desk.ask(Ask {
+                    id: "turn_towards".into(),
+                    args: [("at".into(), landing.at.map(neat).into())].into_iter().collect(),
+                    drag: Some(placing.drag),
+                });
+            }
             Placed::Plane | Placed::PlaneFacing => ("set_work_plane", scene.plane()),
             Placed::Cursor => ("set_cursor", scene.cursor()),
+            Placed::New(id) => (id, scene.cursor()),
         };
         let was = was.unwrap_or_default();
         let (location, rotation) = match landing {
@@ -572,7 +587,7 @@ impl Inside {
         }
         if let Some(landing) = &self.snaps.shown {
             let turn = match self.look.aim {
-                Some(Aim::Plane | Aim::Origin) => axes_of(landing),
+                Some(Aim::Plane | Aim::Origin | Aim::New(_)) => axes_of(landing),
                 Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
                 _ => None,
             };
@@ -590,6 +605,8 @@ impl Inside {
             Some(Aim::Pivot) => "Pivot",
             Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
             Some(Aim::Origin) => "Origin",
+            Some(Aim::Towards) => "Turn towards",
+            Some(Aim::New(id)) => orrastra_core::command(id).map_or(id, |c| c.name),
             None if self.look.tool == Some(CURSOR) => "3D cursor",
             None => return None,
         };

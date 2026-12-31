@@ -426,7 +426,7 @@ fn how() -> Setting {
 }
 
 /// What kind of thing an object is to a person, by the node that makes it.
-fn type_of(scene: &Scene, id: &str) -> &'static str {
+pub(super) fn type_of(scene: &Scene, id: &str) -> &'static str {
     let node = scene.objects().get(id).and_then(|o| o.node());
     let Some(node) = node.and_then(|n| scene.nodes().get(n)) else {
         return "EMPTY";

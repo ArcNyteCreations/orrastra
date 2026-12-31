@@ -114,7 +114,7 @@ impl Form {
             "new" | "among" | "at" | "seen_from" | "seen_along" => false,
             "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
-            "objects" | "nodes" => self.command.id != "rename",
+            "objects" | "nodes" => !["rename", "rename_many"].contains(&self.command.id),
             _ => true,
         };
         self.command.inputs.iter().filter(asks).collect()

@@ -54,6 +54,8 @@ pub(crate) struct Running {
     waits: Option<Waits>,
     /// Where the mouse went down on an arrow or a ring. Let go of there, a number can be typed for it.
     taken: Option<[f32; 2]>,
+    /// Shift was down when it began, to drag a copy: until it is let go of it doesn't make the hand slower.
+    shift: bool,
     /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
     still: bool,
 }
@@ -226,6 +228,7 @@ impl Inside {
         ui.drag += 1;
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
+        let tool_leaves = tool.leaves;
         let mut drag = Drag::new(tool, hold, &Map::default(), number, &camera, start);
         if let Some(ask) = drag.first() {
             self.desk.ask(ask);
@@ -244,6 +247,7 @@ impl Inside {
             chooses: None,
             waits: None,
             taken: lock.and(pressed),
+            shift: tool_leaves && pressed.is_some() && ui.input.shift,
             still: lock.is_some(),
         });
         self.picking.hover = None;
@@ -357,6 +361,11 @@ impl Inside {
         let stays = run.waits;
         let mouse = view.and_then(|view| Some((view, stays.map(|w| w.mouse).or(ui.mouse())?)));
         let here = mouse.map(|(view, m)| stays.map_or_else(|| pointer(ui, view, m), |w| w.pointer));
+        run.shift &= ui.input.shift;
+        let here = here.map(|to| Pointer {
+            fine: to.fine && !run.shift,
+            ..to
+        });
         if let (Some((view, _)), Some(to)) = (mouse, here) {
             let was = run.seen.replace((camera, view));
             if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {

@@ -153,6 +153,7 @@ impl Inside {
             let lies_in_it = |ui: &mut Ui| {
                 self.camera_frame(ui, i, *area);
                 self.snap_marks(ui, i, *area, c, eye.grid());
+                self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);

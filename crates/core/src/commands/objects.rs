@@ -6,68 +6,17 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
-use orrastra_scene::{
-    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, object_setting,
-};
+use orrastra_scene::{Constraint, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, object_setting};
 
 use super::{
-    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text, three,
+    Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
 };
 use crate::Edit;
 use crate::edit::checked;
 
 pub(super) fn list() -> Vec<Command> {
     let (change, answer) = (Run::Change, Run::Answer);
-    let by = || Setting {
-        help: "How far from the originals the copies stand".into(),
-        ..three("by", "By", "m", 2.0)
-    };
     let mut all = vec![
-        Command {
-            keys: &["Shift+D"],
-            at: Where::View, // over the nodes it copies nodes
-            words: "copy",
-            inputs: vec![
-                objects(),
-                by(),
-                places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
-                places::axes(),
-                places::facing(),
-                places::base(),
-                new(),
-            ],
-            refuses: PICKED,
-            long: true,
-            ..plain(
-                "duplicate",
-                "Duplicate",
-                ("Edit", 1),
-                "Copy what is picked, shapes too",
-                change(|e, a| duplicate(e, a, false)),
-            )
-        },
-        Command {
-            keys: &["Alt+D"],
-            words: "copy instance clone share",
-            inputs: vec![
-                objects(),
-                by(),
-                places::orientation(&["GLOBAL", "LOCAL", "AXES"]),
-                places::axes(),
-                places::facing(),
-                places::base(),
-                new(),
-            ],
-            refuses: PICKED,
-            long: true,
-            ..plain(
-                "duplicate_linked",
-                "Duplicate Linked",
-                ("Edit", 1),
-                "Copy what is picked, with the same shape: a change to one shape shows in all",
-                change(|e, a| duplicate(e, a, true)),
-            )
-        },
         Command {
             words: "unlink instance own copy",
             inputs: vec![objects(), new()],
@@ -198,15 +147,17 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             words: "axes null locator helper parent",
-            inputs: vec![
-                one_of(
+            inputs: [
+                vec![one_of(
                     "type",
                     "Display",
                     "How it is drawn",
                     &["PLAIN_AXES", "ARROWS", "CUBE", "SPHERE", "CIRCLE"],
-                ),
-                new(),
-            ],
+                )],
+                super::planes::standing(),
+                vec![new()],
+            ]
+            .concat(),
             ..plain(
                 "add_empty",
                 "Empty",
@@ -313,7 +264,13 @@ pub(super) fn list() -> Vec<Command> {
         all.push(Command {
             icon: Some(icon),
             words,
-            inputs: vec![kind, new()],
+            inputs: [
+                vec![kind],
+                super::steps::shaped(),
+                super::planes::standing(),
+                vec![new()],
+            ]
+            .concat(),
             ..plain(
                 id,
                 name,
@@ -338,7 +295,7 @@ pub(super) fn tidy(label: &str) -> Option<String> {
 fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {
     let object = edit.id()?;
     let mut record = Object::new(&edit.state.scene.free_label("Empty"), None);
-    super::planes::stand_new(&edit.state.scene, &mut record, 0.0);
+    super::planes::stand_new(&edit.state.scene, &mut record, 0.0, args);
     record.set("display_type", args.text("type").into());
     super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
@@ -347,7 +304,7 @@ fn add_empty(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// Copies a node with everything it is made of, but for what is in `copies` already.
-fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) -> Result<Name> {
+pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) -> Result<Name> {
     let (mut next, mut fresh) = (vec![node.clone()], vec![]);
     while let Some(old) = next.pop() {
         if copies.contains_key(&old) {
@@ -416,11 +373,11 @@ fn among(object: &mut Object, copies: &HashMap<Name, Name>) {
     }
 }
 
-fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
-    let all = args.objects(&edit.state)?;
+/// Copies these, once each. Which copy is whose. They stand where the originals do, and nothing is picked yet.
+pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<HashMap<Name, Name>> {
     let copies: HashMap<Name, Name> = all.iter().map(|o| Ok((o.clone(), edit.id()?))).collect::<Result<_>>()?;
     let mut nodes = HashMap::new();
-    for old in &all {
+    for old in all {
         let mut object = edit.bare_object(old)?;
         edit.own_action(&copies[old], &mut object);
         if let Some(node) = object.node().cloned()
@@ -441,17 +398,7 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         }
         edit.put_object(&copies[old], object);
     }
-    let active = edit.state.active.as_ref().and_then(|a| copies.get(a)).cloned();
-    let mut picked: Vec<Name> = all.iter().map(|o| copies[o].clone()).collect();
-    if let Some(active) = active {
-        picked.retain(|p| *p != active);
-        picked.push(active);
-    }
-    edit.pick(picked.clone());
-    if args.three("by") != [0.0; 3] || args.0.get("facing").is_some() {
-        places::move_all(edit, picked, args)?;
-    }
-    Ok(())
+    Ok(copies)
 }
 
 /// Gives each of these a shape no object but these uses. How many got one.
@@ -519,6 +466,7 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
             parents::let_go(edit, &child)?;
         }
     }
+    say_who_followed(edit, &gone);
     for id in all {
         let node = edit.object(id)?.node().cloned();
         edit.remove_object(id);
@@ -526,6 +474,25 @@ pub(super) fn delete_all(edit: &mut Edit, all: &[Name]) -> Result<()> {
     }
     edit.pick_what_is_left();
     Ok(())
+}
+
+/// Names what goes by these without being their child: a camera that looks at one, say. Its constraint stays, without a target.
+fn say_who_followed(edit: &mut Edit, gone: &HashSet<&Name>) {
+    let scene = &edit.state.scene;
+    let to_one = |c: Constraint| c.0.text("target").is_some_and(|t| gone.contains(t));
+    let follows = |(id, o): &(&Name, &Arc<Object>)| {
+        o.all().get("constraints").is_some() && !gone.contains(id) && o.constraints().any(to_one)
+    };
+    let all: Vec<&Name> = scene.objects().iter().filter(follows).map(|(id, _)| id).collect();
+    let Some(first) = all.first() else { return };
+    let name = scene.label(first);
+    let who = match all.len() {
+        1 => format!("{name} has"),
+        many => format!("{name} and {} more have", many - 1),
+    };
+    edit.say(format!(
+        "{who} a constraint that went by what is deleted. It does nothing now"
+    ));
 }
 
 /// Removes a node, with those it was made of, unless something still uses it.
@@ -546,7 +513,7 @@ pub(super) fn delete_unused(edit: &mut Edit, node: Name) {
 }
 
 /// The node of an object's shape, and the output that carries it as a solid.
-fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
+pub(super) fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
     let label = edit.label(object);
     let node = edit
         .object(object)?
@@ -667,7 +634,11 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
     let Some(label) = tidy(args.text("label")) else {
         return Ok(()); // nothing was typed: the name stays
     };
-    ensure!(label.chars().count() <= 255, "A name has 255 letters at most");
+    ensure!(
+        label.chars().count() <= super::naming::LONGEST,
+        "A name has {} letters at most",
+        super::naming::LONGEST
+    );
     let mut object = edit.object(&id)?;
     if *edit.label(&id) == *label {
         return Ok(());

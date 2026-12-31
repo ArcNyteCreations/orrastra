@@ -93,6 +93,10 @@ enum Drop {
     Into(Name),
     /// In this collection, before this one, or last.
     Before(Name, Name),
+    /// It goes along with this object from now on.
+    Child(Name),
+    /// In the collection it is in already: it lets go of its parent.
+    Free,
     No(&'static str),
     /// Back where it was: a click that slipped.
     Stay,
@@ -1243,6 +1247,14 @@ impl Inside {
                 None => format!("{}: drop it on a collection", carry.what),
                 Some(Drop::No(why)) => (*why).to_owned(),
                 Some(Drop::Stay) => carry.what.clone(),
+                Some(Drop::Child(to)) => {
+                    let to = self.now.scene.label(to);
+                    match ui.input.alt {
+                        true => format!("{}: goes along with {to}, its numbers from there", carry.what),
+                        false => format!("{}: goes along with {to}", carry.what),
+                    }
+                }
+                Some(Drop::Free) => format!("{}: no longer goes along with anything", carry.what),
                 Some(Drop::Into(to)) if links => format!("{}: also into {}", carry.what, named(to)),
                 Some(Drop::Into(to)) => format!("{}: into {}", carry.what, named(to)),
                 Some(Drop::Before(to, _)) => format!("{}: here, in {}", carry.what, named(to)),
@@ -1257,6 +1269,7 @@ impl Inside {
                         ui.framed(line(i), t::AMBER.thin(0.15), t::AMBER, t::RADIUS);
                     }
                 }
+                Some(Drop::Child(_)) => ui.framed(line(i), t::AMBER.thin(0.15), t::AMBER, t::RADIUS),
                 Some(Drop::Before(..)) => {
                     let at = line(i + usize::from(part > 0.5));
                     ui.fill(rect(at.x, at.y - 1.0, at.w, 2.0), t::AMBER, 1.0);
@@ -1288,7 +1301,7 @@ impl Inside {
         }
         self.list.over = None;
         let Some(carry) = self.list.carry.take() else { return };
-        self.put_down(&carry, to, links);
+        self.put_down(&carry, to, links, ui.input.alt);
     }
 
     /// What goes along when this row is dragged: all that is picked, if it is.
@@ -1304,6 +1317,9 @@ impl Inside {
             RowKind::Object | RowKind::Empty => objects.push(held.id.clone()),
             _ => return None,
         }
+        // what hangs on another of them comes along with it
+        let all = std::mem::take(&mut objects);
+        objects = all.iter().filter(|id| !self.is_below(id, &all)).cloned().collect();
         let more = objects.len() + collections.len() - 1;
         let what = if more > 0 {
             format!("{label} and {more} more")
@@ -1321,7 +1337,11 @@ impl Inside {
 
     fn drop_at(&self, carry: &Carry, rows: &[Row], i: usize, part: f32, links: bool) -> Drop {
         let Some(row) = rows.get(i) else {
-            return Drop::Into("".into()); // under all rows is the scene itself
+            // under all rows is the scene itself
+            return match carry.from.is_empty() && !links && carry.objects.iter().any(|id| self.has_parent(id)) {
+                true => Drop::Free,
+                false => Drop::Into("".into()),
+            };
         };
         let carried = |r: &Row| r.kind.is_object() && carry.objects.contains(&r.id);
         let by_hand = self.list.filter.sort == Sort::ByHand && !links;
@@ -1356,6 +1376,13 @@ impl Inside {
         let into = match row.kind {
             RowKind::Scene | RowKind::Light => "".into(),
             RowKind::Collection => row.id.clone(),
+            // between two rows is a place in line, on a row is that object
+            _ if !links && (!by_hand || (0.25..=0.75).contains(&part)) => {
+                return match self.is_below(&row.id, &carry.objects) {
+                    true => Drop::No("An object can't go along with its own child"),
+                    false => Drop::Child(row.id.clone()),
+                };
+            }
             _ if by_hand => {
                 let before = match part < 0.5 && !carried(row) {
                     true => Some(row.id.clone()),
@@ -1368,14 +1395,42 @@ impl Inside {
         if links && into.is_empty() {
             return Drop::No("Everything is in the scene already");
         }
+        if !links && into == carry.from && carry.objects.iter().any(|id| self.has_parent(id)) {
+            return Drop::Free;
+        }
         Drop::Into(into)
     }
 
-    fn put_down(&mut self, carry: &Carry, to: Option<Drop>, links: bool) {
+    fn has_parent(&self, id: &Name) -> bool {
+        let object = self.now.scene.objects().get(id);
+        object.is_some_and(|o| o.parent().is_some())
+    }
+
+    /// Whether this object goes along with one of these, however many steps up.
+    fn is_below(&self, id: &Name, tops: &[Name]) -> bool {
+        let objects = self.now.scene.objects();
+        let up = |id: &Name| objects.get(id).and_then(|o| o.parent().cloned());
+        std::iter::successors(up(id), up)
+            .take(10_000)
+            .any(|id| tops.contains(&id))
+    }
+
+    fn put_down(&mut self, carry: &Carry, to: Option<Drop>, links: bool, jumps: bool) {
         let (into, before) = match to {
             None | Some(Drop::Stay) => return,
             Some(Drop::No(why)) => {
                 self.desk.tell(why, true);
+                return;
+            }
+            Some(Drop::Child(parent)) => {
+                let how = if jumps { "parent_without_inverse" } else { "parent" };
+                let args = [("objects", names(&carry.objects)), ("to", Value::Text(parent.clone()))];
+                self.desk.run(how, args);
+                self.open(RowKind::Object, &parent, true);
+                return;
+            }
+            Some(Drop::Free) => {
+                self.desk.run("clear_parent", [("objects", names(&carry.objects))]);
                 return;
             }
             Some(Drop::Into(into)) => (into, None),
