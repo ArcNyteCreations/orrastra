@@ -60,8 +60,9 @@ impl Trial {
         }
     }
 
-    /// What to do now and how far it is, from 0 to 1. None at the end. Asked before each picture.
-    pub fn now(&mut self, clocks: &mut Clocks) -> Option<(Part, f32)> {
+    /// What to do now and how far it is, from 0 to 1. None at the end. Asked before each picture. A part whose work `goes_on`
+    /// takes longer than planned, and goes beyond 1.
+    pub fn now(&mut self, clocks: &mut Clocks, goes_on: bool) -> Option<(Part, f32)> {
         let (part, name, seconds) = *PARTS.get(self.at)?;
         let gone = self.began.elapsed();
         // while the hall opens, the first moment is what matters
@@ -70,12 +71,12 @@ impl Trial {
             (self.counts, self.pictures) = (true, 0);
         }
         self.pictures += 1;
-        if gone.as_secs_f32() < seconds {
+        if gone.as_secs_f32() < seconds || goes_on {
             return Some((part, gone.as_secs_f32() / seconds));
         }
         let Speeds { stop, gap, lag } = clocks.take();
         let [stop, gap, lag] = [stop, gap, lag].map(|d| d.as_secs_f64() * 1000.0);
-        let counted = seconds - if part == Part::Open { 0.0 } else { FIRST.as_secs_f32() };
+        let counted = gone.as_secs_f32() - if part == Part::Open { 0.0 } else { FIRST.as_secs_f32() };
         let each = self.pictures as f32 / counted;
         // a text takes it all
         let _ = if gap > 0.0 {
@@ -84,7 +85,7 @@ impl Trial {
             writeln!(self.report, "{name:42} {stop:7.1}   no picture came")
         };
         (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
-        self.now(clocks)
+        self.now(clocks, false)
     }
 
     /// The numbers so far, as a table.
