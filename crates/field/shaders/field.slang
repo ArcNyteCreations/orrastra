@@ -381,6 +381,7 @@ public Marched march_some(Field f, float3 from, float3 way, float begin, float m
         {
             far = max(end, far + cell.start - length(p - corner - 0.5 * f.size));
             i++;
+            looks++;
             continue;
         }
         // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a

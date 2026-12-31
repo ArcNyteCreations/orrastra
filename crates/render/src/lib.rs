@@ -4,6 +4,7 @@
 //!
 //! - A [`Tracer`] makes one picture on one card, work by work. Paths wait in queues on the card between their bounces; each work brings
 //!   as many of them to their next surface as fit its time.
+//! - A [`Renderer`] keeps a thread that gives a [`Tracer`] all it needs, for whoever draws a window on the same card.
 //!
 //! The programs are in `shaders`: `bounce.slang` is what happens at a surface, `rays.slang` and `walk.slang` find it.
 
@@ -11,10 +12,13 @@ mod pace;
 mod paths;
 mod placed;
 mod programs;
+mod renderer;
 mod subject;
 mod tracer;
 mod tree;
 pub mod trials;
 
+pub use programs::Lay;
+pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use subject::{Form, Kind, Material, Rows, Subject, Sun, Thing, View};
 pub use tracer::{Done, Given, Limits, Load, Quality, Saved, Tracer};

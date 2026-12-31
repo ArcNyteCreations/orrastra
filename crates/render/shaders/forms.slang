@@ -20,14 +20,17 @@ float round_value(Round* r, uint kind, float3 p)
     return (cb.x < 0 && ca.y < 0 ? -1 : 1) * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
 
+// What this path cost by now. All a ray does counts, places where nothing is as well: a work must end in time whatever it meets.
+public uint spent() { return solids + looks; }
+
 Marched march_round(Form* f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
 {
     Round* r = (Round*)f.field.steps;
-    uint before = solids;
+    uint before = spent();
     float far = 0.0;
-    for (uint i = 0; i < looks_most && solids - before < solids_most; i++)
+    for (uint i = 0; i < looks_most && spent() - before < solids_most; i++)
     {
-        solids++;
+        looks++;
         float d = round_value(r, f.kind, from + way * far);
         if (d < max(1.0e-3, 0.1 * (wide + cone * far))) return { far < most ? MET : PASSED, far, 0 };
         far += d;

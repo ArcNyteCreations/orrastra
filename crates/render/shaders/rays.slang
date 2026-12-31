@@ -9,7 +9,7 @@ import forms;
 import walk;
 
 static const uint BOXES_MOST = 192;                  // that one ray looks into
-static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and works out in them
+static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 
 public struct Hardware : IWalk
 {
@@ -18,7 +18,7 @@ public struct Hardware : IWalk
         stand = START;
         met = nothing(a.far);
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
-        uint before = solids, boxes = 0;
+        uint before = spent(), boxes = 0;
         float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
         // through every page that begins nearer than what was met, the nearest first
         float last = -1.0;
@@ -46,7 +46,7 @@ public struct Hardware : IWalk
             {
                 if (query.CandidateType() != CANDIDATE_PROCEDURAL_PRIMITIVE) continue;
                 uint thing = first + query.CandidateInstanceID();
-                if (boxes++ >= BOXES_MOST || solids - before >= SOLIDS_MOST)
+                if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
                     query.Abort();
                     met = nothing(a.far);

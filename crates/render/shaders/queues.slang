@@ -40,7 +40,7 @@ void plan()
     c.slow_from = c.slow.from;
     c.slow.from += c.slow_many;
     c.goes += c.slow_many;
-    c.solids = 0;
+    c.spent = c.slow_spent = 0;
     c.make_groups = groups(c.make_many);
     c.bounce_groups = groups(c.bounce_many);
     c.slow_groups = groups(c.slow_many);
@@ -107,4 +107,16 @@ void screen(uint2 at : SV_DispatchThreadID)
     c = c / (1.0 + max(c.r, max(c.g, c.b)));
     c = select(c < 0.0031308, 12.92 * c, 1.055 * pow(max(c, 1.0e-6), 1.0 / 2.4) - 0.055);
     pictures[told.into][at] = float4(c, 1.0);
+}
+
+struct Lays { uint from, into; uint2 size; };
+[[vk::push_constant]] Lays lays;
+
+// One image over all of another, larger or smaller, or gray.
+[shader("compute")] [numthreads(8, 8, 1)]
+void lay(uint2 at : SV_DispatchThreadID)
+{
+    if (any(at >= lays.size)) return;
+    float3 c = lays.from == NONE ? 0.05 : look(lays.from, (float2(at) + 0.5) / float2(lays.size)).rgb;
+    pictures[lays.into][at] = float4(c, 1.0);
 }

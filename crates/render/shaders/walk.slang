@@ -29,14 +29,15 @@ uint page_of(Subject* s, uint thing)
     return page;
 }
 
-// Goes on with a walk, past so many boxes at most and until so many solids were worked out. True once it is done.
+// Goes on with a walk, past so many boxes at most and until it cost so much (`spent`). True once it is done.
 public bool walk(Subject* s, Asked a, inout Met met, inout Stand stand, uint boxes_most, uint solids_most)
 {
     float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
-    uint before = solids;
-    for (uint i = 0; i < boxes_most && solids - before < solids_most; i++)
+    uint before = spent();
+    for (uint i = 0; i < boxes_most && spent() - before < solids_most; i++)
     {
         if (stand.at >= s.nodes_many) return true;
+        looks++;
         Node* node = s.nodes + stand.at;
         float3 one = (node.low - a.from) * over, two = (node.high - a.from) * over, n = min(one, two), x = max(one, two);
         float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(min(x.x, min(x.y, x.z)), met.far);

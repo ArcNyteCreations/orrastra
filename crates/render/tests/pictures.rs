@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use orrastra_gpu::{Card, Turns};
 use orrastra_render::trials::{self, block, look, recipe, upright};
-use orrastra_render::{Form, Limits, Material, Quality, Saved, Subject, Sun, Thing, Tracer, View};
+use orrastra_render::{
+    Form, Heard, Limits, Material, Order, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, Tracer, View,
+};
 
 use exact::Exact;
 
@@ -289,4 +291,125 @@ fn a_picture_of_nothing_is_the_sky() {
         assert!(light(&mut tracer).iter().all(|p| *p == [0.25, 0.5, 1.0]));
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// A ray that starts on a flat plate can't meet that plate again, however thin it is, from how far away and how aslant it is seen. When one
+/// does, leaves come out too dark.
+#[test]
+fn no_ray_meets_the_thin_plate_it_starts_on() {
+    let card = card();
+    let size = [64, 48];
+    let thin = recipe(&[(block([400.0, 150.0, 1.0]), orrastra_field::Join::Add)]);
+    for own_walk in [false, true] {
+        let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
+        tracer.ready().unwrap();
+        for (tilt, away) in [
+            (0.0, 0.2),
+            (0.4, 0.3),
+            (1.2, 0.3),
+            (1.5, 0.2),
+            (0.7, 40.0),
+            (1.45, 40.0),
+        ] {
+            // 12 cm long and 0.3 mm thick, as a leaf is; it lies in the plane that is turned about x
+            let (sin, cos) = f64::sin_cos(tilt);
+            let place = [[1.0, 0.0, 0.0, 7.0], [0.0, cos, -sin, 3.0], [0.0, sin, cos, 2.0]];
+            let scale = |r: [f64; 4]| [r[0] * 1.5e-4, r[1] * 1.5e-4, r[2] * 1.5e-4, r[3]];
+            let subject = Subject {
+                forms: vec![Arc::new(Form::recipe(&thin, 12).unwrap().unwrap())],
+                things: vec![Thing {
+                    form: 0,
+                    place: place.map(scale),
+                    material: 0,
+                    id: 0,
+                }],
+                materials: vec![Material { color: [0.8; 3] }],
+                sun: Some(Sun {
+                    to: [0.3, -sin + 0.2 * cos, cos + 0.2 * sin],
+                    light: [1.0; 3],
+                    wide: 0.53,
+                }),
+                sky: [0.0; 3],
+            };
+            // from above it, so that the side in the sun is the one that is seen
+            let eye = [
+                7.0 + 0.1 * away,
+                3.0 - 0.3 * away * cos - away * sin,
+                2.0 - 0.3 * away * sin + away * cos,
+            ];
+            let view = look(eye, [7.0, 3.0, 2.0], 0.01 / away);
+            tracer.begin(&subject, false, &view, size, quality(1), None).unwrap();
+            let lit = light(&mut tracer).iter().filter(|l| l[0] > 0.0).count() as u64;
+            let hits = tracer.given().unwrap().iter().filter(|g| g.thing == 0).count() as u64;
+            assert!(hits == 64 * 48, "tilt {tilt}, from {away} m: {hits}");
+            assert_eq!(
+                (lit, tracer.done().bounces),
+                (hits, hits),
+                "tilt {tilt}, from {away} m, own walk {own_walk}"
+            );
+        }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// The engine's own thread: a picture comes, a new order takes its place, and after a lost card the same picture goes on, to the same bits
+/// as one that was never disturbed. Taking a card away leaves nothing on it.
+#[test]
+fn the_thread_goes_on_when_the_card_is_lost() {
+    let (tell, heard) = std::sync::mpsc::channel();
+    let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let scene = trials::yard().unwrap();
+    let size = [90, 57];
+    let order = |samples| Order {
+        subject: Arc::new(scene.0.clone()),
+        view: scene.1,
+        size,
+        quality: quality(samples),
+        bright: 1.0,
+    };
+    let wait = |number: u64| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            match heard.recv_timeout(left).expect("it does not come") {
+                Heard::Failed(why) => panic!("{why:#}"),
+                Heard::Shown => {
+                    if let Some(shown) = renderer.newest().filter(|s| s.order == number && s.finished) {
+                        return shown;
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    let pixels = |shown: &Shown, card: &Arc<Card>| shown.image.read(&mut Turns::new(card).unwrap()).unwrap();
+
+    let first = card();
+    let lent = renderer.use_card(&first);
+    let whole = pixels(&wait(renderer.render(order(8))), &first);
+    let few = pixels(&wait(renderer.render(order(1))), &first);
+    assert!(few != whole);
+
+    // lost in the middle of it
+    let number = renderer.render(order(8));
+    while renderer.newest().is_none_or(|s| s.order != number) {
+        heard.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    }
+    first.lose();
+    drop(lent);
+    assert_eq!(
+        Arc::strong_count(&first),
+        1,
+        "it still holds something on the lost card"
+    );
+    drop(first);
+    let second = card();
+    let lent = renderer.use_card(&second);
+    assert!(
+        pixels(&wait(number), &second) == whole,
+        "another picture after the card was lost"
+    );
+    drop(renderer);
+    drop(lent);
+    assert_eq!((second.mistakes(), Arc::strong_count(&second)), (0, 1));
 }

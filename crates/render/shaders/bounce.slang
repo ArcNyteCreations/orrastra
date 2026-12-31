@@ -146,10 +146,10 @@ public void one_bounce<W : IWalk>(Told told, uint i)
     Engine* e = told.engine;
     if (i >= e.counts.bounce_many) return;
     uint path = e.ready[in_ring(e, e.counts.bounce_from + i)];
-    if (e.counts.solids > told.solids_most) { put_ready(e, path); return; }
+    if (e.counts.spent > told.spent_most) { put_ready(e, path); return; }
     Path p = e.paths[path];
     uint next = GOES_ON;
-    for (uint k = 0; k < told.at_once && next == GOES_ON; k++)
+    for (uint k = 0; k < told.at_once && next == GOES_ON && spent() < 8 * MARCH_SOLIDS; k++)
     {
         if ((p.sample_state & FOUND) == 0 && !find<W>(e, p))
         {
@@ -160,7 +160,7 @@ public void one_bounce<W : IWalk>(Told told, uint i)
         next = shade<W>(e, path, p);
         if (next == STOPS) InterlockedAdd(e.counts.slowed_shadows, 1);
     }
-    InterlockedAdd(e.counts.solids, solids);
+    InterlockedAdd(e.counts.spent, spent());
     if (next == ENDS) { end(e, path, p.pixel); return; }
     e.paths[path] = p;
     if (next == STOPS) put_slow(e, path);

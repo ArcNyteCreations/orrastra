@@ -281,6 +281,20 @@ impl Card {
         self.vulkan.checker.clone()
     }
 
+    /// How many works it was given and how many of them it finished, for whoever watches that none takes too long. `None` when the
+    /// driver keeps someone else waiting right now, or the card is lost.
+    pub fn works(&self) -> Option<[u64; 2]> {
+        let sent = self.queue.try_lock().ok()?.sent;
+        // SAFETY: only reads our own semaphore.
+        let done = self.ask(|d| unsafe { d.get_semaphore_counter_value(self.done) }).ok()?;
+        Some([sent, done])
+    }
+
+    /// Nothing can be made or done with it any more.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
     /// From here on the card answers as if its driver had been reset. For trying out what happens then.
     pub fn lose(&self) {
         self.lost.store(true, Ordering::Release);

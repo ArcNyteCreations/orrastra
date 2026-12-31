@@ -127,7 +127,9 @@ shared!(Counts {
     goes: u32,
     bad: u32,
     capped: u32,
-    solids: u32,
+    spent: u32,
+    slow_spent: u32,
+    spare: u32,
 });
 
 shared!(Told {
@@ -138,6 +140,6 @@ shared!(Told {
     into: u32,
     bright: f32,
     rows: [u32; 2],
-    solids_most: u32,
+    spent_most: u32,
     at_once: u32,
 });

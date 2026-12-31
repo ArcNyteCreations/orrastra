@@ -27,7 +27,7 @@ public struct Counts
     public uint slowed, slowed_shadows;          // rays that one go was not enough for
     public uint goes;                            // works those took, one ray each
     public uint bad, capped;                     // light that was no number, or more than a sum takes at once
-    public uint solids;                          // worked out by the bounces of this work
+    public uint spent, slow_spent, spare;         // what the bounces and the slow rays of this work cost: `spent` in forms.slang
 };
 
 public struct Engine
@@ -54,7 +54,7 @@ public struct Told
     public uint into;                // `screen`: the image it writes
     public float bright;             // and what light is multiplied by for it
     public uint2 rows;               // `glance`: from here on, so many
-    public uint solids_most;         // once its bounces worked out so many solids, the paths left wait for the next work
+    public uint spent_most;          // once its bounces cost so much, the paths left wait for the next work; and the slow rays too
     public uint at_once;             // bounces of one path in one work
 };
 

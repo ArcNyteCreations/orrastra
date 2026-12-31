@@ -4,13 +4,14 @@
 import random;
 import paths;
 import subject;
+import forms;
 import walk;
 import bounce;
 import engine;
 
 [[vk::push_constant]] Told told;
 
-static const uint BOXES = 512, SOLIDS = 16 * MARCH_SOLIDS;    // in one work
+static const uint BOXES = 512, SOLIDS = 8 * MARCH_SOLIDS;    // of one ray in one work
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void slow(uint i : SV_DispatchThreadID)
@@ -19,6 +20,7 @@ void slow(uint i : SV_DispatchThreadID)
     if (i >= e.counts.slow_many) return;
     Subject* s = &e.subject;
     uint path = e.slow[in_ring(e, e.counts.slow_from + i)];
+    if (e.counts.slow_spent > told.spent_most) { put_slow(e, path); return; }
     Path* p = e.paths + path;
     if ((p.sample_state & SHADOW) != 0)
     {
@@ -27,7 +29,9 @@ void slow(uint i : SV_DispatchThreadID)
         Asked a = { r.from, unpack_way(r.way), 0.0, r.far, wide.x, wide.y, float(r.time_wave & 0xffff) / 65535.0, true };
         Met met = nothing(r.far);
         Stand stand = { r.at, r.reached };
-        if (!walk(s, a, met, stand, BOXES, SOLIDS))
+        bool done = walk(s, a, met, stand, BOXES, SOLIDS);
+        InterlockedAdd(e.counts.slow_spent, spent());
+        if (!done)
         {
             r.at = stand.at;
             r.reached = stand.reached;
@@ -47,6 +51,7 @@ void slow(uint i : SV_DispatchThreadID)
     Met met = { here.far, here.page, here.thing, here.box, here.step };
     Stand stand = { here.at, here.reached };
     bool done = walk(s, a, met, stand, BOXES, SOLIDS);
+    InterlockedAdd(e.counts.slow_spent, spent());
     found(here, met);
     here.at = stand.at;
     here.reached = stand.reached;

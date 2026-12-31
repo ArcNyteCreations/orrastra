@@ -1,206 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Makes a picture of a scene with the picture engine, without a window, and measures the engine on this PC's card. For those who build
-//! the engine: rendering for everyone comes with its own command.
+//! How fast the picture engine is on this PC's card, way by way.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
-use orrastra_core::{Desk, Folders, Start, Urgency, hall};
+use anyhow::{Context, Result};
 use orrastra_field::Join;
-use orrastra_gpu::{Card, Format, Image, Turns};
-use orrastra_nodes::Time;
+use orrastra_gpu::Card;
 use orrastra_render::trials::{self, block, look, recipe, upright};
-use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Sun, Thing, Tracer, View};
-use orrastra_view::{Parts, Surfaces};
+use orrastra_render::{Done, Form, Limits, Load, Quality, Subject, Thing, Tracer, View};
 
-const HELP: &str = "\
-Makes a picture of a scene, without a window. Without a scene it is a storage hall.
-
-  orrastra-picture [scene.orrastra] [options] picture.png
-  orrastra-picture --measure report.txt     how fast this PC's card is
-
-  --size 1920x1080   --samples 64   --bounces 12   --seed 0   --bright 1
-  --from x,y,z --to x,y,z     where the eye is, and what it looks at, in meters
-  --card NAME                 on this card, if the PC has several
-  --own-walk                  without the card's ray hardware
-  --quick                     measures only a little of everything";
-
-struct Asked {
-    scene: Option<PathBuf>,
-    out: Option<PathBuf>,
-    measure: Option<PathBuf>,
-    size: [u32; 2],
-    quality: Quality,
-    bright: f32,
-    from: [f64; 3],
-    to: [f64; 3],
-    card: String,
-    limits: Limits,
-    quick: bool,
-}
-
-fn main() -> ExitCode {
-    let did = read(std::env::args().skip(1)).and_then(|asked| match asked {
-        None => Ok(()),
-        Some(asked) => match &asked.measure {
-            Some(to) => measure(&asked, to),
-            None => picture(&asked),
-        },
-    });
-    if let Err(e) = did {
-        eprintln!("{e:#}");
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
-}
-
-fn numbers<const N: usize, T: std::str::FromStr>(word: &str, between: char) -> Option<[T; N]> {
-    let all: Vec<T> = word.split(between).map(|x| x.parse().ok()).collect::<Option<_>>()?;
-    all.try_into().ok()
-}
-
-fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
-    let mut a = Asked {
-        scene: None,
-        out: None,
-        measure: None,
-        size: [1920, 1080],
-        quality: Quality {
-            samples: 64,
-            ..Default::default()
-        },
-        bright: 1.0,
-        from: [-28.0, 1.5, 2.6],
-        to: [4.0, -1.5, 1.4],
-        card: String::new(),
-        limits: Limits::default(),
-        quick: false,
-    };
-    while let Some(word) = words.next() {
-        let mut next = || {
-            words
-                .next()
-                .with_context(|| format!("{word} needs a value. --help shows them"))
-        };
-        let wrong = || format!("{word} can't take this value. --help shows an example");
-        match &*word {
-            "--help" | "-h" => {
-                println!("{HELP}");
-                return Ok(None);
-            }
-            "--size" => a.size = numbers(&next()?, 'x').with_context(wrong)?,
-            "--samples" => a.quality.samples = next()?.parse().with_context(wrong)?,
-            "--bounces" => a.quality.bounces = next()?.parse().with_context(wrong)?,
-            "--seed" => a.quality.seed = next()?.parse().with_context(wrong)?,
-            "--bright" => a.bright = next()?.parse().with_context(wrong)?,
-            "--from" => a.from = numbers(&next()?, ',').with_context(wrong)?,
-            "--to" => a.to = numbers(&next()?, ',').with_context(wrong)?,
-            "--card" => a.card = next()?,
-            "--measure" => a.measure = Some(next()?.into()),
-            "--own-walk" => a.limits.own_walk = true,
-            "--quick" => a.quick = true,
-            word if word.starts_with('-') => bail!("There is no option {word}. --help lists them"),
-            word if word.ends_with(".png") => a.out = Some(word.into()),
-            word => a.scene = Some(word.into()),
-        }
-    }
-    ensure!(
-        a.out.is_some() || a.measure.is_some(),
-        "Which picture? For example hall.png\n\n{HELP}"
-    );
-    Ok(Some(a))
-}
-
-/// A sun for scenes that have none here yet.
-const SUN: Sun = Sun {
-    to: [0.35, -0.5, 0.75],
-    light: [4.0, 3.8, 3.4],
-    wide: 0.53,
-};
-
-fn subject_of(scene: Option<&PathBuf>) -> Result<Subject> {
-    let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
-    let scene = match scene {
-        Some(path) => {
-            let path = std::path::absolute(path)?;
-            let mut opened = Ok(());
-            desk.begin_here(|desk| opened = desk.open_now(&path));
-            opened?;
-            desk.now().scene.clone()
-        }
-        None => hall(),
-    };
-    let time = Time::first(&scene);
-    let engine = desk.engine();
-    engine.want("picture", 1, &scene, time, Urgency::View, move |scene| {
-        Parts::wants(scene, time)
-    });
-    let results = loop {
-        let results = engine.results("picture");
-        if results.done && results.version == 1 {
-            break results;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    let parts = Parts::of(&scene, 1, time, &results, &Surfaces::default(), &Parts::default(), None)?;
-    let subject = Subject {
-        sun: Some(SUN),
-        sky: [0.5, 0.6, 0.8],
-        ..parts.subject()
-    };
-    desk.close();
-    Ok(subject)
-}
-
-fn picture(asked: &Asked) -> Result<()> {
-    let out = asked.out.as_ref().expect("looked at in `read`");
-    let subject = subject_of(asked.scene.as_ref())?;
-    let card = Arc::new(Card::open_named(None, &asked.card)?);
-    println!("{} things on {}", subject.things.len(), card.name());
-    let began = Instant::now();
-    let mut tracer = Tracer::new(&card, asked.limits)?;
-    tracer.ready()?;
-    let view = look(asked.from, asked.to, 0.45);
-    tracer.begin(&subject, false, &view, asked.size, asked.quality, None)?;
-    let mut said = Instant::now();
-    while !tracer.is_finished() {
-        tracer.work()?;
-        if said.elapsed() > Duration::from_secs(2) {
-            said = Instant::now();
-            let pixels = u64::from(asked.size[0]) * u64::from(asked.size[1]);
-            println!(
-                "{} of {} samples",
-                tracer.done().samples / pixels,
-                asked.quality.samples
-            );
-        }
-    }
-    tracer.show()?;
-    let image = Image::new(&card, asked.size, Format::Color)?;
-    tracer.to_screen(&image, asked.bright)?;
-    let pixels = image.read(&mut Turns::new(&card)?)?;
-    save(out, asked.size, &pixels)?;
-    println!(
-        "{} after {:.1} s. {:?}",
-        out.display(),
-        began.elapsed().as_secs_f32(),
-        tracer.done()
-    );
-    Ok(())
-}
-
-fn save(to: &PathBuf, size: [u32; 2], pixels: &[u8]) -> Result<()> {
-    let file = std::fs::File::create(to).with_context(|| format!("{} can't be written", to.display()))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size[0], size[1]);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header()?.write_image_data(pixels)?;
-    Ok(())
-}
+use crate::{Asked, subject_of, watch};
 
 /// The hall with a roof and no way out: no path ends in the sky.
 fn closed(open: &Subject) -> Result<Subject> {
@@ -261,23 +73,14 @@ fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
     while began.elapsed() < long && !tracer.is_finished() {
         tracer.work()?;
     }
-    let after = tracer.done();
     Ok(Row {
         seconds: began.elapsed().as_secs_f32(),
-        done: Done {
-            samples: after.samples - before.samples,
-            bounces: after.bounces - before.bounces,
-            shadows: after.shadows - before.shadows,
-            slowed: std::array::from_fn(|i| after.slowed[i] - before.slowed[i]),
-            goes: after.goes - before.goes,
-            bad: after.bad - before.bad,
-            capped: after.capped - before.capped,
-        },
+        done: tracer.done().since(&before),
         load: tracer.load(),
     })
 }
 
-fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
+pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     let mut report = String::new();
     let mut say = |text: &str| {
         print!("{text}");
@@ -291,6 +94,7 @@ fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     let scale = if asked.quick { 8 } else { 1 };
     let sizes = [[3840 / scale, 2160 / scale], [2560 / scale, 1440 / scale]];
     let card = Arc::new(Card::open_named(None, &asked.card)?);
+    watch(&card, asked);
     let own = asked.limits.own_walk || !card.asks_rays();
     say(&format!(
         "{}, {}, ray hardware: {}\n",

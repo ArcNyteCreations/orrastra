@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use orrastra_gpu::{Card, Code, Compute};
+use orrastra_gpu::{Card, Code, Compute, Image, Work};
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 const SLOW: Code = orrastra_gpu::code!("slow");
@@ -74,4 +74,22 @@ fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Re
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
+}
+
+/// Puts a finished picture into an image of another size: for whoever shows it, on a thread of their own. Gray as long as there is none.
+pub struct Lay(Compute);
+
+impl Lay {
+    pub fn new(card: &Arc<Card>) -> Result<Lay> {
+        Ok(Lay(Compute::new(card, QUEUES, "lay")?))
+    }
+
+    pub fn lay(&self, work: &mut Work, from: Option<&Image>, into: &Image) {
+        let [w, h] = into.size();
+        work.compute(
+            &self.0,
+            &[from.map_or(u32::MAX, Image::number), into.number(), w, h],
+            [w.div_ceil(8), h.div_ceil(8), 1],
+        );
+    }
 }

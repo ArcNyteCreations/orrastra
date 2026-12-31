@@ -24,6 +24,13 @@ const COUNTS: u64 = size_of::<Counts>() as u64;
 /// Bytes that go between the card and main memory in one work.
 const STRIP: usize = 16 << 20;
 
+/// What a work may cost for each millisecond it is to take, however quick the card seemed, and what the first one may cost.
+const SPENT_MOST: f32 = (1 << 25) as f32;
+const SPENT_FIRST: f32 = (1 << 22) as f32;
+
+/// Pixels in one work of the first look. It can't stop on its way, so all of them together may cost the most a ray can.
+const GLANCES: u32 = 1 << 18;
+
 /// What differs between a quick look and a final. Everything else is one and the same for both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quality {
@@ -82,7 +89,7 @@ impl Default for Limits {
 }
 
 /// What was done, all since the render began.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Done {
     /// Samples of pixels that are finished.
     pub samples: u64,
@@ -219,6 +226,8 @@ struct Sent {
     /// Of this picture: what an older one's work counted means nothing any more.
     picture: u64,
     most: [u32; 2],
+    /// No path could begin in it.
+    ends: bool,
     /// Rows of the picture it brings down.
     rows: Option<(u32, u32, Buffer)>,
 }
@@ -260,11 +269,16 @@ pub struct Tracer {
     counted: Counts,
     done: Done,
     pace: [Pace; 2],
-    /// Solids the card works out in a millisecond, as far as is known.
+    /// What the card gets through in a millisecond, as far as is known: `spent` in shaders/forms.slang.
     speed: Option<f32>,
     load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
+    /// No path begins any more, and none is under way, as far as the newest counts go.
+    stopped: bool,
+    still: bool,
+    /// What the last picture that was shown took on the card, in milliseconds.
+    show_took: f32,
 }
 
 impl Tracer {
@@ -299,6 +313,9 @@ impl Tracer {
             load: Load::default(),
             saving: None,
             saved: None,
+            stopped: false,
+            still: false,
+            show_took: 0.0,
             card: card.clone(),
             limits,
             turns,
@@ -334,6 +351,7 @@ impl Tracer {
         self.engine = None;
         self.saving = None;
         self.saved = None;
+        (self.stopped, self.still) = (false, false);
         self.picture += 1;
         let middle = view.middle();
         let mut known = same;
@@ -344,6 +362,7 @@ impl Tracer {
             let there = SubjectThere::new(card, &mut self.turns, first, subject, middle, self.limits.page)?;
             self.subject = Some(there);
         }
+        self.speed = None;
         for pace in &mut self.pace {
             if known { pace.rested() } else { pace.again() }
         }
@@ -416,7 +435,8 @@ impl Tracer {
             let mut work = begun(&mut self.turns)?;
             if let Some(took) = took(&work, "glance") {
                 rows = if took < self.limits.work / 3.0 { rows * 2 } else { rows };
-                rows = if took > self.limits.work { rows / 2 } else { rows }.clamp(8, 1 << 13);
+                rows = if took > self.limits.work { rows / 2 } else { rows };
+                rows = rows.clamp(8, (GLANCES / width / 8 * 8).max(8));
             }
             work.part("glance");
             let mut told = told(&self.engine)?;
@@ -437,6 +457,7 @@ impl Tracer {
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
         if self.load.works > 0 && self.line.free(true, Duration::ZERO)? {
             self.pace.iter_mut().for_each(Pace::rested);
+            self.speed = self.speed.map(|s| s / 16.0);
         }
         let began = Instant::now();
         let mut work = begun(&mut self.line)?;
@@ -453,22 +474,24 @@ impl Tracer {
             self.pace[0].took(sent.most[0], counts.many[1], bounces);
             self.pace[1].took(sent.most[1], counts.many[2], slow);
             if let Some(time) = bounces.filter(|t| *t > 0.05) {
-                self.speed = Some(counts.solids as f32 / time);
+                self.speed = Some(counts.spent as f32 / time);
             }
             if sent.picture == self.picture {
                 self.done.add(&self.counted, &counts);
+                let c = &counts;
+                // only after a work that began none: one that is still in line may begin some
+                self.still =
+                    sent.ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
                 self.counted = counts;
                 if let (Some((from, many, strip)), Some(saving)) = (sent.rows, &mut self.saving) {
                     saving.arrives(pixels, from, many, &strip.read());
                 }
             }
         }
-        let c = &self.counted;
-        let empty = c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
-        told.until = self.samples_all;
+        told.until = if self.stopped { 0 } else { self.samples_all };
         let mut rows = None;
         if let Some(saving) = &mut self.saving {
-            (told.until, rows) = saving.next(&self.card, pixels, c.begun, empty, self.samples_all)?;
+            (told.until, rows) = saving.next(&self.card, pixels, self.counted.begun, self.still, told.until)?;
             if saving.arrived == pixels.size[1] {
                 self.saved = self.saving.take().map(|s| s.into);
             }
@@ -477,11 +500,12 @@ impl Tracer {
         [told.most, told.most_slow] = most;
         told.at_once = self.limits.at_once;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
-        let much = |speed: f32| (speed * self.limits.work * 2.0).max(1e5) as u32;
-        told.solids_most = self
-            .speed
-            .filter(|_| self.limits.fixed.is_none())
-            .map_or(u32::MAX, much);
+        // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
+        let much = |speed: f32| (speed * self.limits.work * 2.0).clamp(1e5, SPENT_MOST * self.limits.work);
+        told.spent_most = match self.limits.fixed {
+            Some(_) => u32::MAX,
+            None => self.speed.map_or(SPENT_FIRST, much) as u32,
+        };
         let counts = &self.pool.counts;
         work.part("plan");
         work.compute(&rest.plan, &told, [1; 3]);
@@ -504,6 +528,7 @@ impl Tracer {
         slot.sent = Some(Sent {
             picture: self.picture,
             most,
+            ends: told.until == 0,
             rows,
         });
         self.slots.push_back(slot);
@@ -514,6 +539,15 @@ impl Tracer {
         &self.card
     }
 
+    pub(crate) fn take(&mut self, rest: Rest) {
+        self.rest = Some(rest);
+    }
+
+    /// What [`Tracer::show`] took on the card lately, in milliseconds.
+    pub(crate) fn show_took(&self) -> f32 {
+        self.show_took
+    }
+
     /// What is known to be done. The works in line are not in it yet.
     pub fn done(&self) -> Done {
         self.done
@@ -521,7 +555,12 @@ impl Tracer {
 
     /// Every sample asked for is in.
     pub fn is_finished(&self) -> bool {
-        self.engine.is_some() && self.done.samples == self.samples_all
+        self.engine.is_some() && (self.done.samples == self.samples_all || self.stopped && self.still)
+    }
+
+    /// Begins no more samples: the picture is finished once those under way are.
+    pub fn stop(&mut self) {
+        self.stopped = true;
     }
 
     /// What the works did to the card since this was last asked.
@@ -564,6 +603,9 @@ impl Tracer {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let mut work = begun(&mut self.turns)?;
+        if let Some(took) = took(&work, "show") {
+            self.show_took = took;
+        }
         work.part("show");
         work.compute(
             &rest.show,
@@ -610,12 +652,12 @@ impl Saving {
         card: &Arc<Card>,
         pixels: &PixelsThere,
         begun: u64,
-        empty: bool,
+        still: bool,
         all: u64,
     ) -> Result<(u64, Option<(u32, u32, Buffer)>)> {
         let [width, high] = pixels.size;
         if self.copied.is_none() {
-            if !empty {
+            if !still {
                 return Ok((0, None));
             }
             self.into.begun = begun;
@@ -659,6 +701,31 @@ impl Saving {
 }
 
 impl Done {
+    /// What was done since `before`.
+    pub fn since(&self, before: &Done) -> Done {
+        Done {
+            samples: self.samples - before.samples,
+            bounces: self.bounces - before.bounces,
+            shadows: self.shadows - before.shadows,
+            slowed: std::array::from_fn(|i| self.slowed[i] - before.slowed[i]),
+            goes: self.goes - before.goes,
+            bad: self.bad - before.bad,
+            capped: self.capped - before.capped,
+        }
+    }
+
+    pub fn plus(&self, more: &Done) -> Done {
+        Done {
+            samples: self.samples + more.samples,
+            bounces: self.bounces + more.bounces,
+            shadows: self.shadows + more.shadows,
+            slowed: std::array::from_fn(|i| self.slowed[i] + more.slowed[i]),
+            goes: self.goes + more.goes,
+            bad: self.bad + more.bad,
+            capped: self.capped + more.capped,
+        }
+    }
+
     fn add(&mut self, old: &Counts, new: &Counts) {
         let more = |a: u32, b: u32| u64::from(b.wrapping_sub(a)); // they start again at 0 after 4 billion
         self.samples += more(old.ended, new.ended);
