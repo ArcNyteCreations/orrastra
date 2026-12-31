@@ -208,6 +208,33 @@ fn groups_and_assets_open_like_folders() {
     assert!(s.window.canvas().group.is_none() && s.now().scene.nodes().get(&asset).is_some());
 }
 
+/// The canvas is where it was when a scene is opened again.
+#[test]
+fn a_canvas_is_found_as_it_was_left() {
+    let path = std::env::temp_dir().join(format!("orrastra-place-{}.orrastra", std::process::id()));
+    let mut s = with(&[("field_box", [0.0, 0.0]), ("field_sphere", [200.0, 0.0])], &[]);
+    let middle = s.window.places()[1].middle();
+    s.go(middle);
+    s.step(vec![Event::Wheel([0.0, -3.0])]);
+    s.step(vec![Event::Press(Button::Middle, 1)]);
+    s.go([middle[0] - 70.0, middle[1] - 40.0]);
+    s.step(vec![Event::Release(Button::Middle)]);
+    s.until(|_| true);
+    let was = s.head(1);
+    let file: Value = path.to_str().unwrap().into();
+    s.window.desk().run("save_scene", [("path", file.clone())]);
+    s.until(|n| n.file.is_some() && !n.changed());
+
+    let mut s = with(&[], &[]);
+    s.window.desk().run("load_scene", [("path", file)]);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.until(|_| true);
+    std::fs::remove_file(path).unwrap();
+    let now = s.head(1);
+    let far = (now[0] - was[0]).hypot(now[1] - was[1]);
+    assert!(far < 2.0, "it was at {was:?} and is at {now:?}");
+}
+
 /// The view shows a node for now, and nothing of the scene changes.
 #[test]
 fn a_node_is_previewed_in_the_view() {

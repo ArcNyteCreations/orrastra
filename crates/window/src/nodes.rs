@@ -8,7 +8,7 @@ mod hands;
 mod info;
 mod sheet;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orrastra_core::{Canvas, CardKind, CardWire, NodeCard, Panel, Seen, State, Urgency, command, in_file, on_canvas};
@@ -48,8 +48,8 @@ pub struct Nodes {
     pictures: Worked<Pictures>,
     /// The group that is open.
     pub group: Option<Name>,
-    /// Where each canvas was looked at last.
-    kept: HashMap<Option<Name>, ([f32; 2], f32)>,
+    /// The place in the middle and the zoom each canvas was looked at with last. Saved with the scene.
+    kept: BTreeMap<Option<Name>, ([f32; 2], f32)>,
     /// The canvases before this one.
     back: Vec<Option<Name>>,
     /// An asset that is being opened: its group is shown as soon as it is there.
@@ -103,7 +103,7 @@ impl Default for Nodes {
             infos: Worked::default(),
             pictures: Worked::default(),
             group: None,
-            kept: HashMap::new(),
+            kept: BTreeMap::new(),
             back: vec![],
             enters: None,
             settled: false,
@@ -129,6 +129,27 @@ impl Default for Nodes {
             asked: 0,
         }
     }
+}
+
+/// How each canvas was looked at when the scene was saved.
+fn looks(scene: &Scene) -> BTreeMap<Option<Name>, ([f32; 2], f32)> {
+    let window = scene.top("window").and_then(Value::map);
+    let all = window.and_then(|w| w.get("canvases")?.list()).unwrap_or_default();
+    let one = |v: &Value| {
+        let one = v.map()?;
+        let zoom = one.get("zoom")?.number()? as f32;
+        let at = on_canvas(one.get("at")?.numbers()?);
+        let sound = zoom.is_finite() && at.iter().all(|x| x.is_finite());
+        sound.then(|| (one.text(GROUP).cloned(), (at, zoom.clamp(ZOOMS[0], ZOOMS[1]))))
+    };
+    all.iter().filter_map(one).collect()
+}
+
+fn look_in_file((group, (at, zoom)): (&Option<Name>, &([f32; 2], f32))) -> Value {
+    let at = ("at".into(), Value::from(in_file(*at)));
+    let zoom = ("zoom".into(), f64::from(*zoom).into());
+    let group = group.iter().map(|g| (GROUP.into(), Value::Text(g.clone())));
+    Value::Map([at, zoom].into_iter().chain(group).collect())
 }
 
 /// Red for what failed itself.
@@ -205,11 +226,7 @@ impl Nodes {
         if group == self.group {
             return;
         }
-        self.kept.insert(self.group.take(), (self.at, self.zoom));
-        self.settled = false;
-        if let Some((at, zoom)) = self.kept.get(&group) {
-            (self.at, self.zoom, self.settled) = (*at, *zoom, true);
-        }
+        self.settled = false; // it goes where it was once that canvas is there
         self.group = group;
         (self.wire, self.hit, self.lands, self.grab, self.renames) = (None, None, None, None, None);
     }
@@ -223,6 +240,7 @@ impl Nodes {
                 still: self.still,
                 map: self.map,
                 opened: now.opened,
+                kept: looks(&now.scene),
                 ..Nodes::default()
             };
         }
@@ -472,7 +490,13 @@ impl Inside {
         }
         let seen = self.look.nodes_seen.take();
         if !(self.nodes.settled || canvas.cards.is_empty()) || seen == Some(Seen::All) {
-            self.nodes.frame_all(canvas);
+            match self.nodes.kept.get(&self.nodes.group).copied() {
+                Some((middle, zoom)) if seen != Some(Seen::All) => {
+                    self.nodes.zoom = zoom;
+                    self.nodes.look_at(middle);
+                }
+                _ => self.nodes.frame_all(canvas),
+            }
         }
         if seen == Some(Seen::Picked) {
             let picked = &self.now.nodes;
@@ -483,6 +507,13 @@ impl Inside {
             let areas = frames.chain(notes).map(|[x, y, w, h]| rect(x, y, w, h));
             let all: Vec<Rect> = cards.chain(areas).collect();
             self.nodes.frame(all.into_iter());
+        }
+        if self.nodes.settled && self.nodes.grab.is_none() {
+            let look = (self.nodes.on_canvas(area.middle()), self.nodes.zoom);
+            if self.nodes.kept.insert(self.nodes.group.clone(), look) != Some(look) {
+                let all = Value::List(self.nodes.kept.iter().map(look_in_file).collect());
+                self.desk.keep(self.now.opened, "canvases", all);
+            }
         }
     }
 
