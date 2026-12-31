@@ -59,6 +59,8 @@ enum What {
     Click,
     /// All that is there, to choose from.
     List,
+    /// The menu of what is there.
+    Menu,
     /// What is in a part of the view. The other counts only what is in it as a whole.
     Region(Option<Region>, bool),
 }
@@ -229,6 +231,15 @@ impl Inside {
         }
     }
 
+    /// Asks for the menu of what is under the pointer.
+    pub(crate) fn menu_under(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
+        if let Some(mouse) = ui.mouse() {
+            let spot = self.spot(ui, view, mouse, parts);
+            self.ask_pick(What::Menu, spot, "new");
+            self.settle_picks(ui);
+        }
+    }
+
     fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
         self.picking.asked.push_back(Asked {
             what,
@@ -277,6 +288,13 @@ impl Inside {
             match asked.what {
                 What::Region(..) => self.pick_all(&found, asked.how),
                 What::Click => self.click(asked.spot, found, asked.how),
+                // what is not picked yet is picked first; with nothing there, nothing stays picked
+                What::Menu => {
+                    if !found.first().is_some_and(|object| self.is_picked.contains(object)) {
+                        self.pick_all(found.get(..1).unwrap_or_default(), "new");
+                    }
+                    ui.open_at_mouse(Id::of("object menu"));
+                }
                 What::List if found.is_empty() => self.desk.tell("There is nothing under the mouse to pick", false),
                 What::List => {
                     self.picking.list = found;

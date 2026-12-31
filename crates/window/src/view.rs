@@ -39,6 +39,7 @@ impl Inside {
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         self.settle_picks(ui);
         let parts = self.parts.get();
+        let gives_up = self.is_picking() || self.hand.zooms && ui.pressed(Button::Right);
         if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
             (self.hand.zooms, self.picking.start) = (false, None);
         }
@@ -87,6 +88,11 @@ impl Inside {
                 }
                 self.drops(ui, *area);
                 self.run_tool(ui, *area);
+                let asks = touch.pressed && ui.pressed(Button::Right);
+                let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
+                if asks && !dragged && !gives_up && self.dropper.is_none() {
+                    self.menu_under(ui, *area, &parts);
+                }
                 if !dragged {
                     self.pick(ui, *area, &touch, &parts);
                 }

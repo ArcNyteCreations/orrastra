@@ -8,29 +8,35 @@ mod commands;
 mod desk;
 mod edit;
 mod family;
+mod folders;
 mod look;
 mod outliner;
 mod practice;
+mod preferences;
 mod pulse;
 mod python;
 mod reading;
+mod search;
 mod tools;
 mod trial;
 
 pub use camera::{Camera, SIDES};
 pub use clocks::{Clocks, Speeds};
-pub use commands::{
-    Args, Command, Found, Run, STEPS, Where, WhichStep, command, commands, count_pattern, saved, search,
-};
+pub use commands::{Args, Command, Run, STEPS, Where, WhichStep, command, commands, count_pattern, saved};
 pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
-pub use look::{Alone, Kinds, Look, Navigation, Outline, Panel, Seen, Shading, Task, Through, View, Ways, Workspace};
+pub use folders::Folders;
+pub use look::{
+    Alone, Kinds, Look, Navigation, Opens, Outline, Panel, Seen, Shading, Task, Through, View, Ways, Workspace,
+};
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
+pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::Python;
 pub use reading::{CARD_WIDTH, LINE, NodeCard, Reading, SPREAD};
+pub use search::{Found, FoundKind, Search, search};
 pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool};
 pub use trial::{Part, Trial};
 

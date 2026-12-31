@@ -2,7 +2,7 @@
 //! The hand and the keys while a tool runs in the 3D view. This is the same for all tools: what each one does with its numbers is
 //! in [`Drag`].
 
-use orrastra_core::{Camera, Drag, Hold, Lock, Tool};
+use orrastra_core::{Camera, Drag, Hold, Lock, Tool, command};
 use orrastra_scene::{Name, Units, Value};
 use orrastra_ui::{Button, Cursor, Entry, Face, Rect, Ui, Unit, reckon, rect, theme as t};
 
@@ -184,11 +184,8 @@ impl Inside {
         }
         // the tool goes on with another, and what this one did is taken back
         if run.typing.is_empty() {
-            let keys = [("G", Tool::Move), ("R", Tool::Rotate), ("S", Tool::Scale)];
-            let other = keys
-                .into_iter()
-                .find(|(key, tool)| *tool != run.drag.tool && ui.key(key));
-            if let Some((_, tool)) = other {
+            let others = self.other_tools(run.drag.tool);
+            if let Some((_, tool)) = others.into_iter().find(|(key, _)| ui.key(key)) {
                 self.give_up(ui, run);
                 self.next = Some(tool); // once that is done
                 return;
@@ -344,15 +341,22 @@ impl Inside {
         shown.iter().enumerate().map(one).collect::<Vec<_>>().join("   ") + own
     }
 
+    /// The keys that go on with another tool.
+    fn other_tools(&self, but: Tool) -> Vec<(Name, Tool)> {
+        let tools = [Tool::Move, Tool::Rotate, Tool::Scale].into_iter();
+        let key = |tool: &Tool| command(tool.command()).map_or("", |c| self.chosen.key(c)).into();
+        let all = tools.filter(|tool| *tool != but).map(|tool| (key(&tool), tool));
+        all.filter(|(key, _): &(Name, Tool)| !key.is_empty()).collect()
+    }
+
     /// What the bar below says while a tool runs: what it does, its numbers, and what the keys do now.
     pub(crate) fn tool_says(&self) -> Option<[String; 2]> {
         let run = self.drag.as_ref()?;
         let numbers = self.tool_numbers(run, &self.look.view().camera);
-        let name = orrastra_core::command(run.drag.command()).map_or("", |c| c.name);
+        let name = command(run.drag.command()).map_or("", |c| c.name);
         let keep = if run.pressed { "Let go" } else { "Click, Enter" };
-        let other: String = [("G", Tool::Move), ("R", Tool::Rotate), ("S", Tool::Scale)]
-            .into_iter()
-            .filter(|(_, tool)| *tool != run.drag.tool)
+        let others = self.other_tools(run.drag.tool).into_iter();
+        let other: String = others
             .map(|(key, tool)| format!("   {key}: {}", tool.command()))
             .collect();
         let keys = if run.typing.is_empty() {
