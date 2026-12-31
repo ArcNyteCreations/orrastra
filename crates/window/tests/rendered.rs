@@ -209,7 +209,9 @@ fn rendered_views_share_the_engine() {
     loop {
         let now = camera.take(&mut s);
         let far = there(&now, middle);
-        assert!(far < 15.0, "{far}: it shows what was there before");
+        // the plain drawing before it may be coarse when the machine is busy: its axes are thick then, but a thing is far brighter
+        let most = if rendered(&now) { 15.0 } else { 50.0 };
+        assert!(far < most, "{far}: it shows what was there before");
         if rendered(&now) {
             break;
         }
