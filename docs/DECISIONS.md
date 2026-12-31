@@ -55,6 +55,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
 - **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
+- **Curve modifiers have three bounds** (bug hunt after stage 2). A Spring or Lag counts at most 10,000 frames, a Smooth is at most 1,000 frames wide, a Noise at most 32 deep. A scene that holds more keeps its number in the file and is worked out with the bound, because beyond them one number took seconds.
 - **A scene that says it ends at frame 0 has no range yet** (stage 2), as in the old app, and plays 0 to 240.
 - **The card itself decides whether a picture of the view is drawn whole** (stage 2), by its own clock, in the middle of the work. A guess
   from outside comes too late or is wrong; a card without a clock draws all of it.
