@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
 
 use crate::Who;
-use crate::desk::{MOST_BYTES, STEPS, WholePick};
+use crate::desk::WholePick;
 
 /// How long a closed session stays.
 const STAYS: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -552,8 +552,9 @@ pub(crate) struct Back {
     pub short: Option<String>,
 }
 
-/// Reads a session back: the newest whole copy that is sound, and from there along what the journals say.
-pub(crate) fn bring_back(folder: &Path) -> Result<Back> {
+/// Reads a session back: the newest whole copy that is sound, and from there along what the journals say. The last
+/// numbers are how many steps to undo are wanted at most, and how many bytes they may hold.
+pub(crate) fn bring_back(folder: &Path, [steps, most]: [usize; 2]) -> Result<Back> {
     ensure!(folder.is_dir(), "It is no longer there");
     let lock = lock(folder).ok_or_else(|| anyhow!("Another Orrastra has it open"))?;
     let _ = File::create(folder.join("tried"));
@@ -602,7 +603,7 @@ pub(crate) fn bring_back(folder: &Path) -> Result<Back> {
     let mut bytes = 0;
     let (mut version, mut scene) = (at, now.clone());
     while let Some(step) = found.steps.get(&version)
-        && (undo.is_empty() || undo.len() < STEPS && bytes < MOST_BYTES)
+        && (undo.is_empty() || undo.len() < steps && bytes < most)
     {
         let (name, who, own, after) = (step.name.clone(), step.who, step.bytes, step.after);
         scene = found.one(folder, &scene, version, false);

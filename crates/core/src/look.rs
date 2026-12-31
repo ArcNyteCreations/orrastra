@@ -56,6 +56,8 @@ pub struct Look {
     pub history: bool,
     /// The list of work that can be recovered is open.
     pub recover: bool,
+    /// The box with what is used of memory and disk is open.
+    pub memory: bool,
     /// Set when the view, or the node editor under the mouse, is to show these; the window does it and clears it.
     pub frame: Option<Seen>,
     /// The same for the node editor, wherever the mouse is.
@@ -365,6 +367,7 @@ impl Default for Look {
             search: false,
             history: false,
             recover: false,
+            memory: false,
             frame: None,
             nodes_seen: None,
             trial: false,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Going back and forth. The scene's own thread does these (`desk.rs`), because only it has the steps.
+//! Going back and forth, which the scene's own thread does (`desk.rs`), because only it has the steps. And what Orrastra holds.
 
 use anyhow::Result;
 use orrastra_scene::{Kind, Range, Setting, Value};
@@ -132,6 +132,29 @@ pub(super) fn list() -> Vec<Command> {
                 ("Select", 2),
                 "Go forward again after Previous Selection",
                 desk,
+            )
+        },
+        Command {
+            words: "ram cache limit budget usage preferences gigabytes",
+            ..plain(
+                "memory_and_disk",
+                "Memory and Disk...",
+                ("Edit", 2),
+                "What Orrastra uses, how much it may, and what takes the most",
+                Run::Window(|l: &mut Look, _| l.memory = true),
+            )
+        },
+        Command {
+            words: "purge delete results disk space",
+            ..plain(
+                "clear_cache",
+                "Clear Cache",
+                ("Edit", 2),
+                "Free the disk of results that the open scene doesn't need. They are worked out again when they are needed",
+                Run::Outside(|d, _, _| {
+                    d.clear_cache();
+                    Ok(())
+                }),
             )
         },
     ]

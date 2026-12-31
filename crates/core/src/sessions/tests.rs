@@ -36,7 +36,7 @@ fn open(home: &Path) -> Desk {
 type Said = (String, Vec<Name>, Vec<Name>, Option<String>);
 
 fn said(folder: &Path) -> Result<Said> {
-    let back = bring_back(folder)?;
+    let back = bring_back(folder, [1000, 1 << 30])?;
     let names = |all: Vec<Undoable>| all.into_iter().map(|s| s.name).collect();
     Ok((back.now.scene.write(), names(back.undo), names(back.redo), back.short))
 }

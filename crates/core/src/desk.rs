@@ -21,10 +21,6 @@ use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::sessions::{self, Back, Then};
 use crate::{Conflict, Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
-const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
-pub(crate) const STEPS: usize = 1000; // to undo; each costs only what it changed
-/// What all steps together may hold. The newest can always be undone, however big it is.
-pub(crate) const MOST_BYTES: usize = 1 << 30;
 /// Dropping as many undone steps is told.
 const WORTH_SAYING: usize = 4;
 const PICKS: usize = 100; // to go back to
@@ -83,6 +79,8 @@ pub struct History {
     pub dropped: bool,
     /// The names under which the scene is held, to fetch it again. The oldest first.
     pub marks: Vec<Name>,
+    /// What the steps hold.
+    pub bytes: usize,
 }
 
 /// Something to tell the person, in words.
@@ -219,6 +217,7 @@ pub(crate) struct Shared {
     pub kept: Mutex<(u64, Map)>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
+    store: Store,
     jobs: Jobs,
     engine: Engine,
     python: Python,
@@ -249,8 +248,8 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let jobs = Jobs::new(cores - 1); // one stays free for the window and the scene
-        let (wake, store) = (Arc::new(wake), Store::new(std::env::temp_dir(), HOLD));
+        let (wake, store) = (Arc::new(wake), crate::memory::open(folders.as_ref(), &preferences));
+        let jobs = Jobs::new(cores - 1, store.budget()); // one stays free for the window and the scene
         let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
             move || wake()
@@ -274,6 +273,7 @@ impl Desk {
                 kept: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
+                store,
                 jobs,
                 engine,
                 python: Python::default(),
@@ -309,10 +309,12 @@ impl Desk {
         if changes.is_empty() {
             return;
         }
-        {
+        let before = {
             let mut now = lock(&self.shared.preferences);
-            *now = Arc::new(now.with(&changes));
-        }
+            let new = Arc::new(now.with(&changes));
+            std::mem::replace(&mut *now, new)
+        };
+        self.follow_limits(&before);
         self.wake();
         let Some(drawer) = lock(&self.shared.drawer).clone() else {
             return;
@@ -348,7 +350,8 @@ impl Desk {
     /// Everything as it comes with Orrastra, and nothing the person changes from here on is written down.
     pub fn use_factory(&self) {
         *lock(&self.shared.drawer) = None;
-        *lock(&self.shared.preferences) = Arc::default();
+        let before = std::mem::take(&mut *lock(&self.shared.preferences));
+        self.follow_limits(&before);
     }
 
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
@@ -359,6 +362,10 @@ impl Desk {
     /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
     pub fn reading(&self) -> Arc<Reading> {
         lock(&self.shared.reading).clone()
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.shared.store
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -489,7 +496,9 @@ impl Desk {
         }
         self.python().end();
         self.jobs().end();
-        self.journal().is_none_or(|j| j.end(done))
+        let kept = self.journal().is_none_or(|j| j.end(done));
+        self.store().close();
+        kept
     }
 
     /// Asks the window for another picture, from any thread.
@@ -1105,12 +1114,8 @@ impl Now {
                 bytes: edit.bytes,
             });
             // the newest can always be undone, however big it is
-            let limits = desk.preferences();
-            let steps = limits.number("undo_steps") as usize;
-            let most = (limits.number("undo_memory") * f64::from(1 << 30)) as usize;
-            while self.undo.len() > steps
-                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > most
-            {
+            let [steps, most] = desk.undo_limits();
+            while self.undo.len() > steps || self.undo.len() > 1 && bytes(&self.undo) > most {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {
                     desk.tell("The oldest steps can no longer be undone, to save memory", false);
@@ -1484,8 +1489,13 @@ impl Now {
             undone,
             dropped: self.dropped,
             marks: self.marks.iter().map(|m| m.0.clone()).collect(),
+            bytes: bytes(&self.undo) + bytes(&self.redo),
         });
     }
+}
+
+fn bytes(steps: &VecDeque<Step>) -> usize {
+    steps.iter().map(|s| s.bytes).sum()
 }
 
 /// What a step is called: the tool, and what it worked on.

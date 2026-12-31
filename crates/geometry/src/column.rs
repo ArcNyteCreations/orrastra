@@ -56,6 +56,11 @@ impl Cuts {
         Cuts((1..=rows.div_ceil(BLOCK)).map(|i| (i * BLOCK).min(rows)).collect())
     }
 
+    /// The end of each block. None when they don't go up.
+    pub(crate) fn from_ends(ends: Vec<u64>) -> Option<Cuts> {
+        ends.is_sorted().then(|| Cuts(ends.into()))
+    }
+
     pub fn rows(&self) -> u64 {
         self.0.last().copied().unwrap_or(0)
     }

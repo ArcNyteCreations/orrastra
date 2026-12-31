@@ -47,13 +47,13 @@ impl Desk {
 
     /// Opens a session where it ended, with its undo history. `over` is the version that was open when this was asked for.
     pub fn recover(&self, folder: &Path, over: u64) {
-        let (desk, folder) = (self.clone(), folder.to_owned());
+        let (desk, folder, limits) = (self.clone(), folder.to_owned(), self.undo_limits());
         self.jobs().start(
             "open",
             "Bringing back your work",
             Urgency::Hand,
             move |_| {
-                let mut back = sessions::bring_back(&folder)?;
+                let mut back = sessions::bring_back(&folder, limits)?;
                 let found = &mut back.found;
                 let still = match (&found.file, &found.stamp) {
                     (Some(file), Some(stamp)) => stamp.still(file).unwrap_or(false),
