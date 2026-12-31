@@ -125,11 +125,11 @@ impl Seen {
 impl RenderPen {
     pub fn new(card: &Arc<Card>, desk: &Desk) -> Result<RenderPen> {
         desk.note("The picture engine gets ready");
-        let (desk_too, told) = (desk.clone(), Arc::<Told>::default());
+        let (loose, told) = (desk.loose(), Arc::<Told>::default());
         let tells = told.clone();
-        let tell = move |heard| match heard {
-            Heard::Ready(_) => tells.ready.store(true, Ordering::Release),
-            Heard::Did(done, load, _) => desk_too.performance().rendered(Rendered {
+        let tell = move |heard| match (heard, loose.desk()) {
+            (Heard::Ready(_), _) => tells.ready.store(true, Ordering::Release),
+            (Heard::Did(done, load, _), Some(desk)) => desk.performance().rendered(Rendered {
                 paths: done.samples,
                 rays: done.samples + done.bounces + done.shadows,
                 works: load.works,
@@ -139,11 +139,13 @@ impl RenderPen {
                 ready: load.ready,
                 slow: load.slow,
             }),
-            Heard::Failed(why) => {
+            (Heard::Failed(why), desk) => {
                 tells.failed.store(true, Ordering::Release);
-                desk_too.tell(&format!("The rendered view could not be made: {why:#}"), true);
+                if let Some(desk) = desk {
+                    desk.tell(&format!("The rendered view could not be made: {why:#}"), true);
+                }
             }
-            Heard::Shown | Heard::Read(..) => {}
+            _ => {}
         };
         let renderer = Renderer::start(Limits::default(), tell)?;
         Ok(RenderPen {

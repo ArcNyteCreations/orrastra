@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -441,6 +441,24 @@ pub struct Desk {
     pub(crate) shared: Arc<Shared>,
 }
 
+/// The way to a [`Desk`] for whoever may outlive it: it keeps nothing of it open.
+#[derive(Clone)]
+pub struct LooseDesk {
+    to: Sender<Message>,
+    shared: Weak<Shared>,
+}
+
+impl LooseDesk {
+    /// None once everyone else has let go of it.
+    pub fn desk(&self) -> Option<Desk> {
+        let shared = self.shared.upgrade()?;
+        Some(Desk {
+            to: self.to.clone(),
+            shared,
+        })
+    }
+}
+
 /// How Orrastra was started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Start {
@@ -691,6 +709,14 @@ impl Desk {
 
     pub(crate) fn store(&self) -> &Store {
         &self.shared.store
+    }
+
+    /// For whoever may outlive it, as what draws the window does.
+    pub fn loose(&self) -> LooseDesk {
+        LooseDesk {
+            to: self.to.clone(),
+            shared: Arc::downgrade(&self.shared),
+        }
     }
 
     /// The memory of the graphics card that the 3D views may take.

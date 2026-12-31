@@ -90,7 +90,7 @@ impl CardShare {
         }
         let shared = uses.iter().filter(|(_, u)| !needs(u)).count().max(1) as u64;
         let left = all.saturating_sub(uses.iter().map(|(_, u)| u.needs).sum());
-        left.max(LEAST) / shared
+        left.max(LEAST.min(all)) / shared
     }
 
     /// Tells what one has now.

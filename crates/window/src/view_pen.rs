@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::Desk;
+use orrastra_core::{Desk, LooseDesk};
 use orrastra_gpu::{Card, Image, Work};
 use orrastra_view::{Shown, Viewer};
 
@@ -17,7 +17,7 @@ pub struct ViewPen {
     /// Once a view was to be rendered.
     engine: Option<RenderPen>,
     card: Arc<Card>,
-    desk: Desk,
+    desk: LooseDesk,
     viewer: Viewer,
     views: Vec<Kept>,
     /// Since when the window has asked for nothing new: no view moves, nobody types, nothing plays.
@@ -113,7 +113,7 @@ impl ViewPen {
         Ok(ViewPen {
             engine: None,
             card: card.clone(),
-            desk: desk.clone(),
+            desk: desk.loose(),
             viewer: Viewer::new(card, desk.jobs(), desk.card_memory().share())?,
             views: vec![],
             quiet: Instant::now(),
@@ -285,8 +285,11 @@ impl ViewPen {
         if !needed && self.engine.as_ref().is_some_and(RenderPen::is_over) {
             self.engine = None;
         }
-        if needed && self.engine.is_none() {
-            self.engine = Some(RenderPen::new(&self.card, &self.desk)?);
+        if needed
+            && self.engine.is_none()
+            && let Some(desk) = self.desk.desk()
+        {
+            self.engine = Some(RenderPen::new(&self.card, &desk)?);
         }
         let Some(engine) = &mut self.engine else { return Ok(()) };
         engine.draw(views);

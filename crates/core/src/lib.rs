@@ -54,7 +54,7 @@ pub use commands::{
     custom_values, help, kept_planes, link, names_things, saved, unused, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
-pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, Start, State, Who, change};
+pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, LooseDesk, Notice, Start, State, Who, change};
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts};
 pub use folders::Folders;
