@@ -98,16 +98,20 @@ impl Asked {
             faces: true,
         };
         let found = spot.handles(faces).into_iter().next()?;
-        let face = found.grip.as_ref()?.anchor.clone();
+        let grip = found.grip.as_ref()?;
+        let face = grip.anchor.clone();
         let part = spot.parts.all.get(*spot.parts.places.get(&found.object)? as usize)?;
         let (low, high) = Parts::bounds(std::iter::once(part))?;
-        let [x, _, z] = face.axes?;
+        let (faces, axes) = (grip.out?, face.axes?);
+        // along the first own axis of the solid that lies in the face
+        let lies = |way: &&V3| (0..3).map(|i| way[i] * faces[i]).sum::<f64>().abs() < 0.7;
+        let x = *axes.iter().find(lies)?;
         let mut at = part.place.point(face.at);
         let goes = |way: V3| {
             let end = part.place.point([0, 1, 2].map(|i| face.at[i] + way[i]));
             unit(minus(end, at))
         };
-        let out = goes(z)?;
+        let out = goes(faces)?;
         let axes = axes_of(&Landing {
             at,
             target: Target::Face,

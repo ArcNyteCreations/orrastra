@@ -43,6 +43,8 @@ pub(crate) struct Found {
 #[derive(Debug)]
 pub(crate) struct Grip {
     pub anchor: Anchor,
+    /// Of a face: which way it looks, in the shape's space.
+    pub out: Option<[f64; 3]>,
     /// Of a round wall, in meters.
     radius: Option<f64>,
 }
@@ -345,6 +347,7 @@ fn found_of(part: &Part, one: Reached) -> Found {
                 at: one.at,
                 axes: Some(one.axes),
             },
+            out: one.out.first().copied(),
             radius: one.radius,
         })),
     }
@@ -534,6 +537,7 @@ impl Inside {
             object: anchor.object.clone().unwrap_or_default(),
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
+                out: None,
                 radius: None,
             })),
         };
