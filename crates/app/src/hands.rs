@@ -4,9 +4,12 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::devices::{self, Puck};
 use orrastra_ui::{Button, Event, Input, Stroke};
+use winit::dpi::LogicalPosition;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 #[derive(Default)]
 pub struct Hands {
@@ -17,8 +20,51 @@ pub struct Hands {
     mouse: Option<[f32; 2]>,
     keys: ModifiersState,
     held: Vec<Button>,
+    /// The keys that are down, by where they are.
+    down: Vec<String>,
+    /// How a 3D mouse is pushed and turned.
+    push: [f32; 6],
+    endless: Endless,
     /// The last press: which, where, when, and how many in a row.
     last: Option<(Button, [f32; 2], Instant, u8)>,
+}
+
+/// A mouse that goes on where the window ends: it is put at the other side, and what it does is counted on.
+#[derive(Default)]
+struct Endless {
+    on: bool,
+    /// Where the mouse really is, and how far from there it is counted.
+    real: [f32; 2],
+    by: [f32; 2],
+    /// It was put from here to there, but word from before that may still come.
+    put: Option<[[f32; 2]; 2]>,
+}
+
+impl Endless {
+    fn moved(&mut self, real: [f32; 2]) -> [f32; 2] {
+        let far = |[x, y]: [f32; 2]| (x - real[0]).hypot(y - real[1]);
+        if let Some([from, to]) = self.put.take_if(|[from, to]| far(*to) < far(*from)) {
+            self.by = [0, 1].map(|i| self.by[i] + from[i] - to[i]);
+        }
+        self.real = real;
+        [0, 1].map(|i| real[i] + self.by[i])
+    }
+
+    /// Where the mouse has to be put now, in a window of this size.
+    fn put(&mut self, size: [f32; 2]) -> Option<[f32; 2]> {
+        if !self.on || self.put.is_some() {
+            return None;
+        }
+        let to = [0, 1].map(|i| match self.real[i] {
+            x if x < 2.0 => size[i] - 4.0,
+            x if x > size[i] - 3.0 => 3.0,
+            x => x,
+        });
+        (to != self.real).then(|| {
+            self.put = Some([self.real, to]);
+            to
+        })
+    }
 }
 
 const AGAIN: Duration = Duration::from_millis(400);
@@ -27,6 +73,42 @@ impl Hands {
     /// Puts the mouse here, in points.
     pub fn go(&mut self, to: [f32; 2]) {
         self.mouse = Some(to);
+    }
+
+    /// Whether the mouse goes on where the window ends. False in the end puts it back to where it really is.
+    pub fn endless(&mut self, on: bool) {
+        if self.endless.on && !on {
+            self.endless.by = [0.0; 2];
+            self.endless.put = None;
+            self.mouse = self.mouse.map(|_| self.endless.real);
+        }
+        self.endless.on = on;
+    }
+
+    /// Puts the mouse at the other side of the window when it has to go on. Where that can't be done it just stops.
+    pub fn go_round(&mut self, window: &winit::window::Window) {
+        if devices::touches() {
+            return;
+        }
+        let size = window.inner_size().to_logical::<f32>(window.scale_factor());
+        if let Some([x, y]) = self.endless.put([size.width, size.height])
+            && window.set_cursor_position(LogicalPosition::new(x, y)).is_err()
+        {
+            self.endless.put = None;
+        }
+    }
+
+    /// Takes what a 3D mouse says.
+    pub fn puck(&mut self, said: Puck) {
+        match said {
+            Puck::Push(push) => self.push = push,
+            Puck::Key(key) => self.add(Event::Key(Stroke {
+                key: key.into(),
+                ctrl: self.keys.control_key(),
+                shift: self.keys.shift_key(),
+                alt: self.keys.alt_key(),
+            })),
+        }
     }
 
     pub fn add(&mut self, event: Event) {
@@ -59,6 +141,8 @@ impl Hands {
             ctrl: keys.control_key(),
             shift: keys.shift_key(),
             alt: keys.alt_key(),
+            down: self.down.clone(),
+            push: self.push,
             events,
         }
     }
@@ -67,9 +151,12 @@ impl Hands {
     pub fn take(&mut self, event: WindowEvent, scale: f32) -> bool {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.mouse = Some([position.x as f32 / scale, position.y as f32 / scale]);
+                self.mouse = Some(
+                    self.endless
+                        .moved([position.x as f32 / scale, position.y as f32 / scale]),
+                );
             }
-            WindowEvent::CursorLeft { .. } if self.held.is_empty() => self.mouse = None,
+            WindowEvent::CursorLeft { .. } if self.held.is_empty() && !self.endless.on => self.mouse = None,
             WindowEvent::ModifiersChanged(keys) => self.keys = keys.state(),
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -100,7 +187,14 @@ impl Hands {
                 MouseScrollDelta::LineDelta(x, y) => [x, y],
                 MouseScrollDelta::PixelDelta(p) => [p.x, p.y].map(|p| p as f32 / scale / 40.0),
             })),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                let place = place(&event);
+                self.down.retain(|k| Some(k) != place.as_ref());
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(place) = place(&event).filter(|p| !self.down.contains(p)) {
+                    self.down.push(place);
+                }
                 if let Some(stroke) = self.stroke(&event) {
                     self.add(Event::Key(stroke));
                 }
@@ -116,6 +210,9 @@ impl Hands {
             // What is held now is let go of where nobody tells us.
             WindowEvent::Focused(false) => {
                 self.keys = ModifiersState::empty();
+                self.down.clear();
+                self.push = [0.0; 6];
+                self.add(Event::Away);
                 for button in std::mem::take(&mut self.held) {
                     self.add(Event::Release(button));
                 }
@@ -135,6 +232,16 @@ impl Hands {
     }
 }
 
+/// Where a key is, by the name of the letter that is there on an American keyboard.
+fn place(event: &KeyEvent) -> Option<String> {
+    let PhysicalKey::Code(code) = event.physical_key else {
+        return None;
+    };
+    let name = format!("{code:?}");
+    let short = ["Key", "Arrow"].iter().find_map(|p| name.strip_prefix(p));
+    Some(short.unwrap_or(&name).to_owned())
+}
+
 /// The names the list of tools uses, which are Blender's.
 fn name(event: &KeyEvent) -> Option<String> {
     let PhysicalKey::Code(code) = event.physical_key else {
@@ -146,6 +253,8 @@ fn name(event: &KeyEvent) -> Option<String> {
         KeyCode::NumpadDecimal => Some("."),
         KeyCode::NumpadSubtract => Some("-"),
         KeyCode::NumpadAdd => Some("+"),
+        KeyCode::NumpadDivide => Some("/"),
+        KeyCode::NumpadMultiply => Some("*"),
         KeyCode::NumpadEnter => return Some("Return".into()),
         _ => place.strip_prefix("Numpad").filter(|n| n.len() == 1),
     };
@@ -156,7 +265,8 @@ fn name(event: &KeyEvent) -> Option<String> {
     if let Some(digit) = place.strip_prefix("Digit") {
         return Some(digit.into());
     }
-    Some(match &event.logical_key {
+    // with Shift a key types another sign, but it is still that key
+    Some(match &event.key_without_modifiers() {
         Key::Named(NamedKey::Enter) => "Return".into(),
         Key::Named(NamedKey::ArrowLeft) => "Left".into(),
         Key::Named(NamedKey::ArrowRight) => "Right".into(),
@@ -184,4 +294,19 @@ fn a_click_counts_where_it_was_made() {
         seen.push((input.mouse.unwrap()[0], input.events.len()));
     }
     assert_eq!(seen, [(5.0, 1), (5.0, 1), (90.0, 0)]);
+}
+
+/// At the window's edge the mouse is put to the other side, while word of where it was may still be under way.
+#[test]
+fn an_endless_mouse_goes_on_without_a_jump() {
+    let mut mouse = Endless {
+        on: true,
+        ..Endless::default()
+    };
+    assert_eq!(mouse.moved([1.0, 50.0]), [1.0, 50.0]);
+    let to = mouse.put([100.0, 100.0]).unwrap();
+    assert_eq!(mouse.moved([0.0, 50.0]), [0.0, 50.0], "from before");
+    assert_eq!(mouse.put([100.0, 100.0]), None);
+    assert_eq!(mouse.moved(to), [1.0, 50.0]);
+    assert_eq!(mouse.moved([to[0] - 10.0, 52.0]), [-9.0, 52.0]);
 }
