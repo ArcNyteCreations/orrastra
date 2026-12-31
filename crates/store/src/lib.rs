@@ -361,6 +361,14 @@ impl Block {
         lock(&self.0.held).lost()
     }
 
+    /// What is in it, when that is in memory.
+    pub fn at_hand(&self) -> Option<Arc<Bytes>> {
+        let bytes = lock(&self.0.held).memory.clone()?;
+        let now = self.0.store.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        self.0.used.store(now, Ordering::Relaxed);
+        Some(bytes)
+    }
+
     /// What is in it, from the disk when it is not in memory. Fails with [`Lost`] when it is not there any more.
     pub fn read(&self) -> Result<Arc<Bytes>> {
         let store = &self.0.store;

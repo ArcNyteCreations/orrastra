@@ -2213,6 +2213,7 @@ dependencies = [
  "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-jobs",
+ "orrastra-levels",
  "orrastra-nodes",
  "orrastra-scene",
  "orrastra-slang",

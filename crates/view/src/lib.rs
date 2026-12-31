@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The 3D view. [`Parts`] is what a scene looks like, worked out in a job from what changed; a [`Viewer`] draws it on the
 //! thread that draws. A shape stays what it is: every pixel follows its ray through the recipe of the object it meets. Geometry
-//! is drawn as triangles, lines and dots, its copies all at once.
+//! is drawn as triangles, lines and dots, as fine as its pixels can show and as the card has room for.
 
 mod body;
-mod crowd;
+mod cut;
 mod making;
-mod mesh;
+mod meet;
 mod parts;
 mod pick;
+mod pool;
+mod ray;
 mod surfaces;
 mod viewer;
 

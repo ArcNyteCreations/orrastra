@@ -8,15 +8,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
-use orrastra_geometry::Geometry;
+use orrastra_geometry::{Bench, Geometry};
+use orrastra_levels::Levels;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value};
-use orrastra_store::Lost;
 
 use crate::body::Body;
-use crate::crowd::{Crowd, looks};
 use crate::making::{Making, What, plain, shorter};
-use crate::mesh::Ray;
+use crate::ray::Ray;
 use crate::surfaces::{Surface, Surfaces};
 
 pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
@@ -48,17 +47,27 @@ pub struct Bodies {
     from: Source,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
+    /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
+    later: bool,
 }
 
 /// What came out of the node.
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     Shape(Arc<Shape>),
     Geometry(Arc<Geometry>),
 }
 
 impl Source {
-    fn same(&self, other: &Source) -> bool {
+    /// Where it lies in memory.
+    pub fn key(&self) -> usize {
+        match self {
+            Source::Shape(shape) => Arc::as_ptr(shape).addr(),
+            Source::Geometry(geometry) => Arc::as_ptr(geometry).addr(),
+        }
+    }
+
+    pub fn same(&self, other: &Source) -> bool {
         match (self, other) {
             (Source::Shape(a), Source::Shape(b)) => Arc::ptr_eq(a, b),
             (Source::Geometry(a), Source::Geometry(b)) => Arc::ptr_eq(a, b),
@@ -67,21 +76,34 @@ impl Source {
     }
 }
 
+/// Something of a shape, where it stands in it.
 #[derive(Clone)]
 pub struct Placed {
-    /// Where its middle stands in the shape's space, in meters.
-    pub at: [f64; 3],
-    pub body: Arc<Body>,
-    /// All its places around `at`, if it is there more than once.
-    pub(crate) crowd: Option<Arc<Crowd>>,
+    pub(crate) look: Look,
+    /// The box around it in the shape's space, in meters.
+    pub bounds: [V3; 2],
     /// What it is a mesh of, and where that stands: a click goes to the shape itself.
     exact: Option<(Arc<Surface>, Spot)>,
 }
 
+#[derive(Clone)]
+pub(crate) enum Look {
+    /// A recipe, and where its middle stands.
+    Recipe(Arc<Body>, V3),
+    /// Geometry, and where it stands, if not where the shape does.
+    Levels(Arc<Levels>, Option<Matrix>),
+}
+
 impl Placed {
-    /// How often it is there.
-    pub fn many_times(&self) -> usize {
-        self.crowd.as_ref().map_or(1, |crowd| crowd.spots.len())
+    fn recipe(body: Arc<Body>, at: V3) -> Placed {
+        let bounds = [body.low, body.high].map(|end| -> V3 {
+            std::array::from_fn(|k| at[k] + f64::from(end[k] * body.unit) / MM)
+        });
+        Placed {
+            look: Look::Recipe(body, at),
+            bounds,
+            exact: None,
+        }
     }
 
     /// How far away a ray meets the shape itself, not the mesh of it, from where it comes into its box on. In the space of
@@ -93,20 +115,12 @@ impl Placed {
         let along = unit(spot.axes.map(|axis| dot(axis, way)));
         let found = surface.gauge.probe().hit(start, along, f64::INFINITY)?;
         let far = first + found.far * spot.size;
-        let [low, high] = self.bounds();
+        let [low, high] = self.bounds;
         let is_shown = (0..3).all(|k| {
-            let at = from[k] + way[k] * far - self.at[k];
-            f64::from(low[k]) / MM - room <= at && at <= f64::from(high[k]) / MM + room
+            let at = from[k] + way[k] * far;
+            low[k] - room <= at && at <= high[k] + room
         });
         is_shown.then_some(far)
-    }
-
-    /// The box around it, from `at`, in millimeters.
-    pub(crate) fn bounds(&self) -> [[f32; 3]; 2] {
-        match &self.crowd {
-            Some(crowd) => [crowd.low, crowd.high],
-            None => [self.body.low, self.body.high].map(|end| end.map(|x| x * self.body.unit)),
-        }
     }
 }
 
@@ -132,8 +146,8 @@ pub struct Parts {
     pub empties: Arc<[Empty]>,
     /// By node.
     shapes: Arc<HashMap<Name, Arc<Bodies>>>,
-    /// The shapes that [`Surfaces`] has to have a mesh of.
-    pub(crate) surfaces: Arc<[Arc<Shape>]>,
+    /// What [`Surfaces`] has to get ready.
+    pub(crate) needs: Arc<[Source]>,
     /// How many objects are drawn in part, and how many not at all because what was made can't be read.
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
@@ -152,17 +166,21 @@ impl Parts {
     }
 
     /// What a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is taken from `old`, and
-    /// for up to [`HOLD`] all of it, see [`Parts::waits`]. `stop` is asked now and then.
+    /// for up to [`HOLD`] all of it, see [`Parts::waits`].
     pub fn of(
         scene: &Scene,
         time: Time,
         results: &Results,
         surfaces: &Surfaces,
         old: &Parts,
-        stop: impl Fn() -> Result<()>,
+        bench: &Bench,
     ) -> Result<Parts> {
         let known = old.shapes.values().flat_map(|s| &s.bodies);
-        let mut bodies: HashSet<Arc<Body>> = known.map(|b| b.body.clone()).collect();
+        let known = known.filter_map(|b| match &b.look {
+            Look::Recipe(body, _) => Some(body.clone()),
+            Look::Levels(..) => None,
+        });
+        let mut bodies: HashSet<Arc<Body>> = known.collect();
         let mut all = Vec::with_capacity(old.all.len());
         let (mut shapes, mut empties) = (HashMap::<Name, Arc<Bodies>>::new(), vec![]);
         let mut stand = places(scene, time);
@@ -172,7 +190,7 @@ impl Parts {
         let selectable = scene.all_shown("selectable");
         for (i, (id, object)) in seen(scene, time).enumerate() {
             if i % 256 == 0 {
-                stop()?;
+                bench.job.check()?;
             }
             let Some(node) = object.node() else {
                 let object = stand.object(id).unwrap_or(Cow::Borrowed(object));
@@ -207,7 +225,7 @@ impl Parts {
                     let before = before.filter(|s| s.is_newest(surfaces));
                     let shape = match before {
                         Some(shape) => shape.clone(),
-                        None => Arc::new(Bodies::of(&from, &mut bodies, surfaces, &stop)?),
+                        None => Arc::new(Bodies::of(&from, &mut bodies, surfaces, bench)?),
                     };
                     shapes.insert(node.clone(), shape.clone());
                     shape
@@ -244,14 +262,19 @@ impl Parts {
                 selectable,
             }));
         }
-        let needs = shapes.values().flat_map(|shape| &shape.surfaces);
-        let needs: HashMap<_, _> = needs.map(|(shape, _)| (Arc::as_ptr(shape), shape.clone())).collect();
-        let surfaces: Arc<[Arc<Shape>]> = needs.into_values().collect();
+        let shapes_of = |shape: &Arc<Bodies>| {
+            let surfaces = shape.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
+            let all: Vec<_> = surfaces.chain(shape.later.then(|| shape.from.clone())).collect();
+            all
+        };
+        let needs = shapes.values().flat_map(shapes_of);
+        let needs: HashMap<_, _> = needs.map(|need| (need.key(), need)).collect();
+        let needs: Arc<[Source]> = needs.into_values().collect();
         let since = waits.then(|| old.waits.unwrap_or_else(Instant::now));
         if since.is_some_and(|since| since.elapsed() < HOLD) {
             return Ok(Parts {
                 waits: since,
-                surfaces,
+                needs,
                 ..old.clone()
             });
         }
@@ -261,7 +284,7 @@ impl Parts {
             all: all.into(),
             empties: empties.into(),
             shapes: Arc::new(shapes),
-            surfaces,
+            needs,
             less,
             waits: since,
         })
@@ -302,13 +325,9 @@ impl Parts {
 
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
-        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b)));
-        let corners = all.flat_map(|(part, p)| {
-            let ends = p.bounds();
-            (0..8).map(move |k| {
-                let end = |i: usize| p.at[i] + f64::from(ends[k >> i & 1][i]) / MM;
-                part.place.point(std::array::from_fn(end))
-            })
+        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
+        let corners = all.flat_map(|(part, ends)| {
+            (0..8).map(move |k| part.place.point(std::array::from_fn(|i| ends[k >> i & 1][i])))
         });
         corners.fold(None, |all: Option<(V3, V3)>, c| {
             let (low, high) = all.unwrap_or((c, c));
@@ -320,76 +339,79 @@ impl Parts {
     }
 }
 
-/// Where a ray comes into the box of a body, or of all its places.
+/// Where a ray comes into the box of something.
 pub(crate) struct Near<'a> {
     /// How far that is, in meters.
     enter: f64,
     part: &'a Arc<Part>,
     placed: &'a Placed,
-    /// The ray from there, in millimeters, and how many meters one of them is.
-    ray: Ray,
-    meters: f64,
-    /// Where all of it starts and which way it goes in the space of the shape, in meters.
-    own: [V3; 2],
+    /// Where it starts and which way it goes in the space of the shape.
+    from: V3,
+    way: V3,
+    /// How long a meter of the world is there.
+    long: f64,
+    /// How far beside it a line or a dot is still met, there.
+    slack: [f64; 2],
 }
 
 impl Near<'_> {
-    /// Where the ray meets the body, in meters from where it starts.
+    /// Where the ray meets it, in meters from where it starts.
     pub fn hit(&self) -> Option<f64> {
-        let body = &self.placed.body;
-        if let Some(exact) = &self.placed.exact {
-            let [from, way] = self.own;
-            // meters of the world for each of its own
-            let size = self.meters * MM;
-            let far = self.placed.exactly(exact, from, way, self.enter / size)?;
-            return Some(far * size);
-        }
-        let far = match &self.placed.crowd {
-            Some(crowd) => crowd.hit(self.ray, |ray| body.hit(ray)),
-            None => body.hit(self.ray),
+        let Near { from, way, slack, .. } = *self;
+        let enter = self.enter * self.long;
+        let far = match (&self.placed.look, &self.placed.exact) {
+            (_, Some(exact)) => self.placed.exactly(exact, from, way, enter),
+            (Look::Recipe(body, at), _) => {
+                // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+                let enter = (enter * (1.0 - 1e-6) - f64::from(body.unit) / MM).max(0.0);
+                let ray = Ray {
+                    from: std::array::from_fn(|i| ((from[i] - at[i] + way[i] * enter) * MM) as f32),
+                    way: way.map(|x| x as f32),
+                    near: 0.0,
+                    grow: 0.0,
+                };
+                body.hit(ray).map(|far| enter + f64::from(far) / MM)
+            }
+            (Look::Levels(levels, _), _) => crate::meet::hit(levels, from, way, slack),
         };
-        Some(self.enter + f64::from(far?) * self.meters)
+        Some(far? / self.long)
     }
 }
 
+/// Where a ray, whose way is 1 long, comes into a box. `slack` is how far beside it the box may be: so far where it starts, and
+/// so much more for each length along it.
+pub(crate) fn enter(from: V3, way: V3, [near, grow]: [f64; 2], [low, high]: [V3; 2]) -> Option<f64> {
+    // no part of the box is farther along the ray
+    let last = (0..3).map(|i| ((low[i] - from[i]) * way[i]).max((high[i] - from[i]) * way[i]));
+    let slack = near + grow * last.sum::<f64>().max(0.0);
+    let (mut enter, mut leave) = (0f64, f64::MAX);
+    for i in 0..3 {
+        let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
+        let (a, b) = ((low[i] - slack - from[i]) / step, (high[i] + slack - from[i]) / step);
+        (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+    }
+    (enter <= leave * (1.0 + 1e-9)).then_some(enter)
+}
+
 impl Part {
-    /// The bodies whose boxes a ray goes through, from a point in meters. Lines and dots beside it count too: up to `slack` meters
-    /// off where it starts, and so much more for each meter along it.
+    /// What of it a ray may meet, from a point in meters: it goes through its box. Lines and dots beside the ray count too: up to
+    /// `slack` meters off where it starts, and so much more for each meter along it.
     pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> impl Iterator<Item = Near<'_>> {
         // followed in the shape's own space, where an uneven scale changes nothing
         let (from, way) = (self.back.point(from), self.back.way(way));
         let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
         let way = way.map(|x| x / long);
-        let own = [from, way];
-        let (near, grow) = (slack[0] * long * MM, slack[1]);
+        let slack = [slack[0] * long, slack[1]];
         self.shape.bodies.iter().filter_map(move |placed| {
-            let from: V3 = std::array::from_fn(|i| (from[i] - placed.at[i]) * MM);
-            let [low, high] = placed.bounds().map(|end| end.map(f64::from));
-            // no part of the box is farther along the ray
-            let last = (0..3).map(|i| ((low[i] - from[i]) * way[i]).max((high[i] - from[i]) * way[i]));
-            let slack = near + grow * last.sum::<f64>().max(0.0);
-            let (mut enter, mut leave) = (0f64, f64::MAX);
-            for i in 0..3 {
-                let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
-                let (a, b) = ((low[i] - slack - from[i]) / step, (high[i] + slack - from[i]) / step);
-                (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
-            }
-            let meters = 1.0 / MM / long;
-            let met = enter <= leave;
-            // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
-            let enter = (enter - f64::from(placed.body.unit) - enter * 1e-6).max(0.0);
-            met.then(|| Near {
-                enter: enter * meters,
+            let enter = enter(from, way, slack, placed.bounds)?;
+            Some(Near {
+                enter: enter / long,
                 part: self,
                 placed,
-                ray: Ray {
-                    from: std::array::from_fn(|i| (from[i] + way[i] * enter) as f32),
-                    way: way.map(|x| x as f32),
-                    near: (near + grow * enter) as f32,
-                    grow: grow as f32,
-                },
-                meters,
-                own,
+                from,
+                way,
+                long,
+                slack,
             })
         })
     }
@@ -420,63 +442,79 @@ fn shape_of(outcome: &Outcome) -> Option<Source> {
 }
 
 impl Bodies {
-    /// Some of it has no mesh yet.
+    /// Some of it is not ready yet.
     fn waits(&self) -> bool {
-        self.surfaces.iter().any(|(_, made)| made.is_none())
+        self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
-    /// No mesh in it has a finer one by now.
+    /// No mesh in it has a finer one by now, and nothing of it was lost on the disk.
     fn is_newest(&self, surfaces: &Surfaces) -> bool {
-        let mut all = self.surfaces.iter();
-        all.all(|(shape, made)| surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr))
+        let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
+            surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
+        };
+        let is_lost = |b: &Placed| matches!(&b.look, Look::Levels(levels, _) if levels.is_lost());
+        let comes = self.waits() && self.later && surfaces.levels(&self.from).is_some();
+        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_lost)
+    }
+
+    fn new(from: &Source) -> Bodies {
+        Bodies {
+            bodies: vec![],
+            partly: false,
+            wrong: false,
+            lost: vec![],
+            from: from.clone(),
+            surfaces: vec![],
+            later: false,
+        }
+    }
+
+    /// Geometry is ready to be drawn once it is in levels of detail.
+    fn of_geometry(from: &Source, geometry: &Arc<Geometry>, surfaces: &Surfaces, bench: &Bench) -> Result<Bodies> {
+        let made = match surfaces.levels(from) {
+            Some(made) => made,
+            None if !surfaces.is_quick(geometry) => {
+                return Ok(Bodies {
+                    later: true,
+                    ..Bodies::new(from)
+                });
+            }
+            None => surfaces.make(geometry, bench)?,
+        };
+        let later = !surfaces.is_quick(geometry);
+        let Some(levels) = made else {
+            // the others are drawn all the same
+            return Ok(Bodies {
+                wrong: true,
+                later,
+                ..Bodies::new(from)
+            });
+        };
+        let placed = levels.bounds().map(|bounds| Placed {
+            look: Look::Levels(levels.clone(), None),
+            bounds,
+            exact: None,
+        });
+        Ok(Bodies {
+            bodies: placed.into_iter().collect(),
+            partly: levels.partly,
+            lost: levels.lost.clone(),
+            later,
+            ..Bodies::new(from)
+        })
     }
 
     fn of(
         from: &Source,
         bodies: &mut HashSet<Arc<Body>>,
         surfaces: &Surfaces,
-        stop: &dyn Fn() -> Result<()>,
+        bench: &Bench,
     ) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
-            Source::Geometry(geometry) => {
-                let looks = match looks(geometry, stop) {
-                    Ok(looks) => looks,
-                    // whoever asked has it made again
-                    Err(e) if e.chain().any(|e| e.is::<Lost>()) => return Err(e),
-                    Err(_) => {
-                        stop()?;
-                        // the others are drawn all the same
-                        return Ok(Bodies {
-                            bodies: vec![],
-                            partly: false,
-                            wrong: true,
-                            lost: vec![],
-                            from: from.clone(),
-                            surfaces: vec![],
-                        });
-                    }
-                };
-                let mut placed = vec![];
-                for look in looks.all {
-                    let crowd = look.crowd.map(Arc::new);
-                    let at = crowd.as_ref().map_or(look.middle, |crowd| crowd.middle);
-                    for body in look.meshes.into_iter().filter_map(Body::mesh) {
-                        let (body, crowd) = (known(body, bodies, stop)?, crowd.clone());
-                        let exact = None;
-                        placed.push(Placed { at, body, crowd, exact });
-                    }
-                }
-                return Ok(Bodies {
-                    bodies: placed,
-                    partly: looks.partly,
-                    wrong: false,
-                    lost: looks.lost,
-                    from: from.clone(),
-                    surfaces: vec![],
-                });
-            }
+            Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, bench),
         };
+        let stop = || bench.job.check();
         let (making, groups) = Making::of(shape);
         let meshes = making.surfaces.iter();
         let meshes: Vec<_> = meshes
@@ -493,11 +531,12 @@ impl Bodies {
                         continue;
                     };
                     partly |= surface.partly;
-                    if let Some((body, at)) = surface.body(spot) {
+                    if let Some(bounds) = surface.bounds(spot) {
+                        let turn = std::array::from_fn(|r| std::array::from_fn(|k| spot.axes[k][r] * spot.size));
+                        let at = spot.outside([0.0; 3]);
                         placed.push(Placed {
-                            at,
-                            body: known(body, bodies, stop)?,
-                            crowd: None,
+                            look: Look::Levels(surface.levels.clone(), Some(Matrix { turn, at })),
+                            bounds,
                             exact: Some((surface.clone(), *spot)),
                         });
                     }
@@ -512,21 +551,14 @@ impl Bodies {
                 }
             }
             for body in made {
-                placed.push(Placed {
-                    at,
-                    body: known(body, bodies, stop)?,
-                    crowd: None,
-                    exact: None,
-                });
+                placed.push(Placed::recipe(known(body, bodies, &stop)?, at));
             }
         }
         Ok(Bodies {
             bodies: placed,
             partly,
-            wrong: false,
-            lost: vec![],
-            from: from.clone(),
             surfaces: meshes,
+            ..Bodies::new(from)
         })
     }
 }
@@ -536,7 +568,8 @@ fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Res
     if let Some(known) = bodies.get(&body) {
         return Ok(known.clone());
     }
-    body.prepare(stop)?;
+    stop()?;
+    body.prepare();
     let body = Arc::new(body);
     bodies.insert(body.clone());
     Ok(body)

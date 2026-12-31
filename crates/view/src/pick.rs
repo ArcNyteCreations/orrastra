@@ -7,8 +7,10 @@ use std::sync::Arc;
 use orrastra_scene::{Matrix, V3};
 
 use crate::Eye;
-use crate::body::{Beam, Body, Seen};
-use crate::parts::{MM, Part, Parts};
+use crate::body::{Beam, Body};
+use crate::cut::stretch;
+use crate::meet;
+use crate::parts::{Look, MM, Part, Parts};
 
 fn dot(a: V3, b: V3) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
@@ -82,10 +84,8 @@ impl Eye {
         let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
         let mut behind = false;
         for body in &part.shape.bodies {
-            let ends = body.bounds();
-            let end = |i: usize, k: usize| body.at[i] + f64::from(ends[k][i]) / MM;
             let corners: [V3; 8] = std::array::from_fn(|k| {
-                let own = std::array::from_fn(|i| end(i, k >> i & 1));
+                let own = std::array::from_fn(|i| body.bounds[k >> i & 1][i]);
                 self.see(part.place.point(own))
             });
             let mut add = |p: [f64; 2]| {
@@ -301,15 +301,6 @@ struct Wide {
 }
 
 impl Wide {
-    /// How it looks from a space that stands at `place`, in which a length of 1 is so many meters.
-    fn seen(&self, place: &Matrix, unit: f64) -> Seen {
-        Seen {
-            turn: place.turn.map(|r| r.map(|x| (x * unit) as f32)),
-            way: self.way.map(|x| x as f32),
-            wide: self.wide.map(|x| x as f32),
-        }
-    }
-
     /// Whether something of a body may be in it. The body's middle stands at `at` in the space of `place`.
     fn is_near(&self, body: &Body, place: &Matrix, back: &Matrix, at: V3) -> bool {
         let ([wide, grows], from, way) = (self.wide, self.from, self.way);
@@ -317,9 +308,7 @@ impl Wide {
         let long = dot(own_way, own_way).sqrt();
         let own_way = own_way.map(|x| x / long);
         // how much longer a length can be in the shape's own space, whichever way it lies there
-        let turn = back.turn;
-        let much = turn.map(|a| turn.iter().map(|b| dot(a, *b).abs()).sum::<f64>());
-        let much = much.into_iter().fold(0.0, f64::max).sqrt();
+        let much = stretch(&back.turn);
         let unit = f64::from(body.unit) / MM;
         let (low, high) = (body.low.map(f64::from), body.high.map(f64::from));
         // from where to where along the ray it lies, in meters
@@ -347,11 +336,6 @@ impl Wide {
             way: own_way.map(|x| x as f32),
             far: (leave - enter) as f32,
             wide: [wide * much / unit, grows * much / long].map(|x| x as f32),
-            seen: Wide {
-                wide: [wide, grows],
-                ..*self
-            }
-            .seen(place, unit),
         })
     }
 }
@@ -360,20 +344,16 @@ impl Part {
     /// Whether something of it may be in a ray that is this wide where it starts, and gets wider by so much a meter.
     fn is_near(&self, from: V3, way: V3, wide: [f64; 2]) -> bool {
         let ray = Wide { from, way, wide };
-        self.shape.bodies.iter().any(|p| {
-            let Some(crowd) = &p.crowd else {
-                return ray.is_near(&p.body, &self.place, &self.back, p.at);
-            };
-            let own = self.back.point(from);
-            let start = std::array::from_fn(|i| ((own[i] - p.at[i]) * MM) as f32);
-            ray.seen(&self.place, 1.0 / MM).any_near(&crowd.tree, start, |i| {
-                let inner = crowd.place(i, p.at);
-                let place = self.place.of(&inner);
-                // one that is flat is not there
-                place
-                    .back()
-                    .is_some_and(|back| ray.is_near(&p.body, &place, &back, [0.0; 3]))
-            })
+        let thin = crate::ray::Wide {
+            way: way.map(|x| x as f32),
+            wide: wide.map(|x| x as f32),
+        };
+        self.shape.bodies.iter().any(|p| match &p.look {
+            Look::Recipe(body, at) => ray.is_near(body, &self.place, &self.back, *at),
+            Look::Levels(levels, inner) => {
+                let place = inner.as_ref().map_or(self.place, |inner| self.place.of(inner));
+                meet::is_near(levels, &place, from, &thin)
+            }
         })
     }
 

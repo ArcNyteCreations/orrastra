@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
 
-use crate::mesh::{Mesh, MeshKind, Ray};
+use crate::ray::Ray;
 
 /// A recipe is searched cell by cell only from here on: for fewer steps, looking at all of them is quicker.
 const FEW: usize = 5;
@@ -16,7 +16,7 @@ pub struct Body {
     shape: Shape,
     /// The steps, their points, and what [`Recipe::speed_up`] adds.
     packed: Vec<Packed>,
-    /// Steps, or the corners that are drawn.
+    /// Steps.
     pub(crate) many: u32,
     /// What it is looked up by.
     word: u64,
@@ -31,7 +31,6 @@ pub struct Body {
 enum Shape {
     Recipe(Recipe),
     Round(Round),
-    Mesh(Mesh),
 }
 
 /// The two shapes a recipe has no solid for yet. They can't be joined or cut.
@@ -118,28 +117,10 @@ impl Body {
         Body::new(Shape::Round(round), packed, 1, unit, reach.map(|r| -r), reach, cells)
     }
 
-    /// From triangles, lines or dots in millimeters.
-    pub fn mesh(mut mesh: Mesh) -> Option<Body> {
-        let (low, high) = mesh.bounds()?;
-        let unit = unit(low, high);
-        mesh.points.iter_mut().flat_map(|p| &mut p.at).for_each(|x| *x /= unit);
-        let (low, high) = mesh.bounds()?;
-        let many = mesh.drawn();
-        let cells = Cells {
-            low: [0.0; 3],
-            size: 1.0,
-            count: [0; 3],
-        };
-        Some(Body::new(Shape::Mesh(mesh), vec![], many, unit, low, high, cells))
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn new(shape: Shape, packed: Vec<Packed>, many: usize, unit: f32, low: V3, high: V3, cells: Cells) -> Body {
         let mut hash = std::hash::DefaultHasher::new();
         (unit.to_bits(), bytemuck::cast_slice::<_, u8>(&packed)).hash(&mut hash);
-        if let Shape::Mesh(mesh) = &shape {
-            mesh.data().hash(&mut hash);
-        }
         Body {
             shape,
             packed,
@@ -152,29 +133,16 @@ impl Body {
         }
     }
 
-    /// To be done once for each new body, before it is drawn. `stop` is asked now and then.
-    pub fn prepare(&mut self, stop: &dyn Fn() -> Result<()>) -> Result<()> {
-        match &mut self.shape {
-            Shape::Recipe(recipe) => recipe.speed_up(&mut self.packed),
-            Shape::Mesh(mesh) => mesh.speed_up(stop)?,
-            Shape::Round(_) => {}
-        }
-        Ok(())
-    }
-
-    /// What the card gets: the steps, or the points and corners of a mesh.
-    pub(crate) fn data(&self) -> [&[u8]; 2] {
-        match &self.shape {
-            Shape::Mesh(mesh) => mesh.data(),
-            _ => [bytemuck::cast_slice(&self.packed), &[]],
+    /// To be done once for each new body, before it is drawn.
+    pub fn prepare(&mut self) {
+        if let Shape::Recipe(recipe) = &mut self.shape {
+            recipe.speed_up(&mut self.packed);
         }
     }
 
-    pub(crate) fn mesh_kind(&self) -> Option<MeshKind> {
-        match &self.shape {
-            Shape::Mesh(mesh) => Some(mesh.kind),
-            _ => None,
-        }
+    /// What the card gets: the steps.
+    pub(crate) fn data(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.packed)
     }
 
     pub(crate) fn is_round(&self) -> bool {
@@ -205,7 +173,6 @@ impl Body {
         let Ray { from, way, .. } = ray;
         match &self.shape {
             Shape::Recipe(r) => r.hit(from, way).map(|h| h.far),
-            Shape::Mesh(mesh) => mesh.hit(ray),
             Shape::Round(r) => {
                 let mut far = 0.0;
                 let most = dot(from, from).sqrt() + 2.0 * dot(self.high, self.high).sqrt();
@@ -233,15 +200,6 @@ pub(crate) struct Beam {
     pub far: f32,
     /// How wide it is at `from`, and how much wider it gets on its way: at least, as it may lie askew here.
     pub wide: [f32; 2],
-    pub seen: Seen,
-}
-
-/// The same ray as it is in the world, in meters: there its width is square to it and the same all around.
-pub(crate) struct Seen {
-    /// Takes a way from the shape's own space to the world.
-    pub turn: [V3; 3],
-    pub way: V3,
-    pub wide: [f32; 2],
 }
 
 impl Body {
@@ -250,7 +208,6 @@ impl Body {
         match &self.shape {
             Shape::Recipe(r) => is_near(|p| r.clear(p), beam),
             Shape::Round(r) => is_near(|p| r.value(p), beam),
-            Shape::Mesh(mesh) => mesh.is_near(beam),
         }
     }
 }

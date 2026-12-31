@@ -24,6 +24,7 @@ pub use soup::MeshPoint;
 use soup::{KINDS, Soup};
 
 /// A geometry, or a mesh, as a tree of pages.
+#[derive(Default)]
 pub struct Levels {
     /// The first is all of it.
     pub pages: Vec<Page>,
@@ -54,8 +55,9 @@ pub struct Page {
     many: u32,
     /// Points and corners of its triangles, lines and dots.
     counts: [[u32; 2]; 3],
-    /// Of the corners of its triangles, so many at the end are a hem: see [`Soup::hem`].
-    hem: u32,
+    /// Of the corners of its triangles, so many at the end are a hem: it hangs down where the page ends, so that no gap shows to
+    /// a page that is coarser or finer.
+    pub hem: u32,
     /// How many copies it lists, and of how many things.
     pub copies: u32,
     groups: u32,
