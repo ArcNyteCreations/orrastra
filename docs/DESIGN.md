@@ -412,6 +412,18 @@ that takes the card longer than a refresh is followed as soon as the card is don
 `core::Clocks` has all three. `core::Trial` says what the hand does, for how long, and writes the table; the window plays it through the way real input comes
 in (*Window > Speed Trial*, `orrastra --trial`, or `orrastra --trial FILE` with a scene of one's own). Same scene (*File > Storage Hall*), same size, and judged by the plan's pass list: nothing above 0.1 s while the bay opens, all 5,032 nodes panning at 60 pictures a second.
 
+## The performance log
+
+Once a second Orrastra writes down how busy the PC was and what it was doing itself (`core/performance`), so a slow moment can be explained afterwards. The old app used a tenth of the processor in a render, and nobody could see why.
+
+- **What is in a line:** processor and card, of all programs and of Orrastra alone; memory on both; disk; pictures and the three clocks above; how many workers had something to do, and at which kinds of work; the commands that ran, those of scripts too;
+  what the card worked at; and, when there is work for a whole second and neither processor nor card is busy, why: too few workers have something to do, or the work waits for memory, for the disk, or for the card or each other.
+- **New work gets in by itself.** Whatever runs as a job or as a part of a `gpu::Work` in the window is in the log. Whoever adds long work of another sort has to see to it that it is.
+- **No names of the person's.** A job has a `JobName`: the kind of work, which is a text of the program, and what people see besides, such as a file. Only the kind can get into the log; tools of add-ons are only "add-on tool".
+- **Where:** `performance` in the folder of this PC (`core::Folders`), a `.csv` file for each run of the window, and for each of `orrastra-run` that takes 5 seconds or more. Of both sorts the last 100 are kept, 25 MB at most. Nothing is sent. *Copy Report* has the last minute, the slow moments of the last hour and, after a crash, the last minute before
+  it. *Window > Speed* shows the load too. *Performance Log* in the preferences turns the file off. While nothing happens there is one line a minute. The speed trial adds a table of it.
+- **The load comes from the system:** on Windows from the counters its Task Manager shows, whoever made the card. On Linux the card's load is not known. The column `log ms` says what the log itself took.
+
 ## Not in this stage
 
 Autosave and the journal, recovery, loading in chunks, sandboxing, AI connection: stage 2. How they are built, and what they change in the
