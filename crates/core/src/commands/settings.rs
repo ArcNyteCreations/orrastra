@@ -462,7 +462,9 @@ pub(super) fn give(edit: &mut Edit, of_node: bool, id: &Name, param: &str, value
     let task = Task::of_one(param, How::To(value));
     if of_node {
         let mut node = edit.node(id)?;
+        let old = node.clone();
         set_node(edit.state.scene.kind(&node), &mut node, &task, over)?;
+        guess_colors(edit, &old, &mut node);
         edit.put_node(id, node);
     } else {
         set_reaching(edit, id, &task, over)?;
@@ -566,8 +568,9 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     let (all, without) = alike_nodes(edit, args)?;
     for id in all {
         let mut node = edit.node(&id)?;
-        let kind = edit.state.scene.kind(&node);
+        let (kind, old) = (edit.state.scene.kind(&node), node.clone());
         count.each(&tasks, |task| set_node(kind, &mut node, task, args.is("override")));
+        guess_colors(edit, &old, &mut node);
         edit.put_node(&id, node);
     }
     count.say(edit)?;
@@ -577,6 +580,81 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
         edit.say(format!("{without} of {picked} {have} no such step"));
     }
     Ok(())
+}
+
+/// Whether another picture holds colors or numbers goes by its name, as long as nobody chose otherwise for the one before.
+fn guess_colors(edit: &mut Edit, old: &Node, node: &mut Node) {
+    let read = |node: &Node, id: &str| {
+        let own = node.setting(id).and_then(|v| v.text().map(|t| t.to_string()));
+        own.unwrap_or_default()
+    };
+    let (was, new) = (read(old, "image"), read(node, "image"));
+    let says = |file: &str| says_data(file).map_or("colour", |_| "data");
+    let holds = read(node, "holds");
+    let is_guess = holds.is_empty() || holds == says(&was);
+    if &*node.kind != "value_image" || new == was || new.is_empty() || !is_guess || holds != read(old, "holds") {
+        return;
+    }
+    if says(&new) != says(&was) {
+        node.set("holds", says(&new).into());
+    }
+    if let Some(word) = says_data(&new) {
+        edit.say(format!(
+            "Its name says {word}, so it is read as numbers and not as colors. Color Space changes that"
+        ));
+    }
+}
+
+/// The word in the name of a picture's file by which it holds numbers: a normal, roughness or height map, or a mask.
+fn says_data(file: &str) -> Option<String> {
+    const WORDS: [&str; 31] = [
+        "ao",
+        "arm",
+        "bump",
+        "bumpmap",
+        "disp",
+        "displacement",
+        "gloss",
+        "glossiness",
+        "height",
+        "heightmap",
+        "mask",
+        "metal",
+        "metallic",
+        "metalness",
+        "metalrough",
+        "mtl",
+        "nor",
+        "norm",
+        "normal",
+        "normaldx",
+        "normalgl",
+        "normalmap",
+        "nrm",
+        "occlusion",
+        "opacity",
+        "orm",
+        "rgh",
+        "rma",
+        "rough",
+        "roughness",
+        "roughnessmap",
+    ];
+    let name = file.rsplit(['/', '\\']).next()?;
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    // words apart by signs, or by a capital letter after a small one
+    let mut words = vec![String::new()];
+    let mut was_small = false;
+    for c in name.chars() {
+        if !c.is_alphabetic() || c.is_uppercase() && was_small {
+            words.push(String::new());
+        }
+        if c.is_alphabetic() {
+            words.last_mut()?.extend(c.to_lowercase());
+        }
+        was_small = c.is_lowercase();
+    }
+    words.into_iter().rev().find(|w| WORDS.contains(&&**w))
 }
 
 fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -> Result<bool> {

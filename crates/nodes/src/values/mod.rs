@@ -4,7 +4,7 @@
 mod bundles;
 mod choices;
 mod code;
-mod colors;
+pub(crate) mod colors;
 mod curves;
 mod functions;
 mod lists;
@@ -23,6 +23,7 @@ mod writing;
 
 use anyhow::Result;
 use orrastra_geometry::{Compare, Formula, ValueKind};
+pub use surfaces::tangents;
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
 

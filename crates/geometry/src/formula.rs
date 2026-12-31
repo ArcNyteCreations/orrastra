@@ -14,7 +14,7 @@ use crate::look::Look;
 use crate::row_math::RowMath;
 
 /// What the numbers of a formula mean, which decides how one input takes the output of another kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ValueKind {
     Number,
     Whole,
@@ -38,7 +38,7 @@ impl ValueKind {
     }
 
     /// What so many numbers are when nobody says it.
-    fn of(size: usize) -> ValueKind {
+    pub fn of(size: usize) -> ValueKind {
         match size {
             1 => ValueKind::Number,
             3 => ValueKind::Vector,
@@ -410,6 +410,15 @@ impl Formula {
         steps(all).iter().filter_map(read).collect()
     }
 
+    /// The names of all attributes they read, whatever counts where there is none, and how many numbers of each.
+    pub fn all_attributes(all: &[Formula]) -> BTreeSet<(Arc<str>, usize)> {
+        let read = |f: &Formula| match &f.term.step {
+            Step::Attribute(name, _) => Some((name.clone(), f.size())),
+            _ => None,
+        };
+        steps(all).iter().filter_map(read).collect()
+    }
+
     /// Fails when it can't be worked out, or has become too long to work with.
     pub fn check(&self) -> Result<()> {
         if let Some(why) = &self.term.wrong {
@@ -432,7 +441,12 @@ impl Formula {
         let varies = all.any(|f| {
             matches!(
                 f.term.step,
-                Step::Attribute(..) | Step::Place | Step::Count | Step::Random | Step::Look(..)
+                Step::Attribute(..)
+                    | Step::Place
+                    | Step::Count
+                    | Step::Random
+                    | Step::Look(..)
+                    | Step::Row(RowMath::Rays(_), _)
             )
         });
         (!varies).then(|| {
@@ -443,13 +457,22 @@ impl Formula {
 
     /// These with other formulas in place of some attributes, also where a look asks for them.
     pub fn filled(all: &[Formula], given: &HashMap<Arc<str>, Formula>) -> Vec<Formula> {
+        Formula::filled_by(all, |name, size| Some(given.get(name)?.sized(size)))
+    }
+
+    /// The same, where what is put in may hang on how many numbers are asked for.
+    pub fn filled_by(all: &[Formula], given: impl Fn(&Arc<str>, usize) -> Option<Formula>) -> Vec<Formula> {
         let mut new: HashMap<*const Term, Formula> = HashMap::new();
         let mut looks = HashMap::new();
         for f in steps(all) {
             let parts = f.term.step.parts();
             let now: Vec<Formula> = parts.iter().map(|p| new[&Arc::as_ptr(&p.term)].named(p.kind)).collect();
+            let filled = match &f.term.step {
+                Step::Attribute(name, _) => given(name, f.size()),
+                _ => None,
+            };
             let made = match &f.term.step {
-                Step::Attribute(name, _) if given.contains_key(name) => given[name].sized(f.size()),
+                _ if let Some(filled) = filled => filled,
                 _ if now.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(&a.term, &b.term)) => f.clone(),
                 step => Formula::new(step.with(now, &mut looks), f.size(), f.kind),
             };

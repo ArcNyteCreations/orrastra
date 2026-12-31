@@ -2,7 +2,7 @@
 // All that is rendered (src/subject.rs is the other half). What a part of it is like stands in that part's own file.
 module subject;
 import shapes;
-import material;
+import records;
 import light;
 
 public struct Subject

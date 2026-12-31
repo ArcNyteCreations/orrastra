@@ -183,6 +183,8 @@ impl SubjectThere {
                 open_many: m.open.len() as u32,
                 flags: m.flags,
                 first: next,
+                group: m.group,
+                spare: 0,
             });
             next += m.parts.len() as u32;
         }

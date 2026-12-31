@@ -4,9 +4,10 @@
 use std::sync::{Arc, LazyLock};
 
 use crate::formula::Shared;
+use crate::noise;
+use crate::picture::{Picture, Tiles, Wrap};
 use crate::radial::radial;
 use crate::textures::{self, Cells, Feature, Fractal, Layers, Metric, Wall};
-use crate::{noise, picture::Picture, picture::Wrap};
 
 /// The most numbers a step gets.
 pub(crate) const MOST: usize = 16;
@@ -55,6 +56,36 @@ pub enum RowMath {
     Table(Shared<[f32]>),
     /// The four numbers of a picture at u, v.
     Picture(Shared<Picture>, Wrap, bool),
+    Tiles(Shared<Tiles>, Wrap, bool),
+    /// What only the picture engine knows, which has rays. Everywhere else it is as if nothing was around.
+    Rays(Rays),
+}
+
+/// What rays from a surface say. Places and ways are in the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Rays {
+    /// How much is open around, 0 to 1: of a normal and how far.
+    Open { rays: u8, inside: bool, own: bool },
+    /// The normal, as if edges were round: of the normal and a radius.
+    Rounded { rays: u8 },
+    /// Of where from, which way and how far: which way that faces what is met, and how far it is, or -1. Or 1 when it is the same object.
+    Ahead { own: bool, asks_own: bool },
+    /// Of which lamp (below 0: all), a normal, how rough and how soft: the light on a white surface, and how much of it is no shadow.
+    Lit { shine: bool },
+    /// 1 on a drawn line: of its width, how far a part has to stand in front of another, and the cosine of a sharp bend.
+    Line { outline: bool, together: u8 },
+}
+
+impl Rays {
+    fn alone(self, x: &[f32]) -> [f32; 4] {
+        match self {
+            Rays::Open { .. } => one(1.0),
+            Rays::Rounded { .. } => three([x[0], x[1], x[2]]),
+            Rays::Ahead { asks_own: true, .. } | Rays::Line { .. } => one(0.0),
+            Rays::Ahead { .. } => [0.0, 0.0, 0.0, -1.0],
+            Rays::Lit { .. } => [1.0; 4],
+        }
+    }
 }
 
 /// What a Voronoi texture gives. The place has x, y, z and w.
@@ -96,6 +127,10 @@ impl RowMath {
 
     pub fn picture(picture: Arc<Picture>, wrap: Wrap, smooth: bool) -> RowMath {
         RowMath::Picture(Shared(picture), wrap, smooth)
+    }
+
+    pub fn tiles(tiles: Arc<Tiles>, wrap: Wrap, smooth: bool) -> RowMath {
+        RowMath::Tiles(Shared(tiles), wrap, smooth)
     }
 
     /// What [`RowMath::Heat`] reads: red, green and blue one after the other, each at even steps of 1 / kelvin from 800 to 20,000.
@@ -166,6 +201,8 @@ impl RowMath {
             RowMath::Heat => three(heat(x[0])),
             RowMath::Table(all) => one(between(&all.0, x[0])),
             RowMath::Picture(picture, wrap, smooth) => picture.0.at([x[0], x[1]], *wrap, *smooth),
+            RowMath::Tiles(tiles, wrap, smooth) => tiles.0.at([x[0], x[1]], *wrap, *smooth),
+            RowMath::Rays(rays) => rays.alone(x),
         }
     }
 }

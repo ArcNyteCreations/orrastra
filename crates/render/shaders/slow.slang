@@ -5,6 +5,7 @@ import random;
 import paths;
 import cost;
 import shapes;
+import records;
 import material;
 import subject;
 import forms;
@@ -12,6 +13,7 @@ import walk;
 import bounce;
 import engine;
 import values;
+import probes;
 
 [[vk::push_constant]] Told told;
 
@@ -21,6 +23,7 @@ static const uint BOXES = 512, SOLIDS = 8 * MARCH_SOLIDS;    // of one ray in on
 void slow(uint i : SV_DispatchThreadID)
 {
     Engine* e = told.engine;
+    scene_there = &e.subject;
     seen_by = &e.view;
     if (i >= e.counts.slow_many) return;
     Subject* s = &e.subject;

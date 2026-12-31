@@ -23,6 +23,13 @@ pub(super) const CODES: &[NodeCode] = &[
 /// The direction in which u grows at each corner, square to the normals: the mean of the triangles round the point that share its
 /// place on the map and which way round they lie, by their angle there (as in MikkTSpace).
 fn tangent(call: &Call) -> Result<Vec<Data>> {
+    let uv = call.wired("uv", ValueKind::Vector);
+    let [along, _] = tangents(&uv.unwrap_or_else(|| Formula::attribute("uv", ValueKind::Vector, [0.0; 3])));
+    super::values([along])
+}
+
+/// The same for a map, and 1 where the map lies on the surface the right way round, -1 where it is mirrored.
+pub fn tangents(uv: &Formula) -> [Formula; 2] {
     let look = |here: &Here, asks: &[Formula]| {
         let corners = here.on(Domain::Corner);
         let (uv, up) = (near::places(&corners, &asks[0])?, near::places(&corners, &asks[1])?);
@@ -54,14 +61,15 @@ fn tangent(call: &Call) -> Result<Vec<Data>> {
         }
         let of = |c: usize| sums.get(&meet(c, ways[c])).map_or([0.0; 3], |sum| unit(*sum, [0.0; 3]));
         let made = (0..uv.len()).map(|c| of(c).map(|x| x as f32)).collect();
-        let made = corners.from_rows(made)?;
-        let made = here.geometry.carried(here.bench, &made, Domain::Corner, here.domain)?;
-        Ok(vec![made])
+        let sides = ways.iter().map(|way| if *way { 1.0 } else { -1.0 }).collect();
+        let carried = |made| here.geometry.carried(here.bench, &made, Domain::Corner, here.domain);
+        Ok(vec![
+            carried(corners.from_rows(made)?)?,
+            carried(corners.column(sides, 1)?)?,
+        ])
     };
-    let uv = call.wired("uv", ValueKind::Vector);
-    let uv = uv.unwrap_or_else(|| Formula::attribute("uv", ValueKind::Vector, [0.0; 3]));
     let up = Formula::attribute("N", ValueKind::Vector, [0.0, 0.0, 1.0]);
-    super::values(Formula::look(look, vec![uv, up], [ValueKind::Vector]))
+    Formula::look(look, vec![uv.clone(), up], [ValueKind::Vector, ValueKind::Number])
 }
 
 fn material(call: &Call) -> Result<Vec<Data>> {

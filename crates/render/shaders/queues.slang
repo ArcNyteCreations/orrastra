@@ -4,6 +4,7 @@ import table;
 import random;
 import paths;
 import shapes;
+import records;
 import material;
 import subject;
 import camera;

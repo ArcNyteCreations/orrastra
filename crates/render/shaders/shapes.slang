@@ -72,6 +72,7 @@ public struct Asked
     public float time;           // in the shutter, 0 to 1
     public bool any;             // whatever is met will do: a shadow
     public bool asks;            // it may start inside of something, and nobody knows. Few rays do, and to ask costs all of them a lot
+    public uint only;            // 1 and the number of an object: nothing else is met. 0: all. Only our own walk knows it
 };
 
 // What it met. `far` is as far as it was asked when it met nothing.

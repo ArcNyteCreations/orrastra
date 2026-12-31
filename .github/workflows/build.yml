@@ -243,8 +243,11 @@ jobs:
           - part: shapes seen  # whole pictures of them
             crates: -p orrastra-view --test 'p*'
             pack: shapes
-          - part: render materials  # the one file of the view's tests that makes the picture engine's programs
-            crates: -p orrastra-view --test like_cycles
+          - part: render materials  # the one file of the view's tests that makes the picture engine's programs, in two halves
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+            pack: shapes
+          - part: render surfaces
+            crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
           - part: render view  # what the picture engine gets of the view
             crates: -p orrastra-view --test 'e*'
@@ -377,7 +380,9 @@ jobs:
           - part: shapes
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view --lib --bins --test '[!l]*'
           - part: materials
-            crates: -p orrastra-view --test like_cycles
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+          - part: surfaces
+            crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
           - part: window tests
             crates: -p orrastra-window
           - part: files
@@ -388,7 +393,7 @@ jobs:
             crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (matrix.part == 'render' || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (matrix.part == 'render' || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -419,7 +424,7 @@ jobs:
         if: matrix.part == 'window'
       - name: Build
         id: build
-        run: cargo ${{ matrix.crates && format('test --no-run {0}', matrix.crates) || 'build' }} --locked
+        run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
       - name: Get what makes the videos
         if: matrix.part == 'files'
         env:

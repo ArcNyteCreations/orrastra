@@ -8,7 +8,7 @@
 module plain;
 import cost;
 import recipe;
-import material;
+import records;
 import paths;
 import shapes;
 import subject;
@@ -18,7 +18,7 @@ struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_
 // `outer`: the box it is in, and in the low 2 bits the side along which the two in it lie apart. `items`: which is the first, and in the low 3
 // bits how many. None: there are two boxes in it, the next one, which is the lower one along that side, and the one that `items` names.
 struct Inside { float3 low; uint outer; float3 high; uint items; uint one; float apart; };
-struct Plain { Point* points; uint* corners; Inside* boxes; uint boxes_many; uint spare; };
+struct Plain { Point* points; uint* corners; Inside* boxes; float* columns; uint boxes_many, columns_many; };
 static const uint NO_UP = 0x80008000;
 
 public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= DOTS; }
@@ -251,7 +251,8 @@ public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float f
 }
 
 // The place where a ray met one of them: what Touched in forms.slang holds.
-public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off)
+// `part`: how much each corner counts.
+public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part)
 {
     Thing t = thing_at(s, met.thing, a.time);
     Form* f = s.forms + t.form;
@@ -271,12 +272,14 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
         float r = length(up);
         up = r > 0.0 ? up / r : -a.way;
         own = inward(t, at - t.at);
+        float3 along = w.b - w.a;
+        float share = saturate(dot(middle - w.a, along) / max(dot(along, along), 1.0e-30));
+        part = { 1.0 - share, share, 0.0 };
         off = 0.1 * r + rough;
         return;
     }
     Entered e = entered(t, f, a, 0.0);
     float far;
-    float3 part;
     meet_triangle(m, met.box, e.from, slanted(e.way), far, part);
     if (!is_sound(part)) part = 1.0 / 3.0;
     Point p[3] = { m.points[m.corners[3 * met.box]], m.points[m.corners[3 * met.box + 1]], m.points[m.corners[3 * met.box + 2]] };
@@ -317,4 +320,15 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     }
     off = (4.0e-3 / t.least + rough) / max(dot(up, flat_), 0.1) + max(lift, 0.0);
     up *= outer;
+}
+
+// What the corners say that a ray met there: `many` columns of three numbers at the first of them, and then at the next.
+public float* columns_at(Shapes* s, uint form, uint box, out uint many)
+{
+    Form* f = s.forms + form;
+    many = 0;
+    if (!is_plain(f.kind)) return nullptr;
+    Plain* m = (Plain*)f.data;
+    many = m.columns_many;
+    return m.columns + (f.kind == TRIANGLES ? 3 : f.kind == LINES ? 2 : 1) * 3 * many * box;
 }

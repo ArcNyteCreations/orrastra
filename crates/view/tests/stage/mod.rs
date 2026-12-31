@@ -12,6 +12,7 @@ use orrastra_core::{Camera, Desk, Urgency};
 use orrastra_geometry::Bench;
 use orrastra_gpu::Turns;
 use orrastra_nodes::{Results, Time};
+use orrastra_render::Subject;
 use orrastra_scene::{Node, Object, Scene, Value, Wire};
 use orrastra_view::{Eye, Parts, Shown, Surfaces, Viewer};
 
@@ -51,6 +52,12 @@ pub fn in_a_job<T: Send + 'static>(desk: &Desk, work: impl FnOnce(&Bench) -> Res
     let after = move |made: Result<T>| send.send(made).unwrap();
     desk.jobs().start("", "Test", Urgency::View, work, after);
     made.recv().unwrap().unwrap()
+}
+
+/// [`Parts::subject`] in a job.
+pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>) -> (Subject, Vec<String>) {
+    let (parts, scene, results) = (parts.clone(), scene.clone(), results.clone());
+    in_a_job(desk, move |bench| parts.subject(&scene, &results, bench))
 }
 
 /// [`Parts::of`] in a job.

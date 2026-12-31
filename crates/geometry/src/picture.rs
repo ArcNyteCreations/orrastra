@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 /// What is outside a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,6 +25,41 @@ pub enum Dots {
     Bytes { all: Vec<[u8; 4]>, screen: bool },
     /// The light itself, or any numbers.
     Reals(Vec<[f32; 4]>),
+}
+
+/// Pictures side by side, each for a square of 1: 1001 at 0, 0, then ten in a row across. Those that aren't there are pink.
+#[derive(Debug)]
+pub struct Tiles(Vec<(u32, Arc<Picture>)>);
+
+/// What stands for a picture that is missing.
+pub const MISSING: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
+
+impl Tiles {
+    /// By their numbers, 1001 to 1100. Others are left out.
+    pub fn new(all: impl IntoIterator<Item = (u32, Arc<Picture>)>) -> Tiles {
+        let all = all
+            .into_iter()
+            .filter(|(number, _)| (1001..=1100).contains(number))
+            .collect::<BTreeMap<_, _>>();
+        Tiles(
+            all.into_iter()
+                .map(|(number, picture)| (number - 1001, picture))
+                .collect(),
+        )
+    }
+
+    /// Each with its place: how far across, and ten times how far up.
+    pub fn all(&self) -> &[(u32, Arc<Picture>)] {
+        &self.0
+    }
+
+    pub fn at(&self, [u, v]: [f32; 2], wrap: Wrap, smooth: bool) -> [f32; 4] {
+        let (x, y) = (u.floor(), v.floor());
+        let there = (0.0..10.0).contains(&x) && (0.0..10.0).contains(&y);
+        let place = if there { x as u32 + 10 * y as u32 } else { u32::MAX };
+        let found = self.0.iter().find(|(at, _)| *at == place);
+        found.map_or(MISSING, |(_, picture)| picture.at([u - x, v - y], wrap, smooth))
+    }
 }
 
 /// The light a screen gives for a color of 0 to 255.
@@ -75,6 +111,12 @@ impl Picture {
             Dots::Bytes { all, .. } => all.iter().any(|d| d[3] < 255),
             Dots::Reals(all) => all.iter().any(|d| d[3] < 1.0),
         }
+    }
+
+    /// All dots as numbers, row after row.
+    pub fn light(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
+        let [wide, high] = self.size().map(|n| n as i64);
+        (0..high).flat_map(move |j| (0..wide).map(move |i| self.dot(i, j, Wrap::Extend)))
     }
 
     fn dot(&self, i: i64, j: i64, wrap: Wrap) -> [f32; 4] {

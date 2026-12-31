@@ -4,10 +4,11 @@
 
 mod formulas;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use orrastra_field::V3;
-use orrastra_geometry::{Formula, Picture};
+use orrastra_geometry::{Formula, Picture, ValueKind};
 
 pub use formulas::KNOWN;
 pub(crate) use formulas::at_a_surface;
@@ -29,6 +30,10 @@ pub struct Material {
     pub hidden_back: bool,
     /// Shadow rays go through it from behind too.
     pub hidden_back_shadows: bool,
+    /// Light comes up on its bumps as it is, though the edge between light and shade is hard then.
+    pub bumps_as_they_are: bool,
+    /// What has the same number counts as one thing where lines are drawn around things by that ([`orrastra_geometry::Rays::Line`]).
+    pub group: u32,
 }
 
 /// Which way of answering light a look is kept to.
@@ -231,6 +236,8 @@ impl Material {
             open_shadows: true,
             hidden_back: false,
             hidden_back_shadows: false,
+            bumps_as_they_are: false,
+            group: 0,
         }
     }
 
@@ -241,6 +248,22 @@ impl Material {
             specular_ior_level: 0.0,
             ..Default::default()
         }))
+    }
+}
+
+/// What a form says at its corners: see [`crate::Form::with_columns`].
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Column {
+    pub name: Arc<str>,
+    /// How many numbers it has at each corner, 4 at most. They come in threes.
+    pub size: usize,
+    /// A way along the surface: it turns with the thing.
+    pub is_way: bool,
+}
+
+impl Column {
+    pub fn threes(&self) -> usize {
+        self.size.div_ceil(3)
     }
 }
 
@@ -350,6 +373,7 @@ pub(crate) mod flags {
     pub const TOON: u32 = 64;
     pub const TOON_SHINE: u32 = 128;
     pub const NO_REFLECTION: u32 = 256;
+    pub const BUMPS_AS_THEY_ARE: u32 = 1024;
     /// Thin, and light goes through. Only for whoever mixes it.
     pub const CLEAR: u32 = 512;
 }
@@ -367,6 +391,7 @@ pub(crate) struct Packed {
     /// Of a mixture.
     pub parts: Vec<Packed>,
     pub cost: u64,
+    pub group: u32,
 }
 
 impl Material {
@@ -380,6 +405,52 @@ impl Material {
     /// Why this material can't be drawn as it says, in words for a person. What is shown for it is [`Material::cannot`].
     pub fn wrong(&self) -> Option<String> {
         self.worded().err()
+    }
+
+    /// All its formulas.
+    fn formulas(&mut self) -> Vec<&mut Formula> {
+        let mut all: Vec<&mut Formula> = self.given.iter_mut().map(|(_, f)| f).collect();
+        if let Some(mixture) = &mut self.mixture {
+            all.extend(mixture.open.iter_mut().chain(&mut mixture.glow));
+            for part in &mut mixture.parts {
+                all.push(&mut part.much);
+                all.extend(part.of.given.iter_mut().map(|(_, f)| f));
+            }
+        }
+        all
+    }
+
+    /// All attributes that its formulas ask for beside those in [`KNOWN`], and how many numbers of each.
+    pub fn asks(&mut self) -> BTreeSet<(Arc<str>, usize)> {
+        let all: Vec<Formula> = self.formulas().into_iter().map(|f| f.clone()).collect();
+        let mut all = Formula::all_attributes(&all);
+        all.retain(|(name, _)| !KNOWN.iter().any(|k| *k.0 == **name));
+        all
+    }
+
+    /// Has the forms it is put on say what these attributes are there: see [`crate::Form::with_columns`]. Of what is more than 16 threes of
+    /// numbers the rest is left out.
+    pub fn reads_columns(&mut self, columns: &[Column]) {
+        let mut firsts = vec![0];
+        columns
+            .iter()
+            .for_each(|c| firsts.push(firsts[firsts.len() - 1] + c.threes()));
+        let read = |name: &Arc<str>, size| {
+            let i = columns.iter().position(|c| c.name == *name && c.size == size)?;
+            if firsts[i + 1] > formulas::COLUMNS_MOST {
+                return None;
+            }
+            let three = |k: usize| {
+                let name = formulas::column(firsts[i] + k, columns[i].is_way);
+                Formula::attribute(&name, ValueKind::Vector, [0.0; 3])
+            };
+            let all: Vec<Formula> = (0..size).map(|k| three(k / 3).pick(k % 3)).collect();
+            Some(Formula::together(&all))
+        };
+        let mut all = self.formulas();
+        let old: Vec<Formula> = all.iter().map(|f| (**f).clone()).collect();
+        let new = Formula::filled_by(&old, read);
+        all.iter_mut().zip(new).for_each(|(to, f)| **to = f);
     }
 
     /// Attributes its formulas read that no surface has here: they count as 0.
@@ -537,6 +608,13 @@ impl Material {
     }
 
     fn with_flags_of_sides(&self, mut packed: Packed) -> Packed {
+        packed.group = self.group;
+        if self.bumps_as_they_are {
+            let parts = packed.parts.iter_mut().map(|p| &mut p.flags);
+            parts
+                .chain([&mut packed.flags])
+                .for_each(|f| *f |= flags::BUMPS_AS_THEY_ARE);
+        }
         for (on, flag) in [
             (self.hidden_back, flags::HIDDEN_BACK),
             (self.hidden_back_shadows, flags::HIDDEN_BACK_SHADOWS),
