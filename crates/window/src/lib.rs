@@ -7,6 +7,7 @@ mod ai;
 mod ai_eyes;
 mod bars;
 mod cameras;
+mod cutting;
 mod dragging;
 pub mod drops;
 mod files;
@@ -225,6 +226,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
@@ -565,6 +567,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
                 added: BTreeMap::new(),
                 ring: orrastra_tools::Ring {

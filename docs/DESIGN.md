@@ -734,7 +734,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Axes that are not an object's own go to the command as a rotation** (`Speaks`), so a step done again does the same after the view was turned or the part is gone.
 - **The work plane is a place in the scene** (`Scene::plane`; none is the floor), and kept ones are under `planes` with an id each. A free move stays in it, and new shapes stand on it.
 - **The arrows and rings** are worked out in `tools/gizmo` from the camera and the same `Hold` as the tool, with no window, and are lines over the picture. What they stand on (`hold_of`) comes from a job, because of thousands of objects it takes long; until then they stay where they were. A drag on one is the tool with its lock already set. A click without a drag leaves the tool running for a typed number.
-- **The active tool** is one value, `Look::tool`, the id of its command, `SHAPE`, `CURSOR` or `TRANSFORM`; none means Select, with which a drag on what is picked moves it. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **The active tool** is one value, `Look::tool`, its id, `SHAPE`, `CURSOR` or `TRANSFORM`; none means Select, with which a drag on what is picked moves it. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
 - **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
   numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
 - **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and
@@ -744,6 +744,18 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What is left alone:** objects that are hidden or can't be picked are not touched by tools in the view, though they may be picked in the list; the person is told how many. Scripts reach them by name.
 - **Lines around things** are put there after the picture is drawn: a thin one around what is picked, a white one twice as thick around the active object, a blue one around what a click would take, a faint one where
   something picked is behind something else. A new hover draws only the lines anew, not the view.
+
+## The cutter
+
+- **A cut is one step, the node `cut`** (`nodes/shapes/cut.rs`): what comes in, less, with or only inside its outline. The way of cutting, the outline and the depth are settings of it, so all can be changed later without other nodes. *Through* is kept as a word: it still goes through when the part gets thicker.
+- **It rides on its face.** `on` names the face as a pick does, with the place where it lay (`Anchor`, now with its axes). The node asks the shape for that face as it is now (`field::stand`) and goes along with what changed since. `stand` leaves out of the shape all that can't hold the face, so 500 cuts before it cost little. A face that is gone leaves the cut
+  where it stood; *Stay Put* does so always. A place on the wall of a pocket is counted from the middle of that pocket's solid, so it goes half the way when the pocket gets deeper.
+- **`draw_cut` takes the outline in the world** and gives each object it reaches a step of its own, in the space of that object, at the end of its steps. Objects that share a shape are cut once. A depth below 0 turns a cut into something put on.
+- **Five tools give that one command** (`tools::Tool::id`, `always`): one for each outline. The hand draws, then sets the depth. The other lengths are numbers with a key (`Number::key`): the key gives them to the hand and gives the hand back. A point by point outline takes clicks in place of numbers (`Follows::Drawn`, `tools/outline.rs`).
+- **Where it will lie is seen before the press** (`window/cutting.rs`): a job finds the face under the pointer and its axes, and a press waits for the answer of its own place. While it is drawn it lands only on what was there before it: the cut would else land on itself.
+- **The picture comes the short way** also for a step that the drag makes: once the view has the new step, only its settings change (`window/sooner.rs`). With several objects it goes the long way.
+- **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
+- **A drawn outline with round corners** is the line pushed outward by the corner's size. The card does so too (`solid` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside* still goes through a mesh.
 
 ## Brushes and strokes
 

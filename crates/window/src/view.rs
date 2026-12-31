@@ -22,6 +22,7 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
         at: seen_at(view, at),
         steps: ui.input.ctrl,
         fine: ui.input.shift,
+        middle: ui.input.alt,
     }
 }
 
@@ -129,6 +130,9 @@ impl Inside {
                 if asks && menu && !dragged && self.dropper.is_none() {
                     self.menu_under(ui, *area, parts);
                 }
+                if !dragged && self.cuts(ui, *area, &touch, parts) {
+                    return;
+                }
                 if !dragged {
                     self.pick(ui, *area, &touch, parts);
                 }
@@ -152,6 +156,7 @@ impl Inside {
             }
             let lies_in_it = |ui: &mut Ui| {
                 self.camera_frame(ui, i, *area);
+                self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);

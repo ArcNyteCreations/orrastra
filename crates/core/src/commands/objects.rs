@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
-use orrastra_scene::{Constraint, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, object_setting};
+use orrastra_scene::{
+    Constraint, Kind, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, object_setting,
+};
 
 use super::{
     Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
@@ -323,6 +325,16 @@ pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name
         fresh.push(old);
     }
     for old in fresh {
+        // what hangs on a face of a step hangs on the copy of that step
+        let mut node = edit.bare_node(&copies[&old])?;
+        let renamed = node.with_ids(copies);
+        let settings = edit.state.scene.kind(&node).into_iter().flat_map(|k| &k.settings);
+        let parts = settings.filter(|s| matches!(s.kind, Kind::Parts));
+        let parts = parts.filter_map(|s| Some((s.id.clone(), renamed.setting(&s.id)?.clone())));
+        for (name, value) in parts.collect::<Vec<_>>() {
+            node.set(&name, value);
+        }
+        edit.put_bare_node(&copies[&old], node);
         let wires: Vec<_> = edit.state.scene.wires_in(&old).cloned().collect();
         for w in wires {
             let from = copies.get(&w.from).unwrap_or(&w.from); // or it is lost
