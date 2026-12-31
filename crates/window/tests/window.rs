@@ -3,11 +3,12 @@
 
 mod stage;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::command;
 use orrastra_nodes::Time;
-use orrastra_scene::{Kind, Name, Value, kind};
+use orrastra_scene::{How, Kind, Name, Scene, Value, Wire, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Event};
 use orrastra_view::Parts;
@@ -172,6 +173,10 @@ fn another_scene_takes_no_unsaved_work_away() {
 
     // What is still being typed is part of the work, for saving and for closing.
     s.click_on("Radius");
+    // a real keyboard tells of Ctrl and Shift going down before the A
+    s.key("Ctrl+Control");
+    s.key("Ctrl+Shift+Shift");
+    s.key("Ctrl+CapsLock");
     s.key("Ctrl+A");
     s.write("0.3");
     s.key("Ctrl+S");
@@ -930,28 +935,30 @@ fn a_whole_transform_goes_to_another_object() {
 fn nothing_blinks_when_objects_change_their_shape() {
     let mut s = Stage::new();
     let tools = [
-        ("make_single_user", "duplicate_linked", 2),
-        ("apply_rotation_scale", "duplicate", 2),
-        ("cut", "duplicate", 1),
-        ("join", "duplicate", 1),
+        ("cube", "make_single_user", "duplicate_linked", 2),
+        ("cube", "apply_rotation_scale", "duplicate", 2),
+        ("cube", "cut", "duplicate", 1),
+        ("cube", "join", "duplicate", 1),
+        ("sphere", "apply_rotation_scale", "duplicate", 2), // which gets a mesh by it
     ];
-    for (tool, twice, left) in tools {
+    for (shape, tool, twice, left) in tools {
         // A machine that is busy with something else may take longer than the view holds still. It is so every time only when
         // it is our mistake.
-        let tries = [0; 3].map(|_| pictures_after(&mut s, tool, twice));
+        let tries = [0; 3].map(|_| pictures_after(&mut s, shape, tool, twice));
         assert!(tries.iter().all(|t| t.last().unwrap().0 == left), "{tool}: {tries:?}");
         assert!(tries.iter().any(|t| t.len() <= 2), "{tool}: {tries:?}");
     }
 }
 
 /// How many objects the view shows after a tool and how wide they are together, in millimeters, each time that changes.
-fn pictures_after(s: &mut Stage, tool: &str, twice: &str) -> Vec<(usize, Option<i64>)> {
+fn pictures_after(s: &mut Stage, shape: &str, tool: &str, twice: &str) -> Vec<(usize, Option<i64>)> {
     s.window.desk().run("new_scene", []);
     s.until(|n| n.scene.objects().is_empty());
-    s.window.desk().run("add_cube", []);
+    s.window.desk().run(&format!("add_{shape}"), []);
     s.window.desk().run(twice, []);
     s.window.desk().run("move", [("by", [0.5, 0.0, 0.5].into())]);
-    s.window.desk().run("scale", [("by", [1.5, 1.5, 1.5].into())]);
+    let uneven = if shape == "cube" { 1.5 } else { 0.8 };
+    s.window.desk().run("scale", [("by", [1.5, 1.5, uneven].into())]);
     s.window.desk().run("select_all", []);
     s.until(|n| n.picked.len() == 2);
     let before = s.now().version;
@@ -1054,4 +1061,68 @@ fn typed_at(s: &mut Stage, field: &str, text: &str) {
     s.write(text);
     s.key("Return");
     s.until(|_| true);
+}
+
+/// A cone balances a quarter of the way up, and nothing moves when its origin goes there.
+#[test]
+fn an_origin_goes_to_the_center_of_mass() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cone", []);
+    s.until(|n| n.picked.len() == 1);
+    let cone = s.now().picked[0].clone();
+    let began = Instant::now();
+    while s.step(vec![]).shown().is_none_or(|shown| shown.parts.all.is_empty()) {
+        assert!(began.elapsed() < Duration::from_secs(30), "it doesn't show");
+    }
+    let place = |s: &Stage| {
+        let scene = &s.now().scene;
+        orrastra_nodes::places(scene, Time::first(scene)).world(&cone).unwrap()
+    };
+    let before = place(&s);
+    s.window.desk().run("origin_to_volume", []);
+    s.until(|n| n.scene.objects().get(&cone).unwrap().transform().origin[2] < -0.1);
+    assert!(place(&s).same(&before, 1.0));
+}
+
+/// The mesh of such a shape is made after the shape. The next frame must not take its turn, or it would stand still.
+#[test]
+fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
+    // so many that their meshes take longer than a frame
+    let many = 0..12;
+    let node = |i| format!(r#""leans{i}": {{"type": "field_stretch", "action": "lean"}}"#);
+    let object = |i| format!(r#""leaner{i}": {{"node": "leans{i}", "action": "walk"}}"#);
+    let all = |one: &dyn Fn(i32) -> String| many.clone().map(one).collect::<Vec<_>>().join(", ");
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"box": {"type": "field_box"}, NODES},
+        "objects": {OBJECTS},
+        "actions": {
+            "walk": {"channels": {"location.x": [[0, 0], [240, 1]]}},
+            "lean": {"channels": {"shear.x": [[0, 0.1], [240, 1]]}}}}}"#;
+    let mut scene = Scene::read(&text.replace("NODES", &all(&node)).replace("OBJECTS", &all(&object))).unwrap();
+    for i in many.clone() {
+        scene.add_wire(Wire::new("box", "field", &format!("leans{i}"), "field"));
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("leans.orrastra");
+    orrastra_scene::save(&scene, &path, How::default()).unwrap();
+    let mut s = Stage::new();
+    s.window.desk().open_now(&path).unwrap();
+    s.until(|n| n.scene.objects().len() == 12);
+    s.window.look().plays = true;
+    let (began, mut seen) = (Instant::now(), vec![]);
+    while seen.len() < 3 {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "it stands still after {} shapes",
+            seen.len()
+        );
+        let shape = s
+            .step(vec![])
+            .shown()
+            .and_then(|shown| Some(shown.parts.all.first()?.shape.clone()));
+        if let Some(shape) = shape.filter(|shape| seen.last().is_none_or(|last| !Arc::ptr_eq(last, shape))) {
+            seen.push(shape);
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
 }

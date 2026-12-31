@@ -2,10 +2,10 @@
 //! The nodes that move things in the course of time without keys.
 
 use anyhow::Result;
-use orrastra_field::{Shape, ShapeKind};
+use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::copies::both;
 use orrastra_geometry::{Domain, Formula, ValueKind};
-use orrastra_scene::{Matrix, Order, Rotation, V3, Value, held_frame, motion};
+use orrastra_scene::{Matrix, V3, Value, flipped, held_frame, motion};
 
 use crate::points::with_turns;
 use crate::{Call, Data, NodeCode, Reads, Sort, Time};
@@ -13,18 +13,17 @@ use crate::{Call, Data, NodeCode, Reads, Sort, Time};
 pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         of: "field_move",
-        version: 1,
-        reads: &[Reads::Motion],
+        version: 2,
+        reads: &[Reads::Id, Reads::Motion],
         sort: Sort::Quick,
         work: |call| {
             let (of, there) = (call.shape("field")?, taken(call, 0.0));
-            let kind = ShapeKind::Placed {
+            let spot = Spot {
                 at: there.at,
-                degrees: Rotation::Euler(Order::XYZ, [0.0; 3]).with(&there.turn).degrees().1,
                 size: 1.0,
-                of,
+                axes: flipped(&there.turn),
             };
-            Ok(vec![Data::Field(Shape::new(kind, false))])
+            Ok(vec![Data::Field(Shape::new(ShapeKind::Placed(spot, of), call.id()))])
         },
     },
     NodeCode {

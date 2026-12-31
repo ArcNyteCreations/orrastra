@@ -13,6 +13,7 @@ mod history;
 mod keys;
 mod nodes;
 mod objects;
+mod origins;
 mod panels;
 mod parents;
 mod places;
@@ -522,6 +523,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         panels::list(),
         objects::list(),
         places::list(),
+        origins::list(),
         parents::list(),
         constraints::list(),
         keys::list(),

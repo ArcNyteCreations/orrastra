@@ -39,6 +39,7 @@ pub(crate) enum How {
         settings: Vec<Value>,
         muted: bool,
         time: Option<Time>,
+        id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
         /// For a type that has what comes before it worked out itself.
@@ -367,9 +368,10 @@ impl Plan {
                     let frame = [frames.from, frames.to].into_iter().find(|f| f.is_finite());
                     time = Some(now.at(frame.unwrap_or(now.frame)));
                 }
-                Reads::TimeUnless0(_) | Reads::File(_) => {}
+                Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) => {}
             }
         }
+        let id = (!muted && code.reads.contains(&Reads::Id)).then(|| name.clone());
         let mut files = vec![];
         let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
@@ -404,6 +406,9 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
+        if let Some(id) = &id {
+            key.text(id);
+        }
         if by_wire {
             // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
             static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
@@ -433,6 +438,7 @@ impl Plan {
             settings,
             muted,
             time,
+            id,
             frame: now.frame,
             files,
             within: within.then(|| {

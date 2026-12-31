@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Transform, Turn, V3, Value, after,
-    flipped, kind, neat, turned,
+    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
+    after, flipped, kind, neat, stretch_of, turned,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -253,7 +253,7 @@ pub(super) fn orientation() -> Setting {
     one_of("orientation", "Orientation", help, &["GLOBAL", "LOCAL"])
 }
 
-fn bake() -> Setting {
+pub(super) fn bake() -> Setting {
     let help = "Where keys can't simply be moved along, make one for each frame";
     switch("bake_keys", "A Key on Each Frame", help)
 }
@@ -560,7 +560,9 @@ fn middle(edit: &Edit, id: &Name) -> Result<V3> {
     let (label, object) = (edit.label(id), edit.object(id)?);
     let node = object.node().ok_or_else(|| anyhow!("{label} has no shape"))?;
     let (low, high) = edit.state.scene.bounds(node).ok_or_else(|| {
-        anyhow!("The middle of {label} can't be told yet: Orrastra doesn't work out this kind of shape")
+        anyhow!(
+            "The box around {label} isn't known before its shape is worked out. Use Origin to Center of Mass (Volume)"
+        )
     })?;
     Ok(std::array::from_fn(|i| neat((low[i] + high[i]) / 2.0)))
 }
@@ -650,10 +652,11 @@ fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// The output of a node that gives a solid.
+/// The output of a node that gives a shape: a solid, or points and faces.
 fn carries(edit: &Edit, node: &Name) -> Result<Name> {
     let kind = kind(&edit.node(node)?.kind);
-    let out = kind.and_then(|k| k.outputs.iter().find(|o| *o.carries == *"field"));
+    let shape = |o: &&Socket| ["field", "geometry"].contains(&&*o.carries);
+    let out = kind.and_then(|k| k.outputs.iter().find(shape));
     out.map(|o| o.id.clone())
         .ok_or_else(|| anyhow!("Orrastra can't change this kind of shape yet"))
 }
@@ -729,19 +732,28 @@ pub(super) fn put_shape(edit: &mut Edit, node: &Name, out: &Name, way: &Matrix, 
     if edit.state.scene.wires_out(node).next().is_none() && into_solid(edit, node, way)? {
         return Ok((node.clone(), out.clone()));
     }
-    let flat = || anyhow!("{label} has a scale of zero");
-    let (rotation, scale, slant) = way.apart().ok_or_else(flat)?;
+    let (rotation, scale, shear) = stretch_of(&way.turn).ok_or_else(|| anyhow!("{label} has a scale of zero"))?;
+    let straight = shear.iter().all(|x| x.abs() < 1e-9);
+    let is_solid = kind(&whole.kind).is_some_and(|k| k.outputs.iter().any(|o| o.id == *out && *o.carries == *"field"));
+    let (step, size, through) = match is_solid {
+        true if straight && even(scale) && scale[0] > 0.0 => ("field_transform", neat(scale[0]).into(), "field"),
+        true => ("field_stretch", scale.map(neat).into(), "field"),
+        false => ("transform_geometry", scale.map(neat).into(), "geometry"),
+    };
     ensure!(
-        even(scale) && scale[0] > 0.0 && is_straight(&slant),
-        "{label} is stretched or mirrored in a way its shape can't take in yet"
+        is_solid || straight,
+        "{label} leans in a way its points can't take in yet"
     );
     let [x, y] = whole.at();
-    let after = edit.add_node("field_transform", [x + 220.0, y])?;
+    let after = edit.add_node(step, [x + 220.0, y])?;
     edit.set(&after, "translate", way.at.map(neat).into())?;
     edit.set(&after, "rotate", degrees(&rotation, [0.0; 3]).into())?;
-    edit.set(&after, "scale", neat(scale[0]).into())?;
-    edit.connect(node, out, &after, "field")?;
-    Ok((after, "field".into()))
+    edit.set(&after, "scale", size)?;
+    if step == "field_stretch" {
+        edit.set(&after, "shear", shear.map(neat).into())?;
+    }
+    edit.connect(node, out, &after, through)?;
+    Ok((after, through.into()))
 }
 
 fn even(s: V3) -> bool {

@@ -5,11 +5,14 @@
 
 mod body;
 mod crowd;
+mod making;
 mod mesh;
 mod parts;
 mod pick;
+mod surfaces;
 mod viewer;
 
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
 pub use pick::Region;
+pub use surfaces::Surfaces;
 pub use viewer::{Eye, Shown, Viewer};

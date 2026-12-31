@@ -76,7 +76,7 @@ impl Inside {
         let (version, asked, _) = &self.wanted;
         let waits = self.look.plays
             && *version == self.now.version
-            && self.parts.get().of != (*version, *asked)
+            && !self.parts.get().shows(*version, *asked)
             && self.clock.asked.elapsed() < 2 * HOLD;
         if waits { *asked } else { self.time() }
     }
