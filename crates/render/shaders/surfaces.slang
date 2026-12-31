@@ -10,7 +10,7 @@ struct Question
     float wide;
     uint material, inside;
     float2 u;
-    float which;
+    float which, pick;
 };
 
 struct Answer
@@ -37,6 +37,7 @@ void ask(uint i : SV_DispatchThreadID)
     spot.eye = q.eye;
     spot.wide = q.wide;
     spot.seen = true;
+    spot.pick = q.pick;
     spot.material = q.material;
     Surface m = surface_at(&s.shapes, s.materials, spot);
     Light light = gives(m, spot, q.to);

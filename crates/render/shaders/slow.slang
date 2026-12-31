@@ -11,6 +11,7 @@ import forms;
 import walk;
 import bounce;
 import engine;
+import values;
 
 [[vk::push_constant]] Told told;
 
@@ -20,6 +21,7 @@ static const uint BOXES = 512, SOLIDS = 8 * MARCH_SOLIDS;    // of one ray in on
 void slow(uint i : SV_DispatchThreadID)
 {
     Engine* e = told.engine;
+    seen_by = &e.view;
     if (i >= e.counts.slow_many) return;
     Subject* s = &e.subject;
     uint path = e.slow[in_ring(e, e.counts.slow_from + i)];
@@ -38,7 +40,7 @@ void slow(uint i : SV_DispatchThreadID)
         if (goes)
         {
             float3 light = r.light;
-            goes = goes_through(s, a, met, light);
+            goes = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
             r.light = light;
             r.from = a.from;
             r.far = a.far;

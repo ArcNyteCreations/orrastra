@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk, Preferences, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::Time;
 use orrastra_scene::{Node, Object, Value, Wire};
-use orrastra_store::CardMemory;
+use orrastra_store::{CardMemory, Short};
 use orrastra_view::{Parts, Shown, Surfaces, Viewer};
 use stage::{in_a_job, made, of, pixels, seen, wired};
 
@@ -95,6 +95,7 @@ fn it_looks_the_same_with_little_room() {
         assert!(others < 0.005, "{others} of the picture differs at {distance} m");
         let used = room.use_now();
         assert!(used.taken <= ROOM && used.left_out == 0, "{used:?}");
+        assert!(used.coarse > 1.0 && used.short == Short::Limit, "{used:?}");
         assert_eq!(desk.card_memory().use_now().coarse, 1.0);
         before.push(few);
     }

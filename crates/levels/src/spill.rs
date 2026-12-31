@@ -16,6 +16,9 @@ pub(crate) const HEAP: u64 = 1 << 16;
 /// Cells along each side of all, as a power of two.
 const SIDES: u32 = 7;
 
+/// About so many bytes a worker holds while it sorts a block of rows.
+const HOLDS: u64 = 16 << 20;
+
 /// Things that lie together, a part of them in each block.
 pub(crate) type Heap = Vec<Block>;
 
@@ -62,7 +65,7 @@ pub(crate) fn heaps<T: Pod + Send>(
     }
     let many = heap as usize + 1;
     let store = bench.store.clone();
-    let found = bench.job.share(blocks, move |i| {
+    let found = bench.job.share_holding(HOLDS, blocks, move |i| {
         let mut heaps = BTreeMap::<u32, Vec<T>>::new();
         each(i, &mut |at, thing| {
             let (heap, parts) = of[&cell(at)];

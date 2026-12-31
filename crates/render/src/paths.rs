@@ -17,7 +17,7 @@ pub(crate) use shared;
 
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
-pub(crate) const SHADOW_RAY: u64 = 68;
+pub(crate) const SHADOW_RAY: u64 = 72;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -41,6 +41,7 @@ shared!(ThingOnCard {
     form: u32,
     material: u32,
     id: u32,
+    object: u32,
 });
 
 shared!(Page {
@@ -55,15 +56,35 @@ shared!(
     /// What a [`crate::material::Packed`] is on the card.
     MaterialOnCard {
         values: u64,
-        instructions: u64,
+        words: u64,
         /// Only those that say how open it is.
         open: u64,
-        values_many: u32,
-        instructions_many: u32,
+        pictures: u64,
+        words_many: u32,
         open_many: u32,
         flags: u32,
+        /// Of its parts.
+        first: u32,
     }
 );
+
+shared!(ObjectOnCard {
+    back: [[f32; 4]; 3],
+    rows: [[f32; 4]; 3],
+    low: V3,
+    index: f32,
+    size: V3,
+    random: f32,
+    color: [f32; 4],
+});
+
+shared!(PictureOnCard {
+    dots: u64,
+    wide: u32,
+    high: u32,
+    kind: u32,
+    spare: u32,
+});
 
 shared!(SubjectOnCard {
     shapes: ShapesOnCard,
@@ -89,6 +110,8 @@ shared!(MaterialsOnCard {
     all: u64,
     /// [`crate::tables`].
     tables: u64,
+    /// [`ObjectOnCard`].
+    objects: u64,
 });
 
 shared!(LightsOnCard {

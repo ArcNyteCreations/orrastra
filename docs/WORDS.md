@@ -65,6 +65,10 @@ wrong way costs a reader more than no name at all.
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
 | target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| crossing | A target: where an edge goes through a mirror of its shape or the work plane | Two crossing outlines |
+| laid, `Landing::laid`, `Snapping::laid` | Taken to where it lies in the work plane | |
+| side, `tools::plane::Side` | A picked point, edge or face as a work plane goes by it | `field`'s side of a solid |
+| drop, `view::Fall` | Things go one way until they rest on something: `Faller` is what goes together, `Rest` how far, `Toward` which way | Dropping a file or a card with the mouse |
 | base, `core::Base` | What of the moved thing lands | |
 | axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
 | gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
@@ -108,6 +112,8 @@ wrong way costs a reader more than no name at all.
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
+| held, `Budget::held` | All memory that counts in the budget: blocks, shares and what is beside them | `History::marks`: a scene that is held |
+| short, `store::Short` | Why the view shows less detail: the limit, the card, or so that it stays quick | |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
@@ -254,9 +260,12 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
-| `render::Instructions`, `Slot`, `Noise` | The nodes of a material as a list that fixed programs read; one of the 256 places for a number that the list and the look share; one kind of noise in it |
 | `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender |
 | in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |
+| `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
+| `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |
+| `render::Object` | What nodes can ask of the object a thing belongs to |
+| `nodes::Shader`, `Part`, `Lobe` | What a wire between shader nodes carries, before the picture engine knows of it |
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
 | in `render/shaders`: `Asks`, `Sent` | The lamp a path asks, its light divided by the chance of that; the way to a place on one given lamp |

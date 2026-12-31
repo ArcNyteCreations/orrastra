@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
-    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, Scene, Setting, Socket, Transform, Turn, V3, Value,
-    after, flipped, neat, plus, sized, stretch_of, turned, unit, way,
+    Delta, Kind, Matrix, Name, Object, Order, Range, Rotation, STILL, Scene, Setting, Socket, Transform, Turn, V3,
+    Value, after, flipped, neat, onto, plus, sized, stretch_of, turned, unit, way,
 };
 
 use super::{Args, Command, PICKED, Run, Where, maybe, new, objects, one_of, parents, plain, switch, three};
@@ -409,29 +409,10 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
         let turn = onto(own.map(|row| row[2]), facing);
         let from = base.map_or([0.0; 3], |base| less(at, base));
         let turned = less(way(&turn, from), from);
-        held += usize::from(turn_by(edit, &id, &turn, Numbers::Any, plus(by, turned))?);
+        held += usize::from(turn_and_shift(edit, &id, &turn, plus(by, turned))?);
     }
     say_held(edit, held);
     Ok(())
-}
-
-/// The shortest turn from one way to another, both of length 1.
-fn onto(from: V3, to: V3) -> Turn {
-    let across =
-        |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
-    let half = unit(plus(from, to)).unwrap_or_else(|| {
-        // half a turn, about any way across
-        let least = (0..3)
-            .min_by(|a, b| from[*a].abs().total_cmp(&from[*b].abs()))
-            .unwrap_or(0);
-        let one = std::array::from_fn(|i| f64::from(u8::from(i == least)));
-        unit(across(from, one)).unwrap_or(from)
-    });
-    // two mirrors make a turn: across the first way, then across the one halfway
-    let mirror = |n: V3| -> Turn {
-        std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == c)) - 2.0 * n[r] * n[c]))
-    };
-    after(&mirror(half), &mirror(from))
 }
 
 /// The axes an object's own numbers go along, in the world.
@@ -523,6 +504,14 @@ enum Numbers {
     /// With these degrees about the world's axes added, as they were typed where that can be.
     On(V3),
     These(Rotation),
+}
+
+/// Turns an object about its origin and moves it, both in the world, its numbers as they come. True when a lock held it back.
+pub(super) fn turn_and_shift(edit: &mut Edit, id: &Name, turn: &Turn, by: V3) -> Result<bool> {
+    if *turn == STILL {
+        return shift(edit, id, by, |t| t);
+    }
+    turn_by(edit, id, turn, Numbers::Any, by)
 }
 
 /// Turns an object about its origin and moves it, both in the world. True when a lock held it back.

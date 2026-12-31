@@ -2947,6 +2947,7 @@ dependencies = [
  "exr",
  "orrastra-color",
  "orrastra-field",
+ "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-slang",
  "png",
@@ -3016,6 +3017,7 @@ name = "orrastra-view"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "bytemuck",
  "orrastra-core",
  "orrastra-cutting",

@@ -33,10 +33,12 @@ fn floor(lamps: Vec<Lamp>) -> Subject {
             place: within(&upright([0.0; 3], 0.1), &own[0]),
             material: 0,
             id: 0,
+            object: 0,
         }],
         materials: vec![Material::plain([COLOR; 3])],
         lamps,
         sky: [0.0; 3],
+        ..Default::default()
     }
 }
 

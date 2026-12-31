@@ -25,6 +25,7 @@ fn closed(open: &Subject) -> Subject {
             place: within(&upright([0.0, 0.0, 4.0], 0.0625), &own[0]),
             material: 0,
             id: u32::MAX - 1,
+            object: 0,
         });
     }
     all

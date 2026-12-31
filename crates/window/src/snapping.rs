@@ -8,13 +8,17 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use orrastra_core::{Aim, Ask, CURSOR, Camera, Target, Targets};
-use orrastra_field::Shape;
-use orrastra_scene::{Name, Rotation, STILL, Scene, Turn, V3, flipped, minus, neat, turned, unit, way};
-use orrastra_tools::{Found, Landing, Search};
+use orrastra_field::{Shape, Standing};
+use orrastra_nodes::Anchor;
+use orrastra_scene::{Name, Rotation, Scene, Turn, V3, across, dot, flipped, minus, neat, plus, turned, unit, way};
+use orrastra_tools::plane::{Side, axes, by_parts};
+use orrastra_tools::{Found, Landing, Plane, Search};
 use orrastra_ui::{Button, Color, Cursor, Face, Quad, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
+use crate::dragging::dots;
+use crate::grab::Twins;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::picking::Spot;
 
@@ -54,11 +58,18 @@ pub(crate) struct Snaps {
     /// Middles and centers of what the pointer went over, for as long as the view stays: from elsewhere the thing itself can hide them.
     known: Vec<Landing>,
     seen: Option<Camera>,
+    /// The work plane that edges were looked for on.
+    crossed: Option<(V3, V3)>,
     /// What the next click would land on, when no tool runs.
     shown: Option<Landing>,
     /// A press that places something, until the button is let go of and what is under it is known.
     placing: Option<Placing>,
+    /// The work plane by what is picked, once that is worked out, and whether the view then looks onto it.
+    laying: Option<(bool, Receiver<Laid>)>,
 }
+
+/// A work plane, or why there is none.
+type Laid = Result<(V3, Turn), String>;
 
 struct Placing {
     what: Placed,
@@ -76,6 +87,7 @@ enum Placed {
     Cursor,
     Pivot,
     Plane,
+    PlaneFacing,
 }
 
 struct Answer {
@@ -109,6 +121,30 @@ impl Spot {
             reach: REACH,
             to: seeks.to,
             from: seeks.from,
+            planes: &[],
+        };
+        let work_plane = scene
+            .plane()
+            .map(|(at, degrees)| (at, turned(degrees).map(|row| row[2])));
+        let crosses = seeks.to.has(Target::Crossing);
+        // where edges can go through something: the mirrors of the shape itself, and the work plane
+        let planes_of = |part: &Part| -> Vec<Plane> {
+            let label = scene.label(&part.object);
+            let square = flipped(&part.back.turn);
+            let mirrors = part.shape.shape().map(|shape| shape.mirrors()).unwrap_or_default();
+            let mirrors = mirrors.into_iter().filter_map(|[at, out]| {
+                Some(Plane {
+                    at: part.place.point(at),
+                    out: unit(way(&square, out))?,
+                    says: format!("Edge of {label} at its mirror").into(),
+                })
+            });
+            let work = work_plane.map(|(at, out)| Plane {
+                at,
+                out,
+                says: format!("Edge of {label} at the work plane").into(),
+            });
+            mirrors.chain(work).filter(|_| crosses).collect()
         };
         let counts = |id: &Name| {
             let held = !seeks.held.is_empty() && scene.line(id).iter().any(|(n, _)| seeks.held.contains(*n));
@@ -125,6 +161,11 @@ impl Spot {
         let near = self.near(slack, |part| counts(&part.object));
         let mut all = vec![];
         for part in &near {
+            let planes = planes_of(part);
+            let search = Search {
+                planes: &planes,
+                ..search
+            };
             let Found {
                 near: here,
                 known: more,
@@ -152,12 +193,10 @@ impl Spot {
             let behind = std::array::from_fn(|i| ray[0][i] + ray[1][i] * past);
             if let Some(last) = part.hit(behind, ray[1].map(|x| -x), [0.0; 2]) {
                 let far = 0.5 * (first + past - last);
+                let at = std::array::from_fn(|i| ray[0][i] + ray[1][i] * far);
                 all.push(Landing {
-                    at: std::array::from_fn(|i| ray[0][i] + ray[1][i] * far),
-                    target: Target::Volume,
-                    out: None,
-                    along: None,
                     object: Some(part.object.clone()),
+                    ..Landing::new(Target::Volume, at)
                 });
             }
         }
@@ -168,16 +207,18 @@ impl Spot {
                 .chain(empties)
                 .filter(|(_, at)| search.off(*at).is_some_and(|off| off <= REACH));
             all.extend(near.filter(|(id, _)| counts(id)).map(|(id, at)| Landing {
-                at,
-                target: Target::Origin,
-                out: None,
-                along: None,
                 object: Some(id.clone()),
+                ..Landing::new(Target::Origin, at)
             }));
         }
         let shown: Vec<Landing> = all
             .iter()
-            .filter(|l| matches!(l.target, Target::Middle | Target::Center | Target::FaceMiddle))
+            .filter(|l| {
+                matches!(
+                    l.target,
+                    Target::Middle | Target::Center | Target::FaceMiddle | Target::Crossing
+                )
+            })
             .cloned()
             .collect();
         all.extend(known.into_iter().filter(|k| k.object.as_ref().is_none_or(&counts)));
@@ -220,6 +261,11 @@ impl Inside {
             (self.snaps.have, self.snaps.finds) = (None, None);
             self.snaps.known.clear();
         }
+        let plane = self.now.scene.plane();
+        if std::mem::replace(&mut self.snaps.crossed, plane) != plane {
+            (self.snaps.have, self.snaps.finds) = (None, None);
+            self.snaps.known.retain(|k| k.target != Target::Crossing);
+        }
         let camera = asked.spot.camera;
         if self.snaps.seen.replace(camera) != Some(camera) {
             self.snaps.known.clear();
@@ -253,11 +299,20 @@ impl Inside {
         (landing, fresh)
     }
 
+    /// What was found where it lies in the work plane, when places are to land there.
+    pub(crate) fn onto_work_plane(&self, landing: Landing) -> Landing {
+        match self.now.scene.plane().filter(|_| self.look.handling.snapping.laid) {
+            Some((at, degrees)) => landing.laid(at, turned(degrees).map(|row| row[2])),
+            None => landing,
+        }
+    }
+
     /// For another use: what was found for the last one says nothing.
     pub(crate) fn forget_snaps(&mut self) {
-        let placing = self.snaps.placing.take();
+        let (placing, laying) = (self.snaps.placing.take(), self.snaps.laying.take());
         self.snaps = Snaps {
             placing,
+            laying,
             ..Snaps::default()
         };
     }
@@ -273,6 +328,7 @@ impl Inside {
             _ if by_key => Some(Placed::Cursor),
             (_, Some(Aim::Pivot)) => Some(Placed::Pivot),
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
+            (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
             _ => None,
         };
@@ -321,7 +377,13 @@ impl Inside {
                 since: None,
             });
         }
-        let exact = |t: &(Target, &str)| !matches!(t.0, Target::Square | Target::Volume);
+        // a plane that follows the hand can't go by where edges cross it
+        let lays = matches!(what, Placed::Plane | Placed::PlaneFacing);
+        let exact = |t: &(Target, &str)| match t.0 {
+            Target::Square | Target::Volume => false,
+            Target::Crossing => !lays,
+            _ => true,
+        };
         let to: Vec<Target> = Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect();
         let seeks = Seeks {
             to: Targets::of(&to),
@@ -329,7 +391,10 @@ impl Inside {
             held: Arc::default(),
             among: Among::Others,
         };
-        let (landing, fresh) = self.seek(spot.clone(), seeks);
+        let (mut landing, fresh) = self.seek(spot.clone(), seeks);
+        if what == Placed::Cursor {
+            landing = landing.map(|landing| self.onto_work_plane(landing));
+        }
         self.snaps.shown = landing.clone();
         ui.asks.cursor = Cursor::Hand;
         let Some(mut placing) = self.snaps.placing.take() else {
@@ -369,17 +434,19 @@ impl Inside {
                 self.look.pivot_at = Some(landing.at);
                 return;
             }
-            Placed::Plane => ("set_work_plane", scene.plane()),
+            Placed::Plane | Placed::PlaneFacing => ("set_work_plane", scene.plane()),
             Placed::Cursor => ("set_cursor", scene.cursor()),
         };
         let was = was.unwrap_or_default();
         let (location, rotation) = match landing {
             Some(landing) => {
-                let turn = axes_of(&landing);
-                let degrees = turn.map(|turn| Rotation::of(&turn).map(|x| (x * 1e9).round() / 1e9 + 0.0));
-                (landing.at, degrees.unwrap_or(was.1))
+                let turn = match placing.what {
+                    Placed::PlaneFacing => Some(flipped(&camera.axes())),
+                    _ => axes_of(&landing),
+                };
+                (landing.at, turn.map_or(was.1, |turn| degrees_of(&turn)))
             }
-            None if placing.what == Placed::Plane => {
+            None if matches!(placing.what, Placed::Plane | Placed::PlaneFacing) => {
                 return self
                     .desk
                     .note("Click a face, an edge or a point: the work plane lies there then");
@@ -389,7 +456,6 @@ impl Inside {
                 let (zero, degrees) = scene.plane().unwrap_or_default();
                 let out = turned(degrees).map(|row| row[2]);
                 let [from, along] = camera.ray(at);
-                let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
                 let far = dot(minus(zero, from), out) / dot(along, out);
                 let seen = far > 0.0 && far < 1e3 * camera.distance;
                 let there = match seen {
@@ -409,6 +475,43 @@ impl Inside {
         });
     }
 
+    /// Works out where the work plane lies by the points, edges and faces that are picked.
+    pub(crate) fn lay_by_picks(&mut self, looks: bool, parts: &Parts) {
+        let picked = self.now.parts.clone();
+        let of = |one: &Anchor| {
+            let part = one.object.as_ref().and_then(|id| parts.places.get(id));
+            part.map(|at| (one.clone(), parts.all[*at as usize].clone()))
+        };
+        let all: Vec<_> = picked.iter().filter_map(of).collect();
+        let twins = self.grab.twins.clone();
+        let laid = self.work_out(move |_| {
+            let stands = all.iter().filter_map(|(one, part)| stands(one, part, &twins));
+            Ok(by_parts(&stands.collect::<Vec<_>>()).map_err(str::to_owned))
+        });
+        self.snaps.laying = Some((looks, laid));
+    }
+
+    /// Lays the work plane once that is known.
+    pub(crate) fn lay_plane(&mut self, ui: &mut Ui, view: usize) {
+        let Some((looks, laid)) = self.snaps.laying.take() else {
+            return;
+        };
+        match laid.try_recv() {
+            Ok(Ok((at, turn))) => {
+                let at = at.map(neat);
+                let args = [("location", at.into()), ("rotation", degrees_of(&turn).into())];
+                self.desk.run("set_work_plane", args);
+                if looks {
+                    self.look.views[view].onto_plane(at, &turn);
+                }
+                ui.again(0.0);
+            }
+            Ok(Err(why)) => self.desk.tell(&why, true),
+            Err(TryRecvError::Empty) => self.snaps.laying = Some((looks, laid)),
+            Err(TryRecvError::Disconnected) => {}
+        }
+    }
+
     /// What the next click lands on, and the lines of the work plane.
     pub(crate) fn snap_marks(&self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, grid: f64) {
         let look = &self.look.views[i];
@@ -424,9 +527,12 @@ impl Inside {
             ui.fill(rect(x - 1.5, y - 1.5, 3.0, 3.0), t::CYAN, 1.5);
         }
         if let Some(landing) = &self.snaps.shown {
-            if self.look.aim == Some(Aim::Plane)
-                && let Some(turn) = axes_of(landing)
-            {
+            let turn = match self.look.aim {
+                Some(Aim::Plane) => axes_of(landing),
+                Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
+                _ => None,
+            };
+            if let Some(turn) = turn {
                 let size = 40.0 * 2.0 / f64::from(view.h.max(1.0)) * camera.half_at(landing.at);
                 square_at(ui, view, camera, landing.at, &turn, size);
             }
@@ -438,11 +544,11 @@ impl Inside {
     pub(crate) fn places_says(&self) -> Option<[String; 2]> {
         let what = match self.look.aim {
             Some(Aim::Pivot) => "Pivot",
-            Some(Aim::Plane) => "Work plane",
+            Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
             None if self.look.tool == Some(CURSOR) => "3D cursor",
             None => return None,
         };
-        let on = self.snaps.shown.as_ref().map_or("", |l| name_of(l.target));
+        let on = self.snaps.shown.as_ref().map(name_of).unwrap_or_default();
         let keys = match self.look.aim {
             Some(_) => "Click: put it there   Escape: leave it",
             None => "Click or drag: put it there   Escape: done",
@@ -453,41 +559,53 @@ impl Inside {
 
 /// The axes of a place that lies on something, by columns: Z out of it, X along its edge or side. None in the air.
 pub(crate) fn axes_of(landing: &Landing) -> Option<Turn> {
-    let z = landing.out?;
-    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
-    let flat = |v: V3| {
-        let off = dot(v, z);
-        unit(std::array::from_fn(|i| v[i] - z[i] * off)).filter(|_| off.abs() < 0.99)
-    };
-    let mut x = landing
-        .along
-        .and_then(flat)
-        .or_else(|| STILL.into_iter().find_map(flat))?;
-    // the same way round however the edge was found: to the right rather than to the left
-    let most = (0..3).max_by(|a, b| x[*a].abs().total_cmp(&x[*b].abs()))?;
-    if x[most] < 0.0 {
-        x = x.map(|v| -v);
-    }
-    let y = [
-        z[1] * x[2] - z[2] * x[1],
-        z[2] * x[0] - z[0] * x[2],
-        z[0] * x[1] - z[1] * x[0],
-    ];
-    Some(flipped(&[x, y, z]))
+    axes(landing.out?, landing.along)
 }
 
-pub(crate) fn name_of(target: Target) -> &'static str {
-    match target {
+fn degrees_of(turn: &Turn) -> V3 {
+    Rotation::of(turn).map(|x| (x * 1e9).round() / 1e9 + 0.0)
+}
+
+/// Where a picked point, edge or face is in the world. None when it is gone.
+fn stands(one: &Anchor, part: &Part, twins: &Twins) -> Option<Side> {
+    let shape = part.shape.shape()?;
+    let reached = match twins.with(shape, |twin| twin.stands(&one.handle, one.on, one.rest)) {
+        Standing::Here(reached) => *reached,
+        Standing::Several(mut all) => all.swap_remove(0),
+        Standing::Covered(_) | Standing::Gone(_) => return None,
+    };
+    let square = flipped(&part.back.turn);
+    let sum = reached.out.iter().fold([0.0; 3], |sum, n| plus(sum, *n));
+    let along = match reached.out[..] {
+        [a, b] => Some(across(a, b)),
+        [n] => reached.axes.into_iter().find(|v| dot(*v, n).abs() < 0.5),
+        _ => None,
+    };
+    Some(Side {
+        kind: one.handle.kind,
+        at: part.place.point(reached.at),
+        out: unit(way(&square, sum)),
+        along: along.and_then(|v| unit(part.place.way(v))),
+    })
+}
+
+pub(crate) fn name_of(landing: &Landing) -> String {
+    if let Some(says) = &landing.says {
+        return says.to_string();
+    }
+    let name = match landing.target {
         Target::Point => "Point",
         Target::Middle => "Middle of the edge",
         Target::Center => "Center",
         Target::FaceMiddle => "Middle of the face",
+        Target::Crossing => "Crossing",
         Target::Origin => "Origin",
         Target::Square => "Square to the edge",
         Target::Edge => "On the edge",
         Target::Volume => "Halfway through",
         Target::Face => "On the face",
-    }
+    };
+    name.into()
 }
 
 /// Another sign for each kind of place, and what it is in words.
@@ -499,6 +617,13 @@ pub(crate) fn landing_mark(ui: &mut Ui, view: Rect, camera: &Camera, landing: &L
         let one = Quad::plain(ui.px(rect(x - r, y - r, 2.0 * r, 2.0 * r)), Color::NONE).round(ui.at(r));
         ui.quad(one.border(color, ui.at(2.0)));
     };
+    // from the target to where that lies in the work plane
+    if let Some(ends) = landing.beside.map(|from| [from, landing.at])
+        && let Some([a, b]) = line_on_screen(camera, view, ends)
+    {
+        dots(ui, a, b, t::CYAN);
+        ui.fill(rect(a[0] - 2.5, a[1] - 2.5, 5.0, 5.0), t::CYAN, 2.5);
+    }
     // dark below, so that it shows on anything
     for (wide, color) in [(4.5, t::APP.thin(0.7)), (2.0, t::CYAN)] {
         let lines = |ui: &mut Ui, points: &[[f32; 2]], closed: bool| {
@@ -512,6 +637,11 @@ pub(crate) fn landing_mark(ui: &mut Ui, view: Rect, camera: &Camera, landing: &L
             Target::Middle => lines(ui, &[[0.0, -7.0], [7.0, 5.0], [-7.0, 5.0]], true),
             Target::Origin | Target::FaceMiddle => {
                 lines(ui, &[[0.0, -7.0], [7.0, 0.0], [0.0, 7.0], [-7.0, 0.0]], true);
+            }
+            Target::Crossing => {
+                lines(ui, &[[-7.0, 0.0], [7.0, 0.0]], false);
+                lines(ui, &[[-4.0, -7.0], [-4.0, 7.0]], false);
+                lines(ui, &[[4.0, -7.0], [4.0, 7.0]], false);
             }
             Target::Edge => lines(ui, &[[-6.0, -6.0], [6.0, 6.0], [-6.0, 6.0], [6.0, -6.0]], true),
             Target::Square => {
@@ -531,7 +661,11 @@ pub(crate) fn landing_mark(ui: &mut Ui, view: Rect, camera: &Camera, landing: &L
     }
     ui.fill(rect(x - 2.5, y - 2.5, 5.0, 5.0), t::APP, 2.5);
     ui.fill(rect(x - 1.75, y - 1.75, 3.5, 3.5), t::CYAN, 1.75);
-    let name = name_of(landing.target);
+    let mut name = name_of(landing);
+    if landing.beside.is_some() {
+        name += ", in the work plane";
+    }
+    let name = name.as_str();
     let w = ui.width(name, Face::Plain, t::SMALL);
     let at = [(x + 12.0).min(view.right() - w - 4.0), (y - 24.0).max(view.y + 2.0)];
     ui.write(at[0] + 1.0, at[1] + 1.0, name, Face::Plain, t::SMALL, t::APP.thin(0.9));

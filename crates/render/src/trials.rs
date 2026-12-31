@@ -210,6 +210,7 @@ pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Lamp) -> Subj
                 place: within(place, own),
                 material: *shape,
                 id: id as u32,
+                object: 0,
             }));
         }
     }
@@ -220,6 +221,7 @@ pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Lamp) -> Subj
         materials: (0..shapes.len()).map(|i| Material::plain(color(i))).collect(),
         lamps: vec![sun],
         sky: [0.4, 0.5, 0.7],
+        ..Default::default()
     }
 }
 

@@ -4,7 +4,6 @@
 module camera;
 import paths;
 import shapes;
-import light;
 
 // Kinds, in the order of `Kind` in src/camera.rs.
 public static const uint EYE = 0;            // straight lines stay straight, far things are small

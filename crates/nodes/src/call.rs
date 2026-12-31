@@ -245,6 +245,13 @@ impl Call<'_> {
         self.wired(id, ValueKind::Vector).unwrap_or_else(Formula::place)
     }
 
+    /// Where a texture is read: the vector that is wired in, else the place of each row. In a material that is the place in the object's
+    /// own space, so that a pattern goes along when the object moves.
+    pub fn at(&self) -> Formula {
+        let own = || Formula::attribute_or("obj_own", &Formula::place());
+        self.wired("at", ValueKind::Vector).unwrap_or_else(own)
+    }
+
     /// An angle in radians. Settings have degrees, wires radians, as in Blender.
     pub fn angle(&self, id: &str) -> Formula {
         let wired = self.wired(id, ValueKind::Number);

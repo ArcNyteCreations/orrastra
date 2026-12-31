@@ -8,7 +8,7 @@ use crate::formula::{Asked, Compare, Formula, Math, MathTwo, Shared, Step, Term,
 use crate::noise::{SEEDS, noise};
 use crate::row_math::{MOST, RowMath, random};
 
-/// Formulas made ready to run.
+/// Formulas made ready to run: here, or by whoever goes through its lines, as the card does.
 pub struct Evaluator {
     lines: Vec<Line>,
     /// How many numbers a row needs while it is worked out.
@@ -28,24 +28,25 @@ pub(crate) enum Read {
 
 /// One step on rows.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Line {
-    what: What,
-    from: Vec<Source>,
-    to: Vec<usize>,
+pub struct Line {
+    pub what: What,
+    pub from: Vec<Source>,
+    /// Which places its answers go to.
+    pub to: Vec<usize>,
 }
 
 /// Where a step gets a number from.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Source {
-    /// What an earlier step made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// What an earlier step put into this place.
     Made(usize),
     /// The same everywhere, by its bits.
     Number(u32),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum What {
-    /// Number `k` of a row of what is read, as `size` numbers.
+pub enum What {
+    /// Number `k` of a row of what is read, as `size` numbers. [`Evaluator::attribute`] says what that is.
     Read {
         which: usize,
         size: usize,
@@ -199,6 +200,34 @@ impl Evaluator {
             .map(|f| places[&Arc::as_ptr(f.term())].clone())
             .collect();
         Evaluator::placed(maker, outs)
+    }
+
+    /// The steps, in their order.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    /// How many places they need.
+    pub fn wide(&self) -> usize {
+        self.wide
+    }
+
+    /// Where the numbers of each formula are at the end.
+    pub fn outs(&self) -> &[Vec<Source>] {
+        &self.outs
+    }
+
+    /// How many different things its steps read: [`Evaluator::run`] wants as many inputs, in this order.
+    pub fn attributes(&self) -> usize {
+        self.reads.len()
+    }
+
+    /// The name of the attribute that a [`What::Read`] reads. `None`: it is a look at the whole geometry.
+    pub fn attribute(&self, which: usize) -> Option<&str> {
+        match &self.reads[which] {
+            Read::Attribute(name) => Some(name),
+            Read::Look(..) => None,
+        }
     }
 
     /// Whether every row gets the same.

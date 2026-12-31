@@ -14,8 +14,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Material, Order, Part, Principled, Projection,
-    Quality, Renderer, Saved, Shown, Subject, Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Material, Mixed, Mixture, Order, Part, Principled,
+    Projection, Quality, Renderer, Saved, Shown, Subject, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -203,6 +203,7 @@ fn heap() -> (Subject, View) {
             }),
             material: dice(4),
             id,
+            object: 0,
         }
     });
     let subject = Subject {
@@ -227,11 +228,45 @@ fn heap() -> (Subject, View) {
         ],
         lamps: vec![sun([0.3, 0.5, 0.8], [2.0; 3], 5.0)],
         sky: [0.3; 3],
+        ..Default::default()
     };
     (subject, look([1.4, -1.9, 0.9], [0.0; 3], 0.5))
 }
 
-/// However the work is cut up and whichever way rays are asked, not a bit of the picture changes.
+/// Shapes put together by chance, bent and joined, none much larger than the others. An endless one would be all there is to see.
+fn chance(from: u64, many: usize) -> Vec<Arc<Shape>> {
+    let is_small = |shape: &Arc<Shape>| {
+        let [low, high] = Gauge::new(shape).size();
+        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
+    };
+    let shapes = (from..).map(|i| dice::Dice(i).recipe(2));
+    shapes.filter(is_small).take(many).collect()
+}
+
+/// Twenty of them near each other.
+fn crowd() -> (Subject, View) {
+    let at = |i: u32| [f64::from(i % 5) * 3.0 - 6.0, f64::from(i / 5) * 3.0 - 6.0, 0.0];
+    let places: Vec<_> = (0..20).map(|i| (i, upright(at(i), 1.0))).collect();
+    let sun = sun([0.5, -0.4, 0.8], [3.0; 3], 3.0);
+    (
+        trials::subject(&chance(300, 20), &places, sun),
+        look([4.0, -14.0, 11.0], [0.0; 3], 0.5),
+    )
+}
+
+/// How many pixels meet something else first. Our own walk is another program than the one with the ray hardware, and a card may round
+/// differently in the two: a hit may be off by as much as a march is exact, and at an edge the next thing met.
+fn meet_else([one, two]: [&[Given]; 2], view: &View, high: u32) -> usize {
+    let Projection::Eye { half } = view.kind else {
+        panic!("only for an eye")
+    };
+    let part = 0.2 * 2.0 * half as f32 / high as f32; // of a pixel, at distance 1
+    let off = |(a, b): &(&Given, &Given)| a.thing != b.thing || (a.depth - b.depth).abs() > part * a.depth;
+    one.iter().zip(two).filter(off).count()
+}
+
+/// However the work is cut up, not a bit of the picture changes, whichever way rays are asked. The two ways make the same one too, but for
+/// what a real card rounds differently in two programs.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
     let mut turn = turn();
@@ -243,6 +278,7 @@ fn the_same_picture_whatever_the_works_are_like() {
         (trials::mixed().unwrap(), [64, 48]),
         (trials::plates(trials::looks::clear_and_shiny()), [96, 24]),
         (heap(), [48, 32]),
+        (crowd(), [60, 40]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
         for (name, limits) in [
@@ -263,18 +299,39 @@ fn the_same_picture_whatever_the_works_are_like() {
                 },
             ),
             ("pages of seven things", Limits { page: 7, ..SMALL }),
-            (
-                "our own walk",
-                Limits {
-                    own_walk: true,
-                    ..SMALL
-                },
-            ),
             ("whatever fits the time", Limits { fixed: None, ..SMALL }),
         ] {
             let other = sums(&mut stage.began(limits, &scene, size, 5));
             assert!(other == first, "{name}: another picture of {size:?}");
         }
+        let own = Limits {
+            own_walk: true,
+            ..SMALL
+        };
+        let by_own = sums(&mut stage.began(own, &scene, size, 5));
+        let small = Limits {
+            fixed: Some([700, 90]),
+            ..own
+        };
+        let other = sums(&mut stage.began(small, &scene, size, 5));
+        assert!(
+            other == by_own,
+            "our own walk, small works: another picture of {size:?}"
+        );
+        if stage.card.name().contains("llvmpipe") {
+            assert!(by_own == first, "our own walk: another picture of {size:?}");
+        }
+        let [one, two] = [SMALL, own].map(|limits| {
+            let mut tracer = stage.began(limits, &scene, size, 1);
+            finish(&mut tracer);
+            tracer.given().unwrap()
+        });
+        let (off, all) = (meet_else([&one, &two], &scene.1, size[1]), one.len());
+        println!("our own walk meets something else in {off} of {all} pixels");
+        assert!(
+            off * 200 < all,
+            "our own walk: {off} of {all} pixels meet something else"
+        );
         let mut seed = stage.tracer(SMALL);
         let other = Quality { seed: 1, ..quality(5) };
         seed.begin(&scene.0, false, &scene.1, size, other, None).unwrap();
@@ -330,16 +387,8 @@ fn every_ray_ends_and_meets_what_is_there() {
 fn both_ways_of_asking_rays_meet_the_same() {
     let mut turn = turn();
     let stage = stage(&mut turn);
-    // an endless one would be all there is to see. Number 13 and some others, laid along a curve and bent once more, take a minute alone
-    let is_small = |shape: &Arc<Shape>| {
-        let [low, high] = Gauge::new(shape).size();
-        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
-    };
-    let shapes: Vec<_> = (100..)
-        .map(|i| dice::Dice(i).recipe(2))
-        .filter(is_small)
-        .take(40)
-        .collect();
+    // number 13 and some others, laid along a curve and bent once more, take a minute alone
+    let shapes = chance(100, 40);
     let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
     let places: Vec<_> = (0..40).map(|i| (i, upright(at(i), 1.0))).collect();
     let sun = sun([0.5, -0.4, 0.8], [3.0; 3], 0.5);
@@ -356,13 +405,7 @@ fn both_ways_of_asking_rays_meet_the_same() {
     seen.sort_unstable();
     seen.dedup();
     assert!(seen.len() > 15, "only {} shapes are in the picture", seen.len());
-    // two programs round differently in the last bit: a hit may be off by as much as a march is exact, and at an edge the next thing met
-    let part = 0.2 * 2.0 * 0.5 / 80.0; // of a pixel, at distance 1
-    let off = one
-        .iter()
-        .zip(&two)
-        .filter(|(a, b)| a.thing != b.thing || (a.depth - b.depth).abs() > part * a.depth);
-    let off = off.count();
+    let off = meet_else([&one, &two], &scene.1, 80);
     assert!(off < 5, "{off} pixels meet something else");
     assert_eq!(stage.card.mistakes(), 0);
 }
@@ -418,6 +461,7 @@ fn every_kind_of_camera_shows_what_is_there() {
             place: upright(std::array::from_fn(|k| eye.at[k] - 9.0 * eye.axes[2][k]), 0.001),
             material: 0,
             id: 0,
+            object: 0,
         }],
         materials: vec![Material::plain([0.5; 3])],
         ..nothing.clone()
@@ -545,6 +589,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
             place: upright([0.0; 3], 0.001),
             material: 0,
             id: 7,
+            object: 0,
         }],
         ..yard.clone()
     };
@@ -693,10 +738,12 @@ fn light_is_neither_lost_nor_made() {
             place: within(&upright([0.0; 3], 0.1), &own[0]),
             material: 0,
             id: 7,
+            object: 0,
         }],
         materials: vec![Material::plain([0.5, 0.25, 0.0])],
         lamps: vec![sun([0.6, 0.0, 0.8], [2.0; 3], 0.53)],
         sky: [0.3; 3],
+        ..Default::default()
     };
     let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
     tracer
@@ -756,10 +803,11 @@ fn nothing_shines_through_triangles() {
                     place: upright(at, size),
                     material: 0,
                     id: 0,
+                    object: 0,
                 }],
                 materials: vec![Material::plain([1.0; 3])],
-                lamps: vec![],
                 sky: [1.0; 3],
+                ..Default::default()
             };
             let away = |x: f64| [at[0] + x * size, at[1] + 0.3 * x * size, at[2] + 0.1 * x * size];
             let (inside, outside) = (look(at, away(1.0), 3.0), look(away(1500.0), at, 0.2));
@@ -971,10 +1019,8 @@ fn no_material_stops_the_engine() {
         }))
     };
     let mut too_big = Material::plain([0.5; 3]);
-    for i in 0..1000 {
-        let one = too_big.instructions.number(i as f32);
-        too_big.instructions.plus(one, one);
-    }
+    let relief = trials::looks::brushed_steel().reliefs[0].clone();
+    too_big.reliefs = vec![relief; 10_000];
     assert!(too_big.wrong().is_some());
     let all = vec![
         trials::looks::heaviest(),
@@ -986,6 +1032,59 @@ fn no_material_stops_the_engine() {
     let mut tracer = stage.began(Limits { fixed: None, ..SMALL }, &trials::plates(all), [96, 24], 4);
     finish(&mut tracer);
     assert_eq!(tracer.done().bad, 0);
+
+    // of nothing it is black, and as many parts as there can be share the light rightly with what goes through and what shines
+    let share = 1.0 / 32.0;
+    let part = |x: f32| Mixed {
+        much: share.into(),
+        of: Material::plain([x; 3]),
+    };
+    let full = Mixture {
+        parts: (0..Mixture::PARTS_MOST)
+            .map(|k| part(if k < 18 { 0.0 } else { 0.8 }))
+            .collect(),
+        open: Some((1.0 / 8.0).into()),
+        glow: Some((1.0 / 16.0).into()),
+    };
+    // what goes through meets the other side from inside, and what that throws back stays in there
+    let own = 6.0 * share as f32 * 0.8;
+    let inside = (1.0 / 8.0 + 1.0 / 16.0) / (1.0 - own);
+    let expects = own + 1.0 / 16.0 + inside / 8.0;
+    for (mixture, wants) in [(Mixture::default(), 0.0), (full, expects)] {
+        let mut material = Material::plain([0.5; 3]);
+        material.mixture = Some(mixture);
+        let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+        let subject = Subject {
+            forms: vec![floor],
+            things: vec![Thing {
+                form: 0,
+                place: within(&upright([0.0; 3], 0.1), &own[0]),
+                material: 0,
+                id: 7,
+                object: 0,
+            }],
+            materials: vec![material],
+            sky: [1.0; 3],
+            ..Default::default()
+        };
+        let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
+        tracer
+            .begin(
+                &subject,
+                false,
+                &view,
+                [16, 16],
+                Quality {
+                    bounces: 12,
+                    ..quality(64)
+                },
+                None,
+            )
+            .unwrap();
+        let all = light(&mut tracer);
+        let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+        assert!((mean - wants).abs() < 0.01, "{mean}, not {wants}");
+    }
     assert_eq!(stage.card.mistakes(), 0);
 }
 
@@ -1035,10 +1134,12 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
                     place: within(&place.map(scale), &own[0]),
                     material: 0,
                     id: 0,
+                    object: 0,
                 }],
                 materials: vec![Material::plain([0.8; 3])],
                 lamps: vec![sun([0.3, -sin + 0.2 * cos, cos + 0.2 * sin], [1.0; 3], 0.53)],
                 sky: [0.0; 3],
+                ..Default::default()
             };
             // from above it, so that the side in the sun is the one that is seen
             let eye = [
@@ -1357,6 +1458,7 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
             place,
             material: 0,
             id: 7,
+            object: 0,
         }];
         let half = 0.2;
         let view = look([4.0, 0.0, 0.0], [0.0; 3], half);
@@ -1411,6 +1513,7 @@ fn a_tiny_thing_is_as_far_as_it_is() {
         place: upright([30.0, -21.0, 4.0], 5e-6),
         material: 0,
         id: 7,
+        object: 0,
     }];
     let scene = (subject, look([30.006, -20.997, 4.002], [30.0, -21.0, 4.0], 0.3));
     let depths = [false, true].map(|own_walk| {
