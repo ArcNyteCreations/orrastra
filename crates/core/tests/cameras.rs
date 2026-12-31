@@ -113,6 +113,12 @@ for wrong in [lambda: app.set_view_settings(settings={{'thirds': 3}}), lambda: a
     except Exception:
         continue
     raise AssertionError('it takes anything')
+for name in ['Wide', 'Near']:
+    app.save_view(name=name, view={{'target': [1, 2, 3], 'distance': 4, 'yaw': 0.5, 'pitch': 0.25}})
+app.rename_view(name='Wide', label='Far')
+app.remove_view(name='Near')
+(view,) = app.list_views()
+assert view['name'] == 'Far' and near([view[k] for k in ('target', 'distance', 'yaw', 'pitch')], [[1, 2, 3], 4, 0.5, 0.25]), view
 app.delete(objects=[camera])
 assert [c['name'] for c in app.list_cameras()['cameras']] == ['Other']"
     ));

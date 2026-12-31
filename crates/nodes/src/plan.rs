@@ -36,6 +36,9 @@ pub(crate) struct Spec {
     pub passing: bool,
 }
 
+/// A node as it is worked out, and one of its outputs.
+type Output = (Arc<Spec>, usize);
+
 pub(crate) enum How {
     Code {
         code: &'static NodeCode,
@@ -53,7 +56,7 @@ pub(crate) enum How {
         within: Option<Box<Within>>,
         step: Option<Step>,
         /// What comes into the end of a camera's nodes at each frame, and by which output.
-        shot: Vec<(Arc<Spec>, usize)>,
+        shot: Box<[Output]>,
     },
     /// A frame that another process made, and that is only looked up.
     Kept(Kept),
@@ -623,7 +626,7 @@ impl Plan {
 
     /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves, and where it sees the
     /// objects that it goes by.
-    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<(Arc<Spec>, usize)>, Vec<Arc<[[f64; 3]]>>) {
+    fn shot(&mut self, camera: &Name, many: usize) -> (Vec<Output>, Vec<Arc<[[f64; 3]]>>) {
         let Some((first, out)) = self
             .first_wire(camera)
             .and_then(|(n, out)| self.through_cameras(&n, out))
@@ -939,7 +942,7 @@ impl Plan {
             frame: now.frame,
             files,
             camera: seen,
-            shot,
+            shot: shot.into(),
             names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
                 Box::new(Within {
