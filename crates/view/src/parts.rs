@@ -300,6 +300,7 @@ impl Parts {
                     && !same_scene
                     && (b.place, b.origin) == (place, origin)
                     && b.selectable == selectable(object)
+                    && !b.shape.waits()
             }) {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
