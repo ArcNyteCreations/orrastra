@@ -449,7 +449,7 @@ impl Inside {
         let nothing = Args::default();
         if object.is_some_and(|(_, o)| o.unloaded().is_some()) && lines.all() {
             lines.all.push(Line::Note(
-                "The views leave its shape out. It is all still there".into(),
+                "The views leave its shape out. It is all still there. The box is how large it was then".into(),
             ));
             lines.all.extend(command("load").map(|load| Line::Tool(load, &nothing)));
             lines.all.push(Line::Gap);

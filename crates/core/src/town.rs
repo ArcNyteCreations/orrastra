@@ -179,8 +179,10 @@ pub fn district(number: usize, detail: usize) -> Scene {
     town.0
 }
 
-/// Writes a town of so many districts: its scene at `path`, the districts in a folder beside it.
-pub fn write(path: &Path, districts: usize, detail: usize, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<()> {
+/// Writes a town of so many districts: its scene at `path`, the districts in a folder beside it, which it gives. When it fails, or
+/// `goes_on` ends it, that folder goes again.
+pub fn write(path: &Path, districts: usize, detail: usize, goes_on: impl FnMut(f32) -> Result<()>) -> Result<PathBuf> {
+    ensure!(path.is_absolute(), "Give the whole path of the file");
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let name = |n: usize| match n {
         1 => format!("{stem} districts"),
@@ -191,7 +193,20 @@ pub fn write(path: &Path, districts: usize, detail: usize, mut goes_on: impl FnM
         .find(|f| !f.exists())
         .expect("one is free");
     std::fs::create_dir(&folder).with_context(|| format!("{} can't be made", folder.display()))?;
-    ensure!(folder.is_absolute(), "Give the whole path of the file");
+    let made = fill(&folder, path, districts, detail, goes_on);
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&folder); // a part of a town is of no use
+    }
+    made.map(|()| folder)
+}
+
+fn fill(
+    folder: &Path,
+    path: &Path,
+    districts: usize,
+    detail: usize,
+    mut goes_on: impl FnMut(f32) -> Result<()>,
+) -> Result<()> {
     let mut town = Maker(Scene::new());
     let side = (districts as f64).sqrt().ceil() as usize;
     for i in 0..districts {

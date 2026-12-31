@@ -14,8 +14,16 @@ use stage::{in_a_job, made, pixels, seen};
 #[test]
 fn one_tree_of_a_linked_district_can_go() {
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("town.orrastra");
-    write_town(&file, 2, 16, |_| Ok(())).unwrap();
+    let [was, is] = ["was", "is"].map(|name| folder.path().join(name));
+    std::fs::create_dir(&was).unwrap();
+    let stopped = write_town(&was.join("town.orrastra"), 2, 16, |part| match part > 0.0 {
+        true => anyhow::bail!("stopped"),
+        false => Ok(()),
+    });
+    assert!(stopped.is_err() && std::fs::read_dir(&was).unwrap().next().is_none());
+    write_town(&was.join("town.orrastra"), 2, 16, |_| Ok(())).unwrap();
+    std::fs::rename(&was, &is).unwrap(); // a town goes elsewhere with its districts
+    let file = is.join("town.orrastra");
     let mut town = open(&file, |_| Ok(())).unwrap();
     assert_eq!(town.objects().len(), 2);
 

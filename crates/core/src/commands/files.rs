@@ -115,8 +115,11 @@ pub(super) fn list() -> Vec<Command> {
                     let work = move |job: &std::sync::Arc<crate::Job>| {
                         crate::write_town(&to, districts, detail, |part| job.is_at(part))
                     };
-                    let put = move |did: Result<()>| match did {
-                        Ok(()) => desk.open_file(path, false, over, || {}),
+                    let put = move |did: Result<PathBuf>| match did {
+                        Ok(folder) => {
+                            desk.tell(&format!("The districts are in {}", folder.display()), false);
+                            desk.open_file(path, false, over, || {});
+                        }
                         Err(e) => desk.tell(&format!("{e:#}"), true),
                     };
                     d.jobs().start("open", "Building the town", Urgency::Hand, work, put);
