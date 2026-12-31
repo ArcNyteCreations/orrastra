@@ -48,6 +48,8 @@ pub struct Surfaces {
     /// The same of what has some of its meshes, but not all.
     begun: HashMap<Name, Ready>,
     maker: Arc<Maker>,
+    /// See [`Surfaces::exact`].
+    is_exact: bool,
     /// Counts up, so another number means there are new ones.
     pub number: u64,
 }
@@ -87,6 +89,18 @@ impl Surfaces {
         }
     }
 
+    /// The same for someone who measures: with no levels that were only moved, however urgent it is.
+    pub fn exact(&self) -> Surfaces {
+        let made = self.levels.iter().filter(|(_, (_, made))| !is_moved(made));
+        Surfaces {
+            all: self.all.clone(),
+            levels: made.map(|(key, made)| (*key, made.clone())).collect(),
+            is_exact: true,
+            number: self.number + 1,
+            ..self.anew()
+        }
+    }
+
     /// Whether [`Surfaces::keep`] has something to do.
     pub fn has_unkept(&self) -> bool {
         self.maker.has_unkept()
@@ -103,7 +117,7 @@ impl Surfaces {
             Source::Shape(shape) => self.get(shape).is_some_and(|made| !finer || made.cells == made.most),
             Source::Geometry(geometry) => match self.levels(need) {
                 Some(made) => !finer || !is_moved(&made),
-                None => !finer && self.maker.has_soon(geometry).is_some(),
+                None => !finer && !self.is_exact && self.maker.has_soon(geometry).is_some(),
             },
         };
         !parts.needs.iter().all(has)
@@ -159,7 +173,7 @@ impl Surfaces {
                 }
                 Source::Geometry(geometry) => {
                     let new = match levels.get(&need.key()) {
-                        None if bench.job.urgency() <= Urgency::Hand => {
+                        None if !self.is_exact && bench.job.urgency() <= Urgency::Hand => {
                             self.read(self.maker.soon(bench, geometry), bench)?
                         }
                         None => self.make(geometry, bench)?,
@@ -184,6 +198,7 @@ impl Surfaces {
             begun,
             levels,
             maker: self.maker.clone(),
+            is_exact: self.is_exact,
             number: self.number + 1,
         })
     }
@@ -205,9 +220,17 @@ impl Surfaces {
         self.maker.has(geometry).is_some() || many(geometry) <= QUICK
     }
 
+    /// Whether what stands for a geometry has to be as if it had never moved.
+    pub(crate) fn is_exact(&self) -> bool {
+        self.is_exact
+    }
+
     /// The levels of the frame before moved, when that is all there is to do. See [`Maker::at_once`].
     pub(crate) fn at_once(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
-        self.maker.at_once(bench, geometry)
+        match self.is_exact {
+            true => Ok(None),
+            false => self.maker.at_once(bench, geometry),
+        }
     }
 
     /// Fails when it is to stop, and when something is lost that can be made again. `None`: it can't be read.

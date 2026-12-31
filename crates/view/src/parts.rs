@@ -947,7 +947,7 @@ impl Bodies {
         };
         let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
         let is_old = |b: &Placed| match &b.look {
-            Look::Levels(levels, _) => levels.is_lost() || levels.moved && anew.is_some(),
+            Look::Levels(levels, _) => levels.is_lost() || levels.moved && (anew.is_some() || surfaces.is_exact()),
             Look::Recipe(..) => false,
         };
         let comes = self.waits() && self.later && surfaces.levels(&self.from).is_some();

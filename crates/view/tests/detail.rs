@@ -285,6 +285,7 @@ fn a_frame_that_only_moves_is_ready_in_one_go() {
         let (scene, version) = (wired(&[("grid", "grid", &settings)], &[]), 3000 + size);
         let time = Time::first(&scene);
         let results = worked_out(&desk, &scene, version);
+        let again = (scene.clone(), results.clone());
         let (old, made) = (shown.clone(), surfaces.clone());
         shown = in_a_job_at(&desk, Urgency::Hand, move |bench| {
             Parts::of(&scene, version, time, &results, &made, &old, bench)
@@ -293,10 +294,21 @@ fn a_frame_that_only_moves_is_ready_in_one_go() {
         assert_eq!(surfaces.lack(&shown, false), size < 3);
         assert_eq!(shown.shows(version, time), size == 3);
         assert!(surfaces.lack(&shown, true), "it stays moved");
-        let shown = shown.clone();
+        let of = shown.clone();
         surfaces = Arc::new(in_a_job_at(&desk, Urgency::Hand, move |bench| {
-            surfaces.more(&shown, bench)
+            surfaces.more(&of, bench)
         }));
+        if size == 3 {
+            // who measures, as dropping does, never gets them, though it is as urgent
+            let (exact, old, new) = (surfaces.exact(), shown.clone(), again.clone());
+            let exact = in_a_job_at(&desk, Urgency::Hand, move |bench| {
+                let parts = |surfaces: &_| Parts::of(&new.0, version, time, &new.1, surfaces, &old, bench);
+                let before = parts(&exact)?;
+                let more = exact.more(&before, bench)?;
+                Ok((before.shows(version, time), more.lack(&parts(&more)?, true)))
+            });
+            assert_eq!(exact, (false, false));
+        }
     }
 }
 
