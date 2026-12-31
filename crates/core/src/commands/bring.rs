@@ -116,6 +116,7 @@ pub(super) fn put(edit: &mut Edit, piece: &Scene, at: Option<[f64; 2]>) -> Resul
     let ids = piece.ids();
     let new: HashMap<Name, Name> = ids.into_iter().map(|id| Ok((id, edit.id()?))).collect::<Result<_>>()?;
     let piece = piece.with_ids(&new);
+    edit.scene().add_groups(&piece);
 
     let corner = piece
         .nodes()

@@ -181,6 +181,15 @@ impl Scene {
         scene
     }
 
+    /// Puts in the groups of nodes of a piece, once they have ids that nothing here has.
+    pub fn add_groups(&mut self, piece: &Scene) {
+        if let Some(nets) = piece.graph_part("nets").filter(|n| !n.is_empty()) {
+            let mut ours = self.graph_part("nets").cloned().unwrap_or_default();
+            nets.iter().for_each(|(id, net)| ours.set(id, net.clone()));
+            self.set_graph_part("nets", ours);
+        }
+    }
+
     /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, and what is known of outside files. Gives
     /// the piece as it fits now: where this scene has another thing of the same name, the one that comes gets a name of its own.
     pub fn take_in(&mut self, piece: &Scene) -> Scene {
@@ -220,11 +229,6 @@ impl Scene {
                 all.set("type", Value::Text(kind.clone()));
                 piece.set_node(&id, Node::of(all));
             }
-        }
-        if let Some(nets) = piece.graph_part("nets").filter(|n| !n.is_empty()) {
-            let mut ours = self.graph_part("nets").cloned().unwrap_or_default();
-            nets.iter().for_each(|(id, net)| ours.set(id, net.clone()));
-            self.set_graph_part("nets", ours);
         }
         if let Some(Value::Map(files)) = piece.top("files") {
             let mut ours = self.top("files").and_then(Value::map).cloned().unwrap_or_default();

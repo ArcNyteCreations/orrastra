@@ -47,10 +47,11 @@ fn paste(desk: &Desk, piece: &str) -> Arc<State> {
 
 const FROM: &str = r#"{"graph": {
     "nodes": {
-        "box": {"type": "field_box", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
+        "box": {"type": "field_box", "net": "group", "params": {"size": [2.0, 1.0, 0.1]}, "pos": [900.0, 50.0]},
         "leg box": {"type": "field_box", "params": {}, "pos": [900.0, 150.0], "expr": {"radius": "ch(\"box.size.x\") / 10"}},
         "own": {"type": "asset.wobble", "params": {}, "pos": [1100.0, 50.0]}},
     "links": [{"from": "box", "out": "field", "to": "own", "in": "field", "via": [[1, 2]]}],
+    "nets": {"group": {"label": "From"}},
     "assets": {"asset.wobble": {"1": {"label": "Wobble", "graph": {"nodes": {"x": {"type": "field_box"}}}}},
                "asset.unused": {"1": {}}},
     "objects": {
@@ -62,6 +63,7 @@ const FROM: &str = r#"{"graph": {
 
 const TO: &str = r#"{"graph": {
     "nodes": {"ball": {"type": "field_sphere", "params": {}, "pos": [0.0, 0.0]}},
+    "nets": {"group": {"label": "To"}},
     "assets": {"asset.wobble": {"1": {"label": "Another wobble"}}},
     "objects": {"table": {"label": "Table", "node": "ball"}},
     "collections": {"here": {"label": "Here"}}}}"#;
@@ -105,6 +107,14 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     assert_eq!(&*scene.nodes().get(board).unwrap().kind, "field_box");
     assert_eq!(&*scene.nodes().get("ball").unwrap().kind, "field_sphere");
     assert_eq!(&*scene.nodes().get(own).unwrap().kind, "asset.wobble_2");
+    let all = Value::read(&scene.write()).unwrap();
+    let nets = all.map().and_then(|a| a.map("graph")?.map("nets")).unwrap();
+    let group = scene.nodes().get(board).unwrap().all().text("net").unwrap();
+    let called = |id: &str| nets.map(id).and_then(|n| n.text("label")).unwrap().to_string();
+    assert_eq!(
+        (called(group), called("group"), nets.iter().count()),
+        ("From".into(), "To".into(), 2)
+    );
     let text = scene.write();
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
