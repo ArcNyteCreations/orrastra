@@ -687,7 +687,8 @@ fn what_lies_under_another_card_is_not_drawn() {
     };
     let drawn = |s: &mut Stage| {
         s.until(|_| true);
-        s.step(vec![]).frame().quads.len()
+        // without letters: how long a node took, which its card says, has now more and now fewer of them
+        s.step(vec![]).frame().quads.iter().filter(|q| q.kind != 2).count()
     };
     let (mut apart, mut half, mut heap) = (two(200.0), two(60.0), two(0.0));
     let [all, some, one] = [&mut apart, &mut half, &mut heap].map(drawn);

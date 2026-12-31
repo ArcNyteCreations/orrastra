@@ -409,7 +409,12 @@ impl Opened {
             }
         }
         changed.extend(more);
-        all.new_stamp(); // it has other nodes than the scene that it comes from
+        // it has other nodes than the scene that it comes from, so it can't have that one's stamp. For the same scene once more it
+        // keeps its own, or everything that goes by the stamp would begin anew
+        match scene.stamp() == self.own.stamp() {
+            true => all.take_stamp(&self.all),
+            false => all.new_stamp(),
+        }
         all.touched = None;
         (self.own, self.all) = (scene, all);
         changed

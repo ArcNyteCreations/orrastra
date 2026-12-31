@@ -424,3 +424,43 @@ fn flat_places_beside_a_drawn_outline_stay_flat() {
     }
     assert!(flat > 100_000 && wrong == 0, "{wrong} of {flat} are wrong");
 }
+
+/// Under a ray that meets a sheet without thickness, all sides look the same. The normal was no number there, and what was lit
+/// with it was black.
+#[test]
+fn a_sheet_without_thickness_faces_the_eye() {
+    let programs = Programs::new();
+    let solid = |x: f32, high: f32| Solid {
+        place: Place::on([x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        outline: Outline::Box,
+        half: [100.0, 70.0],
+        corner: Edge::SHARP,
+        low: -high,
+        high,
+        low_edge: Edge::SHARP,
+        high_edge: Edge::SHARP,
+        wall: 0.0,
+        copies: 1,
+        spacing: 0.0,
+        block: false,
+    };
+    let step = |x, high| Step {
+        solid: solid(x, high),
+        join: Join::Add,
+        seam: Edge::SHARP,
+    };
+    // the block beside it makes room for rays to come down to the sheet
+    let recipe = Recipe {
+        steps: vec![step(0.0, 0.0), step(300.0, 16.0)],
+        ..Recipe::default()
+    };
+    let rays: Vec<[V3; 2]> = (0..64)
+        .map(|i| [[i as f32 - 32.0, 0.0, 256.0], [0.0, 0.0, -1.0]])
+        .collect();
+    for (ray, met) in rays.iter().zip(meet(&programs, &recipe, &rays)) {
+        assert!((met.far - 256.0).abs() < 0.01, "{ray:?}: {met:?}");
+        assert!(dot(met.normal, ray[1]) < -0.99, "{ray:?}: {met:?}");
+        let twin = recipe.hit(ray[0], ray[1]).unwrap();
+        assert!(dot(twin.normal, ray[1]) < -0.99, "{ray:?}: {twin:?}");
+    }
+}

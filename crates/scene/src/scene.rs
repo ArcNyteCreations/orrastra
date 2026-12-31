@@ -564,6 +564,11 @@ impl Scene {
         self.home = folder.map(Into::into);
     }
 
+    /// For a scene that is made anew and has the same nodes, wires, objects and actions as another.
+    pub(crate) fn take_stamp(&mut self, same: &Scene) {
+        self.stamp = same.stamp;
+    }
+
     pub(crate) fn new_stamp(&mut self) {
         static LAST: AtomicU64 = AtomicU64::new(0); // 0 is the empty scene
         self.stamp = LAST.fetch_add(1, atomic::Ordering::Relaxed) + 1;

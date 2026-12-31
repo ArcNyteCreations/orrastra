@@ -178,9 +178,20 @@ struct Known {
     grows: f64,
     /// The same close to it, also where it is bent, for the room a seam needs.
     near: f64,
+    /// How many times farther than that the surface may move beside something bent, as long as it stays within `hold`.
+    slow: f64,
 }
 
 impl Known {
+    /// `seams` when the value drops by this much. The value of what is bent is right again outside of `hold`, so the surface moves
+    /// no farther past that than the value says.
+    fn seams_after(&self, by: f64) -> Box3 {
+        common(
+            grown(self.seams, (self.room(by) * self.slow).min(ENDLESS)),
+            grown(self.hold, self.room(by)),
+        )
+    }
+
     /// How far the surface may move out when the value drops by this much.
     fn room(&self, by: f64) -> f64 {
         match by / self.near {
@@ -366,6 +377,7 @@ impl Gauge {
             hold: EMPTY,
             grows: 1.0,
             near: 1.0,
+            slow: 1.0,
         }
     }
 
@@ -392,6 +404,7 @@ impl Gauge {
                 hold: there(hold),
                 grows,
                 near: grows,
+                slow: 1.0,
             }
         };
         match &shape.kind {
@@ -485,13 +498,20 @@ impl Gauge {
                     return if *amount > 0.5 { b } else { a };
                 }
                 let near = a.near.min(b.near);
+                let both = Known {
+                    seams: round_both(a.seams, b.seams),
+                    hold: round_both(a.hold, b.hold),
+                    near,
+                    slow: a.slow.max(b.slow),
+                    ..a
+                };
                 Known {
                     node: self.put(Node::Between(a.node, b.node, *amount, *g)),
                     said: grown(round_both(a.said, b.said), g.max(0.0)),
-                    seams: grown(round_both(a.seams, b.seams), g.max(0.0)),
-                    hold: grown(round_both(a.hold, b.hold), Known { near, ..a }.room(g.max(0.0))),
+                    seams: both.seams_after(g.max(0.0)),
+                    hold: grown(both.hold, both.room(g.max(0.0))),
                     grows: a.grows.min(b.grows),
-                    near,
+                    ..both
                 }
             }
             ShapeKind::Changed { of: a, change } => {
@@ -516,6 +536,7 @@ impl Gauge {
         let sharp = seam.kind == SeamKind::Sharp || seam.size <= 0.0;
         let r = if sharp { 0.0 } else { seam.size };
         let near = a.near.min(b.near);
+        let slow = a.slow.max(b.slow);
         let pad = r * match seam.kind {
             SeamKind::Sharp => 0.0,
             SeamKind::Round => 1.0 - std::f64::consts::FRAC_1_SQRT_2,
@@ -523,7 +544,7 @@ impl Gauge {
             SeamKind::Smooth => 0.25,
             _ => 1.0,
         };
-        let tongue = if seam.kind == SeamKind::Tongue { a.room(r) } else { 0.0 };
+        let tongue = if seam.kind == SeamKind::Tongue { r } else { 0.0 };
         let made = Known {
             node: 0,
             said: match how {
@@ -541,18 +562,21 @@ impl Gauge {
                     let (all, past) = (round_both(a.seams, b.seams), Known { near, ..a });
                     let [a, b] = [a.hold, b.hold].map(|one| grown(one, past.room(r)));
                     match (0..3).all(|i| a[0][i].max(b[0][i]) <= a[1][i].min(b[1][i])) {
-                        true => round_both(all, common(common(a, b), grown(all, past.room(pad)))),
+                        true => round_both(
+                            all,
+                            common(common(a, b), grown(all, (past.room(pad) * slow).min(ENDLESS))),
+                        ),
                         false => all,
                     }
                 }
-                Operation::Subtract => grown(a.seams, tongue),
-                Operation::Intersect if marks => grown(a.seams, tongue), // the second surface cuts nothing off
+                Operation::Subtract => a.seams_after(tongue),
+                Operation::Intersect if marks => a.seams_after(tongue), // the second surface cuts nothing off
                 Operation::Intersect => common(a.seams, b.seams),
             },
             hold: match how {
                 Operation::Union => grown(round_both(a.hold, b.hold), Known { near, ..a }.room(pad)),
-                Operation::Subtract => grown(a.hold, tongue),
-                Operation::Intersect if marks => grown(a.hold, tongue),
+                Operation::Subtract => grown(a.hold, a.room(tongue)),
+                Operation::Intersect if marks => grown(a.hold, a.room(tongue)),
                 Operation::Intersect => common(a.hold, b.hold),
             },
             grows: match how {
@@ -561,6 +585,7 @@ impl Gauge {
                 Operation::Intersect => a.grows.min(b.grows) * std::f64::consts::FRAC_1_SQRT_2,
             },
             near: if how == Operation::Subtract { a.near } else { near },
+            slow: if how == Operation::Subtract { a.slow } else { slow },
         };
         let item = |k: &Known| Item {
             node: k.node,
@@ -640,7 +665,7 @@ impl Gauge {
         let mut more = |node: Node, by: f64| Known {
             node: self.put(node),
             said: grown(a.said, by),
-            seams: grown(a.seams, by),
+            seams: a.seams_after(by),
             hold: grown(a.hold, a.room(by)),
             ..a
         };
@@ -711,6 +736,7 @@ impl Gauge {
                         ..more(made, height.abs())
                     };
                 }
+                let slow = a.slow * made.slows_in(a.seams) / a.near;
                 let hold = made.bounds(a.hold[0], a.hold[1])[1];
                 let [said, seams] = [a.said, a.seams].map(|[low, high]| made.bounds(low, high)[0]);
                 Known {
@@ -720,6 +746,7 @@ impl Gauge {
                     hold,
                     grows: 1.0,
                     near: 1.0,
+                    slow,
                 }
             }
             Change::Matrix([x, y, z, at]) => {
@@ -743,6 +770,7 @@ impl Gauge {
                     hold: there(a.hold),
                     grows: a.grows * least / most,
                     near: a.near * least / most,
+                    slow: a.slow,
                 }
             }
             Change::Tiles { all, room: by } => {

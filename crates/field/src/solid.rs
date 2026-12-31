@@ -115,7 +115,7 @@ pub struct Solid {
     pub spacing: f32,
     /// For a box with flat bevels. Off: the bevel of an end follows the outline with its cut corners, as the floor of a
     /// pocket does. On: a block with every edge bevelled alike, so the bevel of an end meets the four sides as they were
-    /// before their corners were cut, and three bevels meet at each corner, as on the old app's Cube.
+    /// before their corners were cut, and three bevels meet at each corner, as on the old app's Cube. A block has no `wall`.
     pub block: bool,
 }
 
