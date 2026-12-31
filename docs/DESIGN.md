@@ -117,6 +117,42 @@ can show one node, each with its own place and origin.
 - **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
+## Materials of objects
+
+An object has one material: what it is made of, how that looks, and what lies on it. It is a record of the scene that objects name by its id, so many can share it and a new name changes nothing
+(`scene/materials.rs`). The file has them in the graph, beside the nodes:
+
+```json
+"materials": {
+  "~m1": {
+    "label": "Painted Steel",
+    "made_of": { "stuff": "steel", "density": 7850.0 },
+    "look": { "model": "principled", "principled": { "base_color": [0.27, 0.28, 0.3], "metallic": 1.0, "roughness": 0.3 } },
+    "finishes": [{ "id": "~f1", "label": "Worn", "look": { "principled": { "roughness": 0.55 } }, "where": {} }],
+    "layers": [{ "id": "~l1", "material": "~m2", "thickness": 0.00008, "coverage": 1.0 }]
+  }
+},
+"default_material": "~m1"
+```
+
+- **Made of:** `stuff` is a row of our own table of matter (`scene/matter.rs`), `density` is in kg/m³. The density is always written, so a better table never changes the weight in an old scene, and a person can type another. Strength, friction and the like
+  come with stage 4 and are found by `stuff`; what a person types over them is written beside the density.
+- **The look:** `model` says which model counts, and each model has its numbers in a group of its own, under its own names and in its own units: `principled` as Blender's Principled BSDF, `openpbr` as OpenPBR 1.1. Neither is ever turned into the other, and
+  going to the other and back loses nothing. Colors are linear. Only what differs from the model's defaults is written, so **those defaults never change without a step** that writes the old ones down. A model that isn't known here stays in the file, is drawn with the default look, and the
+  panel says so. Nodes (piece 6) will name the node that gives a number beside it; the simple panel and the nodes write the same record.
+- **Finishes** change the surface and never the weight or the strength. `look` has only what the finish changes, `where` says where it lies; what goes into `where` comes with the piece that draws it (17). The later one in the list is on top.
+- **Layers** are matter with a thickness, from below to above. Each names another material, whose made of, look and finishes count (its own layers don't). `thickness` is in meters. `coverage` is how much of the surface it covers, from 0 to 1, and never
+  stands for thickness. What is painted by hand belongs to the object and not to the material, because others share the material.
+- **More on a material:** `priority`, a whole number (which one wins where clear things reach into each other), `backface_culling`, `backface_culling_shadow`, `transparent_shadow` as in Blender, `keep`, `note`.
+- **On an object:** `material`, an id. Without one, or when it is gone, the object has the scene's `default_material`, and without that the one of the program: plastic, with the look Blender gives a new material. `weigh` says how it is weighed: `SOLID` all through, `HOLLOW` with walls as
+  thick as `wall` (meters), or `TYPED`, which is `weight` (kg). Only what is not as usual is written.
+- **Weight** is volume times density, with the object's scale in it, and is never written down.
+- **Old scenes.** The step from form 2 makes a material of each different `look` of an object (a base material, with a color, a roughness and a metal of its own), and objects that looked the same share it. Their colors were as seen on screen and become linear. If the
+  shape says with *Physical Material* what it is made of, and says only one thing, the material is made of that. The scene gets a `default_material` with the old app's look, whose base is 0.5 and not 0.8. Nodes stay as they are: `field_material` still tags parts of a shape, and where an object has no material of its own
+  its parts look like, and weigh, what they are tagged with.
+- **Copy and paste** bring materials along. The scene that takes them in goes on using its own where it has the very same one, so pasting ten times makes no ten steels.
+- What isn't known in any of these groups stays and is written back.
+
 ## Keys, time and constraints
 
 - **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,
