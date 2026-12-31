@@ -7,15 +7,24 @@ use crate::matrix::{Matrix, V3, stretched, turned};
 use crate::motion::pivoted;
 use crate::{Map, Name, Scene, Value, kind};
 
-/// Nodes that only put a shape somewhere else.
-pub(crate) const PLACES: [&str; 2] = ["field_transform", "transform_geometry"];
-/// The node that puts it there with any scale, mirrored and leaning too.
-const STRETCH: &str = "field_stretch";
+/// Nodes that only put a shape somewhere else. The last can mirror it and make it lean too.
+pub(crate) const PLACES: [&str; 3] = ["field_transform", "transform_geometry", "field_stretch"];
 /// Nodes that move a shape in the course of time.
 pub(crate) const MOVES: [&str; 2] = ["field_move", "geometry_move"];
 pub(crate) const DEEPEST: usize = 200;
 /// How many nodes are looked at for one box. A shape used twice counts twice, and so on: that can grow without end.
 pub(crate) const LOOKS: usize = 20_000;
+
+/// Where one of [`PLACES`] puts a shape, by its settings.
+pub(crate) fn put(kind: &str, of: impl Fn(&str) -> V3) -> Matrix {
+    match kind {
+        "field_stretch" => Matrix {
+            turn: stretched(of("rotate"), of("scale"), of("shear")),
+            at: of("translate"),
+        },
+        _ => pivoted(of("pivot"), of("translate"), of("rotate"), of("scale")),
+    }
+}
 
 /// Nodes and their wires, in a scene or in a file that is being read.
 pub(crate) trait Recipes {
@@ -82,16 +91,7 @@ pub(crate) trait Recipes {
             return Matrix::NONE;
         }
         if PLACES.contains(&kind) {
-            let [pivot, translate, rotate, scale] =
-                ["pivot", "translate", "rotate", "scale"].map(|id| self.three(node, id));
-            return pivoted(pivot, translate, rotate, scale);
-        }
-        if kind == STRETCH {
-            let of = |name| self.three(node, name);
-            return Matrix {
-                turn: stretched(of("rotate"), of("scale"), of("shear")),
-                at: of("translate"),
-            };
+            return put(kind, |id| self.three(node, id));
         }
         if MOVES.contains(&kind) {
             let general = |name| self.general()?.get(name)?.number();
@@ -125,7 +125,7 @@ pub(crate) trait Recipes {
                 )
             })
         };
-        if PLACES.contains(&kind) || MOVES.contains(&kind) || kind == STRETCH {
+        if PLACES.contains(&kind) || MOVES.contains(&kind) {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }

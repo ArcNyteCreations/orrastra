@@ -238,6 +238,8 @@ impl Cut<'_> {
         let lines = face.outline(drawn.letter, self.steps)?;
         let slant = self.slant + if drawn.lean { SLOPE } else { 0.0 };
         let thicker = self.thicker / drawn.size + if drawn.fat { FAT } else { 0.0 };
+        // too little to see, and too little for areas to be worked out with
+        let thicker = if thicker.abs() < 1e-4 { 0.0 } else { thicker };
         let own = Cut {
             deep: self.deep / drawn.size,
             edge: self.edge / drawn.size,
