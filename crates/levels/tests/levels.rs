@@ -162,6 +162,46 @@ fn copies_are_a_tree() {
     }
 }
 
+/// A hand that drags changes how copies look, not where they are, so that is remembered. What comes out is the same.
+#[test]
+fn a_crowd_is_the_same_whatever_was_there_before() {
+    const MANY: u64 = 100_000;
+    let ([known, anew], _store) = work(1 << 30, |bench| {
+        let board = Arc::new(hills(bench, 1));
+        let crowd = |long: f64, there: u64| {
+            let rows = Cuts::even(MANY);
+            let at = |i: u64| [i * 7919 % MANY % 300, i * 7919 % MANY / 300, 0].map(|x| 20.0 * x as f32);
+            let place = Column::make(bench, &rows, 3, move |rows| Ok(rows.flat_map(at).collect()))?;
+            let which = (0..MANY).map(|i| if i % 5 < there { 0 } else { -1 }).collect();
+            let turns: Vec<Turn> = (0..MANY)
+                .map(|i| NO_TURN.map(|row| row.map(|x| x * long * (1.0 + (i % 9) as f64))))
+                .collect();
+            Geometry::points(place, rows)
+                .standing_for(bench, vec![board.clone()], which, &turns)
+                .map(Arc::new)
+        };
+        let maker = Maker::new();
+        maker.make(bench, &crowd(0.1, 5)?)?;
+        let now = crowd(0.2, 3)?;
+        Ok([maker.make(bench, &now)?, Maker::new().make(bench, &now)?])
+    });
+    assert_eq!(
+        known.patches.iter().map(|patch| u64::from(patch.copies)).sum::<u64>(),
+        MANY / 5 * 3
+    );
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&known.patches),
+        bytemuck::cast_slice::<_, u8>(&anew.patches)
+    );
+    for i in 0..known.patches.len() {
+        assert_eq!(
+            known.read(i).unwrap().bytes[..],
+            anew.read(i).unwrap().bytes[..],
+            "patch {i}"
+        );
+    }
+}
+
 #[test]
 fn lines_and_dots_grow_fewer() {
     const MANY: u64 = 150_000;

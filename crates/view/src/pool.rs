@@ -23,7 +23,7 @@ const SLAB: u64 = 16 << 20;
 /// Whatever lies in one begins at a multiple of this.
 const GRAIN: u64 = 1024;
 /// So much is brought to the card for one picture. Copying more would hold the window up while someone turns the view.
-const AT_ONCE: u64 = 8 << 20;
+pub(crate) const AT_ONCE: u64 = 8 << 20;
 /// A job reads so much from the disk, and so many of them do so side by side.
 const LOAD: u64 = 4 << 20;
 const LOADS: usize = 4;
@@ -275,7 +275,7 @@ impl Pool {
         }
     }
 
-    /// Brings to the card what is wanted, as far as it is in memory and one picture can wait for it, and has the rest loaded.
+    /// Brings to the card what is wanted, as far as it is in memory and about `most` bytes, and has the rest loaded.
     /// Nothing that a choice from number `now` on looked at goes for it. Says whether anything came, and whether all that is in
     /// memory found room.
     pub fn fill(
@@ -283,6 +283,7 @@ impl Pool {
         work: &mut Work,
         mut wanted: Vec<Wanted>,
         now: u64,
+        most: u64,
         sort: &orrastra_gpu::Compute,
     ) -> Result<(bool, bool)> {
         wanted.sort_by(|a, b| b.first().total_cmp(&a.first()));
@@ -291,7 +292,7 @@ impl Pool {
         let (mut to_load, mut keep) = (vec![], HashMap::default());
         let (mut came, mut fits) = (false, true);
         for want in wanted {
-            if self.brought + data > AT_ONCE {
+            if self.brought + data > most {
                 if let Wanted::Patch { block, .. } = &want
                     && let Some(bytes) = self.arrived.remove(&block.sum())
                 {

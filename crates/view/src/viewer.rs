@@ -15,7 +15,7 @@ use orrastra_store::CardShare;
 
 use crate::choose::{COARSEST, Chooser, Chosen, Drawing, Drawn, MeshDrawn, Sight, Spots};
 use crate::parts::{Part, Parts};
-use crate::pool::Pool;
+use crate::pool::{AT_ONCE, Pool};
 
 const CODE: Code = orrastra_gpu::code!("view");
 
@@ -293,6 +293,11 @@ fn shift(picture: u32) -> [f32; 2] {
 /// In place of an image, where there is none: every smaller number can be one, 0 as well.
 const ALONE: u32 = u32::MAX;
 
+/// Shapes in a picture that moves are so many steps of [`Chooser::STEP`] plainer: at most a pixel off instead of half of one.
+const MOVING: u32 = 3;
+/// And in the rough picture before it, whose pixels are [`Viewer::ROUGH`] times as large, so many more.
+const PLAINER: u32 = 5;
+
 /// So many views can go by how long they take.
 const CLOCKS: usize = 16;
 
@@ -443,7 +448,7 @@ impl Viewer {
         parts: u32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, view, shown, held, size, rows(size, part, parts))?;
+            let list = me.list(work, view, shown, held, size, 0, rows(size, part, parts))?;
             held.gate = None;
             me.paint(work, shown, held, &list, part, parts)?;
             Ok(part + 1 == parts)
@@ -451,7 +456,7 @@ impl Viewer {
     }
 
     /// Draws a view roughly first, and all of it only when that says it will take the card at most so many milliseconds. Else
-    /// the picture is the rough one, larger. Nobody here knows which it was: the times of the two parts, named so, tell later.
+    /// the picture is the rough one, larger. Both have plainer shapes than [`Viewer::draw`] gives. Nobody here knows which it was: the times of the two parts, named so, tell later.
     pub fn draw_quickly(
         &mut self,
         work: &mut Work,
@@ -462,7 +467,14 @@ impl Viewer {
         most: f32,
     ) -> Result<()> {
         self.held(work, view, shown, size, |me, work, held| {
-            let list = me.list(work, view, shown, held, size, 0..size[1].max(1))?;
+            let all = 0..size[1].max(1);
+            let list = me.list(work, view, shown, held, size, MOVING, all.clone())?;
+            // as much plainer as its pixels are larger: the same shapes twice would cost a large scene twice as much
+            let sight = Sight::new(&shown.eye, size);
+            let mut choice = Chooser::new(&mut me.pool, &sight, held.coarse + PLAINER, None);
+            choice.thin = shown.xray.is_some();
+            choice.all(shown, |_| true);
+            let plain = Self::listed(work, shown, size, false, all, choice.done().0)?;
             let small = size.map(|s| s.max(1).div_ceil(Self::ROUGH));
             if me.rough.len() <= view {
                 me.rough.resize_with(view + 1, Vec::new);
@@ -474,7 +486,7 @@ impl Viewer {
                 None => [image(Format::Color)?, image(Format::Depth)?],
             };
             work.part(rough);
-            me.pass(work, shown, [&color, &depth], &list, 0, 1, View::default())?;
+            me.pass(work, shown, [&color, &depth], &plain, 0, 1, View::default())?;
             work.part(whole);
             let clock = (view < CLOCKS)
                 .then(|| work.clock(&me.clocks, 16 * view as u64))
@@ -521,7 +533,7 @@ impl Viewer {
         }
         let mut held = self.images[view].pop().expect("it is there");
         let (size, coarse) = (held.color.size(), held.coarse);
-        let list = self.list(work, view, &shown, &mut held, size, rows(size, part, parts))?;
+        let list = self.list(work, view, &shown, &mut held, size, 0, rows(size, part, parts))?;
         if self.settles[view].waits || held.coarse != coarse {
             if held.coarse != coarse {
                 held.shows = None; // the pictures of a mean have to show the same shapes
@@ -639,9 +651,11 @@ impl Viewer {
         }
     }
 
-    /// What to draw for a camera, after the card got of it what was at hand.
-    fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2]) -> Result<Chosen> {
+    /// What to draw for a camera, after the card got of it what was at hand. So many steps `plainer` than it could be.
+    fn choose(&mut self, work: &mut Work, view: usize, shown: &Shown, size: [u32; 2], plainer: u32) -> Result<Chosen> {
         const ROUNDS: usize = 3;
+        // at rest nobody sees that a picture takes a little longer
+        let most = if plainer > 0 { AT_ONCE } else { 4 * AT_ONCE };
         let sight = Sight::new(&shown.eye, size);
         let room = self.pool.room() / self.images.len().max(1) as u64;
         if self.settles.len() <= view {
@@ -667,7 +681,12 @@ impl Viewer {
         self.pool.brought = 0;
         loop {
             let is_last = settles.coarse >= COARSEST;
-            let mut choice = Chooser::new(&mut self.pool, &sight, settles.coarse, (!is_last).then_some(room));
+            let mut choice = Chooser::new(
+                &mut self.pool,
+                &sight,
+                settles.coarse + plainer,
+                (!is_last).then_some(room),
+            );
             choice.thin = shown.xray.is_some();
             choice.all(shown, |_| true);
             if choice.over {
@@ -678,7 +697,7 @@ impl Viewer {
             let (chosen, wanted) = choice.done();
             // once it stands still, something finer may fit
             if rests && settles.coarse > settles.least {
-                let mut finer = Chooser::new(&mut self.pool, &sight, settles.coarse - 1, Some(room));
+                let mut finer = Chooser::new(&mut self.pool, &sight, settles.coarse - 1 + plainer, Some(room));
                 finer.all(shown, |_| true);
                 if finer.over {
                     settles.least = settles.coarse;
@@ -693,7 +712,7 @@ impl Viewer {
                 return Ok(chosen);
             }
             let (many, now) = (wanted.len(), self.pool.choice);
-            let (came, fits) = self.pool.fill(work, wanted, now, &self.sort)?;
+            let (came, fits) = self.pool.fill(work, wanted, now, most, &self.sort)?;
             if !fits && !is_last {
                 settles.coarse += 1;
                 settles.least = settles.coarse;
@@ -709,6 +728,7 @@ impl Viewer {
     }
 
     /// What of a view is drawn in some rows.
+    #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
         work: &mut Work,
@@ -716,10 +736,11 @@ impl Viewer {
         shown: &Shown,
         held: &mut Held,
         size: [u32; 2],
+        plainer: u32,
         rows_now: Range<u32>,
     ) -> Result<Listed> {
-        let chosen = self.choose(work, view, shown, size)?;
-        held.coarse = self.settles[view].coarse;
+        let chosen = self.choose(work, view, shown, size, plainer)?;
+        held.coarse = self.settles[view].coarse + plainer;
         Self::listed(work, shown, size, false, rows_now, chosen)
     }
 
