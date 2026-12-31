@@ -11,10 +11,12 @@ mod parts;
 mod pick;
 mod pool;
 mod ray;
+mod small;
 mod surfaces;
 mod viewer;
 
 pub use parts::{Bodies, Empty, HOLD, Part, Parts, Placed};
 pub use pick::Region;
+pub use small::{Small, reach, small};
 pub use surfaces::Surfaces;
 pub use viewer::{Eye, Shown, Viewer};

@@ -307,6 +307,11 @@ impl Gauge {
         (0..3).any(|k| high[k] - low[k] > LONG)
     }
 
+    /// A box around it, as its steps say it. Of what is bent or blended it can be a little larger than it has to be.
+    pub fn size(&self) -> Box3 {
+        self.said
+    }
+
     /// A box around it with a little room, as the old app gives it.
     pub fn bounds(&self) -> Box3 {
         let [low, high] = self.said;

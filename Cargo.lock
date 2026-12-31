@@ -2272,6 +2272,7 @@ dependencies = [
  "accesskit_consumer",
  "anyhow",
  "orrastra-core",
+ "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-nodes",
  "orrastra-scene",

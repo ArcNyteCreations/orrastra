@@ -16,6 +16,8 @@ pub struct Form {
     fresh: bool,
     /// It was done already: every change does it over.
     done: bool,
+    /// What whoever opened it knows already, so it doesn't ask.
+    given: Vec<&'static str>,
     /// What there is to choose from, for a name that has to be there already.
     names: Vec<Name>,
 }
@@ -61,7 +63,22 @@ impl Form {
             values,
             fresh: true,
             done: false,
+            given: vec![],
         }
+    }
+
+    /// The same, but these inputs are known.
+    pub fn with(
+        command: &'static Command,
+        now: &State,
+        given: impl IntoIterator<Item = (&'static str, Value)>,
+    ) -> Form {
+        let mut form = Form::new(command, now);
+        for (name, value) in given {
+            form.values.set(name, value);
+            form.given.push(name);
+        }
+        form
     }
 
     /// The inputs of the last thing done, to change them.
@@ -72,6 +89,7 @@ impl Form {
             values: last.args.0.clone(),
             fresh: true,
             done: true,
+            given: vec![],
             names: vec![],
         })
     }
@@ -90,6 +108,7 @@ impl Form {
     fn asked(&self) -> Vec<&'static Setting> {
         let asks = |i: &&'static Setting| match &*i.id {
             "new" | "among" => false,
+            id if self.given.contains(&id) => false,
             "objects" | "nodes" => !self.done && self.command.id != "rename",
             "object" | "to" | "node" | "source" | "target" | "collections" | "collection" | "inside" | "from"
             | "before" | "above" => !self.done,

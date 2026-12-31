@@ -4,8 +4,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Thing;
 use orrastra_scene::{
-    Action, Channel, EXTRAPOLATIONS, IN_BETWEENS, Kind, Map, Name, Object, PARTS, Range, SAME_FRAME, Setting, Value,
-    constraint_of, each_key, kind, setting_of, tidy, with_key, without_key,
+    Action, Channel, EXTRAPOLATIONS, IN_BETWEENS, Kind, Map, Name, Object, PARTS, Range, SAME_FRAME, Scene, Setting,
+    Value, constraint_of, each_key, setting_of, tidy, with_key, without_key,
 };
 
 use super::settings::{self, give, split};
@@ -372,7 +372,11 @@ fn with_action(edit: &mut Edit, args: &Args, change: impl FnOnce(&mut Action) ->
             edit.put_bare_object(&id, object);
         }
         Whose::Node(id, mut node) => {
-            let label = kind(&node.kind).map_or(node.kind.clone(), |k| k.name.clone());
+            let label = edit
+                .state
+                .scene
+                .kind(&node)
+                .map_or(node.kind.clone(), |k| k.name.clone());
             edit.keys_of(&id, &mut node, &label, change)?;
             if node
                 .action()
@@ -387,7 +391,11 @@ fn with_action(edit: &mut Edit, args: &Args, change: impl FnOnce(&mut Action) ->
 }
 
 /// The setting a script means, and which number of it.
-pub(super) fn described<'a>(thing: &'a Whose, param: &'a str) -> Result<(&'a Setting, &'a str, Option<usize>)> {
+pub(super) fn described<'a>(
+    scene: &Scene,
+    thing: &'a Whose,
+    param: &'a str,
+) -> Result<(&'a Setting, &'a str, Option<usize>)> {
     let (setting, part) = split(param);
     let known = match thing {
         Whose::Object(_, object) => {
@@ -410,7 +418,7 @@ pub(super) fn described<'a>(thing: &'a Whose, param: &'a str) -> Result<(&'a Set
             );
             settings::described(object, setting)
         }
-        Whose::Node(_, node) => kind(&node.kind).and_then(|k| k.setting(setting)),
+        Whose::Node(_, node) => scene.kind(node).and_then(|k| k.setting(setting)),
     };
     let known = known.ok_or_else(|| anyhow!("There is no setting {setting} here"))?;
     let part = match part {
@@ -425,8 +433,8 @@ pub(super) fn described<'a>(thing: &'a Whose, param: &'a str) -> Result<(&'a Set
 
 /// The channel for what a script means. Channels count the numbers of a setting as X, Y, Z, W, also those of a color, and of a
 /// turn that begins with W.
-pub(super) fn channel(thing: &Whose, param: &str) -> Result<String> {
-    let (_, setting, part) = described(thing, param)?;
+pub(super) fn channel(scene: &Scene, thing: &Whose, param: &str) -> Result<String> {
+    let (_, setting, part) = described(scene, thing, param)?;
     Ok(match part {
         Some(i) => {
             let part = PARTS.get(i).ok_or_else(|| anyhow!("{param} can't have keys"))?;
@@ -483,7 +491,7 @@ fn insert(edit: &mut Edit, args: &Args) -> Result<()> {
 fn set_key(edit: &mut Edit, args: &Args) -> Result<()> {
     let frame = edit.time().frame;
     let thing = whose(edit, args)?;
-    let param = channel(&thing, args.text("param"))?;
+    let param = channel(&edit.state.scene, &thing, args.text("param"))?;
     let setting = setting_of(&param).to_string();
     if let Some(value) = args.0.get("value").filter(|v| **v != Value::Null) {
         // by the same door as a hand does
@@ -498,25 +506,27 @@ fn set_key(edit: &mut Edit, args: &Args) -> Result<()> {
     }
     let thing = whose(edit, args)?;
     let now = now_of(edit, &thing, &setting)?;
+    let scene = &edit.state.scene;
     let typed = match &thing {
-        Whose::Object(id, _) => Keyed::get(&edit.bare_object(id)?, &setting),
-        Whose::Node(id, _) => Keyed::get(&edit.bare_node(id)?, &setting),
+        Whose::Object(id, _) => Keyed::get(&edit.bare_object(id)?, scene, &setting),
+        Whose::Node(id, _) => Keyed::get(&edit.bare_node(id)?, scene, &setting),
     };
     let typed = typed.unwrap_or_else(|| now.clone());
     with_action(edit, args, |action| put_key(action, frame, &param, &now, &typed))
 }
 
 fn now_of(edit: &Edit, thing: &Whose, setting: &str) -> Result<Value> {
+    let scene = &edit.state.scene;
     let value = match thing {
-        Whose::Object(id, _) => Keyed::get(&edit.object(id)?, setting),
-        Whose::Node(id, _) => Keyed::get(&edit.node(id)?, setting),
+        Whose::Object(id, _) => Keyed::get(&edit.object(id)?, scene, setting),
+        Whose::Node(id, _) => Keyed::get(&edit.node(id)?, scene, setting),
     };
     value.ok_or_else(|| anyhow!("There is no setting {setting} here"))
 }
 
 fn delete_setting_key(edit: &mut Edit, args: &Args) -> Result<()> {
     let (thing, frame) = (whose(edit, args)?, edit.time().frame);
-    let param = channel(&thing, args.text("param"))?;
+    let param = channel(&edit.state.scene, &thing, args.text("param"))?;
     let now = now_of(edit, &thing, setting_of(&param))?;
     let mut had = false;
     // its last key gone, it stays as it is now
@@ -647,8 +657,8 @@ fn as_map(channel: &Value) -> Map {
 
 fn set_channel(edit: &mut Edit, args: &Args) -> Result<()> {
     let thing = whose(edit, args)?;
-    let param = channel(&thing, args.text("param"))?;
-    let known = described(&thing, args.text("param"))?.0;
+    let param = channel(&edit.state.scene, &thing, args.text("param"))?;
+    let known = described(&edit.state.scene, &thing, args.text("param"))?.0;
     let keys = match args.0.get("keys") {
         None | Some(Value::Null) => None,
         Some(Value::Text(t)) if t.trim().is_empty() => None,
@@ -737,13 +747,18 @@ fn shift(edit: &mut Edit, args: &Args) -> Result<()> {
         }
         edit.put_bare_object(&id, object);
     }
-    let starts = |n: &orrastra_scene::Node| kind(&n.kind).is_some_and(|k| k.setting("start_frame").is_some());
+    let starts = |n: &orrastra_scene::Node| {
+        edit.state
+            .scene
+            .kind(n)
+            .is_some_and(|k| k.setting("start_frame").is_some())
+    };
     let nodes = edit.state.scene.nodes().iter().filter(|(_, n)| starts(n));
     let nodes: Vec<(Name, orrastra_scene::Node)> = nodes
         .map(|(id, n)| (id.clone(), orrastra_scene::Node::clone(n)))
         .collect();
     for (id, mut node) in nodes {
-        let start = Keyed::get(&node, "start_frame")
+        let start = Keyed::get(&node, &edit.state.scene, "start_frame")
             .and_then(|v| v.number())
             .unwrap_or_default();
         node.set("start_frame", (start + by).into());

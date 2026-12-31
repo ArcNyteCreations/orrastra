@@ -4,7 +4,7 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{Matrix, Name, Object, Value, keep};
 
-use super::{Args, Command, PICKED, Run, Unseen, maybe, new, objects, places, plain, text};
+use super::{Args, Command, PICKED, Run, Unseen, Where, maybe, new, objects, places, plain, text};
 use crate::{Edit, State};
 
 pub(super) fn list() -> Vec<Command> {
@@ -21,6 +21,7 @@ pub(super) fn list() -> Vec<Command> {
     };
     let clear = |id, name, keys, help, run| Command {
         keys,
+        at: Where::View,
         words: "unparent detach free",
         inputs: vec![objects()],
         refuses: has,

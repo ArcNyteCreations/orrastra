@@ -73,12 +73,12 @@ impl Inside {
     /// The moment the view is asked for. While it plays the next frame waits until the last one is seen, or a scene whose frames
     /// take longer than they last would show none of them whole.
     pub(crate) fn time_asked(&self) -> Time {
-        let (version, asked, _) = &self.wanted;
+        let asked = self.wanted.time;
         let waits = self.look.plays
-            && *version == self.now.version
-            && !self.parts.get().shows(*version, *asked)
+            && self.wanted.version == Some(self.now.version)
+            && !self.parts.get().shows(self.shown_version(), asked)
             && self.clock.asked.elapsed() < 2 * HOLD;
-        if waits { *asked } else { self.time() }
+        if waits { asked } else { self.time() }
     }
 
     pub(crate) fn object_now(&self, id: &Name, object: &Arc<Object>) -> Arc<Object> {

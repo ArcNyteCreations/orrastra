@@ -18,6 +18,7 @@ pub struct Stage {
     /// The window the hands are in; 0 is the main one.
     pub at: u32,
     pub size: [f32; 2],
+    pub scale: f32,
     pub mouse: [f32; 2],
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
@@ -54,6 +55,7 @@ impl Stage {
             window,
             at: 0,
             size: [1440.0, 810.0],
+            scale: 1.0,
             mouse: [-1.0; 2],
             held: [false; 3],
             down: vec![],
@@ -67,7 +69,7 @@ impl Stage {
     pub fn step(&mut self, events: Vec<Event>) -> orrastra_window::Picture {
         let input = Input {
             size: self.size,
-            scale: 1.0,
+            scale: self.scale,
             time: self.began.elapsed().as_secs_f64(),
             mouse: Some(self.mouse),
             ctrl: self.held[0],
@@ -118,10 +120,6 @@ impl Stage {
     pub fn hall(&mut self) {
         self.window.desk().run("open_practice", []);
         self.until(|s| s.scene.objects().len() == 2406);
-        while self.window.desk().reading().version != self.now().version {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        self.until(|_| true);
     }
 
     pub fn go(&mut self, to: [f32; 2]) {
@@ -209,6 +207,28 @@ impl Stage {
         ))
     }
 
+    /// Where an input or an output of a card is, by the order the nodes were made in.
+    pub fn plug(&self, card: usize, output: bool, place: u32) -> [f32; 2] {
+        let canvas = self.window.canvas();
+        let card = &canvas.cards[card];
+        let r = self
+            .find(&format!("{} {}", card.title, card.id))
+            .expect("cards are read aloud");
+        let ([x, y], zoom) = (card.plug(output, place), r.1.w / card.width);
+        [r.1.x + (x - card.at[0]) * zoom, r.1.y + (y - card.at[1]) * zoom]
+    }
+
+    /// The head of a card, right of its name.
+    pub fn head(&self, card: usize) -> [f32; 2] {
+        let canvas = self.window.canvas();
+        let card = &canvas.cards[card];
+        let r = self
+            .find(&format!("{} {}", card.title, card.id))
+            .expect("cards are read aloud")
+            .1;
+        [r.x + r.w * 0.9, r.y + 10.0 * r.w / card.width]
+    }
+
     /// Clicks what has this name.
     pub fn click_on(&mut self, label: &str) {
         let Some((_, r)) = self.find(label) else {
@@ -241,7 +261,7 @@ impl Camera {
 
     pub fn take(&mut self, stage: &mut Stage) -> Vec<u8> {
         let picture = stage.step(vec![]);
-        let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
+        let canvas = Image::new(&self.card, stage.size.map(|s| (s * stage.scale) as u32), Format::Color).unwrap();
         let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
         self.again = self.pen.draw(&mut work, &canvas, &picture).unwrap();
         work.send().unwrap();
@@ -283,7 +303,11 @@ impl Camera {
             return;
         };
         let file = std::fs::File::create(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
-        let mut file = png::Encoder::new(file, stage.size[0] as u32, stage.size[1] as u32);
+        let mut file = png::Encoder::new(
+            file,
+            (stage.size[0] * stage.scale) as u32,
+            (stage.size[1] * stage.scale) as u32,
+        );
         file.set_color(png::ColorType::Rgba);
         file.write_header().unwrap().write_image_data(&pixels).unwrap();
     }

@@ -66,6 +66,14 @@ pub(crate) struct Surface {
 }
 
 impl Surfaces {
+    /// None yet, for someone else who shows some of the same geometry.
+    pub(crate) fn anew(&self) -> Surfaces {
+        Surfaces {
+            maker: self.maker.clone(),
+            ..Surfaces::default()
+        }
+    }
+
     /// Whether something in `parts` is not ready yet, or could have a finer mesh.
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
         let has = |need: &Source| match need {

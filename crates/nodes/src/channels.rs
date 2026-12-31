@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use orrastra_scene::{Channel, Kind, Moment, Node, Places, Range, Scene, Setting, User, Value, kind, value_at};
+use orrastra_scene::{Channel, Kind, Moment, Node, Places, Range, Scene, Setting, User, Value, value_at};
 
 use crate::Time;
 use crate::expressions::{Thing, said};
@@ -75,7 +75,7 @@ pub fn at(time: Time) -> Moment {
         },
         node: |scene, id, node, time| {
             let driven = scene.driven(node.all());
-            let Some(kind) = kind(&node.kind).filter(|_| !driven.is_empty()) else {
+            let Some(kind) = scene.kind(node).filter(|_| !driven.is_empty()) else {
                 return Cow::Borrowed(node);
             };
             let mut now = node.clone();

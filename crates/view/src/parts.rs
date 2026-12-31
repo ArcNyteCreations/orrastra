@@ -35,7 +35,7 @@ pub struct Part {
     /// A click can pick it.
     pub selectable: bool,
     /// The frames at which it has the same shape.
-    frames: Frames,
+    pub(crate) frames: Frames,
 }
 
 /// What a node makes, as it is drawn. All objects that show the node share it.
@@ -382,12 +382,7 @@ impl Parts {
             ),
             false => Arc::new(shapes),
         };
-        let shapes_of = |shape: &Arc<Bodies>| {
-            let surfaces = shape.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
-            let all: Vec<_> = surfaces.chain(shape.later.then(|| shape.from.clone())).collect();
-            all
-        };
-        let needs = shapes.values().flat_map(shapes_of);
+        let needs = shapes.values().flat_map(|shape| shape.needs());
         let needs: HashMap<_, _> = needs.map(|need| (need.key(), need)).collect();
         let needs: Arc<[Source]> = needs.into_values().collect();
         if waits && since.elapsed() < HOLD {
@@ -641,14 +636,24 @@ fn want(node: &Name) -> Want {
 /// The first shape or geometry that came out.
 fn shape_of(outcome: &Outcome) -> Option<Source> {
     let mut all = outcome.data.iter().flat_map(|all| all.iter());
-    all.find_map(|data| match data {
+    all.find_map(source_of)
+}
+
+pub(crate) fn source_of(data: &Data) -> Option<Source> {
+    match data {
         Data::Field(shape) => Some(Source::Shape(shape.clone())),
         Data::Geometry(geometry) => Some(Source::Geometry(geometry.clone())),
         _ => None,
-    })
+    }
 }
 
 impl Bodies {
+    /// What [`Surfaces`] has to get ready for it.
+    pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
+        let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
+        surfaces.chain(self.later.then(|| self.from.clone()))
+    }
+
     /// Some of it is not ready yet.
     fn waits(&self) -> bool {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
@@ -712,7 +717,12 @@ impl Bodies {
         })
     }
 
-    fn of(from: &Source, bodies: &mut HashSet<Arc<Body>>, surfaces: &Surfaces, bench: &Bench) -> Result<Bodies> {
+    pub(crate) fn of(
+        from: &Source,
+        bodies: &mut HashSet<Arc<Body>>,
+        surfaces: &Surfaces,
+        bench: &Bench,
+    ) -> Result<Bodies> {
         let shape = match from {
             Source::Shape(shape) => shape,
             Source::Geometry(geometry) => return Bodies::of_geometry(from, geometry, surfaces, bench),

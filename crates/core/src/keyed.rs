@@ -5,7 +5,7 @@
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{
-    Action, Channel, Constraint, Map, Matrix, Name, Node, Object, PARTS, Places, Value, constraint_of, kind,
+    Action, Channel, Constraint, Map, Matrix, Name, Node, Object, PARTS, Places, Scene, Value, constraint_of,
     setting_of, with_key,
 };
 
@@ -17,7 +17,7 @@ pub(crate) trait Keyed: Clone + PartialEq {
     /// A setting by its path, also one of a constraint. None when the file says nothing about it.
     fn own(&self, setting: &str) -> Option<Value>;
     /// The same, or how it is when nothing is said.
-    fn get(&self, setting: &str) -> Option<Value>;
+    fn get(&self, scene: &Scene, setting: &str) -> Option<Value>;
     /// None makes it as usual.
     fn put(&mut self, setting: &str, value: Option<Value>);
     fn put_all(&mut self, name: &str, value: Value);
@@ -39,7 +39,7 @@ impl Keyed for Object {
         }
     }
 
-    fn get(&self, setting: &str) -> Option<Value> {
+    fn get(&self, _: &Scene, setting: &str) -> Option<Value> {
         match constraint_of(setting) {
             Some((id, setting)) => self.constraints().find(|c| c.id() == id)?.setting(setting).cloned(),
             None => self.setting(setting).cloned(),
@@ -74,8 +74,8 @@ impl Keyed for Node {
         self.setting(setting).cloned()
     }
 
-    fn get(&self, setting: &str) -> Option<Value> {
-        let usual = || Some(kind(&self.kind)?.setting(setting)?.default.clone());
+    fn get(&self, scene: &Scene, setting: &str) -> Option<Value> {
+        let usual = || Some(scene.kind(self)?.setting(setting)?.default.clone());
         self.own(setting).or_else(usual)
     }
 
@@ -238,7 +238,7 @@ impl Edit {
         let frame = self.time().frame;
         let mut changed = false;
         for setting in driven {
-            let (Some(before), Some(after)) = (was.get(&setting), now.get(&setting)) else {
+            let (Some(before), Some(after)) = (was.get(scene, &setting), now.get(scene, &setting)) else {
                 if constraint_of(&setting).is_some()
                     && let Some(keys) = &mut keys
                 {
@@ -248,7 +248,7 @@ impl Edit {
                 }
                 continue;
             };
-            let typed = bare.get(&setting).unwrap_or(Value::Null);
+            let typed = bare.get(scene, &setting).unwrap_or(Value::Null);
             if before == after {
                 now.put(&setting, bare.own(&setting));
                 continue;

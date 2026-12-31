@@ -8,7 +8,9 @@ use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{COLORS, Collection, Name, Object, Scene, Value};
 
 use super::objects::{delete_free, delete_unused, tidy};
-use super::{Args, COLLECTION, Command, PICKED, Run, Unseen, collections, maybe, new, objects, one_of, plain, text};
+use super::{
+    Args, COLLECTION, Command, PICKED, Run, Unseen, Where, collections, maybe, new, objects, one_of, plain, text,
+};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -62,6 +64,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Ctrl+G"],
+            at: Where::View,
             words: "group folder together",
             inputs: vec![objects(), label(), new()],
             refuses: PICKED,
@@ -79,6 +82,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["M"],
+            at: Where::View,
             words: "group folder put",
             inputs: to().into_iter().chain([from, before, new()]).collect(),
             refuses: PICKED,
@@ -141,6 +145,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Ctrl+Alt+G"],
+            at: Where::View,
             words: "group folder take out",
             inputs: vec![objects()],
             refuses: PICKED,
@@ -326,6 +331,7 @@ pub(super) fn list() -> Vec<Command> {
         },
         Command {
             keys: &["Ctrl+L"],
+            at: Where::View,
             words: "share same instance copy collections",
             inputs: vec![
                 objects(),

@@ -196,3 +196,51 @@ impl std::ops::Deref for Loaded {
         }
     }
 }
+
+/// What a formula gives on the first points, for who only wants to tell of it.
+pub enum First {
+    /// The same everywhere.
+    Same(Vec<f32>),
+    /// Another one on each point, made from these attributes. No numbers when the points are not known or it takes more than
+    /// their own rows to say.
+    Each(Option<Vec<f32>>, Vec<Arc<str>>),
+}
+
+impl Formula {
+    /// Works it out on no more than so many points, and at most the first block. Takes no time.
+    pub fn first(&self, on: Option<&Geometry>, many: usize) -> Result<First> {
+        let has = |name: &str| on.is_none_or(|g| g.has(Domain::Point, name));
+        let evaluator = Evaluator::new(std::slice::from_ref(self), has);
+        if evaluator.is_same() {
+            return Ok(First::Same(evaluator.run(0, 1, 1, &[]).remove(0)));
+        }
+        let name = |read: &Read| match read {
+            Read::Attribute(name) => Some(name.clone()),
+            Read::Look(..) => None,
+        };
+        let names: Vec<Arc<str>> = evaluator.reads.iter().filter_map(name).collect();
+        let Some(rows) = on.map(|g| &g.points) else {
+            return Ok(First::Each(None, names));
+        };
+        let own: Vec<&Column> = names.iter().filter_map(|name| rows.get(name)).collect();
+        if own.len() < evaluator.reads.len() || own.iter().any(|c| c.kind == ColumnKind::Text) {
+            return Ok(First::Each(None, names));
+        }
+        let many = (many as u64).min(crate::column::BLOCK).min(rows.many()) as usize;
+        if many == 0 {
+            return Ok(First::Each(Some(vec![]), names));
+        }
+        let held = own
+            .iter()
+            .map(|c| c.reals(0, |all| all[..many * c.size()].to_vec()))
+            .collect::<Result<Vec<_>>>()?;
+        let sizes = own.iter().map(|c| c.size());
+        let inputs: Vec<Numbers> = held
+            .iter()
+            .zip(sizes)
+            .map(|(numbers, size)| Numbers { numbers, size })
+            .collect();
+        let made = evaluator.run(0, many, rows.many(), &inputs).remove(0);
+        Ok(First::Each(Some(made), names))
+    }
+}

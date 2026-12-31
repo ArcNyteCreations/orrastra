@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_core::{Job, State, WhichStep};
 use orrastra_nodes::{Time, at};
-use orrastra_scene::{DIMENSIONS, Name, Object, Scene, Setting, Value, kind, object_settings};
+use orrastra_scene::{DIMENSIONS, Name, Object, Scene, Setting, Value, object_settings};
 
 /// What it was worked out for: the version, the moment, the active object, and where the list of what is picked lies.
 pub type Asked = (u64, Time, Option<Name>, usize);
@@ -99,7 +99,7 @@ impl Same {
                 let (Some(a), Some(b)) = (node_now(mine), node_now(theirs)) else {
                     continue;
                 };
-                for s in kind(&a.kind).iter().flat_map(|k| &k.settings) {
+                for s in scene.kind(&a).iter().flat_map(|k| &k.settings) {
                     let of = |v: Option<&Value>| Some(v.unwrap_or(&s.default).clone());
                     new.compare(
                         Some(mine),

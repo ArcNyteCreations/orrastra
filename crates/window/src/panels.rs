@@ -27,7 +27,7 @@ const SIZES: [f64; 8] = [0.75, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 /// What an editor remembers in one panel.
 #[derive(Default)]
 pub struct Kept {
-    nodes: Nodes,
+    pub nodes: Nodes,
     list: List,
     sheet: SettingsSheet,
     pin: Option<Pin>,
@@ -185,19 +185,25 @@ impl Inside {
         }
     }
 
-    /// Does this in one scene list: the one being drawn, else the one under the mouse, else the first of the window. False when
-    /// there is none, or `what` says so.
-    pub fn in_a_list(&mut self, ui: &mut Ui, what: impl FnOnce(&mut Inside, &mut Ui) -> bool) -> bool {
+    /// The panels on screen that show this editor, in all windows.
+    pub fn panels_of(&self, editor: Editor) -> Vec<u64> {
+        let placed = self.placed.values().flat_map(|p| p.0.iter().map(|p| &p.0));
+        placed.filter(|p| p.editor == editor).map(|p| p.id).collect()
+    }
+
+    /// Does this in one panel that shows this editor: the one being drawn, else the one under the mouse, else the first of the
+    /// window. False when there is none, or `what` says so.
+    pub fn in_one(&mut self, ui: &mut Ui, editor: Editor, what: impl FnOnce(&mut Inside, &mut Ui) -> bool) -> bool {
         let placed = self.placed.get(&self.window).map(|p| &p.0[..]).unwrap_or_default();
-        let mut lists = placed.iter().map(|p| &p.0).filter(|p| p.editor == Editor::Objects);
-        let Some(first) = lists.next().map(|p| p.id) else {
+        let mut all = placed.iter().map(|p| &p.0).filter(|p| p.editor == editor);
+        let Some(first) = all.next().map(|p| p.id) else {
             return false;
         };
-        let is_list = |id: &u64| *id == first || lists.clone().any(|p| p.id == *id);
-        if self.panel.as_ref().is_some_and(is_list) {
+        let is_one = |id: &u64| *id == first || all.clone().any(|p| p.id == *id);
+        if self.panel.as_ref().is_some_and(is_one) {
             return what(self, ui);
         }
-        let over = self.here(ui).map(|h| h.0).filter(is_list);
+        let over = self.here(ui).map(|h| h.0).filter(is_one);
         let mut did = false;
         self.inside_of(ui, over.unwrap_or(first), |all, ui| did = what(all, ui));
         did
@@ -710,8 +716,7 @@ impl Inside {
 
     /// Every panel with a 3D view has one, those of closed panels go, and the person is in one that is seen.
     fn views_fit(&mut self, ui: &Ui) {
-        let placed = self.placed.values().flat_map(|p| p.0.iter().map(|p| &p.0));
-        let shown: Vec<u64> = placed.filter(|p| p.editor == Editor::View).map(|p| p.id).collect();
+        let shown = self.panels_of(Editor::View);
         for id in &shown {
             self.look.views_of(*id);
         }

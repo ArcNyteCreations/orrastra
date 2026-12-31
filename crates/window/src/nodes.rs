@@ -1,91 +1,170 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The node editor. Cards and wires lie on a sheet that a job draws once for each scene; moving over it costs nothing, however
-//! many there are. Only the words on cards near enough to read are written for each picture.
+//! The node editor: the canvas of the scene, or of the group that is open, and the bar over it. Near enough to read, the cards are
+//! drawn from the canvas itself, and only those on screen. From far away it is a sheet that a job drew.
 
-use std::collections::HashMap;
+mod cards;
+mod find;
+mod hands;
+mod info;
+mod sheet;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use anyhow::Result;
-use orrastra_core::{CARD_WIDTH, Editor, Job, LINE, NodeCard, Reading, SPREAD, Seen};
+use orrastra_core::{Canvas, CardKind, CardWire, Editor, NodeCard, Seen, State, Urgency, command, in_file, on_canvas};
 use orrastra_nodes::Wrong;
-use orrastra_scene::{Name, Socket, Value, is_id, kind};
+use orrastra_scene::{GROUP, Name, Object, Scene, Socket, Value, Wire};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
+use orrastra_ui::{Color, Face, Id, Item, Quad, Rect, Ui, rect, theme as t};
 
+use crate::form::Form;
 use crate::panels::LEAD;
-use crate::{Inside, Worked};
+use crate::{Inside, Worked, version_of};
+use find::{Finder, What};
+use hands::{Grab, Hit};
+pub use info::in_words;
+use info::{Infos, Pictures};
+use sheet::{Drawn, place};
 
-const TITLE: f32 = LINE + 4.0;
-const WORDS: f32 = 0.5; // smaller than this, words can't be read
-const FAR: f32 = 0.2;
+/// Smaller than this, words can't be read.
+const WORDS: f32 = 0.45;
+/// Smaller than this, the fields of a card are left out.
+const BARS: f32 = 0.25;
+/// Smaller than this, a card is its body and its head.
+const FAR: f32 = 0.15;
+/// Smaller than this, wires that lie on each other are one.
 const FARTHEST: f32 = 0.03;
-const PLUG: f32 = 5.0;
+/// More cards than this at once are always drawn from the sheet.
+const MANY: usize = 1500;
+const ZOOMS: [f32; 2] = [0.005, 2.5];
 
+/// The place in the middle of a canvas, and the zoom.
+type LooksAt = ([f32; 2], f32);
+
+/// What all node editors have in common.
 #[derive(Default)]
+pub struct Canvases {
+    /// Which scene all this is about.
+    opened: u64,
+    /// The panel of the editor that was used last, and the group that is open there.
+    last: u64,
+    group: Option<Name>,
+    /// How each canvas was looked at last. Saved with the scene.
+    kept: BTreeMap<Option<Name>, LooksAt>,
+    /// The types of nodes that were added last.
+    recent: Vec<Name>,
+    /// Where on the canvas something is to be pasted.
+    pastes_at: Option<[f32; 2]>,
+    /// The view shows this node, for now.
+    preview: Option<Name>,
+    /// The scene with that node shown, and what it was made for.
+    shown: Option<(u64, Name, Scene)>,
+    /// Changes are not worked out until the person says so.
+    pub still: bool,
+    /// But this version is.
+    but: Option<u64>,
+    /// The cards on screen in each panel, and what was asked about all of them.
+    cards: BTreeMap<u64, Arc<[Arc<NodeCard>]>>,
+    asked: u64,
+}
+
+/// One node editor.
 pub struct Nodes {
     pub area: Rect,
     /// Where the canvas starts in the area, and how big it is.
     at: [f32; 2],
     zoom: f32,
+    pub canvas: Worked<Canvas>,
+    sheet: Worked<Drawn>,
+    infos: Worked<Infos>,
+    pictures: Worked<Pictures>,
+    /// The group that is open.
+    pub group: Option<Name>,
+    /// How this one was looked at when that was last noted.
+    looked: Option<LooksAt>,
+    /// The canvases before this one.
+    back: Vec<Option<Name>>,
+    /// An asset that is being opened: its group is shown as soon as it is there.
+    enters: Option<Name>,
+    /// The canvas was put in the middle, or the person moved it.
+    settled: bool,
     grab: Option<Grab>,
+    hit: Option<Hit>,
+    /// Where the mouse went down, on the canvas.
+    pressed: [f32; 2],
+    /// The wire that is picked.
+    wire: Option<Arc<Wire>>,
+    /// The wire that what is carried would go on.
+    lands: Option<Arc<Wire>>,
+    /// Whose name or text is being typed.
+    renames: Option<Name>,
+    finder: Option<Finder>,
+    menu_at: [f32; 2],
+    menu_on: Option<Hit>,
+    /// When the canvas last moved because the mouse was at the edge.
+    scrolled: f64,
+    /// The overview is on screen.
+    map: bool,
     /// Something else was picked: the editor goes there.
     pub follow: bool,
     /// It stays where it is, whatever is picked.
     pub pinned: bool,
+    /// Which scene all this is about.
+    opened: u64,
 }
 
-/// All cards, drawn once for every node editor there is.
-pub type NodeSheet = Worked<Drawn>;
-
-/// The same cards three times: whole, as plain blocks for when they are too small for more, and as blocks with only a few lines
-/// for wires, for when hundreds of wires would lie on each other.
-pub struct Drawn {
-    near: Arc<Sheet>,
-    far: Arc<Sheet>,
-    farthest: Arc<Sheet>,
-}
-
-impl Default for Drawn {
-    fn default() -> Drawn {
-        let none = Arc::new(Sheet { quads: vec![] });
-        Drawn {
-            near: none.clone(),
-            far: none.clone(),
-            farthest: none,
+impl Default for Nodes {
+    fn default() -> Nodes {
+        Nodes {
+            area: Rect::default(),
+            at: [0.0; 2],
+            zoom: 1.0,
+            canvas: Worked::default(),
+            sheet: Worked::default(),
+            infos: Worked::default(),
+            pictures: Worked::default(),
+            group: None,
+            looked: None,
+            back: vec![],
+            enters: None,
+            settled: false,
+            grab: None,
+            hit: None,
+            pressed: [0.0; 2],
+            wire: None,
+            lands: None,
+            renames: None,
+            finder: None,
+            menu_at: [0.0; 2],
+            menu_on: None,
+            scrolled: 0.0,
+            map: false,
+            follow: false,
+            pinned: false,
+            opened: 0,
         }
     }
 }
 
-/// What the mouse holds.
-enum Grab {
-    /// The picked cards, and how far they went.
-    Cards {
-        number: u64,
-        by: [f32; 2],
-        went: bool,
-        /// Clicked, though more are picked: when it isn't dragged, only this one is meant.
-        alone: Option<Name>,
-    },
-    /// A wire from this output of a card. It was in that input before.
-    Wire {
-        from: (Name, Name),
-        was: Option<(Name, Name)>,
-        at: [f32; 2],
-    },
-    Box,
+/// How each canvas was looked at when the scene was saved.
+fn looks(scene: &Scene) -> BTreeMap<Option<Name>, LooksAt> {
+    let window = scene.top("window").and_then(Value::map);
+    let all = window.and_then(|w| w.get("canvases")?.list()).unwrap_or_default();
+    let one = |v: &Value| {
+        let one = v.map()?;
+        let zoom = one.get("zoom")?.number()? as f32;
+        let at = on_canvas(one.get("at")?.numbers()?);
+        let sound = zoom.is_finite() && at.iter().all(|x| x.is_finite());
+        sound.then(|| (one.text(GROUP).cloned(), (at, zoom.clamp(ZOOMS[0], ZOOMS[1]))))
+    };
+    all.iter().filter_map(one).collect()
 }
 
-/// The old app's families, each with its color.
-fn color(group: &str) -> Color {
-    Color::hex(match group {
-        "geometry" | "terrain" | "windows" | "plants" | "village" | "scatter" => 0x3fd494,
-        "material" | "field" | "paint" | "skin" => 0xc48cff,
-        "source" | "particles" | "effects" => 0xff6bb0,
-        "gas" | "zone" | "simulation" | "solver" => 0x5c7cff,
-        "hair" => 0xbca275,
-        "output" => 0xeef2f7,
-        _ => 0x9eb5d0,
-    })
+fn look_in_file((group, (at, zoom)): (&Option<Name>, &LooksAt)) -> Value {
+    let at = ("at".into(), Value::from(in_file(*at)));
+    let zoom = ("zoom".into(), f64::from(*zoom).into());
+    let group = group.iter().map(|g| (GROUP.into(), Value::Text(g.clone())));
+    Value::Map([at, zoom].into_iter().chain(group).collect())
 }
 
 /// Red for what failed itself.
@@ -96,160 +175,186 @@ pub fn shade(wrong: &Wrong) -> Color {
     }
 }
 
-fn place(card: &NodeCard) -> Rect {
-    rect(card.at[0], card.at[1], CARD_WIDTH, card.height())
-}
-
-/// The points of a wire.
-fn curve(a: [f32; 2], b: [f32; 2]) -> impl Iterator<Item = [[f32; 2]; 2]> {
-    let pull = ((b[0] - a[0]).abs() * 0.5).clamp(20.0, 120.0);
-    let point = move |i: u8| {
-        let s = f32::from(i) / 12.0;
-        let r = 1.0 - s;
-        let (x1, x2) = (a[0] + pull, b[0] - pull);
-        let x = r * r * r * a[0] + 3.0 * r * r * s * x1 + 3.0 * r * s * s * x2 + s * s * s * b[0];
-        let y = (r * r * r + 3.0 * r * r * s) * a[1] + (3.0 * r * s * s + s * s * s) * b[1];
-        [x, y]
-    };
-    (0..12).map(move |i| [point(i), point(i + 1)])
-}
-
-/// Wires so far away that what lies within `CLOSE` of each other looks like one. In a sheet that is all one long column each spot
-/// had a thousand wires on it, and a good card needed 20 ms for them.
-fn merged(wires: impl Iterator<Item = [[f32; 2]; 2]>) -> Vec<Quad> {
-    const CLOSE: f32 = 32.0; // a pixel at `FARTHEST`
-    const MOST: i64 = 1000; // tracks for one wire; a card can lie anywhere
-    let line = |a, b| Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8));
-    let mut quads = vec![];
-    // The steep ones by column, the others by row: from where to where each is covered.
-    let mut tracks: HashMap<(usize, i32), Vec<[f32; 2]>> = HashMap::new();
-    for [a, b] in wires {
-        let across = usize::from((b[0] - a[0]).abs() > (b[1] - a[1]).abs());
-        let along = 1 - across;
-        let (a, b) = if a[across] <= b[across] { (a, b) } else { (b, a) };
-        let [first, last] = [a, b].map(|p| (p[across] / CLOSE).floor() as i32);
-        if i64::from(last) - i64::from(first) > MOST {
-            quads.push(line(a, b));
-            continue;
-        }
-        let slope = (b[along] - a[along]) / (b[across] - a[across]).max(1e-3);
-        for track in first..=last {
-            let end = |x: f32| a[along] + (x.clamp(a[across], b[across]) - a[across]) * slope;
-            let (from, to) = (end(track as f32 * CLOSE), end((track + 1) as f32 * CLOSE));
-            let (from, to) = if first == last {
-                (a[along], b[along])
-            } else {
-                (from, to)
-            };
-            tracks
-                .entry((across, track))
-                .or_default()
-                .push([from.min(to), from.max(to)]);
-        }
-    }
-    for ((across, track), mut spans) in tracks {
-        spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let middle = (track as f32 + 0.5) * CLOSE;
-        let mut whole: Vec<[f32; 2]> = vec![];
-        for span in spans {
-            match whole.last_mut() {
-                Some(last) if span[0] <= last[1] + CLOSE => last[1] = last[1].max(span[1]),
-                _ => whole.push(span),
-            }
-        }
-        quads.extend(whole.into_iter().map(|span| {
-            let [a, b] = span.map(|x| if across == 0 { [middle, x] } else { [x, middle] });
-            line(a, b)
-        }));
-    }
-    quads
-}
-
-fn draw(reading: &Reading, job: &Job) -> Result<Drawn> {
-    let mut quads = Vec::with_capacity(reading.wires.len() * 12 + reading.cards.len() * 6);
-    let plug = |card: &NodeCard, output, i| {
-        let at = card.plug(output, i);
-        [card.at[0] + at[0], card.at[1] + at[1]]
-    };
-    let ends = |[from, out, to, into]: &[u32; 4]| {
-        let (a, b) = (&reading.cards[*from as usize], &reading.cards[*to as usize]);
-        [plug(a, true, *out), plug(b, false, *into)]
-    };
-    for (i, wire) in reading.wires.iter().enumerate() {
-        if i % 1024 == 0 {
-            job.check()?;
-        }
-        let [a, b] = ends(wire);
-        quads.extend(curve(a, b).map(|[a, b]| Quad::line(a, b, 1.5, t::TEXT_FAINT.thin(0.8))));
-    }
-    let mut blocks = quads.clone();
-    let mut few = merged(reading.wires.iter().map(ends));
-    for (i, card) in reading.cards.iter().enumerate() {
-        if i % 1024 == 0 {
-            job.check()?;
-        }
-        let r = place(card);
-        let color = color(&card.group);
-        blocks.push(Quad::plain(r, color.thin(0.75)));
-        few.push(Quad::plain(r, color.thin(0.75)));
-        quads.push(Quad::shadow(r, t::SHADOW, t::PANEL_RADIUS, 6.0));
-        quads.push(Quad::plain(r, t::CARD).round(t::PANEL_RADIUS).border(t::EDGE, 1.0));
-        let head = rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, TITLE - 1.0);
-        quads.push(
-            Quad::plain(head, color.thin(0.42))
-                .round(t::PANEL_RADIUS - 1.0)
-                .fade(color.thin(0.2)),
-        );
-        quads.push(Quad::plain(rect(r.x, r.y + 5.0, 3.0, r.h - 10.0), color).round(1.5));
-        for (output, many) in [(false, card.inputs.len()), (true, card.outputs.len())] {
-            for i in 0..many as u32 {
-                let [x, y] = plug(card, output, i);
-                let dot = rect(x - PLUG, y - PLUG, PLUG * 2.0, PLUG * 2.0);
-                quads.push(Quad::plain(dot, color).round(PLUG).border(t::APP, 1.5));
-            }
-        }
-    }
-    Ok(Drawn {
-        near: Arc::new(Sheet { quads }),
-        far: Arc::new(Sheet { quads: blocks }),
-        farthest: Arc::new(Sheet { quads: few }),
-    })
+/// The card of a wire on this canvas.
+fn wire_of<'a>(canvas: &'a Canvas, wire: &Wire) -> Option<&'a CardWire> {
+    let card = canvas.card(&wire.from)?;
+    let [x, y] = [card.at[0] + card.width, card.at[1]];
+    let near = canvas.wires_in([x - 10.0, y, 20.0, card.height]);
+    near.into_iter().find(|w| *w.wire == *wire)
 }
 
 impl Nodes {
     /// Another editor that looks at the same place.
     pub fn alike(&self) -> Nodes {
         Nodes {
+            area: self.area,
             at: self.at,
             zoom: self.zoom,
+            group: self.group.clone(),
+            settled: self.settled,
+            map: self.map,
             pinned: self.pinned,
+            opened: self.opened,
             ..Nodes::default()
         }
     }
 
-    fn on_screen(&self, r: Rect) -> Rect {
-        let z = self.zoom;
-        let x = self.area.x + self.at[0] + r.x * z;
-        rect(x, self.area.y + self.at[1] + r.y * z, r.w * z, r.h * z)
+    fn origin(&self) -> [f32; 2] {
+        [self.area.x + self.at[0], self.area.y + self.at[1]]
     }
 
     fn on_canvas(&self, p: [f32; 2]) -> [f32; 2] {
-        let from = [self.area.x + self.at[0], self.area.y + self.at[1]];
-        [(p[0] - from[0]) / self.zoom, (p[1] - from[1]) / self.zoom]
+        let from = self.origin();
+        [0, 1].map(|i| (p[i] - from[i]) / self.zoom)
     }
 
-    /// Puts these cards in the middle.
-    fn frame<'a>(&mut self, cards: impl Iterator<Item = &'a Arc<NodeCard>>) {
-        let mut all: Option<[f32; 4]> = None;
-        for card in cards {
-            let r = place(card);
-            let [a, b, c, d] = all.unwrap_or([r.x, r.y, r.right(), r.bottom()]);
-            all = Some([a.min(r.x), b.min(r.y), c.max(r.right()), d.max(r.bottom())]);
-        }
-        let Some([a, b, c, d]) = all else { return };
+    fn in_window(&self, p: [f32; 2]) -> [f32; 2] {
+        let from = self.origin();
+        [0, 1].map(|i| from[i] + p[i] * self.zoom)
+    }
+
+    fn on_screen(&self, r: Rect) -> Rect {
+        let [x, y] = self.in_window([r.x, r.y]);
+        rect(x, y, r.w * self.zoom, r.h * self.zoom)
+    }
+
+    /// Bigger or smaller, and what is under this point of the window stays there.
+    fn zoom_at(&mut self, at: [f32; 2], by: f32) {
+        let before = self.on_canvas(at);
+        self.zoom = (self.zoom * by).clamp(ZOOMS[0], ZOOMS[1]);
+        self.at = [
+            at[0] - self.area.x - before[0] * self.zoom,
+            at[1] - self.area.y - before[1] * self.zoom,
+        ];
+        self.settled = true;
+    }
+
+    fn look_at(&mut self, [x, y]: [f32; 2]) {
+        self.at = [self.area.w / 2.0 - x * self.zoom, self.area.h / 2.0 - y * self.zoom];
+        self.settled = true;
+    }
+
+    /// Puts these places in the middle, all of them on screen.
+    fn frame(&mut self, all: impl Iterator<Item = Rect>) {
+        let around = all
+            .map(|r| [r.x, r.y, r.right(), r.bottom()])
+            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+        let Some([a, b, c, d]) = around else { return };
         let (w, h) = (self.area.w, self.area.h);
-        self.zoom = (w / (c - a + 60.0)).min(h / (d - b + 60.0)).clamp(0.005, 1.0);
-        self.at = [w / 2.0 - (a + c) / 2.0 * self.zoom, h / 2.0 - (b + d) / 2.0 * self.zoom];
+        self.zoom = (w / (c - a + 60.0)).min(h / (d - b + 60.0)).clamp(ZOOMS[0], 1.0);
+        self.look_at([(a + c) / 2.0, (b + d) / 2.0]);
+    }
+
+    fn frame_all(&mut self, canvas: &Canvas) {
+        let area = |[x, y, w, h]: [f32; 4]| rect(x, y, w, h);
+        let frames = canvas.frames.iter().map(|f| area(f.area));
+        let notes = canvas.notes.iter().map(|n| area(n.area));
+        self.frame(canvas.cards.iter().map(|c| place(c)).chain(frames).chain(notes));
+    }
+
+    fn go_to(&mut self, group: Option<Name>) {
+        if group == self.group {
+            return;
+        }
+        self.settled = false; // it goes where it was once that canvas is there
+        self.group = group;
+        (self.wire, self.hit, self.lands, self.grab, self.renames) = (None, None, None, None, None);
+    }
+
+    /// Leaves what is gone from the scene.
+    fn keep_up(&mut self, now: &State) {
+        if self.opened != now.opened {
+            *self = Nodes {
+                area: self.area,
+                map: self.map,
+                opened: now.opened,
+                ..Nodes::default()
+            };
+        }
+        let scene = &now.scene;
+        while self.group.as_ref().is_some_and(|g| scene.group(g).is_none()) {
+            let before = self.back.pop().flatten();
+            self.go_to(before);
+        }
+        if let Some(asset) = &self.enters {
+            let of = |g: &orrastra_scene::Map| g.map("asset").and_then(|a| a.text("id")) == Some(asset);
+            if let Some((group, _)) = scene.groups().find(|(_, g)| of(g)) {
+                self.back.push(self.group.clone());
+                self.enters = None;
+                self.go_to(Some(group.clone()));
+            }
+        }
+    }
+}
+
+impl Canvases {
+    /// Leaves what is gone from the scene.
+    fn keep_up(&mut self, now: &State) {
+        if self.opened != now.opened {
+            *self = Canvases {
+                last: self.last,
+                recent: std::mem::take(&mut self.recent),
+                still: self.still,
+                opened: now.opened,
+                kept: looks(&now.scene),
+                ..Canvases::default()
+            };
+        }
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|p| now.scene.nodes().get(p).is_none())
+        {
+            self.preview = None;
+        }
+    }
+
+    /// The scene as the view shows it: with a node on show in place of what hangs on it, when there is one.
+    pub fn shown(&mut self, now: &State) -> Scene {
+        self.keep_up(now);
+        let Some(node) = &self.preview else {
+            self.shown = None;
+            return now.scene.clone();
+        };
+        if let Some((version, of, scene)) = &self.shown
+            && *version == now.version
+            && of == node
+        {
+            return scene.clone();
+        }
+        let mut scene = now.scene.clone();
+        let (mut next, mut seen) = (vec![node], std::collections::HashSet::new());
+        while let Some(at) = next.pop() {
+            if seen.insert(at) {
+                next.extend(now.scene.wires_out(at).map(|w| &w.to));
+            }
+        }
+        let mut any = false;
+        for id in seen.iter().flat_map(|n| now.scene.objects_of(n)) {
+            if let Some(object) = now.scene.objects().get(id) {
+                let mut object = Object::clone(object);
+                object.set("node", Value::Text(node.clone()));
+                scene.set_object(id, object);
+                any = true;
+            }
+        }
+        if !any {
+            let mut object = Object::new("Preview", Some(node));
+            object.set("selectable", false.into());
+            scene.set_object("~preview", object);
+        }
+        self.shown = Some((now.version, node.clone(), scene.clone()));
+        scene
+    }
+
+    /// Whether a version of the scene is to be worked out now.
+    pub fn works_out(&self, version: u64) -> bool {
+        !self.still || self.but == Some(version)
+    }
+
+    /// The node on show, for the words over the view.
+    pub fn previewed(&self) -> Option<&Name> {
+        self.preview.as_ref()
     }
 }
 
@@ -259,194 +364,188 @@ impl Inside {
         matches!(self.here(ui), Some((_, Editor::Nodes)))
     }
 
-    pub fn node_editor(&mut self, ui: &mut Ui, mut area: Rect) {
-        ui.fill(area, t::PANEL, t::PANEL_RADIUS);
-        let mut bar = area.top(38.0).shrink(10.0, 0.0);
-        bar.left(LEAD - 10.0);
-        let w = ui.label(bar, "Node Editor", Face::Strong, t::BODY, t::TEXT);
-        bar.left(w + 12.0);
-        self.menus(ui, &mut bar, &["Node"]);
-        // where there is no room for them, the search and Home do the same
-        let room = bar.w > 184.0;
-        if room
-            && ui.button(
-                Id::of("add node"),
-                bar.cut_right(90.0).center(86.0, 28.0),
-                "Add Node",
-                false,
-            )
-        {
-            self.go(ui, "search");
-        }
-        if room
-            && ui.button(
-                Id::of("frame nodes"),
-                bar.cut_right(90.0).center(86.0, 28.0),
-                "Frame All",
-                false,
-            )
-        {
-            self.nodes.frame(self.reading.cards.iter());
-            ui.again(0.0);
-        }
-        let mut area = area.shrink(5.0, 0.0);
-        area.cut_bottom(5.0);
-        ui.fill(area, t::CANVAS, 0.0);
-
-        let reading = self.reading.clone();
-        let drawn = reading.clone();
-        self.node_sheet
-            .keep_up(&self.desk, "Nodes", (reading.version, 0, 0), move |_, job| {
-                draw(&drawn, job)
-            });
-        let fresh = self.nodes.zoom == 0.0;
-        self.nodes.area = area;
-        let card = |n: &Name| reading.places.get(n).map(|i| &reading.cards[*i as usize]);
-        if self.frames_nodes(ui) && self.look.frame.is_some() {
-            self.look.nodes_seen = self.look.frame.take();
-        }
-        let seen = self.look.nodes_seen.take();
-        if fresh || seen == Some(Seen::All) {
-            self.nodes.zoom = 1.0;
-            self.nodes.frame(reading.cards.iter());
-        }
-        let framed = seen == Some(Seen::Picked);
-        let follow = std::mem::take(&mut self.nodes.follow) && !self.nodes.pinned;
-        // Picked in the list or the view: the editor goes there, unless the card is seen already.
-        let hidden = || {
-            let last = self.now.nodes.last().and_then(card)?;
-            let r = self.nodes.on_screen(place(last));
-            (area.both(&r) != r || self.nodes.zoom < WORDS).then_some(())
-        };
-        if framed || (follow || fresh) && self.nodes.grab.is_none() && hidden().is_some() {
-            self.nodes.frame(self.now.nodes.iter().filter_map(card));
-        }
-
-        let id = Id::of("nodes");
-        let label = format!("Node Editor, {} nodes", reading.cards.len());
-        ui.group(id, Role::Group, &label, area, |ui| {
-            ui.within(area, |ui| {
-                self.mouse_on_nodes(ui, id, area, &reading);
-                let nodes = &self.nodes;
-                let at = [area.x + nodes.at[0], area.y + nodes.at[1]];
-                let drawn = self.node_sheet.get();
-                let sheet = match nodes.zoom {
-                    ..FARTHEST => &drawn.farthest,
-                    ..FAR => &drawn.far,
-                    _ => &drawn.near,
-                };
-                ui.sheet(sheet, area, at, nodes.zoom);
-                self.cards(ui, id, &reading);
-            });
-        });
+    /// The group that is open in the node editor used last, as commands take it; empty for the top.
+    pub fn group_shown(&self) -> Value {
+        self.canvases
+            .group
+            .as_ref()
+            .map_or("".into(), |g| Value::Text(g.clone()))
     }
 
-    /// What is on top of the sheet: words, what is picked, and what the mouse holds.
-    fn cards(&self, ui: &mut Ui, id: Id, reading: &Reading) {
-        let (nodes, area, z) = (&self.nodes, self.nodes.area, self.nodes.zoom);
-        let card = |n: &Name| reading.places.get(n).map(|i| &reading.cards[*i as usize]);
-        for name in self.now.nodes.iter() {
-            let Some(r) = card(name).map(|c| nodes.on_screen(place(c))) else {
-                continue;
-            };
-            if area.both(&r).w > 0.0 {
-                let last = self.now.nodes.last() == Some(name);
-                let edge = if last { t::VALUE } else { t::AMBER };
-                let around = Quad::plain(ui.px(r.inside(-1.5)), Color::NONE).round(ui.at(t::PANEL_RADIUS * z + 1.5));
-                ui.quad(around.border(edge, ui.at(2.0)));
+    fn enter(&mut self, ui: &mut Ui, group: Option<Name>) {
+        self.nodes.back.push(self.nodes.group.clone());
+        self.nodes.go_to(group);
+        self.canvases.group = self.nodes.group.clone();
+        ui.again(0.0);
+    }
+
+    /// To the canvas around this one, with the group picked.
+    fn leave_group(&mut self, ui: &mut Ui) {
+        let Some(group) = self.nodes.group.clone() else { return };
+        let up = self.now.scene.group_of(&group).cloned();
+        self.enter(ui, up);
+        self.select_nodes(&[group], "new");
+    }
+
+    fn go_back(&mut self, ui: &mut Ui) {
+        if let Some(before) = self.nodes.back.pop() {
+            self.nodes.go_to(before);
+            ui.again(0.0);
+        }
+    }
+
+    /// Goes into a group or an asset. False for all else.
+    fn open_inside(&mut self, ui: &mut Ui, id: &Name) -> bool {
+        let scene = &self.now.scene;
+        if scene.group(id).is_some() {
+            self.enter(ui, Some(id.clone()));
+        } else if scene.nodes().get(id).is_some_and(|n| scene.asset(n).is_some()) {
+            self.nodes.enters = Some(id.clone());
+            self.desk.run("edit_asset", [("node", Value::Text(id.clone()))]);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Shows in the view what a node makes, until it is asked for again.
+    fn preview(&mut self, id: &Name) {
+        let canvas = self.nodes.canvas.get();
+        let scene = &self.now.scene;
+        // of a group, what comes out of it first
+        let inside = canvas.card(id).filter(|c| c.kind != CardKind::Node);
+        let node = match inside {
+            Some(card) => card.outputs.first().map(|p| p.node.clone()),
+            None => Some(id.clone()),
+        };
+        let kind = |n: &Name| scene.nodes().get(n).and_then(|n| scene.kind(n));
+        let shape = |n: &Name| {
+            let shows = |c: &str| matches!(c, "geometry" | "field");
+            kind(n).is_some_and(|k| k.outputs.iter().any(|o| shows(&o.carries)))
+        };
+        match node.filter(shape) {
+            Some(node) if self.canvases.preview.as_ref() == Some(&node) => self.canvases.preview = None,
+            Some(node) => self.canvases.preview = Some(node),
+            None => {
+                let text = format!(
+                    "{} makes no shape to show. Its card says what it gives",
+                    scene.title(id)
+                );
+                self.desk.tell(&text, true);
             }
         }
-        let told = self.told.get();
-        for (name, (wrong, _)) in &told.wrong {
-            let Some(r) = card(name).map(|c| nodes.on_screen(place(c))) else {
-                continue;
-            };
-            let color = shade(wrong);
-            if area.both(&r).w <= 0.0 || self.is_picked.contains(name) {
-                continue;
-            }
-            let around = Quad::plain(ui.px(r), Color::NONE).round(ui.at(t::PANEL_RADIUS * z));
-            ui.quad(around.border(color, ui.at(1.5)));
+        self.desk.wake();
+    }
+
+    pub fn keep_place(&mut self, ui: &mut Ui) {
+        let Some(command) = command("bookmark_nodes") else {
+            return;
+        };
+        let area = self.nodes.area;
+        let at = in_file(self.nodes.on_canvas(area.middle())).map(f64::round);
+        let given = [
+            ("at", at.into()),
+            ("zoom", f64::from(self.nodes.zoom).into()),
+            ("group", self.group_shown()),
+        ];
+        self.form = Some(Form::with(command, &self.now, given));
+        ui.again(0.0);
+    }
+
+    pub fn node_editor(&mut self, ui: &mut Ui, mut area: Rect) {
+        ui.fill(area, t::PANEL, t::PANEL_RADIUS);
+        self.nodes.keep_up(&self.now);
+        let me = self.panel.unwrap_or_default();
+        let others: Vec<u64> = self.panels_of(Editor::Nodes);
+        if self.last == me || !others.contains(&self.canvases.last) {
+            self.canvases.last = me;
         }
-        if z >= WORDS {
-            let size = |s: f32| s * z;
-            for c in reading.cards.iter() {
-                let r = nodes.on_screen(place(c));
-                if area.both(&r).w <= 0.0 || area.both(&r).h <= 0.0 {
-                    continue;
-                }
-                let line = |i: f32| rect(r.x + 10.0 * z, r.y + (LINE * i + 4.0) * z, r.w - 20.0 * z, LINE * z);
-                let title = rect(r.x + 10.0 * z, r.y, r.w - 18.0 * z, TITLE * z);
-                let w = ui.label(title, &c.title, Face::Strong, size(t::SMALL), t::VALUE);
-                let mut rest = title;
-                rest.left(w + 8.0 * z);
-                // an id says nothing to a person
-                if rest.w > 30.0 * z && !is_id(&c.name) {
-                    ui.label(rest, &c.name, Face::Plain, size(11.0), t::TEXT_FAINT);
-                }
-                for (i, input) in c.inputs.iter().enumerate() {
-                    ui.label(line(i as f32 + 1.0), input, Face::Plain, size(11.0), t::TEXT_SOFT);
-                }
-                for (i, output) in c.outputs.iter().enumerate() {
-                    let mut l = line(i as f32 + 1.0);
-                    let w = ui.width(output, Face::Plain, size(11.0));
-                    ui.label(l.cut_right(w), output, Face::Plain, size(11.0), t::TEXT_SOFT);
-                }
-                let first = 1 + c.inputs.len().max(c.outputs.len());
-                for (i, (name, value)) in c.settings.iter().enumerate() {
-                    let mut l = line((first + i) as f32);
-                    let mut value_at = l.cut_right(88.0 * z);
-                    ui.fill(value_at.shrink(0.0, 2.0 * z), t::INPUT, 3.0 * z);
-                    value_at = value_at.shrink(4.0 * z, 0.0);
-                    ui.label(l, name, Face::Plain, size(11.0), t::TEXT_FAINT);
-                    let w = ui.width(value, Face::Mono, size(11.0)).min(value_at.w);
-                    ui.label(value_at.cut_right(w), value, Face::Mono, size(11.0), t::VALUE);
-                }
-                let why = told.wrong.get(&c.name);
-                if let Some((wrong, why)) = why {
-                    let under = rect(r.x + 4.0 * z, r.bottom() + 2.0 * z, r.w - 4.0 * z, LINE * z);
-                    ui.label(under, why, Face::Plain, size(11.0), shade(wrong));
-                    ui.tip(id.and((&*c.name, "why")), r, ui.over(r) && nodes.grab.is_none(), why);
-                }
-                let label = format!("{} {}", c.title, c.name);
-                ui.say(id.and(&*c.name), Role::ListItem, &label, r, |n| {
-                    n.set_selected(self.nodes_picked.contains(&c.name));
-                    if let Some((_, why)) = why {
-                        n.set_description(why.as_str());
-                    }
-                });
-            }
+        if self.canvases.last == me {
+            self.canvases.group = self.nodes.group.clone();
         }
-        match (&nodes.grab, ui.mouse()) {
-            (Some(Grab::Wire { at, .. }), Some(mouse)) => {
-                let a = nodes.on_screen(rect(at[0], at[1], 0.0, 0.0));
-                for [a, b] in curve([a.x, a.y], mouse) {
-                    ui.line(a, b, 2.0, t::AMBER);
+        self.canvases.cards.retain(|id, _| others.contains(id));
+        let mut bar = area.top(38.0).shrink(10.0, 0.0);
+        bar.left(LEAD - 10.0);
+        let mut area = area.shrink(5.0, 0.0);
+        area.cut_bottom(5.0);
+        self.nodes.area = area;
+
+        let version = (self.now.version, version_of(&self.nodes.group), 0);
+        let (scene, group) = (self.now.scene.clone(), self.nodes.group.clone());
+        self.nodes
+            .canvas
+            .keep_up(&self.desk, "Nodes", version, move |old, job| {
+                Canvas::of(&scene, version.0, group.as_ref(), old, job)
+            });
+        let canvas = self.nodes.canvas.get();
+        let canvas = if canvas.group == self.nodes.group {
+            canvas
+        } else {
+            Arc::default() // it comes in a moment
+        };
+        self.node_bar(ui, bar, &canvas);
+        ui.fill(area, t::CANVAS, 0.0);
+        self.goes_where_asked(ui, area, &canvas);
+
+        let id = Id::of("nodes");
+        let label = format!("Node Editor, {} nodes", self.now.scene.nodes().len());
+        ui.group(id, Role::Group, &label, area, |ui| {
+            ui.within(area, |ui| {
+                self.keys_on_nodes(ui, &canvas);
+                self.carried(ui, id, area, &canvas);
+                let map = self.overview(ui, id, area);
+                self.on_canvas(ui, id, area, &canvas);
+                if let Some((r, from, zoom)) = map {
+                    ui.framed(r, t::PANEL, t::EDGE, t::PANEL_RADIUS);
+                    ui.sheet(&self.nodes.sheet.get().farthest, r, from, zoom);
+                    let [[x, y], [right, bottom]] = [[area.x, area.y], [area.right(), area.bottom()]].map(|p| {
+                        let p = self.nodes.on_canvas(p);
+                        [0, 1].map(|i| from[i] + p[i] * zoom)
+                    });
+                    let seen = r.both(&rect(x, y, right - x, bottom - y));
+                    ui.quad(Quad::plain(ui.px(seen), Color::NONE).border(t::AMBER, ui.at(1.5)));
                 }
-            }
-            (Some(Grab::Box), Some(mouse)) => {
-                let from = ui.start;
-                let low = [from[0].min(mouse[0]), from[1].min(mouse[1])];
-                let r = rect(low[0], low[1], (from[0] - mouse[0]).abs(), (from[1] - mouse[1]).abs());
-                ui.framed(r, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
-            }
-            _ => {}
-        }
+                self.mouse_on_nodes(ui, id, area, &canvas);
+                self.over_canvas(ui, id, area, &canvas);
+            });
+        });
+        self.menu_on_nodes(ui, id.and("menu"), &canvas);
+        self.finder(ui, &canvas);
+    }
+
+    /// Asks for what is on the clipboard, to put it at this place of the canvas.
+    fn paste_here(&mut self, at: [f32; 2]) {
+        self.pastes = true;
+        self.canvases.pastes_at = Some(at);
+    }
+
+    /// Where what is pasted goes, when that was asked for on the canvas.
+    pub fn pasted_where(&mut self) -> Vec<(&'static str, Value)> {
+        let Some(at) = self.canvases.pastes_at.take() else {
+            return vec![];
+        };
+        let at = in_file(at).map(f64::round);
+        vec![("at", at.into()), ("group", self.group_shown())]
     }
 
     /// What there is to say about the node under the mouse: its name first.
     pub fn node_help(&self, ui: &Ui) -> Option<String> {
         let mouse = ui.mouse().filter(|m| self.nodes.area.has(*m))?;
-        let at = self.nodes.on_canvas(mouse);
-        let card = self.reading.cards.iter().rev().find(|c| place(c).has(at))?;
-        let node = self.now.scene.nodes().get(&card.name)?;
-        let Some(kind) = kind(&node.kind) else {
+        let [x, y] = self.nodes.on_canvas(mouse);
+        let canvas = self.nodes.canvas.get();
+        let card = canvas.cards_in([x, y, 0.0, 0.0]).into_iter().next_back()?;
+        let node = self.now.scene.nodes().get(&card.id)?;
+        let Some(kind) = self.now.scene.kind(node) else {
             return Some(format!(
                 "{}\nOrrastra doesn't have this type yet. It is kept as it is",
                 card.title
             ));
         };
-        let mut lines = vec![kind.name.to_string(), format!("A node of the group {}", kind.group)];
+        let about = match self.now.scene.asset(node) {
+            Some(asset) => format!("An asset. {}", asset.help),
+            None => format!("A node of the group {}", kind.group),
+        };
+        let mut lines = vec![kind.name.to_string(), about];
         let sockets = |all: &[Socket]| {
             all.iter()
                 .map(|s| format!("{} ({})", s.id, s.carries))
@@ -465,182 +564,568 @@ impl Inside {
         Some(lines.join("\n"))
     }
 
-    fn mouse_on_nodes(&mut self, ui: &mut Ui, id: Id, area: Rect, reading: &Reading) {
-        let touch = ui.touch(id, area);
-        let Some(mouse) = ui.mouse() else { return };
-        let wheel = ui.wheel_over(area);
-        if wheel[1] != 0.0 {
-            let before = self.nodes.on_canvas(mouse);
-            self.nodes.zoom = (self.nodes.zoom * 1.15f32.powf(wheel[1])).clamp(0.005, 2.0);
-            let z = self.nodes.zoom;
-            self.nodes.at = [mouse[0] - area.x - before[0] * z, mouse[1] - area.y - before[1] * z];
+    /// Moves the canvas to what was asked for, or picked elsewhere.
+    fn goes_where_asked(&mut self, ui: &mut Ui, area: Rect, canvas: &Canvas) {
+        if self.frames_nodes(ui) && self.look.frame.is_some() {
+            self.look.nodes_seen = self.look.frame.take();
         }
-        let moved = ui.moved();
-        if touch.down && !touch.pressed && (ui.held(Button::Middle) || ui.held(Button::Left) && ui.input.alt) {
-            self.nodes.at = [self.nodes.at[0] + moved[0], self.nodes.at[1] + moved[1]];
-            ui.asks.cursor = Cursor::Grab;
-            return;
+        let ready = canvas.version == self.now.version && canvas.group == self.nodes.group;
+        if self.nodes.grab.is_some() || self.nodes.finder.is_some() {
+            self.nodes.settled = true;
         }
-        let at = self.nodes.on_canvas(mouse);
-        let asks = touch.pressed && ui.pressed(Button::Right) && !ui.input.alt;
-        if asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10")) {
-            // what is not picked yet is picked first
-            match reading.cards.iter().rev().find(|c| place(c).has(at)) {
-                Some(c) if self.nodes_picked.contains(&c.name) => {}
-                Some(c) => self.select_nodes(std::slice::from_ref(&c.name), "new"),
-                None => self.select_nodes(&[], "new"),
-            }
-            self.front = self.window; // it is shown there
-            ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("node menu")));
-        }
-        let near = |c: &NodeCard| {
-            let r = place(c);
-            r.inside(-PLUG).has(at)
-        };
-        let plug = |only: Option<bool>| {
-            let mut found = None;
-            for c in reading.cards.iter().filter(|c| near(c)) {
-                for (output, all) in [(false, &c.inputs), (true, &c.outputs)] {
-                    for (i, name) in all.iter().enumerate().filter(|_| only.is_none_or(|o| o == output)) {
-                        let p = c.plug(output, i as u32);
-                        let p = [c.at[0] + p[0], c.at[1] + p[1]];
-                        // a dropped wire takes the whole line of an input
-                        let hit = (p[0] - at[0]).hypot(p[1] - at[1]) < 9.0
-                            || only.is_some() && (p[1] - at[1]).abs() < LINE / 2.0;
-                        if hit {
-                            found = Some((c, output, name, p));
-                        }
-                    }
-                }
-            }
-            found
-        };
-        if touch.pressed && ui.held(Button::Left) && !ui.input.alt {
-            let card = reading.cards.iter().rev().find(|c| place(c).has(at));
-            self.nodes.grab = Some(match (plug(None).filter(|_| self.nodes.zoom > 0.3), card) {
-                (Some((c, true, name, p)), _) => Grab::Wire {
-                    from: (c.name.clone(), name.clone()),
-                    was: None,
-                    at: p,
-                },
-                (Some((c, false, name, _)), _) => {
-                    // takes the wire out of the input it is in
-                    let wire = self.now.scene.wires_in(&c.name).find(|w| w.into == *name);
-                    let start = wire.and_then(|w| {
-                        let from = &reading.cards[*reading.places.get(&w.from)? as usize];
-                        let p = from.plug(true, from.outputs.iter().position(|o| *o == w.out)? as u32);
-                        Some(((w.from.clone(), w.out.clone()), [from.at[0] + p[0], from.at[1] + p[1]]))
-                    });
-                    match start {
-                        Some((from, at)) => Grab::Wire {
-                            from,
-                            was: Some((c.name.clone(), name.clone())),
-                            at,
-                        },
-                        None => Grab::Box,
-                    }
-                }
-                (None, Some(c)) => {
-                    let more = ui.input.shift || ui.input.ctrl;
-                    if more || !self.nodes_picked.contains(&c.name) {
-                        self.select_nodes(std::slice::from_ref(&c.name), if more { "toggle" } else { "new" });
-                    }
-                    let many = !more && self.nodes_picked.contains(&c.name) && self.nodes_picked.len() > 1;
-                    Grab::Cards {
-                        alone: many.then(|| c.name.clone()),
-                        number: (1 << 62) + ui.drag,
-                        by: [0.0; 2],
-                        went: false,
-                    }
-                }
-                (None, None) => Grab::Box,
-            });
-            ui.drag += 1;
-        }
-        let zoom = self.nodes.zoom;
-        if let Some(Grab::Cards { number, by, went, .. }) = &mut self.nodes.grab
-            && !touch.pressed
-            && moved != [0.0; 2]
+        let last = self.now.nodes.last().cloned();
+        if ready
+            && std::mem::take(&mut self.nodes.follow)
+            && !self.nodes.pinned
+            && let Some(last) = &last
         {
-            *by = [by[0] + moved[0] / zoom, by[1] + moved[1] / zoom];
-            *went |= (by[0] * zoom).hypot(by[1] * zoom) > self.look.navigation.drags;
-            if *went {
-                let to = [0, 1].map(|i| f64::from((by[i] / SPREAD[i]).round()));
-                self.desk.ask(orrastra_core::Ask {
-                    id: "move_nodes".into(),
-                    args: [("by".into(), Value::from([to[0], to[1], 0.0]))].into_iter().collect(),
-                    drag: Some(*number),
-                });
+            let known = self.now.scene.nodes().get(last).is_some() || self.now.scene.group(last).is_some();
+            if canvas.card(last).is_none() && known {
+                let of = self.now.scene.group_of(last).cloned();
+                self.enter(ui, of);
+                self.nodes.follow = true; // to the card, once that canvas is there
+                self.nodes.settled = false;
+                return;
+            }
+            let hidden = |r: Rect| area.both(&r) != r || self.nodes.zoom < WORDS;
+            if canvas
+                .card(last)
+                .is_some_and(|c| hidden(self.nodes.on_screen(place(c))))
+            {
+                self.look.nodes_seen = Some(Seen::Picked);
             }
         }
-        if ui.held(Button::Left) {
+        if !ready {
             return;
         }
-        match self.nodes.grab.take() {
-            Some(Grab::Wire { from, was, .. }) => {
-                let to = plug(Some(false)).map(|(c, _, name, _)| (c.name.clone(), name.clone()));
-                if was == to {
-                    return;
+        let seen = self.look.nodes_seen.take();
+        if !(self.nodes.settled || canvas.cards.is_empty()) || seen == Some(Seen::All) {
+            match self.canvases.kept.get(&self.nodes.group).copied() {
+                Some((middle, zoom)) if seen != Some(Seen::All) => {
+                    self.nodes.zoom = zoom;
+                    self.nodes.look_at(middle);
                 }
-                if let Some((node, input)) = was {
-                    self.desk.run(
-                        "disconnect",
-                        [("target", Value::Text(node)), ("input", Value::Text(input))],
-                    );
-                }
-                if let Some((node, input)) = to {
-                    let args = [
-                        ("source", Value::Text(from.0)),
-                        ("output", Value::Text(from.1)),
-                        ("target", Value::Text(node)),
-                        ("input", Value::Text(input)),
-                    ];
-                    self.desk.run("connect", args);
-                }
+                _ => self.nodes.frame_all(canvas),
             }
-            Some(Grab::Cards {
-                went: false,
-                alone: Some(name),
-                ..
-            }) => self.select_nodes(&[name], "new"),
-            Some(Grab::Box) => {
-                let start = self.nodes.on_canvas(ui.start);
-                let r = rect(
-                    start[0].min(at[0]),
-                    start[1].min(at[1]),
-                    (start[0] - at[0]).abs(),
-                    (start[1] - at[1]).abs(),
-                );
-                let inside = |c: &&Arc<NodeCard>| {
-                    let p = place(c);
-                    let b = r.both(&p);
-                    b.w > 0.0 && b.h > 0.0
-                };
-                let found: Vec<Name> = if r.w.max(r.h) * zoom > self.look.navigation.drags {
-                    reading.cards.iter().filter(inside).map(|c| c.name.clone()).collect()
-                } else {
-                    vec![]
-                };
-                let how = if ui.input.shift { "more" } else { "new" };
-                if !(found.is_empty() && (how == "more" || self.now.nodes.is_empty())) {
-                    self.select_nodes(&found, how);
-                }
+        }
+        if seen == Some(Seen::Picked) {
+            let picked = &self.now.nodes;
+            let cards = picked.iter().filter_map(|n| canvas.card(n)).map(|c| place(c));
+            let of = |id: &Name| picked.contains(id);
+            let frames = canvas.frames.iter().filter(|f| of(&f.id)).map(|f| f.area);
+            let notes = canvas.notes.iter().filter(|n| of(&n.id)).map(|n| n.area);
+            let areas = frames.chain(notes).map(|[x, y, w, h]| rect(x, y, w, h));
+            let all: Vec<Rect> = cards.chain(areas).collect();
+            self.nodes.frame(all.into_iter());
+        }
+        if self.nodes.settled && self.nodes.grab.is_none() {
+            let look = (self.nodes.on_canvas(area.middle()), self.nodes.zoom);
+            if self.nodes.looked.replace(look) != Some(look)
+                && self.canvases.kept.insert(self.nodes.group.clone(), look) != Some(look)
+            {
+                let all = Value::List(self.canvases.kept.iter().map(look_in_file).collect());
+                self.desk.keep(self.now.opened, "canvases", all);
             }
-            _ => {}
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    /// This once took all the memory.
-    #[test]
-    fn a_card_can_lie_very_far_away() {
-        let wires = [
-            [[0.0, 0.0], [3e9, 4e9]],
-            [[0.0, 0.0], [10.0, 90.0]],
-            [[0.0, 0.0], [10.0, 90.0]],
-        ];
-        assert_eq!(super::merged(wires.into_iter()).len(), 2);
+    /// The cards, wires, frames and notes on screen.
+    fn on_canvas(&mut self, ui: &mut Ui, id: Id, area: Rect, canvas: &Arc<Canvas>) {
+        let (zoom, origin) = (self.nodes.zoom, self.nodes.origin());
+        let [x, y] = self.nodes.on_canvas([area.x, area.y]);
+        let on_screen = [x, y, area.w / zoom, area.h / zoom];
+        let cards: Vec<Arc<NodeCard>> = if zoom < FAR {
+            vec![]
+        } else {
+            canvas.cards_in(on_screen).into_iter().cloned().collect()
+        };
+        let far = zoom < FAR || cards.len() > MANY;
+        if far || self.nodes.map {
+            let (version, of) = ((canvas.version, version_of(&canvas.group), 0), canvas.clone());
+            let work = move |_: &Drawn, job: &Arc<orrastra_core::Job>| sheet::draw(&of, job);
+            self.nodes.sheet.keep_up(&self.desk, "Nodes", version, work);
+        }
+        if far {
+            let drawn = self.nodes.sheet.get();
+            let sheet = if zoom < FARTHEST { &drawn.farthest } else { &drawn.far };
+            ui.sheet(sheet, area, origin, zoom);
+            self.marks_far(ui, area, canvas);
+        } else {
+            self.told_on(&cards);
+        }
+        ui.zoomed(origin, zoom, |ui| {
+            if !far {
+                self.near(ui, id, canvas, &cards);
+            }
+            self.draw_held(ui, canvas);
+        });
+        // a name says what a part of the canvas is about, so it can be read from anywhere
+        if zoom < WORDS {
+            for frame in &canvas.frames {
+                let [x, y, w, h] = frame.area;
+                let r = self.nodes.on_screen(rect(x, y, w, h));
+                if r.w > 70.0 && area.both(&r).w > 0.0 && area.both(&r).h > 0.0 && !frame.title.is_empty() {
+                    let line = rect(r.x + 5.0, r.y + 3.0, r.w - 10.0, 18.0);
+                    let color = sheet::named(&frame.color).unwrap_or(t::TEXT);
+                    ui.label(line, &frame.title, Face::Strong, t::BODY, color);
+                }
+            }
+        }
+    }
+
+    /// What is picked and what is wrong, on cards that are drawn from the sheet.
+    fn marks_far(&self, ui: &mut Ui, area: Rect, canvas: &Canvas) {
+        let mark = |ui: &mut Ui, id: &Name, color: Color| {
+            let Some(r) = canvas.card(id).map(|c| self.nodes.on_screen(place(c))) else {
+                return;
+            };
+            if area.both(&r).w > 0.0 && area.both(&r).h > 0.0 {
+                let around = Quad::plain(ui.px(r.inside(-1.0)), Color::NONE);
+                ui.quad(around.round(ui.at(2.0)).border(color, ui.at(1.5)));
+            }
+        };
+        let infos = self.nodes.infos.get();
+        for (id, (wrong, _)) in infos.wrong.iter().chain(&self.told.get().wrong) {
+            mark(ui, id, shade(wrong));
+        }
+        for id in self.now.nodes.iter() {
+            let last = self.now.nodes.last() == Some(id);
+            mark(ui, id, if last { t::VALUE } else { t::AMBER });
+        }
+    }
+
+    /// Has it worked out what the cards on screen tell.
+    fn told_on(&mut self, cards: &[Arc<NodeCard>]) {
+        let cards: Arc<[Arc<NodeCard>]> = cards.iter().take(info::MOST).cloned().collect();
+        let which = |cards: &[Arc<NodeCard>]| {
+            let all: Vec<_> = cards
+                .iter()
+                .map(|c| (&c.id, c.picture, c.folded, c.width as u32))
+                .collect();
+            version_of(all)
+        };
+        let mine = which(&cards);
+        self.canvases
+            .cards
+            .insert(self.panel.unwrap_or_default(), cards.clone());
+        let (engine, time) = (self.desk.engine().clone(), self.time());
+        // the engine has one list of what is wanted for cards, so all panels ask together
+        let all: Vec<Arc<NodeCard>> = self.canvases.cards.values().flat_map(|c| c.iter().cloned()).collect();
+        let version = version_of((self.now.version, time.frame.to_bits(), which(&all)));
+        if self.canvases.asked != version && self.canvases.works_out(self.now.version) {
+            self.canvases.asked = version;
+            let wants = move |scene: &Scene| info::wants(scene, &all);
+            engine.want("cards", self.now.version, &self.now.scene, time, Urgency::Panel, wants);
+        }
+        let version = (
+            self.now.version,
+            version_of((engine.number(), mine)),
+            time.frame.to_bits(),
+        );
+        let (of, shown, units) = (engine.clone(), cards.clone(), self.units.clone());
+        self.nodes.infos.keep_up(&self.desk, "Cards", version, move |old, job| {
+            let results = of.results("cards");
+            Infos::of(&results.scene, &results, &shown, &units, old, job)
+        });
+        if cards.iter().any(|c| c.picture) {
+            let beside = self.surfaces.get();
+            self.nodes
+                .pictures
+                .keep_up(&self.desk, "Pictures", version, move |old, job| {
+                    Pictures::of(&engine.results("cards"), &cards, &beside, old, &engine.bench(job))
+                });
+        }
+    }
+
+    /// What is said beside the mouse and in the corners.
+    fn over_canvas(&mut self, ui: &mut Ui, id: Id, area: Rect, canvas: &Canvas) {
+        if let Some((says, good)) = self.says(ui, canvas)
+            && let Some([x, y]) = ui.mouse()
+        {
+            let w = ui.width(&says, Face::Plain, t::SMALL) + 16.0;
+            let r = rect((x + 14.0).min(area.right() - w), y + 16.0, w, 24.0);
+            ui.framed(r, t::PANEL, if good { t::EDGE } else { t::ERROR }, t::RADIUS);
+            ui.label(
+                r.shrink(8.0, 0.0),
+                &says,
+                Face::Plain,
+                t::SMALL,
+                if good { t::TEXT } else { t::ERROR },
+            );
+        }
+        if let Some(Hit::Wire(wire) | Hit::Dot(wire, _)) = &self.nodes.hit
+            && self.nodes.grab.is_none()
+            && let Some([x, y]) = ui.mouse()
+        {
+            let scene = &self.now.scene;
+            let out = scene.nodes().get(&wire.from).and_then(|n| scene.kind(n));
+            let out = out.and_then(|k| k.outputs.iter().position(|o| o.id == wire.out));
+            let infos = self.nodes.infos.get();
+            let gives = infos.all.get(&wire.from).and_then(|i| i.outputs.get(out?));
+            let mut text = format!("{} of {}", wire.out, scene.title(&wire.from));
+            text += &format!("\ninto {} of {}", wire.into, scene.title(&wire.to));
+            if let Some(gives) = gives.filter(|g| !g.is_empty()) {
+                text += &format!("\n{gives}");
+            }
+            if wire.muted() {
+                text += "\nMuted: nothing goes through";
+            }
+            let at = rect(x, y, 1.0, 1.0);
+            ui.tip(
+                id.and((&*wire.from, &*wire.out, &*wire.to, &*wire.into)),
+                at,
+                ui.over(area),
+                &text,
+            );
+        }
+        if self.canvases.still {
+            let r = rect(area.x + 8.0, area.y + 8.0, 330.0_f32.min(area.w - 16.0), 26.0);
+            ui.framed(r, t::PANEL, t::WARNING, t::RADIUS);
+            let text = "Updates are off: results are how they were";
+            ui.label(r.shrink(8.0, 0.0), text, Face::Plain, t::SMALL, t::WARNING);
+        }
+        if canvas.version > 0 && canvas.cards.is_empty() && self.nodes.finder.is_none() {
+            let text = "Nothing here yet. Shift+A adds a node";
+            ui.centered(area, text, Face::Plain, t::BODY, t::TEXT_OFF);
+        }
+    }
+
+    /// All of the canvas, small, in the corner.
+    /// Follows the mouse on it, and gives where it is, where the canvas starts in it, and how big that is.
+    fn overview(&mut self, ui: &mut Ui, id: Id, area: Rect) -> Option<(Rect, [f32; 2], f32)> {
+        if !self.nodes.map || area.w < 400.0 || area.h < 220.0 {
+            return None;
+        }
+        let r = rect(area.right() - 208.0, area.bottom() - 138.0, 200.0, 130.0);
+        let whole = self.nodes.sheet.get().whole;
+        if whole.w <= 0.0 {
+            return None;
+        }
+        let zoom = ((r.w - 12.0) / whole.w).min((r.h - 12.0) / whole.h);
+        let [mx, my] = whole.middle();
+        let [cx, cy] = r.middle();
+        let from = [cx - mx * zoom, cy - my * zoom];
+        let me = id.and("map");
+        let touch = ui.touch(me, r);
+        if touch.down
+            && let Some([x, y]) = ui.mouse()
+        {
+            self.nodes.look_at([(x - from[0]) / zoom, (y - from[1]) / zoom]);
+        }
+        ui.say(me, Role::Group, "Overview", r, |_| {});
+        Some((r, from, zoom))
+    }
+
+    fn node_bar(&mut self, ui: &mut Ui, mut bar: Rect, canvas: &Canvas) {
+        let w = ui.label(bar, "Node Editor", Face::Strong, t::BODY, t::TEXT);
+        bar.left(w + 12.0);
+        self.menus(ui, &mut bar, &["Node"]);
+        let button = |ui: &mut Ui, bar: &mut Rect, w: f32, label: &str| {
+            let r = bar.cut_right(w + 4.0).center(w, 28.0);
+            ui.button(Id::of(("node bar", label)), r, label, false)
+        };
+        if button(ui, &mut bar, 86.0, "Add Node") {
+            let at = self.nodes.on_canvas(self.nodes.area.middle());
+            self.nodes.finder = Some(Finder::new(What::Add(None), at));
+            ui.again(0.0);
+        }
+        if button(ui, &mut bar, 86.0, "Frame All") {
+            self.nodes.frame_all(canvas);
+            ui.again(0.0);
+        }
+        if bar.w > 420.0 {
+            let r = bar.cut_right(54.0).center(50.0, 28.0);
+            let help = "Overview of the whole canvas";
+            if ui.toggle(Id::of("node map"), r, "Map", help, self.nodes.map) {
+                self.nodes.map = !self.nodes.map;
+            }
+            let r = bar.cut_right(64.0).center(60.0, 28.0);
+            if ui.toggle(
+                Id::of("node updates"),
+                r,
+                "Auto",
+                "Work out every change at once",
+                !self.canvases.still,
+            ) {
+                self.canvases.still = !self.canvases.still;
+                ui.again(0.0);
+            }
+            if self.canvases.still && button(ui, &mut bar, 70.0, "Update") {
+                self.canvases.but = Some(self.now.version);
+                ui.again(0.0);
+            }
+            self.places_menu(ui, &mut bar);
+            self.problems_menu(ui, &mut bar);
+        }
+
+        // where this is: the scene, and the groups it is in
+        let mut path = vec![(None, "Scene".to_owned())];
+        path.extend(canvas.path.iter().map(|(id, title)| (Some(id.clone()), title.clone())));
+        if path.len() < 2 {
+            return;
+        }
+        let last = path.len() - 1;
+        for (i, (group, title)) in path.into_iter().enumerate() {
+            let w = ui.width(&title, Face::Plain, t::BODY) + 16.0;
+            if bar.w < w + 12.0 {
+                break;
+            }
+            let r = bar.left(w).center(w, 26.0);
+            let me = Id::of(("node path", i));
+            let touch = ui.touch(me, r);
+            if touch.hover && i != last {
+                ui.fill(r, t::BUTTON, t::RADIUS);
+            }
+            let color = if i == last { t::TEXT } else { t::TEXT_SOFT };
+            ui.centered(r, &title, Face::Plain, t::BODY, color);
+            ui.say(me, Role::Link, &format!("Go to {title}"), r, |n| {
+                n.add_action(orrastra_ui::accesskit::Action::Click);
+            });
+            if touch.clicked && i != last {
+                self.enter(ui, group);
+            }
+            if i != last {
+                let arrow = bar.left(12.0);
+                ui.icon(arrow, "tria_right", 11.0, t::TEXT_FAINT);
+            }
+        }
+        let asset = self.nodes.group.as_ref().and_then(|g| self.now.scene.group(g));
+        if asset.is_some_and(|g| g.get("asset").is_some()) && bar.w > 210.0 {
+            for (label, back) in [("Save Asset", false), ("Put Back", true)] {
+                let r = bar.left(94.0).center(90.0, 28.0);
+                if ui.button(Id::of(("asset", label)), r, label, false) {
+                    self.desk.run(
+                        "finish_asset_edit",
+                        [("group", self.group_shown()), ("back", back.into())],
+                    );
+                }
+            }
+        }
+    }
+
+    /// The nodes that could not be worked out, to go to each.
+    fn problems_menu(&mut self, ui: &mut Ui, bar: &mut Rect) {
+        let (told, infos) = (self.told.get(), self.nodes.infos.get());
+        let mut all: Vec<(&Name, &str)> = vec![];
+        for (id, (wrong, why)) in told.wrong.iter().chain(&infos.wrong) {
+            let known = self.now.scene.nodes().get(id).is_some() && !all.iter().take(100).any(|(k, _)| *k == id);
+            if matches!(wrong, Wrong::Failed(_)) && known {
+                all.push((id, why));
+            }
+        }
+        if all.is_empty() {
+            return;
+        }
+        all.sort();
+        all.dedup_by_key(|(id, _)| *id);
+        let text = match all.len() {
+            1 => "1 problem".to_owned(),
+            many => format!("{many} problems"),
+        };
+        let w = ui.width(&text, Face::Plain, t::BODY) + 20.0;
+        let (id, r) = (Id::of("problems"), bar.cut_right(w + 4.0).center(w, 28.0));
+        if ui.button(id, r, &text, false) {
+            ui.open(id, r);
+        }
+        let texts: Vec<String> = all
+            .iter()
+            .take(50)
+            .map(|(id, why)| {
+                let line: String = why.chars().take(70).collect();
+                format!("{}: {line}", self.now.scene.title(id))
+            })
+            .collect();
+        let line = |text| Item {
+            text,
+            ..Item::default()
+        };
+        let items: Vec<Item> = texts.iter().map(|t| line(t)).collect();
+        if let Some(i) = ui.menu(id, &items) {
+            self.select_nodes(std::slice::from_ref(all[i].0), "new");
+            self.nodes.follow = true;
+        }
+    }
+
+    /// The places on the canvas that were given a name.
+    fn places_menu(&mut self, ui: &mut Ui, bar: &mut Rect) {
+        let (id, r) = (Id::of("bookmarks"), bar.cut_right(94.0).center(90.0, 28.0));
+        if ui.button(id, r, "Bookmarks", false) {
+            ui.open(id, r);
+        }
+        if !ui.is_open(id) {
+            return;
+        }
+        let all = self
+            .now
+            .scene
+            .graph("bookmarks")
+            .and_then(Value::list)
+            .unwrap_or_default();
+        let read = |one: &Value| {
+            let Value::Map(one) = one else { return None };
+            let at: [f64; 2] = one.get("at")?.numbers()?;
+            let zoom = one.get("zoom").and_then(Value::number).unwrap_or(1.0);
+            Some((one.text("id")?.clone(), at, zoom as f32, one.text(GROUP).cloned()))
+        };
+        let all: Vec<_> = all.iter().filter_map(read).collect();
+        let forget: Vec<String> = all.iter().map(|(name, ..)| format!("Forget {name}")).collect();
+        let item = |text, line| Item {
+            text,
+            line,
+            ..Item::default()
+        };
+        let mut items = vec![item("Bookmark This Place...", false)];
+        items.extend(all.iter().enumerate().map(|(i, (name, ..))| item(name, i == 0)));
+        items.extend(forget.iter().enumerate().map(|(i, text)| item(text, i == 0)));
+        match ui.menu(id, &items) {
+            Some(0) => self.keep_place(ui),
+            Some(i) if i <= all.len() => {
+                let (_, at, zoom, group) = all[i - 1].clone();
+                if group != self.nodes.group {
+                    self.enter(ui, group.filter(|g| self.now.scene.group(g).is_some()));
+                }
+                self.nodes.zoom = zoom.clamp(ZOOMS[0], ZOOMS[1]);
+                self.nodes.look_at(on_canvas(at));
+            }
+            Some(i) => {
+                let name = Value::Text(all[i - 1 - all.len()].0.clone());
+                self.desk.run("bookmark_nodes", [("name", name)]);
+            }
+            None => {}
+        }
+    }
+
+    /// What the right button opens: what can be done with what is under the mouse.
+    fn menu_on_nodes(&mut self, ui: &mut Ui, id: Id, canvas: &Arc<Canvas>) {
+        if !ui.is_open(id) {
+            return;
+        }
+        const LINE: &str = "";
+        let scene = self.now.scene.clone();
+        let on = self.nodes.menu_on.clone();
+        let mut all: Vec<&'static str> = match &on {
+            Some(Hit::Wire(_) | Hit::Dot(..)) => vec!["~dot", "~straight", LINE, "~mute wire", "~cut wire"],
+            Some(Hit::Note(_)) => vec![
+                "~rename",
+                "color_nodes",
+                LINE,
+                "copy_nodes",
+                "~duplicate",
+                LINE,
+                "delete_nodes",
+            ],
+            Some(Hit::Frame(_)) => vec!["~rename", "color_nodes", "fold_nodes", LINE, "delete_nodes"],
+            Some(Hit::Corner(_)) | None => vec![
+                "~add",
+                "~paste",
+                LINE,
+                "select_all_nodes",
+                "invert_nodes",
+                "arrange_nodes",
+                LINE,
+                "~bookmark",
+                "~all",
+            ],
+            Some(Hit::Plug(p, _)) => {
+                self.nodes.menu_on = Some(Hit::Card(p.node.clone()));
+                vec!["hide_sockets"]
+            }
+            Some(_) => vec![
+                "~preview",
+                "show_node",
+                LINE,
+                "~rename",
+                "~swap",
+                "comment_nodes",
+                "color_nodes",
+                LINE,
+                "mute_nodes",
+                "fold_nodes",
+                "show_all_settings",
+                "hide_sockets",
+                "show_pictures",
+                LINE,
+                "copy_nodes",
+                "~duplicate",
+                "detach_nodes",
+                "group_nodes",
+                "frame_nodes",
+                LINE,
+                "dissolve_nodes",
+                "delete_nodes",
+            ],
+        };
+        if let Some(Hit::Head(of) | Hit::Card(of) | Hit::Side(of, _)) = &on {
+            let group = scene.group(of);
+            let asset = scene.nodes().get(of).is_some_and(|n| scene.asset(n).is_some());
+            if group.is_some() || asset {
+                all.insert(0, "~open");
+            }
+            if group.is_some() {
+                all.splice(1..1, ["ungroup_nodes", "create_asset", LINE]);
+            }
+        }
+        if on.is_none() && self.nodes.group.is_some() {
+            all.extend([LINE, "~leave"]);
+        }
+        let mut items: Vec<Item> = vec![];
+        let mut lines: Vec<&'static str> = vec![];
+        let mut line = false;
+        for what in all {
+            let (text, keys, off) = match what {
+                LINE => {
+                    line = true;
+                    continue;
+                }
+                "~open" => ("Open", "Tab", None),
+                "~leave" => ("Leave the Group", "Ctrl+Tab", None),
+                "~preview" => ("Preview in the View", "Ctrl+Shift+Click", None),
+                "~rename" if matches!(on, Some(Hit::Note(_))) => ("Edit the Text", "F2", None),
+                "~rename" => ("Rename", "F2", None),
+                "~swap" => ("Change into...", "Shift+S", None),
+                "~duplicate" => ("Duplicate", "Shift+D", None),
+                "~add" => ("Add Node...", "Shift+A", None),
+                "~paste" => ("Paste", "Ctrl+V", None),
+                "~bookmark" => ("Bookmark This Place...", "B", None),
+                "~all" => ("Frame All", "Home", None),
+                "~dot" => ("Add a Dot", "Shift+Right drag", None),
+                "~straight" => ("Take Its Dots Away", "", None),
+                "~mute wire" => ("Mute", "M", None),
+                "~cut wire" => ("Cut", "X", None),
+                id => match command(id) {
+                    Some(c) => (c.name, self.chosen.key(c), (c.refuses)(&self.now)),
+                    None => continue,
+                },
+            };
+            items.push(Item {
+                text,
+                keys,
+                off,
+                line: std::mem::take(&mut line),
+                ..Item::default()
+            });
+            lines.push(what);
+        }
+        let Some(i) = ui.menu(id, &items) else { return };
+        let at = self.nodes.menu_at;
+        let of = match &on {
+            Some(Hit::Head(of) | Hit::Card(of) | Hit::Side(of, _) | Hit::Frame(of) | Hit::Note(of)) => Some(of.clone()),
+            _ => None,
+        };
+        match (lines[i], on, of) {
+            ("~open", _, Some(of)) => drop(self.open_inside(ui, &of)),
+            ("~leave", ..) => self.leave_group(ui),
+            ("~preview", _, Some(of)) => self.preview(&of),
+            ("~rename", _, Some(of)) => self.nodes.renames = Some(of),
+            ("~swap", ..) => self.nodes.finder = Some(Finder::new(What::Swap, at)),
+            ("~add", ..) => self.nodes.finder = Some(Finder::new(What::Add(None), at)),
+            ("~duplicate", ..) => self.carry_copies(ui, false),
+            ("~paste", ..) => self.paste_here(at),
+            ("~bookmark", ..) => self.keep_place(ui),
+            ("~all", ..) => self.nodes.frame_all(canvas),
+            (what, Some(Hit::Wire(wire) | Hit::Dot(wire, _)), _) => self.wire_does(canvas, what, wire, at),
+            (id, ..) => self.go(ui, id),
+        }
+        ui.again(0.0);
     }
 }

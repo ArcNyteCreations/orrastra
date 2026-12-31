@@ -23,8 +23,7 @@ use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Reading, Scripts, Urgency, home, lock,
-    python, reading,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Scripts, Urgency, home, lock, python,
 };
 
 /// Dropping as many undone steps is told.
@@ -385,13 +384,6 @@ struct Saves {
     made: HashMap<u64, i64>,
 }
 
-/// Whether the panels are being read, and whether there is something newer to read after that.
-#[derive(Default)]
-struct Reads {
-    now: bool,
-    again: bool,
-}
-
 /// For the clipboard: a piece of a scene, and the names of what is in it for programs that only know text.
 pub struct Copied {
     pub piece: String,
@@ -400,8 +392,6 @@ pub struct Copied {
 
 pub(crate) struct Shared {
     now: Mutex<Arc<State>>,
-    reading: Mutex<Arc<Reading>>,
-    reads: Mutex<Reads>,
     frame: AtomicU64,                  // the one the person is at, as bits
     behind: AtomicU64,                 // what was asked for and is not done
     messages: Mutex<VecDeque<Notice>>, // the newest last
@@ -480,8 +470,6 @@ impl Desk {
             to,
             shared: Arc::new(Shared {
                 now: Mutex::new(Arc::new(first)),
-                reading: Mutex::default(),
-                reads: Mutex::default(),
                 frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
                 messages: Mutex::default(),
@@ -599,11 +587,6 @@ impl Desk {
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
     pub fn now(&self) -> Arc<State> {
         lock(&self.shared.now).clone()
-    }
-
-    /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
-    pub fn reading(&self) -> Arc<Reading> {
-        lock(&self.shared.reading).clone()
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -1300,46 +1283,6 @@ impl Desk {
         }
         Ok(())
     }
-
-    /// Has the panels read the newest scene. What is being read gets done first: in a drag there is always a newer one, and
-    /// stopping for each would show none of them.
-    fn read_again(&self) {
-        {
-            let mut reads = lock(&self.shared.reads);
-            if std::mem::replace(&mut reads.now, true) {
-                reads.again = true;
-                return;
-            }
-        }
-        let ends = ReadEnds(self.clone());
-        let (state, old, desk) = (self.now(), self.reading(), self.clone());
-        let work = move |job: &Arc<crate::Job>| reading::read(&state, &old, job);
-        self.jobs()
-            .start("reading", "Panels", Urgency::Window, work, move |read| {
-                let _ends = ends;
-                if let Ok(read) = read {
-                    let old = std::mem::replace(&mut *lock(&desk.shared.reading), Arc::new(read));
-                    desk.used(old);
-                    desk.wake();
-                }
-            });
-    }
-}
-
-/// Goes when a reading is over, also one that was stopped.
-struct ReadEnds(Desk);
-
-impl Drop for ReadEnds {
-    fn drop(&mut self) {
-        let again = {
-            let mut reads = lock(&self.0.shared.reads);
-            reads.now = false;
-            std::mem::take(&mut reads.again)
-        };
-        if again {
-            self.0.read_again();
-        }
-    }
 }
 
 /// Copies a file that is about to be replaced to `shot (theirs).orrastra`.
@@ -1525,7 +1468,6 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         journal.scene(Origin::New, now.moment(), None);
     }
     let mut line = VecDeque::new();
-    desk.read_again();
     loop {
         if line.is_empty() {
             let Ok(message) = from.recv() else { return };
@@ -1695,9 +1637,6 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
             now.tell_history(desk);
             let old = std::mem::replace(&mut *lock(&desk.shared.now), now.state.clone());
             desk.used(old);
-            if last.version != now.state.version {
-                desk.read_again();
-            }
             desk.wake();
         }
         if let Some(journal) = desk.journal()

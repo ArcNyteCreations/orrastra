@@ -59,7 +59,17 @@ impl Map {
         }
     }
 
-    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Map> {
+    /// The same, but null takes it away.
+    pub fn put(&mut self, name: &str, value: Value) {
+        if value == Value::Null {
+            self.take(name);
+        } else {
+            self.set(name, value);
+        }
+    }
+
+    /// The same with other values in place of some, at every level but under the names in `but`: `how` gives them. None when all stay.
+    pub fn changed(&self, but: &[&str], how: &mut dyn FnMut(&Value) -> Option<Value>) -> Option<Map> {
         let mut new = None;
         for (i, (name, value)) in self.0.iter().enumerate() {
             if !but.contains(&&**name)

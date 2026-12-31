@@ -88,6 +88,9 @@ impl Inside {
             lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
             lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
         }
+        if let Some(node) = self.canvases.previewed() {
+            lines.push(format!("Preview: {}", self.now.scene.title(node)));
+        }
         // the bar at the bottom says it too, but in the main window only
         if i == self.look.at && self.window != 0 && self.chosen.is("mouse_hints") {
             let keys = self.tool_says().map(|[_, keys]| keys);

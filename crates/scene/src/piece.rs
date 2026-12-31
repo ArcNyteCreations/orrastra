@@ -6,6 +6,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{Action, Collection, Map, Name, Node, Object, Scene, Value};
 
+/// Lists of the graph with what lies on the canvas beside the nodes: frames and notes.
+pub const ON_CANVAS: [&str; 2] = ["boxes", "notes"];
+
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
 const POINTS: [&str; 5] = ["node", "parent", "net", "collections", "action"];
 
@@ -14,7 +17,7 @@ const LEFT_OUT: &str = "left_out";
 
 impl Scene {
     /// These objects with their shapes, these nodes with the wires among them, and these collections, with whatever of the scene
-    /// they need. What they only point at, such as an object that is followed, stays behind.
+    /// they need. Groups, frames and notes are named among the nodes; a frame also comes with all its nodes. What they only point at, such as an object that is followed, stays behind.
     pub fn piece(&self, objects: &[Name], nodes: &[Name], collections: &[Name]) -> Scene {
         let mut piece = Scene::default();
         let kept: HashSet<&Name> = collections.iter().collect();
@@ -81,6 +84,7 @@ impl Scene {
         let nets = self.graph_part("nets").cloned().unwrap_or_default();
         let of = |node: &std::sync::Arc<Node>| node.all().text("net").cloned();
         let mut used: HashSet<Name> = piece.nodes().iter().filter_map(|(_, n)| of(n)).collect();
+        used.extend(nodes.iter().filter(|id| nets.get(id).is_some()).cloned());
         let mut inner: Vec<Name> = used.iter().cloned().collect();
         while let Some(net) = inner.pop() {
             let around = nets.map(&net).and_then(|n| n.text("net")).cloned();
@@ -90,6 +94,20 @@ impl Scene {
             "nets",
             nets.iter().filter(|(id, _)| used.contains(*id)).map(copied).collect(),
         );
+        let named: HashSet<&Name> = nodes.iter().collect();
+        for list in ON_CANVAS {
+            let comes = |one: &&Value| {
+                let Some(one) = one.map() else { return false };
+                let inside = one.get("nodes").and_then(Value::list).unwrap_or_default();
+                let whole = inside.iter().all(|n| n.text().is_some_and(|n| wanted.contains(n)));
+                one.text("id").is_some_and(|id| named.contains(id)) || !inside.is_empty() && whole
+            };
+            let all = self.graph(list).and_then(Value::list).unwrap_or_default();
+            let all: Vec<Value> = all.iter().filter(comes).cloned().collect();
+            if !all.is_empty() {
+                piece.set_graph(list, Value::List(all.into()));
+            }
+        }
         piece.set_graph_part("assets", self.assets_of(&piece));
         if let Some(Value::Map(files)) = self.top("files") {
             let used = piece.outside();
@@ -158,7 +176,9 @@ impl Scene {
         let all = all.chain(self.actions().iter().map(|(id, _)| id));
         let all = all.chain(self.wires().filter(|w| w.lost().is_some()).map(|w| &w.from));
         let nets = self.graph_part("nets").into_iter().flat_map(Map::iter);
-        all.chain(nets.map(|(id, _)| id)).cloned().collect()
+        let lists = ON_CANVAS.iter().filter_map(|list| self.graph(list)?.list()).flatten();
+        let lists = lists.filter_map(|one| one.map()?.text("id"));
+        all.chain(nets.map(|(id, _)| id)).chain(lists).cloned().collect()
     }
 
     /// The same with other ids, wherever one is named. Names people gave stay.
@@ -171,7 +191,7 @@ impl Scene {
             scene.set_collection(&of(id), Some(Collection::read(renamed(collection.all(), new))));
         }
         for (id, action) in self.actions().in_order() {
-            scene.set_action(&of(id), Some(Action::read(renamed(action.all(), new))));
+            scene.set_action(&of(id), Some(action.with_ids(new)));
         }
         for (id, node) in self.nodes().in_order() {
             scene.set_node(&of(id), Node::of(renamed(node.all(), new)));
@@ -190,16 +210,22 @@ impl Scene {
             )
         });
         scene.set_graph_part("nets", nets.collect());
-        scene
-    }
-
-    /// Puts in the groups of nodes of a piece, once they have ids that nothing here has.
-    pub fn add_groups(&mut self, piece: &Scene) {
-        if let Some(nets) = piece.graph_part("nets").filter(|n| !n.is_empty()) {
-            let mut ours = self.graph_part("nets").cloned().unwrap_or_default();
-            nets.iter().for_each(|(id, net)| ours.set(id, net.clone()));
-            self.set_graph_part("nets", ours);
+        for list in ON_CANVAS {
+            let of = |one: &Value| {
+                let mut one = one.map()?.clone();
+                for key in ["id", "net", "nodes"] {
+                    let new = one
+                        .get(key)
+                        .and_then(|v| v.changed(&[], &mut |v| Some(Value::Text(new.get(v.text()?)?.clone()))));
+                    new.into_iter().for_each(|new| one.set(key, new));
+                }
+                Some(Value::Map(one))
+            };
+            if let Some(all) = self.graph(list).and_then(Value::list) {
+                scene.set_graph(list, Value::List(all.iter().filter_map(of).collect()));
+            }
         }
+        scene
     }
 
     /// Takes in what a piece needs besides its objects and nodes: nodes made of nodes, and what is known of outside files. Gives
@@ -335,6 +361,19 @@ impl Scene {
             });
         }
         all
+    }
+}
+
+impl Node {
+    /// The same with other ids, wherever it names one, also in its expressions.
+    pub fn with_ids(&self, new: &HashMap<Name, Name>) -> Node {
+        Node::of(renamed(self.all(), new))
+    }
+}
+
+impl Action {
+    pub fn with_ids(&self, new: &HashMap<Name, Name>) -> Action {
+        Action::read(renamed(self.all(), new))
     }
 }
 

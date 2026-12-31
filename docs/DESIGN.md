@@ -249,6 +249,29 @@ can show one node, each with its own place and origin.
 - **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.
 - **Filters** (fillet, chamfer, smooth and the like of a finished shape) keep distances in tiles, only near the surface, because no formula describes them.
 
+## Groups, assets and zones
+
+- **A group is only a look** (`scene/groups.rs`). The graph stays flat: a node says which group it is in, and nothing that works nodes out knows of groups. So making or opening one changes no result. Files hold them as "nets", as the old app did.
+- **An asset is a type of node made of nodes.** The scene holds every version that it uses. Before anything is worked out, each node of such a type is opened up into the nodes inside (`scene::Opened`); the node itself lets through what they made. Opening it in the editor turns it into a group for a while,
+  *Save Asset* makes the next version of it, and all its nodes go to that version. One that holds itself is refused, and so is one that opens into more than 100,000 nodes. Making or saving one never changes what an object shows: what is shown comes out first, wires keep their order (`Asset::wires_inside`), and when objects show different nodes of the group it is refused. Keys on a setting of an asset drive the node inside that has it (`Asset::inside`); the keys of nodes inside are actions of the asset. `core/tests/groups.rs` tries that with random graphs.
+- **An expression doesn't look through the edge of an asset.** Saving one shows what has to cross it as settings on its card: those that something outside reads, and those whose own expression reads something outside, which then stands on the card. Names are changed to match, and back when it is opened. In `scene::Opened` a node inside reads what the card's expression comes to.
+- **A zone** (`nodes/zones.rs`) is a start and an end. The end is of the sort *upstream*: it has what lies between them worked out once for each piece, or many times, all in its own job. Runs for equal pieces are one result. 100,000 runs at most for *For Each*. What each run made is kept like any result, for as long as there is room; its size counts with what a small geometry takes beside its blocks. A node in between that is looked at by itself shows the first run.
+- **An order or a panel of a group's inputs** is the order of `params` and `sockets` in the file. What we don't know there stays, so named panels (stage 4) have a place.
+
+## The node editor
+
+- **Everything about a node is on its card:** its settings, to change there with the same fields as in the sidebar (`Inside::setting`), then what it made, what it added or changed, how long it took, and a small picture for those that have it switched on. Long ones fold their less used settings away. The sidebar shows the same once more.
+- **Two parts.** `core::Canvas` is where every card, plug, wire, frame and note lies, worked out by a job for each version; what didn't change is taken from the last one. `window/nodes` draws it and takes the hand.
+- **One look at every zoom.** A card is its body and its colored head, near and far. Below 45% its words are lines, below 25% fields go, and below 15%, or with more than 1,500 cards on screen, all is drawn from a `Sheet` that a job made once, so moving costs the same for ten cards as for 50,000. Below 3% wires that lie on each other are one.
+- **What cards tell comes from the engine** (`window/nodes/info.rs`), asked for under the name "cards" and only for those on screen, 200 at most. A value that differs from point to point is worked out on the first 4,096 points of the geometry it ends up on; one that has to look at more than its own point only says that it varies. Small pictures are drawn by a job without the graphics card (`view/small.rs`).
+- **One gesture is one step to undo.** Everything the hand does to the graph is a command with the number of its drag: the card dropped on a wire is `move_nodes`, replaced by `insert_node` when it is let go. Escape is `Desk::take_back`.
+- **Who takes a press first:** what is held, then the overview, then the fields on the cards, then the canvas.
+- **Each node editor has its own place, zoom and open group** (`window::Nodes`, kept per panel). What they share is in `window::Canvases`: the node on show, *Auto*, and what is asked of the engine, because it has one list "cards" for all of them.
+- **A lost input keeps its place:** where a copy's thing was deleted, its line says what is gone, and the next wire goes there.
+- **A preview belongs to the sitting.** The view gets a copy of the scene in which the objects that hang on the node show it instead. The scene itself, and so what is saved and rendered, stays as it is.
+- **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
+- **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
+
 ## When a result is "the same"
 
 As the old app's, for data and nodes. For pictures it is still open.

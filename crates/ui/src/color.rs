@@ -190,7 +190,8 @@ impl Ui {
             }
             return new;
         }
-        let (rgb, said) = self.mix(r, &mut m, how);
+        let by = self.in_window(r);
+        let (rgb, said) = self.unzoomed(|ui| ui.mix(by, &mut m, how));
         if let Some((number, text)) = said {
             self.shut();
             return Some(Change {
@@ -207,7 +208,7 @@ impl Ui {
         new
     }
 
-    /// The picker itself.
+    /// The picker itself, in the points of the window.
     fn mix(&mut self, by: Rect, m: &mut Mixing, of: &Numeric) -> (Option<Rgb>, Option<(Id, String)>) {
         let (low, high) = (of.low, of.high);
         let [ww, wh] = self.input.size;

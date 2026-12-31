@@ -647,7 +647,7 @@ impl Ui {
             ladder: None,
         });
         if self.held(Button::Middle) {
-            self.open_ladder(how);
+            self.unzoomed(|ui| ui.open_ladder(how));
         }
     }
 
@@ -674,8 +674,13 @@ impl Ui {
         });
     }
 
-    /// Goes on with a drag, of this number or down over it.
+    /// Goes on with a drag, of this number or down over it. A hand moves as far on a small card as in a big panel.
     fn scrub(&mut self, id: Id, r: Rect, pressed: bool, how: &Numeric) -> Option<Change> {
+        let r = self.in_window(r);
+        self.unzoomed(|ui| ui.scrub_in_window(id, r, pressed, how))
+    }
+
+    fn scrub_in_window(&mut self, id: Id, r: Rect, pressed: bool, how: &Numeric) -> Option<Change> {
         let mouse = self.mouse()?;
         let (start, moved, time) = (self.start, self.moved()[0], self.input.time);
         let (fine, steps) = (self.input.shift, self.input.ctrl);
@@ -878,15 +883,17 @@ impl Ui {
         let seen = match () {
             () if fits(self, &text) => text.clone(),
             () if how.unit.split && fits(self, &shorter[0]) => shorter[0].clone(),
-            // the mark takes room too: better a digit less than none
-            () if how.is_driven() && !mixed && shorter[1].contains('.') => {
-                let mut few = shorter[1].clone();
-                while few.contains('.') && !fits(self, &few) {
-                    few.pop();
-                }
-                few
+            () => {
+                // then fewer places, as many as there is room for
+                let places = shorter[1].split_once('.').map_or(0, |(_, all)| all.len());
+                let rounded = shorter[1].parse::<f64>().ok().and_then(|x| {
+                    let mut all = (0..places).rev().map(|places| format!("{x:.places$}"));
+                    all.find(|text| fits(self, text))
+                });
+                rounded
+                    .filter(|_| !fits(self, &shorter[1]))
+                    .unwrap_or(shorter[1].clone())
             }
-            () => shorter[1].clone(),
         };
         let w = self.width(&seen, Face::Mono, t::SMALL).min(inner.w);
         let color = if mixed || how.off.is_some() {
