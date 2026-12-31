@@ -213,6 +213,7 @@ can show one node, each with its own place and origin.
     One that asked for nothing at the start gets none while a job at least as urgent waits for room.
   - The pieces of a big node work under its share and never ask themselves.
   - Beside the budget are the recipe, the steps to undo and what the panels read. A test holds the whole process to the budget and 300 MB.
+  - Memory comes from `mimalloc`, which keeps some of what is let go for the next. Windows' own is slow with pieces that come and go: workers waited for each other, and a dragged number showed a quarter to a fifteenth of the shapes. `memory::tidy` has it give back what is free, soon after work ends, and during it each time a sixteenth of the budget came free.
 - **Blocks that were not used for longest go to the disk** and come back when somebody reads them.
 - **The disk is a cache in the person's own folder** (`store/src/disk.rs`), 100 GB at most until they set another limit. Blocks go into *packs* of 64 MB at most, one after the other, each with its length and sum. A torn end costs its
   last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
