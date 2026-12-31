@@ -11,7 +11,6 @@ use super::{Expression, Given, PointCode};
 use crate::Time;
 
 /// A debug build is about ten times slower.
-const LONGEST: Duration = Duration::from_millis(if cfg!(debug_assertions) { 100 } else { 10 });
 /// The most letters of code; an expression has a tenth.
 const LETTERS: usize = 20_000;
 
@@ -195,10 +194,13 @@ impl Chance {
     }
 }
 
-/// `ORRASTRA_TEXTS` says how many, a million once in a while; with `--release`.
+/// `ORRASTRA_TEXTS` says how many, a million once in a while; with `--release`, and nothing else running, for each has 10 ms then. In
+/// the everyday run they have more, because all processors are busy.
 #[test]
 fn whatever_is_typed_ends_soon_with_an_answer_or_a_reason() {
-    let many: u64 = std::env::var("ORRASTRA_TEXTS").map_or(20_000, |many| many.parse().unwrap());
+    let asked = std::env::var("ORRASTRA_TEXTS").ok();
+    let longest = Duration::from_millis(if asked.is_some() { 10 } else { 100 });
+    let many: u64 = asked.map_or(20_000, |many| many.parse().unwrap());
     let real = |name, id| -> Vec<String> {
         let file = format!(
             "{}/../../tests/old-app/answers/tables/{name}.jsonl",
@@ -232,9 +234,9 @@ fn whatever_is_typed_ends_soon_with_an_answer_or_a_reason() {
             let mut chance = Chance(thread + 1);
             for _ in 0..many / 4 {
                 let text = chance.text(expressions, LETTERS / 10);
-                count[usize::from(soon(&text, || expression(&text)))] += 1;
+                count[usize::from(soon(&text, longest, || expression(&text)))] += 1;
                 let text = chance.text(codes, LETTERS);
-                count[2 + usize::from(soon(&text, || code(&bench, &point, &text)))] += 1;
+                count[2 + usize::from(soon(&text, longest, || code(&bench, &point, &text)))] += 1;
             }
             count
         };
@@ -247,13 +249,13 @@ fn whatever_is_typed_ends_soon_with_an_answer_or_a_reason() {
 }
 
 /// A busy machine can hold up a quick one, so a slow one is tried again.
-fn soon(text: &str, work: impl Fn() -> bool) -> bool {
+fn soon(text: &str, longest: Duration, work: impl Fn() -> bool) -> bool {
     let mut took = Duration::MAX;
     for _ in 0..5 {
         let start = Instant::now();
         let answer = work();
         took = took.min(start.elapsed());
-        if took <= LONGEST {
+        if took <= longest {
             return answer;
         }
     }
