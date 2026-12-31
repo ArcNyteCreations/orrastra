@@ -230,6 +230,18 @@ fn pinned_settings_stay() {
     s.until(|n| n.scene.objects().len() == 2);
     let cylinder = s.now().picked[0].clone();
     assert!(s.find("Radius").is_some() && s.find("Height").is_none());
+    // it changes only what it shows, however many are picked
+    desk.run("select_all", []);
+    s.until(|n| n.picked.len() == 2);
+    s.click_on("Location X");
+    s.write("3");
+    s.key("Return");
+    let x = |n: &orrastra_core::State, id: &str| {
+        let at = n.scene.objects().get(id).unwrap().setting("location").cloned();
+        at.map_or(0.0, |v| v.numbers::<3>().unwrap()[0])
+    };
+    s.until(|n| x(n, &sphere) == 3.0);
+    assert_eq!(x(&s.now(), &cylinder), 0.0);
     desk.run("select", [("objects", orrastra_scene::Value::Text(sphere))]);
     desk.run("delete", []);
     s.until(|n| n.scene.objects().len() == 1);

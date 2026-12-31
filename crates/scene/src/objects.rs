@@ -200,7 +200,10 @@ impl Object {
     /// What a tool makes of a place, but for what is locked. Every tool that moves something goes through here; typing a number
     /// and Apply don't.
     pub fn unlocked(&self, was: &Transform, mut to: Transform) -> Transform {
-        let locks = |name| -> [bool; 3] {
+        let locks = |name: &str| -> [bool; 3] {
+            if self.locked(name.trim_start_matches("lock_")) {
+                return [true; 3];
+            }
             let all = self.setting(name).and_then(Value::list).unwrap_or_default();
             std::array::from_fn(|i| all.get(i) == Some(&Value::Bool(true)))
         };
@@ -228,6 +231,18 @@ impl Object {
         to
     }
 
+    pub fn is_driven(&self, setting: &str) -> bool {
+        is_driven(&self.all, setting)
+    }
+
+    pub fn locked(&self, setting: &str) -> bool {
+        locked(&self.all, setting)
+    }
+
+    pub fn lock(&mut self, setting: &str, on: bool) {
+        lock(&mut self.all, setting, on);
+    }
+
     /// Whether any setting changes by itself: with keys, or by an expression.
     pub fn moves(&self) -> bool {
         driven(&self.all).next().is_some()
@@ -239,6 +254,29 @@ impl Object {
         all.sort_unstable();
         all.dedup();
         all
+    }
+}
+
+/// Whether a setting changes by itself, so that typing a value has no use.
+pub(crate) fn is_driven(all: &Map, setting: &str) -> bool {
+    driven(all).any(|d| d == setting)
+}
+
+/// The settings that are locked: nothing changes them until they are unlocked.
+pub(crate) fn locked<'a>(all: &'a Map, setting: &str) -> bool {
+    let all: &'a [Value] = all.get("locked").and_then(Value::list).unwrap_or_default();
+    all.iter().any(|v| v.text() == Some(setting))
+}
+
+pub(crate) fn lock(all: &mut Map, setting: &str, on: bool) {
+    let old = all.get("locked").and_then(Value::list).unwrap_or_default();
+    let mut new: Vec<Value> = old.iter().filter(|v| v.text() != Some(setting)).cloned().collect();
+    if on {
+        new.push(setting.into());
+    }
+    match new.is_empty() {
+        true => drop(all.take("locked")),
+        false => all.set("locked", Value::List(new.into())),
     }
 }
 
@@ -262,6 +300,23 @@ pub fn object_setting(id: &str) -> Option<&'static Setting> {
     });
     BY_ID.get(id).copied()
 }
+
+/// How big an object is along its own axes. No file holds it: a new size changes the scale.
+pub static DIMENSIONS: LazyLock<Setting> = LazyLock::new(|| Setting {
+    id: "dimensions".into(),
+    name: "Dimensions".into(),
+    help: "How big it is along its own axes. A new size changes the scale, not the shape's own sizes".into(),
+    unit: "m".into(),
+    kind: Kind::Numbers(Range {
+        min: 0.0,
+        max: 1e9,
+        usual: None,
+        step: 0.01,
+        decimals: 4,
+        whole: false,
+    }),
+    default: [0.0; 3].into(),
+});
 
 /// Every setting of an object, by the part of the panel it is in. Only those something reads.
 pub fn object_settings() -> impl Iterator<Item = (&'static str, &'static [Setting])> {
@@ -399,7 +454,13 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
         (
             "Relations",
             vec![
-                text("parent", "Parent", "The object this one goes along with"),
+                one(
+                    "parent",
+                    "Parent",
+                    "The object this one goes along with",
+                    Kind::Object,
+                    "".into(),
+                ),
                 three(
                     "parent_takes",
                     "Follows",

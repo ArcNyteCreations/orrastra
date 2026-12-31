@@ -52,6 +52,13 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
 - **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
+- **A change in the settings goes to all picked objects** (stage 2); with Alt held only to the active one. Blender does it the other way round (Alt means all). Ours is what the
+  panel says it does: it names how many objects change together and shows "differs" where they do. For the owner to try.
+- **Typing sets the same for all, dragging keeps their distances** (stage 2). Lengths that can't be negative keep their proportions instead. `+=` and `*` work on each one's own value.
+- **Settings change picked objects that are hidden too** (stage 2), as the scene list does, and the panel says how many those are. Tools in the view leave them alone.
+- **Sums are rounded to 14 digits, angles to 12** (stage 2), where a tool writes a place or a size: that takes away the dust of adding (0.1 + 0.2) and keeps everything anyone can see, kilometers out too. Before, it was 12 for all.
+- **Values in a scene are always meters and degrees** (stage 2). The scene's units only say how they are shown and typed, so changing them moves nothing.
+- **Typing dimensions changes the scale** (stage 2), as in Blender, and never the sizes in a shape's own steps.
 
 ## Open
 

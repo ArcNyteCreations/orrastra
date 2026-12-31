@@ -15,6 +15,7 @@ use crate::Inside;
 use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot, size};
 use crate::list::List;
 use crate::nodes::Nodes;
+use crate::side::SettingsSheet;
 
 /// How much an editor leaves free at the left of its first line, where the panel's button is.
 pub const LEAD: f32 = 40.0;
@@ -29,7 +30,7 @@ const SIZES: [f32; 8] = [0.75, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 pub struct Kept {
     nodes: Nodes,
     list: List,
-    settings_filter: String,
+    sheet: SettingsSheet,
     pin: Option<Pin>,
 }
 
@@ -236,7 +237,7 @@ impl Inside {
     fn exchange(&mut self, kept: &mut Kept) {
         std::mem::swap(&mut self.nodes, &mut kept.nodes);
         std::mem::swap(&mut self.list, &mut kept.list);
-        std::mem::swap(&mut self.settings_filter, &mut kept.settings_filter);
+        std::mem::swap(&mut self.sheet, &mut kept.sheet);
         std::mem::swap(&mut self.pin, &mut kept.pin);
     }
 
@@ -270,7 +271,7 @@ impl Inside {
         let (me, at) = (Id::of("panel"), button(r));
         // before what lies under it, so it gets the mouse
         let touch = ui.touch(me, at);
-        ui.stop(me);
+        ui.stop(me, at);
         let keys = touch.focus && (ui.key("Return") || ui.key("Space"));
         let went = |ui: &Ui| {
             ui.mouse()
@@ -647,7 +648,7 @@ impl Inside {
         let kept = Kept {
             nodes: kept.nodes.alike(),
             list: List::like(&self.layout.list),
-            settings_filter: String::new(),
+            sheet: SettingsSheet::default(),
             pin: kept.pin.clone(),
         };
         self.kept.insert(new, kept);
