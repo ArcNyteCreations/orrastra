@@ -243,3 +243,18 @@ fn a_part_of_another_scene_is_brought_in_and_what_is_unused_goes() {
     s.key("Ctrl+Z");
     s.until(|n| n.scene.nodes().len() == 4);
 }
+
+#[test]
+fn a_menu_longer_than_the_window_leaves_the_others_free() {
+    let mut s = Stage::new();
+    s.size = [704.0, 500.0];
+    s.until(|_| true);
+    s.click_on("File");
+    s.step(vec![]);
+    let bar = s.find("Edit").unwrap().1;
+    let (_, first) = s.find("New").unwrap();
+    assert!(first.y > bar.bottom(), "{first:?}");
+    s.go(bar.middle());
+    s.step(vec![]);
+    assert!(s.find("Paste").is_some(), "the next menu is open");
+}
