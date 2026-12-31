@@ -87,15 +87,15 @@ struct Reach {
 }
 
 impl Reach {
-    fn of(parts: &Parts, [from, way]: [V3; 2], counts: impl Fn(&Part) -> bool + Copy) -> Reach {
+    fn of(parts: &Parts, [from, way]: [V3; 2], slack: [f64; 2], counts: impl Fn(&Part) -> bool + Copy) -> Reach {
         const CLOSE: f64 = 0.01;
-        let hit = |from, way| parts.hit_of(from, way, counts).map(|h| h.0);
-        let far = hit(from, way);
+        let hit = |from, way, slack| parts.hit_of(from, way, slack, counts).map(|h| h.0);
+        let far = hit(from, way, slack);
         let through = far.filter(|f| *f < CLOSE).and_then(|far| {
             // from ever farther ahead, back to where the shape ends
             (0..40).find_map(|i| {
                 let ahead = far + 1e-4 * 2f64.powi(i);
-                let back = hit(along(from, way, ahead), way.map(|w| -w))?;
+                let back = hit(along(from, way, ahead), way.map(|w| -w), [0.0; 2])?;
                 (back > 1e-6 && ahead - back > far).then_some(ahead - back)
             })
         });
@@ -148,12 +148,14 @@ impl Inside {
     fn ask_reach(&self, view: usize, parts: &Parts, ray: [V3; 2]) -> Receiver<Reach> {
         let (to, from) = channel();
         let (parts, hidden) = self.drawn_in(view, parts);
+        // beside a line or a point counts too, as for a click
+        let slack = self.look.views[view].camera.wide(0.012);
         let desk = self.desk.clone();
         self.desk.jobs().start(
             "reach",
             "Finding what is under the mouse",
             Urgency::Window,
-            move |_| Ok(Reach::of(&parts, ray, |p| !hidden.contains(&p.object))),
+            move |_| Ok(Reach::of(&parts, ray, slack, |p| !hidden.contains(&p.object))),
             move |reach| {
                 let _ = reach.map(|r| to.send(r)); // the hand may have let go
                 desk.wake();

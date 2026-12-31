@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 use crate::curves::ease;
 use crate::matrix::{Matrix, V3, across, after, dot, minus, plus, sized, turned, unit};
 use crate::places::Moment;
-use crate::recipes::{MOVES, PLACES, Recipes};
+use crate::recipes::{MOVES, PLACES, Recipes, put};
 use crate::{CurvePath, Name, Node, Scene, Time, Value};
 
 /// Turned and sized about a point, then moved.
@@ -199,9 +199,7 @@ fn placed(node: &Node, time: Time) -> Option<Matrix> {
         let value = get(id);
         value.numbers().or(value.number().map(|x| [x; 3])).unwrap_or_default()
     };
-    PLACES
-        .contains(&&*node.kind)
-        .then(|| pivoted(three("pivot"), three("translate"), three("rotate"), three("scale")))
+    PLACES.contains(&&*node.kind).then(|| put(&node.kind, three))
 }
 
 /// How far the nodes of a chain that change with time have taken their shape from where it is at rest, in the shape's space. What

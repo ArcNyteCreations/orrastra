@@ -302,7 +302,10 @@ impl Edit {
         if !end.many {
             self.scene().unplug(to, into);
         }
-        self.scene().add_wire(Wire::new(from, out, to, into));
+        let wire = Wire::new(from, out, to, into);
+        if !(end.keeps_places() && self.scene().replace_lost(wire.clone())) {
+            self.scene().add_wire(wire);
+        }
         Ok(())
     }
 

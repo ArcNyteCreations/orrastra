@@ -31,9 +31,11 @@ pub use constraints::{Constraint, ConstraintKind, MOST_CONSTRAINTS, constraint_k
 pub use curve_path::CurvePath;
 pub use curves::{Channel, EXTRAPOLATIONS, IN_BETWEENS, Key, SAME_FRAME, each_key, tidy, with_key, without_key};
 pub use files::{How, next_name, older, open, save, write_whole};
-pub use ids::{Ids, new_id};
+pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
-pub use matrix::{Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, turned};
+pub use matrix::{
+    Matrix, Order, Rotation, STILL, Turn, V3, after, flipped, lengths, neat, stretch_of, stretched, turned,
+};
 pub use motion::{curve_shape, held_frame, motion};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
 pub use places::{Moment, Places, keep};

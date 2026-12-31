@@ -99,7 +99,8 @@ can show one node, each with its own place and origin.
   delta added to the location and coming over rotation and scale. `kept` is the parent's inverse from the moment of parenting. `slant` holds what a rotation and a scale can't, such as what is left after unparenting from an unevenly scaled parent; nearly always there is none. It sits
   inside the location, so the location is always where the origin stands. Numbers are 64-bit, in meters and degrees, and stay as they were typed, also past 360 degrees and in the rotation's own mode.
 - **An origin is set once and stays.** Set Origin changes origin and location (and, for turned axes, the rotation), never the shape, and only this object. What changes a parent's origin works the children's `kept` out anew. Nothing moves on screen.
-- **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, or as a step for a turn with an even scale. What it can't take in yet it refuses, and says why; with several objects it does all or none. On a shape that others show too it refuses unless
+- **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
+- **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.
 - **Everything has an id, and its name is a label.** Ids of objects, nodes and collections never change, and everything points at ids. In an old file the old name is the id, so what we don't understand still points right after a rename. A new id is 128 bits of chance as `~` and 26 letters, which no old name can be. It is drawn
   before the command and handed to it as the input `new`; the ids of whatever else the command makes follow from it. So a command that is written down makes the same ids again. People and scripts may give a label wherever an object is asked for. Labels are unique, `Cube.001`.
@@ -107,7 +108,7 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
-- **Triangles** (`view/mesh.rs`) are a second sort of body: the faces of a geometry, today flat and without colors of their own. The card draws one mesh in all its places with one call, and a tree of boxes finds the triangle under a ray.
+- **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
@@ -170,6 +171,19 @@ can show one node, each with its own place and origin.
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
 
+## Points, curves and copies
+
+- **A geometry** (`geometry::Geometry`) has points, corners, faces and itself as rows of columns. A face is closed; a curve is the same but open. Named groups are columns of yes and no, and names are columns of text.
+- **Copies are points.** A geometry has a list of things, and the attribute `instance` of a point says for which of them it stands, `axes_x`, `axes_y`, `axes_z` how it is turned and sized: the old app's names. So what moves, sorts or deletes points does it to copies, a million copies cost a million points, and copies of copies work. A node that
+  asks for its input with `Call::geometry` gets them as points and faces of their own; one that knows copies asks with `Call::with_copies`.
+- **Ids of copies.** A scattered point's id comes from the seed and its number, a copy keeps the id of its point, and it stays through deleting, sorting and moving. A change made to one copy by hand is to hang on that id. The old Scatter deals all places anew when its count changes; so does ours, to give the same answers.
+- **Chance** is NumPy's generator (`geometry/random.rs`), number for number, checked against what the old app drew. For many rows each block jumps to its own place in the row of numbers.
+- **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
+  stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
+- **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
+  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
+- **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
+
 ## Memory and disk
 
 - **One budget for memory** (`store::Budget`), half of the PC's until the person sets another (`memory_limit`, a preference as `disk_limit` and `undo_memory`). A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
@@ -188,6 +202,20 @@ can show one node, each with its own place and origin.
   pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
 - **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
+## Shapes
+
+- **A shape is a recipe** (`field::Shape`): solids, sweeps, smooth surfaces, joins of joins with their seams, and changes of a whole shape (offset, shell, mirror, copies, bends, reliefs, any matrix). It never changes, and what two shapes have in common is there once. There can be any number of steps, one after
+  the other or in each other: a test asks one of 10,000. What stops is only the question, in words, when a shape is made of itself so often in one place that an answer would take minutes.
+- **A `Gauge` answers questions about it,** in 64 bits: how far, where a ray meets it, whose surface that is. It is made once and shared; each thread asks through a `Probe` of its own.
+- **A distance is never more than the true one,** so no ray jumps through a wall. A bend or a seam makes the plain value wrong in both directions. So the gauge also knows between which values everything within a ball lies, and takes the largest ball that the surface surely stays out of. A box that surely holds the shape helps from far away. Where a tube turns sharply its outline goes around the stop, so no notch is left there.
+  `field/tests/gauge.rs` puts together thousands of chance shapes out of nearly everything there is, and looks for a place on the other side of the surface that is nearer than the distance.
+- **One tolerance.** Two surfaces are the same when they are less than 1e-9 of the shape's size apart: that is where a ray stops, for clicks, measuring and meshes alike. A hull of 200 m with a groove of 2 mm, or a screw of 2 mm, is as exact as a cube of one meter, also 5 km from the middle. The card works in 32 bits around the middle of each solid piece: 0.01 mm at 100 m.
+- **A face has a name that lasts** (`field::Face`): the id of the node that made it, which of its solids, which side, and which copy. A side is `+x` to `-z`, `wall` for a round one, or `s` and the id of the point of the outline where it starts; a point is `[x, y]` or `[x, y, "id"]`, and one without an id goes by its number, as in old files. A copy's name comes from the
+  id of the step that copied it and its number there. So a bevel, paint, a bone's weight or a joint hangs on a face and a place in that solid's own axes, and stays there when steps, copies or points are added elsewhere. An edge is its two faces.
+- **What the card can't draw as a recipe gets a mesh** (`view/making.rs` says which, `view/surfaces.rs` makes them), until stage 3 draws recipes in full. The card draws solids, round ones, tubes, their copies, and joins with sharp, round and chamfered seams, up to 128 steps in one piece. All else goes through a mesh: at once a rough one of 32 cells
+  along the longest side, 128 when the hand lets go, up to 320 when something small is in it. **A detail smaller than a 320th of such a shape can be missing in the picture**, never in a click, which asks the shape itself. Of a shape without an end 50 m to each side are shown.
+- **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.
+- **Filters** (fillet, chamfer, smooth and the like of a finished shape) keep distances in tiles, only near the surface, because no formula describes them.
 
 ## When a result is "the same"
 

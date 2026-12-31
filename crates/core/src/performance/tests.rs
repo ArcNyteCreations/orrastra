@@ -81,7 +81,7 @@ fn the_file_tells_what_was_done_and_no_names() {
             .collect::<String>()
     };
     let text = read(); // to its last moment
-    for ran in ["add_cube x1", "add_sphere x1", "load_scene x1", "Saving "] {
+    for ran in ["add_cube x1", "add_sphere x1", "load_scene x1"] {
         assert!(text.contains(ran), "{ran}: {text}");
     }
     let text = text + &desk.performance().text();

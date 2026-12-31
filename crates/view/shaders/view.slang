@@ -226,23 +226,57 @@ float4 thin(float4 color, float facing)
 [shader("fragment")]
 float4 color_thin(Corner c): SV_Target { Seen s = see(c); return thin(s.color, s.facing); }
 
-// Triangles. `field.steps` are their points, `field.cells` for each corner which point it is.
+// Meshes. `field.steps` are their points, `field.cells` for each corner which point it is.
 struct MeshPoint { float3 at; uint normal; }; // the normal on an octahedron, unfolded into a square; 0x80008000: none
 struct MeshCorner { float4 at: SV_Position; float3 from; float3 normal; nointerpolation uint thing; };
+
+// One of a crowd: how it is turned and sized, by rows, and at their ends where it stands from the middle of all.
+struct Spot { float4 rows[3]; };
+
+// A mesh is drawn for many things, or for one that has a crowd of it: `told.field.steps`.
+bool crowded() { return told.field.steps != nullptr; }
+uint thing_of(uint n) { return crowded() ? 0 : n; }
+
+MeshPoint* mesh_point(uint n, uint corner)
+{
+    Thing* t = told.things + thing_of(n);
+    return (MeshPoint*)t.field.steps + ((uint*)t.field.cells)[corner];
+}
+
+// Where a point is, from the eye.
+float3 mesh_place(uint n, MeshPoint* point)
+{
+    Thing* t = told.things + thing_of(n);
+    float3 p = point.at * t.unit;
+    if (crowded())
+    {
+        Spot* s = (Spot*)told.field.steps + n;
+        p = float3(dot(s.rows[0].xyz, p), dot(s.rows[1].xyz, p), dot(s.rows[2].xyz, p))
+          + float3(s.rows[0].w, s.rows[1].w, s.rows[2].w);
+    }
+    return t.at + by(t.turn, p);
+}
 
 [shader("vertex")]
 MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
 {
-    Thing* t = told.things + n;
-    MeshPoint* p = (MeshPoint*)t.field.steps + ((uint*)t.field.cells)[i];
+    Thing* t = told.things + thing_of(n);
+    MeshPoint* p = mesh_point(n, i);
     MeshCorner o;
-    o.from = t.at + by(t.turn, p.at * t.unit);
+    o.from = mesh_place(n, p);
     o.at = too_long(told.view) ? float4(0, 0, 0, 1) : on_picture(o.from);
     float2 e = float2(int2(p.normal << 16, p.normal) >> 16) / 32767;
     float3 up = float3(e, 1 - abs(e.x) - abs(e.y));
     if (up.z < 0) up.xy = (1 - abs(up.yx)) * select(up.xy >= 0, float2(1), float2(-1));
+    if (crowded())
+    {
+        Spot* s = (Spot*)told.field.steps + n;
+        float3 a = s.rows[0].xyz, b = s.rows[1].xyz, c = s.rows[2].xyz;
+        up = float3(dot(cross(b, c), up), dot(cross(c, a), up), dot(cross(a, b), up));
+        up /= max(max(abs(up.x), max(abs(up.y), abs(up.z))), 1.0e-30);
+    }
     o.normal = p.normal == 0x80008000 ? float3(0) : t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z;
-    o.thing = n;
+    o.thing = thing_of(n);
     return o;
 }
 
@@ -271,6 +305,85 @@ float4 mesh_mark(MeshCorner c): SV_Target
 {
     if (!marks(c.at.xy, c.thing)) discard;
     return mesh_seen(c).color;
+}
+
+// Lines and dots are as wide wherever they are: two triangles each that face the eye.
+struct WireCorner { float4 at: SV_Position; float ahead; nointerpolation uint thing; };
+
+// Half as wide, in pixels.
+float wire() { return max(1.0, told.view.size.y / 1400); }
+
+// `off` pixels beside a place, and as much nearer, so that a line or a dot on a surface isn't half in it.
+WireCorner beside(float3 p, float2 off, uint n)
+{
+    View* v = told.view;
+    float ahead = -dot(p, v.back) + (v.flat_ != 0 ? v.before : 0);
+    float wide = length(off) * 2 * v.spread / v.size.y * (v.flat_ != 0 ? 1 : ahead);
+    float3 near = p + v.back * min(wide, 0.5 * max(ahead, 0));
+    float4 at = on_picture(near);
+    float4 here = on_picture(p);
+    // it stands where it stood
+    at.xy = here.xy / here.w * at.w + off * float2(2, -2) / v.size * at.w;
+    WireCorner o;
+    o.at = at;
+    o.ahead = -dot(near, v.back);
+    o.thing = thing_of(n);
+    return o;
+}
+
+static const float2 ENDS[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+
+[shader("vertex")]
+WireCorner line_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
+{
+    View* v = told.view;
+    if (too_long(v)) return { float4(0, 0, 0, 1), 0, 0 };
+    float3 a = mesh_place(n, mesh_point(n, i / 6 * 2)), b = mesh_place(n, mesh_point(n, i / 6 * 2 + 1));
+    if (v.flat_ == 0)
+    {
+        // what is behind the eye is cut off
+        float x = -dot(a, v.back), y = -dot(b, v.back), least = 2 * NEAR;
+        if (x < least && y < least) return { float4(0, 0, 0, 1), 0, 0 };
+        if (x < least) a = lerp(a, b, (least - x) / (y - x));
+        if (y < least) b = lerp(b, a, (least - y) / (x - y));
+    }
+    float2 c = ENDS[i % 6];
+    float4 from = on_picture(a), to = on_picture(b);
+    float2 way = (to.xy / to.w - from.xy / from.w) * v.size * float2(1, -1);
+    way = dot(way, way) > 1.0e-12 ? normalize(way) : float2(1, 0);
+    // a little over its ends, so there is no gap where a curve bends
+    float2 off = way * (c.x * 2 - 1) + float2(-way.y, way.x) * (c.y * 2 - 1);
+    return beside(c.x == 0 ? a : b, off * wire(), n);
+}
+
+[shader("vertex")]
+WireCorner dot_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
+{
+    float3 p = mesh_place(n, mesh_point(n, i / 6));
+    bool behind = told.view.flat_ == 0 && -dot(p, told.view.back) < 2 * NEAR;
+    if (behind || too_long(told.view)) return { float4(0, 0, 0, 1), 0, 0 };
+    return beside(p, (ENDS[i % 6] * 2 - 1) * 1.5 * wire(), n);
+}
+
+float4 wire_lit(WireCorner c)
+{
+    // brighter than any side of a surface of the same color, so they show on it
+    View* v = told.view;
+    float4 color = lit(told.things + c.thing, normalize(v.up + v.back));
+    return float4(lerp(color.rgb, float3(1), 0.6), color.a);
+}
+
+[shader("fragment")]
+float4 wire_color(WireCorner c, out float d: SV_DepthLessEqual): SV_Target { d = depth(c.ahead); return wire_lit(c); }
+
+[shader("fragment")]
+float4 wire_thin(WireCorner c): SV_Target { return thin(wire_lit(c), 0); }
+
+[shader("fragment")]
+float4 wire_mark(WireCorner c): SV_Target
+{
+    if (!marks(c.at.xy, c.thing)) discard;
+    return wire_lit(c);
 }
 
 // Behind everything: the gray of the old view, and the ground's lines.

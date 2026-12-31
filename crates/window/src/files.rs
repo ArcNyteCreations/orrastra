@@ -342,7 +342,7 @@ impl Inside {
             _ => 0,
         };
         let (desk, now, what) = (self.desk.clone(), self.now.clone(), what.clone());
-        let work = move |_: &Listed, job: &Job| {
+        let work = move |_: &Listed, job: &Arc<Job>| {
             let mut listed = Listed::default();
             match &what {
                 Boxed::Recent => listed.recent = desk.home().map(|h| h.recent()).unwrap_or_default(),

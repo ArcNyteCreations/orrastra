@@ -320,6 +320,14 @@ impl Engine {
         self.state().results(who)
     }
 
+    /// What a job needs to work on results.
+    pub fn bench(&self, job: &Arc<Job>) -> Bench {
+        Bench {
+            job: job.clone(),
+            store: self.0.store.clone(),
+        }
+    }
+
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.0.state)
     }
@@ -402,10 +410,7 @@ impl Engine {
 
     /// Does some of the quick nodes, then lets others have the thread.
     fn quick(&self, job: &Arc<Job>) {
-        let bench = Bench {
-            job: job.clone(),
-            store: self.0.store.clone(),
-        };
+        let bench = self.bench(job);
         let mut batch = vec![];
         {
             let mut state = self.state();
@@ -450,10 +455,7 @@ impl Engine {
         let work = move |job: &Arc<Job>| {
             let mut ends = ends;
             ends.began = Instant::now();
-            let bench = Bench {
-                job: job.clone(),
-                store: ends.engine.0.store.clone(),
-            };
+            let bench = ends.engine.bench(job);
             let did = match kept {
                 true => kept::read(&bench.store, &ends.key).map_err(|_| Broke::Again(Again::Gone)),
                 false => inputs.and_then(|inputs| {
@@ -549,6 +551,7 @@ impl Engine {
                 settings,
                 muted: is_muted,
                 time,
+                id,
                 frame,
                 files,
                 within,
@@ -567,6 +570,7 @@ impl Engine {
                     settings,
                     inputs: &come,
                     time: *time,
+                    id: id.as_ref(),
                     frame: *frame,
                     files,
                     upstream,
@@ -583,12 +587,13 @@ impl Engine {
 }
 
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
-    let Data::Geometry(geometry) = data else {
+    let (Data::Geometry(geometry) | Data::Objects(geometry)) = data else {
         return Ok(Data::Nothing);
     };
     let many = |domain| geometry.rows(domain).many();
     Ok(Data::Facts(Facts {
         points: many(Domain::Point),
+        copies: geometry.copied(bench)?.many(),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
@@ -882,10 +887,21 @@ impl State {
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
-            Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-            _ => Err(Broke::Before),
-        });
+        let keeps_places = |into: usize| match &spec.how {
+            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            _ => false,
+        };
+        let made = spec
+            .inputs
+            .iter()
+            .map(|(into, from, out)| match self.made.get(&from.key) {
+                Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
+                // not when it is to be tried again
+                Some(_) if keeps_places(*into) && !self.outside.contains(&from.key) => {
+                    Ok(vec![Data::Lost(from.title.clone()); out + 1].into())
+                }
+                _ => Err(Broke::Before),
+            });
         made.collect()
     }
 
