@@ -209,7 +209,7 @@ impl Inside {
             (self.hand.pivot, self.hand.wheel, self.hand.walk, self.hand.grip) = (None, None, None, None);
             let window = self.now.scene.top("window").and_then(Value::map);
             let look = window.and_then(|w| w.get("look")).cloned();
-            let says = look.is_some_and(|look| self.look.read(&look));
+            let says = look.is_some_and(|look| self.chosen.is("load_ui") && self.look.read(&look));
             self.frame_opened(!says && self.now.source().is_some());
         }
         // while the hand moves an object through its view, the object is a moment behind

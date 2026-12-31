@@ -12,8 +12,6 @@ use orrastra_scene::{Map, Scene, Value, data, write_whole};
 use crate::desk::Put;
 use crate::{Folders, lock};
 
-const MANY: usize = 20;
-
 /// A file that was open before.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recent {
@@ -25,8 +23,8 @@ pub struct Recent {
     pub there: bool,
 }
 
-/// The person's own folders.
-pub struct Home(pub(crate) Folders);
+/// The person's own folders, and how many files they want to be remembered.
+pub struct Home(pub(crate) Folders, pub(crate) usize);
 
 /// One change at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -116,7 +114,7 @@ impl Home {
         self.change(|all| {
             all.retain(|r| r.path != path);
             all.insert(0, now);
-            all.truncate(MANY);
+            all.truncate(self.1);
         })
     }
 

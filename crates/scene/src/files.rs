@@ -10,13 +10,14 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::data::{self, Data};
 use crate::scene::{OLD_NAME, WRITER};
-use crate::{FORMAT, Scene, Value};
+use crate::{FORMAT, Scene, Value, outside};
 
 const BIGGEST: u64 = 2 << 30; // what the old app allowed
 
 /// Opens a scene file. `goes_on` hears how far it is, from 0 to 1, and may end it with an error.
 pub fn open(path: &Path, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<Scene> {
     let name = shown(path);
+    outside::trust(&folder_of(path)); // the person chose it there
     let damaged = || format!("{name} is damaged or not a scene");
     let mut file = File::open(path).map_err(|e| in_words(e, &format!("{name} can't be opened")))?;
     let long = file.metadata().map_or(0, |m| m.len());
@@ -66,11 +67,19 @@ pub fn save(scene: &Scene, path: &Path, how: How) -> Result<Option<Value>> {
         Ok(e) => in_words(e, &format!("{name} was not saved")),
         Err(e) => e.context(format!("{name} was not saved")),
     };
+    outside::trust(&folder_of(path));
     sweep(path);
     step().map_err(not_saved)?;
     let known = scene.with_table();
     let (scene, big) = known.with_ways(&folder_of(path)).apart();
     let blocks: Vec<_> = big.iter().map(|(sum, text)| (*sum, text.as_bytes())).collect();
+    // what is there now has to be there until the scene that names it is
+    let _lock = if blocks.is_empty() {
+        None
+    } else {
+        fs::create_dir_all(data::folder(path)).map_err(|e| not_saved(e.into()))?;
+        data::lock(&data::folder(path)).map_err(not_saved)?
+    };
     let blocks = data::missing(&data::folder(path), blocks).map_err(not_saved)?;
     let text = scene.write();
     let needed = text.len() + blocks.iter().map(|(_, text)| text.len() / 4).sum::<usize>();

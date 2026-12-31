@@ -7,7 +7,7 @@ pub struct Held(Option<arboard::Clipboard>);
 
 #[cfg(not(windows))]
 impl Held {
-    pub fn new() -> Held {
+    pub fn new(_: &winit::window::Window) -> Held {
         Held(None)
     }
 
@@ -38,15 +38,15 @@ impl Held {
     }
 }
 
+/// It belongs to our window, given here as a number: what is copied for no window may be refused.
 #[cfg(windows)]
-pub struct Held;
+pub struct Held(isize);
 
 #[cfg(windows)]
 mod windows {
-    use std::ptr::null_mut;
     use std::time::Duration;
 
-    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::Foundation::{GlobalFree, HWND};
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
@@ -65,11 +65,11 @@ mod windows {
     struct Open;
 
     impl Open {
-        fn new() -> Option<Open> {
+        fn new(window: isize) -> Option<Open> {
             // Another program has it for a moment only, as a rule.
             for _ in 0..20 {
-                // SAFETY: no window has to be named; it is closed again in `drop`.
-                if unsafe { OpenClipboard(null_mut()) } != 0 {
+                // SAFETY: a window that is gone is refused. It is closed again in `drop`.
+                if unsafe { OpenClipboard(window as HWND) } != 0 {
                     return Some(Open);
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -86,13 +86,13 @@ mod windows {
     }
 
     impl super::Held {
-        pub fn new() -> super::Held {
-            super::Held
+        pub fn new(window: &winit::window::Window) -> super::Held {
+            super::Held(crate::devices::handle(window).map_or(0, |h| h as isize))
         }
 
         /// What is there in this format, as numbers of its own size.
-        fn get<T: Copy>(format: u32) -> Option<Vec<T>> {
-            let _open = Open::new()?;
+        fn get<T: Copy>(&self, format: u32) -> Option<Vec<T>> {
+            let _open = Open::new(self.0)?;
             // SAFETY: the clipboard is open, so the memory stays there. It is read only while it is locked, and only as far
             // as it goes.
             unsafe {
@@ -111,21 +111,21 @@ mod windows {
         }
 
         pub fn read(&mut self) -> Option<String> {
-            let all = Self::get::<u16>(TEXT)?;
+            let all = self.get::<u16>(TEXT)?;
             let text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or_default());
             Some(text.replace("\r\n", "\n"))
         }
 
         pub fn read_objects(&mut self) -> Option<String> {
             let ours = objects();
-            let piece = (ours != 0).then(|| Self::get::<u8>(ours)).flatten();
+            let piece = (ours != 0).then(|| self.get::<u8>(ours)).flatten();
             // the memory can be longer than what was put there
             let piece = piece.and_then(|all| String::from_utf8(all.split(|b| *b == 0).next()?.to_vec()).ok());
             piece.or_else(|| self.read())
         }
 
         pub fn write(&mut self, text: &str) {
-            let Some(_open) = Open::new() else { return };
+            let Some(_open) = Open::new(self.0) else { return };
             // SAFETY: the clipboard is open.
             unsafe { EmptyClipboard() };
             Self::add_text(text);
@@ -135,7 +135,7 @@ mod windows {
         pub fn write_objects(&mut self, piece: &str, names: &str) {
             let piece: Vec<u8> = piece.bytes().chain([0]).collect();
             let ours = objects();
-            let Some(_open) = Open::new() else { return };
+            let Some(_open) = Open::new(self.0) else { return };
             // SAFETY: the clipboard is open.
             unsafe { EmptyClipboard() };
             if ours != 0 {
@@ -174,7 +174,28 @@ mod windows {
     /// It is our own code against the system's, and only here.
     #[test]
     fn what_is_copied_can_be_pasted() {
-        let mut held = super::Held;
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
+        let kind: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: the kind is one that Windows has, and ends with a zero. The window is seen by nobody, and goes below.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                kind.as_ptr(),
+                null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!window.is_null());
+        let mut held = super::Held(window as isize);
         let before = held.read();
         held.write("箱\nbox");
         assert_eq!(held.read().as_deref(), Some("箱\nbox"));
@@ -182,5 +203,7 @@ mod windows {
         assert_eq!(held.read().as_deref(), Some("箱"), "for other programs");
         assert_eq!(held.read_objects().as_deref(), Some("{\"a\": \"箱\"}"));
         held.write(&before.unwrap_or_default());
+        // SAFETY: this thread made it.
+        unsafe { DestroyWindow(window) };
     }
 }

@@ -363,6 +363,9 @@ impl Desk {
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
         wrong.iter().for_each(|w| desk.tell(w, true));
+        for server in desk.preferences().text("servers").split(',').map(str::trim) {
+            orrastra_scene::outside::trust(&format!("//{server}/"));
+        }
         desk
     }
 
@@ -610,7 +613,20 @@ impl Desk {
     /// [`Desk::use_factory`].
     pub fn home(&self) -> Option<Home> {
         let theirs = lock(&self.shared.drawer).is_some();
-        self.folders().filter(|_| theirs).cloned().map(Home)
+        let many = self.preferences().number("recent_files") as usize;
+        self.folders().filter(|_| theirs).cloned().map(|f| Home(f, many))
+    }
+
+    /// Has files on this server looked at, now and whenever Orrastra runs. For when the person said so.
+    pub fn trust(&self, server: &str) {
+        orrastra_scene::outside::trust(&format!("//{server}/"));
+        let known = self.preferences().text("servers");
+        let known = if known.trim().is_empty() {
+            "".into()
+        } else {
+            format!("{known}, ")
+        };
+        self.prefer([Preferences::set("servers", format!("{known}{server}").as_str().into())]);
     }
 
     fn remember(&self, file: &Path, objects: usize) {
@@ -690,6 +706,7 @@ impl Desk {
             saves.turns
         };
         let all = self.clone();
+        let older = self.preferences().number("save_versions") as usize;
         let objects = scene.objects().len();
         let work = move || {
             let to = to();
@@ -698,7 +715,7 @@ impl Desk {
             if newest.is_none_or(|n| n < turn) {
                 let how = orrastra_scene::How {
                     from: from.as_deref(),
-                    older: 1,
+                    older,
                 };
                 files = orrastra_scene::save(&scene, &to, how)?;
                 lock(&all.shared.saves).done.insert(to.clone(), turn);

@@ -73,6 +73,7 @@ wrong way costs a reader more than no name at all.
 | `scene::How` | How a scene is saved: what it was opened from, how many older files are kept |
 | `scene::User` | Who uses an outside file: an object, a node, or another part of the scene |
 | `scene::outside::Looker` | Looks whether files are there, and asks no folder twice |
+| `scene::one_file::Along`, `Without` | An outside file that may come along into a packed scene; what did not |
 | `core::Home` | The person's own things on this PC: the startup scene, recent files (`Recent`) |
 | `core::Broken` | A file that could not be opened, why, and the older versions beside it |
 | `core::Copied` | What goes to the clipboard: a piece, and the names in it |

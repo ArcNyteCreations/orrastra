@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use orrastra_core::{Broken, Camera, Desk, Job, Recent, State, Urgency, unused};
-use orrastra_scene::{Name, Scene, User, Value, data, one_file, outside};
+use orrastra_scene::one_file::{self, Along};
+use orrastra_scene::{Name, Scene, User, Value, data, outside};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, rect, theme as t};
 
@@ -30,6 +31,8 @@ enum Boxed {
     /// A scene file fell on the window.
     Dropped(PathBuf),
     Asks(Question),
+    /// Which outside files may come along, before this command.
+    Along(&'static str),
 }
 
 /// A question before something that can't be undone, or that can be done in two ways.
@@ -55,6 +58,8 @@ struct Listed {
     /// Kept files: when each was written, and how big it is.
     older: Vec<(PathBuf, i64, u64)>,
     outside: Vec<Outside>,
+    /// Outside files that only come along when the person says so.
+    along: Vec<Along>,
     /// Pieces of the scene's own data that are not in the folder beside it.
     data: usize,
     unused: Vec<(Name, String)>,
@@ -67,10 +72,17 @@ struct Listed {
     why: Option<String>,
 }
 
+impl Outside {
+    fn is_missing(&self) -> bool {
+        self.size.is_none() && self.server.is_none()
+    }
+}
+
 struct Outside {
     path: Name,
-    /// None when it is missing.
+    /// None when it is missing, or when the server it is on [waits](outside::waits).
     size: Option<u64>,
+    server: Option<String>,
     users: Vec<User>,
 }
 
@@ -101,18 +113,22 @@ pub struct Files {
     times: u64,
     /// Taken out of the list of recent files just now.
     gone: HashSet<PathBuf>,
-    /// The line that was clicked last, or those chosen to be brought in.
+    /// The line that was clicked last, or those chosen to be brought in or to come along.
     chosen: BTreeSet<Name>,
+    /// The likely ones among those that may come along are chosen; the rest is the person's.
+    began: bool,
+    /// What may come along into the file that is asked for now.
+    may: Vec<Name>,
     search: String,
     note: String,
     /// The file a dialog looks for another one for.
     relink: Option<Name>,
     offer: Arc<Mutex<Option<Offer>>>,
-    /// How many outside files, and pieces of own data, were missing when the scene was opened. By the scene, and by how often
-    /// that was looked at.
-    missing: Worked<[usize; 2]>,
+    /// How many outside files, and pieces of own data, were missing when the scene was opened, and how many files are on a server
+    /// that nobody said may be looked at. By the scene, and by how often that was looked at.
+    missing: Worked<[usize; 3]>,
     looked: u64,
-    lacks: [usize; 2],
+    lacks: [usize; 3],
     /// The bar about it was sent away, for this scene.
     quiet: Option<u64>,
     /// All of the scene is to be shown once it is there, unless the person looks around before that. From here.
@@ -130,6 +146,7 @@ impl Inside {
         files.listed = Worked::default();
         files.gone.clear();
         files.chosen.clear();
+        files.began = false;
         files.search.clear();
         ui.focus = None; // what is being typed is part of the scene
         ui.again(0.0);
@@ -155,6 +172,7 @@ impl Inside {
     /// Another file was chosen in place of a missing one. When others of its folder are there too, both ways are offered.
     pub fn relinked(&mut self, path: &Path) {
         let Some(old) = self.files.relink.take() else { return };
+        outside::trust(&path.to_string_lossy()); // the person chose it there
         let new = Name::from(outside::in_place_of(&old, &path.to_string_lossy()));
         let (desk, scene, offer) = (self.desk.clone(), self.now.scene.clone(), self.files.offer.clone());
         self.desk.jobs().start(
@@ -197,7 +215,8 @@ impl Inside {
                 self.file = Some(File::Save);
             }
             "save_copy" => self.file = Some(File::Copy),
-            "pack_scene" => self.file = Some(File::Pack),
+            "pack_scene" => self.open_box(ui, Boxed::Along("pack_scene")),
+            "collect_files" if self.now.file.is_some() => self.open_box(ui, Boxed::Along("collect_files")),
             "bring_in" => self.file = Some(File::Bring),
             "find_files" => self.file = Some(File::Folder),
             "open_older" => self.file = Some(File::Older),
@@ -303,6 +322,7 @@ impl Inside {
             Boxed::Broken(broken) => self.broken_box(ui, whole, id, &broken),
             Boxed::Dropped(path) => self.dropped_box(ui, whole, id, &path),
             Boxed::Asks(question) => self.question_box(ui, whole, id, &question),
+            Boxed::Along(go) => self.along_box(ui, whole, id, go),
         }
     }
 
@@ -348,6 +368,11 @@ impl Inside {
                     let file = now.file.as_deref().filter(|f| data::folder(f).is_dir());
                     let did = file.and_then(|f| data::clean_up(f, true).ok());
                     listed.disk = did.map_or(0, |d| d.before - d.after);
+                }
+                Boxed::Along(go) => {
+                    listed.along = one_file::along(&now.scene, now.source());
+                    let packs = *go == "pack_scene";
+                    listed.along.retain(|a| if packs { !a.is_sure() } else { !a.beside });
                 }
                 Boxed::Bring(from) => match one_file::open_any(from, |part| job.is_at(part)) {
                     Ok((scene, there)) => {
@@ -506,7 +531,9 @@ impl Inside {
             .filter(|(old, _)| listed.outside.iter().any(|o| o.path == **old && o.size.is_none()))
             .flat_map(|(old, all)| all.iter().map(move |new| (old, new)))
             .collect();
-        let missing = listed.outside.iter().filter(|o| o.size.is_none()).count();
+        let missing = listed.outside.iter().filter(|o| o.is_missing()).count();
+        // one after the other: each is a question of its own
+        let server = listed.outside.iter().find_map(|o| o.server.clone());
         let own = data_words(listed.data, &self.now);
         let many = listed.outside.len();
         let tall = 110.0
@@ -516,7 +543,8 @@ impl Inside {
             } else {
                 34.0 + several.len().min(6) as f32 * LINE
             }
-            + if own.is_some() { 26.0 } else { 0.0 };
+            + if own.is_some() { 26.0 } else { 0.0 }
+            + if server.is_some() { 34.0 } else { 0.0 };
         let area = middle(whole, 900.0, tall);
         let mut did = None;
         ui.above(area, |ui| {
@@ -527,7 +555,7 @@ impl Inside {
             }
             for (go, name, wide) in [
                 ("pack_scene", "Pack into One File...", 160.0),
-                ("collect_files", "Collect Files", 110.0),
+                ("collect_files", "Collect Files...", 120.0),
             ] {
                 if ui.button(id.and(go), foot.cut_right(wide), name, false) {
                     did = Some(Row::Go(go));
@@ -536,6 +564,16 @@ impl Inside {
             }
             if let Some(own) = &own {
                 ui.label(inner.top(26.0), own, Face::Plain, t::BODY, t::WARNING);
+            }
+            if let Some(server) = &server {
+                let mut r = inner.top(34.0);
+                let button = r.cut_right(110.0).center(110.0, 28.0);
+                let text =
+                    format!("Looking for files on the server {server} signs you in there. Do you know that server?");
+                ui.label(r, &text, Face::Plain, t::BODY, t::WARNING);
+                if ui.button(id.and("server"), button, "Look There", false) {
+                    did = Some(Row::Trust(server.clone()));
+                }
             }
             if !several.is_empty() {
                 let mut part = inner.cut_bottom(34.0 + several.len().min(6) as f32 * LINE);
@@ -582,10 +620,11 @@ impl Inside {
                 ui.label(text.cut_right(60.0), &used, Face::Plain, t::SMALL, t::TEXT_FAINT);
                 let (color, size) = match one.size {
                     Some(size) => (t::TEXT, bytes(size)),
-                    None => (t::ERROR, "missing".into()),
+                    None if one.is_missing() => (t::ERROR, "missing".into()),
+                    None => (t::WARNING, "not looked at".into()),
                 };
                 ui.label(
-                    text.cut_right(80.0),
+                    text.cut_right(90.0),
                     &size,
                     Face::Plain,
                     t::SMALL,
@@ -602,7 +641,11 @@ impl Inside {
                 text.left(10.0);
                 ui.label(text, &folder_text(&one.path), Face::Plain, t::SMALL, t::TEXT_OFF);
                 ui.tip(me, r, touch.hover, &format!("{}\nClick to pick what uses it", one.path));
-                let state = if one.size.is_some() { "" } else { ", missing" };
+                let state = match one.size {
+                    Some(_) => "",
+                    None if one.is_missing() => ", missing",
+                    None => ", not looked at",
+                };
                 ui.say(me, Role::MenuItem, &format!("{name}{state}"), r, |_| {});
                 if touch.clicked {
                     did = Some(Row::Users(i));
@@ -618,6 +661,112 @@ impl Inside {
             return;
         }
         self.did(ui, did);
+    }
+
+    /// Someone else may have made the scene, and it can name any file of this computer. So the person sees what would come along.
+    fn along_box(&mut self, ui: &mut Ui, whole: Rect, id: Id, go: &'static str) {
+        let listed = self.files.listed.get();
+        let done = self.files.listed.is_done((self.files.times, 0));
+        if done && !self.files.began {
+            self.files.began = true;
+            let likely = listed.along.iter().filter(|a| a.read);
+            self.files.chosen = likely.map(|a| a.path.clone()).collect();
+        }
+        let packs = go == "pack_scene";
+        let mut goes = (done && listed.along.is_empty()).then(Vec::new);
+        let mut away = false;
+        let text = if packs {
+            "Whoever gets the packed file gets what is ticked here. "
+        } else {
+            "What is ticked is copied into the scene's folder, and goes where that goes. "
+        };
+        let more =
+            "What is not ticked is only named somewhere in the scene: no picture, shape or sound is read from it.";
+        let text = wrapped(ui, &format!("{text}{more}"), WIDE - 28.0);
+        let many = listed.along.len();
+        let area = middle(whole, WIDE, 100.0 + text.len() as f32 * 20.0 + lines(many) * LINE);
+        ui.above(area, |ui| {
+            let mut inner = head(ui, area, "Which files may come along?");
+            for line in &text {
+                ui.label(inner.top(20.0), line, Face::Plain, t::BODY, t::TEXT_FAINT);
+            }
+            let mut foot = inner.cut_bottom(40.0).cut_bottom(30.0);
+            if !done {
+                ui.label(inner.top(LINE), "Looking...", Face::Plain, t::BODY, t::TEXT_FAINT);
+            }
+            let ticked = self.files.chosen.len();
+            let label = if packs {
+                "Pack...".into()
+            } else {
+                format!("Collect {ticked}")
+            };
+            // nothing to collect is nothing to do; packed without them the scene is still a scene
+            if done
+                && (packs || ticked > 0)
+                && (ui.button(id.and("goes"), foot.cut_right(120.0), &label, true) || ui.key("Return"))
+            {
+                goes = Some(self.files.chosen.iter().cloned().collect());
+            }
+            foot.cut_right(8.0);
+            away = ui.button(id.and("cancel"), foot.cut_right(90.0), "Cancel", false);
+            let every = ticked == many;
+            let label = if every { "Tick None" } else { "Tick All" };
+            if many > 0 && ui.button(id.and("every"), foot.left(100.0), label, false) {
+                let all = listed.along.iter().filter(|_| !every).map(|a| a.path.clone());
+                self.files.chosen = all.collect();
+                ui.again(0.0);
+            }
+            rows(ui, id, inner, many, |ui, i, r| {
+                let one = &listed.along[i];
+                let name = outside::file_name(&one.path);
+                let me = id.and(&*one.path);
+                if ui.over(r) {
+                    ui.fill(r, t::ROW_HOVER, t::RADIUS);
+                }
+                if ui.check(me, r.shrink(8.0, 0.0), name, self.files.chosen.contains(&one.path)) {
+                    if !self.files.chosen.remove(&one.path) {
+                        self.files.chosen.insert(one.path.clone());
+                    }
+                    ui.again(0.0);
+                }
+                let mut text = r.shrink(8.0, 0.0);
+                text.left(28.0);
+                ui.label(
+                    text.cut_right(80.0),
+                    &bytes(one.size),
+                    Face::Plain,
+                    t::SMALL,
+                    t::TEXT_FAINT,
+                );
+                ui.label(
+                    text.left((text.w * 0.45).min(320.0)),
+                    name,
+                    Face::Plain,
+                    t::BODY,
+                    t::TEXT,
+                );
+                text.left(10.0);
+                ui.label(text, &folder_text(&one.path), Face::Plain, t::SMALL, t::TEXT_FAINT);
+                ui.tip(me, r, ui.over(r), &one.path);
+            });
+        });
+        if goes.is_some() || away {
+            self.shut_files(ui);
+        }
+        let Some(goes) = goes else { return };
+        if packs {
+            self.files.may = goes;
+            self.file = Some(File::Pack);
+        } else {
+            self.desk.run("collect_files", [("files", names(&goes))]);
+        }
+    }
+
+    /// Where the packed file goes is known too.
+    pub fn pack_into(&mut self, path: &Path) {
+        let may = std::mem::take(&mut self.files.may);
+        let path = path.to_string_lossy().as_ref().into();
+        self.desk.run("pack_scene", [("path", path), ("files", names(&may))]);
     }
 
     fn unused_box(&mut self, ui: &mut Ui, whole: Rect, id: Id) {
@@ -880,10 +1029,15 @@ impl Inside {
                 return ui.again(0.0);
             }
             Row::Use(old, new) => return change_paths(&self.desk, [(old.clone(), new.clone())].into()),
-            Row::Go(go @ "collect_files") => {
-                match orrastra_core::command(go).and_then(|c| (c.refuses)(&self.now)) {
-                    Some(why) => self.desk.tell(why, true),
-                    None => self.desk.run(go, []),
+            Row::Trust(server) => {
+                self.desk.trust(server);
+                self.files.times += 1;
+                self.files.looked += 1;
+                return ui.again(0.0);
+            }
+            Row::Go(go @ "collect_files") if self.now.file.is_none() => {
+                if let Some(why) = orrastra_core::command(go).and_then(|c| (c.refuses)(&self.now)) {
+                    self.desk.tell(why, true);
                 }
                 return;
             }
@@ -905,7 +1059,7 @@ impl Inside {
     pub fn file_bars(&mut self, ui: &mut Ui, at: &mut Rect) {
         // looked at when a scene is opened, when a box about files is closed, and while some are missing after each change
         let again = match self.files.lacks {
-            [0, 0] => self.files.looked,
+            [0, 0, 0] => self.files.looked,
             _ => self.files.looked + (self.now.version << 20),
         };
         let of = (self.now.opened, again);
@@ -915,7 +1069,9 @@ impl Inside {
                 .missing
                 .keep_up(&self.desk, "Missing files", of, move |_, _| {
                     let outside = outside_of(&scene);
-                    Ok([outside.iter().filter(|o| o.size.is_none()).count(), scene.unfilled()])
+                    let many = |is: fn(&Outside) -> bool| outside.iter().filter(|o| is(o)).count();
+                    let waits = many(|o| o.server.is_some());
+                    Ok([many(Outside::is_missing), scene.unfilled(), waits])
                 });
         }
         if self.now.scene.newer().is_some() {
@@ -927,13 +1083,15 @@ impl Inside {
         if self.files.missing.is_done(of) {
             self.files.lacks = *self.files.missing.get();
         } else if self.files.missing.version.0 != self.now.opened {
-            self.files.lacks = [0, 0];
+            self.files.lacks = [0; 3];
         }
-        let [files, data] = self.files.lacks;
-        if files + data == 0 || self.files.quiet == Some(self.now.opened) {
+        let [files, data, waits] = self.files.lacks;
+        if files + data + waits == 0 || self.files.quiet == Some(self.now.opened) {
             return;
         }
         let text = match files {
+            0 if data == 0 && waits == 1 => "1 file is on a server that is not looked at yet".into(),
+            0 if data == 0 => format!("{waits} files are on a server that is not looked at yet"),
             0 => "Data of this scene is missing".into(),
             1 => "1 file is missing".into(),
             many => format!("{many} files are missing"),
@@ -983,6 +1141,7 @@ enum Row {
     Users(usize),
     Keep(Name),
     Go(&'static str),
+    Trust(String),
     Other,
     Clear,
     Nothing,
@@ -1100,6 +1259,7 @@ fn outside_of(scene: &Scene) -> Vec<Outside> {
         .into_iter()
         .map(|(path, users)| Outside {
             size: looker.find(&path).map(|p| p.metadata().map_or(0, |m| m.len())),
+            server: outside::waits(&path),
             path,
             users,
         })

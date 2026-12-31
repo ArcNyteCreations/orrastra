@@ -21,10 +21,10 @@ enum Does {
 }
 
 impl Clipboard {
-    pub fn open(to: EventLoopProxy<What>) -> Clipboard {
+    pub fn open(window: &Window, to: EventLoopProxy<What>) -> Clipboard {
         let (ask, asked) = channel();
+        let mut held = clipboard::Held::new(window);
         std::thread::spawn(move || {
-            let mut held = clipboard::Held::new();
             for ask in asked {
                 match ask {
                     Does::Copy(text) => held.write(&text),

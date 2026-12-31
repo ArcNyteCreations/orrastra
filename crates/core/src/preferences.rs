@@ -44,6 +44,18 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         kind: Kind::Switch,
         default: on.into(),
     };
+    let count = |id: &str, name: &str, help: &str, usual: i64, max: f64| Setting {
+        kind: Kind::Number(Range {
+            min: 0.0,
+            max,
+            usual: None,
+            step: 1.0,
+            decimals: 0,
+            whole: true,
+        }),
+        default: Value::Int(usual),
+        ..switch(id, name, help, true)
+    };
     vec![
         Preference {
             part: "Interface",
@@ -127,6 +139,53 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                 "A copy made with Duplicate shows the same shape, so a change to one shows in all, as with Duplicate Linked",
                 false,
             ),
+        },
+        Preference {
+            part: "Files",
+            words: "open view camera panels workspace",
+            setting: switch(
+                "load_ui",
+                "Load UI",
+                "Open a scene with the views and panels it was saved with. Otherwise your panels stay, and the view shows everything",
+                true,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "backup older versions kept save",
+            setting: count(
+                "save_versions",
+                "Save Versions",
+                "How many of the files before a save are kept beside the scene, for File, Older Versions",
+                1,
+                100.0,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "history list open",
+            setting: count(
+                "recent_files",
+                "Recent Files",
+                "How many files Open Recent remembers",
+                20,
+                1000.0,
+            ),
+        },
+        Preference {
+            part: "Files",
+            words: "network share nas trust textures missing",
+            setting: Setting {
+                kind: Kind::Text,
+                default: "".into(),
+                ..switch(
+                    "servers",
+                    "Trusted Servers",
+                    "Names of servers, with commas between, where Orrastra looks for the files of a scene by itself. Looking \
+                     signs in there, and a scene from someone else can name any server",
+                    true,
+                )
+            },
         },
         Preference {
             part: "System",

@@ -242,7 +242,7 @@ impl App {
             inside,
             access,
             hands: Hands::default(),
-            clipboard: Clipboard::open(self.to.clone()),
+            clipboard: Clipboard::open(&window, self.to.clone()),
             clocks,
             measured: now,
             began: now,

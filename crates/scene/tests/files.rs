@@ -508,6 +508,114 @@ fn scenes_of_every_format_open() {
     }
 }
 
+/// The person ticked every one.
+fn ticked(scene: &Scene) -> Vec<Name> {
+    scene.outside().into_keys().collect()
+}
+
+/// Whoever made a scene can write any path into it. What is there doesn't leave this computer without a word.
+#[test]
+fn files_that_a_scene_only_names_stay_here() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    fs::create_dir_all(at("film")).unwrap();
+    let mut scene = Scene::new();
+    for (node, kind, setting, file) in [
+        ("a", "tex_image", "image", "film/oak.png"),
+        ("b", "tex_image", "image", "wood.png"),
+        ("c", "made_up", "note_to_self", "passwords.txt"),
+        ("d", "tex_image", "image", "film/letter.docx"),
+        ("e", "tex_image", "image", "film/../key.png"),
+    ] {
+        fs::write(at(file), file).unwrap();
+        let settings = [(setting.into(), at(file).as_str().into())];
+        scene.set_node(node, Node::new(kind, settings.into_iter().collect(), [0.0; 2]));
+    }
+    let (from, one) = (
+        folder.path().join("film/a.orrastra"),
+        folder.path().join("one.orrastra"),
+    );
+    let mut along: Vec<_> = one_file::along(&scene, Some(&from))
+        .into_iter()
+        .map(|a| (outside::file_name(&a.path).to_owned(), a.beside, a.read))
+        .collect();
+    along.sort();
+    let is = |name: &str, beside, read| (name.to_owned(), beside, read);
+    assert_eq!(
+        along,
+        [
+            is("key.png", false, true),
+            is("letter.docx", true, false),
+            is("oak.png", true, true),
+            is("passwords.txt", false, false),
+            is("wood.png", false, true),
+        ]
+    );
+    let without = one_file::pack(&scene, Some(&from), &one, &[at("wood.png").as_str().into()], |_| Ok(()));
+    assert_eq!(without.unwrap().left.len(), 3);
+    let (packed, _) = one_file::open_any(&one, |_| Ok(())).unwrap();
+    let mut looker = outside::Looker::default();
+    let mut came = vec![];
+    for path in packed.outside().into_keys() {
+        let there = looker.find(&path).is_some();
+        assert_eq!(
+            packed.print_of(&path).is_some(),
+            there,
+            "nothing is told of the others: {path}"
+        );
+        if there {
+            came.push(outside::file_name(&path).to_owned());
+        }
+    }
+    came.sort();
+    assert_eq!(came, ["oak.png", "wood.png"]);
+}
+
+/// Looking at a server signs in to it, on Windows without a question.
+#[cfg(target_os = "linux")] // here such a path leads to an own folder, so it would be found
+#[test]
+fn a_server_is_not_looked_at_before_the_person_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("oak.png");
+    fs::write(&path, "oak").unwrap();
+    let there = format!("/{}", path.display());
+    let mut scene = Scene::new();
+    let settings = [("image".into(), there.as_str().into())];
+    scene.set_node("a", Node::new("tex_image", settings.into_iter().collect(), [0.0; 2]));
+    let file = folder.path().join("a.orrastra");
+    save(&scene, &file, None).unwrap();
+    assert_eq!(open(&file).unwrap().print_of(&there), None);
+    assert!(outside::waits(&there).is_some() && one_file::along(&scene, Some(&file)).is_empty());
+    outside::trust(&there);
+    save(&scene, &file, None).unwrap();
+    assert!(open(&file).unwrap().print_of(&there).is_some());
+    assert_eq!(one_file::along(&scene, Some(&file)).len(), 1);
+}
+
+/// Another Orrastra that cleans up holds this lock, so a save waits for it.
+#[test]
+fn a_save_and_a_clean_up_elsewhere_take_turns() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.orrastra");
+    let mut scene = Scene::new();
+    big(&mut scene, "a", "1.5 ".repeat(50_000));
+    save(&scene, &path, None).unwrap();
+    let lock = fs::File::options()
+        .write(true)
+        .open(data::folder(&path).join("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let saves = std::thread::spawn({
+        let path = path.clone();
+        move || save(&scene, &path, None)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!saves.is_finished());
+    drop(lock);
+    saves.join().unwrap().unwrap();
+    clean_up(&path, false).unwrap();
+}
+
 #[test]
 fn a_scene_sent_as_one_file_opens_with_everything() {
     let folder = tempfile::tempdir().unwrap();
@@ -519,15 +627,15 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
     fs::write(bricks.join("1"), "brick").unwrap();
     let (from, one) = (home.join("shots/a.orrastra"), folder.path().join("a-packed.orrastra"));
     save(&scene, &from, None).unwrap();
-    let lost = one_file::pack(&scene, Some(&from), &one, |_| Ok(())).unwrap();
-    assert_eq!(lost, [files[1].clone()]);
+    let lost = one_file::pack(&scene, Some(&from), &one, &ticked(&scene), |_| Ok(())).unwrap();
+    assert_eq!((lost.missing, lost.left), (vec![files[1].clone()], vec![]));
     // a scene is not packed over; what was packed before is
     let plain = folder.path().join("other.orrastra");
     save(&Scene::new(), &plain, None).unwrap();
-    assert!(one_file::pack(&scene, Some(&from), &plain, |_| Ok(())).is_err());
+    assert!(one_file::pack(&scene, Some(&from), &plain, &ticked(&scene), |_| Ok(())).is_err());
     assert_eq!(open(&plain).unwrap().write(), Scene::new().write());
     fs::remove_file(&plain).unwrap();
-    one_file::pack(&scene, Some(&from), &one, |_| Ok(())).unwrap();
+    one_file::pack(&scene, Some(&from), &one, &ticked(&scene), |_| Ok(())).unwrap();
     fs::remove_dir_all(&home).unwrap();
 
     assert!(one_file::is_packed(&one));
@@ -551,14 +659,22 @@ fn a_scene_sent_as_one_file_opens_with_everything() {
             evil[at + 1..at + 6].copy_from_slice(b"../..");
         }
     }
-    for (name, bad) in [("short", bytes[..bytes.len() / 2].to_vec()), ("evil", evil)] {
+    // or says it is smaller than what comes out
+    let mut lies = bytes.clone();
+    for at in 0..lies.len() - 46 {
+        if lies[at..].starts_with(b"PK\x01\x02") {
+            lies[at + 24..at + 28].copy_from_slice(&1u32.to_le_bytes());
+        }
+    }
+    let short = bytes[..bytes.len() / 2].to_vec();
+    for (name, bad) in [("short", short), ("evil", evil), ("lies", lies)] {
         let path = folder.path().join(format!("{name}.orrastra"));
         fs::write(&path, bad).unwrap();
         assert!(one_file::unpack(&path, |_| Ok(())).is_err());
         assert!(!folder.path().join(name).exists());
     }
     let left = fs::read_dir(folder.path()).unwrap().count();
-    assert_eq!(left, 4, "the packed file, its folder and the two broken ones");
+    assert_eq!(left, 5, "the packed file, its folder and the three broken ones");
 }
 
 #[cfg(target_os = "linux")] // elsewhere they can't be in one folder to begin with
@@ -573,7 +689,7 @@ fn files_that_differ_in_capitals_are_kept_apart_for_windows() {
         scene.set_node(name, Node::new("x", settings.into_iter().collect(), [0.0; 2]));
     }
     let one = folder.path().join("one.orrastra");
-    one_file::pack(&scene, None, &one, |_| Ok(())).unwrap();
+    one_file::pack(&scene, None, &one, &ticked(&scene), |_| Ok(())).unwrap();
     let (scene, _) = one_file::open_any(&one, |_| Ok(())).unwrap();
     let all: Vec<_> = scene.outside().into_keys().map(|p| p.to_lowercase()).collect();
     assert!(all.len() == 2 && all[0] != all[1], "{all:?}");
@@ -597,10 +713,13 @@ fn collected_files_lie_beside_the_scene() {
     let path = folder.path().join("film/a.orrastra");
     fs::create_dir_all(folder.path().join("film/files")).unwrap();
     fs::write(folder.path().join("film/files/oak.png"), "another oak").unwrap();
-    let new = one_file::collect(&scene, &path, |_| Ok(())).unwrap();
-    assert_eq!(new.len(), 3, "the lost one stays where it was");
+    let (new, left) = one_file::collect(&scene, &path, &[], |_| Ok(())).unwrap();
+    assert_eq!((new.len(), left.len()), (0, 3), "nothing comes unless somebody says so");
+    let (new, left) = one_file::collect(&scene, &path, &ticked(&scene), |_| Ok(())).unwrap();
+    assert_eq!((new.len(), left.len()), (3, 0), "the lost one stays where it was");
     let scene = scene.with_paths(&new);
-    assert_eq!(one_file::collect(&scene, &path, |_| Ok(())).unwrap().len(), 0);
+    let again = one_file::collect(&scene, &path, &ticked(&scene), |_| Ok(())).unwrap();
+    assert_eq!((again.0.len(), again.1.len()), (0, 0));
     let mut looker = outside::Looker::default();
     let there = scene.outside().into_keys().filter_map(|p| looker.find(&p));
     let there: Vec<_> = there.map(|p| fs::read_to_string(p).unwrap()).collect();

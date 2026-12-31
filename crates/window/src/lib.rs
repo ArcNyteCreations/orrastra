@@ -440,7 +440,7 @@ impl Window {
             (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
             (File::Save, None) => self.inside.leaving = None,
             (File::Copy, Some(path)) => self.inside.with_file("save_copy", path),
-            (File::Pack, Some(path)) => self.inside.with_file("pack_scene", path),
+            (File::Pack, Some(path)) => self.inside.pack_into(path),
             (File::Bring, Some(path)) => self.inside.bring_from(&mut self.ui, path),
             (File::Folder, Some(path)) => {
                 let folder = path.to_string_lossy();

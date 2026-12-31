@@ -256,3 +256,73 @@ fn a_menu_longer_than_the_window_leaves_the_others_free() {
     s.step(vec![]);
     assert!(s.find("Paste").is_some(), "the next menu is open");
 }
+
+/// Someone sends a scene, and gets it back packed: nothing goes along that the person didn't see.
+#[test]
+fn a_packed_scene_takes_along_what_the_person_ticks() {
+    let folder = Folder::new("along");
+    let mut s = at_home(&folder);
+    let files = ["oak.png", "passwords.txt"].map(|n| folder.file(n));
+    files.iter().for_each(|f| std::fs::write(f, "what is in it").unwrap());
+    let full = |i: usize| Value::from(&*files[i].to_string_lossy()).write_short();
+    let text = format!(
+        r#"{{"graph": {{"nodes": {{
+            "a": {{"type": "tex_image", "params": {{"image": {}}}}},
+            "b": {{"type": "made_up", "params": {{"about": {}}}}}}}, "links": []}}}}"#,
+        full(0),
+        full(1)
+    );
+    std::fs::create_dir(folder.file("sent")).unwrap();
+    let shot = folder.file("sent").join("shot.orrastra");
+    orrastra_scene::save(&Scene::read(&text).unwrap(), &shot, How::default()).unwrap();
+    s.window.chosen(File::Open, Some(&shot));
+    s.until(|n| n.scene.nodes().len() == 2);
+
+    s.window.look().boxed = Some("files");
+    s.until(|_| true);
+    s.click_on("Pack into One File...");
+    s.until(|_| true);
+    s.step(vec![]);
+    look(&mut s, "along");
+    let ticked = |s: &Stage, name: &str| s.find(name).unwrap().0.toggled() == Some(true.into());
+    assert!(ticked(&s, "oak.png") && !ticked(&s, "passwords.txt"));
+    s.click_on("Pack...");
+    let file = s.window.wants_file().unwrap();
+    assert_eq!(file, File::Pack);
+    let one = folder.file("one.orrastra");
+    s.window.chosen(file, Some(&one));
+    s.until(|_| one.exists());
+    let there = orrastra_scene::one_file::unpack(&one, |_| Ok(())).unwrap();
+    assert!(there.with_file_name("files").join("1/oak.png").is_file());
+    let left = std::fs::read_dir(there.with_file_name("files").join("1"))
+        .unwrap()
+        .count();
+    assert_eq!(left, 1);
+    s.until(|_| true);
+    let said = s.window.desk().notice().unwrap().text;
+    assert!(said.contains("not chosen (passwords.txt)"), "{said}");
+}
+
+#[cfg(target_os = "linux")] // here a path like a server's leads to an own folder
+#[test]
+fn a_server_is_looked_at_once_the_person_says_so() {
+    let folder = Folder::new("server");
+    let mut s = at_home(&folder);
+    let there = folder.file("oak.png");
+    std::fs::write(&there, "oak").unwrap();
+    let there = PathBuf::from(format!("/{}", there.display()));
+    let shot = folder.file("shot.orrastra");
+    let server = orrastra_scene::outside::server(&there.to_string_lossy()).unwrap();
+    orrastra_scene::save(&with_files(&[there]), &shot, How::default()).unwrap();
+    s.window.chosen(File::Open, Some(&shot));
+    s.until(|n| n.scene.nodes().len() == 1);
+    s.click_on("Show");
+    s.until(|_| true);
+    look(&mut s, "server");
+    assert!(s.find("oak.png, not looked at").is_some());
+    s.click_on("Look There");
+    s.until(|_| true);
+    s.step(vec![]);
+    assert!(s.find("oak.png").is_some());
+    assert_eq!(&*s.window.desk().preferences().text("servers"), server);
+}

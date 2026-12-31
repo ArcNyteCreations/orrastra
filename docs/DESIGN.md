@@ -74,12 +74,16 @@ All of it is in `crates/scene` and runs in jobs. The commands are in `core/comma
 
 - **`shot.orrastra` is JSON; big data lies in packs beside it,** in `shot.orrastra.data`. A text of more than 64 KB goes there and the file names it by its sum (`scene/data.rs`). A save writes
   only what is not there yet. A piece that is missing stays named, so putting the folder back is all it takes. *Clean Up* takes out what neither the scene nor a kept file names; nothing does so by itself.
-- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The one before is kept as `shot.orrastra1`, and an original of an older format for good, as
+  A save and *Clean Up* hold a lock in that folder, because another Orrastra can have the same scene.
+- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The ones before are kept, `shot.orrastra1` the newest (a preference says how many), and an original of an older format for good, as
   `shot.format1.orrastra`. A file that another program holds is tried again for a while. Saves are done one after the other, and the scene has its new name only once the file is there.
 - **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
   full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
+  **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
   A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
 - **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
+  **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes without a word. The rest is listed with
+  ticks, and without a window named in the command's `files`. When a new type of node reads files, its setting goes into `READS`.
 - **A piece of a scene** (`scene/piece.rs`) is some objects with all they need: nodes, wires, collections, outside files. Copy, paste and *Bring In from Scene* are this one thing. What comes in gets new ids, and all in the piece that pointed at the old ones
   points at the new ones, in expressions too. What was left behind is said.
 - **`window` in the file** has how the scene was looked at: the camera, what is open, what is picked, rows of the scene list. A window tells it with `Desk::keep`; it is no change and nothing to undo. A camera that no picture can come of is not taken: the view

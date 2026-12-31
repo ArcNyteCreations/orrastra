@@ -4,9 +4,10 @@
 //! writes one pack. Nothing here is ever deleted but by [`clean_up`], when the person asks.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_store::{PackFile, Sum, packs};
@@ -116,11 +117,33 @@ pub(crate) fn write(folder: &Path, blocks: &[(Sum, &[u8])]) -> Result<()> {
     if blocks.is_empty() {
         return Ok(());
     }
-    fs::create_dir_all(folder)?;
     // named by what is in it: the same save done twice makes the same pack
     let all: Vec<u8> = blocks.iter().flat_map(|(s, _)| s.0).collect();
     let path = folder.join(format!("{}.pack", &Sum::of(&all).to_string()[..32]));
     PackFile::write(&path, blocks.iter().map(|(s, b)| Ok((*s, b))))
+}
+
+/// Held by a save and by [`clean_up`], so that neither takes away what the other counts on. Another Orrastra can have the same
+/// scene open. None where the disk knows no locks, as some shares don't.
+pub(crate) fn lock(folder: &Path) -> Result<Option<File>> {
+    let file = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(folder.join("lock"))?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(_)) => return Ok(None),
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(20),
+            "Another Orrastra is saving this scene or cleaning up its data. Try again in a moment"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn stands_for(value: &Value) -> Option<Sum> {
@@ -140,22 +163,7 @@ impl Scene {
             }
             None
         });
-        // A gigabyte takes a second to add up, so all help. Nothing goes on behind this function's back.
-        let mut all: Vec<&mut (Name, Sum)> = big.values_mut().collect();
-        all.sort_unstable_by_key(|(text, _)| std::cmp::Reverse(text.len()));
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-        let line = std::sync::Mutex::new(all.into_iter());
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    loop {
-                        let next = line.lock().expect("nobody breaks here").next();
-                        let Some((text, sum)) = next else { return };
-                        *sum = Sum::of(text.as_bytes());
-                    }
-                });
-            }
-        });
+        big.values_mut().for_each(|(text, sum)| *sum = Sum::of(text.as_bytes()));
         if big.is_empty() {
             return (self.clone(), vec![]);
         }
@@ -214,6 +222,10 @@ pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
         "{} is not there under that name, so nothing was cleaned up",
         crate::files::shown(path)
     );
+    let _lock = match folder.is_dir() && !only_look {
+        true => lock(&folder)?,
+        false => None,
+    };
     for entry in fs::read_dir(around)? {
         let file = entry?.path();
         if file.is_file() && is_name(&own_name(&file), &own) {
