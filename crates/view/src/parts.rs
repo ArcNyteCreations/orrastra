@@ -197,28 +197,34 @@ impl Parts {
 
     /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away.
     pub fn hit(&self, from: V3, way: V3) -> Option<(f64, &Arc<Part>)> {
+        self.hit_of(from, way, |p| p.selectable)
+    }
+
+    /// The same among all that `counts`.
+    pub fn hit_of(&self, from: V3, way: V3, counts: impl Fn(&Part) -> bool) -> Option<(f64, &Arc<Part>)> {
         // where the ray comes into the box of each body: how far that is, the ray from there, and how long one of its units is
         type Near<'a> = (f64, &'a Arc<Part>, &'a Placed, [f32; 3], [f32; 3], f64);
         let mut near: Vec<Near> = vec![];
-        for part in self.all.iter().filter(|p| p.selectable) {
+        for part in self.all.iter().filter(|p| counts(p)) {
             // followed in the shape's own space, where an uneven scale changes nothing
             let (from, way) = (part.back.point(from), part.back.way(way));
             let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let way32 = way.map(|x| (x / long) as f32);
+            let way = way.map(|x| x / long);
             for p in &part.shape.bodies {
-                let from: [f32; 3] = std::array::from_fn(|i| ((from[i] - p.at[i]) * MM) as f32 / p.body.unit);
-                let (mut enter, mut leave) = (0f32, f32::MAX);
+                let unit = f64::from(p.body.unit);
+                let from: V3 = std::array::from_fn(|i| (from[i] - p.at[i]) * MM / unit);
+                let (mut enter, mut leave) = (0f64, f64::MAX);
                 for i in 0..3 {
-                    let step = if way32[i].abs() < 1e-9 { 1e-9 } else { way32[i] };
-                    let (a, b) = ((p.body.low[i] - from[i]) / step, (p.body.high[i] - from[i]) / step);
+                    let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
+                    let [a, b] = [p.body.low, p.body.high].map(|end| (f64::from(end[i]) - from[i]) / step);
                     (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
                 }
                 if enter <= leave {
-                    let meters = f64::from(p.body.unit) / MM / long;
+                    let meters = unit / MM / long;
                     // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
                     let enter = (enter - 1.0 - enter * 1e-6).max(0.0);
-                    let from = std::array::from_fn(|i| from[i] + way32[i] * enter);
-                    near.push((f64::from(enter) * meters, part, p, from, way32, meters));
+                    let from = std::array::from_fn(|i| (from[i] + way[i] * enter) as f32);
+                    near.push((enter * meters, part, p, from, way.map(|x| x as f32), meters));
                 }
             }
         }

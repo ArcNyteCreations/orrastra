@@ -142,6 +142,29 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
         ("add_sphere", args([])),
+        (
+            "align_to_view",
+            args([("view", Value::read("[0, 1, 0, 0, 0, 1, 1, 0, 0, 5, 0, 1]").unwrap())]),
+        ),
+        (
+            "save_view",
+            args([(
+                "view",
+                Value::read(r#"{"target": [1, 2, 3], "distance": 4, "yaw": 0.5, "pitch": 0.2}"#).unwrap(),
+            )]),
+        ),
+        (
+            "rename_view",
+            args([("name", "View 1".into()), ("label", "Door".into())]),
+        ),
+        (
+            "save_view",
+            args([(
+                "view",
+                Value::read(r#"{"target": [0, 0, 0], "distance": 9, "yaw": 0, "pitch": 1}"#).unwrap(),
+            )]),
+        ),
+        ("remove_view", args([("name", "View 1".into())])),
         ("add_cone", args([])),
         ("add_torus", args([])),
         ("add_capsule", args([])),

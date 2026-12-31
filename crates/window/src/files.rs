@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Everything about files that opens over the window: files used before, older versions, outside files, what nothing uses, another
-//! scene to bring something in from, a file that is damaged, and the questions before something is lost. Also what a scene's file
-//! says about how the scene was looked at.
+//! scene to bring something in from, a file that is damaged, and the questions before something is lost.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use orrastra_core::{Broken, Camera, Desk, Job, Panel, Recent, Shading, State, Urgency, Workspace, unused};
-use orrastra_scene::{Map, Name, Scene, User, Value, data, one_file, outside};
+use orrastra_core::{Broken, Camera, Desk, Job, Recent, State, Urgency, unused};
+use orrastra_scene::{Name, Scene, User, Value, data, one_file, outside};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, rect, theme as t};
 
@@ -116,9 +115,6 @@ pub struct Files {
     lacks: [usize; 2],
     /// The bar about it was sent away, for this scene.
     quiet: Option<u64>,
-    /// The scene whose view is on screen.
-    opened: u64,
-    view: Option<Value>,
     /// All of the scene is to be shown once it is there, unless the person looks around before that. From here.
     frames: Option<Camera>,
 }
@@ -949,32 +945,15 @@ impl Inside {
         }
     }
 
-    /// Tells the scene's file how the scene is looked at, and looks at another scene as its file says.
-    pub fn keep_view(&mut self) {
-        if self.files.opened != self.now.opened {
-            self.files.opened = self.now.opened;
-            let view = match self.now.scene.top("window") {
-                Some(Value::Map(window)) => window.map("view").cloned(),
-                _ => None,
-            };
-            self.files.frames = None;
-            match view {
-                Some(view) => self.look_as(&view),
-                None if self.now.source().is_some() => self.files.frames = Some(self.look.camera),
-                None => self.look.camera = Camera::FIRST,
-            }
-        }
-        let now = self.view_now();
-        if self.files.view.as_ref() != Some(&now) {
-            self.files.view = Some(now.clone());
-            self.desk.keep(self.now.opened, "view", now);
-        }
+    /// Another scene was opened, and its file doesn't say from where to look at it.
+    pub fn frame_opened(&mut self, frames: bool) {
+        self.files.frames = frames.then(|| self.look.view().camera);
     }
 
     /// Whether the scene that was opened is to be shown now, all of it.
     pub fn frames_opened(&mut self) -> bool {
         let Some(from) = self.files.frames else { return false };
-        if self.look.camera != from {
+        if self.look.view().camera != from {
             self.files.frames = None;
             return false;
         }
@@ -989,84 +968,6 @@ impl Inside {
         }
         now
     }
-
-    fn view_now(&self) -> Value {
-        let (look, camera) = (&self.look, &self.look.camera);
-        let camera: Map = [
-            (
-                "target",
-                Value::List(camera.target.iter().map(|x| (*x).into()).collect()),
-            ),
-            ("distance", camera.distance.into()),
-            ("turn", camera.turn.into()),
-            ("tilt", camera.tilt.into()),
-            ("flat", camera.flat.into()),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.into(), value))
-        .collect();
-        let panel = match look.panel {
-            Some(Panel::Nodes) => "nodes",
-            Some(Panel::Python) => "python",
-            None => "",
-        };
-        let workspace = Workspace::ALL.iter().find(|w| w.0 == look.workspace);
-        let all = [
-            ("camera", Value::Map(camera)),
-            ("workspace", workspace.map_or("", |w| w.1).into()),
-            ("panel", panel.into()),
-            ("sidebar", look.sidebar.into()),
-            ("tools", look.tools.into()),
-            ("grid", look.grid.into()),
-            ("color", (look.shading == Shading::Color).into()),
-        ];
-        Value::Map(all.into_iter().map(|(name, value)| (name.into(), value)).collect())
-    }
-
-    fn look_as(&mut self, view: &Map) {
-        let is = |name: &str, usual: bool| match view.get(name) {
-            Some(Value::Bool(on)) => *on,
-            _ => usual,
-        };
-        let look = &mut self.look;
-        let named = |name: &str| view.text(name).cloned().unwrap_or_default();
-        let workspace = Workspace::ALL.iter().find(|w| *w.1 == *named("workspace"));
-        look.workspace = workspace.map_or(look.workspace, |w| w.0);
-        look.panel = match &*named("panel") {
-            "nodes" => Some(Panel::Nodes),
-            "python" => Some(Panel::Python),
-            _ => None,
-        };
-        look.sidebar = is("sidebar", look.sidebar);
-        look.tools = is("tools", look.tools);
-        look.grid = is("grid", look.grid);
-        look.shading = if is("color", false) {
-            Shading::Color
-        } else {
-            Shading::Solid
-        };
-        match view.map("camera").and_then(camera_of) {
-            Some(camera) => look.camera = camera,
-            None => self.files.frames = Some(look.camera), // a view nobody could get out of
-        }
-    }
-}
-
-/// None when no picture can come of it.
-fn camera_of(all: &Map) -> Option<Camera> {
-    let number = |name: &str| all.get(name)?.number().filter(|x| x.is_finite());
-    let target = all.get("target")?.list()?;
-    let target: Vec<f64> = target.iter().filter_map(Value::number).collect();
-    let target: [f64; 3] = target.try_into().ok()?;
-    let camera = Camera {
-        target,
-        distance: number("distance")?,
-        turn: number("turn")?,
-        tilt: number("tilt")?.clamp(-1.6, 1.6),
-        flat: all.get("flat") == Some(&Value::Bool(true)),
-    };
-    let sane = target.iter().all(|x| x.abs() < 1e9) && (1e-4..=1e7).contains(&camera.distance);
-    sane.then_some(camera)
 }
 
 /// What a click in a box asks for.
