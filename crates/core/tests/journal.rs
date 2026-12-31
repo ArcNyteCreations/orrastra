@@ -112,7 +112,7 @@ fn worker() {
         for _ in 0..40 + dice.roll(80) {
             let x = dice.roll(100) as f64 / 8.0;
             let by = || ("by", Value::from([x, -0.0, 0.1 + x]));
-            match dice.roll(18) {
+            match dice.roll(20) {
                 0..=2 => drop(go(&desk, "add_cube", [])),
                 3 => drop(go(&desk, "add_sphere", [])),
                 4 => drop(go(&desk, "select_all", [])),
@@ -150,6 +150,8 @@ fn worker() {
                 }
                 15 => drop(go(&desk, "group", [])),
                 16 => drop(go(&desk, "order_objects", [])),
+                17 => drop(go(&desk, "hold", [("mark", "good".into())])),
+                18 => drop(go(&desk, "fetch", [])),
                 _ => drop(go(&desk, "move", [by()])),
             }
             say(&desk, "did");

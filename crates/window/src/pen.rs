@@ -49,19 +49,18 @@ impl Pen {
             let there = self.thumbnails.iter().find(|(t, _)| Arc::ptr_eq(p, t));
             there.map(|(_, image)| image)
         });
-        let Some((shown, size)) = &picture.view else {
-            let all: Vec<&Image> = [&self.gray].into_iter().chain(small).collect();
-            self.brush.draw(work, canvas, &picture.frame, &all)?;
-            return Ok(None);
-        };
-        let view = self.view.draw(work, shown, *size)?;
+        let mut all = self.view.draw(work, &picture.views)?;
+        if all.is_empty() {
+            all.push(&self.gray);
+        }
+        all.extend(small);
         work.part("window");
-        let all: Vec<&Image> = [view].into_iter().chain(small).collect();
         self.brush.draw(work, canvas, &picture.frame, &all)?;
         let rough = self.view.again();
         let mut later = self.taker.collect()?;
-        if let Some(wanted) = picture.wanted.as_ref().filter(|w| w.is_open() && rough.is_none()) {
-            let view = self.view.draw(work, shown, *size)?; // what was just drawn
+        if let Some(wanted) = picture.wanted.as_ref().filter(|w| w.is_open() && rough.is_none())
+            && let Some(view) = self.view.picture(0)
+        {
             later = Some(self.taker.take(work, &mut self.brush, view, wanted)?);
         }
         Ok(rough.into_iter().chain(later).min())

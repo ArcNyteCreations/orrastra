@@ -268,8 +268,8 @@ impl Inside {
 
     /// The rows that were open when the scene was saved.
     fn open_as_saved(&mut self) {
-        let rows = match self.now.scene.top("window") {
-            Some(Value::Map(window)) => window.map("outliner").cloned().unwrap_or_default(),
+        let rows = match self.desk.kept(&self.now, "outliner") {
+            Some(Value::Map(rows)) => rows,
             _ => Map::default(),
         };
         let scene = &self.now.scene;

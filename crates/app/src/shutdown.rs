@@ -35,6 +35,7 @@ pub fn watch(window: &Window, desk: &Desk) {
 unsafe extern "system" fn heard(window: HWND, what: u32, w: WPARAM, l: LPARAM, _: usize, desk: usize) -> LRESULT {
     let desk = desk as *mut Desk;
     match what {
+        WM_ENDSESSION if w == 0 => {} // it was called off
         // The window's thread waits here, which it never does otherwise: once it answers, Windows may end the program.
         // SAFETY: the desk lives until WM_NCDESTROY, the last message of a window.
         WM_QUERYENDSESSION | WM_ENDSESSION => drop(unsafe { &*desk }.flush(LONGEST)),

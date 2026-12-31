@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use orrastra_core::{Camera, Session};
+use orrastra_core::Session;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, Ui, rect, theme as t};
 
@@ -33,8 +33,7 @@ pub(crate) struct Recover {
     sure: Option<PathBuf>,
     /// The question about the file is on screen.
     asks: bool,
-    looked: Option<Camera>,
-    /// The small pictures on screen, for the places 1 and up of the window's picture.
+    /// The small pictures on screen, for the places after the 3D views.
     shows: Vec<Arc<Thumbnail>>,
     /// What the last small picture shows, and when it was asked for.
     wanted: Option<(Arc<Wanted>, u64, Instant)>,
@@ -72,15 +71,8 @@ impl Inside {
         });
     }
 
-    /// Notes where the window looks, and looks there again when a scene comes back.
-    pub fn keep_look(&mut self, ui: &mut Ui) {
-        if let Some(camera) = self.desk.came_back() {
-            self.look.camera = camera;
-        }
-        if self.recover.looked != Some(self.look.camera) {
-            self.recover.looked = Some(self.look.camera);
-            self.desk.looks_from(&self.look.camera);
-        }
+    /// Asks for a small picture of the scene now and then, for the lists that offer it.
+    pub fn keep_picture(&mut self, ui: &mut Ui) {
         let Some(folder) = self.desk.session() else { return };
         let version = self.now.version;
         let same = self.recover.wanted.as_ref().filter(|w| w.0.folder == folder);
@@ -146,7 +138,6 @@ impl Inside {
         }
         if !ui.is_open(id) || offers && all.is_empty() {
             self.recover = Recover {
-                looked: self.recover.looked,
                 wanted: self.recover.wanted.take(),
                 ..Recover::default()
             };
@@ -246,8 +237,9 @@ impl Inside {
         let picture = row.left(w).center(w, h.min(row.h));
         ui.fill(picture, t::APP, 0.0);
         if let Some(small) = small {
+            // the 3D views come first, or a gray one when there is none
+            ui.picture(picture, (self.drawn.len().max(1) + pictures.len()) as u32);
             pictures.push(small.clone());
-            ui.picture(picture, pictures.len() as u32); // 0 is the 3D view
         }
         row.left(12.0);
 

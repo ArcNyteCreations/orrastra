@@ -17,10 +17,12 @@ use crate::desk::WholePick;
 use crate::sessions::{self, Found, copy_text, line, way, without_long, write_picked};
 use crate::{State, Who, lock};
 
+/// How long the end waits for the disk.
+const ENDS: Duration = Duration::from_secs(10);
 /// What is written goes from the system to the disk itself this often.
 const SYNC: Duration = Duration::from_secs(1);
 /// A drag, picking and looking around are written this often while they go on.
-const DRAG: Duration = Duration::from_secs(1);
+const DRAG: Duration = Duration::from_millis(700);
 /// The same for a drag that writes more than [`MUCH`] each time.
 const BIG_DRAG: Duration = Duration::from_secs(10);
 const MUCH: u64 = 1 << 20;
@@ -229,12 +231,21 @@ impl Journal {
     }
 
     /// Writes what is left and ends. `done` says that the person needs none of it any more; otherwise the next start offers it.
-    pub fn end(&self, done: bool) {
+    /// False when the disk doesn't answer in time, such as that of a lost share: then Orrastra ends without it.
+    pub fn end(&self, done: bool) -> bool {
         lock(&self.line.0).over = Some(done);
         self.line.1.notify_one();
-        if let Some(thread) = lock(&self.thread).take() {
-            let _ = thread.join();
+        let Some(thread) = lock(&self.thread).take() else {
+            return true;
+        };
+        let began = Instant::now();
+        while !thread.is_finished() {
+            if began.elapsed() > ENDS {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
+        true
     }
 }
 
@@ -835,12 +846,8 @@ fn new_folder(root: &Path) -> io::Result<(PathBuf, File)> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             did => did?,
         }
-        // another Orrastra that looks around may hold it for a moment
-        for _ in 0..100 {
-            if let Some(held) = sessions::lock(&folder) {
-                return Ok((folder, held));
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        if let Some(held) = sessions::lock(&folder) {
+            return Ok((folder, held));
         }
         let _ = fs::remove_dir_all(&folder);
         break;

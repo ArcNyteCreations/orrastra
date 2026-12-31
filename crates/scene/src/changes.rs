@@ -136,8 +136,8 @@ impl Scene {
         let mut scene = self.clone();
         for (part, what) in change.iter() {
             match (&**part, what) {
-                ("top", Value::Map(what)) => scene.top = put_map(&self.top, what, forward)?,
-                ("graph", Value::Map(what)) => scene.graph = put_map(&self.graph, what, forward)?,
+                ("top", what) => scene.top = put_whole(&self.top, what, forward)?,
+                ("graph", what) => scene.graph = put_whole(&self.graph, what, forward)?,
                 ("nodes", Value::Map(what)) => {
                     for (id, change) in what.iter() {
                         let new = put_thing(self.nodes.entry(id), change, forward).with_context(|| id.to_string())?;
@@ -293,10 +293,14 @@ fn between_tables<T: Thing>(old: &Table<T>, new: &Table<T>, mut touched: Vec<Nam
 
 /// A thing as the change leaves it, with its place. None when it is gone.
 fn put_thing<T: Thing>(now: Option<&Entry<T>>, change: &Value, forward: bool) -> Result<Option<(u64, T)>> {
-    let inside = |now: &Entry<T>, change: &Map| T::of(put_map(now.what.all(), change, forward)?);
+    let inside = |now: &Entry<T>, change: &Value| T::of(put_whole(now.what.all(), change, forward)?);
     let there = || now.ok_or_else(|| anyhow!("it is not there"));
     match change {
-        Value::Map(change) => {
+        Value::Map(_) => {
+            let now = there()?;
+            Ok(Some((now.place, inside(now, change)?)))
+        }
+        Value::List(l) if l.len() == 2 => {
             let now = there()?;
             Ok(Some((now.place, inside(now, change)?)))
         }
@@ -308,7 +312,7 @@ fn put_thing<T: Thing>(now: Option<&Entry<T>>, change: &Value, forward: bool) ->
             let place = places.list().and_then(|p| number(p.get(usize::from(forward))?));
             let place = place.ok_or_else(|| anyhow!("its place is missing"))?;
             let what = match change {
-                Value::Map(change) => inside(now, change)?,
+                Value::Map(_) | Value::List(_) => inside(now, change)?,
                 _ => T::of(now.what.all().clone())?,
             };
             Ok(Some((place, what)))
@@ -383,6 +387,18 @@ fn between_maps(was: &Map, is: &Map) -> Option<Value> {
         }
     }
     (!all.is_empty()).then(|| Value::Map(all.into_iter().collect()))
+}
+
+/// The same where the order of the names is another one: then the change has both whole.
+fn put_whole(now: &Map, change: &Value, forward: bool) -> Result<Map> {
+    match change {
+        Value::Map(change) => put_map(now, change, forward),
+        Value::List(both) if both.len() == 2 => match &both[usize::from(forward)] {
+            Value::Map(all) => Ok(all.clone()),
+            _ => bail!("it can't be read"),
+        },
+        _ => bail!("it can't be read"),
+    }
 }
 
 fn put_map(now: &Map, change: &Map, forward: bool) -> Result<Map> {

@@ -14,8 +14,53 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    // A pen that is not there: POINTER_TYPE_INFO, with a POINTER_PEN_INFO in it.
+    [StructLayout(LayoutKind.Sequential, Size = 152)] struct Pen {
+        public uint Type, Gap;
+        public uint Kind, Id, Frame, Flags; public IntPtr Device, Window;
+        public Point At, Fine, Raw, RawFine;
+        public uint Time, History; public int Data; public uint Keys; public ulong Clock; public int Change, Gap2;
+        public uint PenFlags, Mask, Pressure, Turn; public int TiltX, TiltY;
+    }
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr CreateSyntheticPointerDevice(uint kind, uint most, uint feedback);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool InjectSyntheticPointerInput(IntPtr device, ref Pen pen, uint many);
+    static IntPtr pen;
+    public static void Tap(int x, int y) {
+        if (pen == IntPtr.Zero) pen = CreateSyntheticPointerDevice(3, 1, 1);
+        foreach (uint flags in new uint[] { 0x20002, 0x10006, 0x40002 }) { // it comes near, touches, leaves
+            var p = new Pen { Type = 3, Kind = 3, Flags = flags, Mask = 1, Pressure = flags == 0x10006 ? 512u : 0u };
+            p.At = new Point { X = x, Y = y };
+            if (!InjectSyntheticPointerInput(pen, ref p, 1)) throw new System.ComponentModel.Win32Exception();
+            System.Threading.Thread.Sleep(100);
+        }
+    }
 }
 "@
+
+# A pen taps on the menu File, and it has to open: Windows has to make the mouse of it that our window knows.
+function Test-Pen($window) {
+    $corner = New-Object Win+Point
+    [Win]::ClientToScreen($window, [ref]$corner) | Out-Null
+    $list = {
+        $seen = New-Object System.Drawing.Bitmap 160, 200
+        $at = New-Object System.Drawing.Point ($corner.X + 20), ($corner.Y + 55)
+        [System.Drawing.Graphics]::FromImage($seen).CopyFromScreen($at, [System.Drawing.Point]::Empty, $seen.Size)
+        $seen
+    }
+    $before = & $list
+    [Win]::Tap($corner.X + 33, $corner.Y + 27)
+    Wait-For "a tap of the pen on File did not open it" 30 {
+        $after = & $list
+        $after.Save("$(Resolve-Path $Pictures)\pen.png")
+        $new = 0
+        foreach ($x in 0..15) { foreach ($y in 0..19) {
+            if ($before.GetPixel($x * 10, $y * 10) -ne $after.GetPixel($x * 10, $y * 10)) { $new++ }
+        } }
+        Write-Host "pen: $new of 320 places changed"
+        $new -gt 100
+    }
+}
 
 function Test-Drawing($window, $name) {
     $inside = New-Object Win+Rect; $corner = New-Object Win+Point
@@ -61,6 +106,7 @@ foreach ($lose in "", "5 1") {
         Write-Host "window: $($app.MainWindowTitle)"
         [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 900, 600, 0) | Out-Null  # on top of everything
         Wait-For "the drawing is not on screen" 30 { Test-Drawing $window "window$name" }
+        if (-not $lose) { Test-Pen $window }
         Wait-For "the card was not lost" 30 { @(Get-Content $said).Count -ge $losses }
         [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 720, 640, 0) | Out-Null
         Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window$name-resized" }

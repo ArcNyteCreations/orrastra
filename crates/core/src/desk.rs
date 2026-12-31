@@ -219,8 +219,6 @@ pub(crate) struct Shared {
     wake: Arc<dyn Fn() + Send + Sync>,
     folders: Option<Folders>,
     journal: Option<Journal>,
-    pub came: Mutex<Option<Value>>, // where a scene that was brought back was looked at from
-    pub looks: Mutex<Value>,        // where the window looks from
     pub conflict: Mutex<Option<Conflict>>,
 }
 
@@ -271,8 +269,6 @@ impl Desk {
                 wake,
                 folders,
                 journal,
-                came: Mutex::default(),
-                looks: Mutex::new(Value::Null),
                 conflict: Mutex::default(),
             }),
         };
@@ -352,15 +348,29 @@ impl Desk {
     }
 
     /// Keeps something about how this scene is shown, such as which rows are open. It goes into the file with the next save, and
-    /// is no change of the scene: nothing to undo, and no reason to save. Read it from the scene's `window` entry.
+    /// is no change of the scene: nothing to undo, and no reason to save. [`Desk::kept`] gives it back.
     pub fn keep(&self, opened: u64, name: &str, value: Value) {
         let mut kept = lock(&self.shared.kept);
+        if opened < kept.0 || opened == kept.0 && kept.1.get(name) == Some(&value) {
+            return; // of the scene before, which this window still showed, or said already
+        }
         if kept.0 != opened {
             *kept = (opened, Map::default());
         }
         kept.1.set(name, value);
         drop(kept);
         self.tell_view();
+    }
+
+    /// What windows kept about how this scene is shown: from its file, or as it was when a crash ended it.
+    pub fn kept(&self, state: &State, name: &str) -> Option<Value> {
+        let kept = lock(&self.shared.kept);
+        let since = kept.1.get(name).filter(|_| kept.0 == state.opened);
+        let saved = || match state.scene.top("window") {
+            Some(Value::Map(window)) => window.get(name),
+            _ => None,
+        };
+        since.or_else(saved).cloned()
     }
 
     /// The steps there are to undo and redo.
@@ -392,17 +402,15 @@ impl Desk {
         self.finish(true);
     }
 
-    /// Ends it all. `done` says that the person needs what is not saved no more.
-    pub(crate) fn finish(&self, done: bool) {
+    /// Ends it all. `done` says that the person needs what is not saved no more. False when the journal is not on disk.
+    pub(crate) fn finish(&self, done: bool) -> bool {
         let (over, ended) = channel();
         if self.to.send(Message::Over(over)).is_ok() {
             let _ = ended.recv(); // a save that was just asked for is a job by now
         }
         self.python().end();
         self.jobs().end();
-        if let Some(journal) = self.journal() {
-            journal.end(done);
-        }
+        self.journal().is_none_or(|j| j.end(done))
     }
 
     /// Asks the window for another picture, from any thread.
@@ -1194,7 +1202,6 @@ impl Now {
         desk.used((old.state, old.undo.into_iter().map(|s| s.before).collect::<Vec<_>>()));
         self.opened(desk, found.file.clone(), found.stamp.clone(), saved);
         if let Some(Value::Map(view)) = &found.view {
-            *lock(&desk.shared.came) = view.get("camera").cloned();
             *lock(&desk.shared.kept) = (opened, view.map("window").cloned().unwrap_or_default());
         }
         let text = back.short.clone().unwrap_or_else(|| match self.undo.len() {

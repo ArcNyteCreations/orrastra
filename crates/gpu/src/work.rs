@@ -209,6 +209,33 @@ impl Work<'_> {
         }
     }
 
+    /// Writes when the last two parts began into `to`, two numbers of 64 bits, so that a later step of this turn can go by how
+    /// long the one between them took. Gives how many nanoseconds one step of this clock is; `None` without a clock.
+    ///
+    /// # Panics
+    /// When they don't fit.
+    pub fn clock(&mut self, to: &Buffer, at: u64) -> Option<f32> {
+        assert!(at.is_multiple_of(8) && fits(at, 16, to.bytes()));
+        let turn = &*self.turn;
+        let (tick, first) = (turn.card.tick?, turn.marks.len().checked_sub(2)?);
+        // SAFETY: `commands` is being recorded outside any drawing, both times are asked for in it before this, and the buffer
+        // lives until this turn is done.
+        unsafe {
+            turn.card.device.cmd_copy_query_pool_results(
+                turn.commands,
+                turn.clock,
+                first as u32,
+                2,
+                to.buffer,
+                at,
+                8,
+                vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
+            );
+        }
+        self.settle();
+        Some(tick)
+    }
+
     /// Puts `what` where programs of this turn can read it, and gives its address.
     pub fn put<T: Pod>(&mut self, what: &[T]) -> Result<u64> {
         let bytes: &[u8] = bytemuck::cast_slice(what);

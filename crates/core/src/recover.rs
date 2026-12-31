@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use orrastra_scene::Value;
 
 use crate::desk::Message;
 use crate::sessions::{self, Session};
-use crate::{Camera, Desk, Urgency, lock};
+use crate::{Desk, Urgency, lock};
 
 /// Someone else wrote to the file since it was opened or saved here. Nothing was saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,45 +114,22 @@ impl Desk {
 
     /// Ends without the person having asked for it: the next start offers them their work. Fails when it is not on disk.
     pub fn break_off(&self) -> Result<()> {
-        self.finish(false);
+        ensure!(self.finish(false), "The disk doesn't answer");
         match (self.journal(), self.trouble()) {
             (Some(_), None) => Ok(()),
             (_, why) => Err(anyhow!(why.unwrap_or("there is no folder for it".into()))),
         }
     }
 
-    /// Where the window looks, to look there again after a crash.
-    pub fn looks_from(&self, camera: &Camera) {
-        let [x, y, z] = camera.target;
-        let flat = if camera.flat { 1.0 } else { 0.0 };
-        *lock(&self.shared.looks) = [x, y, z, camera.distance, camera.turn, camera.tilt, flat].into();
-        self.tell_view();
-    }
-
-    /// What windows show, and what they keep in the file outside undo.
+    /// What windows keep outside undo, for the journal.
     pub(crate) fn tell_view(&self) {
         let Some(journal) = self.journal() else { return };
-        let (camera, kept) = (lock(&self.shared.looks).clone(), lock(&self.shared.kept).clone());
-        let window = if kept.0 == self.now().opened {
-            kept.1
-        } else {
-            Default::default()
-        };
-        let all = [("camera", camera), ("window", Value::Map(window))];
-        journal.view(Value::Map(all.into_iter().map(|(n, v)| (n.into(), v)).collect()));
-    }
-
-    /// Where a scene that was just brought back was looked at from. Says it once.
-    pub fn came_back(&self) -> Option<Camera> {
-        let view = lock(&self.shared.came).take()?;
-        let [x, y, z, distance, turn, tilt, flat] = Value::numbers(&view)?;
-        Some(Camera {
-            target: [x, y, z],
-            distance,
-            turn,
-            tilt,
-            flat: flat != 0.0,
-        })
+        let kept = lock(&self.shared.kept).clone();
+        if kept.0 == self.now().opened {
+            journal.view(Value::Map(
+                [("window".into(), Value::Map(kept.1))].into_iter().collect(),
+            ));
+        }
     }
 
     /// The file that Save found changed by someone else. The person decides.

@@ -17,7 +17,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{FORMAT, Map, Name, Scene, Stamp, Value};
@@ -67,7 +67,7 @@ fn folders(root: &Path) -> Vec<PathBuf> {
 }
 
 fn look(folder: &Path) -> Option<Session> {
-    let _lock = lock(folder)?;
+    let _held = hold(folder)?;
     let last = numbered(folder, "journal-").into_iter().rev();
     let found = last.map(|n| Found::read(folder, &[n])).find(|f| f.at > 0)?;
     if !found.changed {
@@ -104,7 +104,7 @@ pub(crate) fn name_of(file: Option<&Path>) -> String {
 pub(crate) fn clean(root: &Path) {
     let mut closed = vec![];
     for folder in folders(root) {
-        let Some(held) = lock(&folder) else { continue };
+        let Some(held) = hold(&folder) else { continue };
         let age = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok()?.elapsed().ok();
         let since = age(&folder.join("closed"));
         let empty = !folder.join("closed").exists()
@@ -142,13 +142,13 @@ fn size(folder: &Path) -> u64 {
 
 /// The person doesn't want to be asked about it again. It stays a while, like one they closed.
 pub(crate) fn put_away(folder: &Path) -> Result<()> {
-    let _lock = lock(folder).ok_or_else(|| anyhow!("Another Orrastra has it open"))?;
+    let _held = hold(folder).ok_or_else(|| anyhow!("Another Orrastra has it open"))?;
     File::create(folder.join("closed"))?;
     Ok(())
 }
 
 pub(crate) fn delete(folder: &Path) -> Result<()> {
-    drop(lock(folder).ok_or_else(|| anyhow!("Another Orrastra has it open"))?);
+    drop(hold(folder).ok_or_else(|| anyhow!("Another Orrastra has it open"))?);
     fs::remove_dir_all(folder).context("It could not be deleted")
 }
 
@@ -160,21 +160,37 @@ pub(crate) fn others(root: &Path, file: &Path, mine: Option<&Path>) -> bool {
     };
     let open = folders(root)
         .into_iter()
-        .filter(|f| Some(&**f) != mine && lock(f).is_none());
+        .filter(|f| Some(&**f) != mine && hold(f).is_none());
     open.filter_map(|f| theirs(&f)).any(|f| f == file)
 }
 
-/// Takes the lock of a session. None when someone has it, or when that can't be told.
+/// Takes the lock of a session, to have it open. None when someone else has it open, or when that can't be told.
 pub(crate) fn lock(folder: &Path) -> Option<File> {
+    take(folder, File::try_lock, Duration::from_secs(2))
+}
+
+/// Holds a session while it is only looked at: others can look too, but nobody opens or deletes it. None when someone has it open.
+fn hold(folder: &Path) -> Option<File> {
+    take(folder, File::try_lock_shared, Duration::from_millis(200))
+}
+
+/// Tries for a while: who looks lets go soon, and a program that was just started has a copy of every lock for a moment, also
+/// of one that was let go.
+fn take(folder: &Path, how: fn(&File) -> Result<(), TryLockError>, longest: Duration) -> Option<File> {
     let file = OpenOptions::new()
+        .read(true)
         .create(true)
         .truncate(false)
         .write(true) // Windows locks no file that is open for adding only
         .open(folder.join("lock"))
         .ok()?;
-    match file.try_lock() {
-        Ok(()) => Some(file),
-        Err(TryLockError::WouldBlock | TryLockError::Error(_)) => None,
+    let began = Instant::now();
+    loop {
+        match how(&file) {
+            Ok(()) => return Some(file),
+            Err(TryLockError::WouldBlock) if began.elapsed() < longest => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return None,
+        }
     }
 }
 

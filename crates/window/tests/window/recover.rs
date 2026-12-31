@@ -40,7 +40,7 @@ fn what_a_crash_left_is_offered_and_opened() {
     let mut first = start(home.path());
     first.window.desk().run("add_cube", []);
     first.until(|s| s.scene.objects().len() == 1);
-    first.window.look().camera.distance = 3.0;
+    first.window.look().view_mut().camera.distance = 3.0;
     // the small picture comes when the scene was on screen for a moment
     let mut camera = Camera::new(&first);
     let began = Instant::now();
@@ -79,7 +79,7 @@ fn what_a_crash_left_is_offered_and_opened() {
     assert_eq!(rows(&s), 1);
     s.click_on("Open");
     s.until(|s| s.scene.objects().len() == 1);
-    assert_eq!(s.window.look().camera.distance, 3.0);
+    assert_eq!(s.window.look().view().camera.distance, 3.0);
     assert!(s.now().changed());
     assert_eq!(s.window.title(), "*untitled - Orrastra");
 

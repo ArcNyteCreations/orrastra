@@ -196,3 +196,23 @@ fn a_damaged_entry_is_left_out_with_a_word() {
     );
     desk.close();
 }
+
+/// Every look at the sessions happens while others look, or while a program that was just started still has a copy of the lock.
+#[test]
+fn a_session_that_is_only_looked_at_is_offered() {
+    let home = tempfile::tempdir().unwrap();
+    let (desk, folder) = begun(home.path());
+    let root = folder.parent().unwrap();
+    assert!(list(root).is_empty(), "someone has it open");
+    desk.break_off().unwrap();
+    let looks = hold(&folder).unwrap();
+    assert_eq!(list(root).len(), 1, "while another looks");
+    drop(looks);
+    let copy = lock(&folder).unwrap();
+    let gone = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        drop(copy);
+    });
+    assert_eq!(list(root).len(), 1, "while the lock is on its way out");
+    gone.join().unwrap();
+}

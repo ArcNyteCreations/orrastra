@@ -27,10 +27,11 @@ fn journals(home: &Path) -> String {
 
 /// What they say the scene was at last.
 fn last_version(home: &Path) -> u64 {
+    // `at` is a name in what the window keeps too; that of the scene has `tip` after it
     let number = |line: &str| {
-        let after = ["\"step\": ", "\"at\": "].iter().find_map(|name| line.split_once(name));
-        let digits = after?.1.split(|c: char| !c.is_ascii_digit()).next()?;
-        digits.parse().ok()
+        let step = line.split_once("\"step\": ").and_then(|l| l.1.split_once(','));
+        let at = || line.split("\"at\": ").find_map(|l| l.split_once(", \"tip\": "));
+        step.or_else(at)?.0.parse().ok()
     };
     journals(home).lines().filter_map(number).next_back().unwrap()
 }
