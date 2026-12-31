@@ -108,6 +108,28 @@ impl Object {
         self.all.text("node")
     }
 
+    /// Whether views leave its shape out, to save memory. All else that uses it still has it. Gives the box around the shape as it
+    /// was then, in the shape's own meters, when that was known.
+    pub fn unloaded(&self) -> Option<Option<[V3; 2]>> {
+        match self.all.get("unloaded")? {
+            Value::Bool(false) => None,
+            Value::List(ends) => {
+                let ends: Option<Vec<V3>> = ends.iter().map(Value::numbers).collect();
+                Some(ends.and_then(|ends| ends.try_into().ok()))
+            }
+            _ => Some(None),
+        }
+    }
+
+    pub fn unload(&mut self, around: Option<[V3; 2]>) {
+        let ends = around.map(|ends| Value::List(ends.map(Value::from).to_vec().into()));
+        self.all.set("unloaded", ends.unwrap_or(Value::Bool(true)));
+    }
+
+    pub fn load(&mut self) {
+        self.all.take("unloaded");
+    }
+
     /// The keys it uses.
     pub fn action(&self) -> Option<&Name> {
         self.all.text("action")

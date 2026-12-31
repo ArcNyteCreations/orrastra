@@ -11,6 +11,19 @@ use crate::Data;
 
 type P3 = [f64; 3];
 
+/// The box around a shape, in its own space. None when there is nothing in it, or it has no end.
+pub fn bounds(data: &Data, bench: &Bench) -> Result<Option<[P3; 2]>> {
+    Ok(match data {
+        Data::Geometry(geometry) => geometry.bounds(bench)?.map(|ends| ends.map(|p| p.map(f64::from))),
+        Data::Field(shape) => {
+            let gauge = Gauge::new(shape);
+            let ends = (!gauge.is_endless()).then(|| gauge.bounds());
+            ends.filter(|[low, high]| (0..3).all(|k| low[k] <= high[k]))
+        }
+        _ => None,
+    })
+}
+
 /// Which middle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Center {

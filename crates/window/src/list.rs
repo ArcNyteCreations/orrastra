@@ -750,6 +750,7 @@ impl Inside {
             _ => true,
         };
         self.switches(ui, marks, i, rows, id);
+        let is_away = object.is_some_and(|o| o.unloaded().is_some());
 
         let icon = match row.kind {
             RowKind::Scene => "scene_data",
@@ -760,7 +761,7 @@ impl Inside {
             RowKind::Object => "outliner_ob_mesh",
         };
         let color = match () {
-            () if !shows || !row.fits => t::TEXT_OFF,
+            () if !shows || !row.fits || is_away => t::TEXT_OFF,
             () if active => t::VALUE,
             () => t::TEXT,
         };
@@ -777,6 +778,10 @@ impl Inside {
             return;
         }
         let label = self.label_of(&spot);
+        let label = match is_away {
+            true => format!("{label} (not loaded)").into(),
+            false => label,
+        };
         // the collection that new things go into
         let face = if active && object.is_none() {
             Face::Strong
@@ -1542,6 +1547,10 @@ impl Inside {
                 ("isolate_collection", "Isolate, or Back Again"),
                 ("set_switch", lock),
                 LINE,
+                ("load", "Load"),
+                ("unload", "Unload"),
+                ("load_only", "Load Only This"),
+                LINE,
                 ("delete_collection", "Delete"),
                 ("delete_collection_hierarchy", "Delete Hierarchy"),
             ],
@@ -1566,6 +1575,10 @@ impl Inside {
                     ("hide_others", "Hide Unselected"),
                     ("show_all", "Show All"),
                     ("set_switch", lock),
+                    LINE,
+                    ("load", "Load"),
+                    ("unload", "Unload"),
+                    ("load_only", "Load Only Selected"),
                     LINE,
                     ("delete", "Delete"),
                     ("delete_hierarchy", "Delete Hierarchy"),

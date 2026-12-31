@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Time;
 use orrastra_scene::{
     Constraint, Map, Matrix, Name, Object, Rotation, Scene, Setting, Value, constraint_of, object_setting,
@@ -96,6 +96,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Remove what is picked. What it was the parent of stays in its place",
                 change(|e, a| {
                     let all = a.objects(&e.state)?;
+                    super::loading::say_unloaded(e, &all);
                     delete_free(e, all)
                 }),
             )
@@ -151,6 +152,30 @@ pub(super) fn list() -> Vec<Command> {
                 ("Object", 4),
                 "Join the others to the active one, picked last. Its name, place and origin stay",
                 change(|e, a| combine(e, a, "union")),
+            )
+        },
+        Command {
+            words: "override instance single one tree scatter linked",
+            inputs: vec![
+                maybe(text(
+                    "object",
+                    "Object",
+                    "Whose copies are meant. The active object when left out",
+                )),
+                text(
+                    "copy",
+                    "Copy",
+                    "The id of the copy. In copies of copies the ids of those it is in come first: 12/7",
+                ),
+                new(),
+            ],
+            refuses: PICKED,
+            ..plain(
+                "change_copy",
+                "Change One Copy...",
+                ("Object", 3),
+                "Move, turn, size, hide or paint one copy of many. Point at it and right-click, and its id is filled in",
+                change(change_copy),
             )
         },
         Command {
@@ -527,6 +552,44 @@ fn solid(edit: &Edit, object: &Name) -> Result<(Name, Name)> {
     let out = kind.and_then(|k| k.outputs.iter().find(|o| *o.carries == *"field"));
     let out = out.ok_or_else(|| anyhow!("{label} is no solid, so it can't be joined or cut"))?;
     Ok((node, out.id.clone()))
+}
+
+/// A step of its own for one copy, behind what the object shows. Its settings are then among those of the object.
+fn change_copy(edit: &mut Edit, args: &Args) -> Result<()> {
+    let object = match args.given("object")?.and_then(|all| all.into_iter().next()) {
+        Some(name) => super::find_object(&edit.state, &name)?,
+        None => edit.state.active.clone().context("Pick the object first")?,
+    };
+    let copy = args.text("copy").trim();
+    ensure!(!copy.is_empty(), "Give the id of the copy");
+    let label = edit.label(&object);
+    let mut record = edit.object(&object)?;
+    let last = record.node().cloned().ok_or_else(|| anyhow!("{label} has no shape"))?;
+    let steps = edit.state.scene.steps(&last, usize::MAX);
+    let mut steps = steps.iter().filter_map(|id| edit.state.scene.nodes().get(id));
+    let is_known = steps
+        .any(|n| *n.kind == *"change_copy" && n.setting("copy").and_then(Value::text).is_some_and(|c| *c == *copy));
+    edit.pick(vec![object.clone()]);
+    if is_known {
+        edit.say(format!("Copy {copy} has its settings in the side panel"));
+        return Ok(());
+    }
+    let node = edit.node(&last)?;
+    let out = edit
+        .state
+        .scene
+        .kind(&node)
+        .and_then(|k| k.outputs.iter().find(|o| *o.carries == *"geometry"));
+    let out = out
+        .map(|o| o.id.clone())
+        .ok_or_else(|| anyhow!("{label} has no copies"))?;
+    let [x, y] = node.at();
+    let step = edit.add_node("change_copy", [x + 220.0, y])?;
+    edit.set(&step, "copy", copy.into())?;
+    edit.connect(&last, &out, &step, "geometry")?;
+    record.set("node", Value::Text(step));
+    edit.put_object(&object, record);
+    Ok(())
 }
 
 fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {

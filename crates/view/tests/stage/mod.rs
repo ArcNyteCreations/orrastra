@@ -31,8 +31,11 @@ pub fn made_at(desk: &Desk, scene: &Scene, time: Time, old: &Parts, finer: bool)
     loop {
         let results = engine.results("view");
         if results.done && results.version == version {
+            // as in the window, each goes on from the one before
+            let mut old = old.clone();
             let parts = meshed(desk, finer, |surfaces| {
-                of(desk, scene, version, time, &results, surfaces, old)
+                old = of(desk, scene, version, time, &results, surfaces, &old);
+                old.clone()
             });
             return (parts, results.worked);
         }
@@ -68,7 +71,7 @@ pub fn of(
 }
 
 /// The parts once their surfaces have meshes.
-pub fn meshed(desk: &Desk, finer: bool, parts: impl Fn(&Arc<Surfaces>) -> Parts) -> Parts {
+pub fn meshed(desk: &Desk, finer: bool, mut parts: impl FnMut(&Arc<Surfaces>) -> Parts) -> Parts {
     thread_local!(static LAST: RefCell<Arc<Surfaces>> = RefCell::default());
     let mut surfaces = LAST.with_borrow(Arc::clone);
     loop {

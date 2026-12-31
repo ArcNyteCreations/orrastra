@@ -101,6 +101,9 @@ bring_in.groups - None
 bring_in.path - ""
 bring_in.things - None
 center_view
+change_copy
+change_copy.copy - ""
+change_copy.object - None
 change_paths
 change_paths.paths - ""
 clean_up_data
@@ -142,6 +145,7 @@ color_nodes.nodes - None
 comment_nodes
 comment_nodes.comment - ""
 comment_nodes.nodes - None
+compare_with_render
 connect
 connect.input - ""
 connect.output - ""
@@ -368,6 +372,8 @@ level_view
 link_nodes
 link_nodes.nodes - None
 link_nodes.replace - False
+link_scene
+link_scene.path - ""
 link_to_collection
 link_to_collection.collection - ""
 link_to_collection.label - None
@@ -383,6 +389,12 @@ list_objects
 list_scripts
 list_shots
 list_views
+load
+load.collections - None
+load.objects - None
+load_only
+load_only.collections - None
+load_only.objects - None
 load_scene
 load_scene.path - ""
 lock_node_param
@@ -400,6 +412,10 @@ make_links.objects - None
 make_links.what - "Shape"
 make_single_user
 make_single_user.objects - None
+make_town
+make_town.detail - 96
+make_town.districts - 16
+make_town.path - ""
 maximize_panel
 measure
 measure.objects - None
@@ -803,6 +819,10 @@ set_units.angle_unit - None
 set_units.length_unit - None
 set_units.separate_units - None
 set_units.unit_scale - None
+set_unloaded
+set_unloaded.among - None
+set_unloaded.boxes - None
+set_unloaded.objects - None
 set_view_settings
 set_view_settings.settings - ""
 set_wire_dots
@@ -932,6 +952,9 @@ ungroup
 ungroup.objects - None
 ungroup_nodes
 ungroup_nodes.nodes - None
+unload
+unload.collections - None
+unload.objects - None
 unlock_all
 use_camera
 use_camera.camera - ""

@@ -200,7 +200,7 @@ impl Work<'_> {
     {
         let (gauge, of, sign) = (self.gauge.clone(), of.clone(), self.sign);
         let all = weighed(
-            self.call,
+            self.call.bench,
             of.len().div_ceil(PIECE),
             move |made: &Vec<U>| made.iter().map(heavy).sum(),
             move |piece| {

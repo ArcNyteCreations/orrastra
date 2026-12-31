@@ -70,6 +70,8 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
     let (title, kinds): (&str, &[&str]) = match file {
         File::Open => ("Open", &["orrastra", "orrun"]),
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
+        File::Link => ("Link Scene", &["orrastra", "orrun"]),
+        File::Town => ("Save Town As", &["orrastra"]),
         File::Older => ("Open Older Version", &[]),
         File::Folder => ("Look for Missing Files in", &[]),
         File::Other => ("Use This File Instead", &[]),
@@ -106,11 +108,17 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
     std::thread::spawn(move || {
         let save = |name: String| dialog.clone().set_file_name(format!("{name}.orrastra")).save_file();
         let path = match file {
-            File::Open | File::Import | File::Bring | File::Older | File::Other | File::OpenScript | File::Addon => {
-                dialog.pick_file()
-            }
+            File::Open
+            | File::Import
+            | File::Bring
+            | File::Link
+            | File::Older
+            | File::Other
+            | File::OpenScript
+            | File::Addon => dialog.pick_file(),
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
+            File::Town => save("town".into()),
             File::Copy => save(format!("{name} copy")),
             File::Pack => save(format!("{name} packed")),
             File::Export => dialog.set_file_name("orrastra-preferences.json").save_file(),

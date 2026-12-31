@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Editor, State};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Name, Scene};
+use orrastra_scene::{Name, Scene, Value};
 use orrastra_ui::{Button, Event, Rect, rect};
 use orrastra_window::{Inner, Spot};
 use stage::{Camera, Stage};
@@ -650,6 +650,104 @@ fn a_tool_goes_from_one_window_to_the_view_in_another() {
     s.go([cube[0] - 100.0, cube[1]]);
     s.until(|_| true);
     assert_eq!(x(&s), kept, "the click kept it");
+}
+
+/// Another scene as one object in this one, and one of the things in it that is another here. Its file is left alone.
+#[test]
+fn one_thing_of_a_linked_scene_can_be_another() {
+    let mut street = Scene::new();
+    street.set_node(
+        "house",
+        orrastra_scene::Node::new("field_box", Default::default(), [0.0; 2]),
+    );
+    for (id, y) in [("left", -3.0), ("middle", 0.0), ("right", 3.0)] {
+        let mut house = orrastra_scene::Object::new(id, Some("house"));
+        house.set("location", [0.0, y, 0.0].into());
+        street.set_object(id, house);
+    }
+    let folder = std::env::temp_dir().join(format!("orrastra street {}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("street.orrastra");
+    orrastra_scene::save(&street, &path, orrastra_scene::How::default()).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let mut s = Stage::new();
+    s.window
+        .desk()
+        .run("link_scene", [("path", path.to_str().unwrap().into())]);
+    s.until(|n| n.picked.len() == 1);
+    let [middle, right] = [[0.0; 3], [0.0, 3.0, 0.0]].map(|p| at(&mut s, p));
+    s.right_click(middle);
+    s.until(|_| true);
+    s.click_on("Change One Copy...");
+    s.until(|n| n.scene.nodes().len() == 2);
+    let step = s.now().scene.objects().iter().next().unwrap().1.node().unwrap().clone();
+    s.window.desk().run(
+        "set_node_param",
+        [
+            ("node", Value::Text(step)),
+            ("param", "hide".into()),
+            ("value", true.into()),
+        ],
+    );
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("hide") == Some(&true.into()))
+    });
+    s.click([right[0], right[1] + 200.0]);
+    s.until(|n| n.picked.is_empty());
+    s.click(middle);
+    s.until(|_| true);
+    assert!(s.now().picked.is_empty(), "it is still there");
+    s.click(right);
+    s.until(|n| n.picked.len() == 1);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Of a scene too large to work in, only a part is loaded. A box stands for each of the rest, to be picked, moved and brought back,
+/// and nothing of it is lost.
+#[test]
+fn what_is_not_loaded_is_still_there() {
+    let mut s = Stage::new();
+    cubes(&mut s, &[[0.0, -2.0, 0.5], [0.0, 2.0, 0.5]]);
+    let [left, right] = [[0.0, -2.0, 0.5], [0.0, 2.0, 0.5]].map(|p| at(&mut s, p));
+    s.click(left);
+    s.until(|n| n.picked.len() == 1);
+    let before = s.now().scene.clone();
+    s.window.desk().run("load_only", []);
+    let away = |n: &State| n.scene.objects().iter().filter(|(_, o)| o.unloaded().is_some()).count();
+    s.until(move |n| away(n) == 1);
+    let other = s.now().scene.called("Cube.001").next().unwrap().clone();
+    let around = s.now().scene.objects().get(&other).unwrap().unloaded().unwrap();
+    let [low, high] = around.expect("the shape was known");
+    let fits = (0..3).all(|k| (low[k] + 0.5).abs() < 0.02 && (high[k] - 0.5).abs() < 0.02);
+    assert!(fits, "the box is as large as the shape: {low:?} {high:?}");
+    let shown = |s: &Stage| {
+        let results = s.window.desk().engine().results("view");
+        results.all.len()
+    };
+    assert_eq!(shown(&s), 1, "only one is worked out");
+
+    // the middle of a box is empty, as that of an empty is
+    s.click(right);
+    s.until(|n| n.picked.is_empty());
+    let corner = at(&mut s, [0.5, 1.5, 1.0]);
+    s.click(corner);
+    s.until(|n| n.picked.len() == 1);
+    assert_eq!(picked(&s), ["Cube.001"]);
+    s.window.desk().run("move", [("by", [0.0, 0.0, 1.0].into())]);
+    s.until(|_| true);
+    s.click_on("Load");
+    s.until(move |n| away(n) == 0);
+    assert_eq!(shown(&s), 2);
+    s.window.desk().run("undo", []);
+    s.window.desk().run("undo", []);
+    s.window.desk().run("undo", []);
+    s.until(|_| true);
+    assert_eq!(s.now().scene.write(), before.write());
 }
 
 /// Another workspace comes while the hand is busy in the view of this one.

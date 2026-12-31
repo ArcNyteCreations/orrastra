@@ -13,6 +13,7 @@ mod expressions;
 mod kept;
 mod key;
 mod language;
+mod linked;
 mod measure;
 mod moves;
 mod plan;
@@ -34,7 +35,7 @@ use std::sync::Arc;
 pub use ahead::Ahead;
 pub use anchors::Anchor;
 pub use call::{Call, NodeCode, Reads, Sort};
-pub use center::Center;
+pub use center::{Center, bounds};
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
@@ -114,6 +115,7 @@ pub struct Attribute {
 pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
     let all = points::CODES.iter().chain(values::CODES).copied();
     all.chain([
+        linked::CODES,
         camera::CODES,
         moves::CODES,
         shapes::CODES,

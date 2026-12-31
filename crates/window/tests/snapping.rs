@@ -37,6 +37,9 @@ fn far(a: V3, b: V3) -> f64 {
 
 /// A plate that is turned and sized unevenly, and a small cube beside it, which is picked.
 fn two(s: &mut Stage) {
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        s.scale = 2.0;
+    }
     let desk = s.window.desk().clone();
     desk.run("add_cube", []);
     desk.run("scale", [("by", [2.0, 1.1, 0.4].into())]);
