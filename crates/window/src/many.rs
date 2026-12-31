@@ -356,6 +356,9 @@ impl Inside {
             if !chosen.keys(of).iter().any(|k| !k.is_empty() && ui.key(k)) {
                 continue;
             }
+            if ["cut", "make_links"].contains(&of.id) && self.now.parts.is_empty() {
+                continue; // it is about the objects then
+            }
             ui.again(0.0);
             self.picking.deep = None; // the next click begins in front again
             if let Some(why) = (own.refuses)(&self.now) {
@@ -364,6 +367,8 @@ impl Inside {
                 self.pick_parts(vec![], "new");
             } else if own.inputs.iter().any(|i| *i.id == *"kind") {
                 self.desk.run(own.id, [("kind", word.into())]);
+            } else if own.id == "parts_linked" {
+                self.desk.run(own.id, [("by", "PIECE".into())]);
             } else {
                 self.desk.run(own.id, []);
             }

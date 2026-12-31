@@ -51,8 +51,9 @@ pub use canvas::{
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::{
-    Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
-    custom_values, help, hidden_parts, link, names_things, saved, unused, with_ids, with_labels,
+    Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands,
+    count_hidden_parts, count_pattern, custom_values, help, hidden_parts, link, names_things, saved, unused, with_ids,
+    with_labels,
 };
 pub use complete::{Offered, complete};
 pub use desk::{Ask, Broken, Copied, Desk, Dragged, History, Last, Notice, PickParts, Start, State, Who, change};

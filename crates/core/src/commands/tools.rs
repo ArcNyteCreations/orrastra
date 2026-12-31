@@ -177,7 +177,7 @@ pub(super) fn list() -> Vec<Command> {
         (
             "see_through",
             "See-Through Picking",
-            &[],
+            &["Alt+X"],
             "behind hidden occlude limit front back xray",
             5,
             "Box, lasso and brush also take points, edges and faces that are hidden. Off, only what is seen. With X-Ray it is always on",

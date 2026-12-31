@@ -3,7 +3,7 @@
 
 /// The keys of the first, which picks objects, do the second with parts. So a hand knows them already, and keys that a person
 /// chose for the one count for the other.
-pub const PART_KEYS: [(&str, &str); 7] = [
+pub const PART_KEYS: [(&str, &str); 9] = [
     ("select_all", "parts_all"),
     ("select_none", "select_parts"),
     ("select_invert", "parts_invert"),
@@ -11,4 +11,6 @@ pub const PART_KEYS: [(&str, &str); 7] = [
     ("hide", "hide_parts"),
     ("hide_others", "hide_other_parts"),
     ("show_all", "show_parts"),
+    ("make_links", "parts_linked"), // Ctrl+L, as in Blender
+    ("cut", "parts_shrink"),        // Ctrl+Num -, as in Blender
 ];

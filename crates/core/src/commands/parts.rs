@@ -16,18 +16,15 @@ use crate::picks::{self, Among, Body, Item, Known, Made, Rule};
 use crate::python::{Host, data::worked_out};
 use crate::{Ask, Desk, Edit, PickParts, State};
 
-const SOME: fn(&State) -> Option<&'static str> = |s| {
-    s.parts
-        .is_empty()
-        .then_some("No points, edges or faces are picked. The Shape tool (Tab) picks them")
-};
+const NONE: &str = "No points, edges or faces are picked. The Shape tool (Tab) picks them";
+const SOME: fn(&State) -> Option<&'static str> = |s| s.parts.is_empty().then_some(NONE);
 const ON: fn(&State) -> Option<&'static str> = |s| s.picked.is_empty().then_some("Pick an object first");
 
 pub(super) fn list() -> Vec<Command> {
     let keys = |id: &str| -> &'static [&'static str] {
         match id {
             "parts_grow" => &["Ctrl+Num +", "Ctrl+="],
-            "parts_shrink" => &["Ctrl+Num -", "Ctrl+-"],
+            "parts_shrink" => &["Ctrl+-"],
             _ => &[],
         }
     };
@@ -374,7 +371,6 @@ pub(super) fn list() -> Vec<Command> {
                 "Parts",
                 "Which, as app.get_parts() gives them; what is picked when left out",
             ))],
-            refuses: |s| SOME(s),
             long: true,
             unseen: Unseen::Changed,
             ..plain(
@@ -417,12 +413,21 @@ pub fn hidden_parts(scene: &Scene) -> Vec<Anchor> {
     all.iter().filter_map(|part| Anchor::read(part).ok()).collect()
 }
 
+/// How many those are, without reading them.
+pub fn count_hidden_parts(scene: &Scene) -> usize {
+    scene.top(HIDDEN).and_then(Value::list).map_or(0, <[Value]>::len)
+}
+
 fn hide(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut all = hidden_parts(&edit.state.scene);
     let new: Vec<Anchor> = match args.0.get("parts").and_then(Value::list) {
         Some(given) => given.iter().map(Anchor::read).collect::<Result<_>>()?,
         None => edit.state.parts.to_vec(),
     };
+    if new.is_empty() {
+        let given = args.0.get("parts").is_some_and(|p| *p != Value::Null);
+        bail!(if given { "There is nothing else to hide" } else { NONE });
+    }
     let many = new.len();
     let gone: HashSet<_> = new.iter().map(|p| p.name()).collect();
     let stay = edit.state.parts.iter().filter(|p| !gone.contains(&p.name()));

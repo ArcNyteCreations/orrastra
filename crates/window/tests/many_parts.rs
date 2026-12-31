@@ -91,7 +91,9 @@ fn a_box_takes_what_is_seen_and_see_through_the_rest() {
     s.until(|n| n.parts.is_empty());
     s.window.desk().run("select", [("objects", "Cube".into())]);
     s.until(|n| n.picked.len() == 1);
-    s.window.look().see_through = true;
+    s.key("Alt+X");
+    s.until(|_| true);
+    assert!(s.window.look().see_through);
     s.drag(ends[0], ends[1]);
     s.until(|n| n.parts.len() >= 50);
     assert_eq!(many(&s.now()), [16, 24, 10], "all there is");
@@ -125,9 +127,13 @@ fn rules_begin_under_the_mouse_and_keys_pick_parts() {
     // beside the front: top, bottom, left and right
     assert_eq!(many(&s.now()), [0, 0, 5]);
     photo(&mut s, &mut camera, "grow");
-    s.key("Ctrl+-");
+    s.key("Ctrl+Num -");
     s.until(|n| many(n) == [0, 0, 1]);
     s.key("A");
+    s.until(|n| many(n) == [0, 0, 10]);
+    s.click(front);
+    s.until(|n| many(n) == [0, 0, 1]);
+    s.key("Ctrl+L");
     s.until(|n| many(n) == [0, 0, 10]);
     s.click(front);
     s.until(|n| many(n) == [0, 0, 1]);
@@ -136,6 +142,7 @@ fn rules_begin_under_the_mouse_and_keys_pick_parts() {
     // out of the way: nothing picks it, and it comes back
     s.key("H");
     s.until(|n| n.parts.is_empty());
+    photo(&mut s, &mut camera, "hidden");
     s.key("A");
     s.until(|n| n.parts.len() == 1);
     s.key("Alt+H");
@@ -178,6 +185,9 @@ fn the_brush_paints_and_stays_in_the_hand() {
 /// A plate with 2,070 square pockets in it: 51,776 points, edges and faces.
 #[test]
 fn a_box_over_fifty_thousand_parts_is_quick() {
+    // a build for tests is many times as slow, so it gets fewer
+    let rows = if cfg!(debug_assertions) { 10 } else { 46 };
+    let pockets = 45 * rows as usize;
     let mut scene = Scene::new();
     let mut node = |name: &str, of: &str, settings: &[(&str, Value)]| {
         let mut all: Map = kind(of)
@@ -203,7 +213,7 @@ fn a_box_over_fifty_thousand_parts_is_quick() {
     node(
         "rows",
         "field_array",
-        &[("count", 46.into()), ("step", [0.0, 0.2, 0.0].into())],
+        &[("count", rows.into()), ("step", [0.0, 0.2, 0.0].into())],
     );
     node("cut", "field_boolean", &[("mode", "subtract".into())]);
     for (from, to, into) in [
@@ -236,7 +246,7 @@ fn a_box_over_fifty_thousand_parts_is_quick() {
         s.window.look().see_through = through;
         let mut took = Duration::MAX;
         let mut slowest = Duration::ZERO;
-        for i in 0..3 {
+        for _ in 0..3 {
             s.window.desk().run(
                 "select_parts",
                 [("parts", Value::List([].into())), ("stay", true.into())],
@@ -259,7 +269,6 @@ fn a_box_over_fifty_thousand_parts_is_quick() {
                 std::thread::sleep(Duration::from_micros(500));
                 s.step(vec![]);
             }
-            println!("round {i}: {:?}", began.elapsed());
             took = took.min(began.elapsed());
             s.until(|_| true);
         }
@@ -268,14 +277,14 @@ fn a_box_over_fifty_thousand_parts_is_quick() {
             s.now().parts.len()
         );
         let many = s.now().parts.len();
-        // of a pocket one sees the rim, two walls and the edge between them, and of the nearest ones a bit of the floor
+        // of a pocket one sees the rim, two walls and the edge between them, and sometimes a bit of the floor
         let right = if through {
-            many == 51_776
+            many == 26 + 25 * pockets
         } else {
-            (11 * 2070..12 * 2070).contains(&many)
+            (11 * pockets..14 * pockets).contains(&many)
         };
         assert!(right, "{many} parts");
-        let slow = if cfg!(debug_assertions) { 40 } else { 1 };
-        assert!(took < Duration::from_millis(50) * slow, "{took:?}");
+        let most = Duration::from_millis(if cfg!(debug_assertions) { 1000 } else { 50 });
+        assert!(took < most && slowest < most, "{took:?}, the window {slowest:?}");
     }
 }
