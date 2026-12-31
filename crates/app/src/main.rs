@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod clipboard;
+mod devices;
 mod hands;
 mod lost;
 mod open;
@@ -26,6 +27,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
+use devices::Puck;
 use open::{Open, Shared};
 use outside::Clipboard;
 use play::Player;
@@ -41,8 +43,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let events = EventLoop::with_user_event().build()?;
+    let mut events = EventLoop::with_user_event();
+    #[cfg(windows)]
+    let devices = devices::listen(&mut events);
+    let events = events.build()?;
     let to = events.create_proxy();
+    #[cfg(windows)]
+    let _ = devices.set(to.clone()); // the only time
     let awake = Arc::new(AtomicBool::new(false));
     let desk = {
         let (to, awake) = (to.clone(), awake.clone());
@@ -103,6 +110,9 @@ pub enum What {
     Beat,
     Access(accesskit_winit::Event),
     Pasted(String),
+    /// From a 3D mouse.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Puck(Puck),
     /// A file dialog is closed, maybe without a file.
     Chosen(File, Option<std::path::PathBuf>),
 }
@@ -307,6 +317,19 @@ impl ApplicationHandler<What> for App {
                     all.clocks.happened(true);
                 }
             }
+            What::Puck(said) => {
+                // the view it moves may be in another window than the keyboard
+                let at = all.inside.looks_in();
+                for open in self.open.values_mut() {
+                    match said {
+                        Puck::Key(_) if open.number != at => continue,
+                        said => open.hands.puck(said),
+                    }
+                    open.stale |= open.number == at;
+                    open.acts |= open.number == at && matches!(said, Puck::Key(_));
+                }
+                all.clocks.happened(true);
+            }
             What::Chosen(file, path) => {
                 all.asks_file = false;
                 all.inside.chosen(file, path.as_deref());
@@ -330,6 +353,12 @@ impl ApplicationHandler<What> for App {
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(all) = &mut self.all else { return };
+        if let WindowEvent::Focused(false) = event {
+            // nobody tells us any more how it is pushed
+            self.open
+                .values_mut()
+                .for_each(|open| open.hands.puck(Puck::Push([0.0; 6])));
+        }
         let Some(open) = self.open.values_mut().find(|o| o.window.id() == id) else {
             return;
         };

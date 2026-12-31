@@ -93,6 +93,8 @@ fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) ->
 impl Open {
     pub fn new(events: &ActiveEventLoop, all: &mut Shared, number: u32, spot: Spot, trial: bool) -> Result<Open> {
         let window = Arc::new(events.create_window(attributes(events, number, spot, trial))?);
+        #[cfg(windows)]
+        crate::devices::open(&window);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, all.to.clone());
         let place = Place::new(window.clone(), false)?;
         let (to, checker) = (all.to.clone(), all.checker.clone());
@@ -202,6 +204,8 @@ impl Open {
             let (at, size) = (LogicalPosition::new(r[0], r[1]), LogicalSize::new(r[2], r[3]));
             self.window.set_ime_cursor_area(at, size);
         }
+        self.hands.endless(asks.endless);
+        self.hands.go_round(&self.window, self.scale);
         if self.cursor != asks.cursor {
             self.cursor = asks.cursor;
             self.window.set_cursor(match asks.cursor {
@@ -267,7 +271,11 @@ impl Open {
 
     /// Hands on what happened to the window. True when it has something new to show.
     pub fn event(&mut self, event: winit::event::WindowEvent) -> bool {
-        self.hands.take(event, self.scale)
+        let took = self.hands.take(event, self.scale);
+        if took {
+            self.hands.go_round(&self.window, self.scale);
+        }
+        took
     }
 
     pub fn access(&mut self, event: &winit::event::WindowEvent) {

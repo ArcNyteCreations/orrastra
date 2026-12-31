@@ -202,6 +202,8 @@ It goes over the whole scene, which keeps up with a drag at 50,000 nodes, and ke
 - **A panel has an id that is never given twice.** What an editor remembers in one panel (place, search, pin) is kept under it (`Kept`) and put in place while that panel is drawn, so two node editors don't
   know of each other. A new thing an editor remembers goes there. Ids of the toolkit are the panel's own too (`Ui::ids_of`): the same button in two panels is two buttons.
   What lies over the whole window (search, forms, choosing a collection) is of no panel and is kept in `Inside` itself.
+  The 3D views are the exception: they are in `core::Look`, by the panel's id, as commands and the scene's file need them. The person is in one of them at a time,
+  in whatever window, and that one has the hand. A scene from another PC, where the panels have other ids, gives its views to the panels that are there (`views_find_panels`).
 - **The layout belongs to the person at this PC,** not to the scene: `layout.json` in their local folder (`core::Folders`), written by a job a second after the last change and at the end. A file that can't be
   read or is of a newer Orrastra gives the usual layout and a message, and is kept as `layout.old.json`. `--factory-startup` leaves the file alone. A saved place counts only as far as it is on a screen that is there.
 - **Every window on the desktop has a painter and a card of its own,** opened on another thread; the main one too, so the window's thread waits for no driver. One that can't be drawn gives its panels back.
@@ -240,6 +242,25 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
+
+## Looking around
+
+- **A camera is a point it looks at, a distance, and three angles** (`core::Camera`), all in doubles. Turning, sliding and zooming take the
+  point that the hand has hold of, and that point keeps its place in the picture. Everything the card gets is counted from the eye, so a
+  part of 2 mm looks the same 100 km from the origin.
+- **What the hand holds is what is under the mouse.** A job finds it with the same rays as a click. The window's thread waits 4 ms for it at
+  most; an answer that comes later is taken up in mid-drag. Zooming goes a share of that distance with each notch, through a surface once it
+  is right before the eye, and on by the size of the scene where nothing is.
+- **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
+  middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
+  goes into the scene's file as `look` whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
+  saving one is a step.
+- **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
+- **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read
+  raw, without its maker's driver. Both on Windows only.
+- **A view is never slower than it may be.** All pixels of a view that moves are drawn when the card can do that in 12 ms, all moving views together, else one of 4 or of
+  9; whole again, in strips, once it rests. What a picture costs can jump twentyfold from one to the next, and its time comes two pictures
+  later. So the card draws each one roughly first, reads its own clock, and leaves out the rest when that would take more than 24 ms (`Viewer::draw_quickly`).
 
 ## Measuring the window
 

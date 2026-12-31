@@ -83,6 +83,8 @@ pub enum Event {
     Access(ActionRequest),
     /// What Paste brought.
     Paste(String),
+    /// The person went to another window.
+    Away,
 }
 
 /// What happened since the last picture, and the window as it is now. In points; a point is `scale` pixels.
@@ -95,6 +97,10 @@ pub struct Input {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// The keys that are down, by where they are: "W" is the key that types W on an American keyboard.
+    pub down: Vec<String>,
+    /// How far a 3D mouse is pushed and turned, from -1 to 1: to the right, up, toward the person, then about these.
+    pub push: [f32; 6],
     pub events: Vec<Event>,
 }
 
@@ -120,6 +126,8 @@ pub struct Asks {
     pub paste: bool,
     /// Text is being typed here: where the input method's own window goes, in points.
     pub typing: Option<Rect>,
+    /// The mouse goes on where the screen ends: what is dragged has no end.
+    pub endless: bool,
     /// Make another picture after this many seconds, though nothing happens.
     pub again: Option<f64>,
 }
@@ -189,6 +197,8 @@ pub struct Ui {
     pub(crate) typed: Vec<Event>,
     pressed: [u8; 3],
     pub(crate) released: [bool; 3],
+    /// The person went to another window: what they held is let go of.
+    pub away: bool,
     held: [bool; 3],
     /// Where the mouse went down.
     pub start: [f32; 2],
@@ -245,6 +255,7 @@ impl Ui {
             typed: vec![],
             pressed: [0; 3],
             released: [false; 3],
+            away: false,
             held: [false; 3],
             start: [0.0; 2],
             last_mouse: [0.0; 2],
@@ -281,6 +292,7 @@ impl Ui {
         self.last_mouse = self.input.mouse.unwrap_or(self.last_mouse);
         (self.pressed, self.released, self.wheel) = ([0; 3], [false; 3], [0.0; 2]);
         self.keys.clear();
+        self.away = false;
         self.typed.clear();
         self.actions.clear();
         for event in input.events.drain(..) {
@@ -308,6 +320,7 @@ impl Ui {
                     self.keys.push(k);
                 }
                 Event::Access(a) => self.actions.push(a),
+                Event::Away => self.away = true,
                 e => self.typed.push(e),
             }
         }
@@ -427,6 +440,11 @@ impl Ui {
 
     pub fn mouse(&self) -> Option<[f32; 2]> {
         self.input.mouse
+    }
+
+    /// Whether the key at this place is down.
+    pub fn down(&self, key: &str) -> bool {
+        self.input.down.iter().any(|k| k == key)
     }
 
     /// How far the mouse came since the last picture.

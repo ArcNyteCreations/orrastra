@@ -248,6 +248,7 @@ impl Inside {
         };
         let (placed, borders) = room.place(area);
         self.placed.insert(self.window, (placed.clone(), borders.clone()));
+        self.views_fit(ui);
         if ui.moved() != [0.0; 2] {
             self.keyed = None;
         }
@@ -285,7 +286,7 @@ impl Inside {
         let name = title(panel.editor);
         ui.group(Id::of("inside"), Role::Region, name, r, |ui| {
             ui.within(r, |ui| match panel.editor {
-                Editor::View => self.view(ui, r),
+                Editor::View => self.view(ui, panel.id, r),
                 Editor::Objects => self.scene_list(ui, r),
                 Editor::Settings => self.settings(ui, r),
                 Editor::Nodes => self.node_editor(ui, r),
@@ -645,6 +646,10 @@ impl Inside {
         let Some((kept, new)) = self.kept.get(&old).zip(new) else {
             return;
         };
+        let mut views = self.look.views.clone();
+        views.retain(|v| v.panel == old);
+        views.iter_mut().for_each(|v| v.panel = new);
+        self.look.views.extend(views);
         let kept = Kept {
             nodes: kept.nodes.alike(),
             list: List::like(&self.layout.list),
@@ -675,6 +680,49 @@ impl Inside {
             }
             Some(_) => {}
             None => self.desk.tell(ONLY, true),
+        }
+    }
+
+    /// The panels that show a 3D view now, in all windows.
+    fn view_panels(&self) -> Vec<u64> {
+        let all = self.layout.windows().flat_map(|w| self.layout.panels(w));
+        all.filter(|p| p.editor == Editor::View).map(|p| p.id).collect()
+    }
+
+    /// The views a scene was saved with come back where they were. Those of panels that are not here, because it was saved on
+    /// another PC, go to panels that got none.
+    pub fn views_find_panels(&mut self) {
+        let has = |look: &orrastra_core::Look, id| look.views.iter().any(|v| v.panel == id);
+        let mut free = self.view_panels();
+        free.retain(|id| !has(&self.look, *id));
+        let mut lost: Vec<u64> = self.look.views.iter().map(|v| v.panel).collect();
+        lost.insert(0, self.look.view().panel); // where the person was goes first
+        for id in free {
+            let Some(from) = lost.iter().copied().find(|id| !self.layout.has(*id)) else {
+                return;
+            };
+            lost.retain(|l| *l != from);
+            let views = self.look.views.iter_mut().filter(|v| v.panel == from);
+            views.for_each(|v| v.panel = id);
+        }
+    }
+
+    /// Every panel with a 3D view has one, those of closed panels go, and the person is in one that is seen.
+    fn views_fit(&mut self, ui: &Ui) {
+        let placed = self.placed.values().flat_map(|p| p.0.iter().map(|p| &p.0));
+        let shown: Vec<u64> = placed.filter(|p| p.editor == Editor::View).map(|p| p.id).collect();
+        for id in &shown {
+            self.look.views_of(*id);
+        }
+        self.look.keep_views(|id| self.layout.has(id));
+        if shown.contains(&self.look.view().panel) {
+            return;
+        }
+        self.let_go_of_view();
+        if let Some(at) = self.look.views.iter().position(|v| shown.contains(&v.panel)) {
+            self.look.at = at;
+        } else if !self.frames_nodes(ui) {
+            (self.look.task, self.look.frame) = (None, None); // not much later, when a view is opened
         }
     }
 

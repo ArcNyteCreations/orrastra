@@ -291,6 +291,57 @@ fn two_views_of_different_size_each_look_right() {
     assert!(off < a.len() / 50, "{off} of {} pixels are not the same", a.len());
 }
 
+/// Each looks around on its own, one that is closed leaves the keys to the other, and a scene from a PC with other panels looks
+/// from where it did there.
+#[test]
+fn views_in_two_panels_look_around_apart() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let whole = place(&s, "3D View");
+    s.go(whole.middle());
+    s.key("Num 1");
+    let front = s.window.look().view().camera;
+    search(&mut s, "split side by side");
+    let left = place(&s, "3D View").middle();
+    let right = [whole.right() - 100.0, whole.middle()[1]];
+    s.go(right);
+    s.key("Num 7");
+    let above = s.window.look().view().camera;
+    assert!(above != front);
+    s.go(left);
+    s.step(vec![]);
+    assert_eq!(s.window.look().view().camera, front);
+
+    let path = std::env::temp_dir().join(format!("two-panels-{}.orrastra", std::process::id()));
+    let path = path.to_string_lossy().into_owned();
+    s.go(right);
+    s.window.desk().run("save_scene", [("path", path.as_str().into())]);
+    s.until(|n| n.file.is_some() && !n.changed());
+    search(&mut s, "close panel");
+    s.step(vec![]);
+    assert!(near(place(&s, "3D View"), whole));
+    assert_eq!(s.window.look().views.len(), 1);
+    s.go([5.0, 5.0]);
+    s.key("Num 3");
+    let side = s.window.look().view().camera;
+    assert!(side != front && side != above, "the keys go to a view that is gone");
+
+    // the panel it was closed in has another number here
+    let mut other = Stage::new();
+    other.go(whole.middle());
+    search(&mut other, "split side by side");
+    other.go(left);
+    search(&mut other, "close panel");
+    other.step(vec![]);
+    other.window.desk().run("load_scene", [("path", path.as_str().into())]);
+    other.until(|n| n.scene.objects().len() == 1);
+    std::fs::remove_file(path).unwrap();
+    let looks = other.window.look();
+    assert_eq!(looks.views.len(), 1);
+    assert_eq!(looks.view().camera.is_from(), Some("Top"));
+}
+
 #[test]
 fn a_panel_is_not_split_more_often_than_a_file_can_hold() {
     let file = file("splits");

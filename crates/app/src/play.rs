@@ -91,7 +91,7 @@ impl Player {
             },
             Part::PanNodes => look.nodes_seen = Some(Seen::All),
             Part::Turn => look.frame = Some(Seen::All),
-            Part::Close => look.camera.distance *= 0.3,
+            Part::Close => look.view_mut().camera.distance *= 0.3,
             Part::Drag => {
                 // only a node, so the last number is one of its shape
                 let now = desk.now();

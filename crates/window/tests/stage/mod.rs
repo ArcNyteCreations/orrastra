@@ -18,8 +18,10 @@ pub struct Stage {
     /// The window the hands are in; 0 is the main one.
     pub at: u32,
     pub size: [f32; 2],
-    mouse: [f32; 2],
-    held: [bool; 3], // Ctrl, Shift, Alt
+    pub mouse: [f32; 2],
+    pub held: [bool; 3], // Ctrl, Shift, Alt
+    pub down: Vec<String>,
+    pub push: [f32; 6],
     began: Instant,
     pub tree: Option<TreeUpdate>,
     readers: HashMap<u32, Tree>,
@@ -50,6 +52,8 @@ impl Stage {
             size: [1440.0, 810.0],
             mouse: [-1.0; 2],
             held: [false; 3],
+            down: vec![],
+            push: [0.0; 6],
             began: Instant::now(),
             tree: None,
             readers: HashMap::new(),
@@ -65,6 +69,8 @@ impl Stage {
             ctrl: self.held[0],
             shift: self.held[1],
             alt: self.held[2],
+            down: self.down.clone(),
+            push: self.push,
             events,
         };
         self.window.ui_of(self.at).access_on = true;
@@ -213,6 +219,8 @@ pub struct Camera {
     card: Arc<Card>,
     turns: Turns,
     pen: Pen,
+    /// When the last picture taken wants to be drawn again.
+    pub again: Option<Duration>,
 }
 
 impl Camera {
@@ -222,6 +230,7 @@ impl Camera {
             turns: Turns::new(&card).unwrap(),
             pen: Pen::new(&card, stage.letters.clone()).unwrap(),
             card,
+            again: None,
         }
     }
 
@@ -229,7 +238,7 @@ impl Camera {
         let picture = stage.step(vec![]);
         let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
         let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
-        self.pen.draw(&mut work, &canvas, &picture).unwrap();
+        self.again = self.pen.draw(&mut work, &canvas, &picture).unwrap();
         work.send().unwrap();
         assert_eq!(self.card.mistakes(), 0);
         canvas.read(&mut self.turns).unwrap()
