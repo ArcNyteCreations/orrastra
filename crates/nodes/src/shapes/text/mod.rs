@@ -82,14 +82,15 @@ pub(super) fn shape(call: &Call) -> Result<Vec<Data>> {
     let other = |id: &str| Some(call.word(id)).filter(|name| marked && !name.trim().is_empty());
     let bold = format!("{} Bold", if main.is_empty() { "Inter" } else { main });
     let bold = other("bold_font").or(Some(&*bold).filter(|bold| marked && is_own(bold)));
+    let new = |name| Face::new(call, name);
     let writing = Writing {
         letters,
         marks,
         faces: [
-            Some(Face::new(main)?),
-            bold.map(Face::new).transpose()?,
-            other("italic_font").map(Face::new).transpose()?,
-            other("both_font").map(Face::new).transpose()?,
+            Some(Face::new(call, main)?),
+            bold.map(new).transpose()?,
+            other("italic_font").map(new).transpose()?,
+            other("both_font").map(new).transpose()?,
         ],
         small: call.number("small"),
     };

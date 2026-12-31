@@ -5,9 +5,12 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use harfrust::{Buffer, Feature, Font, ShapeOptions, ShaperFont, Tag};
+use orrastra_scene::outside;
+
+use crate::Call;
 
 type P2 = [f64; 2];
 
@@ -64,7 +67,7 @@ pub(super) fn is_own(name: &str) -> bool {
 
 impl Face {
     /// A font that comes with Orrastra by its name, or one in a file. Nothing is Inter.
-    pub fn new(name: &str) -> Result<Face> {
+    pub fn new(call: &Call, name: &str) -> Result<Face> {
         let name = name.trim().trim_matches('"');
         let family = if name.is_empty() { "Inter" } else { name };
         let own = FAMILIES.iter().find(|(own, _)| *own == family);
@@ -77,9 +80,11 @@ impl Face {
                 read.collect::<Option<Vec<_>>>().context("The font can't be read")?
             }
             None => {
-                let bytes = std::fs::read(name).with_context(|| {
-                    format!("There is no font \"{name}\". Type the path of a font file, or Inter, Rajdhani, Cinzel or EB Garamond")
-                })?;
+                ensure!(
+                    outside::is_full(name),
+                    "There is no font \"{name}\". Type the path of a font file, or Inter, Rajdhani, Cinzel or EB Garamond"
+                );
+                let bytes = std::fs::read(call.file_named(name)?).with_context(|| format!("{name} can't be read"))?;
                 vec![read(bytes).with_context(|| format!("{name} can't be read as a font"))?]
             }
         };

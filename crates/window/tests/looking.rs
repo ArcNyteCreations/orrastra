@@ -3,9 +3,10 @@
 
 mod stage;
 
-use orrastra_core::Args;
+use orrastra_core::{Args, Desk, Preferences};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event};
+use orrastra_window::Window;
 use stage::{Camera, Stage};
 
 /// Presses this button in the view, moves in steps, and lets go.
@@ -312,4 +313,72 @@ fn a_view_that_moves_is_drawn_once() {
         let again = camera.again.expect("nobody knows yet whether it is a rough one");
         assert!(again.as_millis() > 50, "again after {again:?}");
     }
+}
+
+/// The preferences and the menus say the same thing, and the hand and the words in the bar go by it.
+#[test]
+fn a_view_moves_as_the_person_prefers() {
+    let mut s = Stage::new();
+    s.step(vec![]);
+    let m = middle(&s);
+    let prefer = |s: &mut Stage, id: &str, value: Value| {
+        s.window.desk().prefer([Preferences::set(id, value)]);
+        s.step(vec![]);
+    };
+    let moved = |s: &mut Stage, by: [f32; 2]| {
+        let was = s.window.look().view().camera;
+        drag(s, Button::Middle, m, by);
+        let now = s.window.look().view().camera;
+        let near = was.distance / now.distance;
+        *s.window.look().view_mut() = orrastra_core::View::default();
+        (now.turn - was.turn, now.target != was.target, near)
+    };
+    let (usual, slid, _) = moved(&mut s, [100.0, 0.0]);
+    assert!(usual != 0.0 && !slid);
+    prefer(&mut s, "turn_speed", 2.0.into());
+    assert!((moved(&mut s, [100.0, 0.0]).0 / usual - 2.0).abs() < 1e-6);
+    prefer(&mut s, "navigation_ways", "3ds Max".into());
+    let (turned, slid, _) = moved(&mut s, [100.0, 0.0]);
+    assert!(turned == 0.0 && slid, "there the middle button slides");
+    s.go(m);
+    let hint = s.find("Mouse and keys").unwrap().0.value().unwrap().to_owned();
+    assert!(hint.contains("Middle: move   Alt+Middle: turn"), "{hint}");
+
+    prefer(&mut s, "navigation_ways", "Blender".into());
+    s.hold("Ctrl");
+    assert!(moved(&mut s, [0.0, -100.0]).2 > 1.1, "up is nearer");
+    prefer(&mut s, "zoom_drag", "To the Side".into());
+    prefer(&mut s, "zoom_reversed", true.into());
+    assert!(moved(&mut s, [100.0, 0.0]).2 < 0.9, "to the side, and turned round");
+    s.hold("");
+
+    prefer(&mut s, "turn_step", 90.0.into());
+    prefer(&mut s, "flat_from_sides", false.into());
+    let was = s.window.look().view().camera.turn;
+    s.key("Num 4");
+    assert!((s.window.look().view().camera.turn - was).abs() > 1.5);
+    s.key("Num 1");
+    assert!(!s.window.look().view().camera.flat);
+
+    s.click_on("Navigate");
+    s.click_on("Zoom to Mouse");
+    assert!(
+        !s.window.desk().preferences().is("zoom_to_mouse"),
+        "the menu changes the same"
+    );
+
+    s.key("Ctrl+,");
+    s.click_on("Search preferences and keys");
+    s.write("3D mouse");
+    s.click_on("3D Mouse Slides Reversed Y");
+    assert_eq!(
+        s.window.look().navigation.puck.reversed,
+        [false, true, false, false, false]
+    );
+    Camera::new(&s).save(&mut s, "3D mouse");
+
+    let desk = Desk::open(|| {});
+    desk.prefer([Preferences::set("turn_step", 90.0.into())]);
+    let mut next = Window::new(desk);
+    assert_eq!(next.look().navigation.turn_step, 90.0, "from the start");
 }

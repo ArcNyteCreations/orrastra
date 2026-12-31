@@ -60,14 +60,35 @@ those the window has read, are sent to a worker to be dropped.
 - **Numbers** are written as Python writes them. Only one that would come out differently keeps its text.
 - **Our own format, `.orrastra`, counts from 1.** Each change of format brings a step that converts the one before (`scene/steps/`). Formats 67 to 69 of the old app are opened, turned into that app's newest and then into ours; the test compares
   every node with that app's own conversion (`tests/old-app/answers/scenes`) and every object's place with where it had it (`answers/objects`). An old file is never written to: saving makes a new one beside it.
-- **A file from a newer Orrastra** opens with what we know, says so, and is not saved over without asking.
-- **Saving** writes beside the file, forces it to the disk, then swaps it in, and keeps the one before as `.orrastra1`, as the old app does.
+- **A file from a newer Orrastra** opens with what we know, says so in a bar, and is never saved over: Save asks for another name.
 - `State` = the scene, what is picked, and which version is on disk. **Undo** is a list of states with names, so it brings back what was picked too. The
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
   Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
 - A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. It knows whether a person or a script made it.
-- Settings that hold big text in old files (strokes, parts) stay as shared text with their hash beside them; nothing copies them. Their own store comes in stage 2.
+- Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
+
+## Scene files
+
+All of it is in `crates/scene` and runs in jobs. The commands are in `core/commands/files.rs`, what opens over the window in `window/files.rs`.
+
+- **`shot.orrastra` is JSON; big data lies in packs beside it,** in `shot.orrastra.data`. A text of more than 64 KB goes there and the file names it by its sum (`scene/data.rs`). A save writes
+  only what is not there yet. A piece that is missing stays named, so putting the folder back is all it takes. *Clean Up* takes out what neither the scene nor a kept file names; nothing does so by itself.
+  A save and *Clean Up* hold a lock in that folder, because another Orrastra can have the same scene.
+- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The ones before are kept, `shot.orrastra1` the newest (a preference says how many), and an original of an older format for good, as
+  `shot.format1.orrastra`. A file that another program holds is tried again for a while. Saves are done one after the other, and the scene has its new name only once the file is there.
+- **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
+  full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
+  **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
+  A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
+- **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
+  **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes when nobody was asked. The window lists all of them with
+  ticks first, and a script names them in the command's `files`. When a new type of node reads files, its setting goes into `READS`.
+- **A piece of a scene** (`scene/piece.rs`) is some objects with all they need: nodes, wires, collections, keys, outside files. Copy, paste and *Bring In from Scene* are this one thing. What comes in gets new ids, and all in the piece that pointed at the old ones
+  points at the new ones, in expressions too. What was left behind is said.
+- **`window` in the file** has how the scene was looked at: the camera, the frame, what is picked, rows of the scene list. Panels belong to the person, not to the scene. A window tells it with `Desk::keep`; it is no change and nothing to undo. A camera that no picture can come of is not taken: the view
+  then shows everything. **`info`** has when the scene was made and saved, with how many objects. Never whose PC it was.
+- **The person's own folders** (`core/folders.rs`, `core/home.rs`) have the scene that New starts with and the list of recent files. A test has none unless it asks for them.
 
 ## Objects
 
@@ -303,8 +324,17 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **A script works on one version.** What it reads doesn't shift under it, its commands build on that version, and the
   whole script is put in as one swap and one undo step.
 - **Questions take many things at once**, so a script that looks at every node asks once, not 5,032 times. One call takes about 70 microseconds.
-- **Big data** (points, fields, pictures) goes through shared memory, not the pipe. Comes with the first node that has some.
-- One process for each add-on and for AI-written scripts later, so none can take down another.
+- **Big data** (the columns of a result) goes through shared memory, not the pipe: a file in memory that Python can only read. 10 million points take about 0.04 s. It goes back through a command.
+- **When someone changed the scene meanwhile**, what the script asked for is done again on the newer one. Its questions are asked again too: when an answer is another one, the script fails and says so.
+- A script can also open, save and undo. Those wait until they are done. A saved file stays when the script fails, and the output says so.
+- **Limits**: memory (8 GB, the person can change it), 2 million uses of tools a script, 64 MB a message. The newest 5,000 lines of output are kept, each up to 12,000 letters. All end with a plain sentence.
+- **One process for each add-on**, and one for scripts, so none can take down another. How to write one: [ADDONS.md](ADDONS.md).
+- **What an add-on brings is data**: its tools, settings and panels are read from `addon.json` without running it, and the window draws them with its own fields. Turned off, all of it is gone at once. What it kept in a scene stays, under `addons`, whether it is there or not.
+- **Nothing in a scene runs by itself.** A script kept in a scene waits for the person's yes, which counts for that very text on this computer (`local/scripts.json`).
+- **Scripts being typed** are written to the person's folder 0.3 s after a change, by a thread of their own. Each running Orrastra has a folder that stays locked; one whose lock is free is of a crash, and its scripts come back.
+- A start reads the add-ons, opens the file it was given, and runs the start scripts on that, in this order. When one was cut off, nothing runs by
+  itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
+- `orrastra-run` is the same `core` without a window.
 
 ## Drawing
 
@@ -334,8 +364,9 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   is right before the eye, and on by the size of the scene where nothing is.
 - **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
   middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
-  goes into the scene's file as `look` whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
+  goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
+- **How the mouse, the keys and a 3D mouse move a view is the person's** (`core::Navigation`), read from the preferences, section *Navigation*. A command in the menus that switches one of them changes the preference.
 - **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
 - **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read
   raw, without its maker's driver. Both on Windows only.

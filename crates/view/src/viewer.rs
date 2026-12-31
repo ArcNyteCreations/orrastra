@@ -592,7 +592,12 @@ impl Viewer {
                     } else {
                         view.spread * view.aspect.max(1.0)
                     });
-            if ahead < -reach || dot(right).abs() > half(view.aspect) + slack || dot(up).abs() > half(1.0) + slack {
+            // without perspective, what is behind the eye is seen as well
+            let begins = if eye.flat { -view.before } else { 0.0 };
+            if ahead < begins - reach
+                || dot(right).abs() > half(view.aspect) + slack
+                || dot(up).abs() > half(1.0) + slack
+            {
                 continue;
             }
             let rgb = if shown.colors { object.color } else { [0.62, 0.62, 0.63] }.map(|x| (x * 255.0) as u32);

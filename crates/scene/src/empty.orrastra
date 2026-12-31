@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrastra-scene",
-    "version": 1,
+    "version": 2,
     "app": "orrastra 0.0.1"
   },
   "settings": {

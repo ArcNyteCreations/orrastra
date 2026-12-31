@@ -38,3 +38,7 @@ opt-level = 2
 
 [profile.dev.package.orrastra-view]
 opt-level = 2
+
+# The same for where objects stand: 5,000 of them at once took 0.9 seconds in the tests, and 0.1 in the real build.
+[profile.dev.package.orrastra-scene]
+opt-level = 1

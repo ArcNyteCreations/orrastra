@@ -232,10 +232,10 @@ pub fn reckon(text: &str, unit: &Unit) -> Result<Entry, String> {
     }
     if let Some(rest) = after("/=").or(after("/")) {
         let by = factor(rest)?;
-        return if by == 0.0 {
-            Err(ZERO.into())
-        } else {
-            Ok(Entry::Times(1.0 / by))
+        return match 1.0 / by {
+            _ if by == 0.0 => Err(ZERO.into()),
+            times if times.is_finite() => Ok(Entry::Times(times)),
+            _ => Err("That is too big".into()),
         };
     }
     whole(after("=").unwrap_or(text), unit).map(Entry::To)
@@ -932,6 +932,7 @@ mod tests {
             ("/0", M, "divides by zero"),
             ("sqrt(-1)", none, "no number"),
             ("9e999", none, "too big"),
+            ("/1e-320", none, "too big"),
             ("(1+2", none, ") is missing"),
             ("1+2)", none, "too many"),
             ("1+", none, "missing at the end"),

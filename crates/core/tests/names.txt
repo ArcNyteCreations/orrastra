@@ -1,0 +1,399 @@
+about
+add_capsule
+add_capsule.type - "field_capsule"
+add_cone
+add_cone.type - "field_cone"
+add_cube
+add_cube.type - "field_box"
+add_cylinder
+add_cylinder.type - "field_cylinder"
+add_empty
+add_empty.type - "PLAIN_AXES"
+add_menu
+add_node
+add_node.at - ""
+add_node.type - ""
+add_sphere
+add_sphere.type - "field_sphere"
+add_torus
+add_torus.type - "field_torus"
+adjust_last
+adjust_last.inputs - ""
+align_to_view
+align_to_view.object - None
+align_to_view.view - None
+apply_all
+apply_all.objects - None
+apply_all.single_user - False
+apply_location
+apply_location.objects - None
+apply_location.single_user - False
+apply_rotation
+apply_rotation.objects - None
+apply_rotation.single_user - False
+apply_rotation_scale
+apply_rotation_scale.objects - None
+apply_rotation_scale.single_user - False
+apply_scale
+apply_scale.objects - None
+apply_scale.single_user - False
+center_view
+clear_location
+clear_location.deltas - False
+clear_location.objects - None
+clear_origin
+clear_origin.objects - None
+clear_output
+clear_parent
+clear_parent.objects - None
+clear_parent_jump
+clear_parent_jump.objects - None
+clear_rotation
+clear_rotation.deltas - False
+clear_rotation.objects - None
+clear_scale
+clear_scale.deltas - False
+clear_scale.objects - None
+color_collections
+color_collections.collections - None
+color_collections.color - "None"
+connect
+connect.input - ""
+connect.output - ""
+connect.source - ""
+connect.target - ""
+copy_report
+cut
+cut.objects - None
+delete
+delete.objects - None
+delete_collection
+delete_collection.collections - None
+delete_collection_hierarchy
+delete_collection_hierarchy.collections - None
+delete_hierarchy
+delete_hierarchy.objects - None
+delete_nodes
+delete_nodes.nodes - None
+deselect_collection
+deselect_collection.collections - None
+digits_are_pad
+disconnect
+disconnect.input - ""
+disconnect.target - ""
+duplicate
+duplicate.objects - None
+duplicate_linked
+duplicate_linked.objects - None
+favorites
+four_views
+frame_all
+frame_picked
+geometry_to_origin
+geometry_to_origin.objects - None
+get_active
+get_collections
+get_custom
+get_custom.node - None
+get_custom.object - None
+get_custom.owner - None
+get_data
+get_data.attribute - "P"
+get_data.domain - "point"
+get_data.node - None
+get_data.object - None
+get_nodes
+get_nodes.names - None
+get_objects
+get_objects.names - None
+get_picked
+glide
+go_layout
+go_modeling
+go_shading
+go_to_step
+go_to_step.step - 0
+group
+group.label - ""
+group.objects - None
+help
+help.command - ""
+help_here
+hide
+hide.objects - None
+hide_others
+hide_others.objects - None
+install_addon
+install_addon.path - ""
+isolate_collection
+isolate_collection.collection - ""
+isolate_collection.switch - "view"
+join
+join.objects - None
+keep_script
+keep_script.code - ""
+keep_script.name - ""
+keep_script.on - "never"
+level_view
+link_to_collection
+link_to_collection.collection - ""
+link_to_collection.label - None
+link_to_collection.objects - None
+list_data
+list_data.node - None
+list_data.object - None
+list_nodes
+list_objects
+list_scripts
+load_scene
+load_scene.path - ""
+lock_node_param
+lock_node_param.node - ""
+lock_node_param.objects - None
+lock_node_param.on - True
+lock_node_param.param - ""
+lock_object_param
+lock_object_param.object - ""
+lock_object_param.on - True
+lock_object_param.param - ""
+lock_turning
+make_links
+make_links.objects - None
+make_links.what - "Shape"
+make_single_user
+make_single_user.objects - None
+menus
+messages
+move
+move.by m [0.0, 0.0, 0.0]
+move.objects - None
+move_collections
+move_collections.above - None
+move_collections.collections - None
+move_collections.inside - ""
+move_nodes
+move_nodes.by - [0.0, 0.0, 0.0]
+move_nodes.nodes - None
+move_to_collection
+move_to_collection.before - None
+move_to_collection.collection - ""
+move_to_collection.from - None
+move_to_collection.label - None
+move_to_collection.objects - None
+new_collection
+new_collection.inside - None
+new_collection.label - ""
+new_scene
+new_script
+one_view
+open_closed_script
+open_practice
+open_script
+open_script.path - ""
+order_objects
+order_objects.before - None
+order_objects.objects - None
+origin_to_cursor
+origin_to_cursor.align - False
+origin_to_cursor.objects - None
+origin_to_geometry
+origin_to_geometry.objects - None
+parent
+parent.objects - None
+parent.to - None
+parent_to_empty
+parent_to_empty.objects - None
+parent_without_inverse
+parent_without_inverse.objects - None
+parent_without_inverse.to - None
+pick_collections
+pick_collections.collections - None
+pick_empties
+pick_shapes
+preferences
+previous_view
+quit
+read_addons
+redo
+remove_custom
+remove_custom.name - ""
+remove_custom.node - None
+remove_custom.object - None
+remove_custom.owner - None
+remove_from_collection
+remove_from_collection.collections - None
+remove_from_collection.objects - None
+remove_script
+remove_script.name - ""
+remove_view
+remove_view.name - ""
+rename
+rename.label - ""
+rename.objects - None
+rename_collection
+rename_collection.collections - None
+rename_collection.label - ""
+rename_view
+rename_view.label - ""
+rename_view.name - ""
+repeat_last
+reset_console
+roll_left
+roll_right
+rotate
+rotate.about m None
+rotate.by ° [0.0, 0.0, 0.0]
+rotate.objects - None
+run_script
+run_script.code - ""
+run_script.keep - False
+run_script.name - ""
+run_selection
+run_trial
+running_jobs
+save
+save_output
+save_output.path - ""
+save_scene
+save_scene.path - ""
+save_script
+save_script_as
+save_script_as.path - ""
+save_view
+save_view.name - ""
+save_view.view - None
+scale
+scale.about m None
+scale.by - [1.0, 1.0, 1.0]
+scale.objects - None
+script_memory
+script_memory.limit GB 8.0
+search
+select
+select.active - None
+select.how - "new"
+select.objects - None
+select_all
+select_children
+select_collection
+select_collection.collections - None
+select_next
+select_nodes
+select_nodes.how - "new"
+select_nodes.nodes - None
+select_none
+select_previous
+set_cursor
+set_cursor.location m [0.0, 0.0, 0.0]
+set_cursor.rotation ° [0.0, 0.0, 0.0]
+set_custom
+set_custom.about - None
+set_custom.name - ""
+set_custom.node - None
+set_custom.object - None
+set_custom.owner - None
+set_custom.value - None
+set_node_param
+set_node_param.how - "set"
+set_node_param.node - ""
+set_node_param.objects - None
+set_node_param.override - False
+set_node_param.param - ""
+set_node_param.value - ""
+set_object_param
+set_object_param.how - "set"
+set_object_param.object - ""
+set_object_param.override - False
+set_object_param.param - ""
+set_object_param.value - ""
+set_origin
+set_origin.at m [0.0, 0.0, 0.0]
+set_origin.objects - None
+set_origin.rotation ° None
+set_switch
+set_switch.children - False
+set_switch.collections - None
+set_switch.objects - None
+set_switch.on - False
+set_switch.switch - "view"
+set_units
+set_units.angle_unit - None
+set_units.length_unit - None
+set_units.separate_units - None
+set_units.unit_scale - None
+shade_color
+shade_solid
+show_all
+show_collection_too
+show_collection_too.number - 1
+show_empties
+show_only_collection
+show_only_collection.number - 1
+show_shapes
+slide_down
+slide_left
+slide_right
+slide_up
+stop_jobs
+stop_script
+to_deltas
+to_deltas.objects - None
+to_deltas.what - "ALL"
+toggle_addons
+toggle_axes
+toggle_counts
+toggle_grid
+toggle_meter
+toggle_names
+toggle_nodes
+toggle_origins
+toggle_overlays
+toggle_python
+toggle_render
+toggle_render.objects - None
+toggle_script_names
+toggle_sidebar
+toggle_tools
+toggle_view
+toggle_view.objects - None
+toggle_xray
+turn_about_picked
+turn_as_ball
+turn_down
+turn_left
+turn_right
+turn_up
+two_fingers_turn
+two_views
+undo
+undo_history
+ungroup
+ungroup.objects - None
+version
+view_alone
+view_back
+view_bottom
+view_flat
+view_follow
+view_front
+view_left
+view_moves_object
+view_opposite
+view_pie
+view_right
+view_through
+view_top
+view_without
+walk
+ways_blender
+ways_houdini
+ways_max
+ways_maya
+why_hidden
+why_hidden.object - ""
+xray_clearer
+xray_denser
+zoom_box
+zoom_in
+zoom_out
+zoom_to_mouse

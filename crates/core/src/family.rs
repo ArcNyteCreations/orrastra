@@ -29,20 +29,27 @@ impl Whole {
     /// The program has to be the first of a process group of its own. When Orrastra goes without a word, it sees its input
     /// end and has to end the group itself.
     #[cfg(unix)]
-    pub fn of(child: Child) -> io::Result<Whole> {
-        Ok(Whole { child })
+    pub fn of(child: Child, _memory: u64) -> io::Result<Whole> {
+        Ok(Whole { child }) // it sets its own limit
     }
 
+    /// `memory` is what all of it together may have, in bytes. 0 sets no limit.
     #[cfg(windows)]
-    pub fn of(mut child: Child) -> io::Result<Whole> {
+    pub fn of(mut child: Child, memory: u64) -> io::Result<Whole> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects as jobs;
 
         let limits = jobs::JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
             BasicLimitInformation: jobs::JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                LimitFlags: jobs::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                LimitFlags: jobs::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    | if memory > 0 {
+                        jobs::JOB_OBJECT_LIMIT_JOB_MEMORY
+                    } else {
+                        0
+                    },
                 ..Default::default()
             },
+            JobMemoryLimit: memory as usize,
             ..Default::default()
         };
         // SAFETY: the handle is new and only ours, `limits` is what this class of information asks for and its size is

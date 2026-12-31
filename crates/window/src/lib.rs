@@ -2,8 +2,10 @@
 //! The inside of the window: takes what the person does, gives what to draw. It opens no window itself, so a test uses it
 //! just as the program does.
 
+mod addons;
 mod bars;
 mod dragging;
+mod files;
 mod form;
 mod layout;
 mod list;
@@ -31,8 +33,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Ask, Command, Desk, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
-    command, commands, plain_name,
+    Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Reading, Run, Speeds, State, Tool, Urgency,
+    Ways, Where, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value, is_id};
@@ -42,6 +44,7 @@ use orrastra_view::{HOLD, Parts, Shown, Surfaces};
 
 use crate::side::title;
 
+use files::Files;
 use form::Form;
 pub use layout::Spot;
 use layout::{Layout, Placed};
@@ -93,6 +96,22 @@ impl Picture {
 pub enum File {
     Open,
     Save,
+    /// Where a copy goes.
+    Copy,
+    /// Where the scene goes with all it uses.
+    Pack,
+    /// A scene to take something from.
+    Bring,
+    /// A version from before.
+    Older,
+    /// The folder to look for missing files in.
+    Folder,
+    /// Any file, in place of a missing one.
+    Other,
+    OpenScript,
+    SaveScript,
+    SaveOutput,
+    Addon,
     /// Preferences from a file, and into one.
     Import,
     Export,
@@ -173,9 +192,10 @@ struct Inside {
     /// The last number among the settings.
     number_area: Rect,
     report: Option<String>,
-    printed: u64,
     form: Option<Form>,
     file: Option<File>,
+    files: Files,
+    pastes: bool,
     /// The search is on screen, not only asked for.
     searching: bool,
     search: String,
@@ -210,7 +230,9 @@ struct Inside {
     /// The list of undo steps is on screen.
     listing: bool,
     memory: Memory,
-    script: String,
+    scripting: script::Scripting,
+    /// The add-on that is shown.
+    addon: Option<Name>,
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     closed: bool,
@@ -227,6 +249,7 @@ enum Then {
     Close,
     Do(&'static str),
     Open(std::path::PathBuf),
+    Older(std::path::PathBuf),
 }
 
 enum At {
@@ -384,6 +407,7 @@ impl Window {
             inside: Inside {
                 look: Look {
                     tools: layout.tools,
+                    navigation: Navigation::of(&desk.preferences()),
                     ..Look::default()
                 },
                 window: 0,
@@ -433,9 +457,10 @@ impl Window {
                 drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
-                printed: 0,
                 form: None,
                 file: None,
+                files: Files::default(),
+                pastes: false,
                 searching: false,
                 search: String::new(),
                 found: 0,
@@ -460,7 +485,8 @@ impl Window {
                 next: None,
                 listing: false,
                 memory: Memory::default(),
-                script: script::FIRST.into(),
+                scripting: Default::default(),
+                addon: None,
                 leaving: None,
                 closed: false,
                 speeds: Speeds::default(),
@@ -612,26 +638,45 @@ impl Window {
         self.inside.file.take()
     }
 
+    /// Objects are to be pasted. Answer with [`Window::paste`].
+    pub fn wants_objects(&mut self) -> bool {
+        std::mem::take(&mut self.inside.pastes)
+    }
+
+    /// What is on the clipboard: a piece of a scene, or anything else.
+    pub fn paste(&mut self, piece: &str) {
+        self.inside.desk.run("paste", [("piece", piece.into())]);
+    }
+
     /// The person chose a file, or none.
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
+        let (ui, inside) = self.parts(self.inside.front);
         match (file, path) {
-            (File::Open, Some(path)) => self.inside.leave_for(&mut self.ui, Then::Open(path.into())),
-            (File::Save, Some(path)) => self.inside.with_file("save_scene", path),
-            (File::Save, None) => self.inside.leaving = None,
-            (File::Import | File::Export, Some(path)) => self.inside.preferences_file(file, path),
-            (File::Open | File::Import | File::Export, None) => {}
+            (File::Open, Some(path)) => inside.leave_for(ui, Then::Open(path.into())),
+            (File::Older, Some(path)) => inside.leave_for(ui, Then::Older(path.into())),
+            (File::Save, Some(path)) => inside.with_file("save_scene", path),
+            (File::Save, None) => inside.leaving = None,
+            (File::Copy, Some(path)) => inside.with_file("save_copy", path),
+            (File::Pack, Some(path)) => inside.pack_into(path),
+            (File::Bring, Some(path)) => inside.bring_from(ui, path),
+            (File::Folder, Some(path)) => {
+                let folder = path.to_string_lossy();
+                inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
+            }
+            (File::Other, Some(path)) => inside.relinked(path),
+            (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
+            (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
+            (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
+            (File::SaveOutput, Some(path)) => inside.with_file("save_output", path),
+            (File::Addon, Some(path)) => inside.with_file("install_addon", path),
+            (_, None) => {}
         }
     }
 
     /// Something was dropped on the window.
     pub fn dropped(&mut self, path: &std::path::Path) {
-        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        if ["orrastra", "orrun"].contains(&&*ending) {
-            return self.chosen(File::Open, Some(path));
-        }
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let text = format!("{name} is no scene, and only scenes can be dropped here yet");
-        self.inside.desk.tell(&text, true);
+        self.inside.front = 0; // one beside it can be too small for the question
+        self.inside.dropped(&mut self.ui, path);
     }
 
     /// Which cards there are, and which one draws.
@@ -724,7 +769,11 @@ impl Inside {
     }
 
     fn show(&mut self, ui: &mut Ui) -> Vec<(Shown, [u32; 2])> {
-        self.chosen = self.desk.preferences();
+        let chosen = self.desk.preferences();
+        if !Arc::ptr_eq(&chosen, &self.chosen) {
+            self.look.navigation = Navigation::of(&chosen);
+            self.chosen = chosen;
+        }
         ui.tips = self.chosen.is("tooltips");
         self.over = None;
         let now = self.desk.now();
@@ -735,6 +784,17 @@ impl Inside {
             self.units = now.scene.units();
             self.desk.used(std::mem::replace(&mut self.now, now));
             self.look_after_pins();
+        }
+        // what a script asked of the window
+        for (command, args) in self.desk.for_window() {
+            match command.run {
+                Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                Run::Window(run) => run(&mut self.look, &args),
+                _ => {}
+            }
+        }
+        if std::mem::take(&mut self.look.run_selection) {
+            self.run_page(true);
         }
         let reading = self.desk.reading();
         if !Arc::ptr_eq(&reading, &self.reading) {
@@ -820,7 +880,11 @@ impl Inside {
             self.top_bar(ui, rest.top(44.0), low);
             self.bottom_bar(ui, rest.cut_bottom(42.0));
             rest.top(3.0);
+            self.file_bars(ui, &mut rest);
             rest.cut_bottom(3.0);
+            if !self.on_page() {
+                self.trust_bar(ui, &mut rest);
+            }
             if !self.on_page() && !low {
                 self.time_bar(ui, rest.cut_bottom(40.0));
                 rest.cut_bottom(3.0);
@@ -930,22 +994,14 @@ impl Inside {
     /// The same when nothing can be lost any more.
     fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
         match (command.id, command.run) {
-            ("load_scene", _) => self.file = Some(File::Open),
-            ("save_scene", _) => self.file = Some(File::Save),
-            // a file of the old app is never written over
-            ("save", _)
-                if self
-                    .now
-                    .file
-                    .as_ref()
-                    .is_none_or(|f| f.extension() == Some("orrun".as_ref())) =>
-            {
-                self.file = Some(File::Save)
-            }
-            ("run_script", _) => self.desk.run("run_script", [("code", self.script.as_str().into())]),
+            (id, _) if self.files_do(ui, id) => {}
+            ("paste", _) => self.pastes = true,
+            (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
+                let before = self.look.navigation;
                 run(&mut self.look, &args);
+                self.desk.prefer(self.look.navigation.changes(&before));
                 ui.again(0.0);
             }
             ("adjust_last", _) => {
@@ -989,6 +1045,13 @@ impl Inside {
         let walks = self.hand.walk.is_some();
         if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
+        }
+        if self.desk.jobs().oldest(1).len() == 1 && ui.keys.iter().any(|k| k.name() == "Escape") {
+            // the scene that is there stays
+            if self.desk.jobs().stop("open") {
+                ui.key("Escape");
+                self.desk.tell("Not opened. This is the scene from before", false);
+            }
         }
         // a key that is held down does again only what is done step by step
         const AGAIN: [&str; 4] = ["Left", "Right", "Up", "Down"];
@@ -1040,7 +1103,7 @@ impl Inside {
             let jobs = self.desk.jobs().now();
             let job = jobs.iter().rfind(|j| !j.must && j.since() > Duration::from_millis(300));
             match job {
-                _ if self.desk.python().running() => self.go(ui, "stop_script"),
+                _ if self.desk.python().running().is_some() => self.go(ui, "stop_script"),
                 Some(job) => job.stop(),
                 None => {}
             }
@@ -1131,6 +1194,7 @@ impl Inside {
             }
             Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
+            Some(Then::Older(path)) => self.with_file("open_older", &path),
             None => {}
         }
     }
@@ -1138,7 +1202,7 @@ impl Inside {
     /// What a menu shows, in its parts.
     fn menu_of(&self, menu: &str) -> Vec<Vec<&'static Command>> {
         let mut parts: std::collections::BTreeMap<u8, Vec<_>> = Default::default();
-        for command in commands() {
+        for &command in commands() {
             if let Some((_, part)) = command.menu.filter(|m| m.0 == menu) {
                 parts.entry(part).or_default().push(command);
             }

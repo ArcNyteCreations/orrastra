@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::BufReader;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{Change, Deform, Gauge, Heights, ShapeKind};
@@ -127,7 +128,7 @@ pub(super) fn texture(call: &Call) -> Result<Vec<Data>> {
         "image" if call.word("image").is_empty() => return as_it_is(call),
         "image" => Deform::Picture {
             height,
-            picture: heights(call.word("image"))?.into(),
+            picture: heights(&call.file("image")?)?.into(),
             wide: call.number("scale"),
             axis: axis(call, "axis"),
         },
@@ -146,8 +147,8 @@ pub(super) fn texture(call: &Call) -> Result<Vec<Data>> {
 }
 
 /// A picture as heights: how bright it is, and 1 where it is brightest.
-fn heights(path: &str) -> Result<Heights> {
-    let file = File::open(path).with_context(|| format!("The picture {path} can't be opened"))?;
+fn heights(path: &Path) -> Result<Heights> {
+    let file = File::open(path).with_context(|| format!("The picture {} can't be opened", path.display()))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().context("Only PNG pictures can be heights")?;
