@@ -106,17 +106,17 @@ struct Scratch {
 
 /// All recipes that are on the card.
 pub(crate) struct Recipes {
-    take: Compute,
-    cut: Compute,
+    /// `take_blocks` and `cut_up`.
+    programs: Arc<[Compute; 2]>,
     scratch: Option<Scratch>,
-    known: HashMap<*const Written, (Arc<Written>, RecipeThere)>,
+    /// By where each is kept, see [`key`].
+    known: HashMap<usize, (Arc<Written>, RecipeThere)>,
 }
 
 impl Recipes {
-    pub fn new(take: Compute, cut: Compute) -> Recipes {
+    pub fn new(programs: Arc<[Compute; 2]>) -> Recipes {
         Recipes {
-            take,
-            cut,
+            programs,
             scratch: None,
             known: HashMap::new(),
         }
@@ -127,12 +127,12 @@ impl Recipes {
         let mut old = std::mem::take(&mut self.known);
         let mut new = vec![];
         for shape in all {
-            let key = Arc::as_ptr(shape);
-            match old.remove(&key) {
-                Some(there) => drop(self.known.insert(key, there)),
-                None if self.known.contains_key(&key) => {}
+            let at = key(shape);
+            match old.remove(&at) {
+                Some(there) => drop(self.known.insert(at, there)),
+                None if self.known.contains_key(&at) => {}
                 None => {
-                    if new.iter().all(|other: &&Arc<Written>| Arc::as_ptr(other) != key) {
+                    if new.iter().all(|other: &&Arc<Written>| key(other) != at) {
                         new.push(shape);
                     }
                 }
@@ -149,14 +149,11 @@ impl Recipes {
             let (now, rest) = left.split_at(fit.count().max(1));
             let there = self.sort(card, turns, now).context("making recipes ready")?;
             for (shape, there) in now.iter().zip(there) {
-                self.known.insert(Arc::as_ptr(shape), (Arc::clone(shape), there));
+                self.known.insert(key(shape), (Arc::clone(shape), there));
             }
             left = rest;
         }
-        Ok(all
-            .iter()
-            .map(|shape| self.known[&Arc::as_ptr(shape)].1.clone())
-            .collect())
+        Ok(all.iter().map(|shape| self.known[&key(shape)].1.clone()).collect())
     }
 
     /// Bytes that they take, and the room to work in.
@@ -253,13 +250,14 @@ impl Recipes {
         put(card, turns, &first, &scratch.waiting)?;
 
         let told = [scratch.waiting.address(), u64::from(WORK)];
+        let [take, cut] = &*self.programs;
         let done = loop {
             for i in 0..AT_ONCE {
                 let mut work = begun(turns)?;
                 work.part("shapes");
-                work.compute(&self.take, &told, [1; 3]);
+                work.compute(take, &told, [1; 3]);
                 let groups = std::mem::offset_of!(Waiting, groups) as u64;
-                work.compute_by(&self.cut, &told, &scratch.waiting, groups);
+                work.compute_by(cut, &told, &scratch.waiting, groups);
                 if i + 1 == AT_ONCE {
                     work.copy(&scratch.waiting, 0, &scratch.counts, 0, WAITING);
                 }
@@ -300,6 +298,11 @@ impl Recipes {
         };
         Ok((0..shapes.len()).map(there).collect())
     }
+}
+
+/// The same shape kept once has one key for as long as it is held.
+fn key(shape: &Arc<Written>) -> usize {
+    Arc::as_ptr(shape) as usize
 }
 
 /// How many blocks of cells a shape may take.

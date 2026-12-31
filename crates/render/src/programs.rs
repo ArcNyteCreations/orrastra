@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_gpu::{Card, Code, Compute, Image, Work};
 
-use crate::recipes::{self, Recipes};
+use crate::recipes;
 
 const QUEUES: Code = orrastra_gpu::code!("queues");
 const SLOW: Code = orrastra_gpu::code!("slow");
@@ -21,7 +21,8 @@ fn by(card: &Card, own: bool) -> Code {
 
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
-    pub recipes: Recipes,
+    /// For the shapes, see [`crate::recipes::Recipes`].
+    pub sorting: Arc<[Compute; 2]>,
     pub glance: Compute,
     pub screen: Compute,
 }
@@ -46,9 +47,8 @@ impl First {
                 (QUEUES, "screen"),
             ],
         )?;
-        let recipes = Recipes::new(take, cut);
         Ok(First {
-            recipes,
+            sorting: Arc::new([take, cut]),
             glance,
             screen,
         })

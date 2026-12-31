@@ -53,7 +53,7 @@ impl Bench {
         let [take, cut, meet] = side_by_side(&card, [(CODE, "take_blocks"), (CODE, "cut_up"), (code, "meet")]).unwrap();
         Bench {
             turns: Turns::new(&card).unwrap(),
-            recipes: Recipes::new(take, cut),
+            recipes: Recipes::new(Arc::new([take, cut])),
             meet,
             card,
         }
