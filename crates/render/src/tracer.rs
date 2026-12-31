@@ -38,6 +38,9 @@ const STRIP: usize = 16 << 20;
 const SPENT_MOST: f32 = (1 << 25) as f32;
 const SPENT_FIRST: f32 = (1 << 22) as f32;
 
+/// What bounces and slow rays get of a work's time when there is enough of both.
+const SHARES: [f32; 2] = [0.7, 0.3];
+
 /// Pixels in one work of the first look. It can't stop on its way, so all of them together may cost the most a ray can.
 const GLANCES: u32 = 1 << 18;
 
@@ -402,8 +405,8 @@ impl Tracer {
             counted: Counts::zeroed(),
             done: Done::default(),
             pace: [
-                Pace::new(limits.work * 0.7, 2048, limits.paths),
-                Pace::new(limits.work * 0.3, 256, limits.paths),
+                Pace::new(limits.work * SHARES[0], 2048, limits.paths),
+                Pace::new(limits.work * SHARES[1], 256, limits.paths),
             ],
             speed: None,
             load: Load::default(),
@@ -574,14 +577,20 @@ impl Tracer {
         if let Some(sent) = slot.sent.take() {
             // the card is done with that one
             let counts = slot.counts.read::<Counts>()[0];
-            // bounces, with their shadow rays, and slow rays run side by side, so each has the part of the time that it cost
+            // Bounces, with their shadow rays, and slow rays run side by side, so nobody knows how long each took alone. When there were
+            // more slow rays than the work took, each has the part of the time that it cost, and so they keep to their shares. Else the work
+            // may take all of its time: a few slow rays cost little, but a single one can take long.
             let time = took(&work, "bounces").zip(took(&work, "shadows")).map(|(a, b)| a + b);
             let cost = [
                 counts.spent as f32 + counts.shadow_spent as f32,
                 counts.slow_spent as f32,
             ];
             let every = cost[0] + cost[1];
-            let [bounces, slow] = cost.map(|c| time.map(|t| t * c / every.max(1.0)));
+            let parts = match counts.many[2] < sent.most[1] {
+                true => SHARES,
+                false => cost.map(|c| c / every.max(1.0)),
+            };
+            let [bounces, slow] = parts.map(|part| time.map(|t| t * part));
             let all = work.times().iter().map(|t| t.1).sum::<f32>();
             self.load.works += 1;
             self.load.busy += all;

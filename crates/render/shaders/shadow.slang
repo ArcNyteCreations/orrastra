@@ -77,13 +77,9 @@ public void one_shadow<W : IWalk>(Told told, uint i)
     {
         if (!W.meet(s, a, met, stand)) break;
         if (met.thing == NONE) { waits = false; break; }
-        uint material = material_of(&s.shapes, met);
-        // clear thin glass takes all of a material's code to answer, which is what is kept out of here
-        bool all_of_it = takes_all(s.materials, material);
-        if (!all_of_it) waits = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
+        waits = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
         met = nothing(a.far);
         stand = START;
-        if (all_of_it) break;
     }
     InterlockedAdd(e.counts.shadow_spent, spent());
     if (!waits) { arrives(e, path, light); return; }
