@@ -10,10 +10,10 @@ use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use orrastra_geometry::copies::LOST;
 use orrastra_geometry::near::{Points, Triangles};
-use orrastra_geometry::{Bench, ColumnKind, Geometry, Held};
+use orrastra_geometry::{Bench, ColumnKind, Geometry, Held, Reader};
 use orrastra_store::Block;
 
-use crate::make::{More, Node, Reader, is_normal, is_there, normals};
+use crate::make::{More, Node, is_normal, is_there, normals};
 use crate::soup::{MeshPoint, NOWHERE, Soup, V3};
 use crate::{Levels, Patch};
 

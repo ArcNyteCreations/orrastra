@@ -108,6 +108,8 @@ wrong way costs a reader more than no name at all.
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
+| held, `Budget::held` | All memory that counts in the budget: blocks, shares and what is beside them | `History::marks`: a scene that is held |
+| short, `store::Short` | Why the view shows less detail: the limit, the card, or so that it stays quick | |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
