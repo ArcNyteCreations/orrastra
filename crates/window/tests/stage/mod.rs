@@ -23,7 +23,7 @@ pub struct Stage {
     pub held: [bool; 3], // Ctrl, Shift, Alt
     pub down: Vec<String>,
     pub push: [f32; 6],
-    began: Instant,
+    pub began: Instant,
     pub tree: Option<TreeUpdate>,
     readers: HashMap<u32, Tree>,
     /// Those of the window the hands are in.

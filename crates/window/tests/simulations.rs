@@ -180,7 +180,10 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         s.step(vec![]);
         longest = longest.max(began.elapsed());
         let now = shown(&s);
-        assert!(now >= before, "it went from {before} to {now}");
+        assert!(
+            now >= before || frames(&s) == [[1, LAST]],
+            "it went from {before} to {now}"
+        );
         let there = frames(&s);
         assert!(
             now <= 2 || there.first().is_some_and(|[_, to]| now <= to + 1),
@@ -188,6 +191,7 @@ fn a_simulation_is_played_changed_stopped_and_kept() {
         );
         if before < LAST / 3 && now >= LAST / 3 {
             camera.save(&mut s, "simulation-plays");
+            s.began -= Duration::from_millis(1200); // as if that picture took so long that playing is past the last frame
         }
         before = now;
         std::thread::sleep(Duration::from_millis(4));

@@ -152,11 +152,16 @@ impl Inside {
                 let gone = ((ui.input.time - since) * fps + 1e-6).floor();
                 let all = last.floor() - first + 1.0;
                 let next = first + (from - first + gone).rem_euclid(all.max(1.0));
-                let to = if self.knows_simulations() {
+                let mut to = if self.knows_simulations() {
                     self.as_far_as_simulated(next)
                 } else {
                     was
                 };
+                // after a long picture it can be past the end, but it begins again only once all is simulated
+                if to < was && next < was {
+                    let on = self.as_far_as_simulated(last.floor() + 1.0);
+                    to = if on <= last.floor() { on } else { to };
+                }
                 if to != next {
                     self.clock.plays = Some((ui.input.time, to));
                 }
