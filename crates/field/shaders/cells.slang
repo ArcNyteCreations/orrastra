@@ -79,6 +79,16 @@ Decided decide(Step* s, uint how, Bounds a, Bounds b)
     if (how == BETWEEN)
         return { true, true, { (1.0 - s.a) * a.low + s.a * b.low - s.b, (1.0 - s.a) * a.high + s.a * b.high - s.b } };
     float wide = 0.5 * max(a.high - a.low, b.high - b.low), x = 0.5 * (a.low + a.high), y = 0.5 * (b.low + b.high);
+    if (how == NEAREST)
+    {
+        // how far each is from 0 at least and at most, on either side of it
+        float v = abs(y) < abs(x) ? y : x;
+        float2 least = max(float2(a.low, b.low), -float2(a.high, b.high)), most = max(float2(a.high, b.high), -float2(a.low, b.low));
+        if (least.x > most.y) return { false, true, b };
+        if (least.y > most.x) return { true, false, a };
+        float far = min(most.x, most.y);
+        return { true, true, { max(v - wide, -far), min(v + wide, far) } };
+    }
     if (marks(seam))
     {
         float deep = 2.0 * (m + r), off = max(max(b.low, -b.high), 0.0);
@@ -126,6 +136,61 @@ Bounds bounds_out(Recipe* r, Step* fold, float3 l, float d, Bounds a)
 
 struct Kept { Range all_; uint many; };
 
+// The sheets of a smooth surface follow each other in a list, often a hundred steps of them. How far each is from a ball around `p` is told by
+// where it lies, a hundred times quicker than by the nearest place on it. That is looked for only on those that can be nearest to `p`, and on
+// those that are large beside the ball. Goes on from step `k` of the list to the last sheet, and writes to `notes` which of them matter.
+Range smooth(Recipe* r, uint first, uint many, float3 p, float d, uint* notes, inout uint k, inout uint n)
+{
+    uint from = k, best = k, begin = n;
+    // of a solid the nearest decides, on either side of it; of a thin surface the least
+    bool thin = r.steps[r.lists[first + from] & NUMBER].d > 0.0;
+    float far = 1.0e30;
+    for (; k < many; k++)
+    {
+        uint word = r.lists[first + k];
+        Step* s = r.steps + (word & NUMBER);
+        if (kind_of(s) != SHEETS) break;
+        if (k > from && (word >> 30 != AS_WRITTEN || how_of(s) != (thin ? UNION : NEAREST) || seam_of(s) != SHARP)) break;
+        float most = length(own(s, p)) + s.f;
+        if (most < far) { far = most; best = k; }
+    }
+    float v = solid<true>(r, r.steps + (r.lists[first + best] & NUMBER), p);
+    for (uint i = from; i < k; i++)
+    {
+        Step* s = r.steps + (r.lists[first + i] & NUMBER);
+        if (i == best || length(own(s, p)) - s.f > (thin ? v : abs(v))) continue;
+        float w = solid<true>(r, s, p);
+        if (thin ? w < v : abs(w) < abs(v)) v = w;
+    }
+    far = (thin ? v : abs(v)) + 2.0 * d;
+    uint first_ = n;
+    for (uint i = from; i < k; i++)
+    {
+        uint at = r.lists[first + i] & NUMBER;
+        Step* s = r.steps + at;
+        if (length(own(s, p)) - s.f > far) continue;
+        if (s.f > 2.0 * d)
+        {
+            float w = solid<true>(r, s, p);
+            if ((thin ? w : abs(w)) > far) continue;
+        }
+        if (i == best) first_ = n;
+        notes[n++] = at;
+    }
+    // their order is free, but for the one that is written to begin: a ray then looks at the nearest early, and passes most of the others
+    uint early = begin + (how_of(r.steps + notes[begin]) == BEGINS ? 1 : 0);
+    if (n - begin < k - from && early < first_)
+    {
+        uint word = notes[first_];
+        notes[first_] = notes[early];
+        notes[early] = word;
+    }
+    notes[begin] |= ALONE << 30;
+    k--;
+    Value one = plain(v, steep(SHEETS));
+    return { one.v - d * one.grows, one.v + d * one.grows, one, begin };
+}
+
 // Goes through a list for a ball around `p`, and writes to `notes` what is left of it.
 Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
 {
@@ -148,10 +213,17 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
         }
         Step* s = r.steps + i;
         uint kind = kind_of(s), how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
+        if (kind == SHEETS && how == BEGINS && as_ != OPPOSITE)
+        {
+            aside[up++] = now;
+            now = smooth(r, first, many, p, d, notes, k, n);
+            continue;
+        }
         if (kind <= JOIN)
         {
             Range other;
             if (kind == JOIN) other = aside[--up];
+            else if (is_past(s, how, p, d, how == UNION ? now.high : max(now.high, -now.low))) continue;
             else
             {
                 Value one = plain(solid<true>(r, s, p), steep(kind));
@@ -286,7 +358,7 @@ public void refine(Waiting* waiting, uint job, uint cell)
         if (as_ == TURN) continue;
         Step* s = r.steps + (word & NUMBER);
         bool begins = as_ != AS_WRITTEN || how_of(s) == BEGINS;
-        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && begins == (i == 0);
+        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != SHEETS && begins == (i == 0);
     }
     *into = { first, simple ? many | SIMPLE : many, 0.0 };
     if (many <= FEW || b.level + 1 >= LEVELS || waiting.cells >= waiting.cells_most) return;

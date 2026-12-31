@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Smooth curves and surfaces pulled by points, each with a weight (Piegl and Tiller, The NURBS Book, 1997), and how far a place
-//! is from such a surface: to its nearest point, found by Newton's method from the nearest of many samples (Ma and Hewitt 2003).
+//! is from such a surface: to its nearest point, found by Newton's method on each of the small sheets it is cut into.
 
 use anyhow::{Result, ensure};
 
@@ -13,10 +13,6 @@ type P4 = [f64; 4];
 
 /// The highest order, which is one more than the degree.
 pub const MOST_ORDER: usize = 6;
-/// Starts for Newton's method, taken from this many near samples so that they lie apart.
-const STARTS: usize = 4;
-const NEAR: usize = 48;
-const TRIES: usize = 40;
 
 /// Points in rows, those along V beside each other. The last of each point is its weight, above 0.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,26 +59,19 @@ fn span(knots: &[f64], order: usize, t: f64) -> usize {
     i.clamp(order - 1, last.max(order - 1))
 }
 
-/// How much each of the points around counts there, or how fast that changes.
-fn basis(knots: &[f64], order: usize, t: f64, span: usize, deep: usize) -> [f64; MOST_ORDER] {
+/// How much each of the points around counts there.
+fn basis(knots: &[f64], order: usize, t: f64, span: usize) -> [f64; MOST_ORDER] {
     let mut all = [0.0; MOST_ORDER];
-    all[0] = if deep >= order { 0.0 } else { 1.0 };
-    for k in 2..=order {
-        // the last steps make the derivative
-        let turned = k + deep > order;
-        let (p, low) = (k - 1, all);
+    all[0] = 1.0;
+    for p in 1..order {
+        let low = all;
         all = [0.0; MOST_ORDER];
         for j in 0..p {
             let i = span + 1 + j - p;
             let (a, b) = (knots[i], knots[i + p]);
             let w = if b > a { low[j] / (b - a) } else { 0.0 };
-            if turned {
-                all[j] -= p as f64 * w;
-                all[j + 1] += p as f64 * w;
-            } else {
-                all[j] += (b - t) * w;
-                all[j + 1] += (t - a) * w;
-            }
+            all[j] += (b - t) * w;
+            all[j + 1] += (t - a) * w;
         }
     }
     all
@@ -91,7 +80,7 @@ fn basis(knots: &[f64], order: usize, t: f64, span: usize, deep: usize) -> [f64;
 /// A point of a curve through N numbers and a weight for each point.
 pub fn curve_at<const N: usize>(points: &[([f64; N], f64)], knots: &[f64], order: usize, t: f64) -> [f64; N] {
     let s = span(knots, order, t);
-    let part = basis(knots, order, t, s, 0);
+    let part = basis(knots, order, t, s);
     let (mut all, mut weight) = ([0.0; N], 0.0);
     for (j, part) in part.iter().enumerate().take(order) {
         let (at, w) = &points[s + 1 + j - order];
@@ -218,30 +207,16 @@ impl Surface {
 #[derive(Debug)]
 pub(crate) struct Smooth {
     of: Surface,
-    /// The points times their weights, and the weights.
-    points: Vec<P4>,
     size: f64,
     low: [f64; 2],
     high: [f64; 2],
     /// Whether it goes round there and meets itself.
     round: [bool; 2],
-    /// Between two samples, at most.
-    step: [f64; 2],
-    samples: Vec<([f64; 2], P3)>,
+    /// All of it, in parts that are so little bent that the nearest place on one is quickly found. Beside each other they share the same
+    /// edge, however small either is. The card gets the same ones.
+    sheets: Vec<Sheet>,
     tree: Tree,
-    /// Farther than this from its nearest sample no place on the surface is.
-    apart: f64,
     out: f64,
-}
-
-/// A place on it, and how that changes: along U, along V, and both once more.
-struct Place {
-    at: P3,
-    u: P3,
-    v: P3,
-    uu: P3,
-    uv: P3,
-    vv: P3,
 }
 
 impl Smooth {
@@ -249,15 +224,12 @@ impl Smooth {
         let bounds = |f: fn(f64, f64) -> f64, k: usize| of.points.iter().map(|p| p[k]).reduce(f).unwrap_or(0.0);
         let size = long(std::array::from_fn(|k| bounds(f64::max, k) - bounds(f64::min, k)));
         let mut made = Smooth {
-            points: of.points.iter().map(|[x, y, z, w]| [x * w, y * w, z * w, *w]).collect(),
             size,
             low: [0, 1].map(|k| of.knots[k][of.order[k] - 1]),
             high: [0, 1].map(|k| of.knots[k][of.many[k]]),
             round: [false; 2],
-            step: [0.0; 2],
-            samples: vec![],
+            sheets: sheets(of, 1e-4 * size),
             tree: Tree::default(),
-            apart: 0.0,
             out: 1.0,
             of: of.clone(),
         };
@@ -266,53 +238,16 @@ impl Smooth {
             let off = a.iter().zip(&b).flat_map(|(a, b)| sub(*a, *b));
             off.fold(0f64, |a, x| a.max(x.abs())) <= 1e-9 * size
         });
-        // a few in each stretch between two knots, and both ends
-        let along: [Vec<f64>; 2] = [0, 1].map(|k| {
-            let mut knots: Vec<f64> = of.knots[k].iter().map(|x| x.clamp(made.low[k], made.high[k])).collect();
-            knots.dedup();
-            let per = 3 * of.order[k];
-            let parts = knots.windows(2).flat_map(|w| {
-                let (a, b) = (w[0], w[1]);
-                (0..per).map(move |i| a + (b - a) * i as f64 / per as f64)
-            });
-            parts.chain([made.high[k]]).collect()
+        let volume = made.sheets.iter().map(|sheet| {
+            let [i, j] = sheet.order.map(|order| order - 1);
+            let [a, b, c, d] = [[0, 0], [i, 0], [i, j], [0, j]].map(|[i, j]| sheet.at(i, j));
+            dot(cross(a, b), c) + dot(cross(a, c), d)
         });
-        made.step = [0, 1].map(|k| along[k].windows(2).fold(0f64, |a, w| a.max(w[1] - w[0])));
-        let wide = along[1].len();
-        let mut all = vec![];
-        for u in &along[0] {
-            for v in &along[1] {
-                all.push(([*u, *v], made.place([*u, *v], 1)));
-            }
-        }
-        let at = |i: usize, j: usize| all[i * wide + j].1.at;
-        let (mut volume, mut apart) = (0.0, 0f64);
-        for i in 0..along[0].len() - 1 {
-            for j in 0..wide - 1 {
-                let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
-                volume += dot(cross(a, b), c) + dot(cross(a, c), d);
-                apart = apart.max(long(sub(a, c))).max(long(sub(b, d)));
-            }
-        }
-        made.apart = apart;
-        if of.solid && volume < 0.0 {
+        if of.solid && volume.sum::<f64>() < 0.0 {
             made.out = -1.0;
         }
-        // Not the second edge where it meets itself, nor an edge that is one point: Newton could not tell where to go there.
-        let whole = [0, 1].map(|k| made.high[k] - made.low[k]);
-        let good = |(uv, p): &([f64; 2], Place)| {
-            (long(p.u) * whole[0]).min(long(p.v) * whole[1]) > 1e-9 * size
-                && (0..2).all(|k| !made.round[k] || uv[k] < made.high[k])
-        };
-        let some = all.iter().any(good);
-        let samples: Vec<_> = all
-            .iter()
-            .filter(|s| !some || good(s))
-            .map(|(uv, p)| (*uv, p.at))
-            .collect();
-        let boxes: Vec<_> = samples.iter().map(|(_, p)| outward(*p, *p)).collect();
+        let boxes: Vec<_> = made.sheets.iter().map(Sheet::bounds).collect();
         made.tree = Tree::new(&boxes, &|| Ok(())).expect("nothing stops it");
-        made.samples = samples;
         made
     }
 
@@ -322,170 +257,72 @@ impl Smooth {
         let all = (0..17).map(|i| {
             let mut uv = [end; 2];
             uv[other] = self.low[other] + (self.high[other] - self.low[other]) * f64::from(i) / 16.0;
-            self.place(uv, 0).at
+            self.place(uv)
         });
         all.collect()
     }
 
-    /// `deep`: how many times it is derived.
-    fn place(&self, uv: [f64; 2], deep: usize) -> Place {
+    fn place(&self, uv: [f64; 2]) -> P3 {
         let of = &self.of;
         let spans = [0, 1].map(|k| span(&of.knots[k], of.order[k], uv[k]));
-        let parts: [[[f64; MOST_ORDER]; 3]; 2] = std::array::from_fn(|k| {
-            std::array::from_fn(|d| match d <= deep {
-                true => basis(&of.knots[k], of.order[k], uv[k], spans[k], d),
-                false => [0.0; MOST_ORDER],
-            })
-        });
-        let mut all = [[0.0; 4]; 6];
-        const WHICH: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]];
-        let many = [1, 3, 6][deep];
+        let parts = [0, 1].map(|k| basis(&of.knots[k], of.order[k], uv[k], spans[k]));
+        let mut all = [0.0; 4];
         for i in 0..of.order[0] {
             let row = (spans[0] + 1 + i - of.order[0]) * of.many[1] + spans[1] + 1 - of.order[1];
-            let points = &self.points[row..][..of.order[1]];
-            // along V first
-            let mut rows = [[0.0; 4]; 3];
-            for (d, sum) in rows.iter_mut().enumerate().take(deep + 1) {
-                for (p, part) in points.iter().zip(&parts[1][d]) {
-                    (0..4).for_each(|k| sum[k] += part * p[k]);
-                }
-            }
-            for (sum, [du, dv]) in all.iter_mut().zip(WHICH).take(many) {
-                (0..4).for_each(|k| sum[k] += parts[0][du][i] * rows[dv][k]);
+            for (j, [x, y, z, w]) in of.points[row..][..of.order[1]].iter().enumerate() {
+                let part = parts[0][i] * parts[1][j] * w;
+                all = add4(all, [x * part, y * part, z * part, part]);
             }
         }
-        let w = all[0][3];
-        let three = |p: P4| [p[0], p[1], p[2]];
-        let at = scale(three(all[0]), 1.0 / w);
-        let once = |p: P4| scale(sub(three(p), scale(at, p[3])), 1.0 / w);
-        let (u, v) = (once(all[1]), once(all[2]));
-        let twice = |p: P4, a: f64, x: P3, b: f64, y: P3| {
-            let rest = add(add(scale(x, a), scale(y, b)), scale(at, p[3]));
-            scale(sub(three(p), rest), 1.0 / w)
-        };
-        let (wu, wv) = (all[1][3], all[2][3]);
-        Place {
-            at,
-            u,
-            v,
-            uu: twice(all[3], wu, u, wu, u),
-            uv: twice(all[4], wu, v, wv, u),
-            vv: twice(all[5], wv, v, wv, v),
+        [all[0], all[1], all[2]].map(|x| x / all[3])
+    }
+
+    /// Half of how thick it is. `Err` when what is inside belongs to it: then which way is out, as a sign.
+    pub fn half(&self) -> std::result::Result<f64, f64> {
+        if self.of.solid {
+            Err(self.out)
+        } else {
+            Ok(0.5 * self.of.thickness)
         }
     }
 
-    /// Kept on the surface: round again where it meets itself, else no farther than its edge.
-    fn hold(&self, uv: [f64; 2]) -> [f64; 2] {
-        std::array::from_fn(|k| match self.round[k] {
-            true => self.low[k] + (uv[k] - self.low[k]).rem_euclid(self.high[k] - self.low[k]),
-            false => uv[k].clamp(self.low[k], self.high[k]),
-        })
+    /// Its sheets, at most [`BESIDE`] that lie beside each other at a time.
+    pub fn groups(&self) -> Vec<Vec<&Sheet>> {
+        fn cut<'a>(sheets: &'a [Sheet], items: &[u32], into: &mut Vec<Vec<&'a Sheet>>) {
+            if items.len() <= BESIDE {
+                into.push(items.iter().map(|i| &sheets[*i as usize]).collect());
+                return;
+            }
+            // the tree halved them the same way
+            let (a, b) = items.split_at(items.len() / 2);
+            cut(sheets, a, into);
+            cut(sheets, b, into);
+        }
+        let mut all = Vec::new();
+        cut(&self.sheets, self.tree.items(), &mut all);
+        all
     }
 
-    fn nearest(&self, p: P3) -> (f64, [f64; 2]) {
-        // the nearest samples, sorted
-        let mut near: Vec<(f64, u32)> = Vec::with_capacity(NEAR + 1);
-        let most = |near: &Vec<(f64, u32)>| match near.get(NEAR - 1) {
-            Some(last) => last.0,
-            None => f64::INFINITY,
-        };
+    pub fn value(&self, p: P3) -> f64 {
+        // how far, and how much the sheet looks toward the place there: that of two at an edge that does so more knows its side
+        let mut best = (f64::INFINITY, 0.0);
         self.tree.search(
             f64::INFINITY,
             |low, high| beside(p, low.map(f64::from), high.map(f64::from)),
             |i, _| {
-                let far = long(sub(self.samples[i as usize].1, p));
-                if far < most(&near) {
-                    let at = near.partition_point(|(d, j)| *d < far || *d == far && *j < i);
-                    near.insert(at, (far, i));
-                    near.truncate(NEAR);
+                let (far, to) = self.sheets[i as usize].nearest(p);
+                let as_far = far < best.0 * (1.0 + 1e-9) + 1e-15;
+                if far < best.0 * (1.0 - 1e-9) - 1e-15 || as_far && to.abs() > f64::abs(best.1) {
+                    best = (far.min(best.0), to);
                 }
-                most(&near)
+                best.0 * (1.0 + 1e-9) + 1e-15
             },
         );
-        let mut best = (f64::INFINITY, [0.0; 2]);
-        for _ in 0..STARTS {
-            let Some((far, i)) = near.first().copied() else { break };
-            if far - self.apart > best.0 {
-                break; // nothing around it can be nearer
-            }
-            let uv = self.samples[i as usize].0;
-            near.retain(|(_, j)| {
-                let other = self.samples[*j as usize].0;
-                (0..2).any(|k| {
-                    let mut off = (other[k] - uv[k]).abs();
-                    if self.round[k] {
-                        off = off.min(self.high[k] - self.low[k] - off);
-                    }
-                    off > 2.5 * self.step[k]
-                })
-            });
-            let found = self.newton(p, uv);
-            if found.0 < best.0 {
-                best = found;
-            }
+        match self.half() {
+            Ok(half) => best.0 - half,
+            Err(out) if best.1 * out < 0.0 => -best.0,
+            Err(_) => best.0,
         }
-        best
-    }
-
-    fn newton(&self, p: P3, start: [f64; 2]) -> (f64, [f64; 2]) {
-        let (mut best, mut far) = (start, f64::INFINITY);
-        let (mut now, mut way, mut part) = (start, [0f64; 2], 1f64);
-        for i in 0..TRIES {
-            let s = self.place(now, 2);
-            let r = sub(s.at, p);
-            let good = dot(r, r) <= far;
-            if good {
-                (best, far, part) = (now, dot(r, r), 1.0);
-            } else {
-                part *= 0.25;
-            }
-            let moves = (0..2).any(|k| (part * way[k]).abs() > 1e-14 * (self.high[k] - self.low[k]));
-            if i > 0 && !moves {
-                break;
-            }
-            if good {
-                let (f, g) = (dot(r, s.u), dot(r, s.v));
-                let (uu, vv) = (dot(s.u, s.u), dot(s.v, s.v));
-                let bent = [uu + dot(r, s.uu), dot(s.u, s.v) + dot(r, s.uv), vv + dot(r, s.vv)];
-                let [a, b, c] = uphill(bent, uu, vv);
-                // an edge it would leave through holds that one, and the other still moves
-                let stop: [bool; 2] = std::array::from_fn(|k| {
-                    let h = [f, g][k];
-                    !self.round[k] && (now[k] <= self.low[k] && h > 0.0 || now[k] >= self.high[k] && h < 0.0)
-                });
-                let all = a * c - b * b;
-                let u = if stop[1] { -f / a } else { -(c * f - b * g) / all };
-                let v = if stop[0] { -g / c } else { -(a * g - b * f) / all };
-                let to = [u, v];
-                way = std::array::from_fn(|k| match stop[k] {
-                    true => 0.0,
-                    false => to[k].clamp(-2.0 * self.step[k], 2.0 * self.step[k]),
-                });
-            }
-            now = self.hold([0, 1].map(|k| best[k] + part * way[k]));
-        }
-        (far.sqrt(), best)
-    }
-
-    /// Which way is out. From four places around, so there is one at a pole and at a crease too.
-    fn normal(&self, uv: [f64; 2]) -> P3 {
-        let mut all = [0.0; 3];
-        for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-            let e = [0, 1].map(|k| 1e-5 * (self.high[k] - self.low[k]));
-            let s = self.place(self.hold([uv[0] + a * e[0], uv[1] + b * e[1]]), 1);
-            let n = cross(s.u, s.v);
-            let long = long(n);
-            all = add(all, scale(n, if long > 0.0 { 1.0 / long } else { 1.0 }));
-        }
-        scale(all, self.out)
-    }
-
-    pub fn value(&self, p: P3) -> f64 {
-        let (mut far, uv) = self.nearest(p);
-        if self.of.solid && dot(sub(p, self.place(uv, 0).at), self.normal(uv)) < 0.0 {
-            far = -far;
-        }
-        far - 0.5 * self.of.thickness
     }
 
     /// It lies within its points, and so within their box.
@@ -498,22 +335,344 @@ impl Smooth {
     }
 }
 
-/// Second derivatives with every bend downward turned up, so that a step by them always goes down and leaves a saddle or a ridge
-/// quickly (Dauphin and others, 2014). `uu` and `vv` are the squared lengths of the first ones: bends are judged by the meter.
-fn uphill([a, b, c]: [f64; 3], uu: f64, vv: f64) -> [f64; 3] {
-    let least = 1e-9 * (uu + vv) + 1e-300;
-    let (u, v) = ((uu + least).sqrt(), (vv + least).sqrt());
-    let (x, y, z) = (a / (u * u), b / (u * v), c / (v * v));
-    let half = 0.5 * (x - z);
-    let (m, h) = (0.5 * (x + z), (half * half + y * y).sqrt());
-    let (high, low) = ((m + h).abs().max(1e-9), (m - h).abs().max(1e-9));
-    let (p, q) = if m - h > 1e-9 {
-        (1.0, 0.0)
-    } else if h > 0.0 {
-        let p = (high - low) / (2.0 * h);
-        (p, high - p * (m + h))
-    } else {
-        (0.0, high)
+fn add4(a: P4, b: P4) -> P4 {
+    std::array::from_fn(|k| a[k] + b[k])
+}
+
+/// A surface in sheets of which none is bent much. What is smaller than `least` is never cut.
+fn sheets(of: &Surface, least: f64) -> Vec<Sheet> {
+    let stretches = |k: usize| {
+        let knots = &of.knots[k];
+        (of.order[k] - 1..of.many[k]).filter(move |i| knots[i + 1] > knots[*i])
     };
-    [(p * x + q) * u * u, p * y * u * v, (p * z + q) * v * v]
+    let mut all = vec![];
+    for i in stretches(0) {
+        for j in stretches(1) {
+            let [first, second] = [i + 1 - of.order[0], j + 1 - of.order[1]];
+            let rows = (0..of.order[0]).map(|r| {
+                let row = &of.points[(first + r) * of.many[1] + second..][..of.order[1]];
+                let row: Vec<P4> = row.iter().map(|[x, y, z, w]| [x * w, y * w, z * w, *w]).collect();
+                between_knots(&row, &of.knots[1], j)
+            });
+            let rows: Vec<Vec<P4>> = rows.collect();
+            let columns = (0..of.order[1]).map(|c| {
+                let column: Vec<P4> = rows.iter().map(|row| row[c]).collect();
+                between_knots(&column, &of.knots[0], i)
+            });
+            let columns: Vec<Vec<P4>> = columns.collect();
+            let points = (0..of.order[0]).flat_map(|r| columns.iter().map(move |column| column[r]));
+            let mut left = vec![Sheet {
+                points: points.collect(),
+                order: of.order,
+            }];
+            while let Some(sheet) = left.pop() {
+                match sheet.bent(least) {
+                    Some(k) => left.extend(sheet.halves(k)),
+                    None => all.push(sheet),
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Part of a surface between two knots each way: points times their weights, and the weights (a Bezier patch). It begins and ends on those at
+/// its corners. Rows as in [`Surface`].
+#[derive(Clone, Debug)]
+pub(crate) struct Sheet {
+    pub points: Vec<P4>,
+    pub order: [usize; 2],
+}
+
+/// So far, as part of its length, a sheet may be from being flat and evenly laid out.
+const BENT: f64 = 0.25;
+/// So many sheets are one step on the card, at most: it looks through these one by one.
+const BESIDE: usize = 16;
+
+impl Sheet {
+    fn at(&self, i: usize, j: usize) -> P3 {
+        let [x, y, z, w] = self.points[i * self.order[1] + j];
+        [x / w, y / w, z / w]
+    }
+
+    /// Along which side it has to be cut in half, if it is bent too much. What is smaller than `least` is never cut.
+    fn bent(&self, least: f64) -> Option<usize> {
+        let off = [0, 1].map(|k| {
+            let (many, across) = (self.order[k], self.order[1 - k]);
+            let at = |i: usize, row: usize| if k == 0 { self.at(i, row) } else { self.at(row, i) };
+            let (mut wide, mut off) = (0f64, 0f64);
+            for row in 0..across {
+                let [a, b] = [at(0, row), at(many - 1, row)];
+                wide = wide.max((1..many).map(|i| long(sub(at(i, row), at(i - 1, row)))).sum());
+                // points with more weight pull it to themselves
+                let weight = |i: usize| self.points[if k == 0 { i * across + row } else { row * many + i }][3];
+                let (w, v) = (weight(0), weight(many - 1));
+                off = off.max(0.5 * long(sub(b, a)) * (w - v).abs() / (w + v));
+                for i in 1..many - 1 {
+                    let even = add(a, scale(sub(b, a), i as f64 / (many - 1) as f64));
+                    off = off.max(long(sub(at(i, row), even)));
+                }
+            }
+            // the sides it begins and ends on, where they go different ways
+            let [one, other] = [0, many - 1].map(|i| sub(at(i, across - 1), at(i, 0)));
+            let (a, b) = (long(one), long(other));
+            let twist = if a.min(b) > least {
+                long(sub(scale(one, 1.0 / a), scale(other, 1.0 / b)))
+            } else {
+                0.0
+            };
+            if wide <= least {
+                0.0
+            } else {
+                (off / wide).max(0.25 * twist)
+            }
+        });
+        let k = usize::from(off[1] > off[0]);
+        (off[k] > BENT).then_some(k)
+    }
+
+    /// It lies within its points, and so within their box.
+    fn bounds(&self) -> [crate::V3; 2] {
+        let end = |f: fn(f64, f64) -> f64, k: usize| {
+            self.points
+                .iter()
+                .map(|p| p[k] / p[3])
+                .reduce(f)
+                .expect("it has points")
+        };
+        outward(
+            std::array::from_fn(|k| end(f64::min, k)),
+            std::array::from_fn(|k| end(f64::max, k)),
+        )
+    }
+
+    fn place(&self, t: [f64; 2], from: P3) -> OnSheet {
+        let [us, vs] = [0, 1].map(|k| parts_at(self.order[k], t[k]));
+        // by how often it is derived along U and V
+        const WHICH: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]];
+        let mut all = [[0.0; 4]; 6];
+        for (points, u) in self.points.chunks(self.order[1]).zip(&us) {
+            let mut rows = [[0.0; 4]; 3];
+            for (d, row) in rows.iter_mut().enumerate() {
+                for (p, v) in points.iter().zip(&vs) {
+                    *row = add4(*row, p.map(|x| x * v[d]));
+                }
+            }
+            for (sum, [du, dv]) in all.iter_mut().zip(WHICH) {
+                *sum = add4(*sum, rows[dv].map(|x| x * u[du]));
+            }
+        }
+        // the points come times their weights
+        let over = 1.0 / all[0][3];
+        let w = all.map(|p| p[3]);
+        let p = all.map(|p| [p[0], p[1], p[2]]);
+        let at = scale(p[0], over);
+        let less =
+            |k: usize, by: &[(P3, f64)]| scale(by.iter().fold(p[k], |all, (a, w)| sub(all, scale(*a, *w))), over);
+        let (u, v) = (less(1, &[(at, w[1])]), less(2, &[(at, w[2])]));
+        OnSheet {
+            to: sub(from, at),
+            u,
+            v,
+            uu: less(3, &[(u, 2.0 * w[1]), (at, w[3])]),
+            uv: less(4, &[(u, w[2]), (v, w[1]), (at, w[4])]),
+            vv: less(5, &[(v, 2.0 * w[2]), (at, w[5])]),
+        }
+    }
+
+    /// How far a place is from it. And how much it faces that where it is nearest, below 0 from behind: 1 is straight. The same as `sheet` in
+    /// shaders/recipe.slang.
+    fn nearest(&self, p: P3) -> (f64, f64) {
+        const GOES: usize = 24;
+        let [i, j] = self.order.map(|order| order - 1);
+        let to_corner = |on: [usize; 2]| long(sub(p, self.at(on[0] * i, on[1] * j)));
+        let corner = [[0, 0], [1, 0], [0, 1], [1, 1]]
+            .into_iter()
+            .min_by(|a, b| to_corner(*a).total_cmp(&to_corner(*b)))
+            .expect("there are four");
+        let (mut t, mut best, mut way, mut part) = ([0.5; 2], [0.5; 2], [0.0; 2], 1.0);
+        let (mut far, mut to, mut up) = (f64::INFINITY, [0.0; 3], [0.0; 3]);
+        for go in 1..=GOES {
+            let on = self.place(t, p);
+            let now = long(on.to);
+            if now <= far {
+                (far, best, to, up) = (now, t, on.to, cross(on.u, on.v));
+                (way, part) = (on.downhill(t), 1.0);
+            } else {
+                part *= 0.25;
+            }
+            t = [0, 1].map(|k| (best[k] + part * way[k]).clamp(0.0, 1.0));
+            if go < GOES && (0..2).any(|k| (t[k] - best[k]).abs() >= 1e-12) {
+                continue;
+            }
+            // from the hollow side a sheet can have several places that are nearer than all beside them
+            if go < GOES && to_corner(corner) < far * (1.0 - 1e-9) {
+                t = corner.map(|x| x as f64);
+                continue;
+            }
+            // where all of an edge is one point there is no way up: a little beside it there is
+            if long(up) <= 1e-3 * (dot(on.u, on.u) + dot(on.v, on.v)) {
+                let on = self.place(best.map(|t| t + 0.01 * (0.5 - t)), p);
+                up = cross(on.u, on.v);
+            }
+            break;
+        }
+        (far, dot(to, up) / (far * long(up)).max(1e-300))
+    }
+
+    /// The middle of its points, and how far it is from there at most: a part of a surface lies between its points.
+    pub fn ball(&self) -> (P3, f64) {
+        let all = || self.points.iter().map(|[x, y, z, w]| [x / w, y / w, z / w]);
+        let middle = scale(all().fold([0.0; 3], add), 1.0 / self.points.len() as f64);
+        (middle, all().map(|p| long(sub(p, middle))).fold(0.0, f64::max))
+    }
+
+    fn halves(&self, k: usize) -> [Sheet; 2] {
+        let mut two = [self.clone(), self.clone()];
+        let [rows, columns] = self.order;
+        let (many, across) = (self.order[k], self.order[1 - k]);
+        let place = |i: usize, row: usize| if k == 0 { i * columns + row } else { row * columns + i };
+        debug_assert_eq!(rows * columns, self.points.len());
+        for row in 0..across {
+            let mut now: Vec<P4> = (0..many).map(|i| self.points[place(i, row)]).collect();
+            for done in 0..many {
+                two[0].points[place(done, row)] = now[0];
+                two[1].points[place(many - 1 - done, row)] = now[many - 1 - done];
+                for i in 0..many - 1 - done {
+                    now[i] = std::array::from_fn(|c| 0.5 * (now[i][c] + now[i + 1][c]));
+                }
+            }
+        }
+        two
+    }
+}
+
+/// The points of a curve between the knots `i` and `i + 1` alone, from those of the curve that count there (Ramshaw's blossoms).
+fn between_knots(points: &[P4], knots: &[f64], i: usize) -> Vec<P4> {
+    let p = points.len() - 1;
+    let one = |second: usize| {
+        let mut now = points.to_vec();
+        for r in 1..=p {
+            let t = knots[if r <= second { i + 1 } else { i }];
+            for j in (r..=p).rev() {
+                let (a, b) = (knots[i + j - p], knots[i + j + 1 - r]);
+                let by = (t - a) / (b - a);
+                now[j] = std::array::from_fn(|c| (1.0 - by) * now[j - 1][c] + by * now[j][c]);
+            }
+        }
+        now[p]
+    };
+    (0..=p).map(one).collect()
+}
+
+/// How much each of the points along one side of a sheet counts, and how that changes once and twice.
+fn parts_at(order: usize, t: f64) -> [[f64; 3]; MOST_ORDER] {
+    let mut all = [[0.0; 3]; MOST_ORDER];
+    all[0][0] = 1.0;
+    for k in 1..order {
+        for j in (0..=k).rev() {
+            let a = if j < k { all[j] } else { [0.0; 3] };
+            let b = if j > 0 { all[j - 1] } else { [0.0; 3] };
+            let by = sub(b, a);
+            all[j] = add(add(a, scale(by, t)), [0.0, by[0], 2.0 * by[1]]);
+        }
+    }
+    all
+}
+
+/// A place on a sheet: from there to somewhere, and how it changes along U, along V, and both once more.
+struct OnSheet {
+    to: P3,
+    u: P3,
+    v: P3,
+    uu: P3,
+    uv: P3,
+    vv: P3,
+}
+
+impl OnSheet {
+    /// A step to where it is nearer, by Newton's method, no farther than to the next edge. Every bend downward is turned up, so it always
+    /// goes down and leaves a saddle or a ridge quickly (Dauphin and others, 2014).
+    fn downhill(&self, t: [f64; 2]) -> [f64; 2] {
+        const EDGE: f64 = 1e-9;
+        let (uu, vv) = (dot(self.u, self.u), dot(self.v, self.v));
+        let least = 1e-12 * (uu + vv) + 1e-300;
+        let one = [(uu + least).sqrt(), (vv + least).sqrt()]; // bends are judged by the meter
+        let slope = [-dot(self.to, self.u) / one[0], -dot(self.to, self.v) / one[1]];
+        let x = (uu - dot(self.to, self.uu)) / (one[0] * one[0]);
+        let z = (vv - dot(self.to, self.vv)) / (one[1] * one[1]);
+        let y = (dot(self.u, self.v) - dot(self.to, self.uv)) / (one[0] * one[1]);
+        let half = 0.5 * (x - z);
+        let (m, h) = (0.5 * (x + z), (half * half + y * y).sqrt());
+        let (high, low) = ((m + h).abs().max(1e-6), (m - h).abs().max(1e-6));
+        let (p, q) = if m - h > 1e-6 {
+            (1.0, 0.0)
+        } else if h > 0.0 {
+            let p = (high - low) / (2.0 * h);
+            (p, high - p * (m + h))
+        } else {
+            (0.0, high)
+        };
+        let (x, y, z) = (p * x + q, p * y, p * z + q);
+        let all = (x * z - y * y).max(1e-12);
+        let mut way = [
+            -(z * slope[0] - y * slope[1]) / all,
+            -(x * slope[1] - y * slope[0]) / all,
+        ];
+        // an edge that the way down leads out of holds it, and it still moves along that. If none does, one that this way leaves through
+        let leaves = |by: [f64; 2]| [0, 1].map(|k| t[k] <= EDGE && by[k] < 0.0 || t[k] >= 1.0 - EDGE && by[k] > 0.0);
+        let mut stops = leaves(slope.map(|x| -x));
+        if stops == [false; 2] {
+            stops = leaves(way);
+        }
+        if stops[1] {
+            way[0] = -slope[0] / x;
+        }
+        if stops[0] {
+            way[1] = -slope[1] / z;
+        }
+        let way = [0, 1].map(|k| if stops[k] { 0.0 } else { way[k] / one[k] });
+        // beyond the next edge it may go uphill
+        let room = [0, 1].map(|k| match way[k] {
+            0.0 => f64::INFINITY,
+            by if by > 0.0 => (1.0 - t[k]) / by,
+            by => t[k] / -by,
+        });
+        way.map(|by| by * room[0].min(room[1]).min(1.0))
+    }
+}
+
+/// Beside a crease and off the corners of a surface too, no point of it is nearer than its value says, and one is that near.
+#[test]
+fn its_value_is_how_far_its_nearest_point_is() {
+    let mut roll = 1u64;
+    let mut some = |far: f64| {
+        roll = roll
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        far * ((roll >> 33) as f64 / f64::from(1u32 << 30) - 1.0)
+    };
+    for order in [[2, 2], [2, 4], [3, 3], [6, 4]] {
+        let mut of = Surface::sheet([2.0; 2], [7, 6]);
+        for p in &mut of.points {
+            p[2] = some(0.4);
+            p[3] = 1.2 + some(0.8);
+        }
+        of.order = order;
+        of.knots = [0, 1].map(|k| end_knots(of.many[k], order[k]));
+        let made = Smooth::new(&of);
+        let all: Vec<P3> = (0..201 * 201)
+            .map(|i| made.place([i % 201, i / 201].map(|i| f64::from(i) / 200.0)))
+            .collect();
+        let mut worst = 0f64;
+        for _ in 0..500 {
+            let p = [0; 3].map(|_| some(1.5));
+            let far = all.iter().map(|q| long(sub(p, *q))).fold(f64::INFINITY, f64::min);
+            let v = made.value(p);
+            // one of several places that are nearer than all beside them may be missed, if it is hardly farther
+            worst = worst.max(v / far);
+            assert!(v > far - 0.02, "{v} for {far} at {p:?} of order {order:?}");
+        }
+        assert!(worst < 1.01, "{worst} times too far for order {order:?}");
+    }
 }

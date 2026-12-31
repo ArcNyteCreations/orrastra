@@ -1418,7 +1418,8 @@ fn things_go_to_the_engine_with_their_materials() {
     add("steel", "field_material", &[("material", "steel".into())]);
     add("both", "field_boolean", &[("mode", "union".into())]);
     // a cut or a bend of a steel box and what the engine has no steps for is one mesh, and the box is not there a second time
-    add("smooth", "field_nurbs_surface", &[]);
+    add("block", "field_box", &[]);
+    add("rounded", "field_filter", &[]);
     add("mixed", "field_boolean", &[("mode", "union".into())]);
     add(
         "cutter",
@@ -1435,7 +1436,8 @@ fn things_go_to_the_engine_with_their_materials() {
         ("left", "steel", "field"),
         ("steel", "both", "a"),
         ("right", "both", "b"),
-        ("smooth", "mixed", "a"),
+        ("block", "rounded", "field"),
+        ("rounded", "mixed", "a"),
         ("steel", "mixed", "b"),
         ("mixed", "cut", "a"),
         ("cutter", "cut", "b"),

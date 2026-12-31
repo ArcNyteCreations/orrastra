@@ -311,7 +311,7 @@ fn chance_shape(number: u64) -> Arc<Shape> {
         let deep = dice.of(4);
         dice.recipe(deep)
     });
-    // some have a smooth surface, which has no steps
+    // some need too much room
     all.into_iter()
         .find(|recipe| Written::all(&Gauge::new(recipe)).1.is_empty())
         .unwrap()
@@ -544,6 +544,30 @@ fn ten_thousand_steps_are_met() {
         trials::part(500, 0.01),
     ];
     let (asked, bad) = compare(&mut bench, &parts, 300, &mut Dice(7));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Smooth surfaces are met where they are, from points of any degree and weight, also where they have an edge.
+#[test]
+fn smooth_surfaces_are_met() {
+    use orrastra_field::nurbs::{Surface, end_knots};
+    let mut dice = Dice(21);
+    let mut all = vec![Surface::sphere(1.0), Surface::torus(0.8, 0.3)];
+    for order in [[2, 2], [2, 3], [3, 4], [5, 6]] {
+        let mut sheet = Surface::sheet([2.0; 2], [7, 7]);
+        for p in &mut sheet.points {
+            p[2] = dice.roll(-0.3, 0.3);
+            p[3] = dice.roll(0.5, 2.0);
+        }
+        sheet.order = order;
+        sheet.knots = order.map(|order| end_knots(7, order));
+        sheet.thickness = 0.02;
+        all.push(sheet);
+    }
+    let shapes: Vec<_> = all.into_iter().map(|s| dice::shape(ShapeKind::Surface(s))).collect();
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut dice);
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }
