@@ -250,6 +250,25 @@ impl Inside {
         if look.names {
             self.names(ui, i, area, free, camera, parts);
         }
+        if self.look.only_origins {
+            const LONG: f64 = 34.0; // points
+            let mut at_time = orrastra_nodes::places(scene, self.time());
+            for id in self.now.picked.iter().take(LABELS) {
+                let turn = at_time.frame(id).and_then(|frame| frame.apart()).map(|apart| apart.0);
+                let (Some(at), Some(turn)) = (origin(id), turn) else {
+                    continue;
+                };
+                let long = LONG * 2.0 / f64::from(area.h.max(1.0)) * camera.half_at(at);
+                for (axis, color) in [X, Y, Z].into_iter().enumerate() {
+                    line(
+                        ui,
+                        [at, std::array::from_fn(|i| at[i] + turn[i][axis] * long)],
+                        2.0,
+                        color,
+                    );
+                }
+            }
+        }
         for id in self.now.picked.iter().take(MOST) {
             let Some(at) = origin(id) else { continue };
             let active = self.now.active.as_ref() == Some(id);

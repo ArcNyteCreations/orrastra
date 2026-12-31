@@ -15,6 +15,7 @@ use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot};
 use crate::list::List;
 use crate::nodes::Nodes;
 use crate::side::SettingsSheet;
+use crate::steps::StepList;
 
 /// How much an editor leaves free at the left of its first line, where the panel's button is.
 pub const LEAD: f32 = 40.0;
@@ -30,6 +31,7 @@ pub struct Kept {
     pub nodes: Nodes,
     list: List,
     sheet: SettingsSheet,
+    steps: StepList,
     pin: Option<Pin>,
 }
 
@@ -144,6 +146,7 @@ pub fn title(editor: Editor) -> &'static str {
         Editor::View => "3D View",
         Editor::Objects => "Objects",
         Editor::Settings => "Settings",
+        Editor::Steps => "Steps",
         Editor::Nodes => "Node Editor",
         Editor::Python => "Python",
         Editor::Addons => "Add-ons",
@@ -156,6 +159,7 @@ fn icon(editor: Editor) -> &'static str {
         Editor::View => "view3d",
         Editor::Objects => "outliner",
         Editor::Settings => "properties",
+        Editor::Steps => "collapsemenu",
         Editor::Nodes => "nodetree",
         Editor::Python => "console",
         Editor::Addons => "add",
@@ -243,6 +247,7 @@ impl Inside {
         std::mem::swap(&mut self.nodes, &mut kept.nodes);
         std::mem::swap(&mut self.list, &mut kept.list);
         std::mem::swap(&mut self.sheet, &mut kept.sheet);
+        std::mem::swap(&mut self.steps, &mut kept.steps);
         std::mem::swap(&mut self.pin, &mut kept.pin);
     }
 
@@ -296,6 +301,7 @@ impl Inside {
                 Editor::View => self.view(ui, panel.id, r),
                 Editor::Objects => self.scene_list(ui, r),
                 Editor::Settings => self.settings(ui, r),
+                Editor::Steps => self.step_list(ui, r),
                 Editor::Nodes => self.node_editor(ui, r),
                 Editor::Python => self.python(ui, r),
                 Editor::Addons => self.addons(ui, r),
@@ -666,6 +672,7 @@ impl Inside {
             nodes: kept.nodes.alike(),
             list: List::like(&self.layout.list),
             sheet: SettingsSheet::default(),
+            steps: StepList::default(),
             pin: kept.pin.clone(),
         };
         self.kept.insert(new, kept);
@@ -901,6 +908,7 @@ impl Inside {
         let colors = |colors: Colors| Some(*self.chosen.text("colors") == *colors.name());
         match id {
             "toggle_sidebar" => Some(self.layout.shows(Editor::Objects) || self.layout.shows(Editor::Settings)),
+            "toggle_steps" => of(Editor::Steps),
             "toggle_nodes" => of(Editor::Nodes),
             "toggle_python" => of(Editor::Python),
             "toggle_addons" => of(Editor::Addons),
@@ -908,6 +916,7 @@ impl Inside {
             "panel_view" => here(Editor::View),
             "panel_objects" => here(Editor::Objects),
             "panel_settings" => here(Editor::Settings),
+            "panel_steps" => here(Editor::Steps),
             "panel_nodes" => here(Editor::Nodes),
             "panel_python" => here(Editor::Python),
             "panel_addons" => here(Editor::Addons),

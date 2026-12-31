@@ -3,6 +3,7 @@
 
 mod between;
 mod curves;
+mod cut;
 mod deforms;
 mod edges;
 mod filter;
@@ -71,6 +72,10 @@ fn points_need(call: &Call) -> Result<u64> {
 pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
+    NodeCode {
+        version: 1,
+        ..quick("cut", cut::cut)
+    },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),

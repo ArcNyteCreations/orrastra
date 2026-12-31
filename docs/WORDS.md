@@ -54,6 +54,9 @@ wrong way costs a reader more than no name at all.
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
 | tool, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag` | A command, which people also find among the tools |
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
+| cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
+| outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
+| stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
@@ -179,7 +182,7 @@ wrong way costs a reader more than no name at all.
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
-| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons, AI | The panel itself |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, steps, nodes, Python, add-ons, AI | The panel itself |
 | area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
@@ -216,6 +219,7 @@ wrong way costs a reader more than no name at all.
 | `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
 | `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
+| `core::Steps`, `StepRow`, `Chain` | The nodes below a shape as a list, first to last; one line of it; steps that are done one after the other |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Folders` | Where Orrastra keeps what belongs to the person and to this PC |
 | `core::journal::Journal`, `Moment` | The thread that writes the session; how the scene and its history stand after one step |
@@ -300,6 +304,7 @@ wrong way costs a reader more than no name at all.
 | `window::Same`, `Named` | Which settings differ among all that is picked; the objects whose name has something in it. Both from jobs |
 | `view::Small`, `small()` | A small picture of what one node made, for its card. Made without the graphics card |
 | `view::Mesh` | Triangles as the card gets them, and what a ray meets of them. Not kept in the scene: that is `geometry::Geometry` |
+| `window::StepList`, `Made` | What one step list remembers; the steps of the active object, for all lists, and the one that made what was clicked on |
 | `window::Nodes`, `Hit`, `Grab`, `Carry`, `Pull` | The node editor as it stands; what is under the mouse, and what it holds: cards, or the end of a wire |
 | `window::Canvases` | What all node editors share, and the scene with its node on show |
 | `window::Infos`, `Pictures`, `Drawn` | What the cards tell about results; their small pictures; the canvas as it looks from far away |

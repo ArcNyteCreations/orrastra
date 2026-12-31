@@ -327,7 +327,8 @@ impl Inside {
             .as_ref()
             .map_or(self.now.active.as_ref(), |p| p.object.as_ref());
         let object = object.and_then(|a| scene.objects().full(a));
-        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
+        let is_step = self.pin.is_none() && self.is_at_step();
+        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref() || is_step);
         let object = object.map(|(id, _)| id.clone());
         (object.is_some() || node.is_some()).then_some((object, node))
     }
@@ -381,6 +382,9 @@ impl Inside {
         let many = object.is_some() && self.many();
         let more = match object {
             _ if pin.is_some() => String::new(),
+            Some((_, o)) if !many && node.is_some() && o.node() != node.as_ref() => {
+                node.as_ref().map_or(String::new(), |n| scene.title(n))
+            }
             Some(_) if many => {
                 let same = self.same.get();
                 let hidden = match same.hidden {
@@ -504,7 +508,15 @@ impl Inside {
             let text = "Right-click a setting inside this group to show it here and on its card";
             lines.all.push(Line::Note(text.into()));
         }
-        let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
+        // a step of it that is picked comes first of all, whatever comes after it
+        let last = object.filter(|_| node.is_some()).and_then(|(_, o)| o.node().cloned());
+        let step = node.clone().filter(|n| last.as_ref().is_some_and(|last| last != n));
+        let mut steps = last.or(node).map_or(vec![], |n| scene.steps(&n, STEPS));
+        let has_more = steps.len() == STEPS;
+        if let Some(step) = &step {
+            steps.retain(|s| s != step);
+            steps.insert(0, step.clone());
+        }
         let title = |step: &Name| {
             let copy = scene.nodes().get(step).filter(|n| *n.kind == *CHANGE_COPY);
             let copy = copy
@@ -572,8 +584,12 @@ impl Inside {
             if lines.all.len() > before {
                 lines.all.push(Line::Gap);
             }
+            if i == 0 && step.is_some() {
+                let own = lines.all.split_off(before);
+                lines.all.splice(0..0, own);
+            }
         }
-        if steps.len() == STEPS {
+        if has_more {
             lines
                 .all
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
@@ -1666,6 +1682,21 @@ impl Inside {
                 }
             }
             Kind::Object => self.object_field(ui, id, row, of, s, now, label, differs(0)),
+            Kind::Parts => {
+                let none = row.cut_right(24.0);
+                let any = now.list().is_some_and(|l| !l.is_empty());
+                if any && ui.tool(id.and("none"), none, "cancel", "Clear\nNo part", false, None) {
+                    self.set(of, mine, Value::List([].into()), "set", None, all);
+                }
+                ui.framed(row, t::PANEL, t::EDGE, t::RADIUS);
+                let (text, color) = match any {
+                    _ if differs(0) => ("differs".into(), t::TEXT_OFF),
+                    true => (self.words_for(s, now), t::VALUE),
+                    false => ("None".into(), t::TEXT_OFF),
+                };
+                ui.label(row.shrink(8.0, 0.0), &text, Face::Plain, t::BODY, color);
+                ui.say(id, Role::Label, label, row, |n| n.set_value(text));
+            }
             _ => {
                 // Text, and what has no field of its own yet: as it is written in the file.
                 let written = if differs(0) {
@@ -1710,6 +1741,17 @@ impl Inside {
     /// A value as text, to read and to copy.
     fn words_for(&self, s: &Setting, now: &Value) -> String {
         match now {
+            Value::List(all) if matches!(s.kind, Kind::Parts) => {
+                // "1 face", "2 points, 3 edges"
+                let kind = |v: &Value| v.map().and_then(|m| m.text("kind")).map_or("part", |k| &**k).to_owned();
+                let kinds: Vec<String> = all.iter().map(kind).collect();
+                let many = |what: &str| kinds.iter().filter(|k| *k == what).count();
+                let each = ["point", "edge", "face", "part"].map(|what| (many(what), what));
+                let each = each.into_iter().filter(|(many, _)| *many > 0);
+                each.map(|(many, what)| counted(many, what))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
             Value::Text(object) if matches!(s.kind, Kind::Object) => self.now.scene.label(object).to_string(),
             Value::Text(text) => text.to_string(),
             Value::Bool(on) => if *on { "On" } else { "Off" }.into(),
@@ -2272,7 +2314,7 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
 }
 
 /// A number, or several, with every digit and the unit.
-fn exact(value: &Value, unit: Unit) -> String {
+pub(crate) fn exact(value: &Value, unit: Unit) -> String {
     let whole = Range {
         min: f64::NEG_INFINITY,
         max: f64::INFINITY,

@@ -22,8 +22,10 @@ pub struct Anchor {
     pub on: usize,
     /// In the own axes of that solid.
     pub rest: [f64; 3],
-    /// In the shape's space, when it was written: only to show where it was.
+    /// In the shape's space, when it was written: to show where it was, and for what hangs on it to go along from there.
     pub at: [f64; 3],
+    /// Where the own X, Y and Z of that solid pointed then. Only what hangs on it needs them.
+    pub axes: Option<[[f64; 3]; 3]>,
 }
 
 impl Anchor {
@@ -50,6 +52,9 @@ impl Anchor {
         }
         all.set("rest", self.rest.into());
         all.set("at", self.at.into());
+        if let Some(axes) = self.axes {
+            all.set("axes", Value::List(axes.map(Value::from).to_vec().into()));
+        }
         Value::Map(all)
     }
 
@@ -84,7 +89,20 @@ impl Anchor {
                 .filter(|v: &[f64; 3]| v.iter().all(|x| x.is_finite()))
                 .with_context(|| format!("The {id} of a part is three numbers")),
         };
+        let axes = match all.get("axes") {
+            None => None,
+            Some(axes) => {
+                let three: Option<Vec<[f64; 3]>> = axes.list().and_then(|l| l.iter().map(Value::numbers).collect());
+                let three = three.and_then(|l| <[[f64; 3]; 3]>::try_from(l).ok());
+                Some(
+                    three
+                        .filter(|v| v.iter().flatten().all(|x| x.is_finite()))
+                        .context("The axes of a part are three times three numbers")?,
+                )
+            }
+        };
         Ok(Anchor {
+            axes,
             object: all.text("object").cloned(),
             on: of.iter().position(|f| *f == on).expect("it is one of them"),
             handle: Handle { kind, of },

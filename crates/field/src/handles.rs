@@ -7,11 +7,12 @@
 
 mod net;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
+use crate::hang::Stand;
 use crate::leaf::area;
 use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -114,6 +115,12 @@ impl Course {
     pub fn is_straight(&self) -> bool {
         self.ends.is_some() && self.center.is_none() && self.line.len() == 2
     }
+
+    /// Of a circle, or a part of one: two ways from its center to places on it, not along each other.
+    pub fn arms(&self) -> Option<[P3; 2]> {
+        let center = self.center?;
+        Some([0, self.line.len() / 3].map(|i| sub(self.line[i], center)))
+    }
 }
 
 /// What a name comes to in a shape.
@@ -144,7 +151,7 @@ struct Side {
 }
 
 /// Asks the sharp shape for one answer.
-struct Finder<'a> {
+pub(crate) struct Finder<'a> {
     of: &'a Gauge,
     probe: Probe<'a>,
     /// What counts as here and what as beside it.
@@ -236,13 +243,7 @@ impl Twin {
     }
 
     fn finder(&self, fine: f64) -> Finder<'_> {
-        let of = self.sharp.as_ref().unwrap_or(&self.real);
-        Finder {
-            of,
-            probe: of.probe(),
-            fine: fine.max(1e-9 * of.long()),
-            asked: Cell::new(0),
-        }
+        Finder::new(self.sharp.as_ref().unwrap_or(&self.real), fine)
     }
 
     /// What a hand can grab within `reach` pixels of a pixel, the likeliest first: points, then edges, then the face right there.
@@ -466,7 +467,7 @@ impl Twin {
         }
         let mut all: Vec<(f64, P3, Option<Reached>)> = vec![];
         for (route, set) in sets {
-            let Some(start) = route.and_then(|route| find.forth(&route, rest)) else {
+            let Some(start) = route.and_then(|route| find.forth(&route, rest, None)) else {
                 continue;
             };
             let sides: Vec<&Side> = set.iter().collect();
@@ -663,17 +664,44 @@ impl Twin {
     /// is round, or something was joined on there.
     pub fn middle(&self, face: &Reached) -> Option<P3> {
         let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
-        let find = Finder {
-            of: &self.real,
-            probe: self.real.probe(),
-            fine: 1e-6 * self.real.long(),
-            asked: Cell::new(0),
-        };
+        let find = Finder::new(&self.real, 1e-6 * self.real.long());
         let own = self.real.leaf(&side.route).middle(side.side)?;
         // through the faces of a shell and an offset it lies beside the side itself
-        let there = find.forth(&side.route, own)?;
+        let there = find.forth(&side.route, own, None)?;
         let at = find.meet(&[side], there, self.real.long())?;
         (self.real.probe().value(at) > -find.fine).then_some(at)
+    }
+
+    /// Of a round wall: the middle of what it goes round, as far as the wall is seen there, and the way that goes, of length 1. None
+    /// for anything else.
+    pub fn axis(&self, face: &Reached) -> Option<[P3; 2]> {
+        let side = face.sides.first().filter(|_| face.handle.kind == HandleKind::Face)?;
+        let find = self.finder(1e-6 * self.real.long());
+        let ([low, high], line) = self.real.leaf(&side.route).axis(side.side, face.rest)?;
+        let there = |p: P3| find.forth(&side.route, p, None);
+        let (a, b) = (there(low)?, there(high)?);
+        let along = |[a, b]: [P3; 2], s: f64| add(a, scale(sub(b, a), s));
+        // a drill sticks out of what it cut, so go by what is left of its wall
+        let probe = RefCell::new(self.real.probe());
+        let seen = line.and_then(|[low, high]| {
+            let line = [there(low)?, there(high)?];
+            let whole = sub(line[1], line[0]);
+            let start = dot(sub(face.at, line[0]), whole) / dot(whole, whole);
+            let on = |s: f64| (0.0..=1.0).contains(&s) && probe.borrow_mut().value(along(line, s)).abs() <= find.fine;
+            let end = |way: f64| {
+                let (mut far, mut step) = (start, 1.0 / 256.0);
+                while step > 1e-9 {
+                    if on(far + way * step) {
+                        far += way * step
+                    } else {
+                        step *= 0.5
+                    }
+                }
+                far
+            };
+            on(start).then(|| 0.5 * (end(-1.0) + end(1.0)))
+        });
+        Some([along([a, b], seen.unwrap_or(0.5)), unit(sub(b, a))])
     }
 }
 
@@ -749,6 +777,31 @@ fn slopes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
 }
 
 impl<'a> Finder<'a> {
+    pub(crate) fn new(of: &'a Gauge, fine: f64) -> Finder<'a> {
+        Finder {
+            of,
+            probe: of.probe(),
+            fine: fine.max(1e-9 * of.long()),
+            asked: Cell::new(0),
+        }
+    }
+
+    /// Where a side is, at the place that its solid has at `rest`, whatever the shape shows there.
+    pub(crate) fn stand(&self, route: &Arc<Route>, side: u32, rest: P3, near: P3) -> Option<Stand> {
+        let route = route.clone();
+        let side = Side { route, side };
+        let there = self.forth(&side.route, rest, Some(near))?;
+        let at = self.meet(&[&side], there, 1e3)?;
+        let (leaf, back) = (self.of.leaf(&side.route), self.of.back(&side.route, at));
+        Some(Stand {
+            at,
+            out: unit(self.slope(&side, at).1),
+            axes: axes(self.of, &side.route, at, self.fine),
+            flat: leaf.is_flat(side.side) && !self.of.bends(&side.route),
+            radius: leaf.radius(side.side).map(|r| r * back.by.abs()),
+        })
+    }
+
     /// The value of a side as if it had no end.
     fn value(&self, s: &Side, p: P3) -> f64 {
         self.asked.set(self.asked.get() + 1);
@@ -1067,14 +1120,15 @@ impl<'a> Finder<'a> {
     }
 
     /// Where a place of the solid on a way is in the shape. Step by step, because of bends.
-    fn forth(&self, route: &Route, rest: P3) -> Option<P3> {
+    /// `near` is tried first.
+    fn forth(&self, route: &Route, rest: P3, near: Option<P3>) -> Option<P3> {
         let [low, high] = self.of.size();
         let middle = scale(add(low, high), 0.5);
         let corners = (0..8).map(|i| {
             let part = |k: usize| if i >> k & 1 == 0 { 0.2 } else { 0.8 };
             std::array::from_fn(|k| low[k] + part(k) * (high[k] - low[k]))
         });
-        std::iter::once(middle).chain(corners).find_map(|mut p| {
+        near.into_iter().chain([middle]).chain(corners).find_map(|mut p| {
             for _ in 0..40 {
                 let back = self.of.back(route, p);
                 let off = sub(back.at, rest);

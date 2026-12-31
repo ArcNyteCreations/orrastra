@@ -56,7 +56,7 @@ pub(crate) struct Rest {
     pub plan: Compute,
     pub make: Compute,
     pub show: Compute,
-    follow: Twice<[Compute; 2]>,
+    follow: Twice<[Compute; 3]>,
 }
 
 impl First {
@@ -89,10 +89,11 @@ impl First {
 
 impl Rest {
     pub fn new(card: &Arc<Card>, own: bool) -> Result<Rest> {
-        let [bounce, slow, plan, make, show] = side_by_side(
+        let [bounce, shadows, slow, plan, make, show] = side_by_side(
             card,
             [
                 (by(card, own, false), "bounce"),
+                (by(card, own, false), "shadows"),
                 (slow(false), "slow"),
                 (QUEUES, "plan"),
                 (QUEUES, "make"),
@@ -103,13 +104,14 @@ impl Rest {
             plan,
             make,
             show,
-            follow: Twice([[bounce, slow].into(), OnceLock::new()]),
+            follow: Twice([[bounce, shadows, slow].into(), OnceLock::new()]),
         })
     }
 
-    /// What brings paths to their next surface, and what goes on with slow rays.
-    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 2]> {
-        let all = [(by(card, own, formulas), "bounce"), (slow(formulas), "slow")];
+    /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays.
+    pub fn follow(&self, card: &Arc<Card>, own: bool, formulas: bool) -> Result<&[Compute; 3]> {
+        let by = by(card, own, formulas);
+        let all = [(by, "bounce"), (by, "shadows"), (slow(formulas), "slow")];
         self.follow.get(formulas, || side_by_side(card, all))
     }
 }

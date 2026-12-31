@@ -16,6 +16,7 @@ pub enum Editor {
     View,
     Objects,
     Settings,
+    Steps,
     Nodes,
     Python,
     Addons,
@@ -121,13 +122,18 @@ pub struct Look {
     pub navigation: Navigation,
     /// The tool the hand holds, by its command or [`crate::SHAPE`]: what a drag in a view does. None picks.
     pub tool: Option<&'static str>,
+    /// Which of the cutter's tools comes when it is asked for.
+    pub cuts: &'static str,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
     /// The next click says where this is.
     pub aim: Option<Aim>,
-    /// The point a click gave to turn about. Another pivot or another selection ends it.
+    /// The point a click gave to turn about. Another pivot ends it, and another selection, unless it is pinned.
     pub pivot_at: Option<orrastra_scene::V3>,
+    pub pivot_pinned: bool,
+    /// Move and Rotate, and their arrows, take the origins of what is picked and leave the shapes.
+    pub only_origins: bool,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -196,6 +202,8 @@ pub enum Pie {
     Snap,
     Axes,
     Pivot,
+    /// The outlines of the cutter.
+    Cut,
 }
 
 /// What the next click in the view gives a place to.
@@ -205,6 +213,8 @@ pub enum Aim {
     Pivot,
     /// The work plane.
     Plane,
+    /// The origins of what is picked, or of what is clicked.
+    Origin,
     /// The work plane, which then faces the view.
     PlaneFacing,
 }
@@ -589,10 +599,13 @@ impl Default for Look {
             at: 0,
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
+            cuts: "cut_box",
             only: None,
             handling: Handling::default(),
             aim: None,
             pivot_at: None,
+            pivot_pinned: false,
+            only_origins: false,
             outline: None,
             wholly: false,
             see_through: false,
