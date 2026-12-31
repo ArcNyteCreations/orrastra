@@ -174,12 +174,19 @@ impl Inside {
                 c.help,
                 (c.refuses)(&self.now),
             ),
-            FoundKind::Node(k) => (
-                Id::of(("found node", &*k.id)),
+            FoundKind::Node { kind, ready } => (
+                Id::of(("found node", &*kind.id)),
                 "",
-                format!("Node, {}", k.group),
+                format!("Node, {}{}", kind.group, if *ready { "" } else { ", not here yet" }),
                 "",
-                None,
+                (!ready).then_some(""),
+            ),
+            FoundKind::Later(why) => (
+                Id::of(("found later", &*f.name)),
+                "",
+                "Tool, not here yet".into(),
+                "",
+                Some(*why),
             ),
             FoundKind::Preference(p) => (
                 Id::of(("found preference", &*p.setting.id)),
@@ -225,10 +232,15 @@ impl Inside {
                     None => self.go(ui, c.id),
                 }
             }
-            FoundKind::Node(k) => {
-                self.look.preferences = false;
-                self.desk.run("add_node", [("type", Value::Text(k.id.clone()))]);
+            FoundKind::Node { ready: false, .. } => {
+                let text = format!("{}: this type of node is not here yet", f.name);
+                self.desk.tell(&text, true);
             }
+            FoundKind::Node { kind, .. } => {
+                self.look.preferences = false;
+                self.desk.run("add_node", [("type", Value::Text(kind.id.clone()))]);
+            }
+            FoundKind::Later(why) => self.desk.tell(&format!("{} is not here yet. {why}", f.name), true),
             FoundKind::Preference(p) => self.page_for(ui, &p.setting.name),
             FoundKind::Object(object) => {
                 self.look.preferences = false;

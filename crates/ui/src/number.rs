@@ -81,8 +81,8 @@ pub enum What {
     /// An expression was typed, here without its =.
     Says(String),
     Default,
-    /// The gesture was given up. Everything is as before it.
-    Back,
+    /// The gesture was given up, and everything is as before it. Then it was this, a color as three numbers.
+    Back(Vec<f64>),
 }
 
 /// A number that is being dragged. Numbers here are as they are shown.
@@ -395,7 +395,8 @@ impl Ui {
                 }
             }
         }
-        let gesture = self.rolls.filter(|r| r.0 == id).map(|r| r.1);
+        let rolls = self.rolls.filter(|r| r.0 == id);
+        let gesture = rolls.map(|r| r.1);
         let field = TextField {
             label,
             face: Face::Mono,
@@ -409,14 +410,14 @@ impl Ui {
             Some(Typed::Back(_)) => {
                 self.rolls = None;
                 self.along.clear();
-                return gesture.map(|g| change(What::Back, Some(g)));
+                return rolls.map(|(_, g, was)| change(What::Back(vec![was]), Some(g)));
             }
             Some(Typed::Now(_)) | None => {
                 if let Some(text) = rolled
                     && let Ok(What::To(to)) = how.read(&text)
                 {
                     let number = gesture.unwrap_or_else(|| self.gesture());
-                    self.rolls = Some((id, number));
+                    self.rolls = Some((id, number, rolls.map_or(x, |r| r.2)));
                     return Some(change(What::To(how.limit(to).0), Some(number)));
                 }
                 self.show_remark(id, r);
@@ -706,10 +707,10 @@ impl Ui {
             (s.over, s.ladder) = (true, None);
             let sent = s.went && s.sent != s.was;
             s.sent = s.was;
-            let number = s.number;
+            let (number, was) = (s.number, s.was);
             self.scrub = Some(s);
             return sent.then_some(Change {
-                what: What::Back,
+                what: What::Back(vec![was]),
                 drag: Some(number),
                 also: vec![],
             });

@@ -629,13 +629,27 @@ impl Look {
         }
     }
 
+    /// The three views from the sides, or without them again. One's own is there as it was, whichever the mouse is in.
+    pub(crate) fn four_views(&mut self) {
+        match self.views_of(self.view().panel)[..] {
+            [_, own, _, _] => {
+                self.at = own;
+                self.split(1);
+            }
+            _ => self.split(4),
+        }
+    }
+
     /// So many views in the panel, 1, 2 or 4. The one the person is in stays.
     pub fn split(&mut self, many: usize) {
-        let one = View {
+        let from_sides = self.views_of(self.view().panel).len() == 4;
+        let mut one = View {
             alone: None,
             ..self.view().clone()
         };
         let mut mine = self.views.swap_remove(self.at);
+        // those from the sides don't turn, but only as long as they stand beside one that does
+        mine.locked &= !from_sides && many != 4;
         let side = |side| {
             let mut view = one.clone();
             (view.locked, view.through, view.follows, view.before) = (true, None, None, vec![]);
@@ -645,11 +659,11 @@ impl Look {
         };
         self.views.retain(|v| v.panel != one.panel);
         let (views, at) = match many {
-            4 => {
-                mine.locked = false;
-                (vec![side(2), mine, side(4), side(0)], 1)
+            4 => (vec![side(2), mine, side(4), side(0)], 1),
+            2 => {
+                one.locked = mine.locked;
+                (vec![mine, one], 0)
             }
-            2 => (vec![mine, one], 0),
             _ => (vec![mine], 0),
         };
         self.at = self.views.len() + at;

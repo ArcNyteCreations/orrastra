@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use orrastra_core::{Broken, Camera, Desk, Job, Recent, State, Urgency, unused};
+use orrastra_core::{Broken, Camera, Desk, Job, Recent, RowKind, State, Urgency, unused};
 use orrastra_scene::one_file::{self, Along};
 use orrastra_scene::{Name, Scene, User, Value, data, outside};
 use orrastra_ui::accesskit::Role;
@@ -120,6 +120,8 @@ pub struct Files {
     may: Vec<Name>,
     search: String,
     note: String,
+    /// Whose note is written, if not the scene's own: an object or a collection.
+    note_of: Option<(RowKind, Name)>,
     /// The file a dialog looks for another one for.
     relink: Option<Name>,
     offer: Arc<Mutex<Option<Offer>>>,
@@ -223,6 +225,7 @@ impl Inside {
             "set_note" => {
                 let note = self.now.scene.top("note").and_then(Value::text);
                 self.files.note = note.unwrap_or_default().to_owned();
+                self.files.note_of = None;
                 self.open_box(ui, Boxed::Note);
             }
             "revert" if self.now.changed() => self.open_box(
@@ -831,11 +834,33 @@ impl Inside {
         }
     }
 
+    /// The box to write a note about an object or a collection.
+    pub fn write_note(&mut self, ui: &mut Ui, kind: RowKind, id: &Name) {
+        let scene = &self.now.scene;
+        let all = match kind {
+            RowKind::Collection => scene.collections().get(id).map(|c| c.all()),
+            _ => scene.objects().get(id).map(|o| o.all()),
+        };
+        let note = all.and_then(|all| all.get("note")).and_then(Value::text);
+        self.files.note = note.unwrap_or_default().to_owned();
+        self.files.note_of = Some((kind, id.clone()));
+        self.open_box(ui, Boxed::Note);
+    }
+
     fn note_box(&mut self, ui: &mut Ui, whole: Rect, id: Id) {
+        let of = self.files.note_of.clone();
+        let title = match &of {
+            None => "Scene Note".to_owned(),
+            Some((RowKind::Collection, id)) => {
+                let one = self.now.scene.collections().get(id);
+                format!("Note for {}", one.and_then(|c| c.label()).map_or(&**id, |l| &**l))
+            }
+            Some((_, id)) => format!("Note for {}", self.now.scene.label(id)),
+        };
         let area = middle(whole, 560.0, 300.0);
         let mut over = false;
         ui.above(area, |ui| {
-            let mut inner = head(ui, area, "Scene Note");
+            let mut inner = head(ui, area, &title);
             let mut foot = inner.cut_bottom(38.0).cut_bottom(30.0);
             let how = TextField {
                 label: "For whoever opens the scene",
@@ -849,7 +874,17 @@ impl Inside {
                 None => {}
             }
             if ui.button(id.and("done"), foot.cut_right(100.0), "Done", true) {
-                self.desk.run("set_note", [("note", self.files.note.as_str().into())]);
+                let note: Value = self.files.note.trim().into();
+                match of {
+                    None => self.desk.run("set_note", [("note", note)]),
+                    Some((RowKind::Collection, id)) => self
+                        .desk
+                        .run("set_note", [("note", note), ("collections", Value::Text(id))]),
+                    Some((_, id)) => {
+                        let args = [("object", Value::Text(id)), ("param", "note".into()), ("value", note)];
+                        self.desk.run("set_object_param", args);
+                    }
+                }
                 over = true;
             }
             foot.cut_right(8.0);
@@ -1048,7 +1083,7 @@ impl Inside {
             Row::Open(path) => self.leave_for(ui, Then::Open(path)),
             Row::Older(path) => self.leave_for(ui, Then::Older(path)),
             Row::Bring(path) => self.bring_from(ui, &path),
-            Row::Other => self.file = Some(File::Open),
+            Row::Other => self.leave_for(ui, Then::Do("load_scene")),
             Row::Clear => drop(self.files_do(ui, "forget_recent")),
             Row::Go(id) => drop(self.files_do(ui, id)),
             _ => {}

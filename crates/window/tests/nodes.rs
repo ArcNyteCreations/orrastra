@@ -121,9 +121,11 @@ fn a_node_is_added_from_the_keys() {
     let before = steps(&s);
     let area = s.window.places()[1];
     let empty = [area.right() - 60.0, area.bottom() - 60.0];
-    for keeps in [false, true] {
+    for (keeps, opens) in [(false, "Space"), (true, "Shift+A")] {
         s.go(empty);
-        s.key("Shift+A");
+        s.key(opens);
+        let typed = s.find("Add a node").unwrap().0.value();
+        assert_eq!(typed, Some(""), "{opens} is typed into the search as well");
         s.write("sphere");
         s.key("Return");
         s.until(|n| n.scene.nodes().len() == 2);

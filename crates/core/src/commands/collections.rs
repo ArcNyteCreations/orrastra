@@ -659,6 +659,10 @@ fn delete_with_all(edit: &mut Edit, args: &Args) -> Result<()> {
 
 fn make_links(edit: &mut Edit, args: &Args) -> Result<()> {
     let all = args.objects(&edit.state)?;
+    ensure!(
+        all.len() != 1,
+        "Pick two objects or more: the others get what the active one has"
+    );
     let from = edit.state.active.clone().filter(|a| all.contains(a));
     let from = from
         .or_else(|| all.last().cloned())

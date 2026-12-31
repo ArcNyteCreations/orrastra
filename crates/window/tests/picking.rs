@@ -252,6 +252,22 @@ fn numbers_are_typed_while_dragging() {
     assert!((now - 0.25).abs() < 1e-9, "{now}");
 }
 
+/// Tab, Blender's key for Edit Mode, sends the keys to a button. What was typed for a tool after that was lost without a word.
+#[test]
+fn numbers_reach_a_tool_after_tab() {
+    let mut s = Stage::new();
+    cubes(&mut s, &[[0.0, 0.0, 0.0]]);
+    s.key("A");
+    s.until(|n| n.picked.len() == 1);
+    s.go(view(&s).middle());
+    s.key("Tab");
+    assert!(s.window.ui.focus.is_some());
+    for key in ["G", "X", "5", "Return"] {
+        s.key(key);
+    }
+    s.until(|n| (stands(&n.scene, &n.picked[0])[0] - 5.0).abs() < 1e-9);
+}
+
 /// A field that waits for an object gets the one that is clicked, and the pick stays as it is.
 #[test]
 fn a_field_takes_what_is_clicked() {

@@ -155,6 +155,25 @@ fn everything_is_found_by_name() {
     assert!(line(&s, "Cylinder")[1] < line(&s, "New")[1]);
 }
 
+/// What Orrastra can't do yet used to look ready there.
+#[test]
+fn search_says_what_is_not_here_yet() {
+    let mut s = Stage::new();
+    let later = |s: &mut Stage, text: &str, name: &str| {
+        s.key("F3");
+        s.write(text);
+        s.until(|_| true);
+        let (node, _) = s.find(name).unwrap_or_else(|| panic!("there is no {name}"));
+        assert!(node.value().unwrap().contains("not here yet"), "{:?}", node.value());
+        s.click_on(name);
+        s.until(|_| true);
+        assert!(is_told(s, "not here yet"));
+        assert_eq!(s.now().scene.nodes().len(), 0);
+    };
+    later(&mut s, "bevel", "Add Bevel");
+    later(&mut s, "extrude", "Extrude");
+}
+
 #[test]
 fn menus_go_by_drag_by_arrows_and_by_letters() {
     let mut s = Stage::new();
@@ -348,4 +367,23 @@ fn all_of_it_is_drawn() {
     s.size = [640.0, 400.0];
     s.key("Ctrl+,");
     camera.save(&mut s, "tiny");
+}
+
+/// Escape gives up a number that is being dragged, on this page as everywhere.
+#[test]
+fn escape_brings_a_dragged_number_back() {
+    let mut s = Stage::new();
+    s.key("Ctrl+,");
+    let files = |s: &Stage| s.window.desk().preferences().number("recent_files");
+    let (before, at) = (files(&s), middle_of(&s, "Recent Files"));
+    s.go(at);
+    s.press();
+    s.go([at[0] + 40.0, at[1]]);
+    s.go([at[0] + 80.0, at[1]]);
+    s.until(|_| true);
+    assert_ne!(files(&s), before);
+    s.key("Escape");
+    s.release();
+    s.until(|_| true);
+    assert_eq!(files(&s), before);
 }
