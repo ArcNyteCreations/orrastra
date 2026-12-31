@@ -290,7 +290,7 @@ impl Inside {
         });
     }
 
-    pub(super) fn does(&self, id: &str, args: impl IntoIterator<Item = (&'static str, Value)>) {
+    pub(crate) fn does(&self, id: &str, args: impl IntoIterator<Item = (&'static str, Value)>) {
         self.ask(id, args, None);
     }
 

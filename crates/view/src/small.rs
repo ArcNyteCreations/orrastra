@@ -99,10 +99,13 @@ pub fn small(data: &Data, [wide, tall]: [usize; 2], stop: &dyn Fn() -> Result<()
         for x in 0..wide {
             let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
             let Some(here) = hit(px, py) else { continue };
-            // how the surface leans, from two more rays close by
+            // how the surface leans, from rays close by; at an edge the one on its other side tells
             let near = 0.05;
-            let lean = |far: Option<f64>| far.map_or(0.0, |far| ((far - here) / (near * size)).clamp(-4.0, 4.0));
-            let (dx, dy) = (lean(hit(px + near, py)), lean(hit(px, py - near)));
+            let lean = |to: &dyn Fn(f64) -> Option<f64>| {
+                let one = |by: f64| to(by).map(|far| (far - here) / (by * size)).filter(|x| x.abs() < 4.0);
+                one(near).or_else(|| one(-near)).unwrap_or_default()
+            };
+            let (dx, dy) = (lean(&|by| hit(px + by, py)), lean(&|by| hit(px, py - by)));
             let normal: V3 = std::array::from_fn(|i| back[i] + right[i] * dx + up[i] * dy);
             let long = dot(normal, normal).sqrt();
             // light from above, the front and the left, each a little

@@ -36,7 +36,7 @@ impl Inside {
             self.note(ui, id, note, words);
         }
 
-        let fine = if zoom < 0.3 { 6 } else { 14 };
+        let fine = (zoom * 20.0).clamp(6.0, 40.0) as usize;
         let hit = self.nodes.hit.clone();
         for wire in canvas.wires_in(area) {
             let points = curve(&canvas.way(wire), fine);

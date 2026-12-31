@@ -36,6 +36,9 @@ impl Inside {
         if let Some(object) = &self.now.active {
             lines[1] += &format!(" | {}", self.now.scene.label(object));
         }
+        if let Some(node) = self.nodes.previewed() {
+            lines.push(format!("Preview: {}", self.now.scene.title(node)));
+        }
         if let Some((drag, _)) = &self.drag {
             let by = ui
                 .mouse()

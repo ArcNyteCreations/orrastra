@@ -108,10 +108,7 @@ fn what_is_copied_can_be_pasted_in_another_scene() {
     let text = scene.write();
     assert!(text.contains("Another wobble") && text.contains("\"Wobble\"") && !text.contains("asset.unused"));
     let said = to.notice().map(|n| n.text).unwrap_or_default();
-    assert!(
-        said.contains("2 things that stayed"),
-        "the room, and the box the leg looks at: {said}"
-    );
+    assert!(said.contains("1 thing that stayed"), "the room: {said}");
 
     let again = paste(&to, &piece);
     assert_eq!(again.scene.objects().len(), 5);
@@ -140,4 +137,37 @@ fn what_is_no_piece_is_refused_in_words() {
         .replacen("\"version\": 2", "\"version\": 9", 1);
     paste(&desk, &newer);
     assert!(desk.notice().unwrap().text.contains("newer Orrastra"));
+}
+
+/// Nodes on their own, by the keys of the node editor: the copies hang together as what was copied did, and look at each other.
+#[test]
+fn copied_nodes_keep_their_wires_and_expressions() {
+    let folder = tempfile::tempdir().unwrap();
+    let from = open(folder.path(), "from.orrastra", FROM);
+    from.run("copy_nodes", [("nodes", "box,leg box,own".into())]);
+    let piece = until(&from, |_| from.take_copied()).piece;
+    for (desk, before) in [(open(folder.path(), "to.orrastra", TO), 1), (from, 3)] {
+        let now = paste(&desk, &piece);
+        assert_eq!(
+            (now.scene.nodes().len(), now.nodes.len()),
+            (before + 3, 3),
+            "the copies are picked"
+        );
+        let kind = |id: &Name| now.scene.nodes().get(id).unwrap().kind.to_string();
+        let copy = |kind_is: &str, looks: bool| {
+            let is = |id: &&Name| {
+                let expressions = now.scene.nodes().get(id).unwrap().all().get("expr").is_some();
+                kind(id).starts_with(kind_is) && expressions == looks
+            };
+            now.nodes.iter().find(is).unwrap()
+        };
+        let [table, leg, own] = [copy("field_box", false), copy("field_box", true), copy("asset.", false)];
+        let comes: Vec<_> = now.scene.wires_in(own).map(|w| w.from.clone()).collect();
+        assert_eq!(comes, [table.clone()]);
+        let looks = now.scene.nodes().get(leg).unwrap().all().get("expr").unwrap();
+        let looks = looks.map().unwrap().text("radius").unwrap();
+        assert_eq!(**looks, format!("ch(\"{table}.size.x\") / 10"));
+        desk.run("undo", []);
+        until(&desk, |s| (s.scene.nodes().len() == before).then_some(()));
+    }
 }

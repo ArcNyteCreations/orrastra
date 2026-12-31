@@ -18,8 +18,8 @@ use crate::side::{grouped, lengths_of, made_of, shown_unit};
 
 /// So many cards are asked about at once.
 pub const MOST: usize = 200;
-/// The small pictures, in pixels; each is two points wide.
-pub const PICTURE: f32 = 2.0;
+/// How wide a pixel of a small picture is, in points.
+pub const PICTURE: f32 = 1.0;
 
 /// What is told about one node.
 #[derive(Clone, Default)]

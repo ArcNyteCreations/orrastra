@@ -1238,6 +1238,28 @@ impl Inside {
             let none = target.is_none().then_some("It names no object that is there");
             add(Do::Jump, "Jump to Target", "Picks the object it names", "", none, true);
         }
+        let group = match of {
+            Of::Node(node, ..) => self.now.scene.group_of(node).and_then(|g| self.now.scene.group(g)),
+            _ => None,
+        };
+        if let Some(group) = group {
+            let shown = promoted(&self.now.scene, group)
+                .iter()
+                .any(|(node, p)| node == of.id() && p.id == s.id);
+            let text = if shown {
+                "Hide on the Group"
+            } else {
+                "Show on the Group"
+            };
+            add(
+                Do::Promote,
+                text,
+                "The card of its group shows this setting too",
+                "",
+                None,
+                true,
+            );
+        }
         add(Do::Script, "Copy Script Name", "What a script calls it", "", None, true);
         let shown: Vec<Item> = items.iter().map(|(_, i)| i.clone()).collect();
         let Some(chosen) = ui.menu(menu, &shown) else { return };
@@ -1271,6 +1293,10 @@ impl Inside {
                 if let Some(target) = target {
                     self.select(&[target.into()], "new");
                 }
+            }
+            Do::Promote => {
+                let args = [("node", of.id()), ("param", &s.id)];
+                self.does("promote_param", args.map(|(n, v)| (n, Value::Text(v.clone()))));
             }
             Do::Script => ui.asks.copy = Some(part.map_or(s.id.clone(), |i| s.channel(i)).to_string()),
         }
@@ -1307,6 +1333,7 @@ enum Do {
     Share,
     Lock(bool),
     Jump,
+    Promote,
     Script,
 }
 

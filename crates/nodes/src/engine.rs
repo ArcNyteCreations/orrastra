@@ -75,6 +75,9 @@ pub struct Results {
 #[derive(Clone)]
 pub struct Engine(Arc<Shared>);
 
+/// A task that ended, by its number: what it did and how long it took. Nothing when it was stopped.
+type Ended = (Key, u64, Option<(Did, Duration)>);
+
 struct Shared {
     jobs: Jobs,
     store: Store,
@@ -378,7 +381,7 @@ impl Engine {
 
     /// Takes in what came of these, starts what waited for them, and tells whoever wants to know. Nothing came of one that was
     /// stopped.
-    fn done(&self, all: Vec<(Key, u64, Option<(Did, Duration)>)>) {
+    fn done(&self, all: Vec<Ended>) {
         let mut state = self.state();
         let mut whos = HashSet::new();
         for (key, number, did) in all {

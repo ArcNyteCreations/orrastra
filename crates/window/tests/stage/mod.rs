@@ -15,6 +15,7 @@ use orrastra_window::{Pen, Picture, Window};
 pub struct Stage {
     pub window: Window,
     pub size: [f32; 2],
+    pub scale: f32,
     mouse: [f32; 2],
     held: [bool; 3], // Ctrl, Shift, Alt
     began: Instant,
@@ -39,6 +40,7 @@ impl Stage {
         Stage {
             window,
             size: [1440.0, 810.0],
+            scale: 1.0,
             mouse: [-1.0; 2],
             held: [false; 3],
             began: Instant::now(),
@@ -50,7 +52,7 @@ impl Stage {
     pub fn step(&mut self, events: Vec<Event>) -> orrastra_window::Picture {
         let input = Input {
             size: self.size,
-            scale: 1.0,
+            scale: self.scale,
             time: self.began.elapsed().as_secs_f64(),
             mouse: Some(self.mouse),
             ctrl: self.held[0],
@@ -194,6 +196,17 @@ impl Stage {
         [r.1.x + (x - card.at[0]) * zoom, r.1.y + (y - card.at[1]) * zoom]
     }
 
+    /// The head of a card, right of its name.
+    pub fn head(&self, card: usize) -> [f32; 2] {
+        let canvas = self.window.canvas();
+        let card = &canvas.cards[card];
+        let r = self
+            .find(&format!("{} {}", card.title, card.id))
+            .expect("cards are read aloud")
+            .1;
+        [r.x + r.w * 0.9, r.y + 10.0 * r.w / card.width]
+    }
+
     /// Clicks what has this name.
     pub fn click_on(&mut self, label: &str) {
         let Some((_, r)) = self.find(label) else {
@@ -223,7 +236,7 @@ impl Camera {
 
     pub fn take(&mut self, stage: &mut Stage) -> Vec<u8> {
         let picture = stage.step(vec![]);
-        let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
+        let canvas = Image::new(&self.card, stage.size.map(|s| (s * stage.scale) as u32), Format::Color).unwrap();
         let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
         self.pen.draw(&mut work, &canvas, &picture).unwrap();
         work.send().unwrap();
@@ -265,7 +278,11 @@ impl Camera {
             return;
         };
         let file = std::fs::File::create(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
-        let mut file = png::Encoder::new(file, stage.size[0] as u32, stage.size[1] as u32);
+        let mut file = png::Encoder::new(
+            file,
+            (stage.size[0] * stage.scale) as u32,
+            (stage.size[1] * stage.scale) as u32,
+        );
         file.set_color(png::ColorType::Rgba);
         file.write_header().unwrap().write_image_data(&pixels).unwrap();
     }

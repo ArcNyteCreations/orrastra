@@ -386,17 +386,18 @@ fn a_node_says_why_it_has_no_result() {
     s.until(|n| n.scene.wires().count() == 1);
     s.click_on("Frame All");
     let label = |name: &Name| format!("Transform Shape {name}");
-    s.click_on(&label(&second));
+    s.click(s.head(1));
     s.until(|n| n.nodes.last() == Some(&second));
     let why = |s: &Stage, card: &str| s.find(card).unwrap().0.description().map(str::to_owned);
     assert_eq!(why(&s, &label(&first)).unwrap(), "Nothing is wired into field");
     assert_eq!(why(&s, &label(&second)).unwrap(), "Waits for Transform Shape");
     let mut camera = Camera::new(&s);
     camera.save(&mut s, "why");
-    s.click_on(&format!("Grid {grid}"));
+    s.click(s.head(2));
     s.until(|n| n.nodes.last() == Some(&grid));
     camera.save(&mut s, "facts");
-    assert_eq!(why(&s, &format!("Grid {grid}")), None);
+    let made = why(&s, &format!("Grid {grid}")).unwrap();
+    assert!(made.contains("points"), "its card says what it made: {made}");
 }
 
 /// Every part, drawn by the card. Pictures to look at go into the folder that ORRASTRA_PICTURES names.

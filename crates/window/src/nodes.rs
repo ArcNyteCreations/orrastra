@@ -541,7 +541,8 @@ impl Inside {
                 ui.quad(around.round(ui.at(2.0)).border(color, ui.at(1.5)));
             }
         };
-        for (id, (wrong, _)) in &self.told.get().wrong {
+        let infos = self.nodes.infos.get();
+        for (id, (wrong, _)) in infos.wrong.iter().chain(&self.told.get().wrong) {
             mark(ui, id, shade(wrong));
         }
         for id in self.now.nodes.iter() {

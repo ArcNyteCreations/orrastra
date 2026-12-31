@@ -174,8 +174,8 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![
                 nodes(),
                 one_of(
-                    "to",
-                    "To",
+                    "where",
+                    "Where",
                     "Where they line up, or are spaced evenly",
                     &[
                         "left",
@@ -663,7 +663,7 @@ fn align(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut picked = args.nodes(&edit.state)?;
     picked.retain(|id| matches!(item(&edit.state.scene, id), Some(Item::Node | Item::Group)));
     ensure!(picked.len() > 1, "Pick two or more nodes first");
-    let to = args.text("to");
+    let to = args.text("where");
     let axis = usize::from(!["left", "center", "right", "space across"].contains(&to));
     let mut all: Vec<(Name, f64, f64)> = picked
         .into_iter()
