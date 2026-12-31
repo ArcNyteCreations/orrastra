@@ -134,9 +134,9 @@ struct Line {
     news: VecDeque<(News, Instant)>,
     view: Option<Value>,
     /// A whole copy is done, or could not be: in which session, its number, version and size.
-    copied: Option<(PathBuf, Copied)>,
+    copied: Vec<(PathBuf, Copied)>,
     /// The disk has what it was given, or refused: in which session, up to which journal.
-    synced: Option<(PathBuf, u64, io::Result<()>)>,
+    synced: Vec<(PathBuf, u64, io::Result<()>)>, // one from the scene before can come at the same time
     /// Everything has to be on the disk itself; whoever waits is told.
     flush: Vec<std::sync::mpsc::Sender<bool>>,
     /// Orrastra ends. Whether the person is done with the scene.
@@ -303,13 +303,13 @@ impl Writer {
             let mut next: Option<Instant> = None;
             let mut wait_for = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
 
-            if let Some(copied) = line.copied.take() {
+            if let Some(copied) = line.copied.pop() {
                 drop(line);
                 let did = self.copied(copied);
                 line = self.tell(&shared, did);
                 continue;
             }
-            if let Some((folder, number, did)) = line.synced.take() {
+            if let Some((folder, number, did)) = line.synced.pop() {
                 drop(line);
                 let open = self.open.as_mut().filter(|o| o.session.folder == folder);
                 let did = open.map_or(Ok(()), |open| open.synced(number, did));
@@ -570,7 +570,7 @@ impl Writer {
             };
             let did = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
             let did = did.unwrap_or_else(|_| Err(io::Error::other("Something in Orrastra broke")));
-            lock(&line.0).copied = Some((folder, did));
+            lock(&line.0).copied.push((folder, did));
             line.1.notify_one();
         });
     }
@@ -764,7 +764,7 @@ impl Open {
                 .iter()
                 .try_for_each(|f| f.sync_data())
                 .and_then(|()| settle(&folder));
-            lock(&shared.0).synced = Some((folder, number, did));
+            lock(&shared.0).synced.push((folder, number, did));
             shared.1.notify_one();
         });
     }

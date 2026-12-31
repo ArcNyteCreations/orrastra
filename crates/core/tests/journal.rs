@@ -514,3 +514,18 @@ fn a_full_disk_costs_only_what_it_did_not_take() {
     assert_eq!(sums(&desk)[1], log[log.len() - 2]);
     desk.close();
 }
+
+/// Two sessions can be on their way to the disk at once. The answer for one took the place of the other's now and then, and
+/// closing waited for it for ever.
+#[test]
+fn scenes_that_follow_each_other_quickly_all_reach_the_disk() {
+    let home = tempfile::tempdir().unwrap();
+    let desk = open(home.path());
+    for i in 0..400 {
+        go(&desk, "new_scene", []);
+        go(&desk, "add_cube", []);
+        // half of them while the one before is still at it
+        assert!(i % 2 == 0 || desk.flush(LONG), "scene {i} never got there");
+    }
+    desk.close();
+}

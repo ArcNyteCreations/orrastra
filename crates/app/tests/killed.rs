@@ -9,22 +9,30 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orrastra_core::{Desk, Folders};
 
-/// What the journals of the only session say the scene was at last.
-fn last_version(home: &Path) -> u64 {
-    let folder = fs::read_dir(home.join("local/sessions")).unwrap().flatten();
-    let folder = folder.map(|f| f.path()).max().unwrap();
-    let all = fs::read_dir(folder).unwrap().flatten().map(|f| f.path());
+/// The journals of the newest session. The trial goes on meanwhile, so one may be gone again.
+fn journals(home: &Path) -> String {
+    let folder = fs::read_dir(home.join("local/sessions"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let folder = folder.map(|f| f.path()).max();
+    let all = folder.and_then(|f| fs::read_dir(f).ok()).into_iter().flatten();
+    let all = all.flatten().map(|f| f.path());
     let mut journals: Vec<_> = all
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("journal-"))
         .collect();
     journals.sort_by_key(|p| p.to_string_lossy().rsplit_once('-').unwrap().1.parse::<u64>().ok());
+    journals.iter().filter_map(|p| fs::read_to_string(p).ok()).collect()
+}
+
+/// What they say the scene was at last.
+fn last_version(home: &Path) -> u64 {
     let number = |line: &str| {
         let after = ["\"step\": ", "\"at\": "].iter().find_map(|name| line.split_once(name));
         let digits = after?.1.split(|c: char| !c.is_ascii_digit()).next()?;
         digits.parse().ok()
     };
-    let text: String = journals.iter().map(|p| fs::read_to_string(p).unwrap()).collect();
-    text.lines().filter_map(number).next_back().unwrap()
+    journals(home).lines().filter_map(number).next_back().unwrap()
 }
 
 fn kill_once(wait: Duration) {
@@ -54,7 +62,8 @@ fn kill_once(wait: Duration) {
         };
         whole.lines().filter_map(line).collect()
     };
-    let drags = || said().last().is_some_and(|l| l[1] > 2); // the first version is empty, the second the scene it opened
+    // a slow machine can get no picture of the drag, so ask for what it did, not for how far the trial is
+    let drags = || !said().is_empty() && journals(home.path()).contains("\"step\": ");
     for _ in 0..1200 {
         if drags() {
             break;
@@ -84,7 +93,12 @@ fn kill_once(wait: Duration) {
     let (to, all) = channel();
     desk.sessions(move |all| to.send(all).unwrap());
     let all = all.recv_timeout(Duration::from_secs(30)).unwrap();
-    let one = all.iter().find(|s| s.crashed).expect("it is offered");
+    // when the trial was already past the drag, it had opened the scene anew: then the dragged one is there as a closed one
+    let one = all.iter().find(|s| s.crashed);
+    let one = one.or_else(|| all.iter().find(|s| s.folder.join("closed").exists()));
+    let Some(one) = one else {
+        panic!("it is not there, see {:?}: {all:?}", home.keep());
+    };
     desk.recover(&one.folder, desk.now().version);
     for _ in 0..3000 {
         if desk.now().scene.objects().len() == 2 {
@@ -108,7 +122,7 @@ fn the_program_is_killed_and_its_work_is_there() {
         println!("there is no screen here to open a window on");
         return;
     }
-    // the trial drags for 5 seconds, then opens the scene anew
+    // the trial drags for up to 5 seconds, then opens the scene anew
     let many: u64 = std::env::var("ORRASTRA_KILLS").map_or(3, |n| n.parse().unwrap());
     let waits: Vec<_> = (0..many)
         .map(|i| Duration::from_millis(100 + (i * 1_741 + 900) % 2_900))
