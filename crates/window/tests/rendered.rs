@@ -185,7 +185,7 @@ fn rendered_views_share_the_engine() {
         assert!(began.elapsed() < PATIENCE, "it never lets go");
         drawn |= wait >= Duration::from_secs(1); // the plain drawing is whole and smooth
         at_once += usize::from(drawn && wait.is_zero());
-        assert!(at_once < 20, "it is drawn again and again");
+        assert!(at_once < 5, "it is drawn again and again");
         std::thread::sleep(wait);
     }
 
@@ -193,7 +193,7 @@ fn rendered_views_share_the_engine() {
     let began = Instant::now();
     loop {
         let now = camera.take(&mut s);
-        if rendered(&now) && there(&now, middle) > 20.0 {
+        if rendered(&now) && there(&now, middle) > 25.0 {
             break;
         }
         assert!(began.elapsed() < PATIENCE, "no rendered picture comes");
