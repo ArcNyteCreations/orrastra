@@ -36,6 +36,7 @@ mod sight;
 mod simulations;
 mod snapping;
 mod sooner;
+mod steps;
 mod strip;
 mod thumbnail;
 mod time;
@@ -76,6 +77,7 @@ pub use pen::Pen;
 use preferences::{Page, blender_key, stays};
 use same::{Named, Same};
 use side::{Dropper, SettingsSheet};
+use steps::{Made, StepList};
 
 /// All of Orrastra's windows but the windows. The main one is number 0; a panel can have one of its own.
 pub struct Window {
@@ -196,6 +198,8 @@ struct Inside {
     counted: Worked<usize>,
     nodes: Nodes,
     sheet: SettingsSheet,
+    steps: StepList,
+    made: Made,
     pin: Option<Pin>,
     canvases: Canvases,
     holds: Option<Held>,
@@ -576,6 +580,8 @@ impl Window {
                 search: String::new(),
                 found: 0,
                 sheet: SettingsSheet::default(),
+                steps: StepList::default(),
+                made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
                 weighed: Worked::default(),
@@ -1008,6 +1014,7 @@ impl Inside {
         }
         self.ai_goes_on(ui);
         self.keep_time(ui);
+        self.keep_steps();
         let (scene, engine) = (self.canvases.shown(&self.now), self.desk.engine().clone());
         let (number, time) = (self.now.version, self.time_asked());
         let mut nodes = self.nodes_shown();
@@ -1241,7 +1248,7 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
-            (id, _) if self.list_does(ui, id) => {}
+            (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
             ("new_scene" | "open_practice" | "make_town" | "run_trial" | "load_scene", _) => {
                 self.leave_for(ui, Then::Do(command.id));
             }

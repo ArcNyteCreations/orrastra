@@ -688,6 +688,7 @@ impl Inside {
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
         let mut left = bar.shrink(6.0, 0.0);
         for (id, icon) in [
+            ("toggle_steps", "collapsemenu"),
             ("toggle_nodes", "nodetree"),
             ("toggle_python", "console"),
             ("toggle_meter", "time"),
@@ -901,6 +902,9 @@ impl Inside {
                     with(&[("delete", "delete_nodes")])
                 ),
             },
+            () if here == Some(Editor::Steps) => {
+                "Left: pick, drag to change the order   Double-click: name   Right: menu".into()
+            }
             () if matches!(here, Some(Editor::Objects | Editor::Settings)) => {
                 "Left: click to type, drag to change   Ctrl+Wheel: step   Right: menu   Shift: fine".into()
             }

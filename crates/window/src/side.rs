@@ -325,7 +325,8 @@ impl Inside {
             .as_ref()
             .map_or(self.now.active.as_ref(), |p| p.object.as_ref());
         let object = object.and_then(|a| scene.objects().full(a));
-        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref());
+        let is_step = self.pin.is_none() && self.is_at_step();
+        let object = object.filter(|(_, o)| node.is_none() || o.node() == node.as_ref() || is_step);
         let object = object.map(|(id, _)| id.clone());
         (object.is_some() || node.is_some()).then_some((object, node))
     }
@@ -379,6 +380,9 @@ impl Inside {
         let many = object.is_some() && self.many();
         let more = match object {
             _ if pin.is_some() => String::new(),
+            Some((_, o)) if !many && node.is_some() && o.node() != node.as_ref() => {
+                node.as_ref().map_or(String::new(), |n| scene.title(n))
+            }
             Some(_) if many => {
                 let same = self.same.get();
                 let hidden = match same.hidden {
@@ -502,7 +506,15 @@ impl Inside {
             let text = "Right-click a setting inside this group to show it here and on its card";
             lines.all.push(Line::Note(text.into()));
         }
-        let steps = node.map_or(vec![], |n| scene.steps(&n, STEPS));
+        // a step of it that is picked comes first of all, whatever comes after it
+        let last = object.filter(|_| node.is_some()).and_then(|(_, o)| o.node().cloned());
+        let step = node.clone().filter(|n| last.as_ref().is_some_and(|last| last != n));
+        let mut steps = last.or(node).map_or(vec![], |n| scene.steps(&n, STEPS));
+        let has_more = steps.len() == STEPS;
+        if let Some(step) = &step {
+            steps.retain(|s| s != step);
+            steps.insert(0, step.clone());
+        }
         let title = |step: &Name| {
             let copy = scene.nodes().get(step).filter(|n| *n.kind == *CHANGE_COPY);
             let copy = copy
@@ -563,8 +575,12 @@ impl Inside {
             if lines.all.len() > before {
                 lines.all.push(Line::Gap);
             }
+            if i == 0 && step.is_some() {
+                let own = lines.all.split_off(before);
+                lines.all.splice(0..0, own);
+            }
         }
-        if steps.len() == STEPS {
+        if has_more {
             lines
                 .all
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
@@ -2232,7 +2248,7 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
 }
 
 /// A number, or several, with every digit and the unit.
-fn exact(value: &Value, unit: Unit) -> String {
+pub(crate) fn exact(value: &Value, unit: Unit) -> String {
     let whole = Range {
         min: f64::NEG_INFINITY,
         max: f64::INFINITY,

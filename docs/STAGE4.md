@@ -616,6 +616,8 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 
 *Passes if* each row of M-004 holds; a step in the middle of 500 changes the picture within 25 ms; reordering says before what it would break; *Apply* says what is given up and undo brings it back; every step the old app's scenes hold opens in it.
 
+**First part built:** the list with moving, copying, repeating, deleting, naming, switching off and searching, and the way from a click in the view to the step. How it works: DESIGN.md, *The step list*. **Left:** red for a step whose face is gone, with *Attach Again*; off in the view or in renders alone; the part as it was after a step; *Apply* with a way back; what each step costs; the 25 ms on a real card.
+
 ### 7. Cages
 
 *A person can* pull any corner anywhere, and build with loop cuts, knife, bridge, fill and merge.

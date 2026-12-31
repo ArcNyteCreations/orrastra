@@ -16,6 +16,7 @@ pub enum Editor {
     View,
     Objects,
     Settings,
+    Steps,
     Nodes,
     Python,
     Addons,

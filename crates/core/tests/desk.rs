@@ -526,6 +526,25 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        // the box is given two steps, which change places, are done again and for another, and go
+        ("add_object", args([("type", "field_box".into())])),
+        ("rename", args([("label", "Other Plate".into())])),
+        (
+            "add_object",
+            args([("type", "field_box".into()), ("new", PLATE.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LIFT.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LEAN.into())]),
+        ),
+        ("move_steps", with(nodes(&[LEAN]), &[("after", PLATE.into())])),
+        ("duplicate_steps", nodes(&[LEAN])),
+        ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
+        ("delete_steps", nodes(&[LIFT])),
         ("duplicate_nodes", nodes(&[BOTH])),
         ("dissolve_nodes", nodes(&[TURN])),
     ]
@@ -550,6 +569,10 @@ const NOTE: &str = "~00000000000000000000060000";
 const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
+
+const PLATE: &str = "~000000000000000000000b0000";
+const LIFT: &str = "~000000000000000000000c0000";
+const LEAN: &str = "~000000000000000000000d0000";
 
 const END: &str = "~000000000000000000000a0000";
 

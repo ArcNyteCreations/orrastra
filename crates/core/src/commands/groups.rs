@@ -336,7 +336,7 @@ fn targets<'a>(group: &'a Map, list: &str) -> Vec<(Name, Name, &'a Map)> {
 }
 
 /// Puts what is picked into a group, or at the top. Frames whose nodes all go along go too.
-fn put_in(edit: &mut Edit, picked: &[Name], group: Option<&Name>) -> Result<()> {
+pub(super) fn put_in(edit: &mut Edit, picked: &[Name], group: Option<&Name>) -> Result<()> {
     let scene = &edit.state.scene;
     let around: HashSet<Name> = scene.groups_around(group).into_iter().cloned().collect();
     for id in picked {
