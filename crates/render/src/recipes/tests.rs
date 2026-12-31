@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orrastra_field::{Change, Gauge, Operation, Pattern, Seam, Shape, ShapeKind, add, scale, sub, unit};
+use orrastra_field::{
+    Change, Deform, Gauge, Operation, Pattern, Seam, SeamKind, Shape, ShapeKind, Spot, add, scale, sub, unit,
+};
 
 use super::*;
 use crate::programs::side_by_side;
@@ -136,7 +138,7 @@ impl Bench {
         let every: Vec<_> = all.iter().flatten().flatten().map(|(w, _)| w.clone()).collect();
         let there = self.recipes.ready(&self.card, &mut self.turns, &every).unwrap();
         let mut there = there.into_iter();
-        let mut placed = |(written, spots): (Arc<Written>, Vec<orrastra_field::Spot>)| -> Vec<Part> {
+        let mut placed = |(written, spots): (Arc<Written>, Vec<Spot>)| -> Vec<Part> {
             let there = there.next().unwrap();
             let part = |spot| Part {
                 there: there.clone(),
@@ -407,6 +409,117 @@ fn a_shelled_piece_of_a_lattice_is_met() {
         assert!(long < 2.2, "a piece 2 m long is in a box of {long} m");
     }
     let (asked, bad) = compare(&mut bench, &changed, 200, &mut Dice(5));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// A slot of 5 mm through a block of 60 m: a ray inside comes out there, not at the far side.
+#[test]
+fn a_ray_inside_comes_out_at_a_thin_slot() {
+    let slot = trials::block([0.0025, 40.0, 20.0]);
+    let gauge = Gauge::new(&trials::cut(trials::block([30.0; 3]), vec![slot]));
+    let mut bench = Bench::new();
+    let parts = bench.parts(std::slice::from_ref(&gauge)).remove(0).unwrap();
+    let (part, mut dice) = (&parts[0], Dice(9));
+    let rays: Vec<_> = (0..400)
+        .map(|_| {
+            let to = [0.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
+            let from = [-40.0, dice.roll(-18.0, 18.0), dice.roll(-15.0, 15.0)];
+            (part.ray(from, unit(sub(to, from))), from, unit(sub(to, from)))
+        })
+        .collect();
+    let hits = bench.meet(&rays.iter().map(|r| r.0.0).collect::<Vec<_>>());
+    for (hit, ((_, enter), from, way)) in hits.iter().zip(&rays) {
+        let x = from[0] + way[0] * (enter + f64::from(hit.out)) * part.unit();
+        assert!(x.abs() < 0.05, "comes out at {x}: {hit:?}");
+    }
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Parts of several materials stay parts of their own when their group is moved, bent, cut or stands beside something else, and all of
+/// them together are the shape.
+#[test]
+fn parts_keep_their_materials() {
+    let at = |x: f64, half: f64| {
+        dice::shape(ShapeKind::Placed(
+            Spot::new([x, 0.0, 0.0], [0.0; 3], 1.0),
+            trials::block([half; 3]),
+        ))
+    };
+    let changed = |of: &Arc<Shape>, change| dice::shape(ShapeKind::Changed { of: of.clone(), change });
+    let made_of = |name: &str, of: &Arc<Shape>| {
+        let material = orrastra_field::Material {
+            by: name.into(),
+            name: name.into(),
+            thickness: None,
+            grain: [0.0; 3],
+            bar: None,
+        };
+        changed(of, Change::Material(Arc::new(material)))
+    };
+    let joined = |a: &Arc<Shape>, b: Arc<Shape>, how, kind| {
+        let seam = Seam {
+            kind,
+            size: 0.1,
+            steps: 0,
+        };
+        dice::shape(ShapeKind::Joined {
+            a: a.clone(),
+            b: vec![b],
+            how,
+            seam,
+        })
+    };
+    let beside = |a: &Arc<Shape>, b| joined(a, b, Operation::Union, SeamKind::Sharp);
+    let moved = |of: &Arc<Shape>| {
+        dice::shape(ShapeKind::Placed(
+            Spot::new([0.0, 1.5, 0.0], [20.0; 3], 1.0),
+            of.clone(),
+        ))
+    };
+    let two = beside(&made_of("red", &at(-0.5, 0.4)), made_of("blue", &at(0.5, 0.45)));
+    let hole = || at(0.0, 0.3);
+    let holed = joined(&two, hole(), Operation::Subtract, SeamKind::Sharp);
+    let bent = Change::Deform(Deform::Bend {
+        axis: 0,
+        toward: 1,
+        radius: 3.0,
+    });
+    let cases = [
+        (beside(&moved(&two), at(0.0, 0.6)), vec!["", "blue", "red"]),
+        (beside(&two, moved(&two)), vec!["blue", "blue", "red", "red"]),
+        (
+            made_of("green", &beside(&moved(&two), at(0.0, 0.6))),
+            vec!["blue", "green", "red"],
+        ),
+        (holed.clone(), vec!["blue", "red"]),
+        (
+            beside(&moved(&holed), made_of("red", &hole())),
+            vec!["blue", "red", "red"],
+        ),
+        (
+            joined(&two, made_of("green", &hole()), Operation::Subtract, SeamKind::Round),
+            vec!["blue", "red"],
+        ),
+        (
+            joined(&two, hole(), Operation::Intersect, SeamKind::Sharp),
+            vec!["blue", "red"],
+        ),
+        (joined(&two, hole(), Operation::Union, SeamKind::Round), vec!["red"]),
+        (changed(&changed(&two, Change::Offset(0.05)), bent), vec!["blue", "red"]),
+    ];
+    for (i, (shape, wants)) in cases.iter().enumerate() {
+        let (all, left_out) = Written::all(&Gauge::new(shape));
+        let mut found: Vec<_> = all
+            .iter()
+            .flat_map(|(one, spots)| vec![one.made_of.as_deref().unwrap_or(""); spots.len()])
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, *wants, "case {i}");
+        assert!(left_out.is_empty());
+    }
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &cases.map(|c| c.0), 300, &mut Dice(11));
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }

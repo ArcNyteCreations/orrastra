@@ -6,9 +6,9 @@
 //! more than a solid is worked out with the hand's value put aside, and then the two are joined. Places, turns and scales are not steps:
 //! they are worked into the solids. What folds space (a mirror, a bend) is a step before and one after what it folds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use anyhow::{Error, Result, anyhow, bail, ensure};
+use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 
 use crate::V3;
 use crate::deform::{Deform, Deformed};
@@ -220,6 +220,9 @@ struct Needs {
 struct Writer<'a> {
     of: &'a Gauge,
     needs: &'a [Needs],
+    parts: &'a [Parts],
+    /// Of what is being written. `None`: all of it.
+    wanted: Option<Wanted>,
     steps: Vec<StepOnCard>,
     data: Vec<[f32; 4]>,
     /// The same outline is kept once.
@@ -239,7 +242,8 @@ impl Written {
             return (vec![], vec![]);
         }
         // what is written once: some nodes beside each other, with all their places, in the order they are met
-        let mut all = Vec::<(Vec<usize>, Vec<Spot>, Option<u32>)>::new();
+        let mut all = Vec::<(Vec<usize>, Vec<Spot>, Wanted)>::new();
+        let parts = parts(of);
         let mut known = HashMap::new();
         let mut left = vec![(of.root, Spot::HERE, None)];
         let mut many = 0;
@@ -263,7 +267,7 @@ impl Written {
                 }
                 Node::Least(group) => {
                     // only what is made of the same is written together
-                    let same = |i: usize| of.made_of(i).or(said) == said;
+                    let same = |i: usize| parts[i].iter().all(|part| part.or(said) == said);
                     let mut beside = vec![];
                     for item in group.items.iter().rev() {
                         match &item.spot {
@@ -280,19 +284,30 @@ impl Written {
             if nodes.is_empty() {
                 continue;
             }
-            let said = nodes.first().and_then(|node| of.made_of(*node)).or(said);
-            let i = *known.entry((nodes, said)).or_insert_with_key(|(nodes, said)| {
-                all.push((nodes.clone(), vec![], *said));
-                all.len() - 1
-            });
-            all[i].1.push(spot);
+            let mut made_of: Vec<_> = nodes
+                .iter()
+                .flat_map(|n| &parts[*n])
+                .map(|part| part.or(said))
+                .collect();
+            made_of.dedup();
+            if made_of.is_empty() {
+                made_of.push(said);
+            }
+            for part in made_of {
+                let wanted = Wanted { said, part };
+                let i = *known.entry((nodes.clone(), wanted)).or_insert_with(|| {
+                    all.push((nodes.clone(), vec![], wanted));
+                    all.len() - 1
+                });
+                all[i].1.push(spot);
+            }
         }
         let needs = needs(of);
         let (mut written, mut left_out) = (vec![], vec![]);
-        for (nodes, spots, said) in all {
-            let made_of = said.map(|id| of.materials()[id as usize].name.clone());
+        for (nodes, spots, wanted) in all {
+            let made_of = wanted.part.map(|id| of.materials()[id as usize].name.clone());
             let of = |nodes: &[usize]| {
-                let made = Written::of(of, &needs, nodes)?;
+                let made = Written::of(of, &needs, &parts, wanted, nodes)?;
                 Ok(Written {
                     made_of: made_of.clone(),
                     ..made
@@ -315,10 +330,11 @@ impl Written {
         (written, left_out)
     }
 
-    /// These nodes beside each other.
-    fn of(of: &Gauge, needs: &[Needs], nodes: &[usize]) -> Result<Written> {
+    /// These nodes beside each other, or what is wanted of them.
+    fn of(of: &Gauge, needs: &[Needs], parts: &[Parts], wanted: Wanted, nodes: &[usize]) -> Result<Written> {
+        let nodes_in = wanted.within(of, parts, nodes);
         let all = |k: usize| {
-            let boxes = nodes.iter().map(|n| match &of.nodes[*n] {
+            let boxes = nodes_in.iter().map(|n| match &of.nodes[*n] {
                 Node::Leaf(_, leaf) => leaf.bounds()[k % 2],
                 _ => of.boxes[*n][k],
             });
@@ -355,6 +371,8 @@ impl Written {
         let mut writer = Writer {
             of,
             needs,
+            parts,
+            wanted: Some(wanted),
             steps: vec![],
             data: vec![],
             known: HashMap::new(),
@@ -407,33 +425,6 @@ impl Written {
 }
 
 impl Gauge {
-    /// Which material a node says it is made of: with several inside each other the innermost, and what was joined or cut is of what the first
-    /// of it is.
-    fn made_of(&self, mut node: usize) -> Option<u32> {
-        let mut said = None;
-        loop {
-            node = match &self.nodes[node] {
-                Node::Material(a, id) => {
-                    said = Some(*id);
-                    *a
-                }
-                Node::Placed(_, a)
-                | Node::Inside(a, _)
-                | Node::Without(a, _)
-                | Node::Chain(a, _)
-                | Node::Between(a, ..)
-                | Node::Shell(a, _)
-                | Node::Offset(a, _)
-                | Node::Mirror(a, ..)
-                | Node::Relief(a, ..)
-                | Node::Deform(a, ..)
-                | Node::Matrix(a, ..)
-                | Node::Tiles(a, _) => *a,
-                Node::Nothing | Node::Leaf(..) | Node::Least(_) => return said,
-            };
-        }
-    }
-
     /// Whether it stands for several copies, not for one thing.
     fn has_copies(&self, mut node: usize) -> bool {
         loop {
@@ -443,6 +434,70 @@ impl Gauge {
                 _ => return false,
             }
         }
+    }
+}
+
+/// What the parts of a node are made of, each material once. `None`: nothing in it says so.
+type Parts = Vec<Option<u32>>;
+
+/// For each node. With several inside each other the innermost counts. What is cut has the parts of what it was cut from; where two parts can't
+/// be told apart any more, as with a round seam between them, all is of what the first is.
+fn parts(of: &Gauge) -> Vec<Parts> {
+    let mut all = Vec::<Parts>::with_capacity(of.nodes.len());
+    for node in &of.nodes {
+        let first = |a: usize| all[a].iter().take(1).copied().collect();
+        let mut made: Parts = match node {
+            Node::Nothing => vec![],
+            Node::Leaf(..) => vec![None],
+            Node::Least(group) => group.items.iter().flat_map(|i| all[i.node].iter().copied()).collect(),
+            Node::Material(a, id) => all[*a].iter().map(|part| part.or(Some(*id))).collect(),
+            Node::Chain(a, steps) if steps.iter().any(|s| s.how == Operation::Union) => first(*a),
+            Node::Shell(a, _) | Node::Between(a, ..) | Node::Tiles(a, _) => first(*a),
+            Node::Placed(_, a)
+            | Node::Inside(a, _)
+            | Node::Without(a, _)
+            | Node::Chain(a, _)
+            | Node::Offset(a, _)
+            | Node::Mirror(a, ..)
+            | Node::Relief(a, ..)
+            | Node::Deform(a, ..)
+            | Node::Matrix(a, ..) => all[*a].clone(),
+        };
+        let mut seen = HashSet::new();
+        made.retain(|part| seen.insert(*part));
+        all.push(made);
+    }
+    all
+}
+
+/// Of nodes with parts of several materials, those of one. A cut, a bend or a thicker skin of several things beside each other is the same as
+/// that of each by itself, so the others only have to be left out where they stand beside each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Wanted {
+    /// What a part is of that says nothing itself.
+    said: Option<u32>,
+    part: Option<u32>,
+}
+
+impl Wanted {
+    fn takes(self, parts: &Parts) -> bool {
+        parts.iter().any(|part| part.or(self.said) == self.part)
+    }
+
+    /// Nodes that hold what is wanted, as closely as the nodes themselves tell.
+    fn within(self, of: &Gauge, parts: &[Parts], nodes: &[usize]) -> Vec<usize> {
+        let (mut left, mut all) = (nodes.to_vec(), vec![]);
+        while let Some(node) = left.pop() {
+            match &of.nodes[node] {
+                _ if parts[node].len() < 2 => all.push(node),
+                Node::Without(a, _) | Node::Inside(a, _) => left.push(*a),
+                Node::Least(group) if group.items.iter().all(|i| i.spot.is_none()) => {
+                    left.extend(group.items.iter().map(|i| i.node).filter(|i| self.takes(&parts[*i])));
+                }
+                _ => all.push(node),
+            }
+        }
+        all
     }
 }
 
@@ -547,9 +602,27 @@ impl Writer<'_> {
         at as f64
     }
 
+    /// What is wanted inside of this node, for as long as it is written. Gives what was wanted before.
+    fn narrow(&mut self, node: usize) -> Option<Wanted> {
+        let before = self.wanted;
+        if self.parts[node].len() < 2 {
+            self.wanted = None;
+        } else if let (Some(wanted), Node::Material(_, id)) = (&mut self.wanted, &self.of.nodes[node]) {
+            wanted.said = Some(*id);
+        }
+        before
+    }
+
+    fn takes(&self, node: usize) -> bool {
+        self.wanted.is_none_or(|wanted| wanted.takes(&self.parts[node]))
+    }
+
     /// Writes what puts a node's value in hand.
     fn node(&mut self, node: usize, frame: &Frame, deep: f64) -> Result<()> {
-        stacker::maybe_grow(1 << 17, 1 << 21, || self.alone(node, frame, deep))
+        let before = self.narrow(node);
+        let made = stacker::maybe_grow(1 << 17, 1 << 21, || self.alone(node, frame, deep));
+        self.wanted = before;
+        made
     }
 
     fn alone(&mut self, node: usize, f: &Frame, deep: f64) -> Result<()> {
@@ -563,10 +636,12 @@ impl Writer<'_> {
             Node::Material(a, _) | Node::Inside(a, _) => self.node(*a, f, deep),
             Node::Matrix(a, at, back, least) => self.node(*a, &f.then(*at, *back, *least), deep),
             Node::Least(group) => {
-                let first = hardest(group, self.needs);
-                let one = &group.items[first];
+                let taken: Vec<_> = group.items.iter().filter(|i| self.takes(i.node)).collect();
+                let hard = |i: &usize| self.needs[taken[*i].node].alone;
+                let first = (0..taken.len()).rev().max_by_key(hard).unwrap_or(0);
+                let one = taken.get(first).context("there is nothing of it")?;
                 self.node(one.node, &item(f, &one.spot), deep)?;
-                for (_, one) in group.items.iter().enumerate().filter(|(i, _)| *i != first) {
+                for (_, one) in taken.iter().enumerate().filter(|(i, _)| *i != first) {
                     self.join(one.node, &item(f, &one.spot), &Joint::sharp(How::Union, deep))?;
                 }
                 Ok(())
@@ -575,16 +650,20 @@ impl Writer<'_> {
                 let hard = hardest(group, self.needs);
                 let mut joint = Joint::sharp(How::Subtract, deep);
                 let swaps = needs(self, group.items[hard].node) > needs(self, *a);
+                let wanted = self.wanted;
                 if swaps {
                     let one = &group.items[hard];
                     joint.swapped = true;
+                    self.wanted = None;
                     self.node(one.node, &item(f, &one.spot), deep)?;
+                    self.wanted = wanted;
                     self.node(*a, f, deep)?;
                     self.joins(&joint)?;
                     joint.swapped = false;
                 } else {
                     self.node(*a, f, deep)?;
                 }
+                self.wanted = None;
                 for (_, one) in group.items.iter().enumerate().filter(|(i, _)| !(swaps && *i == hard)) {
                     self.join(one.node, &item(f, &one.spot), &joint)?;
                 }
@@ -615,14 +694,19 @@ impl Writer<'_> {
                 joints.reverse();
                 let first = &mut joints[0];
                 first.swapped = needs(self, steps[0].node) > needs(self, *a);
+                let wanted = self.wanted;
                 if first.swapped {
+                    self.wanted = None;
                     self.node(steps[0].node, f, deep)?;
+                    self.wanted = wanted;
                     self.node(*a, f, deep)?;
                     self.joins(&joints[0])?;
                 } else {
                     self.node(*a, f, deep)?;
+                    self.wanted = None;
                     self.join(steps[0].node, f, &joints[0])?;
                 }
+                self.wanted = None;
                 for (step, joint) in steps.iter().zip(&joints).skip(1) {
                     self.join(step.node, f, joint)?;
                 }
@@ -692,6 +776,13 @@ impl Writer<'_> {
 
     /// Joins a node to what is in hand.
     fn join(&mut self, node: usize, f: &Frame, joint: &Joint) -> Result<()> {
+        let before = self.narrow(node);
+        let made = self.joined(node, f, joint);
+        self.wanted = before;
+        made
+    }
+
+    fn joined(&mut self, node: usize, f: &Frame, joint: &Joint) -> Result<()> {
         let of = self.of;
         match &of.nodes[node] {
             Node::Leaf(_, leaf) => self.solid(leaf, f, joint),
@@ -702,6 +793,9 @@ impl Writer<'_> {
             Node::Least(group) if joint.kind == SeamKind::Sharp && matches!(joint.how, How::Union | How::Subtract) => {
                 stacker::maybe_grow(1 << 17, 1 << 21, || {
                     for item in &group.items {
+                        if !self.takes(item.node) {
+                            continue;
+                        }
                         let f = item.spot.as_ref().map_or(*f, |copy| f.spot(&copy.at));
                         self.join(item.node, &f, joint)?;
                     }
