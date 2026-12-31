@@ -176,6 +176,14 @@ impl Solid {
         &all[first as usize..][..many as usize]
     }
 
+    /// How fast its value grows with the distance, at most.
+    pub(crate) fn slope(&self, points: &[Point]) -> f32 {
+        match self.outline {
+            Outline::Bevel { .. } => self.points(points)[0][3],
+            _ => 1.0,
+        }
+    }
+
     pub(crate) fn bounds(&self, points: &[Point]) -> (V3, V3) {
         if let (Outline::Bevel { .. }, [low, high, ..]) = (self.outline, self.points(points)) {
             let middle = self.place.outside(std::array::from_fn(|i| 0.5 * (low[i] + high[i])));

@@ -154,7 +154,7 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
             if (kind == JOIN) other = aside[--up];
             else
             {
-                Value one = plain(solid<true>(r, s, p), steep(kind));
+                Value one = plain(solid<true>(r, s, p), steep(s));
                 if (as_ == OPPOSITE) one = opposite(one);
                 other = { one.v - d * one.grows, one.v + d * one.grows, one, n };
             }

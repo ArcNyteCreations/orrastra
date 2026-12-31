@@ -7,7 +7,8 @@ use std::sync::Arc;
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
-    Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Wall, add, cross, scale, sub, unit,
+    Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Wall, add, cross, dot, scale, sub,
+    unit,
 };
 
 type P3 = [f64; 3];
@@ -155,6 +156,11 @@ impl Dice {
         }
         let other = unit(self.place(1.0));
         let along = unit(cross(one, other));
+        // as `Twin::bevels` makes them: a round reaches back at most two sizes, and grows only slowly where it reaches far
+        let c = dot(one, other);
+        let far = ((1.0 - c) / (1.0 + c).max(1e-9)).sqrt();
+        let size = if flat { size } else { size.min(2.0 * size / far) };
+        let less = (size - 0.8 * a * (0.4 / far.max(1.0)).min(0.25)).max(0.6 * size);
         let mut end = |to: f64| {
             let (all, sign) = (Corner::ALL, if flat { -1.0 } else { 1.0 });
             let mut on = || size * [0.0, sign, sign * 0.5, sign * 0.7][self.of(4) as usize];
@@ -176,9 +182,9 @@ impl Dice {
             }
         };
         let ends = [end(-a), end(a)];
-        let stops = [(-a, 1.0), (0.2 * a, 0.6), (a, 1.0)].map(|(to, by)| BevelStop {
+        let stops = [(-a, size), (0.2 * a, less), (a, size)].map(|(to, size)| BevelStop {
             at: add(at, scale(along, to)),
-            size: size * by,
+            size,
         });
         Bevel {
             edge: 0,

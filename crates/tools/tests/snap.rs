@@ -176,7 +176,9 @@ fn every_tool_lands_where_the_dot_is() {
     assert!(to.target == Target::Point && far(to.at, corner) < 1e-12, "{to:?}");
     let all = tools();
     assert!(all.len() >= 5);
-    for tool in all {
+    // how far the hand is from an edge is no place to land on
+    let lands = |tool: &Arc<Tool>| tool.numbers.iter().all(|n| !matches!(n.follows, Follows::Away));
+    for tool in all.into_iter().filter(lands) {
         let name = tool.command.id;
         for number in &tool.numbers {
             // all go through the same part, but for what the wheel turns

@@ -290,7 +290,8 @@ impl Leaf {
         match self {
             Leaf::Lattice(Pattern::Gyroid, ..) => 3f64.sqrt() / 1.5,
             Leaf::Lattice(Pattern::SchwarzP, ..) => 3f64.sqrt() / 1.6,
-            Leaf::Edge(..) | Leaf::Rim { .. } | Leaf::Bevel(..) => std::f64::consts::SQRT_2,
+            Leaf::Edge(..) | Leaf::Rim { .. } => std::f64::consts::SQRT_2,
+            Leaf::Bevel(bevel) => bevel.of.slope(),
             _ => 1.0,
         }
     }

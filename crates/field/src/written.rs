@@ -1096,7 +1096,7 @@ impl Writer<'_> {
                 cost += 6 + bevel.of.stops.len() as u32 / 4;
                 let rows = bevel.of.rows(middle, k);
                 let first = self.data(rows.into_iter().map(|row| row.map(|x| x as f32)).collect());
-                (Kind::Bevel, vec![first])
+                (Kind::Bevel, vec![first, bevel.of.slope()])
             }
         };
         self.push(step(kind as u32 | bits, &at, &numbers, joint.size, joint.deep), cost)

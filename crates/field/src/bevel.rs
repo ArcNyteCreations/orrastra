@@ -141,11 +141,23 @@ fn with([x, y, z]: P3, w: f64) -> Row<f64> {
 
 impl Bevel {
     /// For the steps of a [`crate::Recipe`]: the middle of it, and what [`crate::Outline::Bevel`] goes through, with all lengths times `by`.
+    /// The fourth number of the first two is its slope.
     pub fn points(&self, by: f64) -> (P3, Vec<crate::Point>) {
         let ([low, high], middle) = (self.bounds(), self.middle());
-        let corners = [low, high].map(|p| with(scale(sub(p, middle), by), 0.0));
+        let corners = [low, high].map(|p| with(scale(sub(p, middle), by), self.slope()));
         let rows = corners.into_iter().chain(self.rows(middle, by));
         (middle, rows.map(|row| row.map(|x| x as f32)).collect())
+    }
+
+    /// How fast its value changes with the place, at most. Where one end is a corner in all three walls and the other isn't, both ends
+    /// add to the value of the edge alone.
+    pub(crate) fn slope(&self) -> f64 {
+        let differ = |ends: [BevelEnd; 2]| ends[0].corner.is_in_all() != ends[1].corner.is_in_all();
+        if self.ends.is_some_and(differ) {
+            3.0
+        } else {
+            std::f64::consts::SQRT_2
+        }
     }
 
     /// The box around it.

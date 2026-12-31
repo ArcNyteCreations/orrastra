@@ -133,6 +133,7 @@ wrong way costs a reader more than no name at all.
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
+| bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |

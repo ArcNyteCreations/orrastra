@@ -341,9 +341,9 @@ fn which_bevel_was_first_does_not_show() {
         .filter(|(p, _)| p.iter().zip(half).filter(|(x, h)| (*x - h).abs() < 1e-9).count() == 2)
         .collect();
     assert_eq!(corner.len(), 3);
-    let steps = |order: [usize; 3], size: [f64; 3], want: fn(f64) -> Bevels| {
+    let steps = |order: [usize; 3], size: [f64; 3], want: [fn(f64) -> Bevels; 3]| {
         order.iter().fold(shape.clone(), |shape, i| {
-            beveled(&shape, &corner[*i..=*i], want(size[*i]), ["x", "y", "z"][*i]).0
+            beveled(&shape, &corner[*i..=*i], want[*i](size[*i]), ["x", "y", "z"][*i]).0
         })
     };
     let off = |a: &Arc<Shape>, b: &Arc<Shape>| {
@@ -360,17 +360,19 @@ fn which_bevel_was_first_does_not_show() {
         worst
     };
     for (size, want, most) in [
-        ([0.004; 3], round as fn(f64) -> Bevels, 1e-9),
-        ([0.004; 3], flat, 1e-9),
-        ([0.001, 0.004, 0.002], round, 5e-5),
-        ([0.001, 0.004, 0.002], flat, 5e-5),
+        ([0.004; 3], [round as fn(f64) -> Bevels; 3], 1e-9),
+        ([0.004; 3], [flat; 3], 1e-9),
+        ([0.001, 0.004, 0.002], [round; 3], 5e-5),
+        ([0.001, 0.004, 0.002], [flat; 3], 5e-5),
+        ([0.004; 3], [round, flat, round], 1e-9),
+        ([0.003; 3], [flat, round, flat], 1e-9),
     ] {
         let (first, last) = (steps([0, 1, 2], size, want), steps([2, 1, 0], size, want));
         let far = off(&first, &last);
         assert!(far < most, "off by {far}");
         is_even(&first, &[half], 0.004);
-        if size[0] == size[1] {
-            let one = beveled(&shape, &corner, want(size[0]), "b").0;
+        if size[0] == size[1] && want[0](1.0) == want[1](1.0) {
+            let one = beveled(&shape, &corner, want[0](size[0]), "b").0;
             assert!(off(&one, &first) < most);
         }
     }

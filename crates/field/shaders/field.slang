@@ -85,11 +85,17 @@ float solid(Field f, Step* s, float3 p)
     return v;
 }
 
+// How fast the value of a solid grows with the distance, at most.
+float steep_of(Field f, Step* s)
+{
+    return (s.bits & 0xFF) == BEVEL ? ((float4*)(f.steps + f.many))[uint(s.half_x)].w : 1.0;
+}
+
 // x: the value. A seam can make it grow faster than the distance, more so where many seams meet.
 // y: how far around there is surely nothing, a little too small at seams. Rays go by it.
-float2 join(Step* s, float2 v, float c)
+float2 join(Step* s, float2 v, float c, float steep)
 {
-    float near = (s.bits & 0xFF) == BEVEL ? c * ROOT : c;
+    float near = c / steep;
     bool cut = (s.bits & CUT) != 0, flat_ = (s.bits & FLAT_SEAM) != 0;
     float r = s.seam;
     if (cut) return float2(r > 0.0 ? both(v.x, -c, r, flat_) : max(v.x, -c), max(v.y, -near));
@@ -97,11 +103,11 @@ float2 join(Step* s, float2 v, float c)
     return float2(r > 0.0 ? -both(-v.x, -c, r, flat_) : min(v.x, c), min(min(v.y, near), max(min(v.y, near) - 0.5 * r, max(v.y, near) - r)));
 }
 
-// A solid's value grows as fast as the distance, that of a bevel root 2 times as fast. Where two surfaces run side by side a seam adds the two up: a round one
+// A solid's value grows as fast as the distance, that of a bevel up to `steep` times as fast. Where two surfaces run side by side a seam adds the two up: a round one
 // to the root of the sum of squares, so k of them to root (k + 1); a flat one to 1 / root 2 of the sum, at most 2.42.
-float grown(Step* s, float v)
+float grown(Step* s, float v, float steep)
 {
-    if ((s.bits & 0xFF) == BEVEL) v = max(v, 1.0 / ROOT);
+    v = max(v, steep);
     if (s.seam <= 0.0) return v;
     return (s.bits & FLAT_SEAM) != 0 ? max(v, (v + 1.0) * ROOT) : sqrt(v * v + 1.0);
 }
@@ -120,7 +126,7 @@ float2 value(Field f, Cell* cell, float3 p, out uint owner)
         {
             solids++;
             uint i = w * 32 + firstbitlow(left);
-            float2 now = join(f.steps + i, v, solid(f, f.steps + i, p));
+            float2 now = join(f.steps + i, v, solid(f, f.steps + i, p), steep_of(f, f.steps + i));
             if (now.x != v.x) owner = i;
             v = now;
         }
@@ -148,8 +154,8 @@ public void sort_cell(Field f, uint3 at)
     {
         Step* s = f.steps + i;
         bool cut = (s.bits & CUT) != 0;
-        float c = solid(f, s, middle), reach = (s.bits & 0xFF) == BEVEL ? around / ROOT : around;
-        clear = join(s, clear, c);
+        float c = solid(f, s, middle), steep = steep_of(f, s), reach = around * steep;
+        clear = join(s, clear, c, steep);
         if (c - reach > deep) continue;             // too far away to do anything here
         bool all = c + reach < -deep;               // the cube lies well inside this solid: only this step counts
         if (all || (cut ? most < -deep : least > deep))
@@ -159,10 +165,10 @@ public void sort_cell(Field f, uint3 at)
             for (uint w = 0; w < WORDS; w++) steps[w] = 0;
             if (all) continue;
         }
-        least = join(s, least, cut ? c + reach : c - reach).x;
-        most = join(s, most, cut ? c - reach : c + reach).x;
+        least = join(s, least, cut ? c + reach : c - reach, steep).x;
+        most = join(s, most, cut ? c - reach : c + reach, steep).x;
         steps[i / 32] |= 1u << (i % 32);
-        grows = grown(s, grows);
+        grows = grown(s, grows, steep);
     }
     bool none = least > 0.0 || most < 0.0;
     for (uint w = 0; w < WORDS; w++) cell.steps[w] = none ? 0 : steps[w];
@@ -184,7 +190,7 @@ float3 slope(Field f, Cell* cell, float3 p, float3 way)
         {
             solids += 4;
             Step* s = f.steps + w * 32 + firstbitlow(left);
-            for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid(f, s, p + to[i] * H));
+            for (uint i = 0; i < 4; i++) four[i] = join(s, four[i], solid(f, s, p + to[i] * H), 1.0);
         }
     float3 up = to[0] * four[0].x + to[1] * four[1].x + to[2] * four[2].x + to[3] * four[3].x;
     return dot(up, up) > 1.0e-8 ? normalize(up) : -way;

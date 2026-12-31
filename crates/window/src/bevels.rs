@@ -99,9 +99,7 @@ impl Inside {
             .filter(|p| p.handle.kind == HandleKind::Edge || bevel_of(scene, p).is_some())
             .collect();
         let Some(last) = edges.last() else {
-            let command = command("bevel").expect("it is in the list");
-            let none = "Bevels go on edges. Pick one: with the Shape tool, 2 lights up only edges";
-            return Err((command.refuses)(&self.now).unwrap_or(none).into());
+            return Err("Bevels go on edges. Pick one: with the Shape tool, 2 lights up only edges".into());
         };
         let mut objects: Vec<Name> = edges.iter().filter_map(|e| e.object.clone()).collect();
         objects.sort();

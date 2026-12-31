@@ -315,9 +315,11 @@ public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
 }
 
 // How fast the value of a solid grows with the distance, at most.
-public float steep(uint kind)
+public float steep(Step* s)
 {
-    return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind >= EDGE && kind <= BEVEL ? 1.41422 : 1.0;
+    uint kind = kind_of(s);
+    if (kind == BEVEL) return s.b;
+    return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
 }
 
 // The seams. ----------------------------------------------------------------------------------------------------------------------------
@@ -785,7 +787,7 @@ Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
         if (as_ == TURN) { now = opposite(now); continue; }
         Step* s = r.steps + i;
         uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
-        Value one = plain(solid<false>(r, s, p), steep(kind_of(s)));
+        Value one = plain(solid<false>(r, s, p), steep(s));
         bool takes = true;
         if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
         else if (seam_of(s) != SHARP) now = joined(s, how, now, one, takes);
@@ -831,7 +833,7 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 other = owners[min(up, ASIDE - 1)];
                 swaps = (s.bits & SWAPPED) == 0;
             }
-            else two = plain(solid<true>(r, s, p), steep(kind));
+            else two = plain(solid<true>(r, s, p), steep(s));
             if (how == BEGINS)
             {
                 if (k > 0 && up < ASIDE) { aside[up] = now; owners[up] = owner; }

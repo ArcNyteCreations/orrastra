@@ -124,11 +124,7 @@ impl Recipe {
                 Join::Cut => v.max(-c),
             };
             // and one beside a bevel can be that much nearer than its value says
-            let c = if let Outline::Bevel { .. } = step.solid.outline {
-                c * std::f32::consts::FRAC_1_SQRT_2
-            } else {
-                c
-            };
+            let c = c / step.solid.slope(&self.points);
             clear = match step.join {
                 // the foot of what is added lies within r of both surfaces, and at most r / 2 out of the nearer one
                 Join::Add => {
@@ -169,11 +165,8 @@ impl Recipe {
             (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
         }
         // how much faster than the distance the value can grow (`grown` in field.slang)
-        let bevels = self
-            .steps
-            .iter()
-            .any(|s| matches!(s.solid.outline, Outline::Bevel { .. }));
-        let first = if bevels { std::f32::consts::SQRT_2 } else { 1.0 };
+        let slopes = self.steps.iter().map(|s| s.solid.slope(&self.points));
+        let first = slopes.fold(1.0, f32::max);
         let grows = self.steps.iter().fold(first, |v, s| match s.seam {
             Edge { size: 0.0, .. } => v,
             Edge { flat: true, .. } => v.max((v + 1.0) * std::f32::consts::FRAC_1_SQRT_2),
