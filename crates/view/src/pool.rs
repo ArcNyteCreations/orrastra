@@ -166,6 +166,8 @@ pub(crate) struct Pool {
     loads: Arc<()>,
     batches: Receiver<Batch>,
     to_here: Sender<Batch>,
+    /// So long is the smallest thing that found no room the last time.
+    short: Option<u64>,
     /// So many bytes were brought to the card for this picture.
     pub brought: u64,
     /// Another number means that something came.
@@ -191,6 +193,7 @@ impl Pool {
             loads: Arc::new(()),
             batches,
             to_here,
+            short: None,
             brought: 0,
             news: 0,
             choice: 0,
@@ -226,10 +229,14 @@ impl Pool {
         });
     }
 
-    /// Gives slabs back until all fit in the limit.
+    /// Gives slabs back until all fit in the limit: the smallest that is enough, or else the largest.
     fn shrink(&mut self) {
         while self.taken() > self.limit.max(SLAB) {
-            let Some(last) = self.slabs.iter().rposition(Option::is_some) else {
+            let over = self.taken() - self.limit;
+            let all = self.slabs.iter().enumerate();
+            let all = all.filter_map(|(i, slab)| Some((slab.as_ref()?.buffer.bytes(), i)));
+            let is_enough = |(bytes, _): &(u64, usize)| *bytes >= over;
+            let Some((_, last)) = all.clone().filter(is_enough).min().or_else(|| all.max()) else {
                 return;
             };
             self.slabs[last] = None;
@@ -349,7 +356,8 @@ impl Pool {
         let (mut data, mut copies) = (0, vec![]);
         let (mut sorts, mut looks) = (vec![], 0);
         let mut asked = [vec![], vec![]];
-        let (mut came, mut fits) = (false, true);
+        let mut new = vec![];
+        self.short = None;
         for want in wanted {
             match want {
                 Wanted::Patch {
@@ -365,7 +373,6 @@ impl Pool {
                         true => None,
                         false => {
                             let Some(there) = self.take(patch.drawn(), now)? else {
-                                fits = false;
                                 continue;
                             };
                             Some(there)
@@ -390,7 +397,6 @@ impl Pool {
                     }
                     let (steps, long) = (body.data().len(), recipe_bytes(&body));
                     let Some(there) = self.take(long, now)? else {
-                        fits = false;
                         continue;
                     };
                     let mut all = body.data().to_vec();
@@ -414,14 +420,19 @@ impl Pool {
                     }
                     data += long;
                     copies.push((all, there.slab, there.at));
-                    self.recipes.insert(body, (there, field));
-                    came = true;
+                    new.push((body, there, field));
                 }
             }
         }
         asked.into_iter().for_each(|asked| self.get_ready(asked));
         if !copies.is_empty() {
-            let mut from = Buffer::new(&self.card, data, Memory::Bring)?;
+            let mut from = match Buffer::new(&self.card, data, Memory::Bring) {
+                Ok(from) => from,
+                Err(e) => {
+                    new.iter().for_each(|(_, there, _)| self.give(there));
+                    return Err(e);
+                }
+            };
             let mut at = 0;
             let all = copies.iter().map(|(bytes, slab, to_at)| {
                 from.write(at, bytes);
@@ -433,6 +444,9 @@ impl Pool {
             work.bring(&from, all);
         }
         self.brought += data;
+        let came = !new.is_empty();
+        let new = new.into_iter().map(|(body, there, field)| (body, (there, field)));
+        self.recipes.extend(new);
         for field in sorts {
             let told = crate::viewer::Told::of(field);
             work.compute(sort, &told, field.count.map(|c| c.div_ceil(4)));
@@ -443,7 +457,7 @@ impl Pool {
                 patch.spots.take_if(|(_, used)| old(*used));
             });
         }
-        Ok((came, fits))
+        Ok((came, self.short.is_none()))
     }
 
     /// Takes out the patches whose blocks nobody has any more, and that no choice from `now` on needs: another block may hold the
@@ -491,8 +505,10 @@ impl Pool {
             if !std::mem::replace(&mut looked, true) && self.let_go(now) {
                 continue;
             }
-            let size = long.max(SLAB.min(self.limit));
-            if self.taken() + size <= self.limit
+            // the last one gets what is left
+            let left = self.limit.saturating_sub(self.taken()) / GRAIN * GRAIN;
+            let size = long.max(SLAB.min(left));
+            if size <= left
                 && let Ok(buffer) = Buffer::new(&self.card, size, Memory::Card)
             {
                 let slab = Slab {
@@ -516,6 +532,7 @@ impl Pool {
                 all
             });
             if old.is_empty() {
+                self.short = Some(self.short.map_or(long, |short| short.min(long)));
                 return Ok(None);
             }
             // several at a time: one alone seldom leaves a hole that is big enough
@@ -527,6 +544,50 @@ impl Pool {
                 self.give(&there.expect("nobody else takes any out"));
             }
         }
+    }
+
+    /// Moves what lies in one of the slabs together, when only the gaps in it keep something out that found no room the last time.
+    /// Says whether it did: then everything has to be looked up anew.
+    pub fn gather(&mut self, work: &mut Work) -> Result<bool> {
+        let Some(short) = self.short.take() else {
+            return Ok(false);
+        };
+        let free = |slab: &Slab| slab.free.values().sum::<u64>();
+        let all = self.slabs.iter().enumerate();
+        let all = all.filter_map(|(i, slab)| Some((free(slab.as_ref()?), i)));
+        let Some((free, slab)) = all.max().filter(|(free, _)| *free >= short) else {
+            return Ok(false);
+        };
+        let patches = self.patches.values_mut().map(|p| (&mut p.there, None));
+        let coming = self.coming.values_mut().flatten().map(|there| (there, None));
+        let recipes = self.recipes.values_mut().map(|(there, field)| (there, Some(field)));
+        let all = patches.chain(coming).chain(recipes);
+        let mut all: Vec<_> = all.filter(|(there, _)| there.slab == slab).collect();
+        all.sort_unstable_by_key(|(there, _)| there.at);
+        let into = self.slabs[slab].as_mut().expect("it has room");
+        let bytes = into.buffer.bytes() - free;
+        // by way of another place, as what is copied may lie over where it goes
+        let Ok(aside) = Buffer::new(&self.card, bytes.max(1), Memory::Card) else {
+            return Ok(false);
+        };
+        let mut at = 0;
+        let out = all.iter().map(|(there, _)| {
+            at += there.long;
+            (there.at, &aside, at - there.long, there.long)
+        });
+        work.bring(&into.buffer, out);
+        work.copy(&aside, 0, &into.buffer, 0, bytes);
+        at = 0;
+        for (there, field) in all {
+            (there.at, there.address) = (at, into.buffer.address() + at);
+            at += there.long;
+            if let Some(field) = field {
+                field.cells = there.address + (field.cells - field.steps);
+                field.steps = there.address;
+            }
+        }
+        into.free = [(at, free)].into();
+        Ok(true)
     }
 
     /// Has jobs read all this, from the disk if need be, and put it where the card can copy it from.

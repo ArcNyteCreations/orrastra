@@ -141,7 +141,6 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
-- **How "the same" is judged for pictures against the old app's** (stage 3).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.
 - **Assets in files of their own** (stage 4): today a scene holds the assets it uses, and copying a node takes its asset along.

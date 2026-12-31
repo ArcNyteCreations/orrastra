@@ -237,4 +237,19 @@ fn lines_and_dots_grow_fewer() {
     assert_eq!(ends, [MANY, MANY - 1]);
     let root = levels.patches[split(&levels)];
     assert!(root.meshes().count() == 2 && root.error < 1.0, "{}", root.error);
+
+    // a face of two points is a line, and was left out where there was nothing else
+    let (levels, _store) = work(1 << 30, |bench| {
+        let (points, faces) = (Cuts::even(2), Cuts::even(1));
+        let place = column(bench, &points, 3, vec![0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let build = Faces {
+            point: column(bench, &points, 1, vec![0i64, 1]),
+            start: column(bench, &faces, 1, vec![0i64]),
+            closed: column(bench, &faces, 1, vec![1u8]),
+        };
+        let all = Geometry::points(place, points.clone()).with_faces(build, points, faces);
+        Maker::new().make(bench, &Arc::new(all))
+    });
+    let kinds = levels.patches[0].meshes().map(|mesh| mesh.kind as usize);
+    assert_eq!(kinds.collect::<Vec<_>>(), [2]);
 }

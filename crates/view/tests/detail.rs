@@ -99,6 +99,23 @@ fn it_looks_the_same_with_little_room() {
     }
     assert!(before[1] == before[3], "at rest it doesn't matter where the camera was");
 
+    // after many others too: they left only small gaps on the card, and the view stayed coarser than it had to
+    for i in 1..=18 {
+        let part = |step: f64| (f64::from(i) * step).fract();
+        let mut camera = Camera::FIRST;
+        camera.target = [part(0.62) * 180.0 - 90.0, part(0.38) * 180.0 - 90.0, 1.0];
+        camera.distance = 100.0 * 0.005f64.powf(part(0.45));
+        (camera.turn, camera.tilt) = (part(0.71) * 6.0, part(0.55));
+        let shown = seen(&parts, &camera);
+        let after_others = pixels(1, &mut turns, &mut little, &shown, size);
+        if i < 18 {
+            continue;
+        }
+        let mut anew = Viewer::new(&card, desk.jobs(), CardMemory::new(ROOM).share()).unwrap();
+        let alone = pixels(1, &mut turns, &mut anew, &shown, size);
+        assert!(after_others == alone, "camera {i}");
+    }
+
     // most of it goes to the disk, and what is seen comes back from there
     desk.prefer([Preferences::set("memory_limit", 0.5.into())]);
     let since = Instant::now();
@@ -302,20 +319,26 @@ fn a_drag_shows_only_whole_shapes() {
         let whole: Vec<Vec<u8>> = whole.collect();
         let mut viewer = new();
         while picture(&mut viewer, &all[0]) != whole[0] {}
-        // which value each picture shows, and how far off
-        let mut offs: Vec<(usize, u64)> = vec![];
+        // how far each picture is off from each value
+        let mut offs: Vec<Vec<u64>> = vec![];
         for (i, shown) in all.iter().enumerate() {
             // the hand is quicker than the card, and rests at the end
             while offs.len() < 2 * i || i + 1 == all.len() && viewer.waits() {
                 let now = picture(&mut viewer, shown);
-                let all = whole.iter().map(|whole| off(whole, &now, SIZE)).enumerate();
-                offs.push(all.min_by_key(|(_, off)| *off).unwrap());
+                offs.push(whole.iter().map(|whole| off(whole, &now, SIZE)).collect());
             }
         }
-        // the same, or as much as looks the same from far away
+        // the same, or as much as looks the same from far away: then it can be like several values
         let most = if room == 1024 { 0 } else { 15 };
-        assert!(offs.iter().all(|(_, off)| *off <= most), "{distance} {room}: {offs:?}");
-        assert!(offs.is_sorted_by_key(|(i, _)| i), "{distance} {room}: {offs:?}");
+        let mut value = 0;
+        for one in &offs {
+            let next = (value..all.len()).find(|i| one[*i] <= most);
+            value = next.unwrap_or_else(|| panic!("{distance} {room}: neither {value} nor a later one: {offs:?}"));
+        }
+        assert!(
+            offs.last().unwrap()[all.len() - 1] <= most,
+            "{distance} {room}: {offs:?}"
+        );
     }
 }
 

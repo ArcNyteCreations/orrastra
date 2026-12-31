@@ -811,7 +811,7 @@ impl Viewer {
         if moves.is_none() {
             settles.plainer = 0;
         }
-        let (mut round, mut filled) = (0, false);
+        let (mut round, mut filled, mut gathered) = (0, false, 0);
         self.pool.brought = 0;
         self.pool.arrive(work);
         loop {
@@ -882,6 +882,10 @@ impl Viewer {
             }
             let many = wanted.len();
             let (came, fits) = self.pool.fill(work, wanted, now, most, &self.sort)?;
+            if !fits && gathered < ROUNDS && self.pool.gather(work)? {
+                gathered += 1;
+                continue;
+            }
             if !fits && (!is_last || settles.next.is_some()) {
                 // the old and the new one both, or this one alone, find no room as they are
                 if is_last {

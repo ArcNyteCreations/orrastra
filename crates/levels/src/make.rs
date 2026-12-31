@@ -381,7 +381,7 @@ impl Faces {
         }
     }
 
-    /// Whether there are any faces (3), or curves (2).
+    /// Whether there are any faces (3), or curves (2). Faces of two points are lines too.
     fn has(&self, kind: usize) -> Result<bool> {
         let closed = &self.of.build.closed;
         for i in 0..closed.blocks().len() {
@@ -389,7 +389,18 @@ impl Faces {
                 return Ok(true);
             }
         }
-        Ok(false)
+        if kind == 3 {
+            return Ok(false);
+        }
+        let start = &self.of.build.start;
+        let mut before = None;
+        for i in 0..start.blocks().len() {
+            let mut is_two = |now: i64| before.replace(now).is_some_and(|before| now - before == 2);
+            if start.block(i, |rows: &[i64]| rows.iter().any(|now| is_two(*now)))? {
+                return Ok(true);
+            }
+        }
+        Ok(before.is_some_and(|last| self.of.corners.many() as i64 - last == 2))
     }
 
     /// Goes through faces that are `closed`, or curves: gives the points of each.

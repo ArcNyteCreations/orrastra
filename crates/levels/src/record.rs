@@ -12,7 +12,7 @@ use orrastra_store::{Block, Store, Sum};
 
 use crate::{Levels, Patch};
 
-const FORM: u64 = 3;
+const FORM: u64 = 4;
 
 /// What the levels of a geometry are found by.
 pub(crate) fn key(geometry: &Geometry, deep: usize) -> [u8; 32] {
