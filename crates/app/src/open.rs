@@ -242,7 +242,7 @@ impl Open {
             all.clocks.meter().doing("a screen reader listens");
         }
         if main {
-            all.clocks.sent();
+            all.clocks.sent(all.inside.answers());
             if all.player.is_some() {
                 self.stale = true; // the hand never rests
                 all.clocks.happened(true);

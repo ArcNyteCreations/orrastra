@@ -59,7 +59,9 @@ wrong way costs a reader more than no name at all.
 | guide, `tools::Guide` | A line that a tool shows over the view | |
 | grip, `Grip` in `window/grab.rs` | A point, an edge or a face under the pointer, as a click picks it | `navigate`'s `Grip`, the hand on a view |
 | mark, `Mark` in `window/grab.rs` | How a lit or picked part is drawn | A held name of the scene, `History::marks` |
-| ahead, `nodes::Ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
+| dragged, `core::Dragged` | The newest command of the drag that goes on, and the state it began with | |
+| answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
+| ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |

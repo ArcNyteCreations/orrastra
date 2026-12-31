@@ -373,4 +373,13 @@ impl Parts {
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         hits
     }
+
+    /// The parts whose box a ray comes through or passes within `slack`, the nearest first. It asks nothing of what is in the box.
+    pub fn near(&self, from: V3, way: V3, slack: [f64; 2], counts: impl Fn(&Part) -> bool) -> Vec<&Arc<Part>> {
+        let all = self.all.iter().filter(|p| counts(p));
+        let first = |p| Part::near(p, from, way, slack).map(|n| n.enter).min_by(f64::total_cmp);
+        let mut near: Vec<_> = all.filter_map(|p| Some((first(p)?, p))).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.into_iter().map(|(_, part)| part).collect()
+    }
 }
