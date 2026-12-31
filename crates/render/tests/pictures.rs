@@ -603,3 +603,34 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
     );
     assert_eq!(card.mistakes(), 0);
 }
+
+/// Seen from a few millimeters away, the ray hardware's own numbers for how far a triangle is may be rough. Ours count. A pixel may still show the
+/// neighbor of a triangle, at the side they share.
+#[test]
+fn a_tiny_thing_is_as_far_as_it_is() {
+    let card = card();
+    let (mut subject, _) = trials::rows(vec![trials::ball(300.0, 40, false).unwrap()]).unwrap();
+    // 3 mm wide, and 30 m from where the card counts from
+    subject.things = vec![Thing {
+        form: 1,
+        place: upright([30.0, -21.0, 4.0], 5e-6),
+        material: 0,
+        id: 7,
+    }];
+    let scene = (subject, look([30.006, -20.997, 4.002], [30.0, -21.0, 4.0], 0.3));
+    let depths = [false, true].map(|own_walk| {
+        let mut tracer = began(&card, Limits { own_walk, ..SMALL }, &scene, [96, 64], 1);
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        given.iter().map(|g| g.depth).collect::<Vec<_>>()
+    });
+    let there = depths[0].iter().filter(|d| **d > 0.0).count();
+    let pairs = depths[0].iter().zip(&depths[1]);
+    let off = pairs.filter(|(a, b)| (*a - *b).abs() > 1e-5 * **a).count();
+    println!("{off} of {there}");
+    assert!(
+        there > 1000 && off < 10,
+        "{off} of {there} are elsewhere in our own walk"
+    );
+    assert_eq!(card.mistakes(), 0);
+}

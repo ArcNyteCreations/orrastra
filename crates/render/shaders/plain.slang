@@ -79,6 +79,9 @@ bool meet_triangle(Plain* m, uint i, float3 from, Slanted s, out float far, out 
     return inside && all_ != 0.0;
 }
 
+// Whether that can be right for a ray that met it. It can't for what is hardly a triangle at all, or is seen along its plane.
+bool is_sound(float3 part) { return all(part >= -1.0) && all(part <= 2.0); }
+
 // From the form's space to the world, by rows.
 struct Out { float3 rows[3]; };
 
@@ -231,7 +234,8 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
     return at >= m.boxes_many;
 }
 
-// How far away a triangle is that the ray hardware met: its own number is another one in the last digits than ours.
+// How far away a triangle is that the ray hardware met: its own number is another one than ours, and for a tiny
+// triangle seen from nearby it may be a rough one.
 public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found)
 {
     Thing t = thing_at(s, thing, a.time);
@@ -241,8 +245,7 @@ public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float f
     float3 part;
     meet_triangle((Plain*)f.data, triangle, e.from, slanted(e.way), far, part);
     far = (e.enter + far) / e.scale;
-    // hardly a triangle at all, or seen along its plane
-    return abs(far - found) <= 1.0e-3 * found ? far : found;
+    return is_sound(part) ? far : found;
 }
 
 // The place where a ray met one of them: what Touched in forms.slang holds.
@@ -273,7 +276,7 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     float far;
     float3 part;
     meet_triangle(m, met.box, e.from, slanted(e.way), far, part);
-    if (!all(part >= -1.0) || !all(part <= 2.0)) part = 1.0 / 3.0;   // hardly a triangle at all
+    if (!is_sound(part)) part = 1.0 / 3.0;
     Point p[3] = { m.points[m.corners[3 * met.box]], m.points[m.corners[3 * met.box + 1]], m.points[m.corners[3 * met.box + 2]] };
     own = p[0].at * part.x + p[1].at * part.y + p[2].at * part.z;
     // the way back turns facings, too

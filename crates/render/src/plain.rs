@@ -123,10 +123,14 @@ impl Form {
             inside[i].outer |= side as u32;
             two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
         }
-        let each = corners.len() / items.len();
+        let each = corners.len() / items.len().max(1);
+        ensure!(
+            (1..=3).contains(&each) && corners.len() == each * items.len() && items.len() < 1 << 29,
+            "the tree is of something else"
+        );
         let sorted = items.iter().flat_map(|i| &corners[*i as usize * each..][..each]);
         let sorted: Vec<u32> = sorted.copied().collect();
-        if (1..3).contains(&each) {
+        if each < 3 {
             let place = |i: u32| {
                 let all = &sorted[i as usize * each..][..each];
                 [points[all[0] as usize].at, points[all[each - 1] as usize].at]
@@ -169,10 +173,7 @@ impl Form {
             Kind::Dots(_) => 1,
             _ => 0,
         };
-        ensure!(
-            each == right && corners.len() == each * items.len() && items.len() < 1 << 29,
-            "the tree is of something else"
-        );
+        ensure!(each == right, "the tree is of something else");
         Ok(Some(Form {
             kind,
             low: all.low.map(|x| x - more),
