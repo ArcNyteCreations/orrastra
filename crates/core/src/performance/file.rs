@@ -188,8 +188,10 @@ mod tests {
         writer.add(Duration::from_secs(6), &facts, "6\n").unwrap();
         let read = |i: usize| fs::read_to_string(&files(home.path(), Run::Script)[i]).unwrap();
         assert_eq!(read(0), format!("{HEAD}\n# a card\n1\n6\n"));
-        writer.file.as_ref().unwrap().set_len(FILE + 1).unwrap();
-        fs::rename(&files(home.path(), Run::Script)[0], home.path().join("full.csv")).unwrap();
+        let full = &files(home.path(), Run::Script)[0];
+        let longer = File::options().write(true).open(full).unwrap(); // Windows lets no file for adding be made longer
+        longer.set_len(FILE + 1).unwrap();
+        fs::rename(full, home.path().join("full.csv")).unwrap();
         writer.add(Duration::from_secs(7), &facts, "7\n").unwrap();
         assert_eq!(read(0), format!("{HEAD}\n# a card\n7\n"));
     }
