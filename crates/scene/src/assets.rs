@@ -36,6 +36,8 @@ pub struct Asset {
     pub outputs: Vec<(Name, Name)>,
     /// For each setting, the node inside and its setting that it stands for.
     pub settings: Vec<(Name, Name)>,
+    /// How many nodes it opens into.
+    opens_into: usize,
 }
 
 /// An input of a node inside an asset, which gets what comes into the asset.
@@ -172,7 +174,11 @@ fn read_one(all: &Map, nodes: Vec<(Name, Node, Option<&'static Asset>)>) -> Opti
         inputs: vec![],
         outputs: vec![],
         settings: vec![],
+        opens_into: nodes.len(),
     };
+    for asset_in_it in nodes.iter().filter_map(|(.., asset)| *asset) {
+        asset.opens_into = asset.opens_into.saturating_add(asset_in_it.opens_into);
+    }
     let socket = |m: &Map| {
         Some(Socket {
             id: m.text("name")?.clone(),
@@ -388,6 +394,26 @@ impl Opened {
     }
 }
 
+/// A scene with its assets opened up, for those who only ask where things are. The newest stay here: that is asked at every
+/// picture, and going on from one version to the next takes only what changed.
+pub(crate) fn opened(scene: &Scene) -> Scene {
+    const MANY: usize = 2; // what the window shows, and what is worked out behind it
+    static KEPT: Mutex<Vec<Opened>> = Mutex::new(vec![]);
+    let mut all = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let there = all.iter().position(|one| one.own.stamp() == scene.stamp());
+    let mut one = match there {
+        Some(i) => all.remove(i),
+        None if all.len() < MANY => Opened::default(),
+        None => all.remove(0),
+    };
+    if there.is_none() {
+        one.go_to(scene.clone());
+    }
+    let opened = one.all.clone();
+    all.push(one);
+    opened
+}
+
 /// Puts in the nodes inside an asset and adds their ids to `inside`. The error says why it can't be opened.
 fn open(
     all: &mut Scene,
@@ -400,7 +426,7 @@ fn open(
     if around.contains(&&*asset.kind.id) {
         return Err(HOLDS_ITSELF);
     }
-    if around.len() == DEEPEST || inside.len() + asset.nodes.len() > MOST {
+    if around.len() == DEEPEST || inside.len() + asset.opens_into > MOST {
         return Err(TOO_MANY);
     }
     around.push(&asset.kind.id);
