@@ -21,6 +21,7 @@ use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
 pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
 
 /// All that a result is made from. Two nodes that do the same with the same have the same key, and share the result.
+#[derive(Clone)]
 pub(crate) struct Spec {
     /// The node, or one of those that share the result.
     pub node: Name,
@@ -36,6 +37,7 @@ pub(crate) struct Spec {
     pub passing: bool,
 }
 
+#[derive(Clone)]
 pub(crate) enum How {
     Code {
         code: &'static NodeCode,
@@ -104,10 +106,15 @@ impl Spec {
         !matches!(self.how, How::Code { within: Some(_), .. })
     }
 
+    pub fn is_through(&self) -> bool {
+        matches!(self.how, How::Through)
+    }
+
     /// Whether it goes on without what can't be made and comes into this input, and tells what is missing there.
     pub fn keeps_places(&self, into: usize) -> bool {
         match &self.how {
             How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            How::Through => into > 0, // the first output is what an object shows, whatever is wrong with the others
             _ => false,
         }
     }
@@ -187,7 +194,7 @@ pub(crate) struct Plan {
     /// Those that hang on the pass of a simulation, and which of them feel the others.
     steppers: HashMap<Name, bool>,
     /// By node or object: whose expressions read its settings, or looked for it in vain.
-    read_by: HashMap<User, HashSet<Name>>,
+    pub read_by: HashMap<User, HashSet<Name>>,
     /// The world of each simulation that was looked at in this version, by its end.
     pub worlds: HashMap<Name, Result<World, Wrong>>,
     /// The keys of their frames.
@@ -576,6 +583,18 @@ impl Plan {
         Some(from.collect())
     }
 
+    /// What an output of a node that was looked at gives, and by which output. Of an asset it is what the node inside gives, so
+    /// nobody waits for what its other outputs hang on, or breaks with it.
+    fn comes(&self, from: &Name, at: Option<f64>, out: usize) -> (Arc<Spec>, usize) {
+        let spec = self.known(from, at).expect("worked out before");
+        let scene = self.within.scene();
+        let asset = scene.nodes().get(from).is_some_and(|n| scene.asset(n).is_some());
+        match spec.inputs.iter().find(|(output, ..)| *output == out) {
+            Some((_, inner, out)) if asset && spec.is_through() => (inner.clone(), *out),
+            _ => (spec.clone(), out),
+        }
+    }
+
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
         let title = Name::from(self.within.scene().title(name).as_str());
         let now = self.time_at(at);
@@ -610,9 +629,9 @@ impl Plan {
                     let why = self.within.opened.shut(name).unwrap_or("Something in it is missing");
                     return cannot(name, title, Wrong::Failed(why.into()));
                 };
-                let from = self.known(from, before.at).expect("worked out before").clone();
-                key.key(&from.key).number(*out as u64);
-                inputs.push((output, from, *out));
+                let (from, out) = self.comes(from, before.at, *out);
+                key.key(&from.key).number(out as u64);
+                inputs.push((output, from, out));
             }
             let frames = inputs
                 .iter()
@@ -636,7 +655,7 @@ impl Plan {
                 return self.simulated(name, title, now.frame);
             }
             let known = |(i, from, out)| {
-                let spec = self.known(&from, before.at).expect("worked out before").clone();
+                let (spec, out) = self.comes(&from, before.at, out);
                 (i, spec, out)
             };
             let inputs: Vec<_> = before.all.into_iter().map(known).collect();
@@ -705,11 +724,8 @@ impl Plan {
             files.push((setting, outside::at_frame(path, now.frame)));
         }
         let known = |(into, from, out)| {
-            (
-                into,
-                self.known(&from, before.at).expect("worked out before").clone(),
-                out,
-            )
+            let (spec, out) = self.comes(&from, before.at, out);
+            (into, spec, out)
         };
         let inputs: Vec<_> = before.all.into_iter().map(known).collect();
 

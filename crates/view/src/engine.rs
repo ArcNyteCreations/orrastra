@@ -8,24 +8,20 @@ use orrastra_render::{Look, Material, OpenPbr, Principled, Rows, Subject, Thing}
 use orrastra_scene::{MODELS, Matrix, Name, Scene, Value, material_setting, matter};
 
 use crate::body::Body;
-use crate::parts::{MM, Parts};
+use crate::parts::{self, MM, Parts};
 
 impl Parts {
     /// All shapes that are recipes, as the engine knows them, by the light of an even sky, each made of what `scene` says. A
-    /// thing's id is its place in [`Parts::all`]. Meshes, and copies of them, are not in it yet.
+    /// thing's id is its place in [`Parts::all`]. Geometry, which has levels, is not in it yet.
     pub fn subject(&self, scene: &Scene) -> Subject {
-        let (mut forms, mut known) = (vec![], HashMap::<*const Body, Option<u32>>::new());
+        let (mut forms, mut known) = (vec![], HashMap::<*const Body, u32>::new());
         let mut things = vec![];
         let mut materials = Materials::default();
         for (id, part) in self.all.iter().enumerate() {
             let object = scene.objects().get(&part.object);
             let own = object.is_some_and(|o| scene.has_material(o));
             for placed in &part.shape.bodies {
-                let form = *known.entry(Arc::as_ptr(&placed.body)).or_insert_with(|| {
-                    forms.push(Arc::new(placed.body.form()?));
-                    Some(forms.len() as u32 - 1)
-                });
-                let Some(form) = form.filter(|_| placed.crowd.is_none()) else {
+                let parts::Look::Recipe(body, at) = &placed.look else {
                     continue;
                 };
                 // where the object names none, its shape may say what its parts are of
@@ -40,10 +36,14 @@ impl Parts {
                         materials.index(Of::Scene(id.cloned()), || look(material))
                     }
                 };
-                let unit = f64::from(placed.body.unit) / MM;
+                let form = *known.entry(Arc::as_ptr(body)).or_insert_with(|| {
+                    forms.push(Arc::new(body.form()));
+                    forms.len() as u32 - 1
+                });
+                let unit = f64::from(body.unit) / MM;
                 things.push(Thing {
                     form,
-                    place: rows(&part.place, placed.at, unit),
+                    place: rows(&part.place, *at, unit),
                     material,
                     id: id as u32,
                 });

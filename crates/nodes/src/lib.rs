@@ -2,6 +2,8 @@
 //! What each type of node does, and the [`Engine`] that works out what is wanted and nothing else. `scene` describes the types;
 //! a type with a [`NodeCode`] here is worked out, the others are "not here yet".
 
+mod ahead;
+mod anchors;
 mod call;
 mod center;
 mod channels;
@@ -28,6 +30,8 @@ use orrastra_geometry::{ColumnKind, Domain, Formula, Geometry};
 use orrastra_store::Sum;
 use std::sync::Arc;
 
+pub use ahead::Ahead;
+pub use anchors::Anchor;
 pub use call::{Call, NodeCode, Reads, Sort};
 pub use center::Center;
 pub use channels::{at, places, setting_at};

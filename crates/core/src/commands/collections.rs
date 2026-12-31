@@ -289,7 +289,7 @@ pub(super) fn list() -> Vec<Command> {
                         object.is_some_and(|o| scene.shows(o, "view") && scene.shows(o, "selectable"))
                     });
                     ensure!(!all.is_empty(), "Nothing in it can be picked");
-                    let all = super::select::picked(&e.state.picked, all, "more");
+                    let all = super::select::picked(&e.state.picked, &all, "more", |n| n);
                     e.pick(all.to_vec());
                     Ok(())
                 }),

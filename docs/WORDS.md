@@ -51,8 +51,13 @@ wrong way costs a reader more than no name at all.
 | person, local | The person's own folder, which they would take to another PC, and what belongs to this PC: `core::Folders` | |
 | locked | A setting that nothing changes until it is unlocked. `lock_location` and the like hold only against tools | A lock in the code, `core::lock` |
 | drag | One gesture of the hand, and one undo step, whatever it sent meanwhile | |
-| tool, `core::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `core::Drag` | A command, which people also find among the tools |
-| hold, `core::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| tool, `core::Tool`, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag`. The ones in `core` go over to `tools` | A command, which people also find among the tools |
+| follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
+| strip, `tools::Strip` | The settings of a command, one control each, for a tool that runs, the last thing done or a finished step | A part of a picture drawn in one go, in `view` |
+| ring, `tools::Ring` | Eight commands round the pointer, and the last ones used | A row of copies all the way round |
+| guide, `tools::Guide` | A line or a number that a tool shows over the view | |
+| ahead, `nodes::Ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
+| hold, `core::Hold`, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
@@ -73,6 +78,8 @@ wrong way costs a reader more than no name at all.
 | bake, `nodes::Bake` | Frames of a simulation that stay whatever changes | |
 | shelf, `store::Shelf` | A folder where data stays until a person deletes it | `store::Disk`, the cache |
 | worker process, `core::worker::Worker` | The process that simulates | A worker thread of `jobs` |
+| step (on an object), `core::Adding::Step` | A node that goes between an object and what it shows | A step of a recipe; a step to undo |
+| tag | What stands over a node card: the object that shows it, or that none does yet | |
 | preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
@@ -85,7 +92,7 @@ wrong way costs a reader more than no name at all.
 | outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
 | piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
 | older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
-| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
+| budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | The limit of the graphics card: `store::CardMemory`, shared as `CardShare` |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
 | keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
@@ -104,6 +111,13 @@ wrong way costs a reader more than no name at all.
 | tag | What a shape says a part of it is made of, with the node *Physical Material* | |
 | measure, `nodes::Measure` | How much space and skin a shape has in the world, by what it is made of; one of those is a `Portion` | `view`'s size of things on screen |
 | weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
+| handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
+| side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
+| anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
+| part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
+| twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
+| route | One way from a finished shape down to a solid in it | The way to a file |
+| eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
 | spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
@@ -120,7 +134,9 @@ wrong way costs a reader more than no name at all.
 | thing, `Geometry::things` | What copies are copies of | An object of the scene |
 | real | Of copies: as points and faces of their own (Blender's Realize) | |
 | lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
-| crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
+| levels, `levels::Levels` | A geometry in many degrees of detail, as a tree of patches | |
+| patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
+| hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
@@ -179,7 +195,8 @@ wrong way costs a reader more than no name at all.
 | `core::WindowMeter` | Where the performance log hears what the window did |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
-| `store::Use` | How much memory and disk is used now, and how much may be |
+| `store::Use`, `CardUse` | How much memory and disk is used now, and how much may be; the same of the graphics card, and how much plainer the view got for it |
+| `levels::Maker` | Makes levels, from a geometry or a mesh |
 | `geometry::Geometry`, `Rows`, `Cuts` | Points, faces and curves; the columns of one of them; where its rows are cut into blocks |
 | `geometry::Bench` | Where data is worked out: the job that does it and the store its blocks go to |
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |

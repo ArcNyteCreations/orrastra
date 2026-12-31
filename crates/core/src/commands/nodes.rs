@@ -299,7 +299,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             words: "display output final",
             inputs: vec![
-                maybe(text("object", "Object", "The active one when left out")),
+                maybe(text("object", "Object", "Or several; the active one when left out")),
                 maybe(text("node", "Node", "The one picked last when left out")),
             ],
             refuses: |s| match (s.active.is_none(), s.nodes.is_empty()) {
@@ -314,25 +314,24 @@ pub(super) fn list() -> Vec<Command> {
                 "Let the active object show what this node makes, from now on and in renders",
                 change(|e, a| {
                     let one = |name| a.given(name).map(|n| n.and_then(|n| n.first().cloned()));
-                    let object = one("object")?.or(e.state.active.clone());
-                    let object = object.ok_or_else(|| anyhow!("No object is active"))?;
+                    let objects = a.given("object")?.or(e.state.active.clone().map(|o| vec![o]));
+                    let objects = objects.filter(|o| !o.is_empty());
+                    let objects = objects.ok_or_else(|| anyhow!("No object is active"))?;
                     let node = one("node")?.or(e.state.nodes.last().cloned());
                     let node = node.ok_or_else(|| anyhow!("No node is picked in the node editor"))?;
                     let of = e.node(&node)?;
                     let kind = e.state.scene.kind(&of);
-                    let shape = |k: &orrastra_scene::NodeKind| {
-                        k.outputs
-                            .iter()
-                            .any(|o| matches!(&*o.carries, "geometry" | "field" | "objects"))
-                    };
+                    let shape = |k: &orrastra_scene::NodeKind| k.outputs.iter().any(super::steps::is_shape);
                     ensure!(kind.is_none_or(shape), "{} makes no shape", e.state.scene.title(&node));
-                    let mut new = e.object(&object)?;
-                    if let Some(old) = new.node().filter(|old| **old != node).cloned() {
-                        let (label, old) = (e.label(&object), e.state.scene.title(&old));
-                        e.say(format!("{label} shows this now, and no longer {old}"));
+                    for object in objects {
+                        let mut new = e.object(&object)?;
+                        if new.node().is_some_and(|old| *old != node) {
+                            let (label, title) = (e.label(&object), e.state.scene.title(&node));
+                            e.say_done(format!("The object {label} shows what the node {title} makes now"));
+                        }
+                        new.set("node", Value::Text(node.clone()));
+                        e.put_object(&object, new);
                     }
-                    new.set("node", Value::Text(node));
-                    e.put_object(&object, new);
                     Ok(())
                 }),
             )
@@ -591,7 +590,7 @@ fn add_node(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// Puts a node on a wire, by its first input and output that fit.
-fn insert(edit: &mut Edit, id: &str, wire: &Wire) -> Result<()> {
+pub(super) fn insert(edit: &mut Edit, id: &str, wire: &Wire) -> Result<()> {
     let title = edit.state.scene.title(id);
     let node = edit.node(id)?;
     let carries = edit.carries(&wire.from, &wire.out)?;

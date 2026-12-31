@@ -112,6 +112,70 @@ impl Camera {
         }
     }
 
+    /// How far something at `at` goes when the hand that holds it goes from here to there, as [`Camera::place`] has them, as deep
+    /// in the view as before.
+    pub fn moved(&self, at: V3, from: [f64; 2], to: [f64; 2]) -> V3 {
+        let [right, up, _] = self.axes();
+        let hand = [0, 1].map(|i| (to[i] - from[i]) * self.half_at(at));
+        std::array::from_fn(|i| right[i] * hand[0] + up[i] * hand[1])
+    }
+
+    /// The ray the hand would hold it by after that, so that it stays under the hand, and what is ahead of the eye.
+    fn held_by(&self, there: V3) -> (V3, impl Fn(V3) -> bool + use<>) {
+        let [_, _, back] = self.axes();
+        let (eye, flat) = (self.eye(), self.flat);
+        let ray = if flat {
+            back.map(|b| -b)
+        } else {
+            let ray: V3 = std::array::from_fn(|i| there[i] - eye[i]);
+            let long = dot(ray, ray).sqrt().max(1e-12);
+            ray.map(|x| x / long)
+        };
+        (ray, move |p: V3| {
+            flat || dot(std::array::from_fn(|i| p[i] - eye[i]), ray) > 0.0
+        })
+    }
+
+    /// The same when it can only go along an axis of length 1: so many meters.
+    pub fn moved_along(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> f64 {
+        let free = self.moved(at, from, to);
+        let (ray, ahead) = self.held_by(std::array::from_fn(|i| at[i] + free[i]));
+        let slant = dot(axis, ray);
+        let across = 1.0 - slant * slant;
+        let far = (dot(free, axis) - dot(free, ray) * slant) / across;
+        // seen from its end, or over the horizon: as it lies in the view
+        if across > 0.01 && ahead(std::array::from_fn(|i| at[i] + axis[i] * far)) {
+            far
+        } else {
+            dot(free, axis)
+        }
+    }
+
+    /// The same when it can only go in the plane across an axis of length 1.
+    pub fn moved_across(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> V3 {
+        let free = self.moved(at, from, to);
+        let there: V3 = std::array::from_fn(|i| at[i] + free[i]);
+        let (ray, ahead) = self.held_by(there);
+        let slant = dot(axis, ray);
+        let met = std::array::from_fn(|i| there[i] - ray[i] * dot(free, axis) / slant);
+        if slant.abs() > 0.05 && ahead(met) {
+            std::array::from_fn(|i| met[i] - at[i])
+        } else {
+            std::array::from_fn(|i| free[i] - axis[i] * dot(free, axis))
+        }
+    }
+
+    /// The round step for lengths where this point is: a hundredth of what is seen there, or a little more, as the grid does.
+    pub fn round_step(&self, at: V3) -> f64 {
+        let tall = 2.0 * self.half_at(at);
+        10f64.powf((tall.log10() - 1e-9).ceil().clamp(-5.0, 6.0) - 2.0)
+    }
+
+    /// No more digits than the view can show there, at most a tenth of a millimeter.
+    pub fn least_step(&self, at: V3) -> f64 {
+        10f64.powf((self.half_at(at).log10() - 4.0).floor().clamp(-9.0, -4.0))
+    }
+
     /// How wide this part of half the picture's height is along a [`Camera::ray`]: where it starts, and so much more for each
     /// meter.
     pub fn wide(&self, part: f64) -> [f64; 2] {
@@ -193,9 +257,13 @@ impl Camera {
     /// place in the view.
     pub fn zoom(&mut self, held: V3, steps: f64) {
         let was = self.distance;
-        let now = (was * 0.87f64.powf(steps)).clamp(1e-5, 1e8);
-        self.distance = now;
-        self.target = std::array::from_fn(|i| held[i] + (self.target[i] - held[i]) * now / was);
+        self.come(0.87f64.powf(steps));
+        self.target = std::array::from_fn(|i| held[i] + (self.target[i] - held[i]) * self.distance / was);
+    }
+
+    /// Has its target so many times as far away, as near and as far as a view can look.
+    pub fn come(&mut self, times: f64) {
+        self.distance = (self.distance * times).clamp(1e-5, 1e8);
     }
 
     /// Goes ahead without turning, the point it turns about too, in meters along this way.

@@ -1618,8 +1618,8 @@ mod tests {
     }
 
     /// The card's answers are those of this file, for materials nobody would make, on a thing that is turned and small.
-    /// White things of all kinds, mixed by chance. Near grazing a few give a little too much, as the tables are for one lobe at a time; a wrong
-    /// mixture gives many times what it gets.
+    /// White things of all kinds, mixed by chance: none gives more than it gets. (Of many more, about one in 5000 does, by up to a fifth and
+    /// near grazing, as the tables are for one lobe at a time.)
     #[test]
     fn no_mixture_makes_light() {
         let mut dice = Dice(21);
@@ -1661,7 +1661,7 @@ mod tests {
                 squares += share * share;
             }
             let grain = squares.sqrt() / many;
-            assert!(light < 1.35 + 4.0 * grain, "{m:?} from {cos}: {light}");
+            assert!(light < 1.05 + 4.0 * grain, "{m:?} from {cos}: {light}");
         }
     }
 

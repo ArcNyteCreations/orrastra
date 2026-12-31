@@ -62,35 +62,42 @@ pub struct Copy {
 impl Geometry {
     /// The copies of one block of points.
     pub fn copies_in(&self, i: usize) -> Result<Vec<Copy>> {
+        let range = self.points.cuts.of(i);
+        self.some_copies(i, 0..(range.end - range.start) as usize)
+    }
+
+    /// These points of a block, counted from its first.
+    pub fn some_copies(&self, i: usize, rows: impl Iterator<Item = usize> + Clone) -> Result<Vec<Copy>> {
         let place = self.points.get("P").expect("points have a place");
-        let mut all: Vec<Copy> = place.block(i, |rows: &[f32]| {
-            let copy = |p: &[f32; 3]| Copy {
+        let mut all: Vec<Copy> = place.block(i, |all: &[f32]| {
+            let all = all.as_chunks::<3>().0;
+            let copy = |row: usize| Copy {
                 thing: None,
-                place: p.map(f64::from),
+                place: all[row].map(f64::from),
                 turn: NO_TURN,
             };
-            rows.as_chunks::<3>().0.iter().map(copy).collect()
+            rows.clone().map(copy).collect()
         })?;
         if let Some(which) = self.points.get(WHICH).filter(|_| !self.things.is_empty()) {
-            let many = self.things.len() as i64;
-            let mut put = |k: usize, which: i64| all[k].thing = (0..many).contains(&which).then_some(which as usize);
+            let there = |which: i64| (0..self.things.len() as i64).contains(&which).then_some(which as usize);
+            let copies = all.iter_mut().zip(rows.clone());
             match which.kind {
-                ColumnKind::Whole => which.block(i, |rows: &[i64]| {
-                    rows.iter().enumerate().for_each(|(k, w)| put(k, *w));
+                ColumnKind::Whole => which.block(i, |all: &[i64]| {
+                    copies.for_each(|(copy, row)| copy.thing = there(all[row]));
                 })?,
-                _ => which.reals(i, |rows| {
-                    let rows = rows.iter().step_by(which.size()).enumerate();
-                    rows.for_each(|(k, w)| put(k, *w as i64));
+                _ => which.reals(i, |all| {
+                    copies.for_each(|(copy, row)| copy.thing = there(all[row * which.size()] as i64));
                 })?,
             }
         }
-        for (row, name) in AXES.iter().enumerate() {
+        for (k, name) in AXES.iter().enumerate() {
             let Some(axis) = self.points.get(name).filter(|c| c.size() == 3) else {
                 continue;
             };
-            axis.reals(i, |rows| {
-                let rows = rows.as_chunks::<3>().0.iter().zip(&mut all);
-                rows.for_each(|(a, copy)| copy.turn[row] = a.map(f64::from));
+            axis.reals(i, |all_rows| {
+                let axes = all_rows.as_chunks::<3>().0;
+                let copies = all.iter_mut().zip(rows.clone());
+                copies.for_each(|(copy, row)| copy.turn[k] = axes[row].map(f64::from));
             })?;
         }
         Ok(all)

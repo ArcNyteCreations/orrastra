@@ -423,7 +423,7 @@ pub(super) fn list() -> Vec<Command> {
                         e.scene().remove_assets(&assets);
                     }
                     e.pick_what_is_left();
-                    e.say(format!("{} removed", things(many)));
+                    e.say_done(format!("{} removed", things(many)));
                     Ok(())
                 }),
             )

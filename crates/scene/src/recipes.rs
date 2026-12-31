@@ -11,6 +11,8 @@ use crate::{Map, Name, Scene, Value, kind};
 pub(crate) const PLACES: [&str; 3] = ["field_transform", "transform_geometry", "field_stretch"];
 /// Nodes that move a shape in the course of time.
 pub(crate) const MOVES: [&str; 2] = ["field_move", "geometry_move"];
+/// Shows what comes into it only every so many frames.
+pub(crate) const HOLDS: &str = "hold_frames";
 pub(crate) const DEEPEST: usize = 200;
 /// How many nodes are looked at for one box. A shape used twice counts twice, and so on: that can grow without end.
 pub(crate) const LOOKS: usize = 20_000;

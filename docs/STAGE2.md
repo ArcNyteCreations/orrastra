@@ -31,7 +31,7 @@ Every later format has a step that converts, so a missing setting is no harm: it
 - **Everything has an id that never changes; its name is only a label.** Objects, nodes, collections, materials, outside files. (Objects, nodes and collections have theirs since piece 1.) All references, keys, expressions, picks and seeds go by id and are shown by name. In an old file the old name becomes the id, so parts we don't
   understand yet still point at the right thing after a rename. A new id is 128 bits of chance, drawn before the command and handed to it as an input, in a form no old name can have. Duplicate, paste and bring in give new ids and rewrite all that points at them.
   Parts we don't understand can't be rewritten: they come along unchanged, are marked, and may still point at the original.
-- **One way to point at something:** the id, the setting or the part in it, and where it was last. For a part of a shape also the point at rest, which decides when a cut has split a face in two or an edge exists twice. When the part is gone, whatever pointed at it stays at the last place and is marked. Nothing is ever attached to something else by a guess.
+- **One way to point at something:** the id, the setting or the part in it, and where it was when that was written. For a part of a shape also the point at rest, which decides when a cut has split a face in two or an edge exists twice. When the part is gone, whatever pointed at it stays at that place and is marked. Nothing is ever attached to something else by a guess.
 - **Parts of a shape have lasting names.** A step of a shape is a node, so it has an id. A face is the step that made it, which side of its solid (for a drawn outline: the id of the point it starts at), and which copy; an edge or a seam is its two faces (or the two steps that meet). Each point of an outline has an id, given when it is made; an old file's points get theirs in order on opening, the same every time. The running number of a corner or triangle is never kept. A place *on* a surface (paint,
   hair roots, pins, a rule for where a cut hangs) is a face with a place on it, plus the point in the shape's own space at rest.
 - **A stored stroke** keeps place, pressure, tilt, turn and time of each point, in the shape's own space. Undo keeps changed blocks and never plays strokes again.
@@ -58,7 +58,7 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
 - The number of the run inside a zone, for expressions (8): it has to go into the key like `Given`.
 - A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
-- Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
+- Materials with the same formulas on the card (the picture engine).
 
 ### Memory and disk
 
@@ -67,7 +67,7 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 - **The *kept* data** beside the scene or in its session folder (6, 7), in the same packs. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
 - **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once (6).
 - **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results (6).
-- Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out (11). **One budget for the card** from what the driver says is free. Going over either means less detail, never a crash (21).
+- The limit for the card counts shapes. Textures come under it with the picture engine.
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
   undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget; the bay is still to be measured.
 - Undo's big blocks may lie on disk in the session (7).
@@ -248,7 +248,7 @@ Levels, loading by camera, budget of the card, linked scenes, and a generated to
 *Passes if* with 512 MB of memory and 256 MB on the card, a town of 4 GB opens to a first picture in under 2 s, moves without a gap over 0.1 s, takes an edit, also of a single copy, and saves it, and never passes the budget plus 300 MB; the picture at rest is the same as without a budget. On the owner's PC, with leave, the same with a
 town twice its real memory: 60 pictures a second at 4K while flying.
 
-Copies in the view are outside the budget until then: measured in the cloud, 16.8 million took 2.9 GB in all and 64 million 7.1 GB while they were made ready, so the view draws at most 4 million of one geometry (then 1.1, 1.8 and 3.1 GB for 4, 16.8 and 64 million) (`MOST` in `view/crowd.rs`). `Viewer::keep` also asks the card for three times what is new. Both go into the budgets here.
+Levels and the card's limit are built (DESIGN.md, "Levels of detail"). Still to come: linked scenes, changing a single copy, loading by area, layers, the town, and the test with it.
 
 ## What could prove this wrong
 

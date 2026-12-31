@@ -28,6 +28,14 @@ impl Ids {
         }
     }
 
+    /// Of these rows of one block, counted from its first.
+    pub fn some(&self, cuts: &Cuts, i: usize, rows: impl Iterator<Item = usize>) -> Result<Vec<i64>> {
+        match self {
+            Ids::Places => Ok(rows.map(|row| (cuts.of(i).start + row as u64) as i64).collect()),
+            Ids::Kept(ids) => ids.block(i, |ids: &[i64]| rows.map(|row| ids[row]).collect()),
+        }
+    }
+
     /// Of all rows at once.
     pub fn all(&self, rows: u64) -> Result<Vec<i64>> {
         match self {

@@ -97,6 +97,8 @@ struct At {
     worker: Worker,
     number: u64,
     told_to_stop: Option<Instant>,
+    /// It stops only because its frames move, and goes on there when somebody asked for it.
+    moves: bool,
 }
 
 struct Manager {
@@ -339,11 +341,12 @@ impl Manager {
                             self.desk.tell(crate::commands::simulations::IN_ASSET, true);
                         }
                         Ok(wish) => {
+                            let known = self.wanted.get(wish.run.id());
                             let wanted = Wanted {
-                                wish,
                                 since: Instant::now(),
                                 asked: true,
-                                bake,
+                                bake: bake || known.is_some_and(|known| known.bake),
+                                wish,
                             };
                             self.wanted.insert(wanted.wish.run.id().clone(), wanted);
                         }
@@ -354,12 +357,12 @@ impl Manager {
             Message::Stop => {
                 self.stopped(true);
                 self.wanted.clear();
-                self.stop();
+                self.stop(false);
             }
             Message::Delete(others) => {
                 self.stopped(true);
                 self.wanted.clear();
-                self.stop();
+                self.stop(false);
                 self.delete = Some(others);
             }
             Message::Told(number, told) => {
@@ -381,17 +384,14 @@ impl Manager {
                         self.fail(&at.wanted.wish, &why);
                     }
                     Some(Told::Done) => {
-                        let at = self.at.take().expect("just seen");
-                        let stopped = at.told_to_stop.is_some();
                         self.show_frames();
-                        if !stopped {
-                            self.done(at.wanted);
+                        if let Some(wanted) = self.over() {
+                            self.done(wanted);
                         }
                     }
                     None => {
-                        let at = self.at.take().expect("just seen");
-                        if at.told_to_stop.is_none() {
-                            self.ended(at.wanted);
+                        if let Some(wanted) = self.over() {
+                            self.ended(wanted);
                         }
                     }
                 }
@@ -429,7 +429,7 @@ impl Manager {
                     return;
                 }
             } else if now.run.id() == wish.run.id() && !at.wanted.asked {
-                self.stop();
+                self.stop(false);
             }
         }
         let known = self.wanted.get(wish.run.id());
@@ -448,10 +448,34 @@ impl Manager {
         self.wanted.insert(wanted.wish.run.id().clone(), wanted);
     }
 
-    fn stop(&mut self) {
-        if let Some(at) = self.at.as_mut().filter(|at| at.told_to_stop.is_none()) {
-            at.told_to_stop = Some(Instant::now());
-            at.worker.stop();
+    fn stop(&mut self, moves: bool) {
+        let Some(at) = &mut self.at else { return };
+        if at.told_to_stop.is_some() {
+            at.moves &= moves;
+            return;
+        }
+        (at.told_to_stop, at.moves) = (Some(Instant::now()), moves);
+        at.worker.stop();
+    }
+
+    /// The worker is gone. Gives what it was to make, unless it was told to stop.
+    fn over(&mut self) -> Option<Wanted> {
+        let at = self.at.take()?;
+        if at.told_to_stop.is_none() {
+            return Some(at.wanted);
+        }
+        if at.moves && at.wanted.asked {
+            self.again(at.wanted);
+            self.follow(); // before anything begins, for its place is still the old one
+        }
+        None
+    }
+
+    /// Something is still to be made, unless a person asked for it anew since.
+    fn again(&mut self, wanted: Wanted) {
+        match self.wanted.get_mut(wanted.wish.run.id()) {
+            Some(known) if known.asked || !wanted.asked => known.bake |= wanted.bake,
+            _ => drop(self.wanted.insert(wanted.wish.run.id().clone(), wanted)),
         }
     }
 
@@ -468,10 +492,7 @@ impl Manager {
             return;
         }
         self.ends = Some((run, times));
-        let id = wanted.wish.run.id().clone();
-        if wanted.asked || !self.wanted.contains_key(&id) {
-            self.wanted.insert(id, wanted);
-        }
+        self.again(wanted);
     }
 
     fn fail(&mut self, wish: &Wish, why: &str) {
@@ -515,7 +536,7 @@ impl Manager {
         let state = self.desk.now();
         let other = self.opened != Some(state.opened);
         if other {
-            self.stop();
+            self.stop(false);
             self.wanted.clear();
             self.stopped(false);
             self.desk.engine().runs().forget_failures();
@@ -541,7 +562,7 @@ impl Manager {
             return;
         };
         if self.at.is_some() {
-            self.stop();
+            self.stop(true);
             return;
         }
         if self.busy {
@@ -618,9 +639,9 @@ impl Manager {
     fn go_on(&mut self) {
         if let Some(at) = &self.at {
             match at.told_to_stop {
-                Some(since) if since.elapsed() > PATIENCE => self.at = None, // which ends it
+                Some(since) if since.elapsed() > PATIENCE => drop(self.over()), // which ends it
                 Some(_) => return,
-                None if self.is_over(&at.wanted) => return self.stop(),
+                None if self.is_over(&at.wanted) => return self.stop(false),
                 None => return,
             }
         }
@@ -685,6 +706,7 @@ impl Manager {
                     worker,
                     number,
                     told_to_stop: None,
+                    moves: false,
                 });
             }
             Err(e) => self.fail(&wanted.wish, &format!("{e:#}")),
@@ -741,7 +763,7 @@ impl Manager {
 
     /// Orrastra ends.
     fn end(&mut self, from: &Receiver<Message>) {
-        self.stop();
+        self.stop(false);
         let until = Instant::now() + PATIENCE;
         while let Some(at) = &self.at {
             let left = until.saturating_duration_since(Instant::now());
@@ -769,7 +791,7 @@ fn clear_left(temp: &Path, young: Duration) {
         let about = entry.metadata().ok().filter(|about| is_ours && about.is_dir())?;
         // a new one may not be held yet
         let is_old = about.modified().ok()?.elapsed().ok()? >= young;
-        (is_old && Shelf::is_left(&entry.path())).then(|| entry.path())
+        (is_old && Shelf::is_left(&entry.path(), young)).then(|| entry.path())
     };
     for folder in std::fs::read_dir(temp).into_iter().flatten().flatten().filter_map(left) {
         let _ = std::fs::remove_dir_all(folder);

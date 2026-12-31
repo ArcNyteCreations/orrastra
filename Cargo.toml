@@ -26,6 +26,9 @@ undocumented_unsafe_blocks = "deny"
 [profile.release]
 debug = "line-tables-only" # the build keeps orrastra.pdb beside the program, to turn a crash report into lines
 
+[profile.dev]
+debug = "line-tables-only" # a failure still names its lines; without the rest, test builds are a fifth quicker and take half the disk
+
 [profile.dev.build-override]
 opt-level = 1 # checking the Slang compiler's sum takes seconds without
 
@@ -41,6 +44,12 @@ opt-level = 2
 
 [profile.dev.package.orrastra-view]
 opt-level = 2
+
+[profile.dev.package.orrastra-levels]
+opt-level = 2
+
+[profile.dev.package.meshopt]
+opt-level = 3
 
 # The same for where objects stand: 5,000 of them at once took 0.9 seconds in the tests, and 0.1 in the real build.
 [profile.dev.package.orrastra-scene]

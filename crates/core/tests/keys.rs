@@ -605,3 +605,161 @@ fn keys_that_are_baked_away_leave_no_name() {
     assert_eq!(object(&edit, "Cube").action(), None);
     assert_eq!(edit.state.scene.actions().len(), 0);
 }
+
+/// Trailing trails something that trails: the second one asks for frames the first has to know too. Far enough from the start
+/// that ended the program.
+#[test]
+fn rules_that_trail_can_stand_behind_each_other() {
+    let mut edit = moving();
+    go(&mut edit, 0.0, "add_sphere", args([]));
+    go(
+        &mut edit,
+        0.0,
+        "parent",
+        args([("objects", "Sphere".into()), ("to", "Cube".into())]),
+    );
+    for kind in ["lag", "spring", "lag"] {
+        let of = [
+            ("object", "Sphere".into()),
+            ("type", kind.into()),
+            ("to", "Cube".into()),
+        ];
+        go(&mut edit, 0.0, "add_constraint", args(of));
+        let sphere = id(&edit, "Sphere");
+        let mut played = places(&edit.state.scene, Time::default());
+        for frame in 0..=400 {
+            played.go_to(f64::from(frame));
+            let at = played.frame(&sphere).unwrap().at;
+            if frame % 80 == 0 {
+                let time = Time {
+                    frame: f64::from(frame),
+                    fps: 24.0,
+                };
+                let jumped = places(&edit.state.scene, time).frame(&sphere).unwrap().at;
+                assert_eq!(jumped, at, "frame {frame}, after another {kind}");
+            }
+        }
+    }
+}
+
+/// Playing went on with a trail begun under the settings of earlier frames, so a frame that was jumped to was another one.
+#[test]
+fn a_trail_whose_settings_have_keys_is_the_same_played_or_jumped_to() {
+    for kind in ["lag", "spring"] {
+        let mut edit = moving();
+        go(&mut edit, 0.0, "add_sphere", args([]));
+        let to = [
+            ("object", "Sphere".into()),
+            ("type", "copy_location".into()),
+            ("to", "Cube".into()),
+        ];
+        go(&mut edit, 0.0, "add_constraint", args(to));
+        let trails = [("object", "Sphere".into()), ("type", kind.into())];
+        go(&mut edit, 0.0, "add_constraint", args(trails));
+        let rule = object(&edit, "Sphere").constraints().nth(1).unwrap().id().to_owned();
+        for (frame, frames) in [(0.0, 60.0), (24.0, 3.0)] {
+            let key = [
+                ("object", "Sphere".into()),
+                ("param", format!("constraints.{rule}.frames").as_str().into()),
+                ("value", frames.into()),
+            ];
+            go(&mut edit, frame, "set_key", args(key));
+        }
+        let sphere = id(&edit, "Sphere");
+        let mut played = places(&edit.state.scene, Time::default());
+        for frame in 0..=LAST {
+            let time = Time {
+                frame: frame as f64,
+                fps: 24.0,
+            };
+            played.go_to(time.frame);
+            let at = played.frame(&sphere).unwrap().at;
+            let jumped = places(&edit.state.scene, time).frame(&sphere).unwrap().at;
+            assert_eq!(at, jumped, "{kind}, frame {frame}");
+        }
+    }
+}
+
+/// Each spring asked anew for all the frames of the one above it: half a minute in this build, and now less than a second.
+#[test]
+fn slow_springs_in_a_row_are_quick_far_from_the_start() {
+    let mut edit = moving();
+    let mut above = id(&edit, "Cube");
+    for _ in 0..3 {
+        go(&mut edit, 0.0, "add_sphere", args([]));
+        let one = edit.state.active.clone().unwrap();
+        let name = |id: &Name| Value::Text(id.clone());
+        go(
+            &mut edit,
+            0.0,
+            "parent",
+            args([("objects", name(&one)), ("to", name(&above))]),
+        );
+        go(
+            &mut edit,
+            0.0,
+            "add_constraint",
+            args([("object", name(&one)), ("type", "spring".into())]),
+        );
+        let rule = edit
+            .state
+            .scene
+            .objects()
+            .get(&one)
+            .unwrap()
+            .constraints()
+            .next()
+            .unwrap();
+        let rule = rule.id().to_owned();
+        for (setting, value) in [("frames", 100.0), ("damping", 0.05)] {
+            let set = [
+                ("object", name(&one)),
+                ("param", format!("constraints.{rule}.{setting}").as_str().into()),
+                ("value", value.into()),
+            ];
+            go(&mut edit, 0.0, "set_object_param", args(set));
+        }
+        above = one;
+    }
+    let began = std::time::Instant::now();
+    let time = Time {
+        frame: 8000.0,
+        fps: 24.0,
+    };
+    assert!(places(&edit.state.scene, time).frame(&above).is_some());
+    let took = began.elapsed();
+    assert!(took.as_secs() < 10, "{took:?}");
+}
+
+/// Each frame has a trail of its own then, and all of them were kept: 750 MB for this one object.
+#[test]
+fn a_trail_whose_settings_have_keys_takes_little_memory() {
+    let mut edit = moving();
+    let cube = || ("object", "Cube".into());
+    go(
+        &mut edit,
+        0.0,
+        "add_constraint",
+        args([cube(), ("type", "spring".into())]),
+    );
+    let rule = object(&edit, "Cube").constraints().next().unwrap().id().to_owned();
+    let setting = |name: &str| ("param", format!("constraints.{rule}.{name}").as_str().into());
+    let damping = args([cube(), setting("damping"), ("value", 0.1.into())]);
+    go(&mut edit, 0.0, "set_object_param", damping);
+    for (frame, frames) in [(0.0, 100.0), (3000.0, 60.0)] {
+        let key = args([cube(), setting("frames"), ("value", frames.into())]);
+        go(&mut edit, frame, "set_key", key);
+    }
+    let cube = id(&edit, "Cube");
+    let mut played = places(&edit.state.scene, Time::default());
+    for frame in 0..=3000 {
+        played.go_to(f64::from(frame));
+        played.frame(&cube).unwrap();
+    }
+    // the most this program ever had, with the other tests: only Linux says it without more ado
+    if let Ok(says) = std::fs::read_to_string("/proc/self/status") {
+        let most = says.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+        let most: u64 = most.split_whitespace().next().unwrap().parse().unwrap();
+        assert!(most < 300 << 10, "{} MB", most >> 10);
+    }
+}

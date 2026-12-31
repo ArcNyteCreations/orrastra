@@ -325,7 +325,7 @@ impl Inside {
             };
             let text =
                 format!("Put the mouse on a tool, a node or a setting for help on it. {key} finds everything by name");
-            self.desk.tell(&text, false);
+            self.desk.note(&text);
         }
     }
 
@@ -575,10 +575,10 @@ fn line_of(notice: &Notice) -> String {
 }
 
 fn mark(notice: &Notice) -> (&'static str, Color) {
-    if notice.bad {
-        ("error", t::WARNING)
-    } else {
-        ("checkmark", t::GOOD)
+    match () {
+        () if notice.bad => ("error", t::WARNING),
+        () if notice.note => ("info", t::TEXT_SOFT),
+        () => ("checkmark", t::GOOD),
     }
 }
 
