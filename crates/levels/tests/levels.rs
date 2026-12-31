@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Each page looks like what it stands for, as near as it says, and nothing is lost on the way.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use orrastra_geometry::copies::{NO_TURN, Turn};
+use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Element, Faces, Geometry};
+use orrastra_jobs::{Job, Jobs, Urgency};
+use orrastra_levels::{Levels, Maker, MeshKind};
+use orrastra_store::{Budget, Store};
+
+/// Does something in a job, with so much memory for all blocks.
+fn work<T: Send + 'static>(memory: u64, what: impl FnOnce(&Bench) -> Result<T> + Send + 'static) -> (T, Store) {
+    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("orrastra-levels-{}-{number}", std::process::id()));
+    let budget = Budget::new(memory);
+    let store = Store::new(folder, false, &budget, 1 << 40, |_| None);
+    let jobs = Jobs::new(4, &budget);
+    let (send, made) = std::sync::mpsc::channel();
+    let of = store.clone();
+    let work = move |job: &Arc<Job>| {
+        what(&Bench {
+            job: job.clone(),
+            store: of,
+        })
+    };
+    jobs.start("", "Test", Urgency::View, work, move |made| send.send(made).unwrap());
+    (made.recv().unwrap().unwrap(), store)
+}
+
+fn column<T: Element>(bench: &Bench, rows: &Cuts, size: usize, all: Vec<T>) -> Column {
+    Column::from_vec(bench, rows, size, all).unwrap()
+}
+
+fn height(x: f32, y: f32) -> f32 {
+    0.3 * (x * 1.7).sin() * (y * 1.3).cos() + 0.02 * (x * 23.0).sin() * (y * 19.0).sin()
+}
+
+/// Hills over 10 by 10 meters, as many squares along each side.
+fn hills(bench: &Bench, along: u64) -> Geometry {
+    let side = along + 1;
+    let points = Cuts::even(side * side);
+    let step = 10.0 / along as f32;
+    let place = move |i: u64| {
+        let [x, y] = [i % side, i / side].map(|i| i as f32 * step);
+        [x, y, height(x, y)]
+    };
+    let place = Column::make(bench, &points, 3, move |rows| Ok(rows.flat_map(place).collect())).unwrap();
+    let (corners, faces) = (Cuts::even(4 * along * along), Cuts::even(along * along));
+    let point = move |i: u64| {
+        let (face, corner) = (i / 4, i % 4);
+        let first = face % along + face / along * side;
+        (first + [0, 1, side + 1, side][corner as usize]) as i64
+    };
+    let build = Faces {
+        point: Column::make(bench, &corners, 1, move |rows| Ok(rows.map(point).collect())).unwrap(),
+        start: Column::make(bench, &faces, 1, |rows| Ok(rows.map(|i| 4 * i as i64).collect())).unwrap(),
+        closed: Column::make(bench, &faces, 1, |rows| Ok(rows.map(|_| 1u8).collect())).unwrap(),
+    };
+    Geometry::points(place, points).with_faces(build, corners, faces)
+}
+
+/// The triangles of a page as places, without the hem, which hangs below.
+fn triangles(levels: &Levels, page: usize) -> Vec<[[f64; 3]; 3]> {
+    let held = levels.read(page).unwrap();
+    let mesh = held.page.meshes().find(|m| m.kind == MeshKind::Triangles).unwrap();
+    let points = held.points(&mesh);
+    let place = |i: u32| std::array::from_fn(|k| held.page.middle[k] + f64::from(points[i as usize].at[k]));
+    let own = held.surface(&mesh).as_chunks::<3>().0;
+    own.iter().map(|t| t.map(place)).collect()
+}
+
+#[test]
+fn a_page_is_as_near_as_it_says() {
+    const ALONG: u64 = 700; // about a million triangles, 15 heaps
+    // less memory than all of it needs
+    let (levels, _store) = work(24 << 20, |bench| {
+        let hills = Arc::new(hills(bench, ALONG));
+        Maker::new().make(bench, &hills)
+    });
+    let mut all = 0;
+    let mut pages = vec![0];
+    let mut seen = 0;
+    while let Some(i) = pages.pop() {
+        let page = &levels.pages[i];
+        seen += 1;
+        let own = triangles(&levels, i);
+        assert!(own.len() <= 6000, "{} triangles in one page", own.len());
+        assert_eq!(page.finer().is_empty(), page.is_all());
+        // its own surface is near the hills everywhere, so nothing is where nothing was
+        let mut area = 0.0;
+        for t in &own {
+            let at: [f64; 3] = std::array::from_fn(|k| t.iter().map(|p| p[k]).sum::<f64>() / 3.0);
+            let off = (at[2] - f64::from(height(at[0] as f32, at[1] as f32))).abs();
+            let slack = 2.0 * f64::from(page.error) + 5e-4; // the squares themselves are that far from the hills
+            assert!(off <= slack, "page {i} is {off} away and says {}", page.error);
+            let [a, b, c] = t.map(|p| [p[0], p[1]]);
+            area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0;
+        }
+        // and there is no hole in it
+        if i == 0 {
+            assert!((area - 100.0).abs() < 1.0 + 40.0 * f64::from(page.error), "{area}");
+        }
+        for finer in page.finer() {
+            assert!(levels.pages[finer].error <= page.error);
+            pages.push(finer);
+        }
+        if page.finer().is_empty() {
+            all += own.len() as u64;
+        }
+    }
+    assert_eq!((all, seen), (2 * ALONG * ALONG, levels.pages.len()));
+}
+
+/// Copies of copies: each is there once and keeps its id, and what they are copies of is there once too.
+#[test]
+fn copies_are_a_tree() {
+    const MANY: u64 = 200_000;
+    let ((levels, again), _store) = work(1 << 30, |bench| {
+        let board = Arc::new(hills(bench, 3));
+        let house = |many: u64, thing: Arc<Geometry>| {
+            let rows = Cuts::even(many);
+            let at = move |i: u64| [i % 500, i / 500, i % 7].map(|x| 20.0 * x as f32);
+            let place = Column::make(bench, &rows, 3, move |rows| Ok(rows.flat_map(at).collect())).unwrap();
+            let turn: Turn = NO_TURN.map(|row| row.map(|x| 0.5 * x));
+            let points = Geometry::points(place, rows);
+            let turns = vec![turn; many as usize];
+            points.standing_for(bench, vec![thing], vec![0; many as usize], &turns)
+        };
+        let town = Arc::new(house(MANY, Arc::new(house(40, board)?))?);
+        let maker = Maker::new();
+        let made = maker.make(bench, &town)?;
+        // from the disk, as the next start would find it
+        drop(maker);
+        Ok((made, Maker::new().make(bench, &town)?))
+    });
+    for levels in [levels, again] {
+        let mut ids = vec![];
+        for i in 0..levels.pages.len() {
+            let held = levels.read(i).unwrap();
+            ids.extend_from_slice(held.ids());
+            assert_eq!(held.groups().iter().map(|g| g.many).sum::<u32>(), held.page.copies);
+        }
+        ids.sort_unstable();
+        assert!(ids.iter().copied().eq(0..MANY as i64), "{} copies", ids.len());
+        let house = &levels.things[0];
+        assert_eq!((house.pages[0].copies, house.things.len()), (40, 1));
+        assert_eq!(triangles(&house.things[0], 0).len(), 18);
+        assert!(levels.bytes() < 200 * MANY, "{} bytes", levels.bytes());
+    }
+}
+
+#[test]
+fn lines_and_dots_grow_fewer() {
+    const MANY: u64 = 150_000;
+    let (levels, _store) = work(1 << 30, |bench| {
+        let points = Cuts::even(2 * MANY);
+        let at = |i: u64| {
+            let t = i as f32 * 1e-4;
+            [t.sin() * t, t.cos() * t, 0.1 * t]
+        };
+        let place = Column::make(bench, &points, 3, move |rows| Ok(rows.flat_map(at).collect())).unwrap();
+        // a long curve through the first half, and the rest alone
+        let (corners, faces) = (Cuts::even(MANY), Cuts::even(1));
+        let build = Faces {
+            point: Column::make(bench, &corners, 1, |rows| Ok(rows.map(|i| i as i64).collect())).unwrap(),
+            start: column(bench, &faces, 1, vec![0i64]),
+            closed: column(bench, &faces, 1, vec![0u8]),
+        };
+        let all = Geometry::points(place, points).with_faces(build, corners, faces);
+        assert_eq!(all.build.closed.kind, ColumnKind::Yes);
+        Maker::new().make(bench, &Arc::new(all))
+    });
+    let mut ends = [0; 2];
+    for (i, page) in levels.pages.iter().enumerate() {
+        let held = levels.read(i).unwrap();
+        for mesh in page.meshes() {
+            let many = held.corners(&mesh).len() / mesh.kind as usize;
+            assert!(many <= 4096, "{many} in one page");
+            if page.finer().is_empty() {
+                ends[mesh.kind as usize - 1] += many as u64;
+            }
+        }
+    }
+    assert_eq!(ends, [MANY, MANY - 1]);
+    let root = levels.pages[0];
+    assert!(root.meshes().count() == 2 && root.error < 1.0, "{}", root.error);
+}

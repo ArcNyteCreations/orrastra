@@ -1,0 +1,897 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Makes the levels of a geometry, from its own triangles, lines, dots and copies up to one page for all.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use bytemuck::{Pod, Zeroable};
+use orrastra_geometry::copies::{Copy, DEEPEST, LOST, Turn, for_normals, turned, volume};
+use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Geometry};
+use orrastra_store::{Block, Bytes, Store};
+
+use crate::record;
+use crate::soup::{KINDS, MeshPoint, Soup, V3};
+use crate::spill::{HEAP, Heap, heaps, read};
+use crate::{Group, Levels, Page, Spot};
+
+/// So many triangles, lines or dots are in the mesh of a page, or a little more.
+const MESH: usize = 4096;
+/// So many copies are in a page, and so many triangles in the mesh that stands for them.
+const COPIES: usize = 1024;
+const STAND: usize = 1024;
+/// As many triangles stand for one thing where many copies of it are one mesh.
+const FAR: usize = 24;
+/// Each page stands for so many others at most.
+const WIDE: usize = 4;
+/// What took longer to make is kept on the disk for the next time.
+const LONG: Duration = Duration::from_millis(200);
+
+/// Makes levels, and knows those that someone still has.
+#[derive(Default)]
+pub struct Maker(Mutex<HashMap<usize, Known>>);
+
+/// What levels were made of, and the levels.
+type Known = (Weak<Geometry>, Weak<Levels>);
+
+/// A branch that is made, with all pages it stands for.
+struct Node {
+    page: Page,
+    block: Block,
+    finer: Vec<Node>,
+}
+
+/// A branch, and its mesh for the one above it, counted from where the geometry counts.
+struct Branch {
+    node: Node,
+    soup: Soup,
+}
+
+/// A copy, or where one is to be.
+#[derive(Clone, std::marker::Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Placed {
+    turn: [V3; 3],
+    place: V3,
+    thing: u32,
+    empty: u32,
+    id: i64,
+}
+
+impl Maker {
+    pub fn new() -> Maker {
+        Maker::default()
+    }
+
+    /// Whether they are there without any work.
+    pub fn has(&self, geometry: &Arc<Geometry>) -> Option<Arc<Levels>> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (of, levels) = known.get(&Arc::as_ptr(geometry).addr())?;
+        let levels = of.ptr_eq(&Arc::downgrade(geometry)).then(|| levels.upgrade())??;
+        (!levels.is_lost()).then_some(levels)
+    }
+
+    /// The levels of a geometry and of all that it has copies of. From the disk when they were made before.
+    pub fn make(&self, bench: &Bench, geometry: &Arc<Geometry>) -> Result<Arc<Levels>> {
+        self.of(bench, geometry, DEEPEST)
+    }
+
+    fn of(&self, bench: &Bench, geometry: &Arc<Geometry>, deep: usize) -> Result<Arc<Levels>> {
+        if let Some(known) = self.has(geometry) {
+            return Ok(known);
+        }
+        let began = Instant::now();
+        let key = record::key(geometry, deep);
+        let kept = bench.store.record(&key).and_then(|r| record::read(&r, &bench.store));
+        let levels = match kept {
+            Some(kept) => kept,
+            None => {
+                let made = Arc::new(self.made(bench, geometry, deep)?);
+                if began.elapsed() > LONG && bench.store.keeps() {
+                    // a full disk only means that they are made again the next time
+                    let _ = bench.store.keep(&key, &record::write(&made), made.all_blocks().iter());
+                }
+                made
+            }
+        };
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.len() > 1000 && known.len() == known.capacity() {
+            known.retain(|_, (of, levels)| of.strong_count() > 0 && levels.strong_count() > 0);
+        }
+        let of = (Arc::downgrade(geometry), Arc::downgrade(&levels));
+        known.insert(Arc::as_ptr(geometry).addr(), of);
+        Ok(levels)
+    }
+
+    fn made(&self, bench: &Bench, geometry: &Arc<Geometry>, deep: usize) -> Result<Levels> {
+        let mut roots = vec![];
+        let bounds = geometry.bounds_of_points(bench)?.unwrap_or_default();
+        let faces = Faces::of(geometry);
+        for kind in [3, 2] {
+            if faces.has(kind)? {
+                let (from, blocks) = (faces.clone(), geometry.faces.cuts.blocks());
+                let many = geometry.corners.many();
+                roots.extend(match kind {
+                    3 => primitives::<3>(bench, blocks, many, bounds, move |i, with| from.triangles(i, with))?,
+                    _ => primitives::<2>(bench, blocks, many, bounds, move |i, with| from.lines(i, with))?,
+                });
+            }
+        }
+        let copies = geometry.may_have_copies();
+        let mut things = vec![];
+        let mut partly = false;
+        if copies && deep > 0 {
+            for (thing, many) in geometry.things.iter().zip(geometry.many_copies(bench)?) {
+                things.push(match many {
+                    0 => Arc::new(Levels::nothing()),
+                    _ => self.of(bench, thing, deep - 1)?,
+                });
+            }
+            partly = things.iter().any(|thing| thing.partly);
+        } else if copies {
+            partly = true;
+        }
+        if geometry.points.many()
+            > faces
+                .used
+                .iter()
+                .map(|w| u64::from(w.load(Ordering::Relaxed).count_ones()))
+                .sum()
+        {
+            let (of, used) = (geometry.clone(), faces.used.clone());
+            let loose = move |i: usize, with: &mut dyn FnMut([MeshPoint; 1])| {
+                let first = of.points.cuts.of(i).start;
+                let mut dot = |k: usize, at: V3| {
+                    let row = first as usize + k;
+                    let used = used
+                        .get(row / 64)
+                        .is_some_and(|w| w.load(Ordering::Relaxed) >> (row % 64) & 1 == 1);
+                    if !used {
+                        with([MeshPoint::new(at, None)]);
+                    }
+                };
+                if copies {
+                    let all = of.copies_in(i)?.into_iter().enumerate();
+                    let points = all.filter(|(_, copy)| copy.thing.is_none());
+                    points.for_each(|(k, copy)| dot(k, copy.place.map(|x| x as f32)));
+                    return Ok(());
+                }
+                let place = of.points.get("P").context("points without a place")?;
+                place.block(i, |rows: &[f32]| {
+                    rows.as_chunks::<3>().0.iter().enumerate().for_each(|(k, p)| dot(k, *p));
+                })
+            };
+            let blocks = geometry.points.cuts.blocks();
+            roots.extend(primitives::<1>(bench, blocks, geometry.points.many(), bounds, loose)?);
+        }
+        let mut lost = vec![];
+        if things.iter().any(|thing| !thing.pages.is_empty()) {
+            lost = first_lost(geometry, &things)?;
+            roots.extend(spread(bench, geometry, &things, bounds)?);
+        }
+        let root = match roots.len() {
+            0 | 1 => roots.pop(),
+            _ => Some(above(&bench.store, roots, MESH, false)?),
+        };
+        let levels = Levels::laid_out(root, things, partly);
+        if let Some(name) = geometry.whole.get(LOST).filter(|c| c.kind == ColumnKind::Text) {
+            let at = levels.pages.first().map_or([0.0; 3], |page| page.middle);
+            lost.extend(name.all_texts()?.into_iter().map(|name| (name, at)));
+        }
+        Ok(Levels { lost, ..levels })
+    }
+
+    /// The levels of a mesh: its points in meters, and three of them for each triangle.
+    pub fn of_mesh(bench: &Bench, points: &[MeshPoint], triangles: &[[u32; 3]]) -> Result<Levels> {
+        let all: Vec<[MeshPoint; 3]> = triangles.iter().map(|t| t.map(|p| points[p as usize])).collect();
+        let heaps = all.chunks(HEAP as usize).count();
+        let root = if heaps > 1 {
+            let mut bounds = [[f32::MAX; 3], [f32::MIN; 3]];
+            for p in points {
+                bounds[0] = std::array::from_fn(|k| bounds[0][k].min(p.at[k]));
+                bounds[1] = std::array::from_fn(|k| bounds[1][k].max(p.at[k]));
+            }
+            let many = all.len() as u64 * 3;
+            primitives::<3>(bench, heaps, many, bounds, move |i, with| {
+                let from = i * HEAP as usize;
+                let to = all.len().min(from + HEAP as usize);
+                all[from..to].iter().for_each(|t| with(*t));
+                Ok(())
+            })?
+        } else {
+            let root = grown(&bench.store, all, false, &|| bench.job.check())?;
+            (!triangles.is_empty()).then_some(root)
+        };
+        Ok(Levels::laid_out(root, vec![], false))
+    }
+}
+
+impl Levels {
+    fn nothing() -> Levels {
+        Levels::laid_out(None, vec![], false)
+    }
+
+    /// The pages of a tree one after the other, those that one stands for together.
+    fn laid_out(root: Option<Branch>, things: Vec<Arc<Levels>>, partly: bool) -> Levels {
+        let (mut pages, mut blocks) = (vec![], vec![]);
+        let mut next: std::collections::VecDeque<Node> = root.into_iter().map(|b| b.node).collect();
+        let mut first = next.len();
+        while let Some(mut node) = next.pop_front() {
+            (node.page.first, node.page.many) = (first as u32, node.finer.len() as u32);
+            first += node.finer.len();
+            pages.push(node.page);
+            blocks.push(node.block);
+            next.extend(node.finer);
+        }
+        Levels {
+            pages,
+            blocks,
+            things,
+            lost: vec![],
+            partly,
+            far: Default::default(),
+        }
+    }
+
+    /// A few triangles that look like it from far away, counted as it counts, and how far they are from it.
+    fn far(&self) -> Result<&(Soup, f32)> {
+        if let Some(known) = self.far.get() {
+            return Ok(known);
+        }
+        let mut far = (Soup::default(), 0.0);
+        if let Some(page) = self.pages.first() {
+            far.0 = self.read(0)?.soup();
+            far.1 = page.error + far.0.fewer(FAR, false);
+        }
+        Ok(self.far.get_or_init(|| far))
+    }
+}
+
+/// Reads rows here and there in a column, and has the last few blocks at hand.
+struct Reader<'a> {
+    column: &'a Column,
+    cuts: &'a Cuts,
+    held: Vec<(usize, u64, Arc<Bytes>)>,
+    last: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(column: &'a Column, cuts: &'a Cuts) -> Reader<'a> {
+        Reader {
+            column,
+            cuts,
+            held: vec![],
+            last: 0,
+        }
+    }
+
+    fn row<T: Pod>(&mut self, row: u64) -> Result<T> {
+        let size = size_of::<T>();
+        let there = |(_, first, bytes): &(usize, u64, Arc<Bytes>)| {
+            let at = usize::try_from(row.checked_sub(*first)?).ok()? * size;
+            bytes.get(at..at + size).map(|b| *bytemuck::from_bytes(b))
+        };
+        if let Some(found) = self.held.get(self.last).and_then(there) {
+            return Ok(found);
+        }
+        if let Some(i) = self.held.iter().position(|held| there(held).is_some()) {
+            self.last = i;
+        } else {
+            ensure!(row < self.cuts.rows(), "a face goes through a point that isn't there");
+            let block = self.cuts.block_of(row);
+            let held = (block, self.cuts.of(block).start, self.column.blocks()[block].read()?);
+            if self.held.len() >= 16 {
+                self.held.remove(0);
+            }
+            self.held.push(held);
+            self.last = self.held.len() - 1;
+        }
+        there(&self.held[self.last]).context("a row that isn't there")
+    }
+}
+
+/// The faces and curves of a geometry, block by block.
+#[derive(Clone)]
+struct Faces {
+    of: Arc<Geometry>,
+    /// Which points are part of a face or curve, a bit for each. Known once the faces and lines were gone through.
+    used: Arc<Vec<AtomicU64>>,
+}
+
+impl Faces {
+    fn of(geometry: &Arc<Geometry>) -> Faces {
+        let words = match geometry.corners.many() {
+            0 => 0,
+            _ => geometry.points.many().div_ceil(64),
+        };
+        Faces {
+            of: geometry.clone(),
+            used: Arc::new((0..words).map(|_| AtomicU64::new(0)).collect()),
+        }
+    }
+
+    /// Whether there are any faces (3), or curves (2).
+    fn has(&self, kind: usize) -> Result<bool> {
+        let closed = &self.of.build.closed;
+        for i in 0..closed.blocks().len() {
+            if closed.block(i, |rows: &[u8]| rows.iter().any(|c| (*c != 0) == (kind == 3)))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Goes through faces that are `closed`, or curves: gives the points of each.
+    fn each(&self, i: usize, closed: bool, with: &mut dyn FnMut(&[MeshPoint])) -> Result<()> {
+        let of = &self.of;
+        let faces = &of.faces.cuts;
+        let mut starts = of.build.start.block(i, |rows: &[i64]| rows.to_vec())?;
+        starts.push(match i + 1 < faces.blocks() {
+            true => of
+                .build
+                .start
+                .block(i + 1, |rows: &[i64]| rows.first().copied())?
+                .unwrap_or(0),
+            false => of.corners.many() as i64,
+        });
+        let is_closed = of.build.closed.block(i, |rows: &[u8]| rows.to_vec())?;
+        let real3 = |c: &&Column| c.kind == ColumnKind::Real(3);
+        let by_corner = of.corners.get("N").filter(real3);
+        let by_point = of.points.get("N").filter(real3);
+        let mut point = Reader::new(&of.build.point, &of.corners.cuts);
+        let place = of.points.get("P").context("points without a place")?;
+        let mut place = Reader::new(place, &of.points.cuts);
+        let mut normal = match (by_corner, by_point) {
+            (Some(c), _) => Some((Reader::new(c, &of.corners.cuts), true)),
+            (None, c) => c.map(|c| (Reader::new(c, &of.points.cuts), false)),
+        };
+        let mut points = vec![];
+        for (ends, _) in starts.windows(2).zip(is_closed).filter(|(_, c)| (*c != 0) == closed) {
+            let (from, to) = (ends[0], ends[1]);
+            ensure!(0 <= from && from <= to, "a face goes through a point that isn't there");
+            points.clear();
+            for corner in from as u64..to as u64 {
+                let row = point.row::<i64>(corner)? as u64;
+                let at = place.row::<V3>(row)?;
+                let normal = match &mut normal {
+                    Some((of, by_corner)) => Some(of.row::<V3>(if *by_corner { corner } else { row })?),
+                    None => None,
+                };
+                let normal = normal.filter(|n| n.iter().any(|x| *x != 0.0) && n.iter().all(|x| x.is_finite()));
+                points.push(MeshPoint::new(at, normal));
+                // a curve of one point is a point
+                if closed || to - from > 1 {
+                    self.used[row as usize / 64].fetch_or(1 << (row % 64), Ordering::Relaxed);
+                }
+            }
+            with(&points);
+        }
+        Ok(())
+    }
+
+    fn triangles(&self, i: usize, with: &mut dyn FnMut([MeshPoint; 3])) -> Result<()> {
+        self.each(i, true, &mut |points| match points.len() {
+            0..3 => {}
+            3 => with([points[0], points[1], points[2]]),
+            _ => {
+                let face = orrastra_geometry::Held {
+                    place: points.iter().map(|p| p.at.map(f64::from)).collect(),
+                    point: (0..points.len()).collect(),
+                    start: vec![0, points.len()],
+                    closed: vec![true],
+                };
+                face.triangles(0, &mut |t| with(t.map(|k| points[k])));
+            }
+        })?;
+        Ok(())
+    }
+
+    fn lines(&self, i: usize, with: &mut dyn FnMut([MeshPoint; 2])) -> Result<()> {
+        self.each(i, false, &mut |points| {
+            points.windows(2).for_each(|w| with([w[0], w[1]]))
+        })?;
+        // faces of two points are lines too
+        self.each(i, true, &mut |points| {
+            if let [a, b] = points {
+                with([*a, *b]);
+            }
+        })
+    }
+}
+
+fn is_there(at: V3) -> bool {
+    at.iter().all(|x| x.is_finite())
+}
+
+/// The tree of triangles, lines or dots: `N` points each. `many` is about how many corners there are.
+fn primitives<const N: usize>(
+    bench: &Bench,
+    blocks: usize,
+    many: u64,
+    bounds: [V3; 2],
+    each: impl Fn(usize, &mut dyn FnMut([MeshPoint; N])) -> Result<()> + Send + Sync + 'static,
+) -> Result<Option<Branch>>
+where
+    [MeshPoint; N]: Pod,
+{
+    let store = bench.store.clone();
+    let check = || bench.job.check();
+    if many <= HEAP * N as u64 {
+        let mut all = vec![];
+        for i in 0..blocks {
+            check()?;
+            each(i, &mut |one| {
+                if one.iter().all(|p| is_there(p.at)) {
+                    all.push(one);
+                }
+            })?;
+        }
+        return match all.is_empty() {
+            true => Ok(None),
+            false => grown(&store, all, false, &check).map(Some),
+        };
+    }
+    let heaps = heaps(bench, blocks, bounds, move |i, with| {
+        each(i, &mut |one: [MeshPoint; N]| {
+            if one.iter().all(|p| is_there(p.at)) {
+                let middle = std::array::from_fn(|k| one.iter().map(|p| p.at[k] / N as f32).sum());
+                with(middle, one);
+            }
+        })
+    })?;
+    let (heaps, job) = (Arc::new(heaps), bench.job.clone());
+    let is_part = heaps.len() > 1;
+    let roots = bench.job.share(heaps.len(), move |i| {
+        let grown = grown::<N>(&store, read(&heaps[i])?, is_part, &|| job.check())?;
+        Ok(grown.node) // of thousands, the meshes would be too much
+    })?;
+    joined(bench, roots, MESH, false)
+}
+
+/// Ever fewer branches above these, until there is one. They lie together in their order.
+fn joined(bench: &Bench, mut nodes: Vec<Node>, most: usize, quick: bool) -> Result<Option<Branch>> {
+    while nodes.len() > 1 {
+        let many = nodes.len().div_ceil(WIDE);
+        let mut left = nodes.into_iter();
+        let groups = (0..many).map(|_| Mutex::new(Some(left.by_ref().take(WIDE).collect::<Vec<Node>>())));
+        let (groups, store) = (groups.collect::<Vec<_>>(), bench.store.clone());
+        nodes = bench.job.share(many, move |i| {
+            let taken = groups[i].lock().unwrap_or_else(PoisonError::into_inner).take();
+            let mut finer = taken.expect("each is taken once");
+            if finer.len() == 1 {
+                return Ok(finer.remove(0));
+            }
+            let finer = finer.into_iter().map(Branch::read).collect::<Result<_>>()?;
+            Ok(above(&store, finer, most, quick)?.node)
+        })?;
+    }
+    nodes.pop().map(Branch::read).transpose()
+}
+
+impl Branch {
+    fn read(node: Node) -> Result<Branch> {
+        let bytes = node.block.read()?;
+        let soup = crate::Held { page: node.page, bytes }.soup();
+        Ok(Branch { node, soup })
+    }
+
+    /// A page with this mesh, which is `error` away from what it stands for. `bounds` holds all of that.
+    fn new(store: &Store, soup: Soup, bounds: [[f64; 3]; 2], error: f32, more: More) -> Result<Branch> {
+        let [low, high] = bounds;
+        let middle: [f64; 3] = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+        // a hair wider than it is as 64 bits have it
+        let own = |p: [f64; 3], up: bool| -> V3 {
+            std::array::from_fn(|k| {
+                let x = (p[k] - middle[k]) as f32;
+                if up { x.next_up() } else { x.next_down() }
+            })
+        };
+        let mut drawn = soup.clone();
+        for p in drawn.parts.iter_mut().flat_map(|part| &mut part.points) {
+            p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
+        }
+        let hem = drawn.hem(1.5 * error);
+        let mut page = Page {
+            middle,
+            low: own(low, false),
+            high: own(high, true),
+            error,
+            hem,
+            copies: more.copies.len() as u32,
+            groups: more.groups.len() as u32,
+            ..Page::zeroed()
+        };
+        let mut bytes: Vec<u8> = vec![];
+        for (part, counts) in drawn.parts.iter().zip(&mut page.counts) {
+            *counts = [part.points.len() as u32, part.corners.len() as u32];
+            bytes.extend_from_slice(bytemuck::cast_slice(&part.points));
+            bytes.extend_from_slice(bytemuck::cast_slice(&part.corners));
+            bytes.resize(bytes.len().next_multiple_of(16), 0);
+        }
+        for (_, turn, at) in &more.copies {
+            let spot: Spot = std::array::from_fn(|k| {
+                let [x, y, z] = turn[k].map(|x| x as f32);
+                [x, y, z, ((at[k] - middle[k]) * 1000.0) as f32]
+            });
+            bytes.extend_from_slice(bytemuck::cast_slice(&spot));
+        }
+        more.copies
+            .iter()
+            .for_each(|copy| bytes.extend_from_slice(&copy.0.to_le_bytes()));
+        bytes.extend_from_slice(bytemuck::cast_slice(&more.groups));
+        for part in &drawn.parts {
+            bytes.extend(part.cut.iter().map(|c| u8::from(*c)));
+        }
+        let node = Node {
+            page,
+            block: store.put(&bytes)?,
+            finer: more.finer,
+        };
+        Ok(Branch { node, soup })
+    }
+}
+
+/// What a page holds beside its mesh: the pages it stands for, or copies, each with its id, its turn and where the middle of its
+/// thing stands.
+#[derive(Default)]
+struct More {
+    finer: Vec<Node>,
+    copies: Vec<(i64, Turn, [f64; 3])>,
+    groups: Vec<Group>,
+}
+
+/// One that stands for these.
+fn above(store: &Store, finer: Vec<Branch>, most: usize, quick: bool) -> Result<Branch> {
+    let mut soup = Soup::default();
+    let mut bounds = [[f64::MAX; 3], [f64::MIN; 3]];
+    let mut error = 0f32;
+    for branch in &finer {
+        let page = &branch.node.page;
+        soup.add(&branch.soup);
+        error = error.max(page.error);
+        let end = |ends: [f32; 3], k: usize| page.middle[k] + f64::from(ends[k]);
+        bounds[0] = std::array::from_fn(|k| bounds[0][k].min(end(page.low, k)));
+        bounds[1] = std::array::from_fn(|k| bounds[1][k].max(end(page.high, k)));
+    }
+    soup.tidy();
+    error += soup.fewer(most, quick);
+    let more = More {
+        finer: finer.into_iter().map(|branch| branch.node).collect(),
+        ..More::default()
+    };
+    Branch::new(store, soup, bounds, error, more)
+}
+
+/// How things in order are cut into branches.
+enum Split {
+    Leaf(std::ops::Range<usize>),
+    Many(Vec<Split>),
+}
+
+/// Puts `order` so that what lies together follows each other, at most `most` in a leaf.
+fn split(order: &mut [u32], from: usize, middles: &[V3], most: usize) -> Split {
+    let many = order.len();
+    if many <= most {
+        return Split::Leaf(from..from + many);
+    }
+    // so many in each branch that all leaves are as full as can be
+    let mut full = most;
+    while full * WIDE < many {
+        full *= WIDE;
+    }
+    let mut parts = vec![];
+    halves(order, from, middles, many.div_ceil(full), &mut |order, from| {
+        parts.push(split(order, from, middles, most));
+    });
+    Split::Many(parts)
+}
+
+/// Cuts across the longest side until there are so many parts.
+fn halves(order: &mut [u32], from: usize, middles: &[V3], parts: usize, with: &mut dyn FnMut(&mut [u32], usize)) {
+    if parts <= 1 {
+        return with(order, from);
+    }
+    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for i in order.iter() {
+        let p = middles[*i as usize];
+        low = std::array::from_fn(|k| low[k].min(p[k]));
+        high = std::array::from_fn(|k| high[k].max(p[k]));
+    }
+    let side = |k: &usize| high[*k] - low[*k];
+    let axis = (0..3).max_by(|a, b| side(a).total_cmp(&side(b))).expect("three");
+    let first = parts.div_ceil(2);
+    let at = (order.len() * first).div_ceil(parts).min(order.len() - 1);
+    order.select_nth_unstable_by(at, |a, b| {
+        let [p, q] = [a, b].map(|i| middles[*i as usize][axis]);
+        p.total_cmp(&q).then(a.cmp(b))
+    });
+    let (one, two) = order.split_at_mut(at);
+    halves(one, from, middles, first, with);
+    halves(two, from + at, middles, parts - first, with);
+}
+
+/// The tree of these triangles, lines or dots. With `is_part` there are others beside them.
+fn grown<const N: usize>(
+    store: &Store,
+    all: Vec<[MeshPoint; N]>,
+    is_part: bool,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<Branch> {
+    let kind = KINDS.len() - N;
+    let middle = |one: &[MeshPoint; N]| std::array::from_fn(|k| one.iter().map(|p| p.at[k] / N as f32).sum());
+    let middles: Vec<V3> = all.iter().map(middle).collect();
+    let mut soup = Soup::default();
+    all.iter().for_each(|one| soup.push(kind, one));
+    drop(all);
+    if N == 1 && middles.len() <= MESH {
+        // points on top of each other stay as many as they are
+        let bounds = soup.bounds().expect("there are some").map(|end| end.map(f64::from));
+        return Branch::new(store, soup, bounds, 0.0, More::default());
+    }
+    if N > 1 {
+        soup.tidy();
+    }
+    let mut order: Vec<u32> = (0..middles.len() as u32).collect();
+    let tree = split(&mut order, 0, &middles, MESH);
+    if N == 3 {
+        cuts(&mut soup, &tree, &order, is_part);
+    }
+    check()?;
+    let from = Growing {
+        store,
+        soup: &soup,
+        kind,
+        order: &order,
+        check,
+    };
+    from.branch(&tree)
+}
+
+/// Marks the points through which the tree cuts the surface.
+fn cuts(soup: &mut Soup, tree: &Split, order: &[u32], is_part: bool) {
+    fn leaves(tree: &Split, with: &mut dyn FnMut(std::ops::Range<usize>)) {
+        match tree {
+            Split::Leaf(range) => with(range.clone()),
+            Split::Many(all) => all.iter().for_each(|one| leaves(one, with)),
+        }
+    }
+    let part = &mut soup.parts[0];
+    let mut leaf = vec![0u32; part.points.len()];
+    let mut number = 0;
+    leaves(tree, &mut |range| {
+        number += 1;
+        for one in &order[range] {
+            for corner in &part.corners[3 * *one as usize..][..3] {
+                let i = *corner as usize;
+                part.cut[i] |= leaf[i] != 0 && leaf[i] != number;
+                leaf[i] = number;
+            }
+        }
+    });
+    if is_part {
+        let triangles = part.corners.as_chunks::<3>().0.iter();
+        let sides = triangles.flat_map(|[a, b, c]| [[a, b], [b, c], [c, a]]);
+        let mut sides: Vec<[u32; 2]> = sides.map(|[a, b]| [*a.min(b), *a.max(b)]).collect();
+        sides.sort_unstable();
+        for side in sides.chunk_by(|a, b| a == b).filter(|same| same.len() == 1) {
+            side[0].iter().for_each(|i| part.cut[*i as usize] = true);
+        }
+    }
+}
+
+struct Growing<'a> {
+    store: &'a Store,
+    soup: &'a Soup,
+    kind: usize,
+    order: &'a [u32],
+    check: &'a dyn Fn() -> Result<()>,
+}
+
+impl Growing<'_> {
+    fn branch(&self, tree: &Split) -> Result<Branch> {
+        let leaf = match tree {
+            Split::Many(finer) => {
+                let finer = finer.iter().map(|one| self.branch(one)).collect::<Result<_>>()?;
+                return above(self.store, finer, MESH, false);
+            }
+            Split::Leaf(range) => &self.order[range.clone()],
+        };
+        (self.check)()?;
+        let from = &self.soup.parts[self.kind];
+        let mut soup = Soup::default();
+        let part = &mut soup.parts[self.kind];
+        let many = KINDS[self.kind];
+        let mut now = HashMap::with_capacity(leaf.len());
+        for one in leaf {
+            for corner in &from.corners[many * *one as usize..][..many] {
+                let i = *corner as usize;
+                part.corners.push(*now.entry(i).or_insert_with(|| {
+                    part.points.push(from.points[i]);
+                    part.cut.push(from.cut[i]);
+                    part.points.len() as u32 - 1
+                }));
+            }
+        }
+        let bounds = soup.bounds().expect("a leaf is not empty");
+        let bounds = bounds.map(|end| end.map(f64::from));
+        Branch::new(self.store, soup, bounds, 0.0, More::default())
+    }
+}
+
+/// So flat that there is nothing to see of it, as with an object.
+fn is_flat(turn: &Turn) -> bool {
+    let long = |k: usize| turn.iter().map(|row| row[k] * row[k]).sum::<f64>().sqrt();
+    // as 32 bits have it, something flat and turned is a little thick
+    volume(turn).abs() <= (1e-6 * long(0) * long(1) * long(2)).max(1e-60)
+}
+
+/// The tree of all copies.
+fn spread(bench: &Bench, geometry: &Arc<Geometry>, things: &[Arc<Levels>], bounds: [V3; 2]) -> Result<Option<Branch>> {
+    let mut far = vec![];
+    for thing in things {
+        let whole = match thing.pages.first() {
+            Some(page) if page.is_all() && page.counts.iter().map(|c| c[1]).sum::<u32>() < 3 * STAND as u32 => {
+                Some(thing.read(0)?.soup())
+            }
+            _ => None,
+        };
+        thing.far()?;
+        far.push(whole);
+    }
+    let from = Arc::new(Spreading {
+        store: bench.store.clone(),
+        things: things.to_vec(),
+        whole: far,
+    });
+    let (of, there) = (geometry.clone(), from.clone());
+    let each = move |i: usize, with: &mut dyn FnMut(V3, Placed)| -> Result<()> {
+        let ids = of.points.ids.block(&of.points.cuts, i)?;
+        for (copy, id) in of.copies_in(i)?.into_iter().zip(ids) {
+            let Copy { thing, place, turn } = copy;
+            let Some(thing) = thing.filter(|thing| !there.things[*thing].pages.is_empty()) else {
+                continue;
+            };
+            let place = place.map(|x| x as f32);
+            if is_there(place) && turn.iter().flatten().all(|x| x.is_finite()) && !is_flat(&turn) {
+                with(
+                    place,
+                    Placed {
+                        turn: turn.map(|row| row.map(|x| x as f32)),
+                        place,
+                        thing: thing as u32,
+                        empty: 0,
+                        id,
+                    },
+                );
+            }
+        }
+        Ok(())
+    };
+    let blocks = geometry.points.cuts.blocks();
+    if geometry.points.many() <= HEAP {
+        let mut all = vec![];
+        for i in 0..blocks {
+            each(i, &mut |_, one| all.push(one))?;
+        }
+        return match all.is_empty() {
+            true => Ok(None),
+            false => from.grown(&all, &|| bench.job.check()).map(Some),
+        };
+    }
+    let heaps: Arc<Vec<Heap>> = Arc::new(heaps(bench, blocks, bounds, each)?);
+    let job = bench.job.clone();
+    let roots = bench.job.share(heaps.len(), move |i| {
+        Ok(from.grown(&read(&heaps[i])?, &|| job.check())?.node)
+    })?;
+    joined(bench, roots, STAND, true)
+}
+
+struct Spreading {
+    store: Store,
+    things: Vec<Arc<Levels>>,
+    /// Each thing itself, if it is small.
+    whole: Vec<Option<Soup>>,
+}
+
+impl Spreading {
+    fn grown(&self, all: &[Placed], check: &dyn Fn() -> Result<()>) -> Result<Branch> {
+        let middles: Vec<V3> = all.iter().map(|one| one.place).collect();
+        let mut order: Vec<u32> = (0..all.len() as u32).collect();
+        let tree = split(&mut order, 0, &middles, COPIES);
+        self.branch(all, &order, &tree, check)
+    }
+
+    fn branch(&self, all: &[Placed], order: &[u32], tree: &Split, check: &dyn Fn() -> Result<()>) -> Result<Branch> {
+        let leaf = match tree {
+            Split::Many(finer) => {
+                let finer = finer.iter().map(|one| self.branch(all, order, one, check));
+                return above(&self.store, finer.collect::<Result<_>>()?, STAND, true);
+            }
+            Split::Leaf(range) => &order[range.clone()],
+        };
+        check()?;
+        let mut leaf: Vec<&Placed> = leaf.iter().map(|i| &all[*i as usize]).collect();
+        leaf.sort_by_key(|one| one.thing);
+        let many = |one: &&Placed| {
+            let whole = self.whole[one.thing as usize].as_ref();
+            whole.map_or(usize::MAX / COPIES, Soup::many)
+        };
+        // a few small things are one mesh as they are
+        let as_it_is = leaf.iter().map(many).sum::<usize>() <= STAND;
+        let mut more = More::default();
+        let mut soup = Soup::default();
+        let mut bounds = [[f64::MAX; 3], [f64::MIN; 3]];
+        let mut error = 0f32;
+        for one in leaf {
+            let thing = &self.things[one.thing as usize];
+            let page = &thing.pages[0];
+            let turn: Turn = one.turn.map(|row| row.map(f64::from));
+            let place = one.place.map(f64::from);
+            let there = |p: [f64; 3]| -> [f64; 3] {
+                let p = turned(&turn, p);
+                std::array::from_fn(|k| place[k] + p[k])
+            };
+            let own = |ends: V3| -> [f64; 3] { std::array::from_fn(|k| page.middle[k] + f64::from(ends[k])) };
+            let [low, high] = [own(page.low), own(page.high)];
+            for i in 0..8 {
+                let corner = there(std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] }));
+                bounds[0] = std::array::from_fn(|k| bounds[0][k].min(corner[k]));
+                bounds[1] = std::array::from_fn(|k| bounds[1][k].max(corner[k]));
+            }
+            // no length grows more than this
+            let stretch = turn.iter().flatten().map(|x| x * x).sum::<f64>().sqrt() as f32;
+            let (far, off) = match &self.whole[one.thing as usize] {
+                Some(whole) if as_it_is => (whole, 0.0),
+                _ => {
+                    let far = thing.far()?;
+                    (&far.0, far.1)
+                }
+            };
+            error = error.max(off * stretch);
+            let away = for_normals(&turn);
+            soup.add(&far.placed(
+                |p| there(p.map(f64::from)).map(|x| x as f32),
+                |n| turned(&away, n.map(f64::from)).map(|x| x as f32),
+                volume(&turn) < 0.0,
+            ));
+            match more.groups.last_mut().filter(|group| group.thing == one.thing) {
+                Some(group) => {
+                    group.many += 1;
+                    group.stretch = group.stretch.max(stretch);
+                }
+                None => more.groups.push(Group {
+                    thing: one.thing,
+                    first: more.copies.len() as u32,
+                    many: 1,
+                    stretch,
+                }),
+            }
+            more.copies.push((one.id, turn, there(page.middle)));
+        }
+        error += soup.fewer(STAND, true);
+        Branch::new(&self.store, soup, bounds, error, more)
+    }
+}
+
+/// Where the first copy of each lost thing stands.
+fn first_lost(geometry: &Geometry, things: &[Arc<Levels>]) -> Result<Vec<(Arc<str>, [f64; 3])>> {
+    let mut left: Vec<usize> = (0..things.len()).filter(|i| !things[*i].lost.is_empty()).collect();
+    let mut all = vec![];
+    for i in 0..geometry.points.cuts.blocks() {
+        if left.is_empty() {
+            break;
+        }
+        for copy in geometry.copies_in(i)? {
+            let Some(at) = left.iter().position(|thing| Some(*thing) == copy.thing) else {
+                continue;
+            };
+            for (name, place) in &things[left.swap_remove(at)].lost {
+                let place = turned(&copy.turn, *place);
+                all.push((name.clone(), std::array::from_fn(|k| copy.place[k] + place[k])));
+            }
+        }
+    }
+    Ok(all)
+}
