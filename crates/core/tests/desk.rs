@@ -328,6 +328,19 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("duplicate_linked", args([])),
         ("select_linked", args([])),
         ("select_none", args([])),
+        (
+            "add_ruler",
+            args([
+                ("start", [0.0, 0.0, 1.0].into()),
+                ("end", [0.0, 2.0, 1.0].into()),
+                ("new", RULER.into()),
+            ]),
+        ),
+        (
+            "change_ruler",
+            args([("ruler", RULER.into()), ("corner", [0.0; 3].into())]),
+        ),
+        ("remove_rulers", args([])),
         ("unlock_all", args([])),
         ("select", objects("Cone,Torus")),
         ("join", args([])),
@@ -551,6 +564,7 @@ const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
+const RULER: &str = "~000000000000000000000b0000";
 const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
@@ -1564,7 +1578,7 @@ fn every_tool_can_be_found_on_screen() {
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
             // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
-            // the old app say render_final: Render Animation.
+            // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -1572,7 +1586,9 @@ fn every_tool_can_be_found_on_screen() {
                     "set_unloaded",
                     "add_step",
                     "add_object",
-                    "render_final"
+                    "render_final",
+                    "add_ruler",
+                    "change_ruler"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",

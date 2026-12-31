@@ -43,6 +43,7 @@ icons![
     "locked",
     "loop_forwards",
     "magnet",
+    "measure",
     "mesh_capsule",
     "mesh_cone",
     "mesh_cube",

@@ -25,8 +25,8 @@ use anyhow::{Result, ensure};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
-    Course, Eye, Handle, HandleKind, Kinds, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached, Sight,
-    Standing, Twin,
+    Bearing, Course, Eye, Handle, HandleKind, Kinds, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached,
+    Sight, Standing, Twin,
 };
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{

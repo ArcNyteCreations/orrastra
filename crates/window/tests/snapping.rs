@@ -468,3 +468,122 @@ fn a_middle_on_the_far_side_is_not_there() {
         .fold(f64::MAX, f64::min);
     assert!(least > 0.1, "it is on it, {least:e} beside: {was:?}");
 }
+
+/// What each ruler says, as a script reads it.
+fn rulers(s: &mut Stage) -> Vec<(String, f64)> {
+    let desk = s.window.desk().clone();
+    let old = desk.python().log().0.len();
+    let code = "for r in app.get_rulers(): print(r['kind'], r['value'])\nprint('end')";
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    loop {
+        s.step(vec![]);
+        let log = desk.python().log().0;
+        let new: Vec<&str> = log[old..].iter().flat_map(|l| l.text.lines()).collect();
+        assert!(!new.iter().any(|l| l.contains("Error")), "{new:?}");
+        if new.contains(&"end") {
+            let said = new.iter().filter_map(|l| l.split_once(' '));
+            return said
+                .filter_map(|(a, b)| Some((a.to_owned(), b.parse().ok()?)))
+                .collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// With the Measure tool, by hand: from corner to corner, an edge alone, through a plate, then bent, put elsewhere and taken out.
+#[test]
+fn rulers_are_drawn_changed_and_taken_out_by_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let many = |n: &State| orrastra_core::rulers(&n.scene).len();
+    let is = |(kind, value): &(String, f64), k: &str, v: f64| {
+        assert!(kind == k && (value - v).abs() < 1e-9, "{kind} {value}, not {k} {v}")
+    };
+    let (a, b) = (corner(&s, "Cube", TOP), corner(&s, "Cube.001", [1.0, 1.0, 1.0]));
+    hand(&mut s, "Measure Tool");
+    // a drag
+    over(&mut s, a);
+    s.press();
+    let on = over(&mut s, b);
+    photo(&mut s, &mut camera, "measure-drag");
+    s.step(vec![Event::Release(Button::Left)]);
+    s.go([on[0] + 60.0, on[1] - 200.0]);
+    s.until(|n| many(n) == 1);
+    is(&rulers(&mut s)[0], "length", far(a, b));
+    // two clicks, the second one quick, from the plate to the cube: how far its corner is from the face
+    let c = corner(&s, "Cube", [-1.0, -1.0, 1.0]);
+    let d = corner(&s, "Cube", [-1.0, 1.0, 1.0]);
+    let mix = |p: V3, q: V3, share: f64| -> V3 { std::array::from_fn(|i| p[i] + (q[i] - p[i]) * share) };
+    let on_top = |x: f64, y: f64| std::array::from_fn(|i| a[i] + (c[i] - a[i]) * x + (d[i] - c[i]) * y);
+    let on = over(&mut s, on_top(0.7, 0.35));
+    s.click(on);
+    let to = at(&mut s, b);
+    s.click([to[0] + 1.0, to[1] + 1.0]);
+    s.until(|n| many(n) == 2);
+    let out = {
+        let (u, v) = (minus(c, a), minus(d, c));
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        n.map(|x| x / far(n, [0.0; 3]))
+    };
+    let off = minus(b, a);
+    let off = (0..3).map(|i| off[i] * out[i]).sum::<f64>().abs();
+    is(&rulers(&mut s)[1], "length", off);
+    // an edge alone, and through the plate
+    let low = corner(&s, "Cube.001", [1.0, 1.0, -1.0]);
+    let on = over(&mut s, mix(b, low, 0.3));
+    s.click(on);
+    s.key("Enter");
+    s.until(|n| many(n) == 3);
+    is(&rulers(&mut s)[2], "length", 0.5);
+    let on = over(&mut s, on_top(0.4, 0.6));
+    s.hold("Shift");
+    s.click(on);
+    s.hold("");
+    s.until(|n| many(n) == 4);
+    is(&rulers(&mut s)[3], "length", 0.4);
+    photo(&mut s, &mut camera, "measure-all");
+    // the first one bent over a corner: its label is halfway
+    let on = at(&mut s, mix(a, b, 0.5));
+    s.go(on);
+    s.press();
+    over(&mut s, low);
+    photo(&mut s, &mut camera, "measure-bend");
+    s.release();
+    s.until(|n| n.scene.write().contains("\"corner\""));
+    let ways = [minus(a, low), minus(b, low)];
+    let dot: f64 = (0..3).map(|i| ways[0][i] * ways[1][i]).sum();
+    let long = ways.map(|w| far(w, [0.0; 3]));
+    is(
+        &rulers(&mut s)[0],
+        "angle",
+        (dot / long[0] / long[1]).acos().to_degrees(),
+    );
+    // a click picks the fourth: its lower end goes to the cube, and Delete takes the ruler and no object
+    let top: V3 = on_top(0.4, 0.6);
+    let low = std::array::from_fn(|i| top[i] - 0.4 * out[i] * out[2].signum());
+    let on = over(&mut s, mix(top, low, 0.8));
+    s.click(on);
+    over(&mut s, low);
+    s.press();
+    over(&mut s, b);
+    s.release();
+    let mut said = rulers(&mut s);
+    for _ in 0..20 {
+        if (said[3].1 - off).abs() < 1e-9 {
+            break;
+        }
+        said = rulers(&mut s);
+    }
+    is(&said[3], "length", off);
+    let objects = s.now().scene.objects().len();
+    s.key("Delete");
+    s.until(|n| many(n) == 3);
+    s.key("Delete");
+    rulers(&mut s);
+    assert_eq!(s.now().scene.objects().len(), objects);
+}

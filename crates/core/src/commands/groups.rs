@@ -1036,6 +1036,11 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, write: bool) 
         let (name, ..) = shown.iter().find(|(_, of, s, _)| of == id && **s == *setting)?;
         Some((node.clone(), name.clone()))
     });
+    rename_parts(edit, |id, inner| {
+        let slash = if inner.is_empty() { "" } else { "/" };
+        let is_inside = nodes.iter().any(|n| **n == *id);
+        is_inside.then(|| format!("{node}/{id}{slash}{inner}").into())
+    });
     // the wires across the edge end at the new node, each in its place among the others
     let of_asset = edit.state.scene.kind_of(asset.id);
     let has = |name: &str| of_asset.is_some_and(|k| k.outputs.iter().any(|o| *o.id == *name));
@@ -1181,6 +1186,24 @@ fn point_to(edit: &mut Edit, scene: &Scene, how: impl Fn(&Name, &str) -> Option<
             edit.put_bare_object(id, object);
         }
     }
+}
+
+/// Has picked and hidden parts, and rulers, go by the new ids of nodes. `new` gets the part of an id before the first `/`, which is
+/// how a node inside of an asset is called from outside, and what comes after it.
+fn rename_parts(edit: &mut Edit, new: impl Fn(&str, &str) -> Option<Name>) {
+    let new = |id: &str| {
+        let (first, inner) = id.split_once('/').unwrap_or((id, ""));
+        new(first, inner)
+    };
+    let picked = edit
+        .state
+        .parts
+        .iter()
+        .map(|p| p.renamed(new).unwrap_or_else(|| p.clone()));
+    let picked: std::sync::Arc<[_]> = picked.collect();
+    edit.state.parts = picked;
+    super::parts::rename_hidden(edit, new);
+    crate::rulers::rename(edit, new);
 }
 
 /// Puts in a node, and keys of its own that it has.
@@ -1352,6 +1375,12 @@ fn open(edit: &mut Edit, args: &Args) -> Result<()> {
             }
         });
     }
+    rename_parts(edit, |of, inside| {
+        let (inner, deeper) = inside.split_once('/').unwrap_or((inside, ""));
+        let slash = if deeper.is_empty() { "" } else { "/" };
+        let new = new.get(inner).filter(|_| *of == *id)?;
+        Some(format!("{new}{slash}{deeper}").into())
+    });
     if let Some((first, out)) = asset.outputs.first() {
         let first = renamed(first);
         if let Some(object) = scene.objects_of(&id).next()

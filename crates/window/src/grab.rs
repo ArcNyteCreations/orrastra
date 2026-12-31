@@ -548,6 +548,7 @@ impl Inside {
             out: unit(way(&square, out)),
             along: Some(part.place.way(along)),
             object: None,
+            tip: None,
         })
     }
 

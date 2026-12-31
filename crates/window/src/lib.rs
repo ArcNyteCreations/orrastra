@@ -16,6 +16,7 @@ mod layout;
 mod list;
 mod many;
 mod material;
+mod measuring;
 mod memory;
 mod messages;
 mod navigate;
@@ -218,6 +219,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    measuring: measuring::Measuring,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
     ring: orrastra_tools::Ring,
@@ -547,6 +549,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                measuring: measuring::Measuring::default(),
                 gizmo: gizmo::Gizmo::default(),
                 ring: orrastra_tools::Ring {
                     places: [

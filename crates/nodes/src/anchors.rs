@@ -38,6 +38,30 @@ impl Anchor {
         kind.expect("all of them are there").1
     }
 
+    /// The same part when nodes go by other ids: `new` says which. None when it is on none of them.
+    pub fn renamed(&self, new: impl Fn(&str) -> Option<Name>) -> Option<Anchor> {
+        let mut parts = self.handle.of.clone();
+        let mut any = false;
+        for face in &mut parts {
+            let steps = face.copies.iter_mut().map(|(step, _)| step);
+            for id in std::iter::once(&mut face.by).chain(steps) {
+                if let Some(new) = new(id) {
+                    (*id, any) = (new, true);
+                }
+            }
+        }
+        let on = parts.get(self.on)?.clone();
+        parts.sort();
+        any.then(|| Anchor {
+            on: parts.iter().position(|part| *part == on).unwrap_or(0),
+            handle: Handle {
+                kind: self.handle.kind,
+                of: parts,
+            },
+            ..self.clone()
+        })
+    }
+
     pub fn write(&self) -> Value {
         let mut all = Map::default();
         if let Some(object) = &self.object {

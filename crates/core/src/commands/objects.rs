@@ -640,6 +640,7 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
             }
         }
         let label = edit.label(other);
+        crate::rulers::go_over(edit, other, &main, &here.of(&there));
         edit.remove_object(other);
         let node = if edit.state.scene.objects_of(&node).next().is_some() {
             copy_shape(edit, &node, &mut HashMap::new())? // another object goes on using it

@@ -682,6 +682,8 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). To come: sizes of what is picked, typing a ruler's number, the check.
+
 ### 17. Brushes and strokes
 
 *A person can* use a pen with pressure and tilt, size the brush by a drag, steady it, mirror it, shape its tip, save it, and find it again.

@@ -315,6 +315,7 @@ impl Edit {
         self.bytes += Value::Map(old.all().clone()).added(None);
         let action = old.action().cloned();
         self.scene().remove_object(id);
+        crate::rulers::leave(self, id);
         action.inspect(|a| self.drop_action(a));
     }
 
