@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_geometry::{Bench, Domain};
 use orrastra_jobs::{Job, JobName, Jobs, Urgency};
-use orrastra_scene::{Frames, Name, Scene};
+use orrastra_scene::{Frames, Kind, Name, NodeKind, Scene, Value};
 use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
 use crate::call::muted;
@@ -599,15 +599,33 @@ impl Engine {
                     names: names.as_deref(),
                     upstream,
                 };
+                let fits = if *is_muted { Ok(()) } else { countable(kind, settings) };
                 let needs = match code.sort {
-                    Sort::Whole(needs) if !is_muted => needs(&call).and_then(|bytes| bench.needs(bytes)),
+                    Sort::Whole(needs) if !is_muted && fits.is_ok() => {
+                        needs(&call).and_then(|bytes| bench.needs(bytes))
+                    }
                     _ => Ok(()),
                 };
-                needs.and_then(|()| if *is_muted { muted(&call) } else { (code.work)(&call) })
+                fits.and(needs)
+                    .and_then(|()| if *is_muted { muted(&call) } else { (code.work)(&call) })
             }
         };
         did.map(Arc::from).map_err(|e| Broke::of(&e))
     }
+}
+
+/// Nobody can type more than the most, but a damaged file can say it, and a count without end takes all memory.
+fn countable(kind: &NodeKind, settings: &[Value]) -> anyhow::Result<()> {
+    for (setting, value) in kind.settings.iter().zip(settings) {
+        if let (Kind::Number(r), Some(x)) = (&setting.kind, value.number())
+            && r.whole
+            && (x > r.max || x < r.min.min(0.0))
+            && let Some(why) = setting.refuses(value)
+        {
+            anyhow::bail!("{why}");
+        }
+    }
+    Ok(())
 }
 
 /// What there is to tell about a geometry. Anything else is small enough to be told itself.

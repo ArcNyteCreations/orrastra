@@ -28,6 +28,10 @@ use crate::{Camera, Desk, State, Who, lock};
 
 /// Uses of tools in one script. What an AI writes in a loop by mistake ends here, in seconds.
 pub(crate) const MOST: u64 = 20_000;
+/// Letters one script may give to tools. They are all kept until it ends, outside of the memory it may have.
+pub(crate) const LETTERS: usize = 256 << 20;
+/// Objects and nodes one script may add. A loop that doubles what is there ends here, before the memory does.
+pub(crate) const THINGS: usize = 500_000;
 /// What an AI's script may have, and how long it may think. Time the tools and the person take is not in it.
 const MEMORY: u64 = 1 << 30;
 const SECONDS: f64 = 30.0;

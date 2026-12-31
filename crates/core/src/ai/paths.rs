@@ -115,7 +115,8 @@ impl Paths {
     fn reaches_out(&self, text: &str, written: bool) -> bool {
         // a font may stand between quotes
         let text = text.trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
-        if text.is_empty() || text.len() > LONGEST || text.contains(['\n', '\0']) {
+        // More than one line can be a path too: Windows drops a part before `\..` without looking whether there is one.
+        if text.is_empty() || text.len() > LONGEST || text.contains('\0') {
             return false;
         }
         // From here on by its letters alone: only looking at \\server\share would sign in there.
@@ -390,6 +391,7 @@ fn only_what_lies_beside_the_scene_can_be_named() {
         "0:0 0.5:1",
         "comb",
         "not rim",
+        "a word\nand/or two...\n",
         &whole("maps/rust.png"),
     ] {
         assert!(!out(fine), "{fine}");
@@ -418,6 +420,8 @@ fn only_what_lies_beside_the_scene_can_be_named() {
         "old.orrastra#",
         "\"/etc/passwd\"",
         "\" \n/etc/passwd\"",
+        "C:\\x\n\\..\\Users\\me\\plan.txt",
+        "maps/x\n/../../../secret/plan.txt",
         &format!("C:/{}x.png", "./".repeat(4000)),
         &whole("../secret/plan.txt"),
         &whole(".keys/one"),
