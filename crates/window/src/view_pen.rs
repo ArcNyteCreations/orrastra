@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Draws the 3D views for the window's pictures. One the card is too slow for is drawn with fewer pixels while it moves, and
-//! whole, in strips, once it rests.
+//! whole, in strips, once it rests. Then its edges are made smooth, picture by picture.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +13,8 @@ use orrastra_view::{Shown, Viewer};
 pub struct ViewPen {
     viewer: Viewer,
     views: Vec<Kept>,
+    /// When a view moved last.
+    moved: Instant,
 }
 
 /// What is known of one view.
@@ -34,6 +36,8 @@ struct Last {
     fewer: u32,
     /// How many parts of the whole picture are drawn, and of how many. A long one comes in parts, so keys needn't wait for it.
     parts: Option<(u32, u32)>,
+    /// The same of the picture that makes its edges smoother.
+    soft: Option<(u32, u32)>,
 }
 
 /// By view and `fewer`, what the card's times are kept under. The first is for the rough picture that comes before.
@@ -54,11 +58,22 @@ const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
 const RESTS: Duration = Duration::from_millis(150);
 
+/// In how many parts a picture is drawn that takes the card so many milliseconds.
+fn strips(whole: f32) -> u32 {
+    (whole / MOVING).ceil().clamp(1.0, 32.0) as u32
+}
+
+/// How many pictures make one with smooth edges. A slow card takes fewer, and is done in about a second as well.
+fn pictures(whole: f32) -> u32 {
+    (1000.0 / whole.max(1.0)).clamp(4.0, 16.0) as u32
+}
+
 impl ViewPen {
     pub fn new(card: &Arc<Card>) -> Result<ViewPen> {
         Ok(ViewPen {
             viewer: Viewer::new(card)?,
             views: vec![],
+            moved: Instant::now(),
         })
     }
 
@@ -96,6 +111,9 @@ impl ViewPen {
                 .is_some_and(|l| l.shown.same_but_hover(shown) && l.size == *size)
         };
         let moves: Vec<bool> = self.views.iter().zip(views).map(is_new).collect();
+        if moves.contains(&true) {
+            self.moved = Instant::now();
+        }
         let whole: f32 = self
             .views
             .iter()
@@ -108,6 +126,7 @@ impl ViewPen {
         let need = |most| (1..=3).find(|n| enough(*n, most)).unwrap_or(3);
         let (least, most) = (need(MOVING), need(0.7 * MOVING));
         let mut part_drawn = false;
+        let waited = self.viewer.waits(); // then more is drawn now
         for (i, ((kept, moves), (shown, size))) in self.views.iter_mut().zip(moves).zip(views).enumerate() {
             if moves {
                 kept.fewer = kept.fewer.clamp(least, most);
@@ -118,6 +137,7 @@ impl ViewPen {
                 since: Instant::now(),
                 fewer: kept.fewer,
                 parts: None,
+                soft: None,
             });
             last.shown.hover.clone_from(&shown.hover);
             if !moves && kept.unsure > 0 {
@@ -129,9 +149,7 @@ impl ViewPen {
             }
             // a strip of one view at a time
             if last.fewer > 1 && last.since.elapsed() >= RESTS && !self.viewer.waits() && !part_drawn {
-                let (part, parts) = last
-                    .parts
-                    .unwrap_or((0, (kept.whole / MOVING).ceil().clamp(1.0, 32.0) as u32));
+                let (part, parts) = last.parts.unwrap_or((0, strips(kept.whole)));
                 work.part("part of the view");
                 self.viewer.draw_part(work, i, shown, *size, part, parts)?;
                 part_drawn = true;
@@ -148,16 +166,27 @@ impl ViewPen {
                 kept.unsure = 2;
             } else {
                 // one that is there already takes no time, which says nothing
-                work.part(if moves { names[last.fewer as usize] } else { "window" });
+                let timed = moves || waited;
+                work.part(if timed { names[last.fewer as usize] } else { "window" });
                 self.viewer.draw(work, i, shown, size)?;
                 kept.unsure = if moves { 0 } else { kept.unsure };
+            }
+            // never while another view moves, which needs the card
+            let rests = self.moved.elapsed() >= RESTS && last.fewer == 1 && kept.unsure == 0;
+            if rests && !part_drawn && self.viewer.has_steps(i, pictures(kept.whole)) {
+                let (part, parts) = last.soft.unwrap_or((0, strips(kept.whole)));
+                work.part("part of the view");
+                part_drawn = true;
+                if self.viewer.soften_part(work, i, part, parts)? {
+                    last.soft = (part + 1 < parts).then_some((part + 1, parts));
+                }
             }
             kept.last = Some(last);
         }
         Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
     }
 
-    /// When a view is only drawn roughly: how long until drawing the same again draws more of it.
+    /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
         if self.viewer.waits() {
             return Some(Duration::ZERO);
@@ -167,6 +196,10 @@ impl ViewPen {
             let last = k.last.as_ref()?;
             (last.fewer > 1 || k.unsure > 0).then(|| RESTS.saturating_sub(last.since.elapsed()))
         });
-        rough.min()
+        let mut views = self.views.iter().enumerate();
+        let steps = views.any(|(i, k)| self.viewer.has_steps(i, pictures(k.whole)));
+        rough
+            .chain(steps.then(|| RESTS.saturating_sub(self.moved.elapsed())))
+            .min()
     }
 }

@@ -32,6 +32,10 @@ struct View
     uint* clock;                // when it began and when it was done, 64 bits each; 0: there is no rough picture
     float clear;                // how much comes through a shape that is seen through
     uint marks;                 // see `color_mark`
+    float2 shift;               // the picture is taken so far beside, in pixels: see `mean`
+    float share, hover_share;   // how much of `mean` this picture is, and its line around what a click would pick
+    uint mean;                  // the light of all pictures of this view at rest, each with another `shift`; alpha: how much
+    uint no_use;                // of a pixel that line covers. 0: there is only this one picture
 };
 // The rough picture has this much fewer pixels each way.
 static const int ROUGH = 3;
@@ -49,7 +53,7 @@ struct Ray { float3 from, way; float cone; };
 Ray ray(float2 pixel)
 {
     View* v = told.view;
-    float2 p = (pixel / v.size * 2 - 1) * float2(v.aspect, -1) * v.spread;
+    float2 p = ((pixel + v.shift) / v.size * 2 - 1) * float2(v.aspect, -1) * v.spread;
     float3 side = v.right * p.x + v.up * p.y;
     if (v.flat_ != 0) return { side, -v.back, 2 * v.spread / v.size.y };
     return { float3(0), normalize(side - v.back), 2 * v.spread / v.size.y };
@@ -73,8 +77,9 @@ float4 on_picture(float3 p)
     View* v = told.view;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
     // without perspective a corner can lie behind where the picture begins, and must not take its whole side with it
-    if (v.flat_ != 0) return float4(x / (v.spread * v.aspect), -y / v.spread, NEAR / max(ahead + v.before, NEAR), 1);
-    return float4(x / (v.spread * v.aspect), -y / v.spread, NEAR, ahead);
+    float4 at = v.flat_ != 0 ? float4(0, 0, NEAR / max(ahead + v.before, NEAR), 1) : float4(0, 0, NEAR, ahead);
+    at.xy = float2(x / v.aspect, -y) / v.spread - v.shift * 2 / v.size * at.w;
+    return at;
 }
 
 struct Corner { float4 at: SV_Position; nointerpolation uint thing; };
@@ -408,7 +413,7 @@ float4 behind(float4 at: SV_Position): SV_Target
     View* v = told.view;
     float3 color = lerp(float3(0x40), float3(0x36), at.y / v.size.y) / 255;
     if ((v.grid & 3) == 0) return float4(color, 1);
-    Ray r = ray(at.xy);
+    Ray r = ray(at.xy - v.shift); // these lines are smooth by themselves
     float3 across = float3(0.62, 0.27, 0.31), along = float3(0.36, 0.52, 0.18), z = float3(0.2, 0.42, 0.7);
     float upright = 0;
     if ((v.grid & 6) == 2 && dot(r.way.xy, r.way.xy) > 1e-9)
@@ -456,7 +461,8 @@ float4 behind(float4 at: SV_Position): SV_Target
 }
 
 // Puts a line around what is picked, a white one twice as thick around the active object, a thin blue one around what a click
-// would pick, and a faint one where what is picked is behind something. Softens the steps along edges.
+// would pick, and a faint one where what is picked is behind something. Softens the steps along edges, or adds the picture to
+// the others of a view at rest, which leaves no steps.
 [shader("compute")] [numthreads(8, 8, 1)]
 void finish(uint3 id: SV_DispatchThreadID)
 {
@@ -491,13 +497,14 @@ void finish(uint3 id: SV_DispatchThreadID)
         }
     }
     float3 color = here.rgb;
-    if (most - least > 0.06)
+    if (most - least > 0.06 && (v.mean == 0 || v.share == 1))
     {
         // along the edge, not across it
         float across = abs(dot(near[0].rgb - near[2].rgb, float3(0.33))), up = abs(dot(near[1].rgb - near[3].rgb, float3(0.33)));
         float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
         color = lerp(color, 0.5 * side, 0.4);
     }
+    float around = 0;
     float3 amber = float3(0xff, 0xb2, 0x3e) / 255;
     if (here.a > 0.6)
     {
@@ -505,7 +512,16 @@ void finish(uint3 id: SV_DispatchThreadID)
         else if (picked > 0) color = lerp(color, amber, saturate(picked));
         else if ((v.grid & 8) != 0 && images[v.marks][at].a > 0) {}
         else if (covered > 0) color = lerp(color, amber, 0.45 * saturate(covered));
-        else if (hover > 0) color = lerp(color, float3(0.45, 0.75, 1), saturate(hover));
+        else around = saturate(hover);
     }
-    pictures[v.to][at] = float4(color, 1);
+    if (v.mean != 0)
+    {
+        // what is in a new image can be anything, also what is no number
+        float4 mean = v.share == 1 ? float4(0) : images[v.mean][at];
+        mean = float4(lerp(mean.rgb, color * color, v.share), lerp(mean.a, around, v.hover_share));
+        pictures[v.mean][at] = mean;
+        color = sqrt(mean.rgb);
+        around = mean.a;
+    }
+    pictures[v.to][at] = float4(lerp(color, float3(0.45, 0.75, 1), around), 1);
 }
