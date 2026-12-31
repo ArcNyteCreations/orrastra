@@ -13,7 +13,9 @@ fn view(s: &Stage) -> Rect {
     let nodes = &s.tree.as_ref().unwrap().nodes;
     let is_view = |n: &&(_, orrastra_ui::accesskit::Node)| n.1.label().is_some_and(|l| l.starts_with("3D view"));
     let r = nodes.iter().find(is_view).unwrap().1.bounds().unwrap();
-    rect(r.x0 as f32, r.y0 as f32, (r.x1 - r.x0) as f32, (r.y1 - r.y0) as f32)
+    // the tree counts in pixels, the mouse in points
+    let [x, y, w, h] = [r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0].map(|x| x as f32 / s.scale);
+    rect(x, y, w, h)
 }
 
 /// Where a point of the scene is in the window.
@@ -88,7 +90,7 @@ fn photo(s: &mut Stage, camera: &mut Camera, name: &str) {
     if std::env::var_os("ORRASTRA_PICTURES").is_none() {
         return;
     }
-    for _ in 0..20 {
+    for _ in 0..4 {
         let picture = s.step(vec![]);
         camera.whole(&picture, s.size);
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -103,7 +105,8 @@ fn hand(s: &mut Stage, tool: &str) {
         .iter()
         .filter(|n| n.1.label().is_some_and(|l| l.starts_with(tool)));
     let r = all.next().unwrap_or_else(|| panic!("no {tool}")).1.bounds().unwrap();
-    s.click([(r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0]);
+    let middle = [r.x0 + r.x1, r.y0 + r.y1].map(|x| x as f32 / 2.0 / s.scale);
+    s.click(middle);
 }
 
 const TOP: V3 = [1.0, -1.0, 1.0];
