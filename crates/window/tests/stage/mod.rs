@@ -15,8 +15,10 @@ use orrastra_window::{Pen, Picture, Window};
 pub struct Stage {
     pub window: Window,
     pub size: [f32; 2],
-    mouse: [f32; 2],
-    held: [bool; 3], // Ctrl, Shift, Alt
+    pub mouse: [f32; 2],
+    pub held: [bool; 3], // Ctrl, Shift, Alt
+    pub down: Vec<String>,
+    pub push: [f32; 6],
     began: Instant,
     pub tree: Option<TreeUpdate>,
     reader: Option<Tree>,
@@ -41,6 +43,8 @@ impl Stage {
             size: [1440.0, 810.0],
             mouse: [-1.0; 2],
             held: [false; 3],
+            down: vec![],
+            push: [0.0; 6],
             began: Instant::now(),
             tree: None,
             reader: None,
@@ -56,6 +60,8 @@ impl Stage {
             ctrl: self.held[0],
             shift: self.held[1],
             alt: self.held[2],
+            down: self.down.clone(),
+            push: self.push,
             events,
         };
         let (picture, tree) = self.window.picture(input);
@@ -202,6 +208,8 @@ pub struct Camera {
     card: Arc<Card>,
     turns: Turns,
     pen: Pen,
+    /// When the last picture taken wants to be drawn again.
+    pub again: Option<Duration>,
 }
 
 impl Camera {
@@ -211,6 +219,7 @@ impl Camera {
             turns: Turns::new(&card).unwrap(),
             pen: Pen::new(&card, stage.window.ui.text.letters()).unwrap(),
             card,
+            again: None,
         }
     }
 
@@ -218,7 +227,7 @@ impl Camera {
         let picture = stage.step(vec![]);
         let canvas = Image::new(&self.card, stage.size.map(|s| s as u32), Format::Color).unwrap();
         let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
-        self.pen.draw(&mut work, &canvas, &picture).unwrap();
+        self.again = self.pen.draw(&mut work, &canvas, &picture).unwrap();
         work.send().unwrap();
         assert_eq!(self.card.mistakes(), 0);
         canvas.read(&mut self.turns).unwrap()

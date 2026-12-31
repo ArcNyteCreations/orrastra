@@ -218,23 +218,41 @@ impl Parts {
     /// The first part that can be picked where a ray goes, from a point in meters, and how many meters away. `slack` is how far
     /// beside the ray a line or a point is still met: so far at its start, and so much more for each meter along it.
     pub fn hit(&self, from: V3, way: V3, slack: [f64; 2]) -> Option<(f64, &Arc<Part>)> {
+        self.hit_of(from, way, slack, |p| p.selectable)
+    }
+
+    /// The same among all that `counts`.
+    pub fn hit_of(
+        &self,
+        from: V3,
+        way: V3,
+        slack: [f64; 2],
+        counts: impl Fn(&Part) -> bool,
+    ) -> Option<(f64, &Arc<Part>)> {
         // where the ray comes into the box of each body, the ray from there, and how long a meter is there
         let mut near: Vec<(f64, &Arc<Part>, &Placed, Ray, f64)> = vec![];
-        for part in self.all.iter().filter(|p| p.selectable) {
+        for part in self.all.iter().filter(|p| counts(p)) {
             // followed in the shape's own space, where an uneven scale changes nothing
             let (from, way) = (part.back.point(from), part.back.way(way));
             let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
             for placed in &part.shape.bodies {
+                let start: V3 = std::array::from_fn(|i| (from[i] - placed.at[i]) * MM);
                 let ray = Ray {
-                    from: std::array::from_fn(|i| ((from[i] - placed.at[i]) * MM) as f32),
+                    from: start.map(|x| x as f32),
                     way: way.map(|x| (x / long) as f32),
                     near: (slack[0] * long * MM) as f32,
                     grow: slack[1] as f32,
                 };
                 let [low, high] = placed.bounds();
                 if let Some(enter) = ray.enter(low, high) {
+                    // on from near the box, where numbers are finer
                     let enter = (enter * 0.999 - 1.0).max(0.0);
-                    near.push((f64::from(enter) / long / MM, part, placed, ray.after(enter), long));
+                    let far = f64::from(enter);
+                    let ray = Ray {
+                        from: std::array::from_fn(|i| (start[i] + way[i] / long * far) as f32),
+                        ..ray.after(enter)
+                    };
+                    near.push((far / long / MM, part, placed, ray, long));
                 }
             }
         }

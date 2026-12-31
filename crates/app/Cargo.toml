@@ -18,7 +18,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 winit.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
+bytemuck.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Input", "Win32_UI_Input_Touch", "Win32_UI_WindowsAndMessaging"] }
 
 # On Windows it brings a licence that is not in about.toml.
 [target.'cfg(not(windows))'.dependencies]

@@ -296,10 +296,7 @@ Done, see [DESIGN.md](DESIGN.md), "Settings and numbers".
 
 ### 18. Looking around
 
-*A person can* turn about what is under the pointer, zoom and slide without getting stuck, frame, look from the sides, walk, look through a camera, split the view in several, and use a pen, a touchpad, a 3D mouse or no middle button. Navigation starts as in Blender; the ways of Maya, 3ds Max
-and Houdini are presets.
-
-*Passes if* its lists do; a drag that turns the view never edits; looking close at 0.1 mm and at a whole town never loses the thing in sight; four views while dragging keep the pace of one at 4K.
+Done, see DESIGN.md. The pace at 4K on the owner's PC, a real pen, touchpad and 3D mouse are not tried yet.
 
 ### 19. Panels and windows
 

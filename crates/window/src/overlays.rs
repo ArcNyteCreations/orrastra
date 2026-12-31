@@ -23,23 +23,30 @@ impl Inside {
         picked.filter_map(one).collect()
     }
 
-    /// What Blender writes in the corner.
-    pub(crate) fn words(&mut self, ui: &mut Ui, view: Rect) {
-        let c = &self.look.camera;
-        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
-        let side = [(-90.0, 0.0, "Front"), (0.0, 0.0, "Right"), (-90.0, 90.0, "Top")]
-            .into_iter()
-            .find(|s| near(c.turn.to_degrees(), s.0) && near(c.tilt.to_degrees(), s.1))
-            .map_or("", |s| s.2);
-        let kind = if c.flat { "Orthographic" } else { "Perspective" };
-        let mut lines = vec![format!("{side} {kind}").trim().to_owned(), self.now.name()];
-        if let Some(object) = &self.now.active {
-            lines[1] += &format!(" | {}", self.now.scene.label(object));
+    /// What Blender writes in the corner of a view, `top` points down.
+    pub(crate) fn words(&mut self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, grid: f64) {
+        let look = &self.look.views[i];
+        let side = camera.is_from().unwrap_or(if camera.flat { "" } else { "User" });
+        let kind = if camera.flat { "Orthographic" } else { "Perspective" };
+        let mut lines = vec![format!("{side} {kind}").trim().to_owned()];
+        if i == self.look.at {
+            lines.push(self.now.name());
+            if let Some(object) = &self.now.active {
+                lines[1] += &format!(" | {}", self.now.scene.label(object));
+            }
         }
-        if let Some((drag, _)) = &self.drag {
+        if look.grid && look.overlays {
+            lines.push(format!("Grid {}", length(grid)));
+        }
+        if look.counts && look.overlays {
+            let scene = &self.now.scene;
+            lines.push(format!("Objects {} / {}", self.now.picked.len(), scene.objects().len()));
+            lines.push(format!("Nodes {} / {}", self.now.nodes.len(), scene.nodes().len()));
+        }
+        if let Some((drag, _)) = self.drag.as_ref().filter(|_| i == self.look.at) {
             let by = ui
                 .mouse()
-                .map(|m| drag.by(&self.look.camera, pointer(ui, view, m)))
+                .map(|m| drag.by(camera, pointer(ui, area, m)))
                 .unwrap_or_default();
             let unit = match drag.tool {
                 Tool::Move => "m",
@@ -50,26 +57,67 @@ impl Inside {
             lines.push(format!("{:.3}  {:.3}  {:.3} {unit}{axis}", by[0], by[1], by[2]));
             lines.push("Click to keep, Escape to undo. X, Y, Z: one axis. Ctrl: steps, Shift: fine".into());
         }
-        let plain = lines.len();
+        let lines = lines.into_iter().map(|line| (line, t::TEXT));
         let [old, none] = self.told.get().objects;
-        if old > 0 {
-            lines.push(format!("{old} shown as before: a node failed"));
-        }
-        if none > 0 {
-            lines.push(format!("{none} not shown: a node failed or is not here yet"));
-        }
-        for (i, line) in lines.iter().enumerate() {
-            let y = view.y + 50.0 + i as f32 * 17.0;
-            let color = if i < plain { t::TEXT } else { t::WARNING };
-            ui.write(view.x + 19.0, y + 1.0, line, Face::Plain, t::SMALL, t::APP.thin(0.8));
-            ui.write(view.x + 18.0, y, line, Face::Plain, t::SMALL, color);
+        let failed = [
+            (old > 0).then(|| format!("{old} shown as before: a node failed")),
+            (none > 0).then(|| format!("{none} not shown: a node failed or is not here yet")),
+        ];
+        let failed = failed.into_iter().flatten().map(|line| (line, t::WARNING));
+        for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
+            let y = area.y + top + i as f32 * 17.0;
+            ui.write(area.x + 19.0, y + 1.0, &line, Face::Plain, t::SMALL, t::APP.thin(0.8));
+            ui.write(area.x + 18.0, y, &line, Face::Plain, t::SMALL, color);
         }
     }
 
-    /// What has no shape: the empties, the names of what is lost, the origins of what is picked, and the 3D cursor.
-    pub(crate) fn marks(&self, ui: &mut Ui, view: Rect, parts: &Parts) {
-        let camera = &self.look.camera;
-        for empty in parts.empties.iter() {
+    /// The names of objects, where there is room for them.
+    fn names(
+        &self,
+        ui: &mut Ui,
+        i: usize,
+        area: Rect,
+        free: impl Fn([f32; 2]) -> bool,
+        camera: &Camera,
+        parts: &Parts,
+    ) {
+        const LOOKS: usize = 20_000;
+        const MOST: usize = 300;
+        let (look, shows) = (&self.look.views[i], self.shows(i));
+        let shapes = parts.all.iter().filter(|_| look.shows.shapes);
+        let shapes = shapes.map(|p| (&p.object, p.place.at));
+        let empties = parts.empties.iter().filter(|_| look.shows.empties);
+        let all = shapes.chain(empties.map(|e| (&e.object, e.frame.at)));
+        let mut taken = std::collections::HashSet::new();
+        for (object, at) in all.take(LOOKS).filter(|(o, _)| shows(o)) {
+            let Some([x, y]) = on_screen(camera, area, at).filter(|p| free(*p)) else {
+                continue;
+            };
+            let (row, from) = ((y / 16.0) as i32, (x / 40.0) as i32);
+            let name = self.now.scene.label(object);
+            let long = (name.chars().count() as i32 * 7 + 20) / 40;
+            if (from..=from + long).any(|c| taken.contains(&(row, c))) {
+                continue;
+            }
+            taken.extend((from..=from + long).map(|c| (row, c)));
+            ui.write(x + 9.0, y - 5.0, name, Face::Plain, t::SMALL, t::APP.thin(0.8));
+            ui.write(x + 8.0, y - 6.0, name, Face::Plain, t::SMALL, t::TEXT);
+            if taken.len() > MOST * 4 {
+                break;
+            }
+        }
+    }
+
+    /// What has no shape: the empties, the names of what is lost, the origins of what is picked, names and the 3D cursor.
+    pub(crate) fn marks(&self, ui: &mut Ui, i: usize, area: Rect, top: f32, camera: &Camera, parts: &Parts) {
+        let (look, shows) = (&self.look.views[i], self.shows(i));
+        let line = |ui: &mut Ui, ends: [V3; 2], wide: f32, color: Color| {
+            if let Some([a, b]) = line_on_screen(camera, area, ends) {
+                ui.line(a, b, wide, color);
+            }
+        };
+        let empties = parts.empties.iter().filter(|_| look.shows.empties);
+        for empty in empties.filter(|e| shows(&e.object)) {
             let color = match () {
                 () if self.now.active.as_ref() == Some(&empty.object) && self.is_picked.contains(&empty.object) => {
                     t::VALUE
@@ -77,31 +125,67 @@ impl Inside {
                 () if self.is_picked.contains(&empty.object) => t::AMBER,
                 () => t::TEXT_FAINT,
             };
-            for [a, b] in lines_of(empty) {
-                if let Some((a, b)) = on_screen(camera, view, a).zip(on_screen(camera, view, b)) {
-                    ui.line(a, b, 1.5, color);
+            for ends in lines_of(empty) {
+                line(ui, ends, 1.5, color);
+            }
+        }
+        if let Some([x, y]) = self
+            .turns_about()
+            .filter(|_| i == self.look.at)
+            .and_then(|p| on_screen(camera, area, p))
+        {
+            let ring = Quad::plain(ui.px(rect(x - 5.0, y - 5.0, 10.0, 10.0)), t::APP.thin(0.4)).round(ui.at(5.0));
+            ui.quad(ring.border(t::VALUE, ui.at(1.5)));
+        }
+        if !look.overlays {
+            return;
+        }
+        const MOST: usize = 2000; // so many dots say nothing more
+        let scene = &self.now.scene;
+        // where words and buttons are, dots and names would only be in the way
+        let free = |[x, y]: [f32; 2]| {
+            let (x, y, side) = (x - area.x, y - area.y - top, area.right() - x);
+            area.has([x + area.x, y + area.y + top])
+                && y > 0.0
+                && (y > 100.0 || x > 240.0)
+                && (y > 340.0 || side > 170.0)
+        };
+        if look.origins {
+            let mut places = Places::new(scene);
+            for (id, object) in scene.objects().iter().filter(|(id, _)| shows(id)).take(MOST) {
+                let at = places.frame(id, object).at;
+                let parent = object
+                    .parent()
+                    .and_then(|p| Some(places.frame(p, scene.objects().get(p)?).at));
+                if let Some(parent) = parent {
+                    line(ui, [at, parent], 1.0, t::TEXT_FAINT.thin(0.6));
+                }
+                if let Some([x, y]) = on_screen(camera, area, at).filter(|p| free(*p)) {
+                    ui.fill(rect(x - 2.5, y - 2.5, 5.0, 5.0), t::TEXT_SOFT, 2.5);
                 }
             }
         }
-        for part in parts.all.iter() {
+        for part in parts.all.iter().filter(|p| look.shows.shapes && shows(&p.object)) {
             for (name, at) in &part.shape.lost {
-                if let Some([x, y]) = on_screen(camera, view, part.place.point(*at)) {
+                if let Some([x, y]) = on_screen(camera, area, part.place.point(*at)).filter(|p| free(*p)) {
                     let text = format!("{name} is lost");
                     ui.write(x + 9.0, y - 7.0, &text, Face::Plain, t::SMALL, t::APP.thin(0.8));
                     ui.write(x + 8.0, y - 8.0, &text, Face::Plain, t::SMALL, t::WARNING);
                 }
             }
         }
-        const MOST: usize = 2000; // so many dots say nothing more
+        if look.names {
+            self.names(ui, i, area, free, camera, parts);
+        }
         for (at, active) in self.origins(MOST, |_| true) {
-            let Some([x, y]) = on_screen(camera, view, at) else {
+            let Some([x, y]) = on_screen(camera, area, at) else {
                 continue;
             };
             let color = if active { t::VALUE } else { t::AMBER };
             ui.fill(rect(x - 4.0, y - 4.0, 8.0, 8.0), t::APP, 4.0);
             ui.fill(rect(x - 3.0, y - 3.0, 6.0, 6.0), color, 3.0);
         }
-        let cursor = self.now.scene.cursor().and_then(|c| on_screen(camera, view, c.0));
+        let cursor = scene.cursor().and_then(|c| on_screen(camera, area, c.0));
         if let Some([x, y]) = cursor {
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 ui.line(
@@ -117,11 +201,42 @@ impl Inside {
     }
 }
 
+/// "10 cm": round numbers in the unit people say them in.
+fn length(meters: f64) -> String {
+    let [size, unit] = match meters {
+        m if m > 999.0 => ["1000", "km"],
+        m if m > 0.99 => ["1", "m"],
+        m if m > 0.0099 => ["0.01", "cm"],
+        _ => ["0.001", "mm"],
+    };
+    let size: f64 = size.parse().unwrap_or(1.0);
+    format!("{} {unit}", (meters / size * 1e6).round() / 1e6)
+}
+
+/// A line of the scene in the window: the part of it that is before the eye.
+pub(crate) fn line_on_screen(camera: &Camera, view: Rect, [a, b]: [V3; 2]) -> Option<[[f32; 2]; 2]> {
+    const LEAST: f64 = 2e-3;
+    let [near, far] = [a, b].map(|p| camera.place(p)[2]);
+    let cut = |from: V3, to: V3, at: f64, other: f64| -> V3 {
+        let part = (LEAST - at) / (other - at);
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part)
+    };
+    let (a, b) = match (camera.flat || near >= LEAST, camera.flat || far >= LEAST) {
+        (true, true) => (a, b),
+        (false, true) => (cut(a, b, near, far), b),
+        (true, false) => (a, cut(b, a, far, near)),
+        _ => return None,
+    };
+    let ends = [on_screen(camera, view, a)?, on_screen(camera, view, b)?];
+    // far outside, numbers of this size draw nonsense
+    ends.iter().flatten().all(|x| x.abs() < 1e6).then_some(ends)
+}
+
 /// Where a point of the scene is in the window. None when it is behind the person.
 pub(crate) fn on_screen(camera: &Camera, view: Rect, at: V3) -> Option<[f32; 2]> {
     let ([x, y, far], half) = (camera.place(at), f64::from(view.h) / 2.0);
     let [mx, my] = view.middle().map(f64::from);
-    (camera.flat || far > 1e-3).then_some([(mx + x * half) as f32, (my - y * half) as f32])
+    (camera.flat || far > 1e-5).then_some([(mx + x * half) as f32, (my - y * half) as f32])
 }
 
 /// The lines that stand for an empty, in meters.
