@@ -256,7 +256,7 @@ impl Swept {
     /// what can be reached from there: as deep as the nearest place in it, or as far as that is.
     fn goes_on(&self, mut i: usize, p: P3, after: bool, mut deep: f64) -> f64 {
         let mut at = p;
-        for _ in 0..self.legs.len() {
+        for k in 0..self.legs.len() {
             let Some(next) = self.neighbor(i, after) else { break };
             let [one, two] = if after { [i, next] } else { [next, i] };
             let (stop, z) = (self.legs[one].to.at, self.legs[one].axes[0]);
@@ -264,22 +264,26 @@ impl Swept {
             let turn = self.turn(one);
             let start = turn.as_ref().map_or(z, |turn| turn.next);
             let far = |to: P3| long(sub(to, p));
-            // of the first leg, of the next one, and between them
-            let first = add(stop, into(from, scale(z, -1.0), scale(z, -1.0)));
-            let second = add(stop, into(from, z, start));
+            // Of the first leg, of the next one, and between them. Around a corner places beside the leg it came from lie beside the
+            // other one as well: only past the end of its own can it be reached
+            let [end, back] = [z, start].map(|way| scale(way, -1.0));
+            let (first, second) = if after {
+                (into(from, end, end), into(from, z, start))
+            } else {
+                (into(from, end, back), into(from, start, start))
+            };
+            let [first, second] = [first, second].map(|to| add(stop, to));
             let mut reach = |d: f64, far: f64| deep = deep.min(far.max(0.0 - d));
             reach(self.straight(one, first), far(first));
-            reach(self.straight(two, second), far(second));
+            if after || k > 0 {
+                reach(self.straight(two, second), far(second)); // it begins in the next one, or around its other end
+            }
             if let Some(turn) = &turn {
                 let (d, beyond) = self.around(one, turn, at);
-                reach(d, beyond - far(at));
+                // what lies past another leg is no nearer than that leg
+                reach(d, (beyond - far(at)).max(far(at)));
             }
-            let back = scale(start, -1.0);
-            at = if after {
-                second
-            } else {
-                add(stop, into(from, back, back))
-            };
+            at = if after { second } else { first };
             if far(at) >= deep {
                 break;
             }
