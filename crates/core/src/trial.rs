@@ -5,7 +5,7 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use crate::{Clocks, Speeds};
+use crate::{Average, Clocks, PerformanceLog, Speeds, size};
 
 /// What the hand does. With the storage hall or a scene of one's own, in the window's first size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,8 @@ pub struct Trial {
     counts: bool,
     pictures: u32,
     report: String,
+    /// How busy the PC was in each part.
+    loads: String,
 }
 
 impl Trial {
@@ -57,12 +59,13 @@ impl Trial {
             counts: false,
             pictures: 0,
             report: "longest in ms:                               stop   gap between pictures   hand to picture   pictures/s\n".into(),
+            loads: "in % (Orrastra's own):                       processor          card   workers     memory   card memory (its own)\n".into(),
         }
     }
 
     /// What to do now and how far it is, from 0 to 1. None at the end. Asked before each picture. A part whose work `goes_on`
     /// takes longer than planned, and goes beyond 1.
-    pub fn now(&mut self, clocks: &mut Clocks, goes_on: bool) -> Option<(Part, f32)> {
+    pub fn now(&mut self, clocks: &mut Clocks, goes_on: bool, log: &PerformanceLog) -> Option<(Part, f32)> {
         let (part, name, seconds) = *PARTS.get(self.at)?;
         let gone = self.began.elapsed();
         // while the hall opens, the first moment is what matters
@@ -71,6 +74,7 @@ impl Trial {
             (self.counts, self.pictures) = (true, 0);
         }
         self.pictures += 1;
+        clocks.meter().doing(name);
         if gone.as_secs_f32() < seconds || goes_on {
             return Some((part, gone.as_secs_f32() / seconds));
         }
@@ -84,14 +88,28 @@ impl Trial {
         } else {
             writeln!(self.report, "{name:42} {stop:7.1}   no picture came")
         };
+        // the first second that ended in this part began before it
+        let load = log.between(self.began + Duration::from_secs(1), Instant::now());
+        self.loads += &load.map_or(format!("{name:42}   not known\n"), |load| line(name, &load));
         (self.at, self.began, self.counts) = (self.at + 1, Instant::now(), false);
-        self.now(clocks, false)
+        self.now(clocks, false, log)
     }
 
     /// The numbers so far, as a table.
-    pub fn report(&self) -> &str {
-        &self.report
+    pub fn report(&self) -> String {
+        format!("{}\n{}", self.report, self.loads)
     }
+}
+
+/// How busy the PC was in one part.
+fn line(name: &str, Average { load, busy }: &Average) -> String {
+    let card = |of: Option<f32>| of.map_or("?".into(), |p| format!("{p:.0}"));
+    let held = |of: Option<u64>| of.map_or("?".into(), size);
+    let processor = format!("{:.0} ({:.0})", load.processor, load.processor_ours);
+    let cards = format!("{} ({})", card(load.card), card(load.card_ours));
+    let memory = format!("{} ({})", held(load.card_memory), held(load.card_memory_ours));
+    let ours = size(load.memory);
+    format!("{name:42} {processor:>11} {cards:>13} {busy:>9.1} {ours:>10} {memory:>22}\n")
 }
 
 impl Default for Trial {

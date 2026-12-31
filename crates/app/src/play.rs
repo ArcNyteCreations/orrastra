@@ -40,12 +40,10 @@ impl Player {
     pub fn play(&mut self, window: &mut Window, hands: &mut Hands, clocks: &mut Clocks) -> Option<Result<String>> {
         let desk = window.desk();
         let opens = self.before == Some(desk.now().opened);
-        let Some((part, t)) = self
-            .trial
-            .now(clocks, opens && (desk.behind() || !desk.jobs().now().is_empty()))
-        else {
+        let goes_on = opens && (desk.behind() || !desk.jobs().now().is_empty());
+        let Some((part, t)) = self.trial.now(clocks, goes_on, desk.performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
-            return Some(Ok(self.trial.report().to_owned()));
+            return Some(Ok(self.trial.report()));
         };
         if self.part != Some(part) {
             if opens {
