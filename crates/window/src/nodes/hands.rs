@@ -90,6 +90,8 @@ pub struct Carry {
     went: bool,
     /// No button is held: a click puts them down.
     free: bool,
+    /// The mouse was on the canvas. One that begins with a button beside it waits for that where it is.
+    came: bool,
     /// Clicked, though more are picked: when it isn't dragged, only this one is meant.
     alone: Option<Name>,
     /// The only node that is carried, which can go on a wire: its card as it was.
@@ -110,6 +112,9 @@ pub struct Pull {
     /// The wires that were there before.
     was: Vec<Arc<Wire>>,
 }
+
+/// This near to the edge of the canvas, what is held pushes it on.
+const EDGE: f32 = 26.0;
 
 fn far(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
@@ -311,6 +316,7 @@ impl Inside {
             by: [0.0; 2],
             went: new_at.is_some(),
             free: true,
+            came: false,
             alone: None,
             one: None,
             new_at,
@@ -487,6 +493,15 @@ impl Inside {
     /// What is held follows the mouse.
     fn hold_on(&mut self, ui: &mut Ui, canvas: &Canvas) {
         let Some(mouse) = ui.mouse() else { return };
+        if let Some(Grab::Carry(carry)) = &mut self.nodes.grab
+            && !carry.came
+        {
+            if !self.nodes.area.has(mouse) {
+                return;
+            }
+            // from beside the canvas it comes in over the edge, which shall not push it
+            carry.came = self.nodes.area.shrink(EDGE, EDGE).has(mouse);
+        }
         self.scroll_at_edge(ui, mouse);
         let at = self.nodes.on_canvas(mouse);
         let steps = ui.input.ctrl;
@@ -585,6 +600,9 @@ impl Inside {
                 let moved = ui.moved();
                 self.nodes.at = [0, 1].map(|i| self.nodes.at[i] + moved[i]);
                 ui.asks.cursor = Cursor::Grab;
+                if moved != [0.0; 2] {
+                    ui.again(0.0);
+                }
             }
             _ => {}
         }
@@ -592,10 +610,11 @@ impl Inside {
 
     /// Something held at the edge of the editor moves the canvas.
     fn scroll_at_edge(&mut self, ui: &mut Ui, mouse: [f32; 2]) {
-        if matches!(self.nodes.grab, None | Some(Grab::Pan)) {
-            return;
+        match &self.nodes.grab {
+            None | Some(Grab::Pan) => return,
+            Some(Grab::Carry(carry)) if !carry.came => return,
+            _ => {}
         }
-        const EDGE: f32 = 26.0;
         let area = self.nodes.area;
         let over = |x: f32, low: f32, high: f32| (low + EDGE - x).max(0.0) - (x - high + EDGE).max(0.0);
         let push = [
@@ -617,6 +636,7 @@ impl Inside {
         let wheel = ui.wheel_over(area);
         if wheel[1] != 0.0 {
             self.nodes.zoom_at(mouse, 1.15f32.powf(wheel[1]));
+            ui.again(0.0); // the cards of this picture are drawn already
         }
         let at = self.nodes.on_canvas(mouse);
         if self.nodes.grab.is_none() {
@@ -694,6 +714,7 @@ impl Inside {
                     by: [0.0; 2],
                     went: false,
                     free: false,
+                    came: true,
                     alone: many.then_some(id),
                     one,
                     new_at: None,

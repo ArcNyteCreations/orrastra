@@ -649,6 +649,28 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
     }
 }
 
+/// `\textures` begins like a tab, and `\new` like a new line.
+#[test]
+fn a_windows_path_can_be_put_together_from_texts() {
+    let works = Works::new(2, 1 << 20, &[]);
+    let said = |pieces: [&str; 2], between: &str| {
+        let mut scene = Scene::new();
+        node(&mut scene, "whole", "text_join", [("between", between.into())]);
+        for (id, text) in ["start", "end"].into_iter().zip(pieces) {
+            node(&mut scene, id, "text_text", [("text", text.into())]);
+            wire(&mut scene, &format!("{id}.text"), "whole.texts");
+        }
+        match works.work(&scene, ["whole"]).all[&want("whole")].data.as_deref() {
+            Some([Data::Text(text)]) => text.to_string(),
+            _ => panic!("no text"),
+        }
+    };
+    let path = r"C:\shots\textures\new\wood.png";
+    assert_eq!(said([r"C:\shots", r"\textures\new\wood.png"], ""), path);
+    assert_eq!(said([r"C:\shots", r"textures\new\wood.png"], r"\"), path);
+    assert_eq!(said([r"one\ttwo", r"\\three"], r"\n"), "one\ttwo\n\\three");
+}
+
 /// Otherwise a script, or a scene from somebody else, reads any file with a name in pieces that nobody can take for a path.
 #[test]
 fn a_name_made_of_pieces_opens_only_what_is_beside_the_scene() {

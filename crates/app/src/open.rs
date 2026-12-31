@@ -56,6 +56,8 @@ pub struct Open {
     pub acts: bool,
     /// Make a picture then, though nothing happens.
     pub again: Option<Instant>,
+    /// The window went somewhere else, or has another size.
+    pub moves: bool,
     /// There is no graphics card right now, so no picture and no question can be shown.
     pub waits: bool,
     typing: bool,
@@ -179,6 +181,7 @@ impl Open {
             stale: true,
             acts: false,
             again: None,
+            moves: false,
             waits: false,
             typing: false,
             title: String::new(),

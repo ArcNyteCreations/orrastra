@@ -165,7 +165,7 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
         let object = object.ok_or_else(|| anyhow!("There is no object {id}"))?;
         let own = match object.node() {
             None => None,
-            Some(node) => match still(scene, node, time).bounds(node) {
+            Some(node) => match still(scene, node, time).bounds_here(node) {
                 Some((low, high)) => Some([low, high]),
                 None => match worked_out(
                     desk,
@@ -225,8 +225,10 @@ pub(crate) fn measure(desk: &Desk, scene: &Scene, args: &Args, host: &Host) -> R
     ))
 }
 
-/// The scene with the steps of a shape as they are at this moment.
+/// The scene with the steps of a shape as they are at this moment, and its assets opened up.
 fn still(scene: &Scene, node: &Name, time: Time) -> Scene {
+    let opened = scene.with_assets_opened();
+    let scene = opened.as_ref().unwrap_or(scene);
     let mut still = scene.clone();
     for id in scene.steps(node, 1000) {
         let step = scene.nodes().get(&id).filter(|n| !scene.driven(n.all()).is_empty());

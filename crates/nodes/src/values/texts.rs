@@ -14,46 +14,55 @@ use crate::{Call, Data, NodeCode, Reads, Sort};
 pub(super) const CODES: &[NodeCode] = &[
     quick("text_change", |call| text(change(call)?)),
     quick("text_find", find),
-    quick("text_format", |call| {
-        let form = match call.texts("form").next() {
-            Some(form) => form.clone(),
-            None => typed(call.word("form")).into(),
-        };
-        let mut numbers = vec![];
-        for id in ["a", "b", "c", "d"] {
-            if let Some(value) = call.any(id) {
-                numbers.push((id, one(&value, id)?));
+    NodeCode {
+        version: 2,
+        ..quick("text_format", |call| {
+            let form = match call.texts("form").next() {
+                Some(form) => form.clone(),
+                None => typed(call.word("form")).into(),
+            };
+            let mut numbers = vec![];
+            for id in ["a", "b", "c", "d"] {
+                if let Some(value) = call.any(id) {
+                    numbers.push((id, one(&value, id)?));
+                }
             }
-        }
-        let texts: Vec<&str> = call.texts("texts").map(|text| &**text).collect();
-        text(writing::filled(&form, &numbers, &texts)?)
-    }),
+            let texts: Vec<&str> = call.texts("texts").map(|text| &**text).collect();
+            text(writing::filled(&form, &numbers, &texts)?)
+        })
+    },
     quick("text_from_number", from_number),
     rows("text_from_points", from_points),
-    rows("text_join", |call| {
-        let mut all: Vec<Arc<str>> = call.texts("texts").cloned().collect();
-        let name = call.word("name").trim();
-        if call.geometries("list").next().is_some() && !name.is_empty() {
-            let list = call.geometry("list")?;
-            let texts = list.points.get(name);
-            let texts = texts.ok_or_else(|| anyhow!("The points of the list have no text called {name}"))?;
-            all.extend(said(texts)?);
-        }
-        text(all.join(&typed(call.word("between"))))
-    }),
+    NodeCode {
+        version: 2,
+        ..rows("text_join", |call| {
+            let mut all: Vec<Arc<str>> = call.texts("texts").cloned().collect();
+            let name = call.word("name").trim();
+            if call.geometries("list").next().is_some() && !name.is_empty() {
+                let list = call.geometry("list")?;
+                let texts = list.points.get(name);
+                let texts = texts.ok_or_else(|| anyhow!("The points of the list have no text called {name}"))?;
+                all.extend(said(texts)?);
+            }
+            text(all.join(&typed(call.word("between"))))
+        })
+    },
     rows("text_names", names),
     quick("text_number", number),
-    quick("text_split", |call| {
-        let (text, at) = (call.text("text"), call.text("at"));
-        let at = typed(&at);
-        let parts: Vec<Arc<str>> = match (text.is_empty(), at.is_empty()) {
-            (true, _) => vec![],
-            (_, true) => text.chars().map(|c| c.to_string().into()).collect(),
-            _ => text.split(&at).map(Into::into).collect(),
-        };
-        ensure!(parts.len() <= MOST, "That is too many parts");
-        Ok(vec![listed(call.bench, parts, "text")?.into()])
-    }),
+    NodeCode {
+        version: 2,
+        ..quick("text_split", |call| {
+            let (text, at) = (call.text("text"), call.text("at"));
+            let at = typed(&at);
+            let parts: Vec<Arc<str>> = match (text.is_empty(), at.is_empty()) {
+                (true, _) => vec![],
+                (_, true) => text.chars().map(|c| c.to_string().into()).collect(),
+                _ => text.split(&at).map(Into::into).collect(),
+            };
+            ensure!(parts.len() <= MOST, "That is too many parts");
+            Ok(vec![listed(call.bench, parts, "text")?.into()])
+        })
+    },
     file("text_file", &[Reads::File("file")], |call| {
         let path = chosen(call, "file")?.context("Choose a file")?;
         ensure!(
@@ -78,7 +87,10 @@ pub(super) const CODES: &[NodeCode] = &[
         let mut want = want.split(',').map(str::trim).filter(|w| !w.is_empty()).peekable();
         values([Formula::yes(want.peek().is_none() || want.any(fits))])
     }),
-    quick("text_text", |call| text(typed(call.word("text")))),
+    NodeCode {
+        version: 2,
+        ..quick("text_text", |call| text(typed(call.word("text"))))
+    },
     quick("text_warning", |call| {
         let geometry = call.with_copies("geometry")?;
         if one(&call.yes("show"), "show")? == 0.0 {
@@ -119,8 +131,9 @@ fn one(value: &Formula, what: &str) -> Result<f64> {
     Ok(all[0].into())
 }
 
-/// What a person typed, with \n as a new line and \t as a tab. A Windows path stays as it is.
-fn typed(text: &str) -> String {
+/// What a person typed, with \n as a new line and \t as a tab. A Windows path stays as it is, and so does a piece of one, such as
+/// `\textures\wood.png`: it is known by a backslash before a letter that means nothing with it.
+pub(crate) fn typed(text: &str) -> String {
     let start = text.trim_start();
     let start = start.strip_prefix('"').unwrap_or(start);
     let drive = start.starts_with(|c: char| c.is_ascii_alphabetic()) && start[1..].starts_with(":\\");
@@ -138,6 +151,7 @@ fn typed(text: &str) -> String {
             ('\\', Some('n')) => '\n',
             ('\\', Some('t')) => '\t',
             ('\\', Some('\\')) => '\\',
+            ('\\', Some(c)) if c.is_alphanumeric() || "._".contains(*c) => return text.into(),
             _ => {
                 made.push(c);
                 continue;
