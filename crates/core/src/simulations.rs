@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_nodes::{Run, RunFrames, Wish};
-use orrastra_scene::{Map, Name, Scene, Value, data};
+use orrastra_nodes::{BAKED, Run, RunFrames, Wish};
+use orrastra_scene::{Map, Name, Node, Scene, Value, data};
 use orrastra_store::{Shelf, Sum};
 
 use crate::worker::{Request, Told, Worker};
@@ -41,7 +41,8 @@ pub struct Simulating {
 
 #[derive(Clone)]
 pub struct Going {
-    pub title: Name,
+    /// What the person called it, if they did.
+    pub title: Option<Name>,
     pub run: Run,
     /// The newest frame it made. None while it finds where to go on.
     pub frame: Option<i64>,
@@ -57,7 +58,6 @@ pub(crate) struct Simulations {
     shown: Mutex<Simulating>,
     /// The opened scene whose frames are at hand, and where they lie.
     place: Mutex<Option<(u64, Shelf)>>,
-    program: Mutex<Option<PathBuf>>,
     /// One look is under way.
     asked: AtomicBool,
 }
@@ -129,6 +129,13 @@ impl Desk {
         runs.frames(self.store(), run, runs.known_plain(run).as_ref())
     }
 
+    /// The first and last frame that the end of a baked simulation shows. None when its bake is not here.
+    pub fn frames_of_bake(&self, end: &Node) -> Option<[i64; 2]> {
+        let id = end.all().get(BAKED).and_then(Value::text).and_then(Sum::read)?;
+        let bake = self.engine().runs().bake(self.store(), &id)?;
+        Some([bake.first, bake.last()])
+    }
+
     /// Notes that these simulations, or all, stay as they are. Gives what `keep_bakes` is to write into the scene. All frames have to
     /// be there.
     pub(crate) fn bake(&self, scene: &Scene, nodes: Option<&[Name]>) -> Result<Value> {
@@ -148,11 +155,6 @@ impl Desk {
         let runs = self.engine().runs();
         let all = runs.bake_all(self.store(), run, runs.known_plain(run).as_ref())?;
         Ok(all.into_iter().map(|(end, id)| (end, Value::from(&*id.to_string()))))
-    }
-
-    /// Simulates with this program and not with the one that runs: for a test, which is no Orrastra.
-    pub fn simulate_with(&self, program: PathBuf) {
-        *lock(&self.shared.simulations.program) = Some(program);
     }
 
     /// Puts the frames of the opened scene beside this file too. In a moment where the drive lets both have the same files; to
@@ -184,7 +186,6 @@ impl Simulations {
             to: to.clone(),
             shown: Mutex::default(),
             place: Mutex::default(),
-            program: Mutex::default(),
             asked: AtomicBool::new(false),
         };
         let begin = move |desk: Desk| {
@@ -595,9 +596,11 @@ impl Manager {
         }
         match self.start(&wanted.wish) {
             Ok((worker, number)) => {
-                let title = self.desk.now().scene.title(wanted.wish.run.id());
+                let state = self.desk.now();
+                let node = state.scene.nodes().get(wanted.wish.run.id());
+                let title = node.and_then(|n| n.all().text("label")).filter(|label| !label.is_empty()).cloned();
                 lock(&self.desk.shared.simulations.shown).now = Some(Going {
-                    title: title.into(),
+                    title,
                     run: wanted.wish.run.clone(),
                     frame: None,
                     bakes: wanted.bake,
@@ -617,8 +620,7 @@ impl Manager {
 
     fn start(&mut self, wish: &Wish) -> Result<(Worker, u64)> {
         let desk = &self.desk;
-        let program = lock(&desk.shared.simulations.program).clone();
-        let program = program.map_or_else(std::env::current_exe, Ok).context("Orrastra can't find itself")?;
+        let program = std::env::current_exe().context("Orrastra can't find itself")?;
         let [most, disk] = memory::limits(&desk.preferences());
         // A quarter of all there may be, and less when others have it.
         let tries = [most / 4, most / 8, most / 16];

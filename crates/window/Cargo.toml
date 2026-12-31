@@ -24,3 +24,7 @@ workspace = true
 accesskit_consumer = "0.39"
 png = "0.18"
 tempfile = "3"
+
+[[test]]
+name = "simulations"
+harness = false # it starts itself

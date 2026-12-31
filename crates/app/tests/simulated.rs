@@ -3,10 +3,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use orrastra_core::{Desk, Folders, Going, Start};
+use orrastra_core::{Desk, Folders, Going, SIMULATE, Start, simulate_here};
 use orrastra_scene::{Map, Name, Node, Scene, Value, Wire};
 use orrastra_store::Shelf;
 
@@ -49,7 +49,6 @@ fn desk(home: &Path, file: &Path) -> Desk {
         local: home.join("local"),
     };
     let desk = Desk::open_in(Some(folders), Start::default(), || {});
-    desk.simulate_with(RUN.into());
     desk.open_now(file).unwrap();
     desk
 }
@@ -86,7 +85,15 @@ fn frames(file: &Path) -> Vec<([u8; 32], Vec<u8>)> {
     keys.into_iter().map(|key| (key, shelf.record(&key).unwrap())).collect()
 }
 
-#[test]
+/// Started once more by itself, this is the process that simulates.
+fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
+        return simulate_here();
+    }
+    killed_at_any_moment_it_goes_on_with_the_same_bytes();
+    ExitCode::SUCCESS
+}
+
 fn killed_at_any_moment_it_goes_on_with_the_same_bytes() {
     let [here, there] = [0, 1].map(|_| tempfile::tempdir().unwrap());
     let [shot, calm] = [&here, &there].map(|home| home.path().join("shot.orrastra"));
