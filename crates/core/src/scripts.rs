@@ -18,6 +18,7 @@ const LINES: usize = 500;
 const CLOSED: usize = 20;
 /// The biggest text the editor takes.
 const BIGGEST: u64 = 4 << 20;
+const MARK: &str = "\u{feff}";
 
 /// A script that is open.
 #[derive(Clone, Debug)]
@@ -28,10 +29,32 @@ pub struct Page {
     pub file: Option<PathBuf>,
     /// Stands for what is in `file`.
     saved: Option<String>,
+    form: Form,
     /// There is more here than in its file.
     pub unsaved: bool,
     /// Its file was changed by another program, and so was the text here.
     pub other: bool,
+}
+
+/// How the file of a script is written. In the editor a line always ends with `\n`, and the file keeps what it had.
+#[derive(Clone, Copy, Debug, Default)]
+struct Form {
+    /// Lines end with `\r\n`.
+    windows: bool,
+    /// It begins with the mark some programs put before UTF-8.
+    mark: bool,
+}
+
+impl Form {
+    fn bytes(self, text: &str) -> Vec<u8> {
+        let mark = if self.mark { MARK } else { "" };
+        let text = if self.windows {
+            text.replace('\n', "\r\n")
+        } else {
+            text.into()
+        };
+        (mark.to_owned() + &text).into()
+    }
 }
 
 #[derive(Clone)]
@@ -44,7 +67,7 @@ struct Shared {
     _lock: Option<File>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct All {
     pages: Vec<Page>,
     closed: Vec<Page>,
@@ -75,7 +98,8 @@ impl Scripts {
 
     fn keep(&self, all: &All) {
         if let Some(paper) = &self.0.paper {
-            paper.write(all.write());
+            let all = all.clone();
+            paper.write(move || all.write());
         }
     }
 
@@ -132,7 +156,7 @@ impl Scripts {
                     .find(|n| a.pages.iter().all(|p| *p.name != **n)),
                 name => Some(name.into()),
             };
-            a.add(&name.unwrap_or_default(), text, None);
+            a.add(&name.unwrap_or_default(), text, Form::default(), None);
         });
     }
 
@@ -186,11 +210,11 @@ impl Scripts {
             move |_| read(&from),
             move |text| {
                 match text {
-                    Ok(text) => all.change(|a| {
+                    Ok((text, form)) => all.change(|a| {
                         let there = a.pages.iter().find(|p| p.file.as_deref() == Some(&path)).map(|p| p.id);
                         a.active = match there {
                             Some(id) => id,
-                            None => a.add(&name(&path), &text, Some(path)),
+                            None => a.add(&name(&path), &text, form, Some(path)),
                         };
                     }),
                     Err(e) => then.tell(&format!("{e:#}"), true),
@@ -209,10 +233,11 @@ impl Scripts {
         let path = path.ok_or_else(|| anyhow!("Use Save Script As first: this script has no file yet"))?;
         let (all, then, to, text) = (self.clone(), desk.clone(), path.clone(), page.text.clone());
         let work = move |_: &Arc<crate::Job>| {
-            let there = fs::read_to_string(&to).ok();
-            let same = there.is_none_or(|t| page.saved.as_ref().is_none_or(|s| *s == contents(&t)));
+            let as_known = |text: &str| page.saved.as_ref().is_none_or(|s| *s == contents(text));
+            let same = !to.exists() || read(&to).is_ok_and(|(text, _)| as_known(&text));
             if same || over {
-                paper::write(&to, page.text.as_bytes()).with_context(|| format!("{} can't be saved", name(&to)))?;
+                paper::write(&to, &page.form.bytes(&page.text))
+                    .with_context(|| format!("{} can't be saved", name(&to)))?;
             }
             Ok(same || over)
         };
@@ -248,7 +273,7 @@ impl Scripts {
         let work = move |_: &Arc<crate::Job>| {
             let mut news = false;
             for page in all.pages() {
-                let Some(text) = page.file.as_ref().and_then(|f| read(f).ok()) else {
+                let Some((text, form)) = page.file.as_ref().and_then(|f| read(f).ok()) else {
                     continue;
                 };
                 if page.saved.as_ref() != Some(&contents(&text)) && *text != *page.text && !page.other {
@@ -257,7 +282,7 @@ impl Scripts {
                         a.pages
                             .iter_mut()
                             .filter(|p| p.id == page.id)
-                            .for_each(|p| p.follow(&text))
+                            .for_each(|p| p.follow(&text, form))
                     });
                 }
             }
@@ -295,12 +320,13 @@ impl Page {
     }
 
     /// Its file has another text now.
-    fn follow(&mut self, text: &str) {
+    fn follow(&mut self, text: &str, form: Form) {
         if self.unsaved {
             self.other = true;
         } else {
             self.text = text.into();
             self.saved = Some(contents(text));
+            self.form = form;
         }
     }
 
@@ -314,6 +340,11 @@ impl Page {
         if let Some(saved) = &self.saved {
             all.set("saved", saved.as_str().into());
         }
+        for (name, on) in [("windows", self.form.windows), ("mark", self.form.mark)] {
+            if on {
+                all.set(name, true.into());
+            }
+        }
         Value::Map(all)
     }
 
@@ -325,6 +356,10 @@ impl Page {
             text: all.text("text")?.clone(),
             file: all.text("file").map(|f| PathBuf::from(&**f)),
             saved: all.text("saved").map(|s| s.to_string()),
+            form: Form {
+                windows: all.get("windows").is_some(),
+                mark: all.get("mark").is_some(),
+            },
             unsaved: false,
             other: false,
         };
@@ -334,13 +369,14 @@ impl Page {
 }
 
 impl All {
-    fn add(&mut self, name: &str, text: &str, file: Option<PathBuf>) -> u64 {
+    fn add(&mut self, name: &str, text: &str, form: Form, file: Option<PathBuf>) -> u64 {
         self.next += 1;
         let mut page = Page {
             id: self.next,
             name: name.into(),
             text: text.into(),
             saved: file.as_ref().map(|_| contents(text)),
+            form,
             file,
             unsaved: false,
             other: false,
@@ -423,7 +459,8 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn read(path: &Path) -> Result<String> {
+/// The text as the editor has it, and how the file has it.
+fn read(path: &Path) -> Result<(String, Form)> {
     let name = name(path);
     let long = fs::metadata(path)
         .with_context(|| format!("{name} can't be opened"))?
@@ -434,5 +471,9 @@ fn read(path: &Path) -> Result<String> {
     );
     let bytes = fs::read(path).with_context(|| format!("{name} can't be read"))?;
     let text = String::from_utf8(bytes).map_err(|_| anyhow!("{name} is no text in UTF-8"))?;
-    Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
+    let form = Form {
+        windows: text.contains("\r\n"),
+        mark: text.starts_with(MARK),
+    };
+    Ok((text.trim_start_matches(MARK).replace("\r\n", "\n"), form))
 }

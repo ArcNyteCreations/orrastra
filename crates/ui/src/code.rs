@@ -46,6 +46,8 @@ pub struct Code {
     aside: f32,
     /// Bring the cursor on screen.
     show: bool,
+    /// How often the text was changed. The steps to undo don't tell: there is a most of them.
+    changes: u64,
 }
 
 /// One change: what stood there, what stands there now.
@@ -93,6 +95,7 @@ impl Default for Code {
             moved: 0.0,
             aside: 0.0,
             show: false,
+            changes: 0,
         }
     }
 }
@@ -214,6 +217,7 @@ impl Code {
         }
         let end = self.swap(from, to, text);
         (self.cursor, self.anchor, self.column, self.show) = (end, end, None, true);
+        self.changes += 1;
         self.redo.clear();
         // a word is one step to undo, not each letter
         if let Some(last) = self.undo.last_mut().filter(|_| self.goes_on)
@@ -252,6 +256,7 @@ impl Code {
         self.goes_on = false;
         let step = if undo { self.undo.pop() } else { self.redo.pop() };
         let Some(step) = step else { return };
+        self.changes += 1;
         if undo {
             self.swap(step.at, after(step.at, &step.new), &step.old);
             (self.cursor, self.anchor) = (step.cursor, step.anchor);
@@ -276,7 +281,7 @@ impl Code {
 
     /// Finds a text, from the cursor on and around the end. Selects it and says whether there is one.
     pub fn find(&mut self, what: &str, back: bool) -> bool {
-        let what = what.to_lowercase();
+        let what = lower(what);
         if what.is_empty() {
             return false;
         }
@@ -288,25 +293,23 @@ impl Code {
             } else {
                 (end.line + i) % many
             };
-            // lower letters can be longer or shorter; then the places would be wrong
-            let low = self.lines[line].to_lowercase();
-            let text = if low.len() == self.lines[line].len() {
-                &low
+            let text = &self.lines[line];
+            let range = match (i, back) {
+                (0, false) => end.at..text.len(),
+                (0, true) => 0..start.at,
+                _ => 0..text.len(),
+            };
+            let there = if back {
+                found(&text[range.clone()], &what).last()
             } else {
-                &self.lines[line]
+                found(&text[range.clone()], &what).next()
             };
-            let at = match (i, back) {
-                (0, false) => text[end.at..].find(&what).map(|x| x + end.at),
-                (0, true) => text[..start.at].rfind(&what),
-                (_, false) => text.find(&what),
-                (_, true) => text.rfind(&what),
-            };
-            if let Some(at) = at {
-                let to = Place {
+            if let Some(there) = there {
+                let place = |at| Place {
                     line,
-                    at: at + what.len(),
+                    at: range.start + at,
                 };
-                self.select(Place { line, at }, to);
+                self.select(place(there.start), place(there.end));
                 return true;
             }
         }
@@ -315,7 +318,7 @@ impl Code {
 
     /// Changes what is selected if it is this text, and goes to the next one.
     pub fn replace_next(&mut self, what: &str, with: &str) -> bool {
-        let is = !what.is_empty() && self.selected().to_lowercase() == what.to_lowercase();
+        let is = !what.is_empty() && lower(&self.selected()) == lower(what);
         if is {
             self.insert(with);
         }
@@ -325,12 +328,23 @@ impl Code {
 
     /// Changes all there are, as one step, and says how many.
     pub fn replace_all(&mut self, what: &str, with: &str) -> usize {
-        let was = self.cursor;
-        let many = self.lines.iter().map(|l| l.matches(what).count()).sum();
-        if what.is_empty() || many == 0 {
+        let (was, what, mut many) = (self.cursor, lower(what), 0);
+        if what.is_empty() {
             return 0;
         }
-        let text = self.text().replace(what, with);
+        let change = |line: &String| {
+            let (mut new, mut from) = (String::new(), 0);
+            for there in found(line, &what) {
+                new.push_str(&line[from..there.start]);
+                new.push_str(with);
+                (from, many) = (there.end, many + 1);
+            }
+            new + &line[from..]
+        };
+        let text = self.lines.iter().map(change).collect::<Vec<_>>().join("\n");
+        if many == 0 {
+            return 0;
+        }
         self.set(&text);
         self.select(was, was);
         many
@@ -394,7 +408,11 @@ impl Code {
                 let rest = rest.strip_prefix("# ").or(rest.strip_prefix('#')).unwrap_or(rest);
                 format!("{before}{rest}")
             }
-            () => format!("{}# {}", &l[..least], &l[least..]),
+            () => {
+                // blanks of another line can be of other lengths
+                let (before, rest) = l.split_at(l.floor_char_boundary(least));
+                format!("{before}# {rest}")
+            }
         });
     }
 
@@ -531,6 +549,33 @@ fn after(at: Place, text: &str) -> Place {
             ..at
         },
     }
+}
+
+fn lower(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Where a text that is in small letters lies in a line, whatever its letters are there.
+fn found<'a>(line: &'a str, what: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    // small letters can be longer or shorter, so it goes along the line itself
+    let long = move |from: usize| {
+        let mut rest = what;
+        for (i, c) in line[from..].char_indices() {
+            if rest.is_empty() {
+                return Some(i);
+            }
+            for c in c.to_lowercase() {
+                rest = rest.strip_prefix(c)?;
+            }
+        }
+        rest.is_empty().then_some(line.len() - from)
+    };
+    let mut free = 0;
+    line.char_indices().filter_map(move |(at, _)| {
+        let there = at..at + long(at).filter(|_| at >= free)?;
+        free = there.end;
+        Some(there)
+    })
 }
 
 /// Letters of one sort belong to one word.
@@ -830,9 +875,9 @@ impl Ui {
                 false
             }
             Event::Key(k) => {
-                let was = (code.undo.len(), code.redo.len());
+                let was = code.changes;
                 self.code_key(code, &k, fixed, page, letter);
-                was != (code.undo.len(), code.redo.len())
+                was != code.changes
             }
             _ => false,
         }
@@ -1086,6 +1131,10 @@ mod tests {
             code.go_back(false);
         }
         assert!(code.text().contains("return long"));
+        let mut code = Code::new(" a\n\u{3000}b");
+        code.select(at(0, 0), at(1, 4));
+        code.comment();
+        assert_eq!(code.text(), " # a\n# \u{3000}b");
     }
 
     #[test]
@@ -1098,6 +1147,11 @@ mod tests {
         }
         assert!(code.find("two", true) && code.cursor == at(2, 14));
         assert!(!code.find("three", false));
+        let mut wide = Code::new("İ ẞ a = b");
+        assert!(wide.find("A", false) && wide.selected() == "a");
+        assert!(wide.find("ß", true) && wide.selected() == "ẞ");
+        assert!(wide.replace_next("ß", "s"));
+        assert_eq!((wide.replace_all("B", "c"), &*wide.text()), (1, "İ s a = c"));
         code.select(at(0, 7), at(0, 7));
         assert_eq!(
             (code.step(at(0, 7), false, true), code.step(at(0, 0), true, true)),

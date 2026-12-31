@@ -81,7 +81,7 @@ wrong way costs a reader more than no name at all.
 | `core::Python`, `Script`, `Running` | The Python for scripts, with its output; a text to run; one that runs |
 | `core::Scripts`, `Page` | The scripts that are open in the editor, kept through a crash; one of them |
 | `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
-| `core::Kept`, `Allow` | A script inside a scene; the person's answer to whether it may run |
+| `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
 | `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Panel, Start};
 use orrastra_scene::Value;
+use orrastra_ui::{Event, Stroke};
 use stage::{Camera, Stage};
 
 struct Home(PathBuf);
@@ -84,7 +85,9 @@ fn a_script_is_written_run_and_put_right() {
     s.key("Home");
     s.key("Shift+End");
     s.click_on("Run Selection");
-    until(&mut s, "the second line", |s| said(s, "second"));
+    until(&mut s, "the second line", |s| {
+        said(s, "second") && s.window.desk().python().running().is_none()
+    });
     assert!(!said(&s, "first"));
 
     // the console keeps what it was given, and completes the name of a tool
@@ -92,7 +95,9 @@ fn a_script_is_written_run_and_put_right() {
     for line in ["x = 20", "print('x is', x + 1)"] {
         s.write(line);
         s.key("Return");
-        until(&mut s, "it ends", |s| s.window.desk().python().running().is_none());
+        until(&mut s, "it is heard and ends", |s| {
+            said(s, &format!(">>> {line}")) && s.window.desk().python().running().is_none()
+        });
     }
     until(&mut s, "the console", |s| said(s, "x is 21"));
     s.write("app.add_sph");
@@ -113,6 +118,19 @@ fn a_script_is_written_run_and_put_right() {
     s.step(vec![]);
     let made = s.window.desk().scripts().active().unwrap();
     assert!(made.text.contains("app.add_sphere("), "{}", made.text);
+
+    // what is typed goes on to the disk also when there are more steps than Undo keeps
+    type_script(&mut s, "x");
+    let press = |key: &str| {
+        Event::Key(Stroke {
+            key: key.into(),
+            ..Stroke::default()
+        })
+    };
+    s.step((0..2100).map(|_| press("Return")).collect());
+    s.step(vec![press("Backspace")]);
+    let kept = s.window.desk().scripts().active().unwrap();
+    assert_eq!(kept.text.len(), 2100);
 
     s.click_on("Tools");
     s.step(vec![]);

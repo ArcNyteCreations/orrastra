@@ -252,7 +252,8 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **What an add-on brings is data**: its tools, settings and panels are read from `addon.json` without running it, and the window draws them with its own fields. Turned off, all of it is gone at once. What it kept in a scene stays, under `addons`, whether it is there or not.
 - **Nothing in a scene runs by itself.** A script kept in a scene waits for the person's yes, which counts for that very text on this computer (`local/scripts.json`).
 - **Scripts being typed** are written to the person's folder 0.3 s after a change, by a thread of their own. Each running Orrastra has a folder that stays locked; one whose lock is free is of a crash, and its scripts come back.
-- When a start was cut off, the next one leaves out start scripts and add-ons and says so.
+- A start reads the add-ons, opens the file it was given, and runs the start scripts on that, in this order. When one was cut off, nothing runs by
+  itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
 - `orrastra-run` is the same `core` without a window.
 
 ## Drawing

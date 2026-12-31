@@ -15,7 +15,7 @@ For people who write them. What each tool takes is in the app: *Tools* in the Py
   person who opens the scene is asked first, and asked again when the script has changed.
 
 Without a window: `orrastra-run scene.orrastra --python job.py --save -- words for the script`. The exit code is 0 only when all went well.
-`orrastra --safe` starts without add-ons and start scripts, `--offline` keeps add-ons from going online.
+`orrastra --safe` starts with all add-ons and start scripts off, `--offline` keeps add-ons from going online.
 
 ## An add-on
 

@@ -24,13 +24,16 @@ impl Home {
     }
 
     fn open(&self, start: Start) -> Desk {
-        let folders = Folders {
+        let desk = Desk::open_in(Some(self.folders()), start, || {});
+        desk.begin_here(|_| {});
+        desk
+    }
+
+    fn folders(&self) -> Folders {
+        Folders {
             person: self.0.join("person"),
             local: self.0.join("local"),
-        };
-        let desk = Desk::open_in(Some(folders), start, || {});
-        desk.begin_here();
-        desk
+        }
     }
 }
 
@@ -214,11 +217,20 @@ fn a_broken_addon_or_start_script_never_stops_the_start() {
     assert!(logged(&desk, "Windows keeps that name"));
     desk.close();
 
+    // a safe start shows the add-ons, and none works until the next one, whatever is changed meanwhile
+    put("local/addons/good/main.py", "def go(app): pass");
+    put(
+        "local/addons/good/addon.json",
+        r#"{"id": "good", "name": "Good", "version": "1", "commands": [{"id": "go", "name": "Go", "help": "Goes"}]}"#,
+    );
     let desk = home.open(Start {
         safe: true,
         ..Start::default()
     });
-    assert!(desk.now().scene.objects().is_empty() && desk.addons().all().is_empty());
+    desk.addons().turn(&desk, "good", true);
+    until(&desk, "it is noted", |d| d.addons().all().iter().any(|a| a.wanted));
+    assert!(desk.addons().all().iter().all(|a| !a.on) && orrastra_core::command("good_go").is_none());
+    assert!(desk.now().scene.objects().is_empty());
     desk.close();
 
     // it ended in the middle of the start: next time without any of it, and then with it again
@@ -228,7 +240,69 @@ fn a_broken_addon_or_start_script_never_stops_the_start() {
     desk.close();
     let desk = home.open(Start::default());
     assert_eq!(desk.now().scene.objects().len(), 1);
+    assert!(orrastra_core::command("good_go").is_some());
     desk.close();
+
+    // closed in the middle of the start: it ends, and is no crash
+    put("person/startup/3.py", "import time\ntime.sleep(60)");
+    put("person/startup/4.py", "time.sleep(60)");
+    let desk = Desk::open_in(Some(home.folders()), Start::default(), || {});
+    desk.begin(None);
+    until(&desk, "it starts", |d| {
+        d.python().running().is_some_and(|r| r.name == "3.py".into())
+    });
+    let began = Instant::now();
+    desk.close();
+    assert!(began.elapsed() < Duration::from_secs(2) && !home.0.join("local/starting").exists());
+}
+
+/// Opened with a double click: the add-ons are there to hear of it, and the start scripts find the scene.
+#[test]
+fn a_start_with_a_file_opens_it_before_the_start_scripts() {
+    let home = Home::new("file");
+    let file = home.0.join("scene.orrastra");
+    let desk = home.open(Start::default());
+    // its name and the event together look like the name of a tool
+    pack(
+        &home.0.join("open.zip"),
+        r#"{"id": "open", "name": "Ear", "version": "1", "on": ["opened"], "commands":
+            [{"id": "script", "name": "Mine", "help": "Has a name that is taken"}],
+            "panels": [{"name": "Ear", "rows": [{"command": "script"}, {"text": "Hello"}]}]}"#,
+        "def opened(app): print('heard it')\ndef script(app): pass",
+    );
+    install(&desk, &home.0.join("open.zip"));
+    until(&desk, "it is on", |d| d.addons().all().iter().any(|a| a.on));
+    let ear = desk.addons().all()[0].clone();
+    assert_eq!((ear.commands.len(), ear.panels[0].rows.len()), (0, 1));
+    assert!(ear.taken[0].contains("is called open_script too"), "{:?}", ear.taken);
+    desk.run("add_cube", []);
+    desk.run("save_scene", [("path", (&*file.to_string_lossy()).into())]);
+    until(&desk, "saved", |d| d.now().file.is_some());
+    desk.close();
+
+    fs::create_dir_all(home.0.join("person/startup")).unwrap();
+    fs::write(home.0.join("person/startup/1.py"), "app.add_sphere()").unwrap();
+    let desk = Desk::open_in(Some(home.folders()), Start::default(), || {});
+    desk.begin(Some(file.clone()));
+    until(&desk, "both are there", |d| d.now().scene.objects().len() == 2);
+    until(&desk, "the add-on hears it", |d| logged(d, "heard it"));
+    assert_eq!(desk.now().file.as_ref(), Some(&file));
+    desk.close();
+}
+
+/// Two windows: what is allowed in one is not taken back by the other.
+#[test]
+fn two_at_once_keep_what_the_other_was_allowed() {
+    let home = Home::new("two");
+    let (one, two) = (home.open(Start::default()), home.open(Start::default()));
+    one.addons().set_online(&one, true);
+    one.close();
+    two.run("script_memory", [("limit", 3.0.into())]);
+    until(&two, "it is noted", |d| {
+        d.notice().is_some_and(|n| n.text.contains("3 GB"))
+    });
+    two.close();
+    assert!(home.open(Start::default()).addons().online());
 }
 
 /// A scene from somebody else must not run anything by being opened, and a word given for one script counts for no other.
@@ -328,12 +402,17 @@ fn a_file_changed_elsewhere_is_noticed() {
     let home = Home::new("elsewhere");
     let desk = home.open(Start::default());
     let file = home.0.join("tool.py");
-    fs::write(&file, "one\r\n").unwrap();
+    fs::write(&file, "\u{feff}one\r\n").unwrap();
     desk.run("open_script", [("path", (&*file.to_string_lossy()).into())]);
     until(&desk, "open", |d| {
         d.scripts().active().is_some_and(|p| &*p.text == "one\n" && !p.unsaved)
     });
     let id = desk.scripts().active().unwrap().id;
+    // the file keeps the line ends and the mark it has
+    desk.scripts().write(id, "one\nmore\n".into());
+    desk.run("save_script", []);
+    until(&desk, "it is saved", |d| !d.scripts().active().unwrap().unsaved);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "\u{feff}one\r\nmore\r\n");
     fs::write(&file, "two").unwrap();
     desk.scripts().look(&desk);
     until(&desk, "it follows", |d| &*d.scripts().active().unwrap().text == "two");

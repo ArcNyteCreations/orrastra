@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the person allowed scripts and add-ons to do. It is kept on this PC and never in a scene.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use orrastra_scene::{Map, Value};
+use orrastra_scene::{Map, Name, Value};
 
 use crate::lock;
 use crate::paper::Paper;
@@ -12,37 +12,63 @@ use crate::paper::Paper;
 #[derive(Clone)]
 pub(crate) struct Rights(Arc<Shared>);
 
+type Change = Box<dyn Fn(&mut Map) + Send>;
+
 struct Shared {
     all: Mutex<Map>,
-    paper: Option<Paper>,
+    paper: Option<(PathBuf, Paper)>,
+    /// What the file doesn't have yet.
+    changes: Arc<Mutex<Vec<Change>>>,
     offline: bool,
 }
 
 impl Rights {
     /// `offline`: nothing goes online this time, whatever was allowed.
     pub fn open(path: Option<PathBuf>, offline: bool, failed: impl Fn(String) + Send + 'static) -> Rights {
-        let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
-        let all = match text.map(|t| Value::read(&t)) {
-            Some(Ok(Value::Map(all))) => all,
-            _ => Map::default(), // nothing is allowed that is not written there
-        };
+        let all = path.as_deref().and_then(read).unwrap_or_default(); // nothing is allowed that is not written there
         Rights(Arc::new(Shared {
             all: Mutex::new(all),
-            paper: path.map(|p| Paper::new(p, failed)),
+            paper: path.map(|p| (p.clone(), Paper::new(p, failed))),
+            changes: Arc::default(),
             offline,
         }))
     }
 
-    fn set(&self, name: &str, value: Value) {
+    /// Changes one thing, here and in the file. Another Orrastra may have changed others there since.
+    fn change(&self, what: impl Fn(&mut Map) + Send + 'static) {
         let mut all = lock(&self.0.all);
-        all.set(name, value);
-        if let Some(paper) = &self.0.paper {
-            paper.write(Value::Map(all.clone()).write());
-        }
+        what(&mut all);
+        let Some((path, paper)) = &self.0.paper else { return };
+        lock(&self.0.changes).push(Box::new(what));
+        let (path, changes, here) = (path.clone(), self.0.changes.clone(), all.clone());
+        paper.write(move || {
+            let mut all = read(&path).unwrap_or(here);
+            for change in std::mem::take(&mut *lock(&changes)) {
+                change(&mut all);
+            }
+            Value::Map(all).write()
+        });
+    }
+
+    fn set(&self, name: &'static str, value: Value) {
+        self.change(move |all| all.set(name, value.clone()));
+    }
+
+    /// Changes one entry of a map in it.
+    fn set_in(&self, name: &'static str, id: &str, value: Option<Value>) {
+        let id = Name::from(id);
+        self.change(move |all| {
+            let mut each = all.map(name).cloned().unwrap_or_default();
+            match &value {
+                Some(value) => each.set(&id, value.clone()),
+                None => drop(each.take(&id)),
+            }
+            all.set(name, Value::Map(each));
+        });
     }
 
     pub fn flush(&self) {
-        self.0.paper.iter().for_each(Paper::flush);
+        self.0.paper.iter().for_each(|(_, paper)| paper.flush());
     }
 
     /// What a script and each add-on may have at most, in GB. 0: as much as there is.
@@ -72,9 +98,7 @@ impl Rights {
 
     /// `name` is only for people who read the file.
     pub fn allow(&self, contents: &str, name: &str) {
-        let mut scripts = lock(&self.0.all).map("scripts").cloned().unwrap_or_default();
-        scripts.set(contents, name.into());
-        self.set("scripts", Value::Map(scripts));
+        self.set_in("scripts", contents, Some(name.into()));
     }
 
     /// What is set for an add-on: `on`, and its own settings under `settings`.
@@ -84,11 +108,13 @@ impl Rights {
     }
 
     pub fn set_addon(&self, id: &str, to: Option<Map>) {
-        let mut addons = lock(&self.0.all).map("addons").cloned().unwrap_or_default();
-        match to {
-            Some(to) => addons.set(id, Value::Map(to)),
-            None => drop(addons.take(id)),
-        }
-        self.set("addons", Value::Map(addons));
+        self.set_in("addons", id, to.map(Value::Map));
+    }
+}
+
+fn read(path: &Path) -> Option<Map> {
+    match Value::read(&std::fs::read_to_string(path).ok()?) {
+        Ok(Value::Map(all)) => Some(all),
+        _ => None,
     }
 }

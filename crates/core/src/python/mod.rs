@@ -163,12 +163,13 @@ impl Python {
 
     /// Runs it here and now, once what runs already is over. Tells whether it went well.
     pub fn wait(&self, desk: &Desk, script: Script) -> bool {
-        loop {
+        while !desk.over() {
             if let Some(turn) = self.0.host.take(&script.name) {
                 return self.do_it(desk, &turn, script);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        false
     }
 
     fn do_it(&self, desk: &Desk, turn: &Turn, script: Script) -> bool {

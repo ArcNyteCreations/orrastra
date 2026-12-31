@@ -35,7 +35,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 0),
                 "Open a scene file",
                 outside(|d, s, a| {
-                    d.open_file(path(a)?, s.version);
+                    d.open_file(path(a)?, s.version, || {});
                     Ok(())
                 }),
             )

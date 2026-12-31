@@ -5,8 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -255,7 +255,8 @@ struct Shared {
     rights: Rights,
     events: Events,
     folders: Option<Folders>,
-    safe: bool,
+    safe: AtomicBool,
+    over: AtomicBool,
     window: Mutex<Option<Vec<(&'static Command, Args)>>>,
     saves: Mutex<Saves>,
     used: Mutex<Sender<Box<dyn Send>>>, // what is dropped by a thread of its own
@@ -317,7 +318,8 @@ impl Desk {
                 rights,
                 events: Events::default(),
                 folders,
-                safe: start.safe,
+                safe: AtomicBool::new(start.safe),
+                over: AtomicBool::new(false),
                 window: Mutex::default(),
                 saves: Mutex::default(),
                 used: Mutex::new(used),
@@ -435,18 +437,43 @@ impl Desk {
         &self.shared.addons
     }
 
-    /// Loads add-ons and runs the person's start scripts, beside the window. Nothing of them can hold it up.
-    pub fn begin(&self) {
-        let desk = self.clone();
-        std::thread::spawn(move || desk.begin_here());
+    /// Loads add-ons, opens this file if there is one, and runs the person's start scripts on it. All of it goes on beside the
+    /// window, and can't hold it up.
+    pub fn begin(&self, file: Option<PathBuf>) {
+        let (desk, going, over) = (self.clone(), self.shared.events.go_on(), self.now().version);
+        std::thread::spawn(move || {
+            desk.begin_here(|desk| {
+                let Some(file) = file else { return };
+                let (open, opens) = channel::<()>();
+                desk.open_file(file, over, move || drop(open));
+                while !desk.over() && opens.recv_timeout(Duration::from_millis(20)) == Err(RecvTimeoutError::Timeout) {}
+                desk.settle();
+            });
+            drop(going);
+        });
     }
 
-    /// The same here and now.
-    pub fn begin_here(&self) {
-        if let Some(folders) = self.folders().filter(|_| !self.shared.safe) {
-            events::start(self, &folders.person.join("startup"), &folders.local);
-            self.wake();
+    /// The same here and now, with a way of its own to open something.
+    pub fn begin_here(&self, open: impl FnOnce(&Desk)) {
+        match self.folders() {
+            Some(folders) => events::start(self, folders, open),
+            None => open(self),
         }
+        self.wake();
+    }
+
+    /// Whether this start goes without add-ons and without scripts that run by themselves.
+    pub fn safe(&self) -> bool {
+        self.shared.safe.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn be_safe(&self) {
+        self.shared.safe.store(true, Ordering::Release);
+    }
+
+    /// Whether Orrastra closes. Nothing new begins then.
+    pub(crate) fn over(&self) -> bool {
+        self.shared.over.load(Ordering::Acquire)
     }
 
     /// The scripts of the scene that would run by themselves, and wait for the person's word.
@@ -460,11 +487,13 @@ impl Desk {
 
     /// Waits for the scripts that run by themselves.
     pub fn wait_for_events(&self) {
-        self.shared.events.wait();
+        while self.shared.events.going() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn happened(&self, event: &'static str) {
-        if !self.shared.safe {
+        if !self.safe() {
             self.shared.events.happened(self, &self.shared.rights, event);
         }
     }
@@ -564,9 +593,16 @@ impl Desk {
         if self.to.send(Message::Over(over)).is_ok() {
             let _ = done.recv(); // a save that was just asked for is a job by now
         }
+        self.shared.over.store(true, Ordering::Release);
         self.python().host().end();
         self.jobs().end();
         self.addons().end();
+        // One that was just about to begin is ended too, and the start takes its mark away.
+        let until = Instant::now() + Duration::from_secs(2);
+        while self.shared.events.going() && Instant::now() < until {
+            self.python().host().end();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.scripts().flush();
         self.shared.rights.flush();
         self.store().close();
@@ -582,8 +618,9 @@ impl Desk {
         let _ = self.to.send(Message::Put(scene, file, over, saved));
     }
 
-    /// Opens a scene in a job. What is open now stays until the new one is there.
-    pub(crate) fn open_file(&self, path: PathBuf, over: u64) {
+    /// Opens a scene in a job. What is open now stays until the new one is there. `then` is dropped when that is over, however it
+    /// went, and called when it was not stopped.
+    pub(crate) fn open_file(&self, path: PathBuf, over: u64, then: impl FnOnce() + Send + 'static) {
         let (desk, from) = (self.clone(), path.clone());
         let name = format!("Opening {}", file_name(&path));
         self.jobs().start(
@@ -591,18 +628,21 @@ impl Desk {
             &name,
             Urgency::Hand,
             move |_| orrastra_scene::open(&from),
-            move |scene| match scene {
-                Ok(scene) => {
-                    if let Some(format) = scene.newer() {
-                        let text = format!(
-                            "{} was saved by a newer Orrastra (format {format}). What this one doesn't know is kept, but not shown",
-                            file_name(&path)
-                        );
-                        desk.tell(&text, true);
+            move |scene| {
+                match scene {
+                    Ok(scene) => {
+                        if let Some(format) = scene.newer() {
+                            let text = format!(
+                                "{} was saved by a newer Orrastra (format {format}). What this one doesn't know is kept, but not shown",
+                                file_name(&path)
+                            );
+                            desk.tell(&text, true);
+                        }
+                        desk.put(scene, Some(path), over, true);
                     }
-                    desk.put(scene, Some(path), over, true);
+                    Err(e) => desk.tell(&format!("{e:#}"), true),
                 }
-                Err(e) => desk.tell(&format!("{e:#}"), true),
+                then();
             },
         );
     }

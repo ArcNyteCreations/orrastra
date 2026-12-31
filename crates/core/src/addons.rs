@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::{Map, Name, Setting, Value, read_setting};
 
-use crate::commands::{Args, Command, Run, Unseen, Where, set_more};
+use crate::commands::{Args, Command, Run, Unseen, Where, own_commands, set_more};
 use crate::edit::checked;
 use crate::python::Host;
 use crate::rights::Rights;
@@ -43,10 +43,13 @@ pub struct Addon {
     pub commands: Vec<&'static Command>,
     pub panels: Vec<Panel>,
     events: Vec<Name>,
+    /// It works now.
     pub on: bool,
+    /// The person turned it on. After a safe start it works from the next start on.
+    pub wanted: bool,
     /// Why it can't be on.
     pub broken: Option<Name>,
-    /// Keys it wanted that something else has, in words.
+    /// Keys and names it wanted that something else has, in words.
     pub taken: Vec<String>,
     /// The version that Put Back brings back.
     pub before: Option<Name>,
@@ -160,7 +163,8 @@ impl Addons {
                 addon.id = id;
             }
             let set = self.0.rights.addon(&addon.id);
-            addon.on = addon.broken.is_none() && set.get("on") == Some(&Value::Bool(true));
+            addon.wanted = addon.broken.is_none() && set.get("on") == Some(&Value::Bool(true));
+            addon.on = addon.wanted && !desk.safe();
             addon.set = set.map("settings").cloned().unwrap_or_default();
             addon.before = version(&before(folder, &addon.id));
             addon.last = was.iter().find(|a| a.id == addon.id).and_then(|a| a.last);
@@ -171,7 +175,31 @@ impl Addons {
             .filter(|c| !matches!(c.run, Run::Addon(_)))
             .flat_map(|c| c.keys.iter().map(|k| (*k, c.at, c.name)))
             .collect();
+        // two tools can't have one name, or a button would do something else than it says
+        let mut called: HashMap<&str, &str> = own_commands().iter().map(|c| (c.id, c.name)).collect();
         for addon in all.iter_mut().filter(|a| a.on) {
+            let mut left = vec![];
+            for command in std::mem::take(&mut addon.commands) {
+                match called.get(command.id) {
+                    Some(by) => {
+                        addon.taken.push(format!(
+                            "{} is missing, because {by} is called {} too",
+                            command.name, command.id
+                        ));
+                        left.push(command.id);
+                    }
+                    None => {
+                        called.insert(command.id, command.name);
+                        addon.commands.push(command);
+                    }
+                }
+            }
+            for panel in &mut addon.panels {
+                let is_left = |c: &Command| matches!(c.run, Run::Addon(id) if *id == *addon.id) && left.contains(&c.id);
+                panel
+                    .rows
+                    .retain(|row| !matches!(row, PanelRow::Button(c, _) if is_left(c)));
+            }
             for command in &mut addon.commands {
                 let mut free = vec![];
                 for key in command.keys {
@@ -234,7 +262,7 @@ impl Addons {
         host.ok_or_else(|| anyhow!("The add-on {id} is off"))
     }
 
-    /// The message that has its Python call a function of `main.py`.
+    /// The message that has its Python call this function of `main.py`.
     pub(crate) fn asks(&self, id: &str, what: &str, args: Map, event: bool) -> Result<Map> {
         let addon = self.get(id)?;
         let settings = addon.settings.iter().map(|s| {
@@ -242,7 +270,7 @@ impl Addons {
             (s.id.clone(), set.unwrap_or(&s.default).clone())
         });
         let what = [
-            ("do", Value::from(function(id, what))),
+            ("do", what.into()),
             ("args", Value::Map(args)),
             ("settings", Value::Map(settings.collect())),
             ("event", event.into()),
@@ -255,7 +283,7 @@ impl Addons {
     pub(crate) fn start(&self, desk: &Desk, id: &str, command: &'static Command, args: Args) -> Result<()> {
         let turn = self.host(id)?.take(command.name);
         let turn = turn.ok_or_else(|| anyhow!("{} is still at work. Stop it first", self.name(id)))?;
-        let what = self.asks(id, command.id, args.0, false)?;
+        let what = self.asks(id, function(id, command.id), args.0, false)?;
         let (all, desk, id) = (self.clone(), desk.clone(), Name::from(id));
         std::thread::spawn(move || {
             let good = desk.python().finish(
@@ -274,6 +302,9 @@ impl Addons {
     /// Tells the add-ons that listen that something happened, one after the other, and waits for each. For a thread.
     pub(crate) fn happened(&self, desk: &Desk, event: &str) {
         for addon in self.all().iter().filter(|a| a.on && a.hears(event)) {
+            if desk.over() {
+                return;
+            }
             let Ok(host) = self.host(&addon.id) else { continue };
             let Some(turn) = host.take(&format!("{}, {event}", addon.name)) else {
                 let text = format!(
@@ -367,7 +398,7 @@ impl Addons {
 
     /// Turns one on or off. Nothing else has to start again.
     pub fn turn(&self, desk: &Desk, id: &str, on: bool) {
-        let id = Name::from(id);
+        let (id, safe) = (Name::from(id), desk.safe());
         self.change(desk, "Add-ons", move |all| {
             let addon = all.get(&id)?;
             if let Some(why) = addon.broken.filter(|_| on) {
@@ -377,10 +408,10 @@ impl Addons {
             Ok(format!(
                 "{} is {}",
                 addon.name,
-                if on {
-                    "on"
-                } else {
-                    "off. What it left in scenes stays there"
+                match on {
+                    true if safe => "on from the next start on: this one goes without add-ons",
+                    true => "on",
+                    false => "off. What it left in scenes stays there",
                 }
             ))
         });
@@ -545,7 +576,7 @@ fn copy(c: &Command) -> Command {
 }
 
 /// What the function of a command is called in `main.py`: its id without the add-on's.
-fn function<'a>(addon: &str, command: &'a str) -> &'a str {
+pub(crate) fn function<'a>(addon: &str, command: &'a str) -> &'a str {
     command
         .strip_prefix(addon)
         .map_or(command, |c| c.trim_start_matches('_'))

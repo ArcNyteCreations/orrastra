@@ -4,16 +4,14 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use orrastra_scene::{Name, Scene, Value};
 
 use crate::python::contents;
 use crate::rights::Rights;
-use crate::{Desk, LineKind, Script, lock};
+use crate::{Desk, Folders, LineKind, Script, lock};
 
 /// When a script of a scene runs. "never" is one that is only kept there.
 pub(crate) const WHEN: [&str; 3] = ["never", "opened", "saved"];
@@ -127,8 +125,7 @@ impl Events {
         if scripts.is_empty() && !listens {
             return;
         }
-        let (desk, going) = (desk.clone(), self.going.clone());
-        going.fetch_add(1, Ordering::AcqRel);
+        let (desk, going) = (desk.clone(), self.go_on());
         std::thread::spawn(move || {
             for script in scripts {
                 desk.python().wait(
@@ -142,35 +139,53 @@ impl Events {
                 );
             }
             desk.addons().happened(&desk, event);
-            going.fetch_sub(1, Ordering::AcqRel);
+            drop(going);
         });
     }
 
-    /// Waits until none of them runs any more.
-    pub fn wait(&self) {
-        while self.going.load(Ordering::Acquire) > 0 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    /// Something that runs by itself goes on for as long as this is kept.
+    pub fn go_on(&self) -> Going {
+        self.going.fetch_add(1, Ordering::AcqRel);
+        Going(self.going.clone())
+    }
+
+    /// Whether any of them still runs.
+    pub fn going(&self) -> bool {
+        self.going.load(Ordering::Acquire) > 0
     }
 }
 
-/// Loads the add-ons and runs the scripts of the person's `startup` folder, after the window is there. When Orrastra did not
-/// come through that last time, it leaves both out.
-pub(crate) fn start(desk: &Desk, startup: &Path, local: &Path) {
-    let mark = local.join("starting");
-    let _ = fs::create_dir_all(local);
+pub(crate) struct Going(Arc<AtomicUsize>);
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Loads the add-ons, opens what the person started Orrastra with, and runs the scripts of their `startup` folder on that. When
+/// Orrastra did not come through that last time, nothing runs by itself this once.
+pub(crate) fn start(desk: &Desk, folders: &Folders, open: impl FnOnce(&Desk)) {
+    let mark = folders.local.join("starting");
+    let _ = fs::create_dir_all(&folders.local);
     // Whoever is still starting holds the file, so one that is there and free was left by a crash.
     let broke = mark.is_file() && File::open(&mark).is_ok_and(|f| f.try_lock().is_ok());
     if broke {
         let _ = fs::remove_file(&mark);
-        let text = "Orrastra broke off while it started last time, so add-ons and start scripts are off this once";
+    }
+    if broke && !desk.safe() {
+        desk.be_safe();
+        let text = "Orrastra broke off while it started last time, so add-ons, and scripts that run by themselves, are off this once";
         desk.python().say(desk, text, LineKind::Bad);
         desk.tell(text, true);
+    }
+    desk.addons().read(desk);
+    open(desk);
+    if desk.safe() {
         return;
     }
     let held = File::create(&mark).ok().filter(|f| f.try_lock().is_ok());
-    desk.addons().read(desk);
-    let mut files: Vec<_> = fs::read_dir(startup)
+    let mut files: Vec<_> = fs::read_dir(folders.person.join("startup"))
         .into_iter()
         .flatten()
         .flatten()
@@ -179,7 +194,7 @@ pub(crate) fn start(desk: &Desk, startup: &Path, local: &Path) {
         .collect();
     files.sort();
     let mut failed = vec![];
-    for file in files {
+    for file in files.into_iter().take_while(|_| !desk.over()) {
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let good = match fs::read_to_string(&file) {
             Ok(code) => desk.python().wait(
@@ -210,7 +225,7 @@ pub(crate) fn start(desk: &Desk, startup: &Path, local: &Path) {
         .map(|a| a.name.to_string())
         .collect::<Vec<_>>();
     failed.extend(off);
-    if !failed.is_empty() {
+    if !failed.is_empty() && !desk.over() {
         let text = format!(
             "Not everything started: {}. The output of the Python panel says why",
             failed.join(", ")
@@ -223,6 +238,8 @@ pub(crate) fn start(desk: &Desk, startup: &Path, local: &Path) {
             desk.python().say(desk, &text, LineKind::Bad);
         }
     }
-    drop(held);
-    let _ = fs::remove_file(&mark);
+    if held.is_some() {
+        drop(held);
+        let _ = fs::remove_file(&mark);
+    }
 }

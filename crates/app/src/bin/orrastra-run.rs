@@ -102,8 +102,15 @@ fn run(job: Job) -> Result<bool> {
             };
         }
     });
-    desk.begin_here();
-    let did = work(&desk, job);
+    let mut opened = Ok(());
+    desk.begin_here(|desk| {
+        if let Some(scene) = &job.scene {
+            opened = std::path::absolute(scene)
+                .map_err(Into::into)
+                .and_then(|path| desk.open_now(&path));
+        }
+    });
+    let did = opened.and_then(|()| work(&desk, job));
     desk.close();
     desk.python().quiet();
     let _ = printer.join();
@@ -111,9 +118,7 @@ fn run(job: Job) -> Result<bool> {
 }
 
 fn work(desk: &Desk, job: Job) -> Result<bool> {
-    if let Some(path) = &job.scene {
-        let path = std::path::absolute(path)?;
-        desk.open_now(&path)?;
+    if job.scene.is_some() {
         if job.trust {
             desk.allow(Allow::Once);
         } else if !desk.waiting().is_empty() {

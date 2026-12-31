@@ -13,7 +13,8 @@ use anyhow::Result;
 const SOON: Duration = Duration::from_millis(300);
 
 enum Message {
-    Write(String),
+    /// Makes the text when it is time to write it.
+    Write(Box<dyn FnOnce() -> String + Send>),
     Now(Sender<()>),
 }
 
@@ -45,7 +46,7 @@ impl Paper {
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                if let Some(Err(e)) = text.map(|t| write(&path, t.as_bytes()))
+                if let Some(Err(e)) = text.map(|t| write(&path, t().as_bytes()))
                     && !std::mem::replace(&mut told, true)
                 {
                     failed(format!("{} can't be written: {e:#}", path.display()));
@@ -58,8 +59,9 @@ impl Paper {
         Paper(to)
     }
 
-    pub fn write(&self, text: String) {
-        let _ = self.0.send(Message::Write(text)); // its thread lives as long as this
+    /// `text` is called on the thread that writes, and not at all when a newer one comes before its time.
+    pub fn write(&self, text: impl FnOnce() -> String + Send + 'static) {
+        let _ = self.0.send(Message::Write(Box::new(text))); // its thread lives as long as this
     }
 
     /// Waits until all of it is on disk.

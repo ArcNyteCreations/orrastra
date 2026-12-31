@@ -11,6 +11,7 @@ use orrastra_scene::{Map, Name, Scene, Value};
 use super::host::{Said, Turn};
 use super::log::LineKind;
 use super::{CONSOLE, sum};
+use crate::addons::function;
 use crate::commands::{Args, Command, Run, unknown};
 use crate::desk::{Asked, OnDisk, answer, number};
 use crate::{Desk, Edit, State, Who, command};
@@ -132,7 +133,10 @@ impl Work {
                 let host = self.desk.addons().host(addon)?;
                 let turn = host.take(command.name);
                 let turn = turn.ok_or_else(|| anyhow!("{} is busy with something else", command.name))?;
-                let what = self.desk.addons().asks(addon, command.id, args.0, false)?;
+                let what = self
+                    .desk
+                    .addons()
+                    .asks(addon, function(addon, command.id), args.0, false)?;
                 let failed = self.run(&turn, what)?;
                 failed.map_or(Ok(Value::Null), |why| {
                     Err(anyhow!("{}", why.text("say").cloned().unwrap_or_default()))

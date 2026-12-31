@@ -58,8 +58,8 @@ impl Inside {
                     ui.fill(row, t::ROW_PICKED, t::RADIUS);
                 }
                 let label = format!("{} is on", a.name);
-                if ui.check(me.and("on"), check, &label, a.on) {
-                    addons.turn(&self.desk, &a.id, !a.on);
+                if ui.check(me.and("on"), check, &label, a.wanted) {
+                    addons.turn(&self.desk, &a.id, !a.wanted);
                 }
                 row.left(30.0);
                 let version = ui.width(&a.version, Face::Plain, t::SMALL);
@@ -120,6 +120,10 @@ impl Inside {
         let mut words: Vec<(String, Color)> = vec![];
         if let Some(why) = &a.broken {
             words.extend(fitted(ui, why, wide).into_iter().map(|l| (l, t::ERROR)));
+        }
+        if a.wanted && !a.on {
+            let text = "Off until the next start: this one goes without add-ons";
+            words.push((text.into(), t::WARNING));
         }
         words.extend(about(ui, a, wide));
         if let Some(did) = &a.last {

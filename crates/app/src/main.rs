@@ -77,11 +77,8 @@ fn run() -> Result<()> {
     if factory || trial {
         desk.use_factory();
     }
-    if let Some(file) = word.filter(|_| !trial) {
-        desk.run("load_scene", [("path", file.to_string_lossy().as_ref().into())]);
-    }
     if !trial {
-        desk.begin();
+        desk.begin(word.map(Into::into));
     }
     let mut app = App {
         to,
