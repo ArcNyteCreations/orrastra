@@ -225,15 +225,15 @@ fn every_ray_ends_and_meets_what_is_there() {
 /// Through every kind of camera each pixel shows what is there, and as much light arrives as the lens lets through.
 #[test]
 fn every_kind_of_camera_shows_what_is_there() {
-    let card = card();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let size = [64, 48];
     let (subject, eye) = trials::yard().unwrap();
     let nothing = Subject {
         sky: [1.0; 3],
         ..Default::default()
     };
-    let mut tracer = Tracer::new(&card, SMALL).unwrap();
-    tracer.ready().unwrap();
+    let mut tracer = stage.tracer(SMALL);
     let of = |kind| View { kind, ..eye };
     let bend = Bend {
         round: [0.15, -0.03, 0.01],
@@ -291,7 +291,7 @@ fn every_kind_of_camera_shows_what_is_there() {
             );
         }
     }
-    assert_eq!(card.mistakes(), 0);
+    assert_eq!(stage.card.mistakes(), 0);
 }
 
 /// A picture that went on from its sums on another card is the one that was never stopped.
