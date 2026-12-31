@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::fs;
+
 use super::*;
-use crate::{Folders, Script, Start};
+use crate::{Clocks, Folders, Script, Start};
 
 fn second(workers: f32, processor: f32, no_room: usize, disk: u64) -> Second {
     Second {
@@ -52,7 +54,8 @@ fn the_file_tells_what_was_done_and_no_names() {
         local: home.path().join("local"),
     };
     let desk = Desk::open_in(Some(folders.clone()), Start::default(), || {});
-    desk.log_performance(None);
+    let clocks = Clocks::start(|| {});
+    desk.log_performance(Some(clocks.meter().clone()));
     let scene = home.path().join("secret-film.orrastra");
     let path = scene.to_string_lossy().into_owned();
     desk.run("add_cube", []);
@@ -73,9 +76,9 @@ fn the_file_tells_what_was_done_and_no_names() {
     desk.close();
     let folder = folders.local.join("performance");
     let read = || {
-        files(&folder)
-            .iter()
-            .map(|f| fs::read_to_string(f).unwrap())
+        let files = fs::read_dir(&folder).into_iter().flatten();
+        files
+            .map(|f| fs::read_to_string(f.unwrap().path()).unwrap())
             .collect::<String>()
     };
     let end = Instant::now() + Duration::from_secs(10);
@@ -93,17 +96,4 @@ fn the_file_tells_what_was_done_and_no_names() {
         .collect::<Vec<_>>()
         .into_iter();
     assert!(lines.all(|l| l.split(',').count() == columns), "{text}");
-}
-
-#[test]
-fn old_files_make_room() {
-    let home = tempfile::tempdir().unwrap();
-    for day in 1..=9 {
-        let file = File::create(home.path().join(format!("2026-12-{day:02} 10-00-00 1.csv"))).unwrap();
-        file.set_len(FILE).unwrap();
-    }
-    forget_old(home.path()).unwrap();
-    let left = files(home.path());
-    assert_eq!(left.len() as u64, (FILES - FILE) / FILE);
-    assert!(left[0].ends_with("2026-12-09 10-00-00 1.csv"));
 }

@@ -5,13 +5,10 @@
 //! It is written to a file that stays on this PC. What gets into it are numbers and names that are part of the program, such as
 //! those of tools and node types. Names of files, objects and scripts never do: the types here have no place for them.
 
+mod file;
 mod load;
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write as _};
-use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -19,6 +16,7 @@ use orrastra_jobs::Worked;
 
 use crate::clocks::{WindowMeter, WindowSecond};
 use crate::{Desk, lock};
+use file::{Run, Writer};
 use load::Gauges;
 pub use load::Load;
 
@@ -27,9 +25,6 @@ const EVERY: Duration = Duration::from_secs(1);
 const RESTING: Duration = Duration::from_secs(60);
 /// How many seconds are kept in memory, for reports.
 const KEPT: usize = 3600;
-/// A file that gets bigger is followed by a new one, and together they take no more than this many bytes.
-const FILE: u64 = 10 << 20;
-const FILES: u64 = 50 << 20;
 /// A window that stands still for longer is a slow moment.
 const SLOW: Duration = Duration::from_millis(100);
 const HEAD: &str = "time,seconds,pictures,stop ms,picture gap ms,hand to picture ms,processor %,processor Orrastra %,\
@@ -64,10 +59,11 @@ pub struct Average {
 #[derive(Default)]
 pub struct PerformanceLog {
     seconds: Mutex<VecDeque<Second>>,
-    /// About this PC, one line each, until they are written.
+    /// About this PC, one line each. Every file has them.
     facts: Mutex<Vec<String>>,
     card: Mutex<Option<[u8; 8]>>,
-    /// The end of the file of the run before.
+    /// The process that broke last time, if one did, and the end of its file.
+    broke: Mutex<Option<u32>>,
     before: Mutex<String>,
     over: Mutex<bool>,
     ends: Condvar,
@@ -92,10 +88,12 @@ impl Desk {
 fn keep(desk: &Desk, window: Option<&WindowMeter>) {
     let log = desk.performance();
     let folder = desk.folders().map(|f| f.local.join("performance"));
-    if let Some(folder) = &folder {
-        *lock(&log.before) = last_lines(folder);
+    let broke = *lock(&log.broke);
+    if let (Some(folder), Some(process)) = (&folder, broke) {
+        *lock(&log.before) = file::last_lines(folder, process).unwrap_or_default();
     }
-    let mut file = None;
+    let run = if window.is_some() { Run::Window } else { Run::Script };
+    let mut writer = folder.map(|f| Writer::new(f, run));
     let mut gauges = Gauges::new();
     let (began, mut last, mut written) = (Instant::now(), Instant::now(), None::<Instant>);
     loop {
@@ -120,18 +118,14 @@ fn keep(desk: &Desk, window: Option<&WindowMeter>) {
             cost: asked.elapsed(),
         };
         let due = written.is_none_or(|w| w.elapsed() >= RESTING) || second.busy();
-        if let Some(folder) = folder
-            .as_ref()
+        if let Some(writer) = writer
+            .as_mut()
             .filter(|_| due && desk.preferences().is("performance_log"))
         {
             written = Some(now);
-            let mut text = String::new();
-            for fact in std::mem::take(&mut *lock(&log.facts)) {
-                let _ = writeln!(text, "# {fact}");
-            }
-            text += &second.line();
+            let facts = lock(&log.facts).clone();
             // a full disk is told by those whose files matter
-            let _ = write(&mut file, folder, &text);
+            let _ = writer.add(now - began, &facts, &second.line());
         }
         let mut seconds = lock(&log.seconds);
         seconds.push_back(second);
@@ -144,70 +138,6 @@ fn keep(desk: &Desk, window: Option<&WindowMeter>) {
     }
 }
 
-/// Adds to the file, and begins one where there is none or it is full. Lines go to the system at once, so those before a crash
-/// are there afterwards.
-fn write(file: &mut Option<File>, folder: &Path, text: &str) -> std::io::Result<()> {
-    if file
-        .as_ref()
-        .is_some_and(|f| f.metadata().is_ok_and(|m| m.len() > FILE))
-    {
-        *file = None;
-    }
-    let file = match file {
-        Some(file) => file,
-        None => {
-            fs::create_dir_all(folder)?;
-            forget_old(folder)?;
-            let [year, month, day, hour, minute, second] = load::clock();
-            let id = std::process::id();
-            let name = format!("{year}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02} {id}.csv");
-            let mut new = File::options().create(true).append(true).open(folder.join(name))?;
-            new.write_all(format!("{HEAD}\n").as_bytes())?;
-            file.insert(new)
-        }
-    };
-    file.write_all(text.as_bytes())
-}
-
-/// The files, the newest first: their names begin with their date.
-fn files(folder: &Path) -> Vec<PathBuf> {
-    let all = fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
-    let mut all: Vec<_> = all.filter(|p| p.extension().is_some_and(|e| e == "csv")).collect();
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    all
-}
-
-fn forget_old(folder: &Path) -> std::io::Result<()> {
-    let mut room = FILES - FILE;
-    for file in files(folder) {
-        let bytes = file.metadata()?.len();
-        match room.checked_sub(bytes) {
-            Some(left) => room = left,
-            None => {
-                room = 0;
-                fs::remove_file(file)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The last seconds of the newest file there is.
-fn last_lines(folder: &Path) -> String {
-    let read = || {
-        let mut file = File::open(files(folder).first()?).ok()?;
-        let from = file.metadata().ok()?.len().saturating_sub(20_000);
-        file.seek(SeekFrom::Start(from)).ok()?;
-        let mut bytes = vec![];
-        file.read_to_end(&mut bytes).ok()?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let lines: Vec<&str> = text.lines().collect();
-        let first = lines.len().saturating_sub(60).max(usize::from(from > 0));
-        Some(lines.get(first..)?.join("\n"))
-    };
-    read().unwrap_or_default()
-}
-
 impl PerformanceLog {
     /// Something about this PC or this run, for its file. Nothing that names what is the person's.
     pub fn fact(&self, what: &str) {
@@ -218,6 +148,11 @@ impl PerformanceLog {
     pub fn draws_on(&self, name: &str, driver: &str, number: Option<[u8; 8]>) {
         self.fact(&format!("Draws on {name}, {driver}"));
         *lock(&self.card) = number;
+    }
+
+    /// The process in which Orrastra broke last time, for [`PerformanceLog::before`]. To be said before the log begins.
+    pub fn broke_in(&self, process: u32) {
+        *lock(&self.broke) = Some(process);
     }
 
     pub(crate) fn end(&self) {
@@ -257,7 +192,7 @@ impl PerformanceLog {
         format!("{HEAD}\n\nSlow moments of the last hour:\n{slow}\nThe last minute:\n{last}")
     }
 
-    /// The last minute of the run before this one.
+    /// The last minute of the run that broke. Empty where none did.
     pub fn before(&self) -> String {
         lock(&self.before).clone()
     }

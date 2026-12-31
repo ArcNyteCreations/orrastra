@@ -156,6 +156,9 @@ impl App {
         let mut inside = orrastra_window::Window::open(self.desk.clone(), self.layout.take());
         inside.system(outside::system(events));
         if let Some(how) = broke::last_time().filter(|_| self.trial.is_none()) {
+            if let Some(process) = broke::process(&how) {
+                self.desk.performance().broke_in(process);
+            }
             inside.broke(how);
         }
         let to = self.to.clone();
