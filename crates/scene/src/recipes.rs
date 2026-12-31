@@ -131,6 +131,10 @@ pub(crate) trait Recipes {
             let (low, high) = self.bounds(self.first(node)?, deep + 1, left)?;
             return Some(round(&self.moved(node), low, high));
         }
+        // a cut takes away, so the box of what it cuts is one around it
+        if kind == "cut" && self.word(node, "mode") != "add" {
+            return self.bounds(self.first(node)?, deep + 1, left);
+        }
         if kind == "field_boolean" {
             let wires = |into: &'static str| self.wires_to(node).filter(move |w| **w.1 == *into).map(|w| w.0);
             let mut all = self.bounds(wires("a").next()?, deep + 1, left)?;

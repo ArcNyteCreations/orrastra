@@ -22,6 +22,7 @@ pub(crate) fn pointer(ui: &Ui, view: Rect, at: [f32; 2]) -> Pointer {
         at: seen_at(view, at),
         steps: ui.input.ctrl,
         fine: ui.input.shift,
+        middle: ui.input.alt,
     }
 }
 

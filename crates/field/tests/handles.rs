@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use orrastra_field::{
     Bend, Change, Contour, Deform, Ends, Eye, Face, Gone, HandleKind, Kinds, Operation, Pulled, Reached, Seam,
-    SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, sub, unit,
+    SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, stand, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -709,4 +709,61 @@ fn a_wheel_of_many_bars_takes_no_longer() {
     assert!(took.as_millis() < 500, "{took:?}");
     let end = grab(&twin, HandleKind::Edge, [0.15, 0.0, 0.01]);
     assert_eq!(end.handle.of.len(), 2);
+}
+
+/// What hangs on a face goes along with it, wherever in the shape it is and whether it shows or not.
+#[test]
+fn a_face_is_found_without_looking_at_the_rest_of_the_shape() {
+    let plate = |tall| block("plate", [0.0; 3], [0.2, 0.13, tall]);
+    let slot = |x: f64, deep: f64| block("slot", [x, 0.0, 0.04], [0.02, 0.05, deep]);
+    let mirrored = |tall, x, deep| changed(&cut(&plate(tall), slot(x, deep), "cut"), Change::Mirror(0), "mirror");
+    let all = mirrored(0.04, 0.1, 0.01);
+    let twin = Twin::new(&all);
+    let find = |shape: &Arc<Shape>, r: &Reached| stand(shape, &r.handle.of[0], r.rest, r.at).unwrap();
+    let is = |shape: &Arc<Shape>, r: &Reached, at: P3, out: P3| {
+        let now = find(shape, r);
+        assert!(
+            long(sub(now.at, at)) < 1e-6 && long(sub(now.out, out)) < 1e-6,
+            "{now:?}, not {at:?}"
+        );
+        now
+    };
+    // the floor of the slot, on the side of the mirror where it is not itself
+    let floor = grab(&twin, HandleKind::Face, [-0.1, 0.01, 0.03]);
+    assert_eq!(floor.handle.of[0].by, "slot".into());
+    is(&all, &floor, floor.at, floor.out[0]);
+    let [x, y, _] = floor.at;
+    let now = is(
+        &mirrored(0.04, 0.12, 0.02),
+        &floor,
+        [x - 0.02, y, 0.02],
+        [0.0, 0.0, 1.0],
+    );
+    assert!(now.flat && long(sub(now.axes[0], floor.axes[0])) < 1e-6);
+    // the top of the plate, once it is thicker
+    let top = grab(&twin, HandleKind::Face, [0.05, 0.1, 0.04]);
+    let [x, y, _] = top.at;
+    is(&mirrored(0.06, 0.1, 0.01), &top, [x, y, 0.06], [0.0, 0.0, 1.0]);
+    let gone = stand(&plate(0.04), &floor.handle.of[0], floor.rest, floor.at);
+    assert!(matches!(gone, Err(Gone::Solid(by)) if *by == *"slot"));
+
+    // each of 500 cuts asks for its face again in every picture of a drag
+    let mut many = plate(0.04);
+    let mut before = vec![];
+    for i in 0..500 {
+        let at = [
+            -0.19 + 0.38 * f64::from(i % 25) / 24.0,
+            -0.12 + 0.24 * f64::from(i / 25) / 19.0,
+            0.04,
+        ];
+        before.push(many.clone());
+        many = cut(&many, block(&format!("cut {i}"), at, [0.003; 3]), &format!("cut {i}"));
+    }
+    let began = Instant::now();
+    for shape in &before {
+        find(shape, &top);
+    }
+    let took = began.elapsed();
+    println!("500 cuts found their face in {took:?}");
+    assert!(took.as_millis() < 100, "{took:?}");
 }

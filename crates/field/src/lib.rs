@@ -9,6 +9,7 @@ mod deform;
 mod gauge;
 mod grid;
 mod handles;
+mod hang;
 mod leaf;
 mod mesh;
 pub mod nurbs;
@@ -25,6 +26,7 @@ use anyhow::{Result, ensure};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{Course, Eye, Handle, HandleKind, Kinds, Reached, Standing, Twin};
+pub use hang::{Stand, stand};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
