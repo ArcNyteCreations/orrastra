@@ -74,7 +74,9 @@ impl Inside {
                 opened: self.now.opened,
                 ..Clock::default()
             };
-            (self.look.time, self.look.plays) = (None, false);
+            let look = self.now.scene.top("window").and_then(|w| w.map()?.map("look"));
+            let frame = look.and_then(|l| l.get("frame")?.number()).filter(|f| f.abs() < 1e6);
+            (self.look.time, self.look.plays) = (frame.filter(|_| self.chosen.is("scene_views")), false);
         }
         let scene = &self.now.scene;
         let ([first, last], fps) = (scene.frames(), scene.fps().max(1e-3));
@@ -422,7 +424,7 @@ impl Inside {
         match of {
             Of::Node(id, node, _) => Some(("node", id.clone(), node.action().cloned())),
             Of::Object(id, object) | Of::Rule(id, object, _) => Some(("object", id.clone(), object.action().cloned())),
-            Of::Scene(_) => None,
+            Of::Scene(_) | Of::Custom(..) | Of::Addon(_) => None,
         }
     }
 }

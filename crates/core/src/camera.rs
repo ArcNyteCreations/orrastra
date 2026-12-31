@@ -112,6 +112,16 @@ impl Camera {
         }
     }
 
+    /// How wide this part of half the picture's height is along a [`Camera::ray`]: where it starts, and so much more for each
+    /// meter.
+    pub fn wide(&self, part: f64) -> [f64; 2] {
+        if self.flat {
+            [part * self.half(), 0.0]
+        } else {
+            [0.0, part * self.spread]
+        }
+    }
+
     /// Looks from this side, in degrees, without perspective.
     pub fn from(&mut self, turn: f64, tilt: f64) {
         (self.turn, self.tilt, self.roll) = (turn.to_radians(), tilt.to_radians(), 0.0);
@@ -304,9 +314,10 @@ impl Camera {
         let number = |name| all.get(name).and_then(Value::number).filter(|x: &f64| x.is_finite());
         let is = |name| all.get(name) == Some(&Value::Bool(true));
         let target = all.get("target")?.numbers()?;
+        let distance = number("distance").filter(|d| (1e-5..=1e8).contains(d))?;
         Some(Camera {
-            target: target.iter().all(|x| x.is_finite()).then_some(target)?,
-            distance: number("distance")?.clamp(1e-5, 1e8),
+            target: target.iter().all(|x| x.abs() < 1e9).then_some(target)?,
+            distance,
             turn: close(number("yaw")? - std::f64::consts::PI, 0.0),
             tilt: close(number("pitch")?, 0.0),
             roll: number("roll").unwrap_or(0.0),

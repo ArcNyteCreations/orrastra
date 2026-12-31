@@ -60,14 +60,35 @@ those the window has read, are sent to a worker to be dropped.
 - **Numbers** are written as Python writes them. Only one that would come out differently keeps its text.
 - **Our own format, `.orrastra`, counts from 1.** Each change of format brings a step that converts the one before (`scene/steps/`). Formats 67 to 69 of the old app are opened, turned into that app's newest and then into ours; the test compares
   every node with that app's own conversion (`tests/old-app/answers/scenes`) and every object's place with where it had it (`answers/objects`). An old file is never written to: saving makes a new one beside it.
-- **A file from a newer Orrastra** opens with what we know, says so, and is not saved over without asking.
-- **Saving** writes beside the file, forces it to the disk, then swaps it in, and keeps the one before as `.orrastra1`, as the old app does.
+- **A file from a newer Orrastra** opens with what we know, says so in a bar, and is never saved over: Save asks for another name.
 - `State` = the scene, what is picked, and which version is on disk. **Undo** is a list of states with names, so it brings back what was picked too. The
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
   Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
 - A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. It knows whether a person or a script made it.
-- Settings that hold big text in old files (strokes, parts) stay as shared text with their hash beside them; nothing copies them. Their own store comes in stage 2.
+- Settings that hold big text in old files (strokes, parts) stay as shared text; nothing copies them. On disk they lie in packs, see below.
+
+## Scene files
+
+All of it is in `crates/scene` and runs in jobs. The commands are in `core/commands/files.rs`, what opens over the window in `window/files.rs`.
+
+- **`shot.orrastra` is JSON; big data lies in packs beside it,** in `shot.orrastra.data`. A text of more than 64 KB goes there and the file names it by its sum (`scene/data.rs`). A save writes
+  only what is not there yet. A piece that is missing stays named, so putting the folder back is all it takes. *Clean Up* takes out what neither the scene nor a kept file names; nothing does so by itself.
+  A save and *Clean Up* hold a lock in that folder, because another Orrastra can have the same scene.
+- **Saving is whole or not at all** (`scene/files.rs`): packs first, then the file beside the old one, forced to the disk, swapped in. A test stops it at each step. The ones before are kept, `shot.orrastra1` the newest (a preference says how many), and an original of an older format for good, as
+  `shot.format1.orrastra`. A file that another program holds is tried again for a while. Saves are done one after the other, and the scene has its new name only once the file is there.
+- **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
+  full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
+  **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
+  A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
+- **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
+  **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes when nobody was asked. The window lists all of them with
+  ticks first, and a script names them in the command's `files`. When a new type of node reads files, its setting goes into `READS`.
+- **A piece of a scene** (`scene/piece.rs`) is some objects with all they need: nodes, wires, collections, keys, outside files. Copy, paste and *Bring In from Scene* are this one thing. What comes in gets new ids, and all in the piece that pointed at the old ones
+  points at the new ones, in expressions too. What was left behind is said.
+- **`window` in the file** has how the scene was looked at: the camera, the frame, what is picked, rows of the scene list. Panels belong to the person, not to the scene. A window tells it with `Desk::keep`; it is no change and nothing to undo. A camera that no picture can come of is not taken: the view
+  then shows everything. **`info`** has when the scene was made and saved, with how many objects. Never whose PC it was.
+- **The person's own folders** (`core/folders.rs`, `core/home.rs`) have the scene that New starts with and the list of recent files. A test has none unless it asks for them.
 
 ## Objects
 
@@ -78,7 +99,8 @@ can show one node, each with its own place and origin.
   delta added to the location and coming over rotation and scale. `kept` is the parent's inverse from the moment of parenting. `slant` holds what a rotation and a scale can't, such as what is left after unparenting from an unevenly scaled parent; nearly always there is none. It sits
   inside the location, so the location is always where the origin stands. Numbers are 64-bit, in meters and degrees, and stay as they were typed, also past 360 degrees and in the rotation's own mode.
 - **An origin is set once and stays.** Set Origin changes origin and location (and, for turned axes, the rotation), never the shape, and only this object. What changes a parent's origin works the children's `kept` out anew. Nothing moves on screen.
-- **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, or as a step for a turn with an even scale. What it can't take in yet it refuses, and says why; with several objects it does all or none. On a shape that others show too it refuses unless
+- **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
+- **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.
 - **Everything has an id, and its name is a label.** Ids of objects, nodes and collections never change, and everything points at ids. In an old file the old name is the id, so what we don't understand still points right after a rename. A new id is 128 bits of chance as `~` and 26 letters, which no old name can be. It is drawn
   before the command and handed to it as the input `new`; the ids of whatever else the command makes follow from it. So a command that is written down makes the same ids again. People and scripts may give a label wherever an object is asked for. Labels are unique, `Cube.001`.
@@ -86,7 +108,7 @@ can show one node, each with its own place and origin.
   object is what the old app took: the middle of its box, worked out once and written down.
 - **Where a scale is zero** the object isn't seen or hit, nothing divides by it, and Apply and parenting to it are refused. A negative one mirrors.
 - **The view draws a shape once and places it by a matrix.** Rays go through the shape's own space, so uneven and negative scales need nothing special. An object without a shape is an empty: a few lines over the picture.
-- **Triangles** (`view/mesh.rs`) are a second sort of body: the faces of a geometry, today flat and without colors of their own. The card draws one mesh in all its places with one call, and a tree of boxes finds the triangle under a ray.
+- **Meshes** (`view/mesh.rs`) are a second sort of body: triangles, lines or dots, without colors of their own today. The card draws one mesh in all its places with one call, and a tree of boxes finds what is under a ray.
 - **What is picked** is a list of objects in the order they were picked, and the active one, which other tools go by. The nodes picked in the node editor are a list of their own. Picking is no undo step and has a short history of its own; undo puts back what was picked when the change was made.
 
 ## Keys, time and constraints
@@ -149,6 +171,19 @@ can show one node, each with its own place and origin.
   possible, and the view marks it.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
 
+## Points, curves and copies
+
+- **A geometry** (`geometry::Geometry`) has points, corners, faces and itself as rows of columns. A face is closed; a curve is the same but open. Named groups are columns of yes and no, and names are columns of text.
+- **Copies are points.** A geometry has a list of things, and the attribute `instance` of a point says for which of them it stands, `axes_x`, `axes_y`, `axes_z` how it is turned and sized: the old app's names. So what moves, sorts or deletes points does it to copies, a million copies cost a million points, and copies of copies work. A node that
+  asks for its input with `Call::geometry` gets them as points and faces of their own; one that knows copies asks with `Call::with_copies`.
+- **Ids of copies.** A scattered point's id comes from the seed and its number, a copy keeps the id of its point, and it stays through deleting, sorting and moving. A change made to one copy by hand is to hang on that id. The old Scatter deals all places anew when its count changes; so does ours, to give the same answers.
+- **Chance** is NumPy's generator (`geometry/random.rs`), number for number, checked against what the old app drew. For many rows each block jumps to its own place in the row of numbers.
+- **What is lost keeps its places.** An input whose name is `things` (`Socket::keeps_places`) gives what stands in places that something else made. When the node behind it is deleted, its wire stays and notes what it was called; when that node fails or is not here yet, the engine says so to the node after it (`Data::Lost`). A box
+  stands in each place then, and the view writes the name beside the first. The next wire into that input takes the lost one's turn, so everything stands as before; *Disconnect* lets go of it.
+- **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
+  one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
+- **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
+
 ## Memory and disk
 
 - **One budget for memory** (`store::Budget`), half of the PC's until the person sets another (`memory_limit`, a preference as `disk_limit` and `undo_memory`). A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
@@ -167,6 +202,20 @@ can show one node, each with its own place and origin.
   pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
 - **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
 - **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
+## Shapes
+
+- **A shape is a recipe** (`field::Shape`): solids, sweeps, smooth surfaces, joins of joins with their seams, and changes of a whole shape (offset, shell, mirror, copies, bends, reliefs, any matrix). It never changes, and what two shapes have in common is there once. There can be any number of steps, one after
+  the other or in each other: a test asks one of 10,000. What stops is only the question, in words, when a shape is made of itself so often in one place that an answer would take minutes.
+- **A `Gauge` answers questions about it,** in 64 bits: how far, where a ray meets it, whose surface that is. It is made once and shared; each thread asks through a `Probe` of its own.
+- **A distance is never more than the true one,** so no ray jumps through a wall. A bend or a seam makes the plain value wrong in both directions. So the gauge also knows between which values everything within a ball lies, and takes the largest ball that the surface surely stays out of. A box that surely holds the shape helps from far away. Where a tube turns sharply its outline goes around the stop, so no notch is left there.
+  `field/tests/gauge.rs` puts together thousands of chance shapes out of nearly everything there is, and looks for a place on the other side of the surface that is nearer than the distance.
+- **One tolerance.** Two surfaces are the same when they are less than 1e-9 of the shape's size apart: that is where a ray stops, for clicks, measuring and meshes alike. A hull of 200 m with a groove of 2 mm, or a screw of 2 mm, is as exact as a cube of one meter, also 5 km from the middle. The card works in 32 bits around the middle of each solid piece: 0.01 mm at 100 m.
+- **A face has a name that lasts** (`field::Face`): the id of the node that made it, which of its solids, which side, and which copy. A side is `+x` to `-z`, `wall` for a round one, or `s` and the id of the point of the outline where it starts; a point is `[x, y]` or `[x, y, "id"]`, and one without an id goes by its number, as in old files. A copy's name comes from the
+  id of the step that copied it and its number there. So a bevel, paint, a bone's weight or a joint hangs on a face and a place in that solid's own axes, and stays there when steps, copies or points are added elsewhere. An edge is its two faces.
+- **What the card can't draw as a recipe gets a mesh** (`view/making.rs` says which, `view/surfaces.rs` makes them), until stage 3 draws recipes in full. The card draws solids, round ones, tubes, their copies, and joins with sharp, round and chamfered seams, up to 128 steps in one piece. All else goes through a mesh: at once a rough one of 32 cells
+  along the longest side, 128 when the hand lets go, up to 320 when something small is in it. **A detail smaller than a 320th of such a shape can be missing in the picture**, never in a click, which asks the shape itself. Of a shape without an end 50 m to each side are shown.
+- **A mesh** (`field/mesh.rs`) has one point in each cell that the surface goes through, put where the faces around it meet, so edges and corners stay sharp. Shape to Mesh is the same.
+- **Filters** (fillet, chamfer, smooth and the like of a finished shape) keep distances in tiles, only near the surface, because no formula describes them.
 
 ## When a result is "the same"
 
@@ -275,8 +324,17 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
 - **A script works on one version.** What it reads doesn't shift under it, its commands build on that version, and the
   whole script is put in as one swap and one undo step.
 - **Questions take many things at once**, so a script that looks at every node asks once, not 5,032 times. One call takes about 70 microseconds.
-- **Big data** (points, fields, pictures) goes through shared memory, not the pipe. Comes with the first node that has some.
-- One process for each add-on and for AI-written scripts later, so none can take down another.
+- **Big data** (the columns of a result) goes through shared memory, not the pipe: a file in memory that Python can only read. 10 million points take about 0.04 s. It goes back through a command.
+- **When someone changed the scene meanwhile**, what the script asked for is done again on the newer one. Its questions are asked again too: when an answer is another one, the script fails and says so.
+- A script can also open, save and undo. Those wait until they are done. A saved file stays when the script fails, and the output says so.
+- **Limits**: memory (8 GB, the person can change it), 2 million uses of tools a script, 64 MB a message. The newest 5,000 lines of output are kept, each up to 12,000 letters. All end with a plain sentence.
+- **One process for each add-on**, and one for scripts, so none can take down another. How to write one: [ADDONS.md](ADDONS.md).
+- **What an add-on brings is data**: its tools, settings and panels are read from `addon.json` without running it, and the window draws them with its own fields. Turned off, all of it is gone at once. What it kept in a scene stays, under `addons`, whether it is there or not.
+- **Nothing in a scene runs by itself.** A script kept in a scene waits for the person's yes, which counts for that very text on this computer (`local/scripts.json`).
+- **Scripts being typed** are written to the person's folder 0.3 s after a change, by a thread of their own. Each running Orrastra has a folder that stays locked; one whose lock is free is of a crash, and its scripts come back.
+- A start reads the add-ons, opens the file it was given, and runs the start scripts on that, in this order. When one was cut off, nothing runs by
+  itself in the next. It shows the add-ons all the same, so that the one at fault can be turned off.
+- `orrastra-run` is the same `core` without a window.
 
 ## Drawing
 
@@ -306,8 +364,9 @@ runs as a child process, plain CPython shipped beside the app, that sees the sce
   is right before the eye, and on by the size of the scene where nothing is.
 - **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
   middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
-  goes into the scene's file as `look` whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
+  goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
+- **How the mouse, the keys and a 3D mouse move a view is the person's** (`core::Navigation`), read from the preferences, section *Navigation*. A command in the menus that switches one of them changes the preference.
 - **The mouse goes on past the window's edge** while something asks for it (`Asks::endless`): `app::Hands` puts it at the other side and counts on. Never for a pen.
 - **Pens and fingers become a mouse by Windows itself**, which gets the messages back that winit would keep (`app/devices.rs`). A 3D mouse is read
   raw, without its maker's driver. Both on Windows only.

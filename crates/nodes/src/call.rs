@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
-use orrastra_field::{Shape, ShapeKind};
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{NodeKind, Time, Value};
+use orrastra_scene::{Name, NodeKind, Time, Value, outside};
 
-use crate::Data;
-use crate::Upstream;
+use crate::values::{identity, taken_apart};
+use crate::{Data, Matrix, Upstream};
 
 /// How a type of node is worked out.
 pub struct NodeCode {
@@ -25,6 +27,12 @@ pub struct NodeCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Time,
+    /// Its own id: a shape says who made each of its faces.
+    Id,
+    /// Only when this setting isn't 0: how fast something moves.
+    TimeUnless0(&'static str),
+    /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
+    File(&'static str),
 }
 
 /// How much a node holds and how long it may take.
@@ -52,6 +60,10 @@ pub struct Call<'a> {
     /// The input, and what comes in there. Several with the same for one that takes several wires.
     pub(crate) inputs: &'a [(usize, Data)],
     pub(crate) time: Option<Time>,
+    pub(crate) id: Option<&'a Name>,
+    pub(crate) frame: f64,
+    /// The settings that name files, and where those are at this moment.
+    pub(crate) files: &'a [(&'static str, String)],
     pub(crate) upstream: Option<Upstream<'a>>,
 }
 
@@ -82,6 +94,28 @@ impl Call<'_> {
         self.time.expect("its code says it reads the time")
     }
 
+    /// Its own id, for a type that says it reads it.
+    pub fn id(&self) -> &Name {
+        self.id.expect("its code says it reads its id")
+    }
+
+    /// The seconds, or 0 for a type that doesn't read them now.
+    pub fn seconds(&self) -> f64 {
+        self.time.map_or(0.0, Time::seconds)
+    }
+
+    /// Where the file is that a setting names, for a type that says it reads it.
+    pub fn file(&self, setting: &str) -> Result<PathBuf> {
+        let file = self.files.iter().find(|(s, _)| *s == setting);
+        there(&file.expect("its code says it reads this file").1)
+    }
+
+    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name.
+    pub fn file_named(&self, name: &str) -> Result<PathBuf> {
+        ensure!(!self.files.is_empty(), "This type of node reads no files");
+        there(&outside::at_frame(name.trim(), self.frame))
+    }
+
     /// The graph before it, for a type that has it worked out itself.
     pub fn upstream(&self) -> &Upstream<'_> {
         self.upstream.as_ref().expect("its code says it works that out itself")
@@ -95,10 +129,21 @@ impl Call<'_> {
         here.map(|(_, data)| data).filter(|data| !matches!(data, Data::Nothing))
     }
 
-    /// A value that is wired in, as this kind.
+    /// A value that is wired in, as this kind. A matrix is no number: only its rotation can be used as one.
     pub fn wired(&self, input: &str, kind: ValueKind) -> Option<Formula> {
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) if kind == ValueKind::Rotation => Some(taken_apart(matrix)[1].clone()),
+            _ => self.any(input).map(|formula| formula.to(kind)),
+        }
+    }
+
+    /// A value that is wired in, of whatever kind.
+    pub fn any(&self, input: &str) -> Option<Formula> {
         self.all(input).find_map(|data| match data {
-            Data::Value(formula) => Some(formula.to(kind)),
+            Data::Value(formula) => Some(formula.clone()),
+            Data::Matrix(_) => Some(Formula::wrong(
+                "A matrix can't be used as a number or vector; take it apart first",
+            )),
             _ => None,
         })
     }
@@ -109,22 +154,102 @@ impl Call<'_> {
         wired.unwrap_or_else(|| Formula::number(self.number(id)))
     }
 
+    pub fn whole(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Whole);
+        wired.unwrap_or_else(|| Formula::fixed(&[self.number(id)], ValueKind::Whole))
+    }
+
+    pub fn yes(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Yes);
+        wired.unwrap_or_else(|| Formula::yes(self.on(id)))
+    }
+
     /// The vector that is wired in, else the setting of the same name.
     pub fn vector(&self, id: &str) -> Formula {
         let wired = self.wired(id, ValueKind::Vector);
         wired.unwrap_or_else(|| Formula::vector(self.numbers(id)))
     }
 
-    pub fn geometries(&self, input: &str) -> impl Iterator<Item = &Geometry> {
+    pub fn color(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Color);
+        wired.unwrap_or_else(|| Formula::fixed(&self.numbers::<3>(id), ValueKind::Color))
+    }
+
+    /// The vector that is wired in, else where each row is.
+    pub fn place(&self, id: &str) -> Formula {
+        self.wired(id, ValueKind::Vector).unwrap_or_else(Formula::place)
+    }
+
+    /// An angle in radians. Settings have degrees, wires radians, as in Blender.
+    pub fn angle(&self, id: &str) -> Formula {
+        let wired = self.wired(id, ValueKind::Number);
+        wired.unwrap_or_else(|| Formula::number(self.number(id).to_radians()))
+    }
+
+    /// The rotation that is wired in, else the setting with its three angles.
+    pub fn turn(&self, id: &str) -> Formula {
+        self.wired(id, ValueKind::Rotation).unwrap_or_else(|| {
+            let half = self.numbers::<3>(id).map(|x| x.to_radians() * 0.5);
+            let ([x, y, z], [a, b, c]) = (half.map(libm::sin), half.map(libm::cos));
+            let all = [
+                a * b * c + x * y * z,
+                x * b * c - a * y * z,
+                a * y * c + x * b * z,
+                a * b * z - x * y * c,
+            ];
+            Formula::fixed(&all, ValueKind::Rotation)
+        })
+    }
+
+    /// The matrix that is wired in, else one that changes nothing.
+    pub fn matrix(&self, input: &str) -> Result<Box<Matrix>> {
+        match self.all(input).next() {
+            Some(Data::Matrix(matrix)) => Ok(matrix.clone()),
+            Some(_) => bail!("{input} takes a matrix"),
+            None => Ok(Box::new(identity())),
+        }
+    }
+
+    /// All texts that come into an input.
+    pub fn texts(&self, input: &str) -> impl Iterator<Item = &Arc<str>> {
         self.all(input).filter_map(|data| match data {
-            Data::Geometry(geometry) => Some(&**geometry),
+            Data::Text(text) => Some(text),
             _ => None,
         })
     }
 
-    pub fn geometry(&self, input: &str) -> Result<&Geometry> {
+    /// The text that is wired in, else the setting of the same name.
+    pub fn text(&self, id: &str) -> Arc<str> {
+        let wired = self.all(id).find_map(|data| match data {
+            Data::Text(text) => Some(text.clone()),
+            _ => None,
+        });
+        wired.unwrap_or_else(|| self.word(id).into())
+    }
+
+    /// All geometries that come into an input, their copies as they are.
+    pub fn geometries(&self, input: &str) -> impl Iterator<Item = &Arc<Geometry>> {
+        self.all(input).filter_map(|data| match data {
+            Data::Geometry(geometry) => Some(geometry),
+            _ => None,
+        })
+    }
+
+    /// What comes in there, its copies as they are: for a node that goes by points, or knows copies.
+    pub fn with_copies(&self, input: &str) -> Result<&Geometry> {
         let found = self.geometries(input).next();
-        found.ok_or_else(|| anyhow!("Nothing is wired into {input}"))
+        found
+            .map(|geometry| &**geometry)
+            .ok_or_else(|| anyhow!("Nothing is wired into {input}"))
+    }
+
+    /// What comes in there, with copies made real.
+    pub fn geometry(&self, input: &str) -> Result<Cow<'_, Geometry>> {
+        let found = self.with_copies(input)?;
+        Ok(match found.may_have_copies() {
+            true => Cow::Owned(found.real(self.bench)?),
+            false => Cow::Borrowed(found),
+        })
     }
 
     pub fn shapes(&self, input: &str) -> impl Iterator<Item = &Arc<Shape>> {
@@ -140,6 +265,16 @@ impl Call<'_> {
     }
 }
 
+fn there(path: &str) -> Result<PathBuf> {
+    ensure!(!path.is_empty(), "No file is chosen");
+    ensure!(outside::is_full(path), "Where is {path}? Give the whole path");
+    if let Some(server) = outside::waits(path) {
+        bail!("{path} is on the server {server}, which is not looked at yet. File, Outside Files asks about it");
+    }
+    ensure!(Path::new(path).is_file(), "The file {path} is missing");
+    Ok(path.into())
+}
+
 /// What a muted node gives: for each output, the first input that carries the same.
 pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
     let outputs = call.kind.outputs.iter().map(|out| {
@@ -149,7 +284,7 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
             match all[..] {
                 [] => continue,
                 [Data::Geometry(_), _, ..] => {
-                    let all: Vec<Geometry> = call.geometries(&input.id).cloned().collect();
+                    let all: Vec<Geometry> = call.geometries(&input.id).map(|g| (**g).clone()).collect();
                     return Ok(Geometry::joined(call.bench, &all)?.into());
                 }
                 [first, ..] => return Ok(first.clone()),
@@ -168,20 +303,19 @@ pub(crate) fn muted(call: &Call) -> Result<Vec<Data>> {
 pub(crate) static SKIPPED: NodeCode = NodeCode {
     of: "",
     version: 0,
-    reads: &[],
+    reads: &[Reads::Id],
     sort: Sort::Quick,
     work: |call| {
         let first = call.kind.inputs.iter().find_map(|i| call.shapes(&i.id).next());
         let kind = match first.cloned() {
-            Some(of) => ShapeKind::Placed {
-                at: [0.0; 3],
-                degrees: [0.0; 3],
-                size: 1.0,
-                of,
-            },
+            Some(of) => ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), of),
             None => ShapeKind::Unknown,
         };
-        let shape = Data::Field(Shape::new(kind, true));
+        let shape = Data::Field(Arc::new(Shape {
+            kind,
+            by: call.id().clone(),
+            partly: true,
+        }));
         Ok(vec![shape; call.kind.outputs.len()])
     },
 };

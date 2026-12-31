@@ -5,12 +5,14 @@ mod works;
 
 use std::collections::HashSet;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use orrastra_geometry::{Domain, Formula};
-use orrastra_nodes::{NodeCode, Sort, Want, Wrong};
+use orrastra_geometry::{Column, Domain, Formula};
+use orrastra_nodes::{Data, NodeCode, Sort, Want, Wrong};
 use orrastra_scene::Scene;
 use orrastra_store::{Budget, Drive, Store};
 
@@ -45,7 +47,7 @@ macro_rules! slow {
                 work: |call| {
                     let geometry = call.geometry("geometry")?;
                     geometry.blocks().try_for_each(|block| block.read().map(drop))?;
-                    Ok(vec![geometry.clone().into()])
+                    Ok(vec![geometry.into_owned().into()])
                 },
             },
         ];
@@ -152,6 +154,75 @@ fn a_heavy_scene_is_there_again() {
     assert!(MADE.load(Ordering::Relaxed) > 1, "nobody noticed");
 }
 
+/// Copies, groups, text, and geometry by name: whatever a result has is there the next time.
+#[test]
+fn nothing_of_a_result_is_left_out() {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    static CODES: &[NodeCode] = &[NodeCode {
+        of: "attribute_create",
+        version: 1,
+        reads: &[],
+        sort: Sort::Rows,
+        work: |call| {
+            MADE.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1100));
+            let mut geometry = call.with_copies("geometry")?.clone();
+            let cuts = geometry.points.cuts.clone();
+            let words = |rows: Range<u64>| Ok(rows.map(|i| "ab".repeat(i as usize % 7).into()).collect());
+            geometry.points.set("words", Column::texts(call.bench, &cuts, words)?);
+            let odd = Column::make(call.bench, &cuts, 1, |rows| Ok(rows.map(|i| i as u8 % 2).collect()))?;
+            geometry.points.set_group("odd", odd);
+            let all = vec![
+                ("copies".into(), geometry.clone().into()),
+                ("nothing".into(), Data::Nothing),
+                ("objects".into(), Data::Objects(geometry.into())),
+            ];
+            Ok(vec![Data::Bundle(all.into())])
+        },
+    }];
+    let folder = tempfile::tempdir().unwrap();
+    let start = || Works::in_folder(folder.path(), true, 4, 1 << 30, CODES);
+    let mut scene = Scene::new();
+    node(&mut scene, "places", "grid", [("rows", 50.into())]);
+    node(&mut scene, "box", "box_mesh", []);
+    node(&mut scene, "copies", "instance_on_points", []);
+    node(&mut scene, "slow", "attribute_create", []);
+    wire(&mut scene, "places.geometry", "copies.points");
+    wire(&mut scene, "box.geometry", "copies.things");
+    wire(&mut scene, "copies.geometry", "slow.geometry");
+    let look = |works: &Works| {
+        let results = works.work(&scene, ["slow"]);
+        let Data::Bundle(all) = &results.all[&want("slow")].data.as_ref().unwrap()[0] else {
+            panic!("no bundle")
+        };
+        let seen = |(name, data): &(Arc<str>, Data)| {
+            let (kind, geometry) = match data {
+                Data::Geometry(geometry) => ("geometry", geometry),
+                Data::Objects(geometry) => ("objects", geometry),
+                Data::Nothing => return format!("{name}: nothing"),
+                _ => panic!("another kind"),
+            };
+            let points = &geometry.points;
+            let words = points.get("words").unwrap().all_texts().unwrap();
+            let odd = points.group("odd").unwrap().all::<u8>().unwrap();
+            let names: Vec<_> = points.attributes.iter().map(|(name, _)| name).collect();
+            let ids = points.ids.all(points.many()).unwrap();
+            let copies = geometry.copies(&works.bench()).unwrap();
+            let corners = geometry.things[0].corners.many();
+            format!("{name}: {kind} {names:?} {words:?} {odd:?} {ids:?} {copies:?} {corners}")
+        };
+        all.iter().map(seen).collect::<Vec<_>>()
+    };
+    let first = start();
+    let right = look(&first);
+    until_kept(&first, &mut HashSet::new());
+    close(&first);
+    let next = start();
+    assert_eq!(look(&next), right);
+    assert_eq!(MADE.load(Ordering::Relaxed), 1, "it was worked out again");
+    close(&next);
+}
+
 /// Its corners are the same blocks for all three. Once only the one that ran into the damage was made again.
 #[test]
 fn what_several_share_is_made_again_for_all() {
@@ -189,6 +260,45 @@ fn what_several_share_is_made_again_for_all() {
     assert!(bytes_of(&next, "other") == right);
     assert!(MADE.load(Ordering::Relaxed) > 2, "nobody noticed");
     close(&next);
+}
+
+/// A node that fails goes on showing its last good result. When that is lost on the disk, nothing can make it again: it is
+/// no longer shown, where once whoever read it was told again and again that it would come.
+#[test]
+fn a_last_good_result_that_is_lost_is_no_longer_shown() {
+    let works = Works::new(3, 4 << 20, &[]);
+    let mut scene = Scene::new();
+    node(
+        &mut scene,
+        "made",
+        "grid",
+        [("rows", 1000.into()), ("columns", 1000.into())],
+    );
+    assert!(works.work(&scene, ["made"]).wrong.is_empty());
+    node(&mut scene, "made", "shape_sort", []); // nothing is wired into it
+    let results = works.work(&scene, ["made"]);
+    assert!(results.all[&want("made")].old && results.wrong.contains_key("made"));
+    for pack in files(&works.folder, "pack") {
+        let mut bytes = fs::read(&pack).unwrap();
+        bytes.iter_mut().skip(100).step_by(4096).for_each(|b| *b ^= 4);
+        fs::write(&pack, bytes).unwrap();
+    }
+    let began = Instant::now();
+    loop {
+        let results = works.wait();
+        assert!(results.wrong.contains_key("made"));
+        let Some(data) = &results.all[&want("made")].data else {
+            break;
+        };
+        let Some(orrastra_nodes::Data::Geometry(geometry)) = data.first() else {
+            panic!("it showed a grid")
+        };
+        let read = geometry.blocks().try_for_each(|block| block.read().map(drop));
+        let lost = read.expect_err("it was damaged, and more than fits in memory");
+        assert!(works.engine.mend(&lost), "{lost:#}");
+        assert!(began.elapsed() < Duration::from_secs(20), "it stays lost");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// They run at the same time, with so little memory that they count on the disk.

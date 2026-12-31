@@ -12,8 +12,10 @@ bytemuck.workspace = true
 orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-gpu = { path = "../gpu" }
+orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
+orrastra-store = { path = "../store" }
 
 [dev-dependencies]
 orrastra-core = { path = "../core" }

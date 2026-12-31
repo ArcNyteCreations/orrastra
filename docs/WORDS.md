@@ -61,20 +61,31 @@ wrong way costs a reader more than no name at all.
 | wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
 | given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
 | block, `store::Block` | Data that never changes, known by its sum | |
-| pack | A file of blocks, one after the other | |
+| pack, `store::PackFile` | A file of blocks, one after the other | A scene packed into one file to send: that is `scene::one_file` |
+| data, `scene::data` | The big texts of a scene, in packs beside its file | `nodes::Data`: what a result holds |
+| outside file, `scene::outside` | A file that a scene uses and doesn't hold. Its print (`Print`) is what it is known again by: size, date, sum | |
+| piece, `Scene::piece` | Some objects of a scene with all they need, as a scene of its own: what is copied, pasted and brought in | |
+| older version | A file of the scene from before a save, `shot.orrastra1` | A version is a state in memory |
 | budget, share, `store::Budget` | All the memory results and jobs may hold; what one job was given of it | A budget for the card, which comes with piece 21 |
 | lost, `store::Lost` | A block that was on the disk and is gone or damaged there | A lost card |
-| keep, kept | On the disk for the next time | Data beside a scene that is never deleted by itself, which comes with piece 6 |
+| keep, kept | On the disk for the next time | The data beside a scene (`scene::data`), which is never deleted by itself; older versions, which are files |
 | record | A result in a few bytes, with sums in place of its blocks | |
 | column, `geometry::Column` | One value for each row (point, corner, face), in blocks. What a person calls an attribute | |
 | formula, `geometry::Formula` | What a value wire carries: how to get a number for any row | |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
+| face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| spot, `field::Spot` | Where a solid or a copy stands in a shape: moved, turned, sized evenly | A place in the world: `scene::Matrix` |
 | work, `gpu::Work` | One batch of steps for the card, sent whole | A job |
 | turn, `gpu::Turns` | The place of a work in line. `Turns` hands out the next `Work` when the card has room | Turning the view |
+| copy, `geometry::copies::Copy` | A point that stands for a thing, turned and sized. The old app and Blender say instance; its nodes keep that word on screen | A duplicate of an object |
+| thing, `Geometry::things` | What copies are copies of | An object of the scene |
+| real | Of copies: as points and faces of their own (Blender's Realize) | |
+| lost | What is wired in but was deleted or can't be worked out. Its places stay | A lost card |
+| crowd, `view::Crowd` | All places of one mesh in one geometry, as the card gets them | The people of a crowd scene |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
 | panel, `layout::Panel` | A place in a window that shows an editor. Has an id, so what it remembers is its own | |
-| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python | The panel itself |
+| editor, `core::Editor` | What a panel shows: 3D view, objects, settings, nodes, Python, add-ons | The panel itself |
 | area, `layout::Area` | One panel, or two areas with a border between them. A window's panels are one area | A plain rectangle, which is `ui::Rect` |
 | workspace, `layout::Workspace` | Panels of the main window under a name | |
 | layout, `layout::Layout` | All workspaces and windows, and where they are | How the numbers of a buffer lie |
@@ -89,6 +100,13 @@ wrong way costs a reader more than no name at all.
 
 | Name | Is |
 | --- | --- |
+| `scene::How` | How a scene is saved: what it was opened from, how many older files are kept |
+| `scene::User` | Who uses an outside file: an object, a node, or another part of the scene |
+| `scene::outside::Looker` | Looks whether files are there, and asks no folder twice |
+| `scene::one_file::Along`, `Without` | An outside file that may come along into a packed scene; what did not |
+| `core::Home` | The person's own things on this PC: the startup scene, recent files (`Recent`) |
+| `core::Broken` | A file that could not be opened, why, and the older versions beside it |
+| `core::Copied` | What goes to the clipboard: a piece, and the names in it |
 | `scene::Places` | Where many objects stand at a moment, each parent and target worked out once |
 | `scene::Moment` | A time, and how objects and nodes are worked out for it |
 | `scene::Recipes` | What the settings of a shape's nodes mean, whichever format they are in: its box, for origins |
@@ -98,13 +116,18 @@ wrong way costs a reader more than no name at all.
 | `core::Reading` | What the panels show of the whole scene (how many objects, node cards, wires), worked out by a job for each version |
 | `core::Outliner`, `Filter` | The rows of the scene list, worked out by a job; what it shows and how it is sorted |
 | `core::Last`, `History`, `Who` | The last thing done, to adjust or repeat; the names of all steps; whether a person or a script did one |
+| `core::Python`, `Script`, `Running` | The Python for scripts, with its output; a text to run; one that runs |
+| `core::Scripts`, `Page` | The scripts that are open in the editor, kept through a crash; one of them |
+| `core::Addons`, `Addon`, `Offer` | What is installed; one of them as its folder says; a package someone is about to install |
+| `core::SceneScript`, `Allow` | A script inside a scene; the person's answer to whether it may run |
+| `core::Folders` | Where the person's own files are, and what belongs to this computer |
 | `core::WhichStep` | Which step of a shape a node is, to find the same one in another shape |
 | `core::Go` | Where in time a command sends the window: the first or last frame, some frames on, the next key |
 | `core::Preferences`, `PreferenceChange`, `Kept` | What the person chose, at one moment; one change of it; which part of the file it is in |
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |
 | `core::Look` | What belongs to the window and not to the scene: views, what commands ask of the panels. Not undone |
-| `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
+| `core::Camera`, `Navigation`, `Puck` | Where a view looks from; how the person wants the mouse, the keys and a 3D mouse to move it; the part for the 3D mouse |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
@@ -117,18 +140,24 @@ wrong way costs a reader more than no name at all.
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |
 | `nodes::NodeCode`, `Call` | How a type of node is worked out; all that its function gets |
+| `nodes::Center` | Which middle of a shape: of its volume, its skin or its points |
+| `field::Gauge`, `Probe` | A shape made ready for questions, shared; what one thread asks it with. `Owner` is whose surface is the nearest |
+| `field::Mesher`, `Meshed`, `Crossing` | Makes a mesh of a shape's surface, piece by piece; the mesh; a cell that the surface goes through |
+| `field::Tiles` | Distances near a surface that no formula describes: what a filter made |
 | `nodes::Data`, `Facts` | What runs through a wire; box and counts of it |
 | `gpu::Screen` | The window's surface: shows finished pictures |
 | `gpu::Painter` | The thread that draws, on one card after another. `News` is what it tells the window |
 | `gpu::Checker` | Counts the mistakes Vulkan's own checker finds, also when their card is gone |
 | `gpu::Compute`, `gpu::Paint` | A program for the card that works something out; one that draws triangles. `Painting` is one image being drawn into |
 | `ui::Ui` | The toolkit on the window's thread: takes `Input`, makes a `Frame` |
+| `ui::Code` | A text of many lines being written or read, with colors, line numbers and its own undo |
 | `ui::Numeric`, `Change`, `What` | What a number may be and how it is shown; what the person did to one, a color included |
 | `ui::Entry` | What typing came to: a value, or a change by one |
 | `ui::Brush` | Draws a `Frame` on the thread that draws |
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
 | `window::Spot`, `Inner` | Where a window is on the desktop; where its inside is, to carry panels from one to another |

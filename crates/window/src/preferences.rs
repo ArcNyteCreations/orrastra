@@ -218,6 +218,7 @@ impl Inside {
                     let menus: Vec<&str> = commands().iter().filter_map(|c| c.menu.map(|m| m.0)).collect();
                     let mut all: Vec<_> = commands()
                         .iter()
+                        .copied()
                         .filter(|c| c.menu.is_some())
                         .filter(|c| by_key.is_none_or(|k| chosen.keys(c).iter().any(|own| **own == *k)))
                         .filter(|c| fits(c.name, &format!("{} {}", place_of(c).unwrap_or_default(), c.words)))
@@ -362,6 +363,18 @@ impl Inside {
                 new = ui
                     .choice(me, field, &s.name, &items, at)
                     .map(|i| Value::Text(all[i].clone()));
+            }
+            Kind::Switches => {
+                let mut all = now.list().unwrap_or_default().to_vec();
+                let w = (field.w - 8.0) / 3.0;
+                for (i, name) in ["X", "Y", "Z"].into_iter().enumerate().take(all.len()) {
+                    let on = all[i] == Value::Bool(true);
+                    if ui.toggle(me.and(i), field.left(w), name, &format!("{} {name}", s.name), on) {
+                        all[i] = (!on).into();
+                        new = Some(Value::List(all.as_slice().into()));
+                    }
+                    field.left(4.0);
+                }
             }
             _ if *s.id == *"graphics_card" => new = self.card_choice(ui, me, field, now.text().unwrap_or_default()),
             _ => {
@@ -559,11 +572,7 @@ impl Inside {
         let Some(what) = self.page.catches.filter(|_| ui.is_open(id)) else {
             return self.page.catches = None;
         };
-        let held = ["Control", "Shift", "Alt", "AltGraph", "Super", "Meta"];
-        let pressed = ui
-            .keys
-            .iter()
-            .position(|k| k.key != "Escape" && !held.contains(&&*k.key));
+        let pressed = ui.keys.iter().position(|k| k.key != "Escape" && !k.is_held());
         if let Some(stroke) = pressed.map(|i| ui.keys.remove(i)) {
             ui.keys.clear();
             let key = stroke.name();
@@ -718,7 +727,8 @@ impl Inside {
     /// Takes preferences from a file, or writes them into one.
     pub fn preferences_file(&self, file: File, path: &std::path::Path) {
         let (path, desk) = (path.to_owned(), self.desk.clone());
-        let text = self.chosen.write();
+        let own = self.chosen.clone();
+        let text = own.write();
         let said = desk.clone();
         let urgency = orrastra_core::Urgency::Window;
         desk.jobs().start(
@@ -730,7 +740,7 @@ impl Inside {
                     std::fs::write(&path, text)?;
                     return Ok(None);
                 }
-                orrastra_core::import(&path).map(Some)
+                orrastra_core::import(&path, &own).map(Some)
             },
             move |did| match did {
                 Ok(None) => said.tell("Your preferences are written into the file", false),

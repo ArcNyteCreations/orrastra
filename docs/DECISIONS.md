@@ -45,13 +45,29 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **When a node's result is "the same" as the old app's** (stage 2): the limits are in DESIGN.md, and a test holds every node to them.
 - **Results are known by a key and data by its sum, both 256-bit BLAKE3** (stage 2). By chance two never meet, and it is fast enough to name every block.
 - **Sines and cosines of shapes come from `libm`** (stage 2), so a shape has the same numbers on every system. Each system's own differ in the last digit, and a key or a kept result would too.
+- **A shape that needs a mesh to be drawn shows details down to a 320th of its size** (stage 2). Finer ones took seconds and memory for a picture that stage 3 replaces. Clicks and origins ask the shape itself.
+- **A shape without an end is shown 50 m to each side of the middle** (stage 2), less for thin walls. It is still endless for cuts.
+- **A file that a node reads counts as changed the next time something asks for that node** (stage 2). Nobody watches the disk yet.
 - **What a value wire carries is a formula, not numbers** (stage 2), as in the old app and Blender. It costs a list of steps and saves a column for every node in between.
 - **Results on the disk are packs and a small log, no database** (stage 2). They are compressed with zstd at its quickest, and only when that saves a tenth: plain numbers hardly get smaller.
 - **Clearing the cache leaves 15% of the drive free, or 50 GB where that is less, but what is needed right now may use more** (stage 2), down to the last 1 GB. Stopping someone's work on a drive that is 86% full helps nobody.
 - **A lost graphics card is replaced by the painter** (stage 2), on its own thread: it lets go of everything, opens a card again and
   draws the newest picture. Something else that the driver refuses is tried once more on a new card too, because drivers don't agree on what they say after a reset; the same answer a second time within a minute, or three
   losses, end the program, so a mistake of ours can't hide behind it for long, and the person is told each time. How it works is in DESIGN.md.
+- **What is lost stands as a box in its places** (stage 2), 0.2 m high, with its name in the view. Other things keep their places and what they are. Blender drops the copies.
+- **Copies made real are a thousand million points at most** (stage 2). Past that the node says so and asks to keep them as copies, before the disk fills up.
+- **A whole number that goes through a formula has 32 bits as a number with a point** (stage 2), as in the old app: from 16.7 million on, neighbors come out the same. Row numbers of our own and ids have 64 bits.
+- **A scene is readable text, and only big data goes elsewhere** (stage 2). A small change to a scene with 1 GB of data then writes a small file, and older versions cost little.
+- **Data is never deleted by itself** (stage 2). *Clean Up* shows what nothing uses and asks. Blender drops unused things at a save, which has cost people work.
+- **A scene sent as one file is unpacked when it is opened** (stage 2), into a folder beside it, and one goes on there. Saving inside a zip would write all of it each time, and two copies of one picture would go their own ways.
+- **An older version opens without a name** (stage 2), so saving it can't take the newest one's place.
+- **Only the clipboard of Windows has our own format** (stage 2), with names as text beside it for other programs. Elsewhere the text is the piece itself, because our crate for it knows only text.
+- **What is pasted stands where it stood** (stage 2), as in Blender, and goes into the active collection.
 - **One work for the card takes less than a minute** (stage 2): one that takes longer counts as a lost card. Long work for the card is handed over in pieces.
+- **The person's scripts and add-ons are not shut in.** Python can't be: what an add-on says it uses is checked by an audit hook, which finds mistakes and stops nobody who means harm. The window says so before one is
+  installed. What an AI writes gets a real wall (piece 13, second part).
+- **Trust hangs on a script's text, not on a folder.** So there are no trusted folders, and no exceptions to them.
+- **Names of tools and inputs stay.** `core/tests/names.txt` lists them, and the test fails when one goes. One that has to change keeps an old name that still works.
 - **The layout of panels and windows belongs to the person at a PC, not to the scene** (stage 2), unlike Blender: opening someone else's scene moves nobody's panels, and it depends on the screens that are there.
 - **Closing the last panel of a kind in the main window hides it in its place** (stage 2), so N, Shift+F3 and Shift+F4 bring it back where it was.
 - **A number that has keys and is changed gets a key at this frame** (stage 2), whether it was typed, dragged or set by a tool. In Blender that is a switch, and without it the change is gone at the next frame. A setting without keys never gets one by itself.
@@ -96,8 +112,7 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
 - **What people make on the card** (materials from nodes, formulas, shape recipes): run as data by fixed programs, or does Slang ship and make programs of them? The first
   never waits, the second draws faster. Decided with the picture engine, measured. Until then: as data.
-- **Limits for scripts** (before AI writes scripts): none yet on memory, on the length of a printed line and on how much a script may ask for. On Windows a memory
-  limit goes into the job object that already ends the process with the app (`family.rs`).
 - **How "the same" is judged for pictures against the old app's** (stage 3).
+- **A picture of a million copies on the software driver takes seconds**, and what it takes on a real card is not measured. Copies far away are drawn in full; simpler ones come with huge scenes (piece 21).
 - **Whether a node that a person stopped starts again by itself** (stage 2). Now it does at the next change anywhere in the scene, like one that a full disk stopped. It could wait until
   something it hangs on changes, or until it is asked for. For the owner to feel in the build.

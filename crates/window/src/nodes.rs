@@ -8,12 +8,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_core::{CARD_WIDTH, Editor, Job, LINE, NodeCard, Reading, SPREAD, Seen};
 use orrastra_nodes::Wrong;
-use orrastra_scene::{Name, Socket, Value, kind};
+use orrastra_scene::{Name, Socket, Value, is_id, kind};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Sheet, Ui, rect, theme as t};
 
 use crate::panels::LEAD;
-use crate::{Inside, Worked, is_id};
+use crate::{Inside, Worked};
 
 const TITLE: f32 = LINE + 4.0;
 const WORDS: f32 = 0.5; // smaller than this, words can't be read
@@ -563,7 +563,7 @@ impl Inside {
             && moved != [0.0; 2]
         {
             *by = [by[0] + moved[0] / zoom, by[1] + moved[1] / zoom];
-            *went |= (by[0] * zoom).hypot(by[1] * zoom) > 3.0;
+            *went |= (by[0] * zoom).hypot(by[1] * zoom) > self.look.navigation.drags;
             if *went {
                 let to = [0, 1].map(|i| f64::from((by[i] / SPREAD[i]).round()));
                 self.desk.ask(orrastra_core::Ask {
@@ -616,7 +616,7 @@ impl Inside {
                     let b = r.both(&p);
                     b.w > 0.0 && b.h > 0.0
                 };
-                let found: Vec<Name> = if r.w * zoom > 3.0 || r.h * zoom > 3.0 {
+                let found: Vec<Name> = if r.w.max(r.h) * zoom > self.look.navigation.drags {
                     reading.cards.iter().filter(inside).map(|c| c.name.clone()).collect()
                 } else {
                     vec![]

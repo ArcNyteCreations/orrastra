@@ -300,6 +300,16 @@ impl Engine {
         }
     }
 
+    /// Stands for all that a node's result comes from. The same key: the same result. Nothing is worked out for it.
+    pub fn key(&self, scene: &Scene, time: Time, node: &Name) -> Key {
+        let within = Within {
+            scene: scene.clone(),
+            time,
+            given: Arc::default(),
+        };
+        Plan::new(&self.0.codes, within).spec(node).key
+    }
+
     /// Another number means that [`Engine::results`] has something new for somebody. Takes no time.
     pub fn number(&self) -> u64 {
         self.0.number.load(Ordering::Acquire)
@@ -308,6 +318,14 @@ impl Engine {
     /// The newest there is for someone. Goes through all they want, so for jobs.
     pub fn results(&self, who: &str) -> Arc<Results> {
         self.state().results(who)
+    }
+
+    /// What a job needs to work on results.
+    pub fn bench(&self, job: &Arc<Job>) -> Bench {
+        Bench {
+            job: job.clone(),
+            store: self.0.store.clone(),
+        }
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
@@ -392,10 +410,7 @@ impl Engine {
 
     /// Does some of the quick nodes, then lets others have the thread.
     fn quick(&self, job: &Arc<Job>) {
-        let bench = Bench {
-            job: job.clone(),
-            store: self.0.store.clone(),
-        };
+        let bench = self.bench(job);
         let mut batch = vec![];
         {
             let mut state = self.state();
@@ -440,10 +455,7 @@ impl Engine {
         let work = move |job: &Arc<Job>| {
             let mut ends = ends;
             ends.began = Instant::now();
-            let bench = Bench {
-                job: job.clone(),
-                store: ends.engine.0.store.clone(),
-            };
+            let bench = ends.engine.bench(job);
             let did = match kept {
                 true => kept::read(&bench.store, &ends.key).map_err(|_| Broke::Again(Again::Gone)),
                 false => inputs.and_then(|inputs| {
@@ -495,8 +507,13 @@ impl Engine {
             return false;
         };
         let mut state = self.state();
-        state.again(None, why);
+        let whos = state.again(None, why);
         self.go_on(&mut state);
+        let news = state.news(whos);
+        drop(state);
+        if news {
+            self.tell();
+        }
         true
     }
 
@@ -534,6 +551,9 @@ impl Engine {
                 settings,
                 muted: is_muted,
                 time,
+                id,
+                frame,
+                files,
                 within,
             } => {
                 let upstream = within.as_deref().map(|within| Upstream {
@@ -550,6 +570,9 @@ impl Engine {
                     settings,
                     inputs: &come,
                     time: *time,
+                    id: id.as_ref(),
+                    frame: *frame,
+                    files,
                     upstream,
                 };
                 let needs = match code.sort {
@@ -564,12 +587,13 @@ impl Engine {
 }
 
 fn facts(data: &Data, bench: &Bench) -> anyhow::Result<Data> {
-    let Data::Geometry(geometry) = data else {
+    let (Data::Geometry(geometry) | Data::Objects(geometry)) = data else {
         return Ok(Data::Nothing);
     };
     let many = |domain| geometry.rows(domain).many();
     Ok(Data::Facts(Facts {
         points: many(Domain::Point),
+        copies: geometry.copied(bench)?.many(),
         corners: many(Domain::Corner),
         faces: many(Domain::Face),
         bounds: geometry.bounds(bench)?,
@@ -687,10 +711,18 @@ impl State {
         wants: Vec<(Want, Arc<Spec>)>,
         plan: Plan,
     ) -> (Vec<Round>, Vec<Arc<Job>>) {
+        let mut gone = HashSet::new();
         for key in std::mem::take(&mut self.outside) {
             if let Some(made) = self.made.remove(&key) {
                 self.uncount(&made.data);
+                gone.insert(key);
             }
+        }
+        if !gone.is_empty() {
+            // for everybody who wants them, not only for the one who asks now
+            let nowhere = |s: &&Arc<Spec>| !self.made.contains_key(&s.key) && !self.tasks.contains_key(&s.key);
+            let wanted = self.wanted().filter(nowhere).cloned().collect();
+            self.wait_again(None, &gone, wanted);
         }
         let number = self.next();
         let (needs, hurry) = self.need(wants.iter().map(|(_, s)| s.clone()).collect(), urgency);
@@ -855,10 +887,21 @@ impl State {
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let made = spec.inputs.iter().map(|(_, from, _)| match self.made.get(&from.key) {
-            Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-            _ => Err(Broke::Before),
-        });
+        let keeps_places = |into: usize| match &spec.how {
+            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            _ => false,
+        };
+        let made = spec
+            .inputs
+            .iter()
+            .map(|(into, from, out)| match self.made.get(&from.key) {
+                Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
+                // not when it is to be tried again
+                Some(_) if keeps_places(*into) && !self.outside.contains(&from.key) => {
+                    Ok(vec![Data::Lost(from.title.clone()); out + 1].into())
+                }
+                _ => Err(Broke::Before),
+            });
         made.collect()
     }
 
@@ -879,7 +922,7 @@ impl State {
             Some(Err(Broke::Again(why))) => {
                 if mine {
                     let task = self.tasks.remove(&key).expect("it is there");
-                    self.again(Some(task), why);
+                    return self.again(Some(task), why);
                 }
                 return vec![];
             }
@@ -950,9 +993,11 @@ impl State {
         whos
     }
 
-    /// Begins a task anew, with all it needs that is not there any more. Without one, what somebody wants and is lost.
-    fn again(&mut self, mut task: Option<Task>, why: Again) {
+    /// Begins a task anew, with all it needs that is not there any more. Without one, what somebody wants and is lost. Gives
+    /// who was shown something that is lost: an older result that nothing makes again is no longer shown.
+    fn again(&mut self, mut task: Option<Task>, why: Again) -> Vec<Name> {
         let mut gone = HashSet::new();
+        let mut whos = vec![];
         match (why, &mut task) {
             (Again::Gone, Some(task)) => self.store.forget(task.spec.key.bytes()),
             (Again::Room(bytes), Some(task)) => task.asks = task.asks.max(bytes),
@@ -970,17 +1015,33 @@ impl State {
                     let made = self.made.remove(key).expect("just seen");
                     self.uncount(&made.data);
                 }
+                for (name, who) in &mut self.whos {
+                    let shown = who.shown.len();
+                    let lost = |data: &[Data]| blocks(data).any(|b| b.sum() == sum || b.is_lost());
+                    who.shown.retain(|_, (.., data)| !lost(data));
+                    if who.shown.len() < shown {
+                        whos.push(name.clone());
+                    }
+                }
             }
         }
-        // others that did not begin yet and counted on what is gone
-        let counted = |task: &Task| task.job.is_none() && task.spec.waits() && !task.kept;
-        let mut others: Vec<(Key, HashSet<Key>)> = vec![];
-        let urgency = task.as_ref().map_or(Urgency::View, |task| task.urgency);
-        let mut specs: Vec<Arc<Spec>> = task.iter().map(|task| task.spec.clone()).collect();
+        let mut specs = vec![];
         if let Again::Lost(_) = why {
             let nowhere = |s: &&Arc<Spec>| !self.made.contains_key(&s.key) && !self.tasks.contains_key(&s.key);
             specs.extend(self.wanted().filter(nowhere).cloned());
         }
+        self.wait_again(task, &gone, specs);
+        whos
+    }
+
+    /// Sees that a task that begins anew, `more`, and the results that are `gone` are worked out, and that the tasks which did
+    /// not begin yet and counted on what is gone wait for it. Else such a task would find nothing where its input was.
+    fn wait_again(&mut self, task: Option<Task>, gone: &HashSet<Key>, more: Vec<Arc<Spec>>) {
+        let counted = |task: &Task| task.job.is_none() && task.spec.waits() && !task.kept;
+        let mut others: Vec<(Key, HashSet<Key>)> = vec![];
+        let urgency = task.as_ref().map_or(Urgency::View, |task| task.urgency);
+        let mut specs: Vec<Arc<Spec>> = task.iter().map(|task| task.spec.clone()).collect();
+        specs.extend(more);
         let mut waiting: HashSet<Key> = specs.iter().map(|s| s.key).collect();
         for (key, other) in self.tasks.iter().filter(|(_, task)| !gone.is_empty() && counted(task)) {
             let lost = other.spec.inputs.iter().filter(|(_, from, _)| gone.contains(&from.key));

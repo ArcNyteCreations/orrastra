@@ -136,7 +136,7 @@ impl Inside {
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
-                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid());
+                self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 if i == self.look.at {
                     self.tool_marks(ui, *area, c);
                     self.pressed_keys(ui, *area);

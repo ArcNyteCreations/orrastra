@@ -20,7 +20,6 @@ dropped, and a test fails when one is missing from it, so none is forgotten.
 
 Built in piece 1: [DESIGN.md](DESIGN.md), *Objects*. What later pieces add to it:
 
-- **Apply's general step** (piece 11). A plain solid takes a turn and any scale into its own numbers, and any shape takes a turn with an even scale. The rest is refused in words until a shape has a step that holds a full matrix. That step also takes in what is in `slant`. Origin to Center of Mass and to the median of a shape's points come with it, because both need the worked-out shape.
 - **Zero scale and uneven scale** for whoever needs a distance from outside: the smallest scale is the factor. The view follows its rays in the shape's own space and needs none.
 - **A picked thing can have a part** (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it.
 - A shape's own numbers are 32-bit around its own middle. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
@@ -55,12 +54,11 @@ A new tool that needs something of this kind changes this list first.
 
 How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
 
-- Kinds: copies (a thing and a column of places), lists, text, named groups of points or faces, columns of text (8, 10).
+- Kinds: lists (8).
 - What a type can read besides the frame: a file by its content (6), the camera, its own name.
 - Loops, groups, assets and simulations on `Sort::Upstream` (12, 20). What a node asks for at another frame has to be in its key.
-- A change to one copy, kept by its id (10). Ids of scattered rows come from the seed and the number (10).
+- A tool to change one copy by hand, kept by its id: stage 4, with the brushes. The ids it hangs on are there.
 - Levels beside a result (21). Materials with the same formulas on the card (the picture engine).
-- Geometry in the 3D view (10): until then a node that makes points or faces shows its counts and nothing in the view.
 
 ### Memory and disk
 
@@ -86,14 +84,13 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Files
 
-- **Our own format and ending: `shot.orrastra`** (since piece 1). Opening `shot.orrun` and saving writes a new file beside it and never touches the old one, so the owner goes on using both apps. The text stays JSON with unknown parts
-  kept. Formats count from 1 under our own name, so a later format of the old app can't be mistaken for ours. Every change of format brings a step that converts the one before, on plain data, in a file of its own; it gets its number when it merges, so pieces side by side don't meet there. Saved scenes of each release are kept and must open.
-- **Big data lies beside it** in `shot.orrastra.data`, in packs. A text of more than 64 KB in a setting goes there and is named by its sum. Most scenes are one file. Save writes only blocks that are not there yet, then the scene file, whole, then swaps it.
-  Older versions share the blocks, so ten of them cost little. A scene from elsewhere never runs a script by being opened.
-- **Pack Into One File** for sending: the scene, its data and the files it uses in one zip; opens the same way.
-- **Files a scene uses** (imports, sounds, characters) are kept with their path both from the scene and in full, size, date and sum. A missing one is a list with *Find*, which looks through a folder by name and sum and mends all of the same folder at once. Nothing is lost while one is missing. A scene copied without its data folder is the same case, and says so.
+Built in piece 6: [DESIGN.md](DESIGN.md), *Scene files*. What later pieces add to it:
+
+- **Every change of format brings a step** that converts the one before, on plain data, in a file of its own (`scene/steps/`). It gets its number when it merges, so pieces side by side don't meet there. A scene of each format is kept in `scene/tests/scenes` and must open.
 - **Pinned results.** A node can be told to keep its result as it is. The result is saved with the scene and used whatever the code or settings do later. *Bake* and "this old town must look exactly the same" are both this.
-- **Bring in from another scene:** objects with all they need, as a copy or a link. Copy and paste between two open Orrastras is the same thing through the clipboard.
+- **Links to other scenes** (piece 21): something brought in that follows its own file. Until then what is brought in is a copy.
+- **How many older files are kept** is one until the preferences have a number for it (piece 17), and so is whether a scene's layout is taken along.
+- **A small picture in the file** for the list of recent files needs a picture of the view without its marks (piece 7 takes one for its sessions).
 
 ### Never lose work
 
@@ -115,7 +112,9 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Scripts and AI
 
-- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that. New: **big data** (a result's columns) reaches Python as shared memory it can read, and goes back through a command. **Limits** on memory, time, output and number of calls, which the person can raise.
+Scripts and add-ons are done, see DESIGN.md. To come:
+
+- The commands stay the one way in. Each says what it does: reads, changes the scene, touches files, goes online, can't be taken back. What an AI may do goes by that.
 - **Scripts that an AI writes** run in Monty, a Python written in Rust that has no way to files, network or programs. The old app uses it already. It runs in a process of its own with limits and gets the same `app`. The person's own scripts stay in
   full Python. To try first: that `app.move(...)` works in it and that it runs on Windows. If not: our Python in a Windows app container.
 - **Outside AI** connects by MCP to a small program, `orrastra-mcp`, that ships beside the app. It speaks MCP on one side (the `rmcp` crate, pinned; both the 2026-07-28 protocol and the one before) and our own pipe on the other. The pipe is open to this user of this
@@ -153,7 +152,7 @@ shows with one made-up example each that its data can hold it.
 | 08 Light, camera, rendering | R-054 to 6 | 9 |
 | 09 Animation | none | 9 |
 | 10 Cloth, hair, simulation | none | 20, with 11 for places on a surface |
-| 11 World and breaking | W-051 to 10; W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 10, 11, 20, 21 |
+| 11 World and breaking | W-058, W-136 to 2; W-127, W-128, W-141 to 5; W-074 to 6; W-137 to 1, as O-120; W-129 to W-133, W-140 to 21 | 11, 20, 21 |
 | 12 Scripts, AI, sound | all to 13 | 9, 13 |
 | Lines added at the end of 01 to 10 | S-146, S-151 to 7; F-161, O-124 to 16; S-144, V-198, V-201 to 14; S-141, S-142, S-147, S-149, S-150, V-185 to 15; V-179, V-180 to 18; V-184 to 17; V-186 to V-192 to 12 | O-125, F-159, F-163: 6; A-149: 9; A-156: 11; T-159, T-164, T-173: 11, 20 |
 
@@ -170,14 +169,14 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 3 | Lost card | `gpu`, `view/viewer.rs`, `app` | |
 | 4 | More old answers | `tests/old-app` | |
 | 5 | Memory and disk | `store`, `jobs` | 2 |
-| 6 | Scene files | `scene` files and steps, `commands/files.rs` | 1, 2 |
+| 6 | Scene files: done, see DESIGN.md | | |
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
 | 9 | Keys, time, constraints: done, see DESIGN.md | | |
-| 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
-| 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
+| 10 | Points, curves, copies: done, see DESIGN.md | | |
+| 11 | Shapes: done, see DESIGN.md | | |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
-| 13 | Scripts and AI | `core/python.rs`, new `mcp` | 1, 2 |
+| 13 | Scripts and AI (scripts and add-ons: done) | `core/python`, new `mcp` | 1, 2 |
 | 14 | Picking and tools | `window/view.rs`, `core/tools.rs`, `commands/select.rs` | 1, 2, 3 |
 | 15 | Numbers | `ui`, `window/form.rs`, `window/side.rs` | 1 |
 | 16 | Scene list: done, see DESIGN.md | | |
@@ -216,13 +215,6 @@ numbers. Object places with parents, origins and constraints. A scene with brick
 
 Done, see DESIGN.md. The owner's bay is not measured yet.
 
-### 6. Scene files
-
-*A person can* open old scenes and save them as new ones with the old file untouched, find missing files, open an older version, bring objects in from another scene, copy and paste between two windows, and send a scene as one file.
-
-*Passes if* all old scenes open with the same data and go through save and open unchanged, unknown parts included; a scene with 1 GB of data saves a small change in under a second; stopping the program at every step of a save leaves the old or the new scene whole; a file moved with
-its folder still finds everything; a scene of a newer Orrastra is never saved over; a scene sent as one file opens on a clean PC with nothing missing.
-
 ### 7. Never lose work
 
 *A person can* pull the plug and find the work again, undo history included.
@@ -239,19 +231,10 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 
 *Passes if* all answers are the same (rule above); a million made-up texts, up to the longest and deepest allowed, each end within 10 ms with an answer or a reason; a formula over 10 million points beats the old app on the same PC.
 
-### 10. Points, curves, copies
-
-*A person can* build and scatter with these 45 nodes and see points, curves, meshes and a million copies in the view.
-
-*Passes if* all answers are the same, scatters point by point; row by row nodes do 200 million points in a budget of 512 MB; every one beats the old app's time.
 
 ### 11. Shapes
 
-*A person can* use the 45 shape, curve and surface nodes, and pick and measure what they make.
-
-`field` grows from a list of solids to a full recipe (bend, repeat, mirror, shell, joins of joins), exact where it can be. The card draws what stage 1 draws; the rest shows through a simple mesh of its surface until stage 3 draws recipes in full.
-
-*Passes if* all answers are the same; moving, turning and mirroring keep it exact; the distance never says more than the true one, so no ray can jump through a wall; the cutting test keeps its speed.
+Done, see DESIGN.md. Speed on the owner's PC is not measured yet.
 
 ### 12. Node editor
 
@@ -263,7 +246,7 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 
 *A person can* write, run and stop scripts without losing one, add add-ons and take them out again, and let an AI help on the open scene, see each thing it did, and take any of it back, or turn it off and lose nothing else.
 
-*Passes if* a script reads 10 million points in under 0.1 s; endless loops, 100 GB of memory and a flood of output or calls end with a plain message and the window keeps its pace; a set of tries to reach files, network, programs and other users' pipes all fail, a path set on a node, an import, an export, a link and a bake among them; two AI programs of both protocols connect; an AI's *take back* never
+*Passes if* a script reads 10 million points in under 0.1 s; endless loops, 100 GB of memory and a flood of output or calls end with a plain message and the window keeps its pace; a script being typed survives a crash; a scene keeps an add-on's settings through opening and saving without it; a set of tries to reach files, network, programs and other users' pipes all fail, a path set on a node, an import, an export, a link and a bake among them; two AI programs of both protocols connect; an AI's *take back* never
 undoes the person's step.
 
 ### 14. Picking and tools
@@ -306,6 +289,8 @@ Levels, loading by camera, budget of the card, linked scenes, and a generated to
 
 *Passes if* with 512 MB of memory and 256 MB on the card, a town of 4 GB opens to a first picture in under 2 s, moves without a gap over 0.1 s, takes an edit, also of a single copy, and saves it, and never passes the budget plus 300 MB; the picture at rest is the same as without a budget. On the owner's PC, with leave, the same with a
 town twice its real memory: 60 pictures a second at 4K while flying.
+
+Copies in the view are outside the budget until then: measured in the cloud, 16.8 million took 2.9 GB in all and 64 million 7.1 GB while they were made ready, so the view draws at most 4 million of one geometry (then 1.1, 1.8 and 3.1 GB for 4, 16.8 and 64 million) (`MOST` in `view/crowd.rs`). `Viewer::keep` also asks the card for three times what is new. Both go into the budgets here.
 
 ## What could prove this wrong
 

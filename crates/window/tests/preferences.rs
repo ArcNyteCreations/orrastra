@@ -109,6 +109,18 @@ fn everything_is_found_by_name() {
     assert!(s.find("Undo Memory").is_some());
     look(&mut s, "cylidner"); // one letter off
     assert_eq!(s.now().scene.objects().len(), 2);
+    // a setting of what is picked stands there once, though the object has two called Location: two rows that are the same
+    // thing break a screen reader, and the program with it
+    s.key("F3");
+    s.write("location");
+    s.until(|_| true);
+    let rows = |s: &Stage| {
+        let all = s.tree.as_ref().unwrap().nodes.iter();
+        all.filter(|(_, n)| n.label() == Some("Location") && n.value() == Some("Setting of what is picked"))
+            .count()
+    };
+    assert_eq!(rows(&s), 1);
+    s.key("Escape");
     s.key("Alt+A");
     s.until(|n| n.picked.is_empty());
     s.key("F3");
@@ -165,6 +177,7 @@ fn menus_go_by_drag_by_arrows_and_by_letters() {
 
     // a right click in the view is about what is under the mouse
     right_click(&mut s, [300.0, 700.0]);
+    s.until(|_| true); // what is under the mouse is found beside the window
     s.click_on("Select All");
 }
 

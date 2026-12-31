@@ -82,7 +82,7 @@ fn is_near(word: &str, of: &str) -> bool {
 /// were found last in front.
 pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
     let search = Search::new(query);
-    let shown = commands().iter().filter(|c| c.menu.is_some());
+    let shown = commands().iter().copied().filter(|c| c.menu.is_some());
     let of_command = |c: &'static Command| Found {
         what: FoundKind::Command(c),
         name: c.name.into(),

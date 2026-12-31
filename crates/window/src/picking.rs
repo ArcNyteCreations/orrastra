@@ -16,8 +16,6 @@ use crate::Inside;
 use crate::overlays::lines_of;
 use crate::view::{eye_of, pointer};
 
-/// How far the mouse goes before a click is a drag, in points.
-const DRAGS: f32 = 4.0;
 /// The lines of an empty, and shapes that look very small, are picked from this far, in points.
 const NEAR: f32 = 6.0;
 /// A shape no wider than this is very small.
@@ -122,7 +120,7 @@ impl Spot {
         empties.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
 
         let [from, way] = self.camera.ray(self.at);
-        let hits = self.parts.hits(from, way, |p| self.counts(p));
+        let hits = self.parts.hits(from, way, self.camera.wide(near), |p| self.counts(p));
         let mut shapes: Vec<(f64, &Name)> = hits.iter().map(|(far, p)| (*far, &p.object)).collect();
         let is_small = |part: &Part| {
             let [low, high] = eye.bounds(part)?;
@@ -407,7 +405,7 @@ impl Inside {
         if line.last() != Some(&mouse) {
             line.push(mouse);
         }
-        let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > DRAGS;
+        let far = |p: &[f32; 2]| (p[0] - start[0]).abs().max((p[1] - start[1]).abs()) > self.look.navigation.drags;
         let went = line.iter().any(far);
         let lasso = match self.look.outline {
             Some(outline) => outline == Outline::Lasso,

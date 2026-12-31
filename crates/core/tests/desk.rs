@@ -72,6 +72,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
     };
     vec![
         ("add_cube", args([])),
+        (
+            "set_custom",
+            args([
+                ("object", "Cube".into()),
+                ("name", "Weight".into()),
+                ("value", 2.5.into()),
+            ]),
+        ),
+        ("set_custom", args([("name", "Shot".into()), ("value", "A".into())])),
+        ("remove_custom", args([("name", "Shot".into())])),
+        ("delete", args([("objects", "Cube".into())])),
+        ("keep_script", args([("name", "a".into()), ("code", "print(1)".into())])),
+        ("remove_script", args([("name", "a".into())])),
+        ("add_cube", args([])),
         ("add_cylinder", args([])),
         ("move", by([1.0, 0.0, 0.5].into())),
         ("rotate", by([0.0, 0.0, 45.0].into())),
@@ -130,6 +144,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("bake_motion", args([])),
         ("clear_constraints", args([])),
         ("clear_keys", args([])),
+        ("set_origins", args([("points", "0.1, 0, -0.2".into())])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
@@ -181,6 +196,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_parent_jump", objects("Cube")),
         ("parent_to_empty", args([])),
         ("add_empty", args([])),
+        ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),
         ("clear_location", args([])),
@@ -291,9 +307,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("disconnect", args([("target", NODE.into()), ("input", "a".into())])),
         ("delete_nodes", args([("nodes", NODE.into())])),
+        (
+            "add_node",
+            args([("type", "field_boolean".into()), ("new", NODE.into())]),
+        ),
+        ("keep_nodes", args([("nodes", NODE.into()), ("keep", true.into())])),
+        ("add_node", args([("type", "field_boolean".into())])),
+        ("remove_unused", args([])),
+        ("set_note", args([("note", "For the film".into())])),
+        ("change_paths", args([("paths", r#"{"/a/x.png": "/b/x.png"}"#.into())])),
     ]
 }
 
+const PIECE: &str =
+    r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
 const NODE: &str = "~00000000000000000000000abc";
 
 /// What a journal after a crash, scripts and recorded sessions rest on: a command is data, and gives the same again.
@@ -789,7 +816,7 @@ fn no_command_takes_long_in_a_huge_scene() {
     let slow = if cfg!(debug_assertions) { 10 } else { 1 };
     let limit = Duration::from_millis(slow);
     // These two change every object there is: about 100 ms on a cloud machine, more on a busy one.
-    let every = |id| matches!(id, "hide_others" | "show_all");
+    let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");
     // Many picked at once: that grows with how many, and no faster.
     let many: Vec<Value> = (0..5_000).map(|i| format!("part{i}").as_str().into()).collect();
     let mut picked = Edit::new(edit.state.clone());
@@ -1101,7 +1128,7 @@ fn every_tool_can_be_found_on_screen() {
     for c in commands() {
         assert_eq!(
             c.menu.is_none(),
-            matches!(c.run, Run::Answer(_)),
+            matches!(c.run, Run::Answer(_) | Run::Data(_)),
             "{} has no place on screen",
             c.id
         );

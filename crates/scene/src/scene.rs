@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use immutable_chunkmap::map::Map as Shared;
 
 use crate::value::{group, quoted};
-use crate::{Action, Collection, Map, Name, Object, Table, V3, Value, actions, steps};
+use crate::{Action, Collection, Map, Name, Object, Table, V3, Value, actions, is_id, kind, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
 pub const FORMAT: i64 = 2;
@@ -42,6 +42,15 @@ pub struct Scene {
     node_acts: Pairs,
     wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
+}
+
+/// Where in a scene something is said.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum User {
+    Object(Name),
+    Node(Name),
+    /// A part of the file, by its name there, such as "lighting".
+    Part(Name),
 }
 
 type Pairs = Shared<(Name, Name), (), 64>;
@@ -96,9 +105,13 @@ impl std::fmt::Debug for Wires {
 impl Wires {
     fn add(&mut self, wire: Wire) {
         self.next += 1;
+        self.put(self.next, wire);
+    }
+
+    fn put(&mut self, place: u64, wire: Wire) {
         let wire = Arc::new(wire);
-        self.from.insert_cow((wire.from.clone(), self.next), wire.clone());
-        self.into.insert_cow((wire.to.clone(), self.next), wire);
+        self.from.insert_cow((wire.from.clone(), place), wire.clone());
+        self.into.insert_cow((wire.to.clone(), place), wire);
     }
 
     fn of<'a>(all: &'a Shared<(Name, u64), Arc<Wire>, 64>, node: &str) -> impl Iterator<Item = (u64, &'a Arc<Wire>)> {
@@ -124,12 +137,16 @@ impl Node {
     }
 
     fn read(value: Value) -> Result<Node> {
-        let Value::Map(all) = value else {
-            bail!("it is not a group of settings");
-        };
+        match value {
+            Value::Map(all) => Ok(Node::of(all)),
+            _ => bail!("it is not a group of settings"),
+        }
+    }
+
+    pub(crate) fn of(all: Map) -> Node {
         // A layer's change to a node of another file has no type of its own.
         let kind = all.text("type").cloned().unwrap_or_default();
-        Ok(Node { kind, all })
+        Node { kind, all }
     }
 
     /// What the file says about it, all of it.
@@ -174,6 +191,14 @@ impl Node {
         self.all.set("params", Value::Map(settings));
     }
 
+    /// Writes something beside its settings, or takes it away.
+    pub fn keep(&mut self, name: &str, value: Option<Value>) {
+        match value {
+            Some(value) => self.all.set(name, value),
+            None => drop(self.all.take(name)),
+        }
+    }
+
     /// Where its card lies in the node editor.
     pub fn at(&self) -> [f64; 2] {
         self.all.get("pos").and_then(Value::numbers).unwrap_or_default()
@@ -197,6 +222,11 @@ impl Wire {
             into: into.into(),
             all,
         }
+    }
+
+    /// What the node was called that it came from, when that was deleted.
+    pub fn lost(&self) -> Option<&Name> {
+        self.all.text("lost")
     }
 
     /// The same wire, with all the file said about it, between other nodes.
@@ -226,7 +256,7 @@ impl Scene {
         if let Some(header) = top.map("format").cloned() {
             let version = header.get("version").and_then(Value::number).unwrap_or(0.0) as i64;
             match header.text("name").map(|n| &**n) {
-                Some(NAME) => {}
+                Some(NAME) => top = steps::up_from(version, top),
                 Some(OLD_NAME) => {
                     ensure!(
                         version >= *OLD_APP.start(),
@@ -239,12 +269,9 @@ impl Scene {
                     );
                     top = steps::from_old_app(top);
                     top.set("format", Value::Null); // what the old app said about itself is over; its place in the file stays
-                    top = steps::up_from(top, 1);
+                    top = steps::up_from(1, top);
                 }
                 _ => bail!("it is not a scene"),
-            }
-            if header.text("name").is_some_and(|n| **n == *NAME) {
-                top = steps::up_from(top, version);
             }
         }
         let mut scene = Scene::default();
@@ -417,6 +444,26 @@ impl Scene {
     /// The scene's own settings and everything else outside the graph, by the names of the file.
     pub fn top(&self, name: &str) -> Option<&Value> {
         self.top.get(name).filter(|_| name != "graph")
+    }
+
+    /// What the graph has besides nodes, wires, objects and collections: "assets", nodes that are made of nodes, and "nets", the
+    /// frames around nodes.
+    pub(crate) fn graph_part(&self, name: &str) -> Option<&Map> {
+        self.graph.map(name)
+    }
+
+    pub(crate) fn set_graph_part(&mut self, name: &str, what: Map) {
+        if !what.is_empty() || self.graph.get(name).is_some() {
+            self.has("nodes");
+            self.graph.set(name, Value::Map(what));
+        }
+    }
+
+    /// Takes everything out of the graph.
+    pub(crate) fn graph_clear(&mut self) {
+        let empty = Scene::default();
+        let top = std::mem::take(&mut self.top);
+        *self = Scene { top, ..empty };
     }
 
     /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.
@@ -629,6 +676,60 @@ impl Scene {
         all
     }
 
+    /// The scene with other things in place of some that it says, anywhere: `how` is asked about every value, and gives them.
+    pub(crate) fn changed(&self, but: &[&str], how: &mut dyn FnMut(&User, &Value) -> Option<Value>) -> Scene {
+        let mut new = self.clone();
+        for (id, node) in self.nodes.iter() {
+            let user = User::Node(id.clone());
+            if let Some(all) = node.all.changed(but, &mut |v| how(&user, v)) {
+                let kind = node.kind.clone();
+                new.nodes.set(id, Node { kind, all });
+            }
+        }
+        for (id, object) in self.objects.iter() {
+            let user = User::Object(id.clone());
+            if let Some(all) = object.all().changed(but, &mut |v| how(&user, v)) {
+                new.put_object(id, Object::read(all));
+            }
+        }
+        let user = User::Part("collections".into());
+        for (id, collection) in self.collections.iter() {
+            if let Some(all) = collection.all().changed(but, &mut |v| how(&user, v)) {
+                new.collections.set(id, Collection::read(all));
+            }
+        }
+        let user = User::Part("actions".into());
+        for (id, action) in self.actions.iter() {
+            if let Some(all) = action.all().changed(but, &mut |v| how(&user, v)) {
+                new.actions.set(id, Action::read(all));
+            }
+        }
+        for (own, all) in [(&mut new.top, &self.top), (&mut new.graph, &self.graph)] {
+            for (name, value) in all.iter().filter(|(name, _)| !but.contains(&&***name)) {
+                let user = User::Part(name.clone());
+                if let Some(value) = value.changed(but, &mut |v| how(&user, v)) {
+                    own.set(name, value);
+                }
+            }
+        }
+        new
+    }
+
+    /// Every text outside nodes, objects and collections.
+    pub(crate) fn each_text(&self, but: &[&str], how: &mut dyn FnMut(&str)) {
+        for (_, value) in self
+            .top
+            .iter()
+            .chain(self.graph.iter())
+            .filter(|(name, _)| !but.contains(&&***name))
+        {
+            value.changed(but, &mut |v| {
+                v.text().into_iter().for_each(&mut *how);
+                None
+            });
+        }
+    }
+
     // What follows changes this copy.
 
     pub fn set_node(&mut self, name: &str, node: Node) {
@@ -761,8 +862,9 @@ impl Scene {
         self.top.set(name, value);
     }
 
-    /// Removes a node with its wires.
+    /// Removes a node with its wires. Only one to an input that [`Socket::keeps_places`] stays, with the name of what was lost.
     pub fn remove_node(&mut self, name: &str) {
+        let title = self.title(name);
         if let Some((name, node)) = self.nodes.full(name)
             && let Some(action) = node.action()
         {
@@ -775,6 +877,11 @@ impl Scene {
             .collect();
         for (place, wire) in gone {
             self.wires.remove(place, &wire);
+            if self.keeps_places(&wire) {
+                let mut lost = (*wire).clone();
+                lost.all.set("lost", Value::Text(title.clone()));
+                self.wires.put(place, lost);
+            }
         }
         if self.display().is_some_and(|d| &**d == name) {
             self.graph.take("display");
@@ -784,6 +891,31 @@ impl Scene {
     pub fn add_wire(&mut self, wire: Wire) {
         self.has("links");
         self.wires.add(wire);
+    }
+
+    /// Whether a wire goes to something that keeps the places of what comes in there when it is lost.
+    fn keeps_places(&self, wire: &Wire) -> bool {
+        let to = self.nodes.get(&wire.to).and_then(|to| kind(&to.kind));
+        to.is_some_and(|to| to.inputs.iter().any(|i| i.id == wire.into && i.keeps_places()))
+    }
+
+    /// What a person knows a node by: the name an old file gave it, or its type.
+    pub fn title(&self, node: &str) -> Name {
+        match self.nodes.get(node) {
+            Some(found) if is_id(node) => kind(&found.kind).map_or_else(|| found.kind.clone(), |k| k.name.clone()),
+            _ => node.into(),
+        }
+    }
+
+    /// Puts a wire in the place of the first one into the same input whose start is lost. Says whether there was one.
+    pub fn replace_lost(&mut self, wire: Wire) -> bool {
+        let lost = Wires::of(&self.wires.into, &wire.to)
+            .find(|(_, w)| w.into == wire.into && self.nodes.get(&w.from).is_none())
+            .map(|(place, w)| (place, w.clone()));
+        let Some((place, lost)) = lost else { return false };
+        self.wires.remove(place, &lost);
+        self.wires.put(place, wire);
+        true
     }
 
     /// Removes every wire into this input.

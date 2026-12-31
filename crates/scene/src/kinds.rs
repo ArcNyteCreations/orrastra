@@ -27,6 +27,14 @@ pub struct Socket {
     pub many: bool,
 }
 
+impl Socket {
+    /// Whether what is wired in here only stands in places that something else gives. When it is lost the places stay: its wire
+    /// is kept, and a box with its name stands there until something else is wired in.
+    pub fn keeps_places(&self) -> bool {
+        &*self.id == "things"
+    }
+}
+
 /// One setting of a node, or one input of a command.
 #[derive(Clone, Debug)]
 pub struct Setting {
@@ -149,8 +157,11 @@ pub fn kinds() -> &'static [NodeKind] {
 static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(|| {
     // What the old app declares, written down in stage 0. A type moves out of it when Rust declares it.
     let table = include_str!("../../../tests/old-app/answers/node-types.jsonl");
+    // and the types that came after it
+    let own = include_str!("own-types.jsonl");
     let all: Vec<_> = table
         .lines()
+        .chain(own.lines())
         .map(|line| read(&Value::read(line).expect("our own file")).expect("our own file"))
         .collect();
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
@@ -180,7 +191,7 @@ fn read(value: &Value) -> Option<NodeKind> {
             .map("settings")?
             .iter()
             .map(|(id, v)| match v {
-                Value::Map(m) => setting(id, m),
+                Value::Map(m) => read_setting(id, m),
                 _ => None,
             })
             .collect::<Option<_>>()?,
@@ -193,7 +204,9 @@ fn is_color(name: &str) -> bool {
     words.any(|w| ["colour", "color", "tint", "albedo"].contains(&&*w.to_lowercase()))
 }
 
-fn setting(id: &Name, m: &Map) -> Option<Setting> {
+/// A setting as `node-types.jsonl` describes it: with a `label`, `min`, `max`, `choices` and so on. Add-ons and custom values
+/// describe theirs alike. None when there is no default, or the choices are no texts.
+pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
     let text = |name| m.text(name).cloned().unwrap_or_default();
     let yes = |name| m.get(name) == Some(&Value::Bool(true));
     let number = |name| m.get(name).and_then(Value::number);
