@@ -11,7 +11,7 @@ use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::Time;
 use orrastra_store::CardMemory;
 use orrastra_view::{Parts, Shown, Surfaces, Viewer};
-use stage::{in_a_job, made, of, pixels, seen, wired};
+use stage::{in_a_job, in_a_job_at, made, of, pixels, seen, wired};
 
 /// Rough ground of 320,000 triangles, and 20,000 rough rocks of 7,200 on it: 145 million, and more in the picture than its pixels.
 fn rocks() -> orrastra_scene::Scene {
@@ -209,24 +209,11 @@ fn a_drag_shows_what_is_ready_so_far() {
         wired(&[("grid", "grid", &settings)], &[])
     };
     let wide = |parts: &Parts| Parts::bounds(parts.all.iter()).unwrap().1[0] * 2.0;
-    let results = |scene: &orrastra_scene::Scene, version: u64| {
-        let (engine, time) = (desk.engine(), Time::first(scene));
-        engine.want("view", version, scene, time, Urgency::View, move |scene| {
-            Parts::wants(scene, time)
-        });
-        loop {
-            let results = engine.results("view");
-            if results.done && results.version == version {
-                return results;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
     let mut shown = Parts::default();
     let mut surfaces = Arc::<Surfaces>::default();
     for size in 1..6 {
         let (scene, version) = (grid(size), 1000 + u64::from(size));
-        let results = results(&scene, version);
+        let results = worked_out(&desk, &scene, version);
         shown = of(&desk, &scene, version, results.time, &results, &surfaces, &shown);
         if size > 1 {
             assert_eq!(wide(&shown).round(), f64::from(size - 1), "the value before is shown");
@@ -236,6 +223,51 @@ fn a_drag_shows_what_is_ready_so_far() {
         surfaces = Arc::new(in_a_job(&desk, move |bench| surfaces.more(&parts, bench)));
         if size == 1 {
             shown = of(&desk, &scene, version, results.time, &results, &surfaces, &shown);
+        }
+    }
+}
+
+fn worked_out(desk: &Desk, scene: &orrastra_scene::Scene, version: u64) -> Arc<orrastra_nodes::Results> {
+    let (engine, time) = (desk.engine(), Time::first(scene));
+    engine.want("view", version, scene, time, Urgency::View, move |scene| {
+        Parts::wants(scene, time)
+    });
+    loop {
+        let results = engine.results("view");
+        if results.done && results.version == version {
+            return results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Under a hand, and while it plays, levels are those of the value before, moved. At rest they are made anew.
+#[test]
+fn moved_levels_do_not_stay_at_rest() {
+    let desk = Desk::open(|| {});
+    let mut surfaces = Arc::<Surfaces>::default();
+    let mut shown = Parts::default();
+    for (size, urgency) in [(1, Urgency::View), (2, Urgency::Hand)] {
+        let settings = format!(r#"{{"size": [{size}, 1, 0], "rows": 300, "columns": 300}}"#);
+        let (scene, version) = (wired(&[("grid", "grid", &settings)], &[]), 2000 + size);
+        let time = Time::first(&scene);
+        let results = worked_out(&desk, &scene, version);
+        let parts = |surfaces: &_, old: &_| of(&desk, &scene, version, time, &results, surfaces, old);
+        shown = parts(&surfaces, &shown);
+        assert!(surfaces.lack(&shown, false));
+        let more = |surfaces: &Arc<Surfaces>, shown: &Parts, urgency| {
+            let (old, shown) = (surfaces.clone(), shown.clone());
+            Arc::new(in_a_job_at(&desk, urgency, move |bench| old.more(&shown, bench)))
+        };
+        surfaces = more(&surfaces, &shown, urgency);
+        shown = parts(&surfaces, &shown);
+        assert!(!surfaces.lack(&shown, false));
+        assert_eq!(surfaces.lack(&shown, true), urgency == Urgency::Hand);
+        if urgency == Urgency::Hand {
+            surfaces = more(&surfaces, &shown, Urgency::View);
+            let rests = parts(&surfaces, &shown);
+            assert!(!Arc::ptr_eq(&rests.all[0].shape, &shown.all[0].shape), "it stays moved");
+            assert!(!surfaces.lack(&rests, true));
         }
     }
 }

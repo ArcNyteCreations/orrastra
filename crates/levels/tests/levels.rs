@@ -86,35 +86,31 @@ fn split(levels: &Levels) -> usize {
     i
 }
 
-#[test]
-fn a_patch_is_as_near_as_it_says() {
-    const ALONG: u64 = 700; // about a million triangles, 15 heaps
-    // less memory than all of it needs
-    let (levels, _store) = work(24 << 20, |bench| {
-        let hills = Arc::new(hills(bench, ALONG));
-        Maker::new().make(bench, &hills)
-    });
+/// Each patch is as near to a land of so many squares along each side as it says, and all of that land is there.
+fn near(levels: &Levels, along: u64, height: fn(f32, f32) -> f32) {
     let mut all = 0;
     let mut patches = vec![0];
     let mut seen = 0;
     while let Some(i) = patches.pop() {
         let patch = &levels.patches[i];
         seen += 1;
-        let own = triangles(&levels, i);
+        let own = triangles(levels, i);
         assert!(own.len() <= 6000, "{} triangles in one patch", own.len());
         assert_eq!(patch.finer().is_empty(), patch.is_all());
         // its own surface is near the hills everywhere, so nothing is where nothing was
         let mut area = 0.0;
+        // the squares themselves are that far from the hills
+        let square = 250.0 / (along * along) as f64;
         for t in &own {
             let at: [f64; 3] = std::array::from_fn(|k| t.iter().map(|p| p[k]).sum::<f64>() / 3.0);
             let off = (at[2] - f64::from(height(at[0] as f32, at[1] as f32))).abs();
-            let slack = 2.0 * f64::from(patch.error) + 5e-4; // the squares themselves are that far from the hills
+            let slack = 2.0 * f64::from(patch.error) + square;
             assert!(off <= slack, "patch {i} is {off} away and says {}", patch.error);
             let [a, b, c] = t.map(|p| [p[0], p[1]]);
             area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0;
         }
         // and there is no hole in it
-        if i == split(&levels) {
+        if i == split(levels) {
             assert!((area - 100.0).abs() < 1.0 + 40.0 * f64::from(patch.error), "{area}");
         }
         for finer in patch.finer() {
@@ -125,7 +121,18 @@ fn a_patch_is_as_near_as_it_says() {
             all += own.len() as u64;
         }
     }
-    assert_eq!((all, seen), (2 * ALONG * ALONG, levels.patches.len()));
+    assert_eq!((all, seen), (2 * along * along, levels.patches.len()));
+}
+
+#[test]
+fn a_patch_is_as_near_as_it_says() {
+    const ALONG: u64 = 700; // about a million triangles, 15 heaps
+    // less memory than all of it needs
+    let (levels, _store) = work(24 << 20, |bench| {
+        let hills = Arc::new(hills(bench, ALONG));
+        Maker::new().make(bench, &hills)
+    });
+    near(&levels, ALONG, height);
 }
 
 /// Copies of copies: each is there once and keeps its id, and what they are copies of is there once too.
@@ -292,4 +299,104 @@ fn the_whole_has_no_gaps() {
         let alone = sides.values().filter(|many| **many == 1).count();
         assert_eq!(alone as u64, 4 * ALONG, "{name}");
     }
+}
+
+/// A frame of a simulation: the same faces with their points elsewhere. Its levels are moved, not made anew, and each patch is still
+/// as near as it says. What was made of it for a view at rest is as if no other frame had been there.
+#[test]
+fn moved_levels_are_as_near_as_they_say() {
+    const ALONG: u64 = 300;
+    fn later(x: f32, y: f32) -> f32 {
+        2.0 + 0.8 * (x * 1.1 + 2.0).cos() * (y * 1.6).sin() + 0.03 * (x * 11.0).sin()
+    }
+    let ([moved, rest, anew], _store) = work(1 << 30, |bench| {
+        let maker = Maker::new();
+        let was = Arc::new(hills(bench, ALONG));
+        let first = maker.soon(bench, &was)?;
+        assert!(!first.moved);
+        let now = Arc::new(land(bench, ALONG, |[x, y]| [x, y, later(x, y)]));
+        let moved = maker.soon(bench, &now)?;
+        Ok([moved, maker.make(bench, &now)?, Maker::new().make(bench, &now)?])
+    });
+    assert!(moved.moved && !rest.moved);
+    near(&moved, ALONG, later);
+    // coarse ones are still of use: not all of it has to be drawn from far away
+    let root = split(&moved);
+    assert!(moved.patches[root].error < 1.0, "{}", moved.patches[root].error);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&rest.patches),
+        bytemuck::cast_slice::<_, u8>(&anew.patches)
+    );
+    for i in 0..rest.patches.len() {
+        assert_eq!(
+            rest.read(i).unwrap().bytes[..],
+            anew.read(i).unwrap().bytes[..],
+            "patch {i}"
+        );
+    }
+}
+
+/// Small pieces, some of which stand larger for the others from far away, go where they went.
+#[test]
+fn a_moved_crowd_of_pieces_is_where_it_went() {
+    const MANY: u64 = 20_000;
+    let pieces = |bench: &Bench, up: f32| {
+        let (points, faces) = (Cuts::even(4 * MANY), Cuts::even(MANY));
+        let at = move |i: u64| {
+            let (piece, corner) = (i / 4, i % 4);
+            let x = (piece % 200) as f32 + 0.3 * (corner % 3 > 0) as u8 as f32;
+            [x, (piece / 200) as f32, up + 0.3 * (corner / 2) as f32]
+        };
+        let build = Faces {
+            point: Column::make(bench, &points, 1, |rows| Ok(rows.map(|i| i as i64).collect())).unwrap(),
+            start: Column::make(bench, &faces, 1, |rows| Ok(rows.map(|i| 4 * i as i64).collect())).unwrap(),
+            closed: Column::make(bench, &faces, 1, |rows| Ok(rows.map(|_| 1u8).collect())).unwrap(),
+        };
+        let place = Column::make(bench, &points, 3, move |rows| Ok(rows.flat_map(at).collect())).unwrap();
+        Arc::new(Geometry::points(place, points.clone()).with_faces(build, points, faces))
+    };
+    let (levels, _store) = work(1 << 30, move |bench| {
+        let (maker, was) = (Maker::new(), pieces(bench, 0.0));
+        let _first = maker.make(bench, &was)?;
+        maker.soon(bench, &pieces(bench, 50.0))
+    });
+    assert!(levels.moved && levels.patches.len() > 10);
+    for i in 0..levels.patches.len() {
+        for at in triangles(&levels, i).as_flattened() {
+            // the largest of them are some meters tall
+            assert!((49.9..70.0).contains(&at[2]), "patch {i}: {at:?}");
+        }
+    }
+}
+
+/// Two points in one place are one in a patch. Once they went apart, a patch that was only moved would hold them together.
+#[test]
+fn points_that_part_are_not_held_together() {
+    let two = |bench: &Bench, up: f32, apart: f32| {
+        let (points, faces) = (Cuts::even(6), Cuts::even(2));
+        let place = [
+            [0.0f32, 0.0, up],
+            [1.0, 0.0, up],
+            [0.0, 1.0, up],
+            [1.0, 0.0, up + apart],
+            [1.0, 1.0, up + apart],
+            [0.0, 1.0, up + apart],
+        ];
+        let build = Faces {
+            point: column(bench, &points, 1, (0..6i64).collect()),
+            start: column(bench, &faces, 1, vec![0i64, 3]),
+            closed: column(bench, &faces, 1, vec![1u8; 2]),
+        };
+        let place = column(bench, &points, 3, place.concat());
+        Arc::new(Geometry::points(place, points.clone()).with_faces(build, points, faces))
+    };
+    let ([apart, together], _store) = work(1 << 30, move |bench| {
+        let (maker, was) = (Maker::new(), two(bench, 0.0, 0.0));
+        let _first = maker.make(bench, &was)?;
+        let together = maker.soon(bench, &two(bench, 1.0, 0.0))?;
+        Ok([maker.soon(bench, &two(bench, 0.0, 0.5))?, together])
+    });
+    assert!(!apart.moved && together.moved);
+    let tall = apart.bounds().unwrap()[1][2];
+    assert!(tall > 0.49, "{tall}");
 }

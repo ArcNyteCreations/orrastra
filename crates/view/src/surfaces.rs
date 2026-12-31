@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use orrastra_field::{Change, Gauge, Mesher, Shape, ShapeKind, Spot, add, dot, sub, unit};
 use orrastra_geometry::{Bench, Geometry};
+use orrastra_jobs::Urgency;
 use orrastra_levels::{Levels, Maker, MeshPoint};
 use orrastra_scene::{Name, V3};
 use orrastra_store::Lost;
@@ -88,13 +89,14 @@ impl Surfaces {
     pub fn lack(&self, parts: &Parts, finer: bool) -> bool {
         let has = |need: &Source| match need {
             Source::Shape(shape) => self.get(shape).is_some_and(|made| !finer || made.cells == made.most),
-            Source::Geometry(_) => self.levels(need).is_some(),
+            Source::Geometry(_) => self.levels(need).is_some_and(|made| !finer || !is_moved(&made)),
         };
         !parts.needs.iter().all(has)
     }
 
     /// These and more: what has no mesh gets a rough one, then each a finer one, as far as it gets in [`AT_ONCE`]. What `parts`
-    /// don't need goes.
+    /// don't need goes. For a job of the hand, geometry with the faces of the one before is that one's levels moved, until nothing
+    /// is missing any more.
     pub fn more(&self, parts: &Parts, bench: &Bench) -> Result<Surfaces> {
         let began = Instant::now();
         let shapes = || {
@@ -120,13 +122,24 @@ impl Surfaces {
                 break;
             }
         }
+        let lacks = |levels: &HashMap<_, _>, need: &Source| !levels.contains_key(&need.key());
+        let is_new = is_new
+            || parts
+                .needs
+                .iter()
+                .any(|need| need.is_geometry() && lacks(&levels, need));
         for need in parts.needs.iter() {
-            if let Source::Geometry(geometry) = need
-                && began.elapsed() < AT_ONCE
-                && !levels.contains_key(&need.key())
-            {
-                levels.insert(need.key(), (need.clone(), self.make(geometry, bench)?));
+            let Source::Geometry(geometry) = need else { continue };
+            if began.elapsed() > AT_ONCE {
+                break;
             }
+            let made = match levels.get(&need.key()) {
+                None if bench.job.urgency() <= Urgency::Hand => self.read(self.maker.soon(bench, geometry), bench)?,
+                None => self.make(geometry, bench)?,
+                Some((_, made)) if !is_new && is_moved(made) => self.make(geometry, bench)?,
+                Some(_) => continue,
+            };
+            levels.insert(need.key(), (need.clone(), made));
         }
         let ready = parts.waiting().filter(|(_, need)| levels.contains_key(&need.key()));
         Ok(Surfaces {
@@ -149,7 +162,11 @@ impl Surfaces {
 
     /// Fails when it is to stop, and when something is lost that can be made again. `None`: it can't be read.
     pub(crate) fn make(&self, geometry: &Arc<Geometry>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
-        match self.maker.make(bench, geometry) {
+        self.read(self.maker.make(bench, geometry), bench)
+    }
+
+    fn read(&self, made: Result<Arc<Levels>>, bench: &Bench) -> Result<Option<Arc<Levels>>> {
+        match made {
             Ok(made) => Ok(Some(made)),
             Err(e) if e.chain().any(|e| e.is::<Lost>()) => Err(e),
             Err(_) => bench.job.check().map(|()| None),
@@ -171,6 +188,11 @@ impl Surfaces {
     pub(crate) fn get(&self, shape: &Arc<Shape>) -> Option<&Arc<Surface>> {
         self.all.get(&key(shape)).filter(|made| Arc::ptr_eq(&made.shape, shape))
     }
+}
+
+/// See [`Levels::moved`].
+fn is_moved(made: &Option<Arc<Levels>>) -> bool {
+    made.as_ref().is_some_and(|made| made.moved)
 }
 
 fn key(shape: &Arc<Shape>) -> usize {

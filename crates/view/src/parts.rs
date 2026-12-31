@@ -80,6 +80,10 @@ impl Source {
         }
     }
 
+    pub fn is_geometry(&self) -> bool {
+        matches!(self, Source::Geometry(_))
+    }
+
     pub fn same(&self, other: &Source) -> bool {
         match (self, other) {
             (Source::Shape(a), Source::Shape(b)) => Arc::ptr_eq(a, b),
@@ -835,14 +839,18 @@ impl Bodies {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
     }
 
-    /// No mesh in it has a finer one by now, and nothing of it was lost on the disk.
+    /// No mesh in it has a finer one by now, no levels were made anew that were only moved, and nothing of it was lost on the disk.
     fn is_newest(&self, surfaces: &Surfaces) -> bool {
         let same = |(shape, made): &(_, Option<Arc<Surface>>)| {
             surfaces.get(shape).map(Arc::as_ptr) == made.as_ref().map(Arc::as_ptr)
         };
-        let is_lost = |b: &Placed| matches!(&b.look, Look::Levels(levels, _) if levels.is_lost());
+        let anew = surfaces.levels(&self.from).flatten().filter(|made| !made.moved);
+        let is_old = |b: &Placed| match &b.look {
+            Look::Levels(levels, _) => levels.is_lost() || levels.moved && anew.is_some(),
+            Look::Recipe(..) => false,
+        };
         let comes = self.waits() && self.later && surfaces.levels(&self.from).is_some();
-        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_lost)
+        self.surfaces.iter().all(same) && !comes && !self.bodies.iter().any(is_old)
     }
 
     fn new(from: &Source, surfaces: &Surfaces) -> Bodies {
