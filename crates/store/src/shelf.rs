@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 
@@ -94,10 +94,15 @@ impl Shelf {
         }
     }
 
-    /// Whether there is something kept in this folder, and nobody has it open.
-    pub fn is_left(folder: &Path) -> bool {
+    /// Whether there is something kept in this folder, and nobody has it open, nor had `young` ago: whoever clears a folder lets
+    /// go of it for a moment, see [`Shelf::clear_but`].
+    pub fn is_left(folder: &Path, young: Duration) -> bool {
         let held = OpenOptions::new().write(true).open(folder.join(HELD));
-        held.is_ok_and(|held| held.try_lock().is_ok())
+        let is_old = |held: &File| {
+            let touched = held.metadata().and_then(|about| about.modified());
+            touched.is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago >= young))
+        };
+        held.is_ok_and(|held| is_old(&held) && held.try_lock().is_ok())
     }
 
     fn lock_file(&self) -> io::Result<File> {
@@ -353,6 +358,8 @@ impl Shelf {
             );
         }
         let did = self.clear(keep);
+        // between the two locks nobody holds it: the time on the file says that somebody is there
+        let _ = alone.set_modified(SystemTime::now());
         drop(alone);
         *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
         did
@@ -555,5 +562,20 @@ mod tests {
         );
         reader.look().unwrap();
         assert!(read(&reader, &all[0].1).is_some(), "the other folder has its own");
+    }
+    /// Clearing lets go of the folder for a moment. Another Orrastra that looks for folders left behind right then would delete it.
+    #[test]
+    fn a_folder_that_was_just_cleared_is_not_left_behind() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("frames");
+        fs::create_dir(&folder).unwrap();
+        let shelf = Shelf::new(&folder);
+        shelf.look().unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(3600);
+        shelf.lock_file().unwrap().set_modified(long_ago).unwrap();
+        shelf.clear_but(&[]).unwrap();
+        drop(shelf);
+        assert!(!Shelf::is_left(&folder, Duration::from_secs(60)));
+        assert!(Shelf::is_left(&folder, Duration::ZERO));
     }
 }
