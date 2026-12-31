@@ -213,11 +213,15 @@ impl App {
         let checker = card.checker();
         drop(card); // the painter has it, and opens another when it is lost
         let mut losses = lost::losses();
+        let programs = Folders::usual().map(|f| f.local.join("programs"));
         let painter = Painter::start(
             screen,
             move |card| {
                 if let Some(after) = losses.next() {
                     lost::lose(card, after);
+                }
+                if let Some(folder) = &programs {
+                    card.keep_programs(folder);
                 }
                 let mut pen = Pen::new(card, letters.clone())?;
                 Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| pen.draw(work, canvas, picture))
