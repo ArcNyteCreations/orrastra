@@ -15,6 +15,7 @@ use orrastra_scene::{Kind, Map, Name, Range, Setting, Value, write_whole};
 
 use crate::Folders;
 use crate::commands::{Command, Where, command, commands};
+use crate::memory::usual_memory;
 
 /// Counts the changes that make an older file say something else.
 const FORMAT: i64 = 1;
@@ -127,6 +128,50 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
                 "A copy made with Duplicate shows the same shape, so a change to one shows in all, as with Duplicate Linked",
                 false,
             ),
+        },
+        Preference {
+            part: "System",
+            words: "ram cache results budget gigabytes",
+            setting: Setting {
+                unit: "GB".into(),
+                kind: Kind::Number(Range {
+                    min: 0.5,
+                    max: 100_000.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: usual_memory().into(),
+                ..switch(
+                    "memory_limit",
+                    "Memory Limit",
+                    "How much memory results may take. What is more goes to the disk. Usually half of what the PC has",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "System",
+            words: "cache results drive space gigabytes",
+            setting: Setting {
+                unit: "GB".into(),
+                kind: Kind::Number(Range {
+                    min: 1.0,
+                    max: 100_000.0,
+                    usual: None,
+                    step: 1.0,
+                    decimals: 2,
+                    whole: false,
+                }),
+                default: 100.0.into(),
+                ..switch(
+                    "disk_limit",
+                    "Disk Limit",
+                    "How much of the disk results may take. What was not used for longest goes first",
+                    true,
+                )
+            },
         },
         Preference {
             part: "System",

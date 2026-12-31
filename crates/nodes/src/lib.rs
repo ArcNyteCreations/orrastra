@@ -5,6 +5,7 @@
 mod call;
 mod channels;
 mod engine;
+mod kept;
 mod key;
 mod plan;
 mod points;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 pub use call::{Call, NodeCode, Reads, Sort, Time};
 pub use channels::setting_at;
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
+pub use kept::Big;
 pub use key::Key;
 pub use upstream::{Given, Upstream};
 
