@@ -289,7 +289,8 @@ fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
     let whole: f64 = (0..3).map(|k| m[0][k] * columns[0][k]).sum();
     let back: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r] / whole));
     let longest = longest(m);
-    let fits = back.iter().flatten().all(|x| (*x as f32).is_finite()) && longest.is_finite() && longest > 0.0;
+    let holds = |m: &[f64]| m.iter().all(|x| (*x as f32).is_finite());
+    let fits = holds(back.as_flattened()) && holds(m.as_flattened()) && longest.is_finite() && longest > 0.0;
     // numbers that differ by more than a card's can hold: too flat to see
     (fits && whole != 0.0).then(|| (back.map(|row| row.map(|x| x as f32)), (1.0 / longest) as f32))
 }
@@ -315,8 +316,12 @@ fn longest(m: &Rows) -> f64 {
 fn box_of(m: &Rows, middle: [f64; 3], low: V3, high: V3) -> ([V3; 2], [[f32; 4]; 3]) {
     let size: [f64; 3] = std::array::from_fn(|k| f64::from(high[k]) - f64::from(low[k]));
     let more = size.iter().fold(0.0, |a: f64, b| a.max(*b)) * 1e-5 + 1e-3;
-    let low: [f64; 3] = low.map(|x| f64::from(x) - more);
-    let size = size.map(|s| s + 2.0 * more);
+    // the card rounds by how far away it is from the middle, whatever its own size
+    let away = (0..3).map(|r| (m[r][3] - middle[r]).abs()).fold(64.0, f64::max) * 1e-6;
+    let long = |k: usize| (0..3).map(|r| m[r][k] * m[r][k]).sum::<f64>().sqrt();
+    let more: [f64; 3] = std::array::from_fn(|k| more + away / long(k));
+    let low: [f64; 3] = std::array::from_fn(|k| f64::from(low[k]) - more[k]);
+    let size: [f64; 3] = std::array::from_fn(|k| size[k] + 2.0 * more[k]);
     let rows: [[f64; 4]; 3] = std::array::from_fn(|r| {
         let start = (0..3).map(|k| m[r][k] * low[k]).sum::<f64>() + m[r][3] - middle[r];
         [m[r][0] * size[0], m[r][1] * size[1], m[r][2] * size[2], start]
@@ -343,6 +348,8 @@ mod tests {
         // the world's x is minus twice the form's y
         assert_eq!(back[1], [-0.5, 0.0, 0.0]);
         assert!(turned_back(&[[1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).is_none());
+        // it stands nowhere: left out, like a flat one, before it spoils the boxes of the others
+        assert!(turned_back(&[[1.0, 0.0, 0.0, f64::NAN], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).is_none());
         let ([low, high], _) = box_of(&m, [0.0; 3], [-1.0, -1.0, 0.0], [1.0, 2.0, 1.0]);
         for (got, wants) in low
             .iter()

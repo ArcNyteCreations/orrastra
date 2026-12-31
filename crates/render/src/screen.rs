@@ -12,7 +12,7 @@ pub(crate) const SCREEN: Code = orrastra_gpu::code!("screen");
 
 /// Turns light into colors. Whoever shows or saves a picture has one.
 pub struct ToScreen {
-    program: Compute,
+    program: Arc<Compute>,
     /// The table that is on the card, and whose it is.
     table: Option<(Colors, Buffer)>,
 }
@@ -28,10 +28,10 @@ struct Shows {
 
 impl ToScreen {
     pub fn new(card: &Arc<Card>) -> Result<ToScreen> {
-        Ok(ToScreen::of(Compute::new(card, SCREEN, "screen")?))
+        Ok(ToScreen::of(Arc::new(Compute::new(card, SCREEN, "screen")?)))
     }
 
-    pub(crate) fn of(program: Compute) -> ToScreen {
+    pub(crate) fn of(program: Arc<Compute>) -> ToScreen {
         ToScreen { program, table: None }
     }
 

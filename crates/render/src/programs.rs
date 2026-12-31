@@ -23,6 +23,8 @@ fn by(card: &Card, own: bool) -> Code {
 pub(crate) struct First {
     pub sort: Compute,
     pub glance: Compute,
+    /// For [`crate::ToScreen`].
+    pub screen: Arc<Compute>,
 }
 
 pub(crate) struct Rest {
@@ -34,11 +36,12 @@ pub(crate) struct Rest {
 }
 
 impl First {
-    /// And the one for [`crate::ToScreen`]. `own`: all rays take our own walk, as on a card without ray hardware.
-    pub fn new(card: &Arc<Card>, own: bool) -> Result<(First, Compute)> {
+    /// `own`: all rays take our own walk, as on a card without ray hardware.
+    pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
         let [glance, sort, screen] =
             side_by_side(card, [(by(card, own), "glance"), (QUEUES, "sort"), (SCREEN, "screen")])?;
-        Ok((First { sort, glance }, screen))
+        let screen = Arc::new(screen);
+        Ok(First { sort, glance, screen })
     }
 }
 

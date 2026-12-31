@@ -25,7 +25,8 @@ const SAVES: Duration = Duration::from_secs(10);
 const SHOWS: Duration = Duration::from_millis(16);
 /// What it did is told so often.
 const TELLS: Duration = Duration::from_millis(200);
-/// How long a card is kept waiting for the thread to let go of it. Only a driver that does not answer takes as long.
+/// How long a card is kept waiting for the thread to let go of it. While the large programs are still being made it waits for them, a second
+/// or two, since a driver can't be stopped in that; only one that does not answer takes as long as this.
 const LETS_GO: Duration = Duration::from_secs(5);
 
 /// A picture that is wanted.
@@ -220,8 +221,9 @@ fn run(shared: &Arc<Shared>, limits: Limits, tell: &dyn Fn(Heard)) {
         };
         state.holds = true;
         drop(state);
+        let mut tried = orders;
         let did = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            on_card(shared, &card, cards, limits, &mut kept, tell)
+            on_card(shared, &card, cards, limits, &mut kept, &mut tried, tell)
         }));
         let did = did.unwrap_or_else(|_| Err(anyhow!("Working out the picture broke")));
         let lost = did.is_err() && card.is_lost();
@@ -236,7 +238,7 @@ fn run(shared: &Arc<Shared>, limits: Limits, tell: &dyn Fn(Heard)) {
             state = lock(shared);
         }
         // a lost card is replaced by whoever owns it; after anything else the next order may be easier
-        let same = |s: &mut State| !s.over && s.cards == cards && s.card.is_some() && (lost || s.orders == orders);
+        let same = |s: &mut State| !s.over && s.cards == cards && s.card.is_some() && (lost || s.orders == tried);
         drop(shared.1.wait_while(state, same));
     }
 }
@@ -248,6 +250,7 @@ fn on_card(
     cards: u64,
     limits: Limits,
     kept: &mut Kept,
+    tried: &mut u64,
     tell: &dyn Fn(Heard),
 ) -> Result<()> {
     let began = Instant::now();
@@ -266,6 +269,8 @@ fn on_card(
             came: began,
             began,
             order: None,
+            subject: None,
+            tried,
             images: vec![],
             colors: lock(shared).colors.clone(),
             shown: None,
@@ -287,6 +292,10 @@ struct Making<'a> {
     came: Instant,
     began: Instant,
     order: Option<(u64, Order)>,
+    /// What the tracer holds on the card. It stays there while nothing is wanted.
+    subject: Option<Arc<Subject>>,
+    /// The newest order that was begun, whether it could be made or not.
+    tried: &'a mut u64,
     images: Vec<Arc<Image>>,
     colors: Arc<Colors>,
     /// When a picture was shown last, how many samples were in it, and whether it was the last one.
@@ -395,10 +404,10 @@ impl Making<'_> {
         if self.order.is_none() || self.shown.is_some_and(|s| s.2) {
             self.told.0 = Instant::now(); // it had nothing to do
         }
-        let same = self
-            .order
-            .as_ref()
-            .is_some_and(|(_, old)| Arc::ptr_eq(&old.subject, &order.subject));
+        *self.tried = number;
+        // taken out: if it breaks halfway, nothing is known of what the tracer holds
+        let had = self.subject.take();
+        let same = had.is_some_and(|old| Arc::ptr_eq(&old, &order.subject));
         if kept.as_ref().is_some_and(|k| k.0 != number) {
             *kept = None;
         }
@@ -406,6 +415,7 @@ impl Making<'_> {
         self.tells(tracer);
         self.order = None; // what is there for the old one goes
         tracer.begin(&order.subject, same, &order.view, order.size, order.quality, saved)?;
+        self.subject = Some(order.subject.clone());
         self.order = Some((number, order));
         self.told.1 = tracer.done();
         (self.began, self.saved) = (Instant::now(), Instant::now());
