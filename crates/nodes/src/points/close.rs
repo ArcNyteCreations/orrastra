@@ -187,13 +187,15 @@ mod tests {
     use orrastra_geometry::random::Random;
     use orrastra_geometry::vector::{dot, less};
     use orrastra_jobs::{Jobs, Urgency};
-    use orrastra_store::Store;
+    use orrastra_store::{Budget, Store};
 
     use super::*;
 
     fn with_bench(hold: u64, test: impl FnOnce(Bench)) {
         let folder = tempfile::tempdir().unwrap();
-        let (jobs, store) = (Jobs::new(4), Store::new(folder.path().into(), hold));
+        let budget = Budget::new(hold);
+        let store = Store::new(folder.path().into(), false, &budget, 1 << 30, |_| None);
+        let jobs = Jobs::new(4, &budget);
         let (to, from) = std::sync::mpsc::channel();
         let work = move |job: &Arc<orrastra_jobs::Job>| Ok(to.send(job.clone())?);
         jobs.start("", "Test", Urgency::Hand, work, |_| {});

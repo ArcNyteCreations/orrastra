@@ -9,8 +9,8 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `slang` | Build scripts turn Slang files into programs for the card | everything else |
 | `gpu` | The card: memory, programs, turns of work | scenes, toolkits |
 | `scene` | A scene, its versions, old files in and out, what each node type is | the card, windows, threads |
-| `jobs` | The workers: long work beside the window, by urgency, a big job shared out | everything else |
-| `store` | Data in blocks that never change, in memory or on disk | what the data is |
+| `jobs` | The workers: long work beside the window, by urgency and by the memory there is, a big job shared out | everything but `store` |
+| `store` | Data in blocks that never change, in memory or on disk; the one budget for memory | what the data is |
 | `geometry` | Points, faces and curves as columns of blocks, and formulas over them | nodes, scenes |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
@@ -64,7 +64,7 @@ those the window has read, are sent to a worker to be dropped.
 - **Saving** writes beside the file, forces it to the disk, then swaps it in, and keeps the one before as `.orrastra1`, as the old app does.
 - `State` = the scene, what is picked, and which version is on disk. **Undo** is a list of states with names, so it brings back what was picked too. The
   frame, the camera and the open panels belong to the sitting, not to the state: playing makes no versions, and undo leaves them alone.
-  Undo ends where a scene was opened. It keeps 1,000 steps or 1 GB, whichever comes first, and says when it forgets.
+  Undo ends where a scene was opened. It keeps 1,000 steps, or as many as fit in 1 GB (a quarter of the memory for results where that is less), and says when it forgets.
 - A drag is one step: its commands carry the same gesture number, and each replaces the last. What changes nothing is no step and keeps redo, and so does a drag that was given up.
 - A step keeps its command and inputs, so *Adjust Last Operation* can run it over with other numbers, and *Repeat Last* do it again. It knows whether a person or a script made it.
 - Settings that hold big text in old files (strokes, parts) stay as shared text with their hash beside them; nothing copies them. Their own store comes in stage 2.
@@ -116,8 +116,7 @@ can show one node, each with its own place and origin.
 
 - **What runs through a wire** (`nodes::Data`) is a formula, a shape (a recipe), or geometry: points, faces and curves as columns. Everything counts in 64 bits.
 - **A column is a list of blocks** of at most 65,536 rows. A node that changes one column shares the others. A **block** never changes and is known by the BLAKE3 of what is in it, so the same
-  data is there once. What was not used for longest goes to disk (packs: files of blocks one after the other, each checked when it is read back, gone when the app ends) once results hold more than
-  2 GB, and comes back when it is read. Piece 5 of stage 2 makes that one budget for everything, with a cache that stays.
+  data is there once. See "Memory and disk".
 - **A formula is data:** a short list of steps over columns. `value` wires carry one, not numbers, as in the old app and in Blender. One evaluator runs it over a block of rows, with 32-bit numbers like the old app, so a formula on a billion points needs memory for a few blocks.
   A number that goes into a vector or the other way round is changed on the way.
 - **A type's function** (`nodes::NodeCode`) has a version and says what it reads besides settings and wires, and how much it holds: *quick* ones make formulas and shapes and touch no rows, *row by row* ones go block by block and work at any size, *whole* ones say beforehand how many bytes they
@@ -148,6 +147,25 @@ can show one node, each with its own place and origin.
 - **In the view** (`view/crowd.rs`) faces are triangles, smooth where there are normals (`N`), open curves are lines, points that nothing uses are dots. Lines and dots are as wide wherever they are, and a click counts a few pixels beside them. Copies are a **crowd**: the card has the mesh once and a list of places, and draws all with
   one call; a tree of their boxes, worked out in the job, finds the one under a ray. More than 4 million dots or copies of one geometry are thinned out evenly, only in the picture, and the view says that something is shown in part. A geometry that can't be read is not drawn, and the others are.
 - **Whole at once.** Row by row nodes hold a few blocks at any size. Only a single face or curve goes whole: one curve through 200 million points takes 1.6 GB for a moment when points of it are deleted.
+
+## Memory and disk
+
+- **One budget for memory** (`store::Budget`), half of the PC's until the person sets another (`memory_limit`, a preference as `disk_limit` and `undo_memory`). A job that will hold much says so and is given a *share*, or it is not started; blocks have what is left. So nobody
+  ever waits for memory inside a job, and nothing can lock up.
+  - Once a big job waits for room, later ones that are not more urgent don't pass it.
+  - A job that turns out to need more asks for it (`Bench::needs`). When there is none now, it ends, gives everything back and starts anew once there is that much. When there never is, it fails in words.
+    One that asked for nothing at the start gets none while a job at least as urgent waits for room.
+  - The pieces of a big node work under its share and never ask themselves.
+  - Beside the budget are the recipe, the steps to undo and what the panels read. A test holds the whole process to the budget and 300 MB.
+- **Blocks that were not used for longest go to the disk** and come back when somebody reads them.
+- **The disk is a cache in the person's own folder** (`store/src/disk.rs`), 100 GB at most until they set another limit. Blocks go into *packs* of 64 MB at most, one after the other, each with its length and sum. A torn end costs its
+  last block. Each Orrastra writes files of its own and reads those of all, so several share what they made. A small log beside the packs says which result a key stands for.
+- **What took over a second to work out is kept there at once,** and what is slower to make than to read once the scene is left alone for two seconds. So it is there the next time, also after a crash. Formulas and shapes are never kept: they are made quicker than they are read.
+- **When it is full** the pack goes that was not used for longest, whole. 15% of the drive, or 50 GB where that is less, stay free of what is only kept for later. Without that room nothing is kept for the next time, and Memory and Disk says so. What is needed right now may use more, down to the last 1 GB, because the other way is to stop working.
+- **Anything there may be gone or wrong at any moment.** Files are never mapped and can be deleted while they are open, on Windows too. Each block is checked when it is read. One that is gone or damaged fails with `store::Lost`: its
+  pack is thrown away, and the engine works out again all results that counted on it. Whoever reads results outside a node gives such an error to `Engine::mend`, and gets news when they are there again.
+- **A full disk** is said in words by the node that found no room; nothing else happens, and it is tried again at the next change.
+- **A result of a node** is written as a *record*: what it is made of, with sums in place of its blocks (`geometry/src/record.rs`).
 
 ## When a result is "the same"
 

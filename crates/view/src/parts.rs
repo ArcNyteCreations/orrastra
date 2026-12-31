@@ -12,6 +12,7 @@ use orrastra_field::{
 use orrastra_geometry::Geometry;
 use orrastra_nodes::{Data, Outcome, Results, Want};
 use orrastra_scene::{Matrix, Name, Object, Places, Scene, V3, Value};
+use orrastra_store::Lost;
 
 use crate::body::{Body, Round, RoundKind};
 use crate::crowd::{Crowd, looks};
@@ -333,6 +334,8 @@ impl Bodies {
             Source::Geometry(geometry) => {
                 let looks = match looks(geometry, stop) {
                     Ok(looks) => looks,
+                    // whoever asked has it made again
+                    Err(e) if e.chain().any(|e| e.is::<Lost>()) => return Err(e),
                     Err(_) => {
                         stop()?;
                         // the others are drawn all the same
