@@ -20,6 +20,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
+| `output` | The processes that render: a scene in, picture files out | windows |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
 | `app` | The program: opens `window` with winit, brings the clipboard, file dialogs and screen readers | |
@@ -588,6 +589,24 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - **False color and clipping** are checks for the eye. They belong to the viewer, not to the scene, and no saved picture has them unless asked.
 
 So far `orrastra-picture` alone uses this step, and only its window goes to an HDR screen. The main window follows with piece 4.
+
+## Renders into files
+
+A *final* is one render into files, of a still or an animation. The window's side is `core/src/finals`, the processes are `crates/output`; the two share only a folder, `renders` among what belongs to this PC, with one folder a final.
+
+- **The scene is handed over as it stood.** A final's folder has its own copy of the scene, the order (frames, output, camera, limits) and nothing in there changes later. What the process says (`said.json`), what a person wants (`asked.json`), the frames that are made and the log are files of their own, each written beside its place and then moved, so either side can end at any moment.
+- **One process goes through the list, one more renders.** The first has no card and no scene, so nothing takes it down: it starts the second for each final, and again when that ended without a word. Three such ends without getting further make the frame a failed one, and the next frame follows. Neither belongs to the window: both go on when it is closed or killed, and the next start finds them by the lock the first one holds.
+  When the PC went down, the next start says what was broken off and waits for *Go On*: a render that starts by itself could take the PC down again.
+- **A picture comes to the same bits however often it was broken off.** Its sums go to main memory every 10 seconds, for a lost card, and to the disk after one minute and then at most every 5 (*Preferences*), for everything else. Two files take turns, and each gets only the tiles that changed since that same file was written, so at any moment one of them is whole and there are never more than two.
+  A save that is larger than 2 GB waits longer for the next, so that whole saves of an hour stay under 24 GB (`Pace`). The files say what they are of: a scene that changed can't be gone on with by mistake, because each final has a scene of its own.
+- **Tracing waits for nothing on the disk.** One thread writes sums, one writes pictures, with two in line at most. The next frame is worked out while this one is traced. A drive that is full is waited for and said so; what was rendered stays in memory until it is written. That holds for the drive with `renders` too: a picture that can't be noted down is not done yet, and what the process says is then written over the old words, as nothing new fits.
+- **A picture file is whole or not there.** It is written beside its place and moved. `is_whole` knows half a file by its end, so a frame that a crash of another program cut counts as missing. Something else under that name stays, with a note (`is_other`). A frame that is there is left alone unless *Overwrite* is on, by all: so several PCs can share an animation with *Placeholders*.
+- **A frame of a simulation is never rendered early.** The process has a `Desk` as the window has, so what is not simulated yet is asked for and waited for in the same way. When both want the same simulation, one makes it and the other sees its frames come (`worker::turn`).
+- **A hand comes first.** While something is dragged or a view is turned, the window touches a file, and the process sends nothing to the card until 0.4 seconds after the last move.
+- **Scripts of a scene** can run before a render, before each of its pictures and after it. They change the copy that is rendered, and only run when the person allowed them. A script before each picture has to give the same for a frame whatever came before it, or a render that goes on differs from one that was never broken off.
+- **Each frame goes through the camera in use then**, with the scene's cuts, and has that camera's size. A final can have one camera for all of it (*Render All Cameras* makes one final for each, all from the same simulation) or an eye of its own (*Render View*). Without a camera nothing begins.
+- **A part of a picture is made of the same paths as the whole one** (`render::Part`), to the bit: chance goes by the pixel's place in the whole. So a region can go into the file that is there, in the middle of what it shows, and *Overscan* adds around the picture without changing it. An EXR says where in the camera's picture its pixels lie.
+- **An EXR holds the light as it is**, linear with the colors of sRGB; with *Layers* also depth, the way surfaces face and the number of the object, under the names Blender gives them. PNG, TIFF and JPEG hold what the scene's view makes of it. `orrastra-render` does the same from a command line, without the two processes.
 
 ## Judging pictures
 

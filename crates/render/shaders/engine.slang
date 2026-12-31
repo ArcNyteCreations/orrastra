@@ -88,6 +88,9 @@ void add_whole(uint2* to, float v)
     if (high != 0) InterlockedAdd((*to).y, high);
 }
 
+// By the pixel's place in the whole picture, so a part of it comes out as it does in there.
+public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
+
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
 // by the path's own random number.
 public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light)
@@ -95,7 +98,7 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
-    float3 v = floor(light * ONE + chance_of(pixel_of(pixel), sample, e.seed).two(bounce, ROUNDING).x);
+    float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
     Sum* to = e.pixels.sums[sum] + place_of(e, pixel);
     for (uint i = 0; i < 3; i++)
     {

@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use orrastra_core::{Clocks, Desk, Folders, SIMULATE, Start, simulate_here};
+use orrastra_core::{Clocks, Desk, Folders, RENDER, SIMULATE, Start, simulate_here};
 use orrastra_gpu::{Checker, News, Painter};
 use orrastra_ui::Event;
 use orrastra_window::{Cards, File, Picture};
@@ -38,8 +38,10 @@ use open::{Open, Shared};
 use play::Player;
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).is_some_and(|a| a == SIMULATE) {
-        return simulate_here();
+    match std::env::args().nth(1).as_deref() {
+        Some(SIMULATE) => return simulate_here(),
+        Some(RENDER) => return orrastra_output::render_here(),
+        _ => {}
     }
     std::panic::set_hook(Box::new(|what| {
         let trace = std::backtrace::Backtrace::force_capture();

@@ -69,7 +69,7 @@ impl Gauges {
 }
 
 /// The time of day here: year, month, day, hour, minute, second.
-pub(super) fn clock() -> [u32; 6] {
+pub(crate) fn clock() -> [u32; 6] {
     system::clock()
 }
 
