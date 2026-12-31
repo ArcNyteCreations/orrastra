@@ -141,7 +141,7 @@ fn to_empty(edit: &mut Edit, args: &Args) -> Result<()> {
     ensure!(!all.is_empty(), "Nothing is picked");
     let mut middle = [0.0; 3];
     for id in &all {
-        let at = edit.state.scene.frame(id).unwrap_or(Matrix::NONE).at;
+        let at = edit.frame_of(id).at;
         middle = std::array::from_fn(|i| middle[i] + at[i] / all.len() as f64);
     }
     let empty = edit.id()?;
@@ -175,23 +175,29 @@ fn forget(object: &mut Object) {
     }
 }
 
-/// Lets an object go along with another. It stays where it is.
-pub(super) fn attach(edit: &mut Edit, id: &Name, parent: &Name) -> Result<()> {
-    let (scene, mut object) = (&edit.state.scene, edit.object(id)?);
-    let (label, name) = (edit.label(id), edit.label(parent));
-    ensure!(id != parent, "{label} can't be its own parent");
-    let line = scene.line(parent);
-    if let Some(at) = line.iter().position(|(n, _)| *n == id) {
-        let through: Vec<_> = line[..=at].iter().map(|(n, _)| &**scene.label(n)).collect();
+/// Refuses an object that would go by one that goes by it already, through parents or constraints. Says through which.
+pub(super) fn apart(edit: &Edit, id: &Name, other: &Name, what: &str) -> Result<()> {
+    let scene = &edit.state.scene;
+    let (label, name) = (scene.label(id), scene.label(other));
+    ensure!(id != other, "{label} can't {what} itself");
+    if let Some(way) = scene.leads(other, id) {
+        let through: Vec<_> = way.iter().map(|n| &**scene.label(n)).collect();
         bail!(
-            "{label} can't go under {name}, which is under it already: {}",
-            through.join(" is under ")
+            "{label} can't {what} {name}, which goes by it already: {}",
+            through.join(" goes by ")
         );
     }
+    Ok(())
+}
+
+/// Lets an object go along with another. It stays where it is.
+pub(super) fn attach(edit: &mut Edit, id: &Name, parent: &Name) -> Result<()> {
+    let (mut object, name) = (edit.object(id)?, edit.label(parent));
     if object.parent() == Some(parent) {
         return Ok(());
     }
-    let (before, frame) = (scene.held(id), scene.frame(parent).unwrap_or(Matrix::NONE));
+    apart(edit, id, parent, "go along with")?;
+    let (before, frame) = (edit.held(id), edit.leads(parent));
     forget(&mut object);
     object.set("parent", Value::Text(parent.clone()));
     hold(&mut object, &frame, &before).ok_or_else(|| anyhow!("{name} can't be a parent while its scale is zero"))?;
@@ -205,11 +211,14 @@ pub(super) fn let_go(edit: &mut Edit, id: &Name) -> Result<()> {
     if object.parent().is_none() {
         return Ok(());
     }
-    let held = edit.state.scene.held(id);
+    let held = edit.held(id);
     forget(&mut object);
     if !held.same(&Matrix::NONE, 1.0) {
         let was = object.transform();
-        match was.at(&held.of(&was.frame())).filter(|_| object.driven().is_empty()) {
+        match was
+            .at(&held.of(&was.frame()))
+            .filter(|_| edit.driven_place(&object).is_empty())
+        {
             Some(to) => object.set_transform(&to),
             // its keys count from there, or a scale of zero hides which way it was turned
             None => object.set("parent_inverse", held.value()),

@@ -42,6 +42,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Own Copy",
                 "Where several objects share a shape, give these a shape of their own first",
             ),
+            bake(),
             new(),
         ],
         refuses: PICKED,
@@ -50,7 +51,7 @@ pub(super) fn list() -> Vec<Command> {
     };
     let origin = |id, name, help, more: Vec<Setting>, run| Command {
         words: "pivot center middle",
-        inputs: [vec![objects()], more].concat(),
+        inputs: [vec![objects()], more, vec![bake()]].concat(),
         refuses: PICKED,
         long: true,
         ..plain(id, name, ("Object", 3), help, change(run))
@@ -152,6 +153,7 @@ pub(super) fn list() -> Vec<Command> {
                     "Which of them",
                     &["ALL", "LOCATION", "ROTATION", "SCALE"],
                 ),
+                bake(),
             ],
             refuses: PICKED,
             long: true,
@@ -171,7 +173,13 @@ pub(super) fn list() -> Vec<Command> {
             |e, a| {
                 each(e, a, |e, id| {
                     let middle = middle(e, id)?;
-                    set_origin(e, id, middle, e.object(id)?.transform().origin_rotation)
+                    set_origin(
+                        e,
+                        id,
+                        middle,
+                        e.object(id)?.transform().origin_rotation,
+                        a.is("bake_keys"),
+                    )
                 })
             },
         ),
@@ -194,7 +202,7 @@ pub(super) fn list() -> Vec<Command> {
             |e, a| {
                 let (at, turned_by) = e.state.scene.cursor().unwrap_or_default();
                 let axes = a.is("align").then(|| turned(turned_by));
-                each(e, a, |e, id| origin_at(e, id, at, axes.as_ref()))
+                each(e, a, |e, id| origin_at(e, id, at, axes.as_ref(), a.is("bake_keys")))
             },
         ),
         origin(
@@ -210,7 +218,9 @@ pub(super) fn list() -> Vec<Command> {
             ],
             |e, a| {
                 let axes = a.0.get("rotation").and_then(Value::numbers).map(turned);
-                each(e, a, |e, id| origin_at(e, id, a.three("at"), axes.as_ref()))
+                each(e, a, |e, id| {
+                    origin_at(e, id, a.three("at"), axes.as_ref(), a.is("bake_keys"))
+                })
             },
         ),
         Command {
@@ -241,6 +251,11 @@ pub(super) fn list() -> Vec<Command> {
 pub(super) fn orientation() -> Setting {
     let help = "Global: along the world's axes. Local: each object along its own";
     one_of("orientation", "Orientation", help, &["GLOBAL", "LOCAL"])
+}
+
+fn bake() -> Setting {
+    let help = "Where keys can't simply be moved along, make one for each frame";
+    switch("bake_keys", "A Key on Each Frame", help)
 }
 
 fn factor(id: &str, name: &str) -> Setting {
@@ -282,31 +297,50 @@ pub(super) fn tops(scene: &Scene, all: Vec<Name>) -> Vec<Name> {
 
 /// Refuses an object whose place has keys or expressions: its numbers would be back at the next frame.
 pub(super) fn free(edit: &Edit, id: &Name) -> Result<()> {
-    let object = edit.object(id)?;
-    let driven = object.driven();
+    let driven = edit.driven_place(&edit.bare_object(id)?).join(", ").replace('_', " ");
     ensure!(
         driven.is_empty(),
-        "{} has keys or an expression on its {}. Take them away first",
+        "{} has keys or an expression on its {driven}. Take them away first",
         edit.label(id),
-        driven.join(", ")
     );
     Ok(())
 }
 
-/// Puts in an object that stands another way. Its children stay where they are.
-fn place(edit: &mut Edit, id: &Name, object: Object) -> Result<()> {
+/// Puts in an object that is written another way now, and whose shape stands `way` in its own space. Its children stay where they
+/// are, and it does too, at every frame.
+fn place(edit: &mut Edit, id: &Name, object: Object, way: &Matrix, every: bool) -> Result<()> {
     let children: Vec<Name> = edit.state.scene.children(id).cloned().collect();
-    let held: Vec<Matrix> = children.iter().map(|c| edit.state.scene.held(c)).collect();
-    edit.put_object(id, object);
+    let held = |edit: &Edit| -> Vec<Matrix> {
+        let mut places = edit.places(); // one for all of them: the parent is looked at once
+        children.iter().map(|c| places.held(c)).collect()
+    };
+    let before_all = held(edit);
+    let ruled = object.constraints().any(|c| !c.muted());
+    let before = ruled.then(|| edit.world(id));
+    let free = !edit.is_driven(object.all()) || edit.driven_place(&edit.bare_object(id)?).is_empty();
+    if free {
+        edit.put_object(id, object);
+    } else {
+        let object = edit.remake(id, &object, way, every)?;
+        edit.put_bare_object(id, object);
+    }
+    if let Some(before) = before
+        && !edit.world(id).of(way).same(&before, 1.0)
+    {
+        let label = edit.label(id);
+        edit.say(format!(
+            "{label} moved: its constraints stay as they are, and go by its new origin, rotation and scale"
+        ));
+    }
     if children.is_empty() {
         return Ok(());
     }
-    let frame = edit.state.scene.frame(id).unwrap_or(Matrix::NONE);
-    for (child, before) in children.iter().zip(held) {
-        let mut one = edit.object(child)?;
-        if edit.state.scene.held(child).same(&before, 1.0) {
+    let frame = edit.leads(id);
+    for ((child, now), before) in children.iter().zip(held(edit)).zip(before_all) {
+        if now.same(&before, 1.0) {
             continue;
         }
+        let mut one = edit.object(child)?;
         parents::hold(&mut one, &frame, &before)
             .ok_or_else(|| anyhow!("The scale of {} is zero, and it has children", edit.label(id)))?;
         edit.put_object(child, one);
@@ -333,8 +367,8 @@ pub(super) fn move_all(edit: &mut Edit, all: Vec<Name>, args: &Args) -> Result<(
 
 /// The axes an object's own numbers go along, in the world.
 fn own_axes(edit: &Edit, id: &Name) -> Turn {
-    let frame = edit.state.scene.frame(id).and_then(|f| f.apart());
-    frame.map_or(Matrix::NONE.turn, |a| a.0)
+    let apart = edit.frame_of(id).apart();
+    apart.map_or(Matrix::NONE.turn, |a| a.0)
 }
 
 fn along_own(edit: &Edit, id: &Name, by: V3) -> V3 {
@@ -358,7 +392,7 @@ fn shift(edit: &mut Edit, id: &Name, by: V3, more: impl Fn(Transform) -> Transfo
     let was = object.transform();
     let mut to = more(was);
     if by != [0.0; 3] {
-        let held = edit.state.scene.held(id);
+        let held = edit.carried(id);
         let back = held.back().ok_or_else(|| parent_flat(edit, id))?;
         let by = back.way(by);
         to.location = std::array::from_fn(|i| neat(to.location[i] + by[i]));
@@ -387,9 +421,9 @@ fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
     let world = turned(by);
     let locked = Cell::new(0);
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
-        let held = edit.state.scene.held(&id);
+        let held = edit.carried(&id);
         let apart = held.apart().ok_or_else(|| parent_flat(edit, &id))?;
-        let at = edit.state.scene.frame(&id).unwrap_or(Matrix::NONE).at;
+        let at = edit.frame_of(&id).at;
         let object = edit.object(&id)?;
         let turn = if local {
             let own = own_axes(edit, &id);
@@ -438,7 +472,7 @@ fn scale(edit: &mut Edit, args: &Args) -> Result<()> {
     let (by, about) = (args.three("by"), args.0.get("about").and_then(Value::numbers::<3>));
     let mut held = 0;
     for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
-        let at = edit.state.scene.frame(&id).unwrap_or(Matrix::NONE).at;
+        let at = edit.frame_of(&id).at;
         let shift_by = about.map_or([0.0; 3], |about| {
             let from = less(at, about);
             std::array::from_fn(|i| from[i] * (by[i] - 1.0))
@@ -494,8 +528,8 @@ fn clear_some(edit: &mut Edit, args: &Args, [location, rotation, scale]: [bool; 
 fn to_deltas(edit: &mut Edit, args: &Args) -> Result<()> {
     let what = args.text("what");
     let takes = |one: &str| what == "ALL" || what == one;
+    let every = args.is("bake_keys");
     each(edit, args, |edit, id| {
-        free(edit, id)?;
         let mut object = edit.object(id)?;
         let mut to = object.transform();
         if takes("LOCATION") {
@@ -512,8 +546,7 @@ fn to_deltas(edit: &mut Edit, args: &Args) -> Result<()> {
             to.scale = [1.0; 3];
         }
         object.set_transform(&to);
-        edit.put_object(id, object);
-        Ok(())
+        place(edit, id, object, &Matrix::NONE, every)
     })
 }
 
@@ -533,8 +566,7 @@ fn middle(edit: &Edit, id: &Name) -> Result<V3> {
 }
 
 /// Puts the origin at this point of the shape, with its axes turned so. Nothing moves.
-pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3) -> Result<()> {
-    free(edit, id)?;
+pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3, every: bool) -> Result<()> {
     let mut object = edit.object(id)?;
     let was = object.transform();
     if (was.origin, was.origin_rotation) == (origin, axes) {
@@ -559,13 +591,13 @@ pub(super) fn set_origin(edit: &mut Edit, id: &Name, origin: V3, axes: V3) -> Re
             .ok_or_else(|| anyhow!("The scale of {} is zero, so its axes can't be turned", edit.label(id)))?;
     }
     object.set_transform(&to);
-    place(edit, id, object)
+    place(edit, id, object, &Matrix::NONE, every)
 }
 
 /// The same for a point and axes of the world.
-fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>) -> Result<()> {
+fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>, every: bool) -> Result<()> {
     let was = edit.object(id)?.transform();
-    let world = edit.state.scene.world(id).unwrap_or(Matrix::NONE);
+    let world = edit.world(id);
     let back = world.back();
     let back = back.ok_or_else(|| {
         anyhow!(
@@ -580,7 +612,13 @@ fn origin_at(edit: &mut Edit, id: &Name, at: V3, axes: Option<&Turn>) -> Result<
         };
         Some(degrees(&seen.apart()?.0, was.origin_rotation))
     });
-    set_origin(edit, id, back.point(at).map(neat), turn.unwrap_or(was.origin_rotation))
+    set_origin(
+        edit,
+        id,
+        back.point(at).map(neat),
+        turn.unwrap_or(was.origin_rotation),
+        every,
+    )
 }
 
 fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -621,18 +659,17 @@ fn carries(edit: &Edit, node: &Name) -> Result<Name> {
 }
 
 fn apply_some(edit: &mut Edit, args: &Args, what: [bool; 3]) -> Result<()> {
-    let own = args.is("single_user");
+    let (own, every) = (args.is("single_user"), args.is("bake_keys"));
     each(edit, args, |edit, id| {
         if own {
             super::objects::single(edit, std::slice::from_ref(id))?;
         }
-        apply(edit, id, what)
+        apply(edit, id, what, every)
     })
 }
 
 /// Takes parts of an object's place into its shape. Nothing moves.
-fn apply(edit: &mut Edit, id: &Name, [location, rotation, scale]: [bool; 3]) -> Result<()> {
-    free(edit, id)?;
+fn apply(edit: &mut Edit, id: &Name, [location, rotation, scale]: [bool; 3], every: bool) -> Result<()> {
     let label = edit.label(id);
     let mut object = edit.object(id)?;
     let was = object.transform();
@@ -679,7 +716,7 @@ fn apply(edit: &mut Edit, id: &Name, [location, rotation, scale]: [bool; 3]) -> 
         (to.location, to.delta.location) = ([0.0; 3], [0.0; 3]);
     }
     object.set_transform(&to);
-    place(edit, id, object)
+    place(edit, id, object, &way, every)
 }
 
 /// Makes a shape stand another way in its own space: a plain solid by its own numbers, others by one more step. Gives the
@@ -721,7 +758,7 @@ fn is_straight(slant: &Turn) -> bool {
 /// a matter of where they stand. Numbers with keys, an expression or a wire are left alone: they would be back at the next frame.
 fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     let solid = edit.node(node)?;
-    if solid.driven() || edit.state.scene.wires_in(node).next().is_some() {
+    if !edit.state.scene.driven(solid.all()).is_empty() || edit.state.scene.wires_in(node).next().is_some() {
         return Ok(false);
     }
     let setting = |name: &str| {

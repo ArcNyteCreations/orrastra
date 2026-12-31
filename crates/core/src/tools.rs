@@ -4,7 +4,8 @@
 //! nothing more; given up, that step is taken back. A drag is a plain value: the window, a script and a test drive the very
 //! same tool. A new tool says in [`Tool`] what its numbers are, and has all the rest.
 
-use orrastra_scene::{Name, Places, STILL, Turn, V3, Value};
+use orrastra_nodes::{Time, places};
+use orrastra_scene::{Name, STILL, Turn, V3, Value};
 
 use crate::commands::Args;
 use crate::{Ask, Camera, State};
@@ -106,24 +107,22 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Of these objects. None when there are none.
-    pub fn of(state: &State, objects: &[Name], pivot: Pivot) -> Option<Hold> {
+    /// Of these objects, as they stand at a moment. None when there are none.
+    pub fn of(state: &State, time: Time, objects: &[Name], pivot: Pivot) -> Option<Hold> {
         let scene = &state.scene;
-        let mut places = Places::new(scene);
+        let mut places = places(scene, time);
         let mut sum = [0.0; 3];
         let mut many = 0.0;
         for id in objects {
-            let Some(object) = scene.objects().get(id) else {
-                continue;
-            };
-            sum = plus(sum, places.frame(id, object).at);
+            let Some(frame) = places.frame(id) else { continue };
+            sum = plus(sum, frame.at);
             many += 1.0;
         }
         if many == 0.0 {
             return None;
         }
         let active = state.active.as_ref().filter(|a| objects.contains(a));
-        let frame = active.or(objects.last()).and_then(|a| scene.frame(a))?;
+        let frame = active.or(objects.last()).and_then(|a| places.frame(a))?;
         let middle = match pivot {
             Pivot::Active if active.is_some() => frame.at,
             Pivot::Cursor => scene.cursor().unwrap_or_default().0,

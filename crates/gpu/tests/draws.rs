@@ -184,3 +184,47 @@ fn what_is_dropped_goes_when_the_card_is_done() {
     assert!(turns.begin(Duration::ZERO).unwrap().is_some());
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }
+
+/// The driver's own store can be full, so Orrastra keeps its programs itself. A damaged file must not hurt: drivers trust it.
+/// (Mesa's software driver puts nothing but its name in the data. Whether it saves time shows only on a real card.)
+#[test]
+fn programs_are_kept_for_the_next_start() {
+    let folder = std::env::temp_dir().join(format!("orrastra-programs-{}", std::process::id()));
+    let start = || {
+        let card = card();
+        card.keep_programs(&folder);
+        let b = Box2 {
+            at: [8, 8],
+            size: [16, 16],
+            color: AMBER,
+        };
+        let drawn = draw(&card, [32, 32], GRAY, b);
+        card.save_programs();
+        assert_eq!(card.mistakes(), 0);
+        drawn
+    };
+    let files = || -> Vec<_> { std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).collect() };
+    let first = start();
+    let [file] = &files()[..] else {
+        panic!("one file, not {:?}", files())
+    };
+    let good = std::fs::read(file).unwrap();
+    let written = || std::fs::metadata(file).unwrap().modified().unwrap();
+    let then = written();
+    assert_eq!(start(), first);
+    assert_eq!(written(), then, "everything was there, so nothing was made anew");
+
+    let mut turned = good.clone();
+    turned[good.len() / 2] ^= 1;
+    for damaged in [&turned[..], &good[..good.len() / 2], &good[..3]] {
+        std::fs::write(file, damaged).unwrap();
+        assert_eq!(start(), first);
+        assert_eq!(
+            std::fs::read(file).unwrap().len(),
+            good.len(),
+            "a whole one took its place"
+        );
+    }
+    assert_eq!(files().len(), 1);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

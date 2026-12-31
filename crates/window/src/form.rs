@@ -2,10 +2,10 @@
 //! What floats over the window: the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Ask, Command, State, Who, count_pattern, saved as saved_selections};
+use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, saved as saved_selections};
 use orrastra_scene::{Kind, Map, Name, Setting, Value, unit_settings};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Change, Face, Id, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
+use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
 use crate::side::shown_unit;
@@ -117,7 +117,9 @@ impl Inside {
         self.form_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
+        self.color_menu(ui);
         self.report_box(ui, whole);
+        self.memory_box(ui, whole);
         self.messages_box(ui, whole);
         self.jobs_box(ui, whole);
         self.help_box(ui, whole);
@@ -153,13 +155,7 @@ impl Inside {
             return;
         }
         let name = form.command.name.trim_end_matches("...");
-        // so many choices beside each other
-        const ACROSS: usize = 4;
-        let rows = |form: &Form| -> usize {
-            let rows = |i: &&Setting| form.choices(i).map_or(1, |all| all.len().div_ceil(ACROSS).max(1));
-            asked.iter().map(rows).sum()
-        };
-        let mut area = middle(whole, 460.0, 112.0 + rows(form) as f32 * 36.0);
+        let mut area = middle(whole, 460.0, 112.0 + asked.len() as f32 * 36.0);
         let mut help = form.command.help.to_owned();
         if form.command.id == "select_pattern"
             && let Some(pattern) = form.values.text("pattern").filter(|p| !p.trim().is_empty())
@@ -170,7 +166,7 @@ impl Inside {
             let work =
                 move |_: &usize, _: &orrastra_core::Job| Ok(count_pattern(&now, &pattern, |o| !hidden.contains(o)));
             self.counted
-                .keep_up(&self.desk, "Counting", (self.now.version, number), work);
+                .keep_up(&self.desk, "Counting", (self.now.version, number, 0), work);
             help = format!("{} found", self.counted.get());
         }
         if form.done {
@@ -197,15 +193,22 @@ impl Inside {
                         .and_then(Value::text)
                         .unwrap_or_default()
                         .to_owned();
-                    let across = all.len().min(ACROSS) as f32;
-                    let w = (row.w - 4.0 * (across - 1.0)) / across;
-                    let whole = row;
-                    for (i, c) in all.iter().enumerate() {
-                        if i > 0 && i % ACROSS == 0 {
-                            row = inner.top(30.0);
-                            inner.top(6.0);
-                            (row.x, row.w) = (whole.x, whole.w);
+                    if all.len() > 5 {
+                        let items: Vec<Item> = all
+                            .iter()
+                            .map(|c| Item {
+                                text: c,
+                                ..Item::default()
+                            })
+                            .collect();
+                        let at = all.iter().position(|c| **c == *now).unwrap_or(all.len());
+                        if let Some(i) = ui.choice(me, row, &input.name, &items, at) {
+                            form.values.set(&input.id, Value::Text(all[i].clone()));
                         }
+                        continue;
+                    }
+                    let w = (row.w - 4.0 * (all.len() as f32 - 1.0)) / all.len() as f32;
+                    for c in &all {
                         if ui.button(me.and(&**c), row.left(w), c, now == **c) {
                             form.values.set(&input.id, Value::Text(c.clone()));
                         }
@@ -312,8 +315,16 @@ impl Inside {
                 {
                     values.set("value", value);
                 }
-                let given = values.iter().filter(|(_, v)| **v != Value::Null);
-                let args = given.map(|(n, v)| (n.clone(), v.clone())).collect();
+                let args: Args = values
+                    .iter()
+                    .filter(|(_, v)| **v != Value::Null)
+                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .collect();
+                if let Run::Window(run) = form.command.run {
+                    run(&mut self.look, &args);
+                    ui.again(0.0);
+                    return;
+                }
                 self.desk.ask(Ask {
                     id: form.command.id.into(),
                     args: self.in_this_view(form.command, args),

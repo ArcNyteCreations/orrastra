@@ -4,9 +4,10 @@
 use orrastra_core::{Camera, Pointer, Shading};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Cursor, Face, Id, Quad, Rect, Ui, rect, theme as t};
-use orrastra_view::{Eye, Shown};
+use orrastra_view::{Eye, Parts, Shown};
 
 use crate::Inside;
+use crate::panels::LEAD;
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
 fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
@@ -37,7 +38,6 @@ pub(crate) fn eye_of(c: &Camera) -> Eye {
 impl Inside {
     /// The 3D views of a panel, one or several. What each has to be drawn with goes to `drawn`.
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
-        self.settle_picks(ui);
         let parts = self.parts.get();
         let gives_up = self.is_picking() || self.hand.zooms && ui.pressed(Button::Right);
         if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
@@ -46,7 +46,8 @@ impl Inside {
         let mut views = self.look.views_of(panel);
         let areas = split(whole, views.len());
         // the view the mouse is in, but for a hand that is busy in another
-        let busy = self.drag.is_some() || self.is_picking() || self.holds_view() || ui.something_open();
+        let drags = self.drag.as_ref().is_some_and(|run| run.inside);
+        let busy = drags || self.is_picking() || self.holds_view() || ui.something_open();
         // on its way to the menus it leaves the view it is for
         let menus = rect(whole.x, whole.y, whole.w, if views.len() > 1 { HEADER } else { 0.0 });
         let mouse = ui.mouse().filter(|m| !busy && !menus.has(*m));
@@ -63,6 +64,12 @@ impl Inside {
         for (n, (_, area)) in views.iter().enumerate() {
             ui.picture(*area, (self.drawn.len() + n) as u32);
         }
+        ui.over_picture(|ui| self.over_views(ui, whole, &views, &parts, !gives_up));
+    }
+
+    /// All that lies over the pictures of these views, and the mouse in the one the person is in. The right button opens a `menu`
+    /// there.
+    fn over_views(&mut self, ui: &mut Ui, whole: Rect, views: &[(usize, Rect)], parts: &Parts, menu: bool) {
         ui.within(whole, |ui| {
             // words stay readable over bright things
             let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
@@ -74,28 +81,34 @@ impl Inside {
         for (i, area) in views.iter().filter(|(i, _)| *i == at) {
             let id = Id::of("view");
             let label = format!("3D view, {} objects", parts.all.len());
-            ui.say(id, Role::GraphicsObject, &label, *area, |_| {});
+            let picked = match (&self.now.picked[..], &self.now.active) {
+                ([], _) => "Nothing is picked".into(),
+                ([one], _) => format!("Picked: {}", self.now.scene.label(one)),
+                (all, Some(active)) => format!("{} picked, the last one {}", all.len(), self.now.scene.label(active)),
+                (all, None) => format!("{} picked", all.len()),
+            };
+            ui.say(id, Role::GraphicsObject, &label, *area, |n| n.set_value(picked));
             ui.within(*area, |ui| {
                 if self.hand.walk.is_some() {
-                    return self.walk_on(ui, *area, &parts);
+                    return self.walk_on(ui, *area, parts);
                 }
-                self.puck(ui, *i, *area, &parts);
+                self.puck(ui, *i, *area, parts);
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
                 let touch = ui.touch(id, *area);
-                if self.navigate(ui, *i, *area, &touch, &parts) {
+                if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
                 }
-                self.drops(ui, *area);
-                self.run_tool(ui, *area);
+                self.run_tool(ui, Some(*area));
                 let asks = touch.pressed && ui.pressed(Button::Right);
                 let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
-                if asks && !dragged && !gives_up && self.dropper.is_none() {
-                    self.menu_under(ui, *area, &parts);
+                if asks && menu && !dragged && self.dropper.is_none() {
+                    self.menu_under(ui, *area, parts);
                 }
                 if !dragged {
-                    self.pick(ui, *area, &touch, &parts);
+                    self.pick(ui, *area, &touch, parts);
                 }
+                self.drops(ui, *area);
             });
         }
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
@@ -103,7 +116,7 @@ impl Inside {
             let c = &camera;
             let eye = eye_of(c);
             ui.within(*area, |ui| {
-                self.marks(ui, i, *area, top_of(whole, *area), c, &parts);
+                self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 if i != self.look.at {
                     self.view_buttons(ui, i, *area, top_of(whole, *area));
                 }
@@ -116,7 +129,7 @@ impl Inside {
                     ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
                 }
             });
-            let (parts, hidden) = self.drawn_in(i, &parts);
+            let (parts, hidden) = self.drawn_in(i, parts);
             let look = &self.look.views[i];
             let shown = Shown {
                 parts,
@@ -141,11 +154,7 @@ impl Inside {
 
     fn header(&mut self, ui: &mut Ui, view: Rect) {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
-        self.menus(
-            ui,
-            &mut bar,
-            &["View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object"],
-        );
+        bar.left(LEAD - 8.0);
         for (id, icon) in [
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
@@ -154,6 +163,9 @@ impl Inside {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
+        // in what is left; they fold up when that is little
+        let menus = ["View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object"];
+        self.menus(ui, &mut bar, &menus);
     }
 
     /// While a field waits for a click on an object: which one it would get.

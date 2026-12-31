@@ -21,7 +21,6 @@ dropped, and a test fails when one is missing from it, so none is forgotten.
 Built in piece 1: [DESIGN.md](DESIGN.md), *Objects*. What later pieces add to it:
 
 - **Apply's general step** (piece 11). A plain solid takes a turn and any scale into its own numbers, and any shape takes a turn with an even scale. The rest is refused in words until a shape has a step that holds a full matrix. That step also takes in what is in `slant`. Origin to Center of Mass and to the median of a shape's points come with it, because both need the worked-out shape.
-- **Constraints** come after the parent, from first to last, as in Blender and the old app, in `scene/places.rs` (piece 9). What a file says about them is kept in the object's record until then. Keys on a place are kept too, and moved along where an old place step became the object's place; tools refuse to rewrite a place that has them, and piece 9 offers to convert them.
 - **Zero scale and uneven scale** for whoever needs a distance from outside: the smallest scale is the factor. The view follows its rays in the shape's own space and needs none.
 - **A picked thing can have a part** (a point, an edge, a face, a step of the shape): stage 4 fills that in, and nothing has to be renamed for it.
 - A shape's own numbers are 32-bit around its own middle. Land and towns are never one shape: 32 bits are 1 mm coarse at 16 km.
@@ -38,7 +37,7 @@ Every later format has a step that converts, so a missing setting is no harm: it
   hair roots, pins, a rule for where a cut hangs) is a face with a place on it, plus the point in the shape's own space at rest.
 - **A stored stroke** keeps place, pressure, tilt, turn and time of each point, in the shape's own space. Undo keeps changed blocks and never plays strokes again.
 - **Numbers keep what was typed:** the rotation with its order, 720 degrees, a formula. Each setting declares its unit (length, angle, mass, time, ...), its hard and soft limits and its default. A shape's lengths are in its own space, as in Blender, so objects of different scale can share it; the sidebar says when an object is scaled and what a length then is in the world. An object's location is in real meters.
-- **Keys** stand at frames that may lie between frames or below zero, hold any kind of value (yes and no, words, lists), and are kept for a setting's path in a record of its own, an *action*, not in the object. The path counts from the thing the action is used on, so one action can serve two. So takes, layers and shifting everything in time have a place.
+- **Keys** are in actions since piece 9 (DESIGN.md). The full key editor, key sets, strips and what plays them are stage 5; the first file already has room for them.
 - **What a person made, what was generated and what was worked out are kept apart.** A hand edit says so. A result knows what it was made from.
 - **A path to a file is a kind of value of its own,** with the way from the scene, the full path, size, date and sum. So a scene can list its files without working anything out.
 - **Whatever came from outside** keeps where from: file, the id in it, the options used.
@@ -65,28 +64,16 @@ How they are now is in DESIGN.md. Still to come, by the piece that needs it firs
 
 ### Memory and disk
 
-- **Block:** up to 4 MB, usually about 256 KB, named by the BLAKE3 of what is in it, never changed. Big things share blocks: a stroke on a sculpt writes the blocks it touched.
-- **Packs, not a database and not a file for each block.** Blocks are written one after the other into a pack file, each with its length and checksum. A torn end is seen and left
-  out. A finished pack gets a list of its blocks at the end and never changes again; a missing list is made by reading the pack. Blocks never change, so nothing a database is good at is needed; a hundred thousand small files are slow on Windows, and one file
-  that changes all the time is bad for backup and cloud folders. A process writes only its own packs and reads all, so simulations can write beside the app.
-- **"Result by key"** is the one thing that grows: a log for each process in the cache, read by the others. The worker tells the app of a finished frame over their pipe. Another Orrastra looks at the logs again when it misses something, once a second at most. The cleaner writes the log anew without what is gone.
-- Compressed with zstd level 1 when that saves a tenth, otherwise as they are: on plain floats it saved 10% and made reading four times slower than checking the sum.
-- **Two places.** The *cache*, in the person's own folder: results by key; may be deleted at any time; 100 GB at most, and it always leaves 15% of the drive free (Preferences).
-  Its packs are at most 64 MB. The one not used for longest goes first, whole; one process cleans at a time. Files are opened so that Windows lets them be deleted, and never mapped. Whoever finds a pack gone takes it as "not there" and works the result out again.
-  The *kept* data: beside the scene or in its session folder. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
-- **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once.
-- **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results.
-- **One budget for memory**, half of the PC's by default, for blocks and what is made of them. Rules, so that it can't lock up or starve:
-  - A job says beforehand how much it will hold. It is asked when the job is picked: one that can't have its share is not started, so no worker thread ever waits for memory.
-  - The blocks of a big node work under that node's share and never ask themselves.
-  - A job that needs more than it said may try, never wait. On "no" it gives everything back and starts again with more, or fails in words. An ask over the whole budget fails at once.
-  - Once a big ask waits, later ones that are not more urgent don't pass it.
-  - The Python and simulation processes get a share handed to them.
-- What was not used for longest goes first. Outside the budget, and measured: the recipe (about 0.9 MB for 1,000 nodes), what undo keeps of it, the lists of the panels. Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out. **One for the card** from
-  what the driver says is free. Going over either means less detail, never a crash.
+How they are now is in DESIGN.md. Still to come, by the piece that needs it first:
+
+- **The *kept* data** beside the scene or in its session folder (6, 7), in the same packs. **It is never deleted by itself,** because nobody can know who else names it: a copy made in Explorer, another PC. *Clean Up Data* does it when the person asks, and writes the packs anew from what the scene and its older versions name; the app says when that would save much.
+- **Each save writes one new pack** and closes it, before the scene file that names it. So every kept file is written once (6).
+- **A stranger's scene** puts nothing into the cache. Its blocks prove themselves by their sum; its keys do not, and count only for its own pinned results (6).
+- The Python and simulation processes get a share of the budget handed to them (13, 20). A worker tells the app of a finished frame over their pipe (20).
+- Until piece 21 brings levels, the view shows the nearest things that fit and says how many it left out (11). **One budget for the card** from what the driver says is free. Going over either means less detail, never a crash (21).
 - Nobody has traced what filled 32 GB in the old app with the owner's bay. Reading its code gives four suspects: every played frame kept without limit, results without a limit in bytes,
-  undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget, and piece 5 measures the bay again.
-- **Undo** keeps 1,000 steps, or as many as fit in 1 GB beside the budget (a quarter of the budget where that is less), and says when it forgets. Its big blocks may lie on disk in the session; the 1 GB counts memory.
+  undo without one, and several whole copies of the scene. Here undo has its own limit and the rest is in the one budget; the bay is still to be measured.
+- Undo's big blocks may lie on disk in the session (7).
 
 ### Bigger than memory
 
@@ -186,7 +173,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 6 | Scene files | `scene` files and steps, `commands/files.rs` | 1, 2 |
 | 7 | Never lose work | `core/journal.rs`, `core/desk.rs`, start of the window | 1, 2 |
 | 8 | Values and expressions | `nodes/values`, `nodes/language`, `geometry/formula.rs` | 2 |
-| 9 | Keys, time, constraints | `nodes/channels`, `scene/places.rs`, new `window/time.rs` | 1, 2 |
+| 9 | Keys, time, constraints: done, see DESIGN.md | | |
 | 10 | Points, curves, copies | `nodes/points`, the rest of `geometry` | 2 |
 | 11 | Shapes | `nodes/shapes`, `field` | 1, 2 |
 | 12 | Node editor | `nodes/zones`, `commands/nodes.rs`, `window/nodes.rs` | 1, 2 |
@@ -227,11 +214,7 @@ numbers. Object places with parents, origins and constraints. A scene with brick
 
 ### 5. Memory and disk
 
-*A person can* close a heavy scene and open it again without waiting for it to be worked out again, set how much memory and disk Orrastra uses, see what it uses now, and clear it.
-
-*Passes if* with a small recipe and a budget of 256 MB, 2 GB of results are made, read back in random order and stay right while the whole process stays under the budget plus 300 MB; a pack cut off at any byte loses only its last block; a changed byte is noticed and worked out again; two Orrastras share the cache, and go on when it is deleted under them, on Windows too; with every thread busy and a budget
-for one job, a thousand jobs of random size all finish; a
-full disk is said in words and nothing else happens. The owner's bay is measured on the owner's PC.
+Done, see DESIGN.md. The owner's bay is not measured yet.
 
 ### 6. Scene files
 
@@ -255,14 +238,6 @@ is there; two crashed sessions are both offered; the scene's thread is no slower
 98 types; the one evaluator of formulas; one reader for old expressions, Point Code and the Expression node, with Python's grammar and number rules.
 
 *Passes if* all answers are the same (rule above); a million made-up texts, up to the longest and deepest allowed, each end within 10 ms with an answer or a reason; a formula over 10 million points beats the old app on the same PC.
-
-### 9. Keys, time, constraints
-
-*A person can* set a key on any number, move through time, play, and make objects follow, look at and copy each other.
-
-Key curves with every kind of in-between and their modifiers, on nodes and objects; the frame, play and a simple time bar; parents that change over time and the old app's constraints; the three nodes that move things. The full key editor is stage 5.
-
-*Passes if* curves give the old answers at fractions of frames; every object of the old scenes stands where the old app has it at frames 0, 1 and 24; two objects that follow each other in a circle are refused in words.
 
 ### 10. Points, curves, copies
 
@@ -313,9 +288,7 @@ Done, see DESIGN.md. The pace at 4K on the owner's PC, a real pen, touchpad and 
 
 ### 19. Panels and windows
 
-*A person can* arrange the panels, put them on other screens, find them again as they were, and use all of it at any text size, by keyboard, and in any language's letters.
-
-*Passes if* its lists do; two screens of different scale show the same sizes; a window never opens out of sight; a broken layout file gives the usual one with a message.
+Done, see DESIGN.md. Still to do: once on two real screens of different scale, when the owner says so. Shapes for sockets and picking nodes by keyboard come with 12, own colors for axes and picks with 17.
 
 ### 20. Simulations
 

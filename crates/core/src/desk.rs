@@ -19,7 +19,6 @@ use crate::commands::{Args, Command, Run, command, switched};
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::{Edit, Folders, Jobs, Python, Reading, Urgency, lock, reading};
 
-const HOLD: u64 = 2 << 30; // bytes of results in memory; the rest goes to the disk
 const PICKS: usize = 100; // to go back to
 const MESSAGES: usize = 200; // to read again
 
@@ -72,6 +71,8 @@ pub struct History {
     pub undone: Vec<(Name, Who)>,
     /// Steps before these were dropped.
     pub dropped: bool,
+    /// What the steps hold.
+    pub bytes: usize,
 }
 
 /// Something to tell the person, in words.
@@ -185,6 +186,7 @@ struct Shared {
     now: Mutex<Arc<State>>,
     reading: Mutex<Arc<Reading>>,
     reads: Mutex<Reads>,
+    frame: AtomicU64,                  // the one the person is at, as bits
     behind: AtomicU64,                 // what was asked for and is not done
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
@@ -195,6 +197,7 @@ struct Shared {
     kept: Mutex<(u64, Map)>,
     history: Mutex<Arc<History>>,
     slowest: Mutex<(Duration, Name)>,
+    store: Store,
     jobs: Jobs,
     engine: Engine,
     python: Python,
@@ -222,8 +225,8 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let jobs = Jobs::new(cores - 1); // one stays free for the window and the scene
-        let (wake, store) = (Arc::new(wake), Store::new(std::env::temp_dir(), HOLD));
+        let (wake, store) = (Arc::new(wake), crate::memory::open(folders.as_ref(), &preferences));
+        let jobs = Jobs::new(cores - 1, store.budget()); // one stays free for the window and the scene
         let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
             move || wake()
@@ -234,6 +237,7 @@ impl Desk {
                 now: Mutex::new(Arc::new(first)),
                 reading: Mutex::default(),
                 reads: Mutex::default(),
+                frame: AtomicU64::new(f64::NAN.to_bits()),
                 behind: AtomicU64::new(0),
                 messages: Mutex::default(),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -243,6 +247,7 @@ impl Desk {
                 kept: Mutex::default(),
                 history: Mutex::default(),
                 slowest: Mutex::default(),
+                store,
                 jobs,
                 engine,
                 python: Python::default(),
@@ -276,10 +281,12 @@ impl Desk {
         if changes.is_empty() {
             return;
         }
-        {
+        let before = {
             let mut now = lock(&self.shared.preferences);
-            *now = Arc::new(now.with(&changes));
-        }
+            let new = Arc::new(now.with(&changes));
+            std::mem::replace(&mut *now, new)
+        };
+        self.follow_limits(&before);
         self.wake();
         let Some(drawer) = lock(&self.shared.drawer).clone() else {
             return;
@@ -315,7 +322,8 @@ impl Desk {
     /// Everything as it comes with Orrastra, and nothing the person changes from here on is written down.
     pub fn use_factory(&self) {
         *lock(&self.shared.drawer) = None;
-        *lock(&self.shared.preferences) = Arc::default();
+        let before = std::mem::take(&mut *lock(&self.shared.preferences));
+        self.follow_limits(&before);
     }
 
     /// The newest state. Give one that you kept for a while to [`Desk::used`].
@@ -326,6 +334,10 @@ impl Desk {
     /// What the panels read of the newest scene that is worked out: a moment behind [`Desk::now`] after a change.
     pub fn reading(&self) -> Arc<Reading> {
         lock(&self.shared.reading).clone()
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.shared.store
     }
 
     pub fn jobs(&self) -> &Jobs {
@@ -347,8 +359,19 @@ impl Desk {
     }
 
     /// Runs a command, from a button, a key or a menu. Inputs that are left out get their defaults.
-    pub fn ask(&self, ask: Ask) {
+    pub fn ask(&self, mut ask: Ask) {
+        ask.args = ask.args.at(self.frame());
         self.tell_scene(Message::Ask(ask));
+    }
+
+    /// The frame the person is at now. Commands work on the scene as it is then.
+    pub fn go_to(&self, frame: f64) {
+        self.shared.frame.store(frame.to_bits(), Ordering::Release);
+    }
+
+    pub(crate) fn frame(&self) -> Option<f64> {
+        let frame = f64::from_bits(self.shared.frame.load(Ordering::Acquire));
+        frame.is_finite().then_some(frame)
     }
 
     /// Takes back all of a drag that was given up. Nothing happens when something else was done since.
@@ -431,6 +454,7 @@ impl Desk {
         }
         self.python().end();
         self.jobs().end();
+        self.store().close();
     }
 
     /// Asks the window for another picture, from any thread.
@@ -592,10 +616,12 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
     if command.makes() {
         edit.begin(args.text("new"))?;
     }
-    match command.run {
-        Run::Change(run) => run(edit, args),
-        _ => bail!("{} changes nothing in the scene", command.name),
-    }
+    edit.frame = args.frame();
+    let Run::Change(run) = command.run else {
+        bail!("{} changes nothing in the scene", command.name)
+    };
+    run(edit, args)?;
+    edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 
 /// Does what a script asked for on another scene. What it makes has the same ids there. What it read has to be the same,
@@ -929,12 +955,9 @@ impl Now {
                 bytes: edit.bytes,
             });
             // the newest can always be undone, however big it is
-            let limits = desk.preferences();
-            let steps = limits.number("undo_steps") as usize;
-            let most = (limits.number("undo_memory") * f64::from(1 << 30)) as usize;
-            while self.undo.len() > steps
-                || self.undo.len() > 1 && self.undo.iter().map(|s| s.bytes).sum::<usize>() > most
-            {
+            let steps = desk.preferences().number("undo_steps") as usize;
+            let most = desk.undo_use()[1] as usize;
+            while self.undo.len() > steps || self.undo.len() > 1 && bytes(&self.undo) > most {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {
                     desk.tell("The oldest steps can no longer be undone, to save memory", false);
@@ -1011,7 +1034,7 @@ impl Now {
     fn repeat(&mut self, desk: &Desk) -> Result<()> {
         let last = self.repeat.clone().ok_or_else(|| anyhow!("Nothing was done yet"))?;
         let mut args = last.args.clone();
-        for input in ["objects", "nodes", "collections", "new"] {
+        for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);
         }
         if let Some(before) = args.0.get("object") {
@@ -1027,7 +1050,9 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
+        let args = last
+            .command
+            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
         self.run(desk, last.command, args)
     }
 
@@ -1112,8 +1137,13 @@ impl Now {
             done: all(&self.undo),
             undone,
             dropped: self.dropped,
+            bytes: bytes(&self.undo) + bytes(&self.redo),
         });
     }
+}
+
+fn bytes(steps: &VecDeque<Step>) -> usize {
+    steps.iter().map(|s| s.bytes).sum()
 }
 
 /// What a step is called: the tool, and what it worked on.

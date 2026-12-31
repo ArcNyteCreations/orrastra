@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use orrastra_core::{Alone, Args, Ask, Camera, Seen, Task, Through, Urgency, View, Ways};
+use orrastra_nodes::places;
 use orrastra_scene::{Name, V3, Value};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Quad, Rect, Touch, Ui, rect, theme as t};
@@ -141,6 +142,11 @@ impl Inside {
         self.hand.grip.as_ref().is_some_and(|g| g.began) || self.hand.walk.is_some()
     }
 
+    /// The view the hand is busy in is not seen any more.
+    pub(crate) fn let_go_of_view(&mut self) {
+        (self.hand.grip, self.hand.walk, self.hand.zooms) = (None, None, false);
+    }
+
     fn ask_reach(&self, view: usize, parts: &Parts, ray: [V3; 2]) -> Receiver<Reach> {
         let (to, from) = channel();
         let (parts, hidden) = self.drawn_in(view, parts);
@@ -211,17 +217,18 @@ impl Inside {
                 && let Some(look) = window.get("look")
             {
                 self.look.read(look);
+                self.views_find_panels();
             }
         }
         // while the hand moves an object through its view, the object is a moment behind
         let rests = self.hand.grip.is_none() && !self.desk.behind();
-        let scene = self.now.scene.clone();
+        let (scene, time) = (self.now.scene.clone(), self.time());
         for view in &mut self.look.views {
             if let Some(through) = view.through.clone()
                 && rests
             {
                 let shown = scene.objects().get(&through.object);
-                match shown.and_then(|_| scene.frame(&through.object)) {
+                match shown.and_then(|_| places(&scene, time).frame(&through.object)) {
                     Some(frame) => {
                         let side = |i: usize| -> V3 { std::array::from_fn(|r| frame.turn[r][i]) };
                         let long = |v: V3| v.map(|x| x / v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12));
@@ -243,7 +250,7 @@ impl Inside {
                 let at = scene
                     .objects()
                     .get(&object)
-                    .and_then(|_| scene.frame(&object))
+                    .and_then(|_| places(&scene, time).frame(&object))
                     .map(|f| f.at);
                 if let (Some(at), Some(was)) = (at, was)
                     && at != was
@@ -446,11 +453,12 @@ impl Inside {
                 }
             }
             Task::Follow => {
+                let time = self.time();
                 let look = &mut self.look.views[i];
                 if look.follows.take().is_some() {
                     return;
                 }
-                let Some(frame) = active.as_ref().and_then(|a| self.now.scene.frame(a)) else {
+                let Some(frame) = active.as_ref().and_then(|a| places(&self.now.scene, time).frame(a)) else {
                     self.desk.tell("Pick an object to go along with", true);
                     return;
                 };
@@ -563,7 +571,7 @@ impl Inside {
 
     /// The camera a view is drawn with: the same, but for the moment it glides to another place.
     pub(crate) fn drawn_from(&mut self, ui: &mut Ui, view: usize) -> Camera {
-        let glides = self.look.navigation.glides;
+        let glides = self.look.navigation.glides && !self.look.still;
         let look = &mut self.look.views[view];
         let Some((from, since)) = &mut look.glide else {
             return look.camera;

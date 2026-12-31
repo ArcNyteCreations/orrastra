@@ -50,6 +50,8 @@ pub(crate) struct Picking {
 
 struct Asked {
     what: What,
+    /// The window it was asked in. What opens then opens there.
+    window: u32,
     spot: Spot,
     how: &'static str,
     answer: Option<Receiver<Vec<Name>>>,
@@ -243,6 +245,7 @@ impl Inside {
     fn ask_pick(&mut self, what: What, spot: Spot, how: &'static str) {
         self.picking.asked.push_back(Asked {
             what,
+            window: self.window,
             spot,
             how,
             answer: None,
@@ -259,6 +262,9 @@ impl Inside {
             }
         }
         while let Some(asked) = self.picking.asked.front() {
+            if asked.window != self.window && self.layout.room(asked.window).is_some() {
+                return;
+            }
             let known = self.picking.under.as_ref().filter(|u| u.0.same(&asked.spot));
             let known = known.filter(|_| !matches!(asked.what, What::Region(..)));
             let found = match (known, &asked.answer) {
@@ -293,13 +299,14 @@ impl Inside {
                     if !found.first().is_some_and(|object| self.is_picked.contains(object)) {
                         self.pick_all(found.get(..1).unwrap_or_default(), "new");
                     }
-                    ui.open_at_mouse(Id::of("object menu"));
+                    self.front = self.window; // it is shown there
+                    ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("object menu")));
                 }
                 What::List if found.is_empty() => self.desk.tell("There is nothing under the mouse to pick", false),
                 What::List => {
                     self.picking.list = found;
                     let [x, y] = ui.mouse().unwrap_or_default();
-                    ui.open(Id::of(LIST), rect(x, y, 0.0, 0.0));
+                    ui.ids_of(0, |ui| ui.open(Id::of(LIST), rect(x, y, 0.0, 0.0)));
                 }
             }
         }
@@ -367,7 +374,7 @@ impl Inside {
 
     /// What the mouse picks in the view, when no tool runs and nothing moves the view.
     pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
-        if self.list(ui) {
+        if ui.ids_of(0, |ui| self.list(ui)) {
             return;
         }
         let free = (self.picking.start.is_some() || ui.over(view))
@@ -375,7 +382,8 @@ impl Inside {
             && !ui.something_open()
             && self.form.is_none();
         let ends = self.picking.start.is_some() && (ui.pressed(Button::Right) || ui.away);
-        if ends || free && ui.key("Escape") {
+        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.zooms;
+        if ends || free && (busy || self.picking.start.is_some()) && ui.key("Escape") {
             let nothing = self.picking.start.is_none() && self.look.outline.is_none() && !self.hand.zooms;
             if nothing {
                 self.look.tool = None;

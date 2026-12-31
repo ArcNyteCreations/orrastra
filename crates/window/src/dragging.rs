@@ -148,11 +148,12 @@ impl Inside {
 
     fn begin(&mut self, ui: &mut Ui, tool: Tool, pressed: Option<[f32; 2]>, command: &'static str) {
         let handling = self.look.handling;
-        let Some(hold) = Hold::of(&self.now, &self.in_reach(), handling.pivot) else {
+        let Some(hold) = Hold::of(&self.now, self.time(), &self.in_reach(), handling.pivot) else {
             self.desk.tell("Nothing is picked", true);
             return;
         };
-        let from = pressed.or(ui.mouse().filter(|m| self.view_area.has(*m)));
+        let here = self.view_is_here();
+        let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let number = (1 << 62) + ui.drag;
         ui.drag += 1;
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
@@ -164,22 +165,28 @@ impl Inside {
         });
         self.picking.hover = None;
         ui.again(0.0);
+        if !here {
+            self.desk.wake(); // for the window with the view
+        }
     }
 
-    /// Does what the hand and the keys tell the tool that runs.
-    pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Rect) {
+    /// Does what the hand and the keys tell the tool that runs. Without a `view` this is another window: a tool can be asked for
+    /// there, and the keyboard stays with it until the mouse is pressed in the view.
+    pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Option<Rect>) {
         let Some(mut run) = self.drag.take() else { return };
         ui.keys
             .retain(|k| !k.again || ["Left", "Right", "Up", "Down", "Backspace"].contains(&&*k.key));
         let camera = self.look.view().camera;
-        let here = ui.mouse().map(|m| pointer(ui, view, m));
+        let mouse = view.and_then(|view| Some((view, ui.mouse()?)));
+        let here = mouse.map(|(view, m)| pointer(ui, view, m));
         let mut changed = false;
-        if let Some(to) = here.filter(|_| !run.inside && ui.mouse().is_some_and(|m| view.has(m))) {
+        if let Some((view, mouse)) = mouse.filter(|(view, m)| !run.inside && view.has(*m)) {
+            let to = pointer(ui, view, mouse);
             let from = pointer(ui, view, view.middle());
             run.drag.view_moves(&camera, from, to);
             run.inside = true;
         }
-        if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) || ui.away {
+        if ui.key("Escape") || ui.key("Ctrl+Z") || ui.pressed(Button::Right) || ui.away && view.is_some() {
             return self.give_up(ui, run);
         }
         // the tool goes on with another, and what this one did is taken back
@@ -224,7 +231,7 @@ impl Inside {
             self.desk.ask(run.drag.ask(&camera));
         }
         let kept = match run.pressed {
-            true => !ui.held(Button::Left),
+            true => view.is_some() && !ui.held(Button::Left),
             false => ui.pressed(Button::Left),
         };
         if kept || ui.key("Return") {
@@ -241,10 +248,12 @@ impl Inside {
             self.desk
                 .tell(&format!("\"{}\" is not a number that fits here", number.shown()), true);
         }
-        ui.asks.cursor = Cursor::Grab;
-        ui.asks.endless = run.inside;
+        if view.is_some() {
+            ui.asks.cursor = Cursor::Grab;
+            ui.asks.endless = run.inside;
+            ui.again(0.0);
+        }
         self.drag = Some(run);
-        ui.again(0.0);
     }
 
     /// Takes back what the tool did. A copy that was made stays where it was made.

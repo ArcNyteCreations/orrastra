@@ -9,13 +9,16 @@ mod desk;
 mod edit;
 mod family;
 mod folders;
+mod keyed;
 mod look;
+mod memory;
 mod outliner;
 mod practice;
 mod preferences;
 mod pulse;
 mod python;
 mod reading;
+mod remake;
 mod search;
 mod tools;
 mod trial;
@@ -27,9 +30,12 @@ pub use desk::{Ask, Desk, History, Last, Notice, State, Who, change};
 pub use edit::Edit;
 pub use folders::Folders;
 pub use look::{
-    Alone, Kinds, Look, Navigation, Opens, Outline, Panel, Seen, Shading, Task, Through, View, Ways, Workspace,
+    Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Opens, Outline, Seen, Shading, Task, Through, View,
+    Ways,
 };
+pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
+pub use orrastra_store::size;
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};

@@ -2,6 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
@@ -228,6 +229,23 @@ fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
     row(part)..row(part + 1)
 }
 
+/// Makes programs, each on a thread of its own: a driver takes up to 0.4 s for one, and does several as fast.
+fn side_by_side<N: Copy + Send, T: Send, const MANY: usize>(
+    names: [N; MANY],
+    make: impl Fn(N) -> Result<T> + Sync,
+) -> Result<[T; MANY]> {
+    let made: Result<Vec<T>> = std::thread::scope(|s| {
+        let make = &make;
+        let threads = names.map(|name| s.spawn(move || make(name)));
+        threads.into_iter().map(joined).collect()
+    });
+    Ok(made?.try_into().ok().expect("one for each name"))
+}
+
+fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|broke| std::panic::resume_unwind(broke))
+}
+
 impl Viewer {
     /// The rough picture has so many fewer pixels each way.
     pub const ROUGH: u32 = 3;
@@ -238,22 +256,34 @@ impl Viewer {
             over: false,
             sorts: true,
         };
-        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
         let plain = How { sorts: false, ..how };
-        let mark = |corner, color| Paint::new(card, CODE, corner, color, plain);
+        let paints = [
+            ("corner", "color", how),
+            ("corner_inside", "color_inside", how),
+            ("whole", "behind", how),
+            ("mesh_corner", "mesh_color", how),
+            ("corner", "color_mark", plain),
+            ("corner_inside", "color_mark", plain),
+            ("mesh_corner", "mesh_mark", plain),
+        ];
+        let (computes, paints) = std::thread::scope(|s| {
+            let computes = s.spawn(|| side_by_side(["sort", "finish"], |name| Compute::new(card, CODE, name)));
+            let paints = side_by_side(paints, |(corner, color, how)| {
+                Paint::new(card, CODE, corner, color, how)
+            });
+            (joined(computes), paints)
+        });
+        let ([sort, finish], [outside, inside, behind, mesh, marks @ ..]) = (computes?, paints?);
+        card.save_programs();
         Ok(Viewer {
             card: card.clone(),
-            sort: Compute::new(card, CODE, "sort")?,
-            finish: Compute::new(card, CODE, "finish")?,
-            outside: paint("corner", "color")?,
-            inside: paint("corner_inside", "color_inside")?,
-            behind: paint("whole", "behind")?,
-            marks: [
-                mark("corner", "color_mark")?,
-                mark("corner_inside", "color_mark")?,
-                mark("mesh_corner", "mesh_mark")?,
-            ],
-            mesh: paint("mesh_corner", "mesh_color")?,
+            sort,
+            finish,
+            outside,
+            inside,
+            behind,
+            marks,
+            mesh,
             thin: None,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
@@ -271,13 +301,15 @@ impl Viewer {
             over: true,
             sorts: false,
         };
-        let paint = |corner, color| Paint::new(card, CODE, corner, color, how);
-        Ok([
-            paint("corner", "color_thin")?,
-            paint("corner_inside", "color_thin")?,
-            paint("whole", "behind")?,
-            paint("mesh_corner", "mesh_thin")?,
-        ])
+        let paints = [
+            ["corner", "color_thin"],
+            ["corner_inside", "color_thin"],
+            ["whole", "behind"],
+            ["mesh_corner", "mesh_thin"],
+        ];
+        let paints = side_by_side(paints, |[corner, color]| Paint::new(card, CODE, corner, color, how))?;
+        card.save_programs();
+        Ok(paints)
     }
 
     /// Whether objects are missing in the last picture, because the card is not done with them. Drawing again adds more.

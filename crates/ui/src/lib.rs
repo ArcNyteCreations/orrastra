@@ -23,5 +23,6 @@ pub use number::{Change, Numeric, What};
 pub use reckon::{Entry, Unit, half_width, reckon, reckon_all};
 pub use text::{Face, Text};
 pub use text_field::{TextField, Typed};
+pub use theme::Theme;
 pub use ui::{Asks, Button, Cursor, Event, Id, Input, Stroke, Touch, Ui};
 pub use widgets::Item;

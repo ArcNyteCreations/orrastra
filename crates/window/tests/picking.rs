@@ -6,8 +6,10 @@ mod stage;
 use std::time::{Duration, Instant};
 
 use orrastra_core::State;
+use orrastra_nodes::{Time, places};
 use orrastra_scene::{Name, Scene};
 use orrastra_ui::{Button, Event, Rect, rect};
+use orrastra_window::{Inner, Spot};
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -25,6 +27,11 @@ fn at(s: &mut Stage, p: [f64; 3]) -> [f32; 2] {
         v.middle()[0] + x as f32 * v.h / 2.0,
         v.middle()[1] - y as f32 * v.h / 2.0,
     ]
+}
+
+/// Where an object's origin is.
+fn stands(scene: &Scene, id: &Name) -> [f64; 3] {
+    places(scene, Time::first(scene)).frame(id).unwrap().at
 }
 
 fn picked(s: &Stage) -> Vec<String> {
@@ -173,7 +180,7 @@ fn every_tool_gives_back_what_was_there() {
         .scene
         .objects()
         .iter()
-        .map(|(id, _)| now.scene.frame(id).unwrap().at)
+        .map(|(id, _)| stands(&now.scene, id))
         .collect();
     places.sort_by(|a, b| a[1].total_cmp(&b[1]));
     assert!(places[0] == places[1] && places[2] == places[3], "{places:?}");
@@ -195,7 +202,7 @@ fn numbers_are_typed_while_dragging() {
     let middle = view(&s).middle();
     let place = |s: &Stage| {
         let now = s.now();
-        now.scene.frame(&now.picked[0]).unwrap().at
+        stands(&now.scene, &now.picked[0])
     };
     let mut goes = |keys: &[&str], to: [f64; 3]| {
         s.go(middle);
@@ -252,7 +259,7 @@ fn a_field_takes_what_is_clicked() {
     cubes(&mut s, &[[0.0, 0.0, 0.0], [0.0, 3.0, 0.0]]);
     let now = s.now();
     let ids: Vec<_> = now.scene.objects().iter().map(|(id, _)| id.clone()).collect();
-    let near = |id: &Name| now.scene.frame(id).unwrap().at[1] < 1.0;
+    let near = |id: &Name| stands(&now.scene, id)[1] < 1.0;
     let (parent, child) = if near(&ids[0]) {
         (&ids[0], &ids[1])
     } else {
@@ -527,4 +534,80 @@ fn pictures_of_picking() {
     s.held[2] = false;
     s.until(|_| true);
     camera.save(&mut s, "list");
+}
+
+/// The view in a window of its own: what is asked in one window opens in that one, and a tool that is asked for in the other
+/// takes keys there and the mouse in the view.
+#[test]
+fn a_tool_goes_from_one_window_to_the_view_in_another() {
+    let mut s = Stage::new();
+    cubes(&mut s, &[[0.0, 0.0, 0.0]]);
+    let main = s.size;
+    let inner = Inner {
+        area: rect(0.0, 0.0, main[0], main[1]),
+        scale: 1.0,
+    };
+    let spot = Spot {
+        at: Some([0, 0]),
+        size: main,
+        maximized: false,
+    };
+    s.window.placed(0, spot, Some(inner));
+    s.step(vec![]);
+    let panel = s.find("3D View").unwrap().1;
+    s.drag([panel.x + 15.0, panel.y + 18.0], [main[0] + 300.0, 300.0]);
+    let [_, (1, there)] = s.window.windows()[..] else {
+        panic!("the view has no window")
+    };
+    let go_to = |s: &mut Stage, window: u32| {
+        (s.at, s.size) = (window, if window == 0 { main } else { there.size });
+        s.mouse = [-1.0; 2];
+        s.step(vec![]);
+    };
+    go_to(&mut s, 1);
+    let cube = at(&mut s, [0.0; 3]);
+
+    // the menu under the right button: the other window is drawn first, and leaves it alone
+    s.go(cube);
+    s.step(vec![Event::Press(Button::Right, 1)]);
+    s.step(vec![Event::Release(Button::Right)]);
+    std::thread::sleep(Duration::from_millis(50));
+    go_to(&mut s, 0);
+    assert!(s.find("Duplicate").is_none(), "the menu is in the wrong window");
+    go_to(&mut s, 1);
+    s.until(|n| n.picked.len() == 1);
+    assert!(s.find("Duplicate").is_some(), "there is no menu");
+    s.key("Escape");
+
+    let x = |s: &Stage| stands(&s.now().scene, &s.now().picked[0])[0];
+    go_to(&mut s, 0);
+    let list = s.find("Objects").unwrap().1;
+    // numbers and keys, all in the window without the view
+    s.go([list.middle()[0], list.bottom() - 20.0]);
+    s.key("G");
+    s.write("1.5");
+    s.key("Return");
+    s.until(|_| true);
+    assert_eq!(x(&s), 1.5);
+    s.key("G");
+    s.write("7");
+    s.until(|_| true);
+    assert_eq!(x(&s), 8.5);
+    s.key("Escape");
+    s.until(|_| true);
+    assert_eq!(x(&s), 1.5, "Escape gives it back");
+
+    // begun there, done with the mouse in the view
+    s.key("G");
+    go_to(&mut s, 1);
+    s.go(cube);
+    s.go([cube[0] + 100.0, cube[1]]);
+    s.press();
+    s.release();
+    s.until(|_| true);
+    assert_ne!(x(&s), 1.5);
+    let kept = x(&s);
+    s.go([cube[0] - 100.0, cube[1]]);
+    s.until(|_| true);
+    assert_eq!(x(&s), kept, "the click kept it");
 }
