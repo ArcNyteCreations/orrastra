@@ -3,12 +3,14 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use orrastra_core::{BEVEL, bevel_of, beveled_by, command};
 use orrastra_field::{Bevels, HandleKind, Shape, ShapeKind, Twin, Unbeveled};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_tools::Hold;
+use orrastra_ui::Ui;
 use orrastra_view::Parts;
 
 use crate::Inside;
@@ -42,6 +44,8 @@ pub(crate) struct Short {
 pub(crate) struct Shorts {
     known: Option<(Asked, Short)>,
     coming: Option<(Asked, Receiver<Short>)>,
+    /// The faces whose edges are being picked, to bevel them then, and since when.
+    then: Option<(Arc<[Anchor]>, Instant)>,
 }
 
 impl Asked {
@@ -88,6 +92,33 @@ fn number(all: &Map, id: &str) -> f64 {
 }
 
 impl Inside {
+    /// Begins the tool. With only faces picked, their edges are picked first, and it begins once they are.
+    pub(crate) fn bevel_picked(&mut self, ui: &mut Ui) {
+        let parts = &self.now.parts;
+        let has = |kind| parts.iter().any(|p| p.handle.kind == kind);
+        let made = parts.iter().any(|p| bevel_of(&self.now.scene, p).is_some());
+        if has(HandleKind::Face) && !has(HandleKind::Edge) && !made {
+            self.shorts.then = Some((parts.clone(), Instant::now()));
+            self.desk.run("parts_convert", [("kind", "EDGE".into())]);
+        } else {
+            self.go(ui, "bevel");
+        }
+    }
+
+    /// Goes on where [`Self::bevel_picked`] waits for the edges.
+    pub(crate) fn bevel_waits(&mut self, ui: &mut Ui) {
+        let Some((before, since)) = &self.shorts.then else {
+            return;
+        };
+        if Arc::ptr_eq(before, &self.now.parts) && since.elapsed().as_secs() < 5 {
+            return;
+        }
+        self.shorts.then = None;
+        if self.now.parts.iter().any(|p| p.handle.kind == HandleKind::Edge) {
+            self.go(ui, "bevel");
+        }
+    }
+
     /// The edges that are picked, for the tool that bevels them: what it holds, the objects, and how it looks to begin with. In words
     /// why there are none.
     pub(crate) fn hold_of_edges(&self, parts: &Parts) -> Result<(Hold, Vec<Name>, Map), String> {

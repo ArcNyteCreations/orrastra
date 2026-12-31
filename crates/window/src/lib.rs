@@ -15,6 +15,7 @@ mod gizmo;
 mod grab;
 mod layout;
 mod list;
+mod many;
 mod material;
 mod memory;
 mod messages;
@@ -1387,18 +1388,12 @@ impl Inside {
         };
         self.shape_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
-        let parts = self.look.tool == Some(orrastra_core::SHAPE) && at != Where::Nodes;
-        let (first, others): (Vec<&Command>, Vec<_>) = commands().iter().partition(|c| c.at == Where::Parts);
-        for command in first.into_iter().chain(others) {
+        for &command in commands() {
             if command.id == "tool_shape" {
                 continue; // it can be held
             }
             // The view's keys also work where nothing else wants them.
-            let here = match command.at {
-                Where::Anywhere => true,
-                Where::Parts => parts,
-                place => place == at || at == Where::Anywhere,
-            };
+            let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
             let here = here && (!self.on_page() || stays(command));
             // while a tool is dragged only the view goes on
             let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));

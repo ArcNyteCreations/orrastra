@@ -393,7 +393,7 @@ Handles by asking the recipe, seams at zero under a bevel, on every copy and mir
 
 A second way for the drag: the tool hands the numbers of the step it holds to the view, and the scene follows; both give the same picture.
 
-**Built:** all but test 1b, which needs piece 4 of stage 3 and a real card. How it works: DESIGN.md, *Picking and tools* and *Measuring the window*. A box over points, edges and faces is piece 9's (M-012, M-013).
+**Built:** all but test 1b, which needs piece 4 of stage 3 and a real card. How it works: DESIGN.md, *Picking and tools* and *Measuring the window*.
 
 *Passes if* tests 1 and 3 hold in the app; on thousands of chance parts what lights up, what a click takes and what the panel names are the same; a pick survives undo, saving and opening; one side of a plate is pulled, and what hangs on its other faces stays where it was; a tool made only of its command and its numbers has strip, typing, cancel and undo without a line of its own; everything can also be done with keys alone.
 
@@ -602,7 +602,7 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 *Not as designed:* a bevel on a picked edge is held back by the walls its step finds, not by those of later cuts. Along its edge a size changes by at most 1 mm in 4, so a round gets smaller before the place that holds it back. Edges between walls that bend, as in a twisted shape, get none and say so. Where five or more walls meet, a bevel ends squarely. The wall of an outside edge that an earlier step beveled leaves a sliver at the foot of an inside edge beveled in a later one; both in one pick fit.
 
-*Left of it:* the seam of a cut going by the edge (*Seams*: today's rule stays until a way is found that is as quick at thin walls); all edges of a picked face, once piece 9 is in; a small bevel on everything; all bevels changed at once; a profile, a size typed for places along the edge, an angle; the stretch that is held back marked in the view.
+*Left of it:* the seam of a cut going by the edge (*Seams*: today's rule stays until a way is found that is as quick at thin walls); a small bevel on everything; all bevels changed at once; a profile, a size typed for places along the edge, an angle; the stretch that is held back marked in the view.
 
 *Passes if* test 2 holds in the app, with these limits where the trial missed it: flat bevels in pockets shallower than they are may differ from the old look, in the new kind of step only; no ray through at the shortened steps near a seam, on 1,000 chance slivers; in crowded parts no more middles of walls go than in the trial (10 of 9,600), and none between faces square to each other. A wall between two beveled cuts stands at every thickness, whichever was made first, in the drag too; a bevel keeps its size to the end of its edge; sizes measured on the shape are those typed, within 0.001 mm, or the strip says what they were held to; cuts with equal sizes give the same shape in whichever order they were made, within 0.05 mm, and with unlike ones only the edge between them follows the later cut; old scenes look as they did.
 
@@ -639,6 +639,8 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 *A person can* pick loops, rings, everything like this one, everything that is flat with it, grow and shrink, paint a pick, and keep it under a name.
 
 *Passes if* a pick made by a rule on a chance part is the one worked out by going through all its parts; front only takes nothing hidden; 50,000 parts are picked by a box in under 50 ms.
+
+**Built.** How it works: DESIGN.md, *Picking and tools*. On four cores in the cloud a box over 51,776 parts takes about 33 ms, front only 35 to 43. The first question about such a shape takes about a second more, while its parts are worked out. Left for others: a pick that fades out with distance comes with pulling (pieces 5 and 7, M-039), weights in a named pick with piece 19, *like this one* by material with the pieces that put materials on faces.
 
 ### 10. Patterns and mirrors
 

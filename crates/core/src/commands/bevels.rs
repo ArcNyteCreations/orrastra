@@ -33,9 +33,8 @@ pub(super) fn list() -> Vec<Command> {
         _ => size,
     };
     vec![Command {
-        keys: &["Ctrl+B"],
         words: "round chamfer fillet edge corner width soften",
-        at: Where::Parts,
+        at: Where::View,
         inputs: vec![
             maybe(text(
                 "parts",

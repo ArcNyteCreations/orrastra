@@ -665,11 +665,11 @@ impl Finder<'_> {
     /// Of any other line: followed step by step, also where it doesn't show, until it comes round or is past the shape.
     fn bent(&mut self, two: [&Side; 2], at: P3, along: P3) -> Vec<(Vec<P3>, bool)> {
         let fine = 1e-4 * self.of.long();
-        let (ahead, round) = self.along(two, at, along, fine);
+        let (ahead, round) = self.follow_on(two, at, along, fine);
         // every place with whether what follows it shows
         let mut all = ahead;
         if !round {
-            let (back, _) = self.along(two, at, scale(along, -1.0), fine);
+            let (back, _) = self.follow_on(two, at, scale(along, -1.0), fine);
             let mut line: Vec<(P3, bool)> = back.windows(2).map(|w| (w[1].0, w[0].1)).collect();
             line.reverse();
             line.extend(all);
@@ -900,7 +900,7 @@ impl Finder<'_> {
     }
 
     /// As [`Finder::follow`], but on where the edge is covered. Each place comes with whether the edge shows from there on.
-    fn along(&mut self, two: [&Side; 2], from: P3, along: P3, fine: f64) -> (Vec<(P3, bool)>, bool) {
+    fn follow_on(&mut self, two: [&Side; 2], from: P3, along: P3, fine: f64) -> (Vec<(P3, bool)>, bool) {
         let ([low, high], room) = (self.of.hold(), 0.01 * self.of.long());
         let past = |p: P3, way: P3| {
             (0..3).any(|k| p[k] < low[k] - room && way[k] <= 0.0 || p[k] > high[k] + room && way[k] >= 0.0)

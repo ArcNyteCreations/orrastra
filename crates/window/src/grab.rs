@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use orrastra_core::{Camera, Job, SHAPE, Target, command};
+use orrastra_core::{Camera, Job, SHAPE, Target, command, hidden_as_written, read_hidden};
 use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Name, Turn, V3, Value, flipped, unit, way};
@@ -43,6 +43,8 @@ pub(crate) struct Found {
 #[derive(Debug)]
 pub(crate) struct Grip {
     pub anchor: Anchor,
+    /// It is picked, so it stays where it is: of an edge that was cut apart this half.
+    is_picked: bool,
     /// Of a round wall, in meters.
     radius: Option<f64>,
 }
@@ -54,8 +56,15 @@ impl Found {
 
     /// The same thing, wherever on it.
     pub fn same(&self, o: &Found) -> bool {
-        let handle = |f: &Found| f.grip.as_ref().map(|g| g.anchor.handle.clone());
-        self.object == o.object && handle(self) == handle(o)
+        let same = |a: &Arc<Grip>, b: &Arc<Grip>| {
+            let place = !(a.is_picked && b.is_picked) || a.anchor.rest == b.anchor.rest;
+            a.anchor.handle == b.anchor.handle && place
+        };
+        self.object == o.object
+            && match (&self.grip, &o.grip) {
+                (Some(a), Some(b)) => same(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
     }
 }
 
@@ -106,6 +115,8 @@ pub(crate) struct Grab {
     key: Option<(Held, String, Option<&'static str>)>,
     /// What lit up when the button went down.
     pub under_hand: Option<Found>,
+    /// What the person has put out of the way, at which version of the scene.
+    pub away: (Arc<[Value]>, Arc<[Anchor]>),
     /// What the arrow keys have gone to, as long as the mouse stays there. And what they are about to find.
     walked: Option<([f32; 2], Found)>,
     walks: Option<Receiver<Option<Found>>>,
@@ -277,11 +288,24 @@ impl Spot {
         let near = self.near(self.camera.wide(REACH * self.point), |p| self.counts(p));
         let mut all: Vec<(HandleKind, f64, Found)> = vec![];
         for part in &near {
-            let Some(shape) = part.shape.shape() else { continue };
+            let Some(shape) = part.shape.shape().filter(|_| self.lights(part)) else {
+                continue;
+            };
             let eye = eye_in(&self.camera, [&part.place, &part.back], 2.0 / self.point);
+            let away = self.away_on(&part.object);
             let found = self
                 .twins
                 .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
+            let is_away = |one: &Reached| {
+                let mut same = away.iter().filter(|a| a.handle == one.handle).peekable();
+                // the other half of an edge that was cut apart has the same name
+                same.peek().is_some() && {
+                    let known = self.nets.now(shape, || false).ok();
+                    let which = |p| known.as_ref().map(|known| known.which(&one.handle, p));
+                    same.any(|a| which(a.at) == which(one.at))
+                }
+            };
+            let found = found.into_iter().filter(|one| !is_away(one));
             for one in found {
                 let at = part.place.point(one.at);
                 let [x, y, _] = self.camera.place(at);
@@ -329,24 +353,30 @@ impl Spot {
     }
 }
 
-fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Part>> {
+pub(crate) fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Part>> {
     parts.all.get(*parts.places.get(object)? as usize)
 }
 
-fn found_of(part: &Part, one: Reached) -> Found {
+pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
+    let radius = one.radius;
     Found {
         object: part.object.clone(),
         grip: Some(Arc::new(Grip {
-            anchor: Anchor {
-                object: Some(part.object.clone()),
-                handle: one.handle,
-                on: one.on,
-                rest: one.rest,
-                at: one.at,
-                axes: Some(one.axes),
-            },
-            radius: one.radius,
+            anchor: anchor_of(part, one),
+            is_picked: false,
+            radius,
         })),
+    }
+}
+
+pub(crate) fn anchor_of(part: &Part, one: Reached) -> Anchor {
+    Anchor {
+        object: Some(part.object.clone()),
+        handle: one.handle,
+        on: one.on,
+        rest: one.rest,
+        at: one.at,
+        axes: Some(one.axes),
     }
 }
 
@@ -391,28 +421,44 @@ impl Inside {
             ui.again(0.0);
         }
         if self.look.tool == Some(SHAPE) {
+            let written = hidden_as_written(&self.now.scene);
+            // two empty lists are the same, too
+            if !Arc::ptr_eq(&self.grab.away.0, &written) && self.grab.away.0.len() + written.len() > 0 {
+                let read = read_hidden(&written).into();
+                self.grab.away = (written, read);
+            }
             for (key, id) in [("1", "shape_points"), ("2", "shape_edges"), ("3", "shape_faces")] {
                 if ui.key(key) {
                     self.go(ui, id);
+                    self.turn_parts();
                     ui.again(0.0);
                 }
             }
+            self.part_keys(ui);
+            self.bevel_waits(ui);
+        }
+        self.brush_keys(ui);
+    }
+
+    /// The key that is held down for the handles did something, so letting it go ends them.
+    pub(crate) fn used_grab(&mut self) {
+        if let Some((held, ..)) = &mut self.grab.key {
+            held.used();
         }
     }
 
     /// Picks what a click has found: a part, or objects as a whole.
-    pub(crate) fn pick_found(&mut self, found: &[Found], how: &str) {
-        if let Some((held, ..)) = &mut self.grab.key {
-            held.used();
-        }
-        let parts = found.iter().filter_map(|f| Some(f.grip.as_ref()?.anchor.write()));
-        let parts: Vec<Value> = parts.collect();
+    pub(crate) fn pick_found(&mut self, found: &[Found], how: &'static str) {
+        self.used_grab();
+        let parts: Vec<Anchor> = found
+            .iter()
+            .filter_map(|f| Some(f.grip.as_ref()?.anchor.clone()))
+            .collect();
         if parts.is_empty() {
             let objects: Vec<Name> = found.iter().map(|f| f.object.clone()).collect();
             return self.select(&objects, how);
         }
-        let given = [("parts", Value::List(parts.into())), ("how", how.into())];
-        self.desk.run("select_parts", given);
+        self.pick_parts(parts, how);
     }
 
     /// A drag that begins on a part. True when it is not for a box.
@@ -543,6 +589,7 @@ impl Inside {
             object: anchor.object.clone().unwrap_or_default(),
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
+                is_picked: true,
                 radius: None,
             })),
         };
@@ -642,7 +689,7 @@ impl Inside {
         };
         let key = command("tool_shape").map_or("", |c| self.chosen.key(c));
         let keys = format!(
-            "Click: pick, again: what lies behind   Shift: add   Alt+Click: list   Arrows, Enter: by keys   1 2 3: only points, \
+            "Click: pick, again: what lies behind   Shift: add   Alt+Click: loop   B, C: box, brush   Arrows, Enter: by keys   1 2 3: only points, \
              edges, faces   {key}: done"
         );
         Some([value, keys])

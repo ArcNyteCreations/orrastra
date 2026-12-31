@@ -136,9 +136,11 @@ fn what_lights_up_is_what_a_click_picks() {
     s.until(|n| n.parts.len() == 1);
     assert!(s.find("Settings of Cylinder").is_some(), "the step that made it");
     photo(&mut s, &mut camera, "edge-and-its-step");
-    // beside the shape: nothing stays picked
+    // beside the shape: first the parts are let go, then the object
     let v = view(&s);
     let ground = [v.x + 60.0, v.bottom() - 60.0];
+    s.click(ground);
+    s.until(|n| n.parts.is_empty() && n.picked.len() == 1);
     s.click(ground);
     s.until(|n| n.parts.is_empty() && n.picked.is_empty());
 }
@@ -354,4 +356,34 @@ fn a_picked_edge_is_beveled_by_pulling() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     photo(&mut s, &mut camera, "bevel-limited");
+}
+
+#[test]
+fn all_edges_of_a_picked_face_are_beveled_at_once() {
+    let mut s = Stage::new();
+    plate(&mut s);
+    close(&mut s);
+    let face = at(&mut s, [-0.35, -0.35, 1.0]);
+    s.key("Tab");
+    s.go(face);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(face);
+    s.until(|n| n.parts.len() == 1);
+    s.key("Ctrl+B");
+    s.until(|n| n.parts.len() > 1);
+    s.step(vec![]);
+    s.write("0.12");
+    s.key("Return");
+    // four sides and the rim of the hole
+    s.until(|n| bevels(n) == [(5, 0.12)]);
+    // a click on a bevel, beside where the edge was, and Ctrl+B changes all of them
+    let round = at(&mut s, [0.0, -0.496, 0.911]);
+    s.go(round);
+    lit(&mut s, "Face on Cube: round side of Bevel Edges");
+    s.click(round);
+    s.until(|n| n.parts.len() == 1);
+    s.key("Ctrl+B");
+    s.write("0.1");
+    s.key("Return");
+    s.until(|n| bevels(n) == [(5, 0.1)]);
 }

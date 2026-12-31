@@ -6,6 +6,7 @@
 //! is found that way counts only if there is surface on each of them right beside it.
 
 mod bevels;
+mod net;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -15,6 +16,8 @@ use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::leaf::area;
 use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
+
+pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint};
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
@@ -198,6 +201,30 @@ fn meet([(a, x), (b, y), (c, z)]: [(P3, f64); 3]) -> Option<P3> {
     Some(scale(to, 1.0 / all))
 }
 
+/// One for each thread, see [`Twin::sight`].
+pub struct Sight<'a> {
+    twin: &'a Twin,
+    real: Probe<'a>,
+    sharp: Probe<'a>,
+}
+
+impl Sight<'_> {
+    /// Whether nothing of the shape hides a place on its sharp self.
+    pub fn sees(&mut self, eye: &Eye, p: P3) -> bool {
+        self.twin.seen(&mut self.real, &mut self.sharp, eye, p)
+    }
+
+    /// The face that is seen at a pixel, and where.
+    pub fn face(&mut self, eye: &Eye, at: P2) -> Option<(Face, P3)> {
+        let [from, way] = eye.ray(at);
+        let p = add(
+            from,
+            scale(way, walk(&mut self.real, eye, from, way, 0.05, f64::INFINITY)?),
+        );
+        Some((self.real.face(p)?, p))
+    }
+}
+
 impl Twin {
     pub fn new(shape: &Arc<Shape>) -> Twin {
         let sharp = sharp(shape);
@@ -243,15 +270,16 @@ impl Twin {
         };
         all.sort_by(|a, b| a.handle.kind.cmp(&b.handle.kind).then(off(a).total_cmp(&off(b))));
         if let Some(far) = middle.filter(|_| kinds.faces) {
-            all.extend(self.face(&mut real, add(from, scale(way, far)), eye));
+            let p = add(from, scale(way, far));
+            all.extend(self.face(&mut real, p, 0.1 * eye.pixel(p)));
         }
         all
     }
 
-    /// The face at a place on the shape as it is drawn.
-    fn face(&self, real: &mut Probe, p: P3, eye: &Eye) -> Option<Reached> {
+    /// The face at a place on the shape as it is drawn, or no farther than `fine` from it.
+    fn face(&self, real: &mut Probe, p: P3, fine: f64) -> Option<Reached> {
         // onto the surface: whose it is beside it says little where two are near
-        let normal = real.normal(p, 0.01 * eye.pixel(p));
+        let normal = real.normal(p, 0.1 * fine);
         let mut p = p;
         for _ in 0..3 {
             p = sub(p, scale(normal, real.value(p)));
@@ -260,7 +288,7 @@ impl Twin {
         let mut own = face.clone();
         own.side.clear();
         let who = real.owner(p).1;
-        let route = self.real.routes(p, 0.1 * eye.pixel(p) + 1e-9 * self.real.long());
+        let route = self.real.routes(p, fine + 1e-9 * self.real.long());
         let route = route.into_iter().find(|r| {
             r.leaf == who.leaf && {
                 let called = self.real.called(r, String::new());
@@ -280,7 +308,7 @@ impl Twin {
             on: 0,
             rest: who.at,
             out: vec![normal],
-            axes: axes(&self.real, &side.route, p, 0.01 * eye.pixel(p)),
+            axes: axes(&self.real, &side.route, p, 0.1 * fine),
             radius: self.real.leaf(&side.route).radius(side.side),
             sides: vec![side],
         })
@@ -379,10 +407,29 @@ impl Twin {
         }
     }
 
+    /// Says of many places whether they are seen.
+    pub fn sight(&self) -> Sight<'_> {
+        let sharp = self.sharp.as_ref().unwrap_or(&self.real);
+        Sight {
+            twin: self,
+            real: self.real.probe(),
+            sharp: sharp.probe(),
+        }
+    }
+
     /// Whether nothing hides a place of the sharp shape. What only fills an inside edge doesn't count.
     fn seen(&self, real: &mut Probe, sharp: &mut Probe, eye: &Eye, p: P3) -> bool {
         let [from, way] = eye.ray(eye.sees(p));
         let (px, far) = (eye.pixel(p), dot(sub(p, from), way));
+        // most hidden places are so soon found to be: a few places before them are in the material
+        let most = self.real.long().min(if eye.flat { f64::INFINITY } else { far });
+        let steps = std::iter::successors(Some(4.0 * px), |d| Some(2.0 * d)).take_while(|d| *d < most);
+        for d in steps {
+            let q = add(from, scale(way, far - d));
+            if sharp.value(q) < -0.1 * px && real.value(q) < -0.1 * px {
+                return false;
+            }
+        }
         // beside a round edge more is seen than past the sharp one
         let Some(hit) = walk(real, eye, from, way, 0.001, far - 3.0 * px) else {
             return true;
@@ -807,7 +854,9 @@ impl<'a> Finder<'a> {
             let out = turns.iter().zip(next).find_map(|(a, b)| {
                 let middle = 0.5 * (a + b);
                 let to = add(scale(x, middle.cos()), scale(y, middle.sin()));
-                self.surface(s, *n, add(p, scale(to, self.fine)))
+                // farther out in a narrow one, to stay clear of its borders
+                let far = self.fine / (5.0 * (0.5 * (b - a)).sin()).clamp(0.25, 1.0);
+                self.surface(s, *n, add(p, scale(to, far)))
             });
             if let Some(out) = out {
                 all.push(((*s).clone(), out));
@@ -824,11 +873,12 @@ impl<'a> Finder<'a> {
             p = sub(p, scale(n, self.value(s, p)));
         }
         let back = self.of.back(&s.route, p);
-        let step = 0.1 * self.fine;
+        // shorter than a thin wedge is thick here
+        let step = 0.02 * self.fine;
         let own = back.by * self.of.leaf(&s.route).value(back.at) + back.plus;
         self.asked.set(self.asked.get() + 10); // the whole shape is asked as well
         // and nothing else in front of it, however close
-        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.01 * step {
+        if !back.here || own.abs() > step || self.probe.value(p).abs() > 0.05 * step {
             return None;
         }
         let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));

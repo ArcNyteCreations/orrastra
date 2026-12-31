@@ -26,7 +26,10 @@ use anyhow::{Result, ensure};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
-pub use handles::{Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Reached, Standing, Twin, Unbeveled};
+pub use handles::{
+    Bevels, Course, Eye, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached,
+    Sight, Standing, Twin, Unbeveled,
+};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
