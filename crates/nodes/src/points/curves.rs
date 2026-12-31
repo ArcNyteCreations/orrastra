@@ -447,7 +447,12 @@ fn strings(call: &Call, points: Rows, sizes: &[usize], of: &Rows) -> Result<Geom
     let (bench, cuts) = (call.bench, points.cuts.clone());
     let mut start: Vec<i64> = starts(sizes).into_iter().map(|s| s as i64).collect();
     start.pop();
-    let faces = Cuts::even(sizes.len() as u64);
+    let as_before = of.many() == sizes.len() as u64;
+    let faces = if as_before {
+        of.cuts.clone()
+    } else {
+        Cuts::even(sizes.len() as u64)
+    };
     let build = Faces {
         point: Column::make(bench, &cuts, 1, |rows| Ok(rows.map(|row| row as i64).collect()))?,
         start: Column::from_vec(bench, &faces, 1, start)?,
@@ -456,7 +461,7 @@ fn strings(call: &Call, points: Rows, sizes: &[usize], of: &Rows) -> Result<Geom
     let mut made = Geometry::empty();
     made.points = points;
     made = made.with_faces(build, cuts, faces);
-    if of.many() == made.faces.many() {
+    if as_before {
         made.faces = of.clone();
         made.faces.groups.clear();
         made.faces.remove("effect");

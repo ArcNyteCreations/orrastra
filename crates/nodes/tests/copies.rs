@@ -62,3 +62,23 @@ fn a_copy_is_known_by_its_id_whatever_happens_to_others() {
         assert_eq!((copy.place, copy.turn), (before.place, before.turn));
     }
 }
+
+/// Joined curves lie in several blocks, and what came out of Resample said they lay in one: the next node broke.
+#[test]
+fn joined_curves_can_be_resampled_and_sorted_out() {
+    let works = Works::new(2, 1 << 30, &[]);
+    let mut scene = Scene::new();
+    node(&mut scene, "a", "line", []);
+    node(&mut scene, "b", "line", []);
+    node(&mut scene, "both", "merge_geometry", []);
+    node(&mut scene, "even", "curve_resample", []);
+    let second = [("group", "1".into()), ("element", "face".into())];
+    node(&mut scene, "one", "blast", second);
+    wire(&mut scene, "a.geometry", "both.geometry");
+    wire(&mut scene, "b.geometry", "both.geometry");
+    wire(&mut scene, "both.geometry", "even.geometry");
+    wire(&mut scene, "even.geometry", "one.geometry");
+    let results = works.work(&scene, ["even", "one"]);
+    assert_eq!(geometry(&results, "even").faces.many(), 2);
+    assert_eq!(geometry(&results, "one").faces.many(), 1);
+}

@@ -10,6 +10,7 @@ use orrastra_geometry::near::Points;
 use orrastra_geometry::vector::{Vector, less, long, plus, times};
 use orrastra_geometry::{Bench, Bits, Build, Column, ColumnKind, Domain, Formula, Geometry, Held, Take, ValueKind};
 
+use super::close::{Joined, close};
 use super::{code, domain, filled_texts, group, only, only_bits, worked};
 use crate::{Call, Data, NodeCode, Sort};
 
@@ -279,69 +280,6 @@ fn repeat(call: &Call) -> Result<Vec<Data>> {
     new.rows_mut(on).set("copy", copy);
     let number = Formula::attribute("copy", ValueKind::Whole, [0.0; 3]);
     Ok(vec![new.into(), Data::Value(number)])
-}
-
-/// For each point the lowest number of those it becomes one with.
-struct Joined(Vec<usize>);
-
-impl Joined {
-    fn new(points: usize) -> Joined {
-        Joined((0..points).collect())
-    }
-
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.0[i] != i {
-            self.0[i] = self.0[self.0[i]];
-            i = self.0[i];
-        }
-        i
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.root(a), self.root(b));
-        self.0[a.max(b)] = a.min(b);
-    }
-
-    fn all(mut self) -> Vec<usize> {
-        (0..self.0.len()).map(|i| self.root(i)).collect()
-    }
-}
-
-/// Points that are close become one with the first of them: a point that nobody took yet takes all after it that are no farther
-/// than `reach`. With `chain`, those near one of them too, and so on. `rows` are the points that take part.
-pub(super) fn close(bench: &Bench, held: &Held, rows: &[u64], reach: f64, chain: bool) -> Result<Vec<usize>> {
-    const PART: usize = 4096;
-    const PARTS: usize = 256;
-    let rows: Arc<Vec<usize>> = Arc::new(rows.iter().map(|row| *row as usize).collect());
-    let place: Arc<Vec<Vector>> = Arc::new(rows.iter().map(|row| held.place[*row]).collect());
-    let points = Arc::new(Points::new(place.to_vec(), &|| bench.job.check())?);
-    let mut to = Joined::new(held.place.len());
-    // what is near is found for many at once, but who takes whom goes by their order
-    for first in (0..rows.len()).step_by(PART * PARTS) {
-        let (points, place) = (points.clone(), place.clone());
-        let parts = (rows.len() - first).div_ceil(PART).min(PARTS);
-        let near = bench.job.share(parts, move |part| {
-            let from = first + part * PART;
-            let mut all = vec![];
-            for i in from..(from + PART).min(place.len()) {
-                points.within(place[i], reach, |j| {
-                    if j > i {
-                        all.push((i, j));
-                    }
-                });
-            }
-            Ok(all)
-        })?;
-        for (i, j) in near.into_iter().flatten() {
-            let (i, j) = (rows[i], rows[j]);
-            if chain {
-                to.join(i, j);
-            } else if to.0[i] == i && to.0[j] == j {
-                to.0[j] = i;
-            }
-        }
-    }
-    Ok(to.all())
 }
 
 /// Points with the same number in `to` as one, in their middle. Faces and curves that shrink to nothing go.

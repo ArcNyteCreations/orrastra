@@ -4,6 +4,7 @@
 mod attributes;
 mod by_point;
 mod change;
+mod close;
 mod copies;
 mod curves;
 mod lay_out;

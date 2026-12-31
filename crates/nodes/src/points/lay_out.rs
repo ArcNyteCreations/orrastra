@@ -9,7 +9,8 @@ use orrastra_geometry::random::Random;
 use orrastra_geometry::vector::{Vector, cross, dot, less, long, plus, times};
 use orrastra_geometry::{Build, Column, Cuts, Domain, Geometry, Held, Here, Ids, Lines, Take, ValueKind};
 
-use super::change::{close, turn_by, turn_round};
+use super::change::{turn_by, turn_round};
+use super::close::close;
 use super::code;
 use super::copies::{moved, sized};
 use crate::{Call, Data, NodeCode, Sort};
