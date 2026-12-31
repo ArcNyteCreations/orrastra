@@ -59,6 +59,10 @@ fn the_file_tells_what_was_done_and_no_names() {
     let desk = Desk::open_in(Some(folders.clone()), Start::default(), || {});
     let clocks = Clocks::start(|| {});
     desk.log_performance(Some(clocks.meter().clone()));
+    let ms = Duration::from_millis;
+    for took in [ms(3), ms(5)] {
+        clocks.meter().window_took(&[("Node Editor", took)]);
+    }
     let scene = home.path().join("secret-film.orrastra");
     let path = scene.to_string_lossy().into_owned();
     desk.run("add_cube", []);
@@ -84,7 +88,12 @@ fn the_file_tells_what_was_done_and_no_names() {
             .collect::<String>()
     };
     let text = read(); // to its last moment
-    for ran in ["add_cube x1", "add_sphere x1", "load_scene x1"] {
+    for ran in [
+        "add_cube x1",
+        "add_sphere x1",
+        "load_scene x1",
+        "window: Node Editor 4.0 ms each (at most 5.0)",
+    ] {
         assert!(text.contains(ran), "{ran}: {text}");
     }
     let text = text + &desk.performance().text();

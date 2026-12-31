@@ -425,16 +425,18 @@ impl Inside {
         let axis = n.map_or(String::new(), |n| format!(" {}", axis(s, n)));
         let label = format!("{what} {}{axis}", s.name);
         let chosen = self.chosen.clone();
-        let keys = |id| command(id).map_or(&[][..], |c| chosen.keys(c));
+        let keys = |id| command(id).filter(|_| over).map_or(&[][..], |c| chosen.keys(c));
         let (sets, takes) = (keys("insert_key"), keys("delete_key"));
         let named = |all: &[Name]| all.iter().find(|k| !k.is_empty()).cloned();
-        let mut tip = label.clone();
-        for (key, does) in [(named(sets), "sets a key"), (named(takes), "takes it away")] {
-            if let Some(key) = key {
-                tip += &format!("\n{key} {does} while the mouse is over the setting");
+        if touch.hover {
+            let mut tip = label.clone();
+            for (key, does) in [(named(sets), "sets a key"), (named(takes), "takes it away")] {
+                if let Some(key) = key {
+                    tip += &format!("\n{key} {does} while the mouse is over the setting");
+                }
             }
+            ui.tip(me, r, true, &tip);
         }
-        ui.tip(me, r, touch.hover, &tip);
         ui.say(me, Role::Button, &label, r, |n| n.add_action(Does::Click));
         let keys = over && !ui.is_typing();
         let mut hit = |all: &[Name]| all.iter().any(|k| !k.is_empty() && ui.key(k));

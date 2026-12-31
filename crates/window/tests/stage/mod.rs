@@ -24,6 +24,8 @@ pub struct Stage {
     pub down: Vec<String>,
     pub push: [f32; 6],
     began: Instant,
+    /// Whether a screen reader listens.
+    pub listens: bool,
     pub tree: Option<TreeUpdate>,
     readers: HashMap<u32, Tree>,
     /// Those of the window the hands are in.
@@ -61,6 +63,7 @@ impl Stage {
             down: vec![],
             push: [0.0; 6],
             began: Instant::now(),
+            listens: true,
             tree: None,
             readers: HashMap::new(),
         }
@@ -79,13 +82,14 @@ impl Stage {
             push: self.push,
             events,
         };
-        self.window.ui_of(self.at).access_on = true;
+        self.window.ui_of(self.at).access_on = self.listens;
         let (picture, tree) = self.window.picture_in(self.at, input);
         self.letters = self.window.ui_of(self.at).text.letters();
-        let update = tree.clone().unwrap();
-        match self.readers.get_mut(&self.at) {
-            Some(reader) => reader.update_and_process_changes(update, &mut Quiet),
-            None => drop(self.readers.insert(self.at, Tree::new(update, true))),
+        if let Some(update) = tree.clone() {
+            match self.readers.get_mut(&self.at) {
+                Some(reader) => reader.update_and_process_changes(update, &mut Quiet),
+                None => drop(self.readers.insert(self.at, Tree::new(update, true))),
+            }
         }
         self.tree = tree;
         picture

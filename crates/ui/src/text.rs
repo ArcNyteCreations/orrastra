@@ -83,6 +83,7 @@ pub struct Text {
     letters: Letters,
     frame: u32,
     full: bool,
+    round: u64,
 }
 
 impl Default for Text {
@@ -108,6 +109,7 @@ impl Default for Text {
             letters: Letters::default(),
             frame: 0,
             full: false,
+            round: 0,
         }
     }
 }
@@ -143,6 +145,7 @@ impl Text {
             let mut atlas = self.letters.lock().unwrap_or_else(PoisonError::into_inner);
             atlas.letters.clear();
             atlas.round += 1;
+            self.round = atlas.round;
         }
         if self.frame.is_multiple_of(256) {
             let now = self.frame;
@@ -300,6 +303,11 @@ impl Text {
 
     pub(crate) fn full(&self) -> bool {
         self.full
+    }
+
+    /// Another number when the atlas was started anew: letters are in other places since.
+    pub(crate) fn round(&self) -> u64 {
+        self.round
     }
 }
 

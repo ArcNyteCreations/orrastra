@@ -78,6 +78,7 @@ pub struct Nodes {
     sheet: Worked<Drawn>,
     infos: Worked<Infos>,
     pictures: Worked<Pictures>,
+    drew: cards::Drew,
     /// The group that is open.
     pub group: Option<Name>,
     /// How this one was looked at when that was last noted.
@@ -119,6 +120,7 @@ impl Default for Nodes {
             area: Rect::default(),
             at: [0.0; 2],
             zoom: 1.0,
+            drew: cards::Drew::default(),
             canvas: Worked::default(),
             sheet: Worked::default(),
             infos: Worked::default(),
