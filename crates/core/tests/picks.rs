@@ -367,16 +367,17 @@ fn done(desk: &Desk) {
     }
 }
 
-/// Has the shape of the first object worked out, as the 3D view does.
+/// Has the shapes of all objects worked out, as the 3D view does.
 fn shown(desk: &Desk) {
     let scene = desk.now().scene.clone();
-    let node = scene.objects().iter().next().unwrap().1.node().unwrap().clone();
-    let want = orrastra_nodes::Want { node, facts: false };
-    let (time, wants) = (desk.time(&scene), vec![want.clone()]);
+    let nodes = scene.objects().iter().map(|(_, object)| object.node().unwrap().clone());
+    let wants: Vec<_> = nodes.map(|node| orrastra_nodes::Want { node, facts: false }).collect();
+    let (time, all) = (desk.time(&scene), wants.clone());
     let hand = orrastra_core::Urgency::Hand;
-    desk.engine().want("view", 1, &scene, time, hand, move |_| wants);
+    desk.engine().want("view", 1, &scene, time, hand, move |_| all);
     done(desk);
-    assert!(desk.engine().results("view").all[&want].data.is_some());
+    let results = desk.engine().results("view");
+    assert!(wants.iter().all(|want| results.all[want].data.is_some()));
 }
 
 /// What comes back from a job doesn't take the place of what was done since, and never picks what is gone.
@@ -629,7 +630,13 @@ app.parts_linked(by="FLAT", angle=90)
     assert_eq!(said, ["12", "4", "12"], "{log:?}");
     assert!(desk.now().last.is_none(), "what a script did has nothing to adjust");
 
-    // by hand, as the window asks for it: once the shape is there
+    // by hand, as the window asks for it: once the shapes are there
+    // Of so many faces chance never takes all or none: each new cube has a name of its own, and with it other faces are taken.
+    for _ in 1..5 {
+        desk.run("add_cube", []);
+    }
+    desk.run("select_all", []);
+    done(&desk);
     shown(&desk);
     let until = |what: &dyn Fn() -> bool| {
         let began = std::time::Instant::now();
@@ -639,15 +646,15 @@ app.parts_linked(by="FLAT", angle=90)
         }
     };
     desk.run("parts_all", [("kind", "FACE".into())]);
-    until(&|| desk.now().parts.len() == 6);
+    until(&|| desk.now().parts.len() == 30);
     desk.run("parts_random", [("percent", 100.0.into())]);
     until(&|| desk.now().last.as_ref().is_some_and(|l| l.command.id == "parts_random"));
     let steps = desk.now().version;
     let inputs = Value::read(r#"{"percent": 50, "seed": 3}"#).unwrap();
     desk.run("adjust_last", [("inputs", inputs)]);
-    until(&|| (1..6).contains(&desk.now().parts.len()));
-    // it begins again at the six faces, not at what it left
+    until(&|| (1..30).contains(&desk.now().parts.len()));
+    // it begins again at the thirty faces, not at what it left
     desk.run("adjust_last", [("inputs", Value::read(r#"{"percent": 100}"#).unwrap())]);
-    until(&|| desk.now().parts.len() == 6);
+    until(&|| desk.now().parts.len() == 30);
     assert_eq!(desk.now().version, steps, "picking is no step to undo");
 }
