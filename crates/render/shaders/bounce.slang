@@ -232,7 +232,7 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
         Surface surface = surface_at(&s.shapes, e.subject.materials, spot);
         Looks looks_ = given_of(surface, spot);
         light = glows(surface, spot) + (looks_.color + looks_.shine) * light * (0.4 + 0.2 * spot.up.z)
-            + gives(surface, spot, lights.sun).light * lights.sunlight;
+            + looks_.color * lights.sunlight * (max(dot(spot.up, lights.sun), 0.0) / PI);
     }
     pictures[e.picture][at] = float4(light, 1.0);
 }

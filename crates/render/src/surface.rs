@@ -1371,7 +1371,7 @@ mod tests {
                 let spot = Spot {
                     place: [0.3, 0.2, 0.0],
                     up: [0.0, 0.0, 1.0],
-                    eye: [(1.0 - cos * cos).sqrt(), 0.0, cos],
+                    eye: [f64::sqrt(1.0 - cos * cos), 0.0, cos],
                     wide: 0.0,
                     inside,
                     seen: true,
