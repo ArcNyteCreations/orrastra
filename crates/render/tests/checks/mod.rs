@@ -79,9 +79,9 @@ fn pictures_stay_as_they_are() {
         }
     }
     assert!(all.is_empty(), "{}", all.join("\n"));
-    // and that a scratch as wide as a pixel is gone would be seen
+    // and that a scratch as wide as a pixel is gone would be seen, by the limit it has above
     let lost = render(stage, &scratched(false), 256);
-    let lost = wrong(&Picture::read(&file("scratched")).unwrap(), &lost, 1.0).join("; ");
+    let lost = wrong(&Picture::read(&file("scratched")).unwrap(), &lost, 0.5).join("; ");
     assert!(lost.contains("the worst tile"), "{lost}");
     assert_eq!(stage.card.mistakes(), 0);
 }

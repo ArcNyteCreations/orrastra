@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::camera::View;
 use crate::judge::{Limits, Picture, Score, flip, light_error};
-use crate::subject::{Subject, View};
+use crate::subject::Subject;
 use crate::tracer::{Quality, Saved, Tracer};
 
 /// From here on a round takes no more samples than the one before, so that this much work is lost at most when the PC goes off.
@@ -25,6 +26,8 @@ pub struct Reference {
     pub score: Score,
     /// All light of one half over all light of the other.
     pub brightness: f64,
+    /// How often light was no number, in both halves from the first round on. The picture is wrong somewhere if it ever was.
+    pub bad: u64,
 }
 
 impl Reference {
@@ -58,6 +61,7 @@ pub fn reference(
     tracer.ready()?;
     let mut halves: [Option<Saved>; 2] = [None, None];
     let (mut samples, mut more, mut same) = (0, quality.samples.min(64), false);
+    let mut bad = 0;
     loop {
         let began = Instant::now();
         samples = quality.samples.min(samples + more);
@@ -74,6 +78,7 @@ pub fn reference(
             while !tracer.is_finished() {
                 tracer.work()?;
             }
+            bad += tracer.done().bad; // counted anew from each `begin`
             pictures.push(tracer.light()?);
             if samples < quality.samples {
                 tracer.save();
@@ -90,6 +95,7 @@ pub fn reference(
             samples,
             score: flip(&pictures[0], &pictures[1])?.score(),
             brightness: light_error(&pictures[0], &pictures[1])?.brightness,
+            bad,
         };
         if !each(&done)? || samples == quality.samples {
             return Ok(done);

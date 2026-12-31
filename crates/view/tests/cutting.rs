@@ -244,6 +244,7 @@ fn edges_in_a_drag_are_no_worse_than_they_were() {
     assert!(worse.is_empty(), "{}\nSee {}", worse.join("\n"), now.display());
 }
 
+/// For when the view is drawn in another way, not for every small change: they are 3.7 MB, which the repo keeps for good each time.
 #[test]
 #[ignore = "it makes what the check above reads"]
 fn keep_the_pictures() {

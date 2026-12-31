@@ -14,6 +14,8 @@ use crate::{Asked, subject_of, watch};
 
 /// Of each pixel in each half, unless `--samples` says otherwise. It ends long before in most scenes.
 const MOST: u32 = 1 << 16;
+/// Keeps its grain apart from that of a plain picture with the same --seed. If they shared some, the two would look more alike than they are.
+const OWN_GRAIN: u32 = 0x5EED_0000;
 
 pub fn render(asked: &Asked, to: &Path) -> Result<()> {
     ensure!(
@@ -29,6 +31,7 @@ pub fn render(asked: &Asked, to: &Path) -> Result<()> {
     let mut tracer = Tracer::new(&card, asked.limits)?;
     let quality = Quality {
         samples: asked.samples.unwrap_or(MOST),
+        seed: asked.quality.seed ^ OWN_GRAIN,
         ..asked.quality
     };
     let view = look(asked.from, asked.to, 0.45);
@@ -46,7 +49,7 @@ pub fn render(asked: &Asked, to: &Path) -> Result<()> {
         );
         Ok(!now.is_sure())
     })?;
-    let bad = tracer.done().bad;
+    let bad = done.bad;
     ensure!(
         bad == 0,
         "{bad} times light was no number, so the picture is wrong somewhere"

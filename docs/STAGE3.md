@@ -425,7 +425,7 @@ How it is built is in [DESIGN.md](DESIGN.md), *The picture engine*. Shapes are a
 
 Built. How it works is in [DESIGN.md](DESIGN.md), *Judging pictures*: the measures, the reference, the picture checks of the automatic build, what a shortcut may differ by, and stage 2's pictures of the cutting trial, which wait for piece 4.
 
-*Still to be done by others:* a clip is judged by the flicker measure once piece 23 renders clips; a scene's own camera in the command for a reference comes with piece 27.
+*Still to be done by others:* a clip is judged by the flicker measure once piece 23 renders clips; the command for a reference looks through a scene's own camera once piece 23 renders with one.
 
 ### 3. Recipes in full
 
