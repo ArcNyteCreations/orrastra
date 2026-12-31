@@ -142,8 +142,8 @@ impl Open {
                 let log = desk.performance();
                 log.draws_on(card.name(), card.driver(), card.number());
             }
-            if let Some(after) = losses.next() {
-                lost::lose(card, after);
+            if let Some(when) = losses.next() {
+                lost::lose(card, when);
             }
             if let Some(folder) = &programs {
                 card.keep_programs(folder);
