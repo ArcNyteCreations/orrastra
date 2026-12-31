@@ -165,8 +165,11 @@ impl Maker {
                 return Ok(bases.last().map(|(_, base)| base.clone()));
             }
         }
-        let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
-        let made = made.get(faces).map(|(of, levels)| (of.upgrade(), levels.upgrade()));
+        // let go of at once: whoever makes levels of anything needs it too
+        let made = {
+            let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+            made.get(faces).map(|(of, levels)| (of.upgrade(), levels.upgrade()))
+        };
         let Some((Some(of), Some(levels))) = made else {
             return Ok(None);
         };
