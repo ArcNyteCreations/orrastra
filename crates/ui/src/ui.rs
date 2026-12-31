@@ -56,6 +56,8 @@ pub struct Stroke {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// It is still down from before.
+    pub again: bool,
 }
 
 impl Stroke {
@@ -155,6 +157,8 @@ pub(crate) struct Popup {
     fresh: bool,
     /// Picked with the keys.
     pub row: Option<usize>,
+    /// The line of a menu that would be chosen now, by the mouse or the keys.
+    pub lit: Option<usize>,
     /// What had the keys before. It gets them back.
     back: Option<Id>,
     /// The line of a menu the mouse is on.
@@ -509,6 +513,15 @@ impl Ui {
         at.map(|i| self.keys.remove(i)).is_some()
     }
 
+    /// The letters that were typed, when no field takes them.
+    pub fn letters(&self) -> String {
+        let text = |e: &Event| match e {
+            Event::Text(text) if self.focus.is_none() => Some(text.clone()),
+            _ => None,
+        };
+        self.typed.iter().filter_map(text).collect()
+    }
+
     /// Whether the mouse is over this part and nothing lies over it.
     pub fn over(&self, r: Rect) -> bool {
         let Some(mouse) = self.input.mouse else { return false };
@@ -793,6 +806,7 @@ impl Ui {
             area: by,
             fresh: true,
             row: None,
+            lit: None,
             back,
             over: None,
             is_menu: false,
@@ -820,6 +834,11 @@ impl Ui {
 
     pub fn is_open(&self, id: Id) -> bool {
         self.popup.as_ref().is_some_and(|p| p.id == id)
+    }
+
+    /// The line of the open menu that the mouse or the keys are on.
+    pub fn lit_line(&self) -> Option<usize> {
+        self.popup.as_ref()?.lit
     }
 
     pub fn menu_open(&self) -> bool {

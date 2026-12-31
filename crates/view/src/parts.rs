@@ -19,7 +19,7 @@ use crate::body::{Body, Round, RoundKind};
 use crate::crowd::{Crowd, looks};
 use crate::mesh::Ray;
 
-const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
+pub(crate) const MM: f64 = 1000.0; // recipes are in millimeters, scenes in meters
 
 /// One object as it is drawn.
 #[derive(Clone)]
@@ -246,47 +246,20 @@ impl Parts {
         slack: [f64; 2],
         counts: impl Fn(&Part) -> bool,
     ) -> Option<(f64, &Arc<Part>)> {
-        // where the ray comes into the box of each body, the ray from there, and how long a meter is there
-        let mut near: Vec<(f64, &Arc<Part>, &Placed, Ray, f64)> = vec![];
-        for part in self.all.iter().filter(|p| counts(p)) {
-            // followed in the shape's own space, where an uneven scale changes nothing
-            let (from, way) = (part.back.point(from), part.back.way(way));
-            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
-            for placed in &part.shape.bodies {
-                let start: V3 = std::array::from_fn(|i| (from[i] - placed.at[i]) * MM);
-                let ray = Ray {
-                    from: start.map(|x| x as f32),
-                    way: way.map(|x| (x / long) as f32),
-                    near: (slack[0] * long * MM) as f32,
-                    grow: slack[1] as f32,
-                };
-                let [low, high] = placed.bounds();
-                if let Some(enter) = ray.enter(low, high) {
-                    // on from near the box, where numbers are finer
-                    let enter = (enter * 0.999 - 1.0).max(0.0);
-                    let far = f64::from(enter);
-                    let ray = Ray {
-                        from: std::array::from_fn(|i| (start[i] + way[i] / long * far) as f32),
-                        ..ray.after(enter)
-                    };
-                    near.push((far / long / MM, part, placed, ray, long));
-                }
-            }
-        }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut near: Vec<_> = self
+            .all
+            .iter()
+            .filter(|p| counts(p))
+            .flat_map(|p| p.near(from, way, slack))
+            .collect();
+        near.sort_by(|a, b| a.enter.total_cmp(&b.enter));
         let mut best: Option<(f64, &Arc<Part>)> = None;
-        for (enter, part, placed, ray, long) in near {
-            if best.is_some_and(|b| b.0 < enter) {
+        for one in near {
+            if best.is_some_and(|b| b.0 < one.enter) {
                 break;
             }
-            let far = match &placed.crowd {
-                Some(crowd) => crowd.hit(ray, |ray| placed.body.hit(ray)),
-                None => placed.body.hit(ray),
-            };
-            if let Some(far) = far.map(|far| enter + f64::from(far) / long / MM)
-                && best.is_none_or(|b| far < b.0)
-            {
-                best = Some((far, part));
+            if let Some(far) = one.hit().filter(|far| best.is_none_or(|b| *far < b.0)) {
+                best = Some((far, one.part));
             }
         }
         best
@@ -308,6 +281,70 @@ impl Parts {
                 std::array::from_fn(|i| low[i].min(c[i])),
                 std::array::from_fn(|i| high[i].max(c[i])),
             ))
+        })
+    }
+}
+
+/// Where a ray comes into the box of a body, or of all its places.
+pub(crate) struct Near<'a> {
+    /// How far that is, in meters.
+    enter: f64,
+    part: &'a Arc<Part>,
+    placed: &'a Placed,
+    /// The ray from there, in millimeters, and how many meters one of them is.
+    ray: Ray,
+    meters: f64,
+}
+
+impl Near<'_> {
+    /// Where the ray meets the body, in meters from where it starts.
+    pub fn hit(&self) -> Option<f64> {
+        let body = &self.placed.body;
+        let far = match &self.placed.crowd {
+            Some(crowd) => crowd.hit(self.ray, |ray| body.hit(ray)),
+            None => body.hit(self.ray),
+        };
+        Some(self.enter + f64::from(far?) * self.meters)
+    }
+}
+
+impl Part {
+    /// The bodies whose boxes a ray goes through, from a point in meters. Lines and dots beside it count too: up to `slack` meters
+    /// off where it starts, and so much more for each meter along it.
+    pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> impl Iterator<Item = Near<'_>> {
+        // followed in the shape's own space, where an uneven scale changes nothing
+        let (from, way) = (self.back.point(from), self.back.way(way));
+        let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let way = way.map(|x| x / long);
+        let (near, grow) = (slack[0] * long * MM, slack[1]);
+        self.shape.bodies.iter().filter_map(move |placed| {
+            let from: V3 = std::array::from_fn(|i| (from[i] - placed.at[i]) * MM);
+            let [low, high] = placed.bounds().map(|end| end.map(f64::from));
+            // no part of the box is farther along the ray
+            let last = (0..3).map(|i| ((low[i] - from[i]) * way[i]).max((high[i] - from[i]) * way[i]));
+            let slack = near + grow * last.sum::<f64>().max(0.0);
+            let (mut enter, mut leave) = (0f64, f64::MAX);
+            for i in 0..3 {
+                let step = if way[i].abs() < 1e-9 { 1e-9 } else { way[i] };
+                let (a, b) = ((low[i] - slack - from[i]) / step, (high[i] + slack - from[i]) / step);
+                (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+            }
+            let meters = 1.0 / MM / long;
+            let met = enter <= leave;
+            // near the box, where numbers are finer, but not on it: what lies in its sides would be behind the ray
+            let enter = (enter - f64::from(placed.body.unit) - enter * 1e-6).max(0.0);
+            met.then(|| Near {
+                enter: enter * meters,
+                part: self,
+                placed,
+                ray: Ray {
+                    from: std::array::from_fn(|i| (from[i] + way[i] * enter) as f32),
+                    way: way.map(|x| x as f32),
+                    near: (near + grow * enter) as f32,
+                    grow: grow as f32,
+                },
+                meters,
+            })
         })
     }
 }

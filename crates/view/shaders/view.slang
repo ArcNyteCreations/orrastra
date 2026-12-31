@@ -13,7 +13,7 @@ struct Thing
     float4 turn[3], back[3];    // from the shape's space to the world and back, by rows; turn[0].w: the least that is left of
                                 // a length on the way back
 };
-static const uint PICKED = 1, ROUND = 2, ACTIVE = 4;
+static const uint PICKED = 1, ROUND = 2, ACTIVE = 4, HOVER = 8;
 
 float3 by(float4 m[3], float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
 
@@ -25,12 +25,13 @@ struct View
     float3 up; float spread;    // half the picture's height at distance 1; without perspective, half of it everywhere
     float3 back; uint flat_;
     float2 size; float before;  // without perspective, rays start this far before the eye
-    uint grid;                  // 1: the grid, 2: the axes, 4: it stands behind everything
+    uint grid;                  // 1: the grid, 2: the axes, 4: it stands behind everything; 8: `marks` was drawn
     float3 ground; float major; // the grid's origin from the eye, and from one strong line to the next
     uint from, to;              // pictures of `finish`
     uint most, rough;           // when the rough picture took more steps of the clock than this, it is all there is
     uint* clock;                // when it began and when it was done, 64 bits each; 0: there is no rough picture
     float clear;                // how much comes through a shape that is seen through
+    uint marks;                 // see `color_mark`
 };
 // The rough picture has this much fewer pixels each way.
 static const int ROUGH = 3;
@@ -138,6 +139,14 @@ bool round_hit(Round* r, float3 from, float3 way, float cone, float reach, out H
     return false;
 }
 
+// What is around it, as the picture's alpha tells `finish`.
+float mark(uint flags)
+{
+    if ((flags & HOVER) != 0) return 0.75;
+    if ((flags & PICKED) == 0) return 1.0;
+    return (flags & ACTIVE) != 0 ? 0.25 : 0.5;
+}
+
 // The color of a thing where its surface faces this way.
 float4 lit(Thing* t, float3 normal)
 {
@@ -147,7 +156,7 @@ float4 lit(Thing* t, float3 normal)
     float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55))))
                 + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5)))) + 0.10 * saturate(normal.z);
     float3 color = float3(t.color & 255, (t.color >> 8) & 255, (t.color >> 16) & 255) / 255 * light;
-    return float4(sqrt(saturate(color)), (t.flags & PICKED) == 0 ? 1.0 : (t.flags & ACTIVE) != 0 ? 0.25 : 0.5);
+    return float4(sqrt(saturate(color)), mark(t.flags));
 }
 
 struct Seen { float4 color; float depth; float facing; };
@@ -191,6 +200,20 @@ Seen see(Corner c)
 float4 color(Corner c, out float d: SV_DepthLessEqual): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
 [shader("fragment")]
 float4 color_inside(Corner c, out float d: SV_Depth): SV_Target { Seen s = see(c); d = s.depth; return s.color; }
+
+// Whether a click would pick it here, or it is picked and something else is in front of it.
+bool marks(float2 at, uint thing)
+{
+    float there = images[told.view.from][int2(at)].a;
+    return !too_long(told.view) && abs(there - mark(told.things[thing].flags)) >= 0.1;
+}
+
+[shader("fragment")]
+float4 color_mark(Corner c): SV_Target
+{
+    if (!marks(c.at.xy, c.thing)) discard; // it is seen, which costs nothing to find out
+    return see(c).color;
+}
 
 // Seen through: thin where it faces the eye, thicker along its outline.
 float4 thin(float4 color, float facing)
@@ -277,6 +300,13 @@ float4 mesh_color(MeshCorner c, out float d: SV_DepthLessEqual): SV_Target { See
 [shader("fragment")]
 float4 mesh_thin(MeshCorner c): SV_Target { Seen s = mesh_seen(c); return thin(s.color, s.facing); }
 
+[shader("fragment")]
+float4 mesh_mark(MeshCorner c): SV_Target
+{
+    if (!marks(c.at.xy, c.thing)) discard;
+    return mesh_seen(c).color;
+}
+
 // Lines and dots are as wide wherever they are: two triangles each that face the eye.
 struct WireCorner { float4 at: SV_Position; float ahead; nointerpolation uint thing; };
 
@@ -349,6 +379,13 @@ float4 wire_color(WireCorner c, out float d: SV_DepthLessEqual): SV_Target { d =
 [shader("fragment")]
 float4 wire_thin(WireCorner c): SV_Target { return thin(wire_lit(c), 0); }
 
+[shader("fragment")]
+float4 wire_mark(WireCorner c): SV_Target
+{
+    if (!marks(c.at.xy, c.thing)) discard;
+    return wire_lit(c);
+}
+
 // Behind everything: the gray of the old view, and the ground's lines.
 [shader("vertex")]
 float4 whole(uint i: SV_VertexID): SV_Position
@@ -418,7 +455,8 @@ float4 behind(float4 at: SV_Position): SV_Target
     return float4(lerp(color, z, upright), 1);
 }
 
-// Puts a line around what is picked, a white one around the active object, and softens the steps along edges.
+// Puts a line around what is picked, a white one twice as thick around the active object, a thin blue one around what a click
+// would pick, and a faint one where what is picked is behind something. Softens the steps along edges.
 [shader("compute")] [numthreads(8, 8, 1)]
 void finish(uint3 id: SV_DispatchThreadID)
 {
@@ -431,16 +469,26 @@ void finish(uint3 id: SV_DispatchThreadID)
     float4 here = from[at / by];
     int2 way[4] = { int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1) };
     float4 near[4];
-    float least = 1e9, most = 0, picked = 0, active = 1;
+    float least = 1e9, most = 0, picked = 0, hover = 0, active = 0, covered = 0;
+    int wide = v.size.y > 1500 ? 2 : 1;
     for (int i = 0; i < 4; i++)
     {
         near[i] = from[clamp(at + way[i], int2(0), last) / by];
         float l = dot(near[i].rgb, float3(0.3, 0.6, 0.1));
         least = min(least, l);
         most = max(most, l);
-        float corner = from[clamp(at + way[i] + way[(i + 1) % 4], int2(0), last) / by].a;
-        picked += (near[i].a < 0.75 ? 1 : 0) + (corner < 0.75 ? 0.5 : 0);
-        active = min(active, min(near[i].a, corner));
+        for (int k = 0; k < 4; k++)
+        {
+            int2 side = k % 2 == 0 ? way[i] : way[i] + way[(i + 1) % 4];
+            int2 there = clamp(at + side * (k < 2 ? wide : 2 * wide), int2(0), last);
+            float a = from[there / by].a, much = k == 0 ? 1.0 : 0.5;
+            if (a < 0.4) active += k == 3 ? 0.5 : 1.0;
+            else if (k < 2 && a < 0.6) picked += much;
+            if ((v.grid & 8) == 0 || k > 1) continue;
+            float m = images[v.marks][there].a;
+            if (m > 0.6) hover += much;
+            else if (m > 0) covered += much;
+        }
     }
     float3 color = here.rgb;
     if (most - least > 0.06)
@@ -450,7 +498,14 @@ void finish(uint3 id: SV_DispatchThreadID)
         float3 side = across > up ? near[0].rgb + near[2].rgb : near[1].rgb + near[3].rgb;
         color = lerp(color, 0.5 * side, 0.4);
     }
-    float3 around = active < 0.4 ? float3(1) : float3(0xff, 0xb2, 0x3e) / 255;
-    if (here.a > 0.75 && picked > 0) color = lerp(color, around, saturate(picked));
+    float3 amber = float3(0xff, 0xb2, 0x3e) / 255;
+    if (here.a > 0.6)
+    {
+        if (active > 0) color = lerp(color, float3(1), saturate(active));
+        else if (picked > 0) color = lerp(color, amber, saturate(picked));
+        else if ((v.grid & 8) != 0 && images[v.marks][at].a > 0) {}
+        else if (covered > 0) color = lerp(color, amber, 0.45 * saturate(covered));
+        else if (hover > 0) color = lerp(color, float3(0.45, 0.75, 1), saturate(hover));
+    }
     pictures[v.to][at] = float4(color, 1);
 }

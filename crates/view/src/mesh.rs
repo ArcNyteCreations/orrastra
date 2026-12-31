@@ -3,6 +3,8 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use orrastra_field::{Tree, V3, add, cross, dot, scale, sub};
 
+use crate::body::{Beam, Seen};
+
 /// Triangles, lines or dots between points.
 #[derive(Debug)]
 pub struct Mesh {
@@ -180,6 +182,27 @@ impl Mesh {
         Ok(())
     }
 
+    /// Whether some of it is in a ray.
+    pub(crate) fn is_near(&self, beam: &Beam) -> bool {
+        let seen = &beam.seen;
+        let ray = Ray {
+            from: beam.from,
+            way: beam.way,
+            near: 0.0,
+            grow: 0.0,
+        };
+        seen.any_near(&self.tree, beam.from, |i| {
+            let [a, b, c] = self.places(i as usize);
+            let is_solid = self.kind == MeshKind::Triangles;
+            is_solid && ray.through(a, b, c).is_some() || {
+                let [a, b, c] = [a, b, c].map(|p| seen.world(sub(p, beam.from)));
+                let sides = [[a, b], [b, c], [c, a]];
+                let many = if is_solid { 3 } else { 1 };
+                sides.into_iter().take(many).any(|ends| seen.reaches(ends))
+            }
+        })
+    }
+
     /// Where a ray meets it, from either side.
     pub(crate) fn hit(&self, ray: Ray) -> Option<f32> {
         nearest(&self.tree, ray, |i| {
@@ -206,4 +229,53 @@ pub(crate) fn nearest(tree: &Tree, ray: Ray, meets: impl Fn(u32) -> Option<f32>)
         most
     });
     best.is_finite().then_some(best as f32)
+}
+
+impl Seen {
+    /// A way from the shape's own space.
+    fn world(&self, to: V3) -> V3 {
+        self.turn.map(|r| dot(r, to))
+    }
+
+    /// Whether anything in a tree is in the ray, which starts at `from`. `is_near` says it of one thing whose box may be.
+    pub(crate) fn any_near(&self, tree: &Tree, from: V3, mut is_near: impl FnMut(u32) -> bool) -> bool {
+        // by the ball around each box: 0 when it may be in there
+        let may = |low: V3, high: V3| {
+            let half = scale(sub(high, low), 0.5);
+            let round = self.turn.map(|r| (0..3).map(|i| (r[i] * half[i]).abs()).sum::<f32>());
+            let round = dot(round, round).sqrt() * 1.0001;
+            let to = self.world(sub(scale(add(low, high), 0.5), from));
+            let slack = 1e-6 * (1.0 + dot(to, to).sqrt()) + round * (1.0 + self.wide[1]);
+            if self.outside(to) <= slack { 0.0 } else { f64::INFINITY }
+        };
+        let mut found = false;
+        tree.search(1.0, may, |i, most| {
+            found = found || is_near(i);
+            if found { -1.0 } else { most }
+        });
+        found
+    }
+
+    /// How far outside the ray a place is, counted from where the ray starts. Below 0 it is inside.
+    fn outside(&self, to: V3) -> f32 {
+        let ahead = dot(to, self.way);
+        let off = sub(to, scale(self.way, ahead));
+        dot(off, off).sqrt() - self.wide[0] - self.wide[1] * ahead
+    }
+
+    /// Whether some of a line between two places is in it.
+    fn reaches(&self, [a, b]: [V3; 2]) -> bool {
+        let left = |part: f32| self.outside(add(a, scale(sub(b, a), part)));
+        // it falls and then rises, so the lowest is found by halves
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..24 {
+            let [one, two] = [low + (high - low) * 0.4, low + (high - low) * 0.6];
+            let [l, r] = [left(one), left(two)];
+            if l <= 0.0 || r <= 0.0 {
+                return true;
+            }
+            (low, high) = if l < r { (low, two) } else { (one, high) };
+        }
+        left(0.0) <= 0.0 || left(1.0) <= 0.0
+    }
 }

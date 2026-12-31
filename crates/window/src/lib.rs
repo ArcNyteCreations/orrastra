@@ -3,6 +3,7 @@
 //! just as the program does.
 
 mod bars;
+mod dragging;
 mod form;
 mod layout;
 mod list;
@@ -13,6 +14,7 @@ mod nodes;
 mod overlays;
 mod panels;
 mod pen;
+mod picking;
 mod preferences;
 mod rules;
 mod same;
@@ -29,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Args, Command, Desk, Drag, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
+    Args, Ask, Command, Desk, Editor, Job, Look, Preferences, Reading, Run, Speeds, State, Tool, Urgency, Ways, Where,
     command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Engine, Facts, Time, Want, Wrong};
@@ -140,6 +142,8 @@ struct Inside {
     wanted: (u64, Time, Vec<Name>),
     clock: time::Clock,
     told: Worked<Told>,
+    /// How many objects the pattern that is being typed finds.
+    counted: Worked<usize>,
     nodes: Nodes,
     sheet: SettingsSheet,
     pin: Option<Pin>,
@@ -157,10 +161,11 @@ struct Inside {
     on: Option<Value>,
     /// Where what is picked is to be moved or linked to.
     to: Destination,
-    /// What is dragged in the view, and whether the mouse was in the view yet.
-    drag: Option<(Drag, bool)>,
-    /// Ctrl and Shift, as the drag last saw them.
-    held: (bool, bool),
+    /// The tool that runs in the view.
+    drag: Option<dragging::Running>,
+    picking: picking::Picking,
+    /// The keys and buttons that were down last, and when.
+    pressed: (String, f64),
     view_area: Rect,
     /// The 3D views of the picture that is being made.
     drawn: Vec<(Shown, [u32; 2])>,
@@ -168,8 +173,6 @@ struct Inside {
     number_area: Rect,
     report: Option<String>,
     printed: u64,
-    /// The mouse went down in the view here: a click, or the start of a box.
-    start: Option<[f32; 2]>,
     form: Option<Form>,
     file: Option<File>,
     /// The search is on screen, not only asked for.
@@ -201,8 +204,8 @@ struct Inside {
     to_show: Vec<u32>,
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
-    /// A tool that begins once the copies are there. What was picked before says when.
-    next: Option<(Tool, Arc<[orrastra_scene::Name]>)>,
+    /// A tool that begins once the one before it is taken back.
+    next: Option<Tool>,
     /// The list of undo steps is on screen.
     listing: bool,
     memory: Memory,
@@ -406,17 +409,18 @@ impl Window {
                 wanted: (0, Time::default(), vec![]),
                 clock: time::Clock::default(),
                 told: Worked::default(),
+                counted: Worked::default(),
                 nodes: Nodes::default(),
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
-                held: (false, false),
+                picking: picking::Picking::default(),
+                pressed: (String::new(), 0.0),
                 view_area: Rect::default(),
                 drawn: vec![],
                 number_area: Rect::default(),
                 report: None,
                 printed: 0,
-                start: None,
                 form: None,
                 file: None,
                 searching: false,
@@ -766,16 +770,17 @@ impl Inside {
         if self.to_show.extract_if(.., |w| *w == self.window).next().is_some() {
             self.show_picked(ui);
         }
-        if let Some((tool, before)) = self.next.take_if(|_| !self.desk.behind())
-            && !Arc::ptr_eq(&before, &self.now.picked)
+        if !self.desk.behind()
+            && Arc::ptr_eq(&self.desk.now(), &self.now)
+            && let Some(tool) = self.next.take()
         {
-            self.on = None; // the copies, all of them
-            self.begin_drag(ui, tool);
+            self.begin_tool(ui, tool, None);
         }
 
         if self.window == self.front {
             self.arrange(ui);
         }
+        self.settle_picks(ui);
         self.look.still = self.chosen.is("reduce_motion") || self.system.still;
         self.views_go();
         self.drawn.clear();
@@ -819,6 +824,9 @@ impl Inside {
             self.messages(ui, rest);
             self.over_everything(ui, whole);
         }
+        if !self.view_is_here() && !self.on_page() && ui.focus.is_none() && !ui.something_open() {
+            self.run_tool(ui, None);
+        }
         self.shortcuts(ui);
         if self.window == self.front {
             self.leave(ui, whole);
@@ -836,6 +844,13 @@ impl Inside {
         std::mem::take(&mut self.drawn)
     }
 
+    /// Whether this window shows the 3D view the person is in.
+    pub(crate) fn view_is_here(&self) -> bool {
+        let panel = self.look.view().panel;
+        let shown = self.placed.get(&self.window);
+        shown.is_some_and(|p| p.0.iter().any(|(p, _)| p.id == panel && p.editor == Editor::View))
+    }
+
     /// Whether this window shows the preferences now.
     fn on_page(&self) -> bool {
         self.look.preferences && self.page_in == Some(self.window)
@@ -851,17 +866,16 @@ impl Inside {
 
     /// What a command works on when it is not asked for in the scene list: hidden things are left alone, and that is said.
     /// None is all that is picked. An error is told already.
-    fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
+    pub(crate) fn not_hidden(&self, command: &Command) -> Result<Option<Value>, ()> {
         let shown = command
-            .in_view(&self.now)
+            .in_view(&self.now, self.shows(self.look.at))
             .map_err(|why| self.desk.tell(&why.to_string(), true))?;
         Ok(shown.map(|shown| {
             let what = match self.now.picked.len() - shown.len() {
-                1 => "1 hidden object is".to_owned(),
-                many => format!("{many} hidden objects are"),
+                1 => "1 object that is hidden or can't be picked here is".to_owned(),
+                many => format!("{many} objects that are hidden or can't be picked here are"),
             };
-            self.desk
-                .tell(&format!("{what} picked too, and left alone here"), false);
+            self.desk.tell(&format!("{what} left alone"), false);
             names(&shown)
         }))
     }
@@ -881,13 +895,10 @@ impl Inside {
         };
         self.on = objects;
         match (command.id, command.run) {
-            ("move", _) => self.begin_drag(ui, Tool::Move),
-            ("rotate", _) => self.begin_drag(ui, Tool::Rotate),
-            ("scale", _) => self.begin_drag(ui, Tool::Scale),
-            ("duplicate" | "duplicate_linked", _) => {
-                self.next = Some((Tool::Move, self.now.picked.clone()));
-                self.run_on(command.id);
-            }
+            ("move", _) => self.begin_tool(ui, Tool::Move, None),
+            ("rotate", _) => self.begin_tool(ui, Tool::Rotate, None),
+            ("scale", _) => self.begin_tool(ui, Tool::Scale, None),
+            ("duplicate" | "duplicate_linked", _) => self.begin_copy(ui, command.id),
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
@@ -931,10 +942,26 @@ impl Inside {
 
     /// Runs a command on what [`Inside::go_for`] was told.
     fn run_on(&self, id: &str) {
-        match self.on.clone() {
-            Some(objects) => self.desk.run(id, [("objects", objects)]),
-            None => self.desk.run(id, []),
+        let Some(command) = command(id) else { return };
+        let mut args = self.in_this_view(command, Args::default());
+        if let Some(objects) = self.on.clone() {
+            args.0.set("objects", objects);
         }
+        self.desk.ask(Ask {
+            id: id.into(),
+            args,
+            drag: None,
+        });
+    }
+
+    /// Rules that pick look only at what this view shows.
+    fn in_this_view(&self, command: &Command, mut args: Args) -> Args {
+        if command.inputs.iter().any(|i| *i.id == *"among")
+            && let Some(among) = self.among()
+        {
+            args.0.set("among", names(&among));
+        }
+        args
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {
@@ -943,6 +970,10 @@ impl Inside {
         if walks || self.form.is_some() || self.look.search || ui.something_open() {
             return;
         }
+        // a key that is held down does again only what is done step by step
+        const AGAIN: [&str; 4] = ["Left", "Right", "Up", "Down"];
+        ui.keys
+            .retain(|k| !k.again || k.ctrl && k.key == "Z" || AGAIN.contains(&&*k.key) || k.key.starts_with("Num "));
         let drags = self.drag.is_some();
         let at = match self.here(ui) {
             Some((_, Editor::Nodes)) => Where::Nodes,
