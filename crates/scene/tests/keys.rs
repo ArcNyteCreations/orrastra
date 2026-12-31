@@ -232,3 +232,24 @@ fn a_child_goes_along_with_a_shape_that_its_nodes_move() {
         assert_eq!(at(&scene, "b", 5.0), [3.0, 0.0, 0.0], "{node}");
     }
 }
+
+/// It slid on, away from a shape that is shown on twos.
+#[test]
+fn a_child_waits_with_a_shape_whose_frames_are_held() {
+    let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
+        "nodes": {"grid": {"type": "grid"}, "put": {"type": "transform_geometry", "action": "go"},
+            "hold": {"type": "hold_frames", "params": {"step": 4, "start": 1}},
+            "after": {"type": "transform_geometry", "action": "go"}},
+        "links": [{"from": "grid", "out": "geometry", "to": "put", "in": "geometry"},
+            {"from": "put", "out": "geometry", "to": "hold", "in": "geometry"},
+            {"from": "hold", "out": "geometry", "to": "after", "in": "geometry"}],
+        "objects": {"a": {"node": "hold"}, "b": {"parent": "a"}, "c": {"node": "after"}, "d": {"parent": "c"}},
+        "actions": {"go": {"channels": {"translate.x": [[0, 0.0, "linear"], [100, 100.0, "linear"]]}}}}}"#;
+    let scene = Scene::read(text).unwrap();
+    assert_eq!(
+        [1.0, 4.0, 5.0, 8.0].map(|f| at(&scene, "b", f)[0]),
+        [1.0, 1.0, 5.0, 5.0]
+    );
+    // what comes after goes on
+    assert_eq!(at(&scene, "d", 8.0), [13.0, 0.0, 0.0]);
+}

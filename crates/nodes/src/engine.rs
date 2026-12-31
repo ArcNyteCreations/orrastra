@@ -1032,8 +1032,10 @@ impl State {
             .iter()
             .map(|(into, from, out)| match self.made.get(&from.key) {
                 Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-                // not when it is to be tried again
-                Some(_) if spec.keeps_places(*into) && !self.outside.contains(&from.key) => Ok(from.lost(*out)),
+                // not when it is to be tried again, but an asset goes ahead and is made anew then
+                Some(_) if spec.keeps_places(*into) && (spec.is_through() || !self.outside.contains(&from.key)) => {
+                    Ok(from.lost(*out))
+                }
                 _ => Err(Broke::Before),
             });
         made.collect()
@@ -1078,13 +1080,12 @@ impl State {
         if !mine {
             self.leave(&key, &task); // another one was quicker
         }
+        let of_inputs = || task.spec.inputs.iter().map(|(_, from, _)| &from.key);
         let again = match &did {
             Err(Broke::Outside(_)) => true,
+            Ok(_) => of_inputs().any(|key| self.outside.contains(key)), // an asset without all of its outputs
             // what it waited for is to be tried again, or was thrown away to do so
-            Err(Broke::Before) => {
-                let mut before = task.spec.inputs.iter().map(|(_, from, _)| &from.key);
-                before.any(|key| self.outside.contains(key) || !self.made.contains_key(key))
-            }
+            Err(Broke::Before) => of_inputs().any(|key| self.outside.contains(key) || !self.made.contains_key(key)),
             _ => false,
         };
         if again {
@@ -1381,11 +1382,13 @@ impl Who {
     fn show(&mut self, made: &HashMap<Key, Made>) {
         for round in &self.rounds {
             for (want, spec) in &round.wants {
-                let known = self.shown.get(want);
-                if known.is_some_and(|(number, key, _)| *number > round.number || *key == spec.key) {
+                let Some(Made { data: Ok(data), .. }) = made.get(&spec.key) else {
                     continue;
-                }
-                if let Some(Made { data: Ok(data), .. }) = made.get(&spec.key) {
+                };
+                let is_shown = |(number, key, shown): &(u64, Key, Arc<[Data]>)| {
+                    *number > round.number || *key == spec.key && Arc::ptr_eq(shown, data)
+                };
+                if !self.shown.get(want).is_some_and(is_shown) {
                     self.shown.insert(want.clone(), (round.number, spec.key, data.clone()));
                 }
             }
