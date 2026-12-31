@@ -543,6 +543,14 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        (
+            "draw_cut",
+            args([
+                ("location", [0.0, 0.0, 50.0].into()),
+                ("size", [200.0, 200.0].into()),
+                ("until", "through".into()),
+            ]),
+        ),
         // the box is given two steps, which change places, are done again and for another, and go
         ("add_object", args([("type", "field_box".into())])),
         ("rename", args([("label", "Other Plate".into())])),
@@ -1095,6 +1103,143 @@ fn tools_work_in_the_world_whatever_the_parent_is() {
     assert!(far(center(&edit.state, "Cube"), [at[0], at[1] + 1.0, at[2]]) < 1e-9);
     go(&mut edit, "set_object_param", set("location", [7.0, 0.0, 0.0].into()));
     assert_eq!(center(&edit.state, "Cube")[0], 7.0);
+}
+
+/// What an outline drawn in the world does to objects that are turned, sized and mirrored, and to their copies.
+#[test]
+fn a_cut_is_drawn_in_the_world_and_belongs_to_each_object() {
+    let mut edit = Edit::new(State::default());
+    let cube = |edit: &mut Edit, x: f64, more: [(&str, Value); 2]| {
+        go(edit, "add_cube", args([]));
+        for (param, value) in more.into_iter().chain([("location", [x, 0.0, 0.0].into())]) {
+            go(
+                edit,
+                "set_object_param",
+                args([
+                    ("object", Value::Text(edit.state.active.clone().unwrap())),
+                    ("param", param.into()),
+                    ("value", value),
+                ]),
+            );
+        }
+    };
+    // two meters wide each. The second is mirrored and half as big, the third stands apart
+    cube(
+        &mut edit,
+        0.0,
+        [("rotation", [0.0, 0.0, 90.0].into()), ("scale", [1.0; 3].into())],
+    );
+    cube(
+        &mut edit,
+        1.5,
+        [("rotation", [0.0; 3].into()), ("scale", [-0.5, 0.5, 0.5].into())],
+    );
+    cube(
+        &mut edit,
+        9.0,
+        [("rotation", [0.0; 3].into()), ("scale", [1.0; 3].into())],
+    );
+    go(&mut edit, "select_all", args([]));
+    let before = edit.state.scene.write();
+    let l = "[[-0.4, -0.2], [0.8, -0.2], [0.8, 0.0], [0.0, 0.0], [0.0, 0.4], [-0.4, 0.4]]";
+    let draw = |more: &[(&str, Value)]| {
+        let mut all = args([
+            ("location", [0.9, 0.0, 0.5].into()),
+            ("shape", "drawn".into()),
+            ("points", l.into()),
+            ("depth", 0.25.into()),
+        ]);
+        more.iter().for_each(|(name, value)| all.0.set(name, value.clone()));
+        all
+    };
+    go(&mut edit, "draw_cut", draw(&[]));
+    let node = |edit: &Edit, label: &str| edit.object(&id(&edit.state, label)).unwrap().node().unwrap().clone();
+    let kind = |edit: &Edit, label: &str| edit.node(&node(edit, label)).unwrap().kind.to_string();
+    assert_eq!(
+        [kind(&edit, "Cube"), kind(&edit, "Cube.001"), kind(&edit, "Cube.002")],
+        ["cut", "cut", "field_box"]
+    );
+
+    // both have it at the same place in the world, as it was drawn
+    let engine = |edit: &Edit, label: &str| {
+        let frame = world(&edit.state.scene, &id(&edit.state, label));
+        let step = edit.node(&node(edit, label)).unwrap();
+        let of = |name: &str| step.setting(name).unwrap().numbers::<3>().unwrap();
+        let own = Matrix {
+            turn: turned(of("rotation")),
+            at: of("center"),
+        };
+        let text = step.setting("points").and_then(Value::text).unwrap().to_owned();
+        let points = Value::read(&text).unwrap();
+        let all = points.list().unwrap().iter().map(|p| {
+            let [x, y] = p.outline_point().unwrap().0;
+            frame.point(own.point([x, y, 0.0]))
+        });
+        let deep = step.setting("depth").and_then(Value::number).unwrap();
+        (all.collect::<Vec<_>>(), frame.way(own.way([0.0, 0.0, deep])))
+    };
+    let drawn = Value::read(l).unwrap();
+    for label in ["Cube", "Cube.001"] {
+        let (points, out) = engine(&edit, label);
+        assert!(far(out, [0.0, 0.0, 0.25]) < 1e-6, "{label}: {out:?}");
+        for (p, was) in points.iter().zip(drawn.list().unwrap()) {
+            let [x, y] = was.outline_point().unwrap().0;
+            assert!(far(*p, [0.9 + x, y, 0.5]) < 1e-6, "{label}: {p:?}");
+        }
+    }
+
+    // a copy hangs on its own faces, not on those of the first
+    let first = edit
+        .state
+        .scene
+        .wires_in(&node(&edit, "Cube"))
+        .next()
+        .unwrap()
+        .from
+        .clone();
+    let text = format!(r#"[{{"kind": "face", "of": [{{"shape": "{first}", "face": "+z"}}]}}]"#);
+    let on = args([
+        ("node", Value::Text(node(&edit, "Cube"))),
+        ("param", "on".into()),
+        ("value", Value::read(&text).unwrap()),
+    ]);
+    go(&mut edit, "set_node_param", on);
+    go(&mut edit, "duplicate", args([("objects", "Cube".into())]));
+    let copy = edit.state.active.clone().unwrap();
+    let copy = edit.object(&copy).unwrap().node().unwrap().clone();
+    let own = edit.state.scene.wires_in(&copy).next().unwrap().from.clone();
+    let hangs = edit.node(&copy).unwrap().setting("on").unwrap().clone();
+    assert_eq!(*Anchor::read(&hangs.list().unwrap()[0]).unwrap().handle.of[0].by, *own);
+    assert_ne!(own, first);
+
+    let mut edit = Edit::new(State {
+        scene: Scene::read(&before).unwrap(),
+        ..State::default()
+    });
+    let one = |label: &str| ("objects", Value::from(label));
+    assert!(refused(&mut edit, "draw_cut", draw(&[one("Cube.002")])).contains("reaches none"));
+    // drawn out of the face it adds, and a corner and how far on from there is the same as the middle and the whole
+    let corner = [
+        ("shape", "box".into()),
+        ("centered", false.into()),
+        ("size", [-0.4, 0.2].into()),
+        ("depth", Value::from(-0.25)),
+        one("Cube"),
+    ];
+    go(&mut edit, "draw_cut", draw(&corner));
+    let step = edit.node(&node(&edit, "Cube")).unwrap();
+    assert_eq!(step.setting("mode").and_then(Value::text), Some("add"));
+    assert_eq!(step.setting("size"), Some(&[0.4, 0.2].into()));
+    let middle =
+        world(&edit.state.scene, &id(&edit.state, "Cube")).point(step.setting("center").unwrap().numbers().unwrap());
+    assert!(far(middle, [0.7, 0.1, 0.5]) < 1e-9, "{middle:?}");
+    let uneven = args([
+        ("object", "Cube".into()),
+        ("param", "scale".into()),
+        ("value", [1.0, 2.0, 1.0].into()),
+    ]);
+    go(&mut edit, "set_object_param", uneven);
+    assert!(refused(&mut edit, "draw_cut", draw(&[one("Cube")])).contains("Apply > Scale"));
 }
 
 /// What a person counts on around joined and copied shapes.

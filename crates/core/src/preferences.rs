@@ -607,6 +607,8 @@ pub enum Kept {
     Keys,
     Favorites,
     Recent,
+    /// By command, what its tool was set to last.
+    Tools,
 }
 
 impl Kept {
@@ -616,6 +618,7 @@ impl Kept {
             Kept::Keys => "keys",
             Kept::Favorites => "favorites",
             Kept::Recent => "recent",
+            Kept::Tools => "tools",
         }
     }
 }
@@ -792,6 +795,12 @@ impl Preferences {
     pub fn is_changed(&self, id: &str) -> bool {
         let own = self.all.map(Kept::Settings.name());
         own.is_some_and(|s| s.get(id).is_some())
+    }
+
+    /// What the tool of this command was set to last.
+    pub fn of_tool(&self, command: &str) -> Map {
+        let all = self.all.map(Kept::Tools.name());
+        all.and_then(|all| all.map(command)).cloned().unwrap_or_default()
     }
 
     /// The change that sets a preference, or takes the person's own value away where it is the usual one again.

@@ -339,7 +339,9 @@ fn lies(find: &Finder, route: Route) -> Option<Lies> {
         for i in 0..steps * steps * steps {
             let on = [i % steps, i / steps % steps, i / steps / steps];
             let own = std::array::from_fn(|k| low[k] + (high[k] - low[k]) * on[k] as f64 / (steps - 1) as f64);
-            let Some(p) = find.forth(&route, own) else { continue };
+            let Some(p) = find.forth(&route, own, None) else {
+                continue;
+            };
             for k in 0..3 {
                 (a[k], b[k]) = (a[k].min(p[k]), b[k].max(p[k]));
             }
@@ -400,7 +402,11 @@ impl Twin {
                 [0.819_172_513, 0.671_043_607, 0.549_700_478].map(|step: f64| (0.5 + f64::from(i) * step).fract());
             let box3 = if endless { [solid.low, solid.high] } else { [low, high] };
             let p = std::array::from_fn(|k| box3[0][k] + part[k] * (box3[1][k] - box3[0][k]));
-            let start = if endless { Some(p) } else { find.forth(&side.route, p) };
+            let start = if endless {
+                Some(p)
+            } else {
+                find.forth(&side.route, p, None)
+            };
             let Some(p) = start.and_then(|p| find.meet(&[side], p, 4.0 * find.of.long())) else {
                 continue;
             };

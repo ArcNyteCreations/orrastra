@@ -7,6 +7,7 @@ pub(crate) mod cameras;
 mod collections;
 mod constraints;
 mod custom;
+mod cut;
 pub(crate) mod drops;
 mod expressions;
 mod files;
@@ -647,6 +648,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         step_list::list(),
         steps::list(),
+        cut::list(),
         frames::list(),
         groups::list(),
         custom::list(),
