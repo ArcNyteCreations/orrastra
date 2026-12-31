@@ -23,6 +23,8 @@ use crate::tracer::{Done, Limits, Load, Pixel, Quality, Saved, Tracer};
 const SAVES: Duration = Duration::from_secs(10);
 /// A picture is not shown more often than this, and never so often that it takes more than a twentieth of the card.
 const SHOWS: Duration = Duration::from_millis(16);
+/// What it did is told so often.
+const TELLS: Duration = Duration::from_millis(200);
 /// How long a card is kept waiting for the thread to let go of it. Only a driver that does not answer takes as long.
 const LETS_GO: Duration = Duration::from_secs(5);
 
@@ -56,7 +58,7 @@ pub enum Heard {
     Shown,
     /// All programs are there, so many seconds after the card was.
     Ready(f32),
-    /// What it did since the last time, about once a second while it works, and in how many seconds. For the performance log.
+    /// What it did since the last time, a few times a second while it works, and in how many seconds. For the performance log.
     Did(Done, Load, f32),
     /// What [`Renderer::read`] asked for: from which pixel on, how many each way, and of which picture.
     Read([u32; 2], [u32; 2], u64, Vec<Pixel>),
@@ -321,13 +323,15 @@ impl Making<'_> {
             .clone()
             .filter(|_| Some(state.orders) != mine)
             .map(|o| (state.orders, o));
-        if state.order.is_none() {
-            self.order = None;
-        }
+        let rests = state.order.is_none() && self.order.is_some();
         let read = state.read.take();
         let others = !Arc::ptr_eq(&state.colors, &self.colors);
         self.colors = state.colors.clone();
         drop(state);
+        if rests {
+            self.order = None;
+            self.tells(tracer);
+        }
 
         if let Some(rest) = &self.rest {
             match rest.try_recv() {
@@ -381,13 +385,16 @@ impl Making<'_> {
             tracer.show()?;
             self.hand_out(tracer, samples, finished)?;
         }
-        if self.told.0.elapsed() > Duration::from_secs(1) || finished {
+        if self.told.0.elapsed() > TELLS || finished {
             self.tells(tracer);
         }
         Ok(true)
     }
 
     fn begins(&mut self, tracer: &mut Tracer, number: u64, order: Order, kept: &mut Kept) -> Result<()> {
+        if self.order.is_none() || self.shown.is_some_and(|s| s.2) {
+            self.told.0 = Instant::now(); // it had nothing to do
+        }
         let same = self
             .order
             .as_ref()
@@ -400,7 +407,7 @@ impl Making<'_> {
         self.order = None; // what is there for the old one goes
         tracer.begin(&order.subject, same, &order.view, order.size, order.quality, saved)?;
         self.order = Some((number, order));
-        self.told = (Instant::now(), tracer.done());
+        self.told.1 = tracer.done();
         (self.began, self.saved) = (Instant::now(), Instant::now());
         self.hand_out(tracer, tracer.done().samples, false)
     }
@@ -410,8 +417,9 @@ impl Making<'_> {
         if load.works > 0 {
             let long = self.told.0.elapsed().as_secs_f32();
             (self.tell)(Heard::Did(done.since(&self.told.1), load, long));
+            self.told.0 = Instant::now();
         }
-        self.told = (Instant::now(), done);
+        self.told.1 = done;
     }
 
     /// Makes what the tracer shows the newest picture.

@@ -2,6 +2,7 @@
 //! The picture in a window while it gets cleaner, and whether that window keeps its pace: it draws anew with every refresh of the screen, as
 //! one does in which something plays, while the engine keeps the same card busy.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_color::{Check, Colors, Grade, Output, views};
+use orrastra_core::{Desk, Folders, Rendered, Start};
 use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_render::trials::look;
 use orrastra_render::{Done, Heard, Lay, Load, OnCard, Order, Pixel, Renderer, Shown, Subject};
@@ -20,7 +22,7 @@ use winit::keyboard::Key;
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::window::{Window, WindowId};
 
-use crate::{Asked, subject_of, watch};
+use crate::{Asked, subject_from, watch};
 
 enum Told {
     Window(News),
@@ -32,6 +34,8 @@ enum Told {
 struct Tally {
     /// Milliseconds from one picture of the window to the next.
     gaps: Vec<f32>,
+    /// And from asking for one until the card was done with it.
+    lags: Vec<f32>,
     last: Option<Instant>,
     done: Done,
     load: Load,
@@ -44,22 +48,28 @@ struct Tally {
 impl Tally {
     fn text(&mut self, name: &str) -> String {
         self.gaps.sort_by(f32::total_cmp);
-        let at = |part: f32| {
-            let last = self.gaps.len().saturating_sub(1);
-            self.gaps.get((last as f32 * part) as usize).copied().unwrap_or(0.0)
+        self.lags.sort_by(f32::total_cmp);
+        let of = |all: &[f32], part: f32| {
+            let last = all.len().saturating_sub(1);
+            all.get((last as f32 * part) as usize).copied().unwrap_or(0.0)
         };
+        let at = |part: f32| of(&self.gaps, part);
         let over = self.gaps.iter().filter(|g| **g > 33.4).count();
         let s = self.seconds.max(1e-6);
         format!(
             "{name}\n    window: {} pictures, half under {:.1} ms, 99 of 100 under {:.1}, longest {:.1}, {over} over 33.4\n    \
-             engine: {:.1} million paths/s, card busy {:.0} %, longest work {:.1} ms, {} pictures, the first after {}\n",
+             from asked to done: 99 of 100 under {:.1} ms, longest {:.1}\n    \
+             engine: {:.1} million paths/s, card busy {:.0} %, longest work {:.1} ms, beside the paths {:.1}, {} pictures, the first after {}\n",
             self.gaps.len(),
             at(0.5),
             at(0.99),
             at(1.0),
+            of(&self.lags, 0.99),
+            of(&self.lags, 1.0),
             self.done.samples as f32 / s / 1e6,
             self.load.busy / 10.0 / s,
             self.load.longest,
+            self.load.longest_other,
             self.pictures,
             self.first.map_or("?".into(), |f| format!("{:.1} ms", f * 1e3)),
         )
@@ -89,6 +99,7 @@ struct Open {
 
 struct App {
     asked: Asked,
+    desk: Desk,
     subject: Arc<Subject>,
     grade: Grade,
     output: Output,
@@ -107,6 +118,8 @@ struct App {
     now: (Now, Instant),
     tally: Tally,
     report: String,
+    /// When the pictures on their way were asked for.
+    asked_at: VecDeque<Instant>,
 }
 
 /// What is at a pixel, in words.
@@ -124,11 +137,14 @@ pub fn said(at: [u32; 2], pixel: &Pixel, colors: &Colors, subject: &Subject) -> 
 }
 
 pub fn run(asked: Asked) -> Result<()> {
-    let (subject, grade) = subject_of(asked.scene.as_ref())?;
+    let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
+    let (subject, grade) = subject_from(&desk, asked.scene.as_ref())?;
     let subject = Arc::new(subject);
+    desk.log_performance(None);
     let events = EventLoop::with_user_event().build()?;
     let mut app = App {
         asked,
+        desk,
         subject,
         grade,
         output: Output::Srgb,
@@ -144,8 +160,10 @@ pub fn run(asked: Asked) -> Result<()> {
         now: (Now::Renders, Instant::now()),
         tally: Tally::default(),
         report: String::new(),
+        asked_at: VecDeque::new(),
     };
     events.run_app(&mut app)?;
+    app.desk.close();
     app.failed.map_or(Ok(()), Err)
 }
 
@@ -160,6 +178,9 @@ impl App {
         let card = Arc::new(Card::open_named(Some(display), &self.asked.card)?);
         watch(&card, &self.asked);
         writeln!(self.report, "{}, {}", card.name(), card.driver())?;
+        self.desk
+            .performance()
+            .draws_on(card.name(), card.driver(), card.number());
         let screen = Screen::new(&card, window.clone(), false)?;
         self.bright = screen.may_be_bright();
         self.bright.store(true, Ordering::Relaxed);
@@ -199,7 +220,10 @@ impl App {
         Ok(())
     }
 
-    fn show(&self) {
+    fn show(&mut self) {
+        if self.asked.measure.is_some() {
+            self.asked_at.push_back(Instant::now());
+        }
         if let Some(open) = &self.open {
             open.painter.show((), open.window.inner_size().into());
         }
@@ -278,11 +302,22 @@ impl App {
                 let _ = writeln!(self.report, "all programs {:.2} s after the card", after); // into a String: can't fail
             }
             Heard::Did(done, load, seconds) => {
+                self.desk.performance().rendered(Rendered {
+                    paths: done.samples,
+                    rays: done.samples + done.bounces + done.shadows,
+                    works: load.works,
+                    took: load.busy,
+                    longest: load.longest,
+                    waited: load.waited,
+                    ready: load.ready,
+                    slow: load.slow,
+                });
                 let t = &mut self.tally;
                 t.done = t.done.plus(&done);
                 t.load.works += load.works;
                 t.load.busy += load.busy;
                 t.load.longest = t.load.longest.max(load.longest);
+                t.load.longest_other = t.load.longest_other.max(load.longest_other);
                 t.load.waited += load.waited;
                 t.seconds += seconds;
             }
@@ -336,7 +371,10 @@ impl App {
         };
         self.now = (next, Instant::now());
         match next {
-            Now::Rests(_) => self.open.iter().for_each(|o| o.renderer.rest()),
+            Now::Rests(_) => {
+                self.asked_at.clear();
+                self.open.iter().for_each(|o| o.renderer.rest());
+            }
             Now::Moves(_) => {
                 self.eye[0] += 0.1;
                 self.order();
@@ -344,7 +382,9 @@ impl App {
             _ => {}
         }
         let to = self.asked.measure.as_ref().context("only when measuring")?;
-        std::fs::write(to, &self.report).with_context(|| format!("{} can't be written", to.display()))
+        let log = self.desk.performance().text();
+        std::fs::write(to, format!("{}\n{log}", self.report))
+            .with_context(|| format!("{} can't be written", to.display()))
     }
 
     fn close(&mut self) {
@@ -392,6 +432,11 @@ impl ApplicationHandler<Told> for App {
                 }
             }
             Told::Window(News::Shown(at)) => {
+                if let Some(asked) = self.asked_at.pop_front() {
+                    self.tally
+                        .lags
+                        .push(at.saturating_duration_since(asked).as_secs_f32() * 1e3);
+                }
                 if let Some(last) = self.tally.last.replace(at) {
                     let gap = at.saturating_duration_since(last).as_secs_f32() * 1e3;
                     self.tally.gaps.push(gap);

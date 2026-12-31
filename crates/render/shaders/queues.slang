@@ -56,6 +56,15 @@ void make(uint i : SV_DispatchThreadID)
     uint64_t number = c.make_first + i, all_ = uint64_t(e.pixels.size.x) * e.pixels.size.y;
     uint sample = uint(number / all_);
     uint2 pixel = pixel_at(e.pixels.size, uint(number % all_));
+    if (sample == 0)
+    {
+        // Every pixel begins at nothing here, just before it is needed. Emptying all of them at once is a gigabyte in one go, and a card
+        // that has rested would keep the window waiting for it.
+        uint place = place_of(e, pixel.x | (pixel.y << 16));
+        e.pixels.samples[place] = 0;
+        for (uint k = 0; k < SUMS; k++)
+            if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
+    }
     Chance chance = chance_of(pixel, sample, e.seed);
     float time = chance.two(0, IN_SHUTTER).x;
     Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), time);

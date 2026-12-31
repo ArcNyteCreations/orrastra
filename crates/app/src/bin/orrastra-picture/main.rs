@@ -172,6 +172,12 @@ impl Asked {
 /// What the scene shows, and how it wants its light shown.
 fn subject_of(scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
     let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
+    let subject = subject_from(&desk, scene);
+    desk.close();
+    subject
+}
+
+fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
     let scene = match scene {
         Some(path) => {
             let path = std::path::absolute(path)?;
@@ -206,7 +212,6 @@ fn subject_of(scene: Option<&PathBuf>) -> Result<(Subject, Grade)> {
             scene.grade().view.name
         );
     }
-    desk.close();
     Ok((subject, scene.grade()))
 }
 
