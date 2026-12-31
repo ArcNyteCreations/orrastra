@@ -17,6 +17,7 @@ fn second(workers: f32, processor: f32, no_room: usize, disk: u64) -> Second {
             ..Load::default()
         },
         window: WindowSecond::default(),
+        rendered: Rendered::default(),
         worked: Worked {
             kinds: vec![("Boolean", Duration::from_secs_f32(workers))],
             waiting: 0,
@@ -46,6 +47,16 @@ fn an_idle_processor_beside_work_is_explained() {
     );
     assert!(second(30.0, 10.0, 0, 1 << 30).why_idle().contains("waits for the disk"));
     assert!(second(3.0, 10.0, 2, 0).why_idle().contains("waits for memory"));
+    // a render that has the card for a tenth of a second, and one that has it nearly all the time
+    let mut render = second(0.0, 3.0, 0, 0);
+    (render.rendered.works, render.rendered.took) = (30, 100.0);
+    assert!(
+        render
+            .why_idle()
+            .contains("10 % of the time: it gave the card too little")
+    );
+    render.rendered.took = 950.0;
+    assert_eq!(render.why_idle(), "");
 }
 
 /// Files, objects and scripts carry names of films. The log is something people pass on.

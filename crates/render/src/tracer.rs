@@ -247,6 +247,9 @@ pub struct Load {
     pub longest: f32,
     /// How long it waited for room in the line, in milliseconds: the longer, the less it holds the card up.
     pub waited: f32,
+    /// Paths and slow rays that were in line for the next work, when last seen.
+    pub ready: u32,
+    pub slow: u32,
 }
 
 pub struct Tracer {
@@ -482,6 +485,8 @@ impl Tracer {
                 // only after a work that began none: one that is still in line may begin some
                 self.still =
                     sent.ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
+                self.load.ready = c.ready[1].wrapping_sub(c.ready[0]);
+                self.load.slow = c.slow[1].wrapping_sub(c.slow[0]);
                 self.counted = counts;
                 if let (Some((from, many, strip)), Some(saving)) = (sent.rows, &mut self.saving) {
                     saving.arrives(pixels, from, many, &strip.read());

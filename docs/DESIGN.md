@@ -16,6 +16,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
 | `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
 | `view` | The 3D view: draws shapes into an image | toolkits |
+| `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
 | `ui` | Our own toolkit | scenes |
 | `window` | What is inside our window, made with `ui`: takes input, gives pictures, opens nothing itself | winit |
 | `app` | The program: opens `window` with winit, brings the clipboard, file dialogs and screen readers | |
@@ -33,6 +34,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | --- | --- | --- |
 | Window | Takes input, lays out what is visible, hands over a list of things to draw | Files, waiting, work that grows with the scene, freeing a scene |
 | Draw | Owns the screen; draws the newest list. The only one that waits for the card and the screen | Making programs once the window is open |
+| Renders | Feeds the card with paths, hands out the newest picture of them | Waiting for the window, touching the screen |
 | Scene | Decides the order of changes and publishes the new version | Files, long work |
 | Workers, one a core | Jobs: opening, saving, long commands, scripts' changes, working out nodes, what panels read, making programs, freeing old versions | Changing the published scene |
 | Journal | Writes down what changed, and forces it to the disk | Holding up the scene |
@@ -461,7 +463,7 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   measuring run on the owner's PC checks this.
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
 - **The card holds nothing that can't be made again** from the scene and from results on disk. So everything made with it belongs to
-  the painter, made by one function that is given a card, and nobody else keeps a hold of the `Card`.
+  the painter, made by one function that is given a card. Only the picture engine's thread keeps a hold of the `Card` too, and only while the painter lends it (*The picture engine*).
 - **A lost card** (its driver was reset or updated, or it was unplugged) is noticed at the next picture, or within a second when nothing is drawn. So is one that finishes nothing for a minute, whatever its driver says. The painter drops all of it, waits up to 5 minutes for
   a card (a driver update takes a while), at first only for the same one, and draws the newest picture there. No wait on the driver is without a limit: one that takes over 10 seconds to let go of a card or to open one is left behind on a thread of its own. When the drawing itself is stuck in a call of the driver for a minute, no other card can have the window, so Orrastra closes as after three losses. Time the PC or the program slept does not count. Meanwhile the window keeps its last picture and its title says what it waits for; scene, jobs and scripts notice nothing. After
   three losses in a minute, each after a picture was shown, it gives up: Orrastra closes, puts a scene that is not saved in a file beside the person's own, and says where. `ORRASTRA_LOSE_CARD="5 1"` loses the first card after 5 seconds and the next one
@@ -469,6 +471,23 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 - Everything is drawn into an image. The window only shows it, tests read it.
 - Our own toolkit draws rectangles, glyphs, icons and wires with one program, from one list. The node editor's node cards stay on the graphics card in their own
   coordinates; moving or zooming changes one matrix, whatever the number of nodes.
+
+## The picture engine
+
+`crates/render`, the base of stage 3 ([STAGE3.md](STAGE3.md)). So far it is used by `orrastra-picture` alone, a program for those who build the engine; the 3D view is still drawn by `view`.
+
+- **What it shows is a `Subject`:** forms (a recipe with its cells, a cone, a torus), things that place them, materials, a sun, a sky. `view::Parts::subject` makes one from a scene. It is plain numbers, so whoever has a picture to make needs no scene.
+- **A path is 112 bytes and waits in a queue between two bounces.** `Tracer::work` hands the card one work: `plan` settles how much is done, `make` begins new paths, `bounce` takes each path to its next surface and gives it light there, `slow` goes on with rays that one go was
+  not enough for. Finding (`find`) and shading (`shade`) are two parts of a bounce, and between them there is nothing but the columns of the hit. The queues are rings on the card; nobody reads a count back before the next work is sent.
+- **What a ray meets** comes from one of two walks with the same marches inside the boxes: the card's ray hardware, or a tree of our own. The hardware can't be stopped and taken up again, so a ray that is too much for it (192 boxes, or a march that ran out) begins anew in our own walk, which can stop
+  anywhere: all it keeps is a number in the tree and how far a march came, and both only grow. So every ray ends and none is given up. Both walks give the same hits to the bit, and the tests hold them to an exact answer in scenes that are bad for rays.
+- **No work is long.** (1) Every loop has a limit. (2) Whatever a ray does counts (`spent` in forms.slang), places with nothing in them too, and once a work has cost its share, the paths left wait for the next one. The share comes from what the card got through lately, under a fixed ceiling. (3) `Pace` sizes works by the time measured: small at first,
+  never more than four times the one it learned from, a sixteenth after a rest, because a card that slept is up to 13 times slower. The first look can't stop on its way, so it has a fixed number of pixels a work. **Whoever adds a loop to a program here counts it in `spent`.**
+- **The same picture, bit for bit,** on the same card and driver, however works are cut and in whatever order they end: random numbers come from pixel, sample and seed alone (Owen-scrambled Sobol), and light is added up in whole numbers of 64 bits. A picture that was stopped and went on from its saved sums is that same one too.
+- **The engine's thread** is `Renderer`. The painter lends it the card with `use_card`; when what that gave is dropped, the thread has let go of everything there. One lock around each send (`gpu::Card`) lets both send when they like: works are short, so the painter gets in between. The engine draws into images of its own and
+  `newest` hands out the last one that is done, which it never writes into while someone holds it; nobody waits for anybody. At a lost card the painter drops its hold and lends the next card, and the engine goes on from the sums it last brought down, which it does about every 10 seconds.
+- **At the start** the three small programs of a first look come first, and the ones that follow paths are made meanwhile on another thread. So there is a picture before the last program is there.
+- **In the performance log** a render has columns of its own (`PerformanceLog::rendered`): paths and rays a second, its time on the card, the longest work, how long it waited for the card to take the next, and what was in line. A second in which it had the card for less than half of the time says so.
 
 ## Looking around
 

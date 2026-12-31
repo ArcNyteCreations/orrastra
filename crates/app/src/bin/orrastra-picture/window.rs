@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use orrastra_core::{Desk, Folders, Rendered, Start};
 use orrastra_gpu::{Card, Image, News, Painter, Screen, Work};
 use orrastra_render::trials::look;
 use orrastra_render::{Done, Heard, Lay, Load, OnCard, Order, Renderer, Shown, Subject};
@@ -17,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::raw_window_handle::HasDisplayHandle;
 use winit::window::{Window, WindowId};
 
-use crate::{Asked, subject_of, watch};
+use crate::{Asked, subject_from, watch};
 
 enum Told {
     Window(News),
@@ -86,6 +87,7 @@ struct Open {
 
 struct App {
     asked: Asked,
+    desk: Desk,
     subject: Arc<Subject>,
     news: EventLoopProxy<Told>,
     open: Option<Open>,
@@ -101,10 +103,13 @@ struct App {
 }
 
 pub fn run(asked: Asked) -> Result<()> {
-    let subject = Arc::new(subject_of(asked.scene.as_ref())?);
+    let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
+    let subject = Arc::new(subject_from(&desk, asked.scene.as_ref())?);
+    desk.log_performance(None);
     let events = EventLoop::with_user_event().build()?;
     let mut app = App {
         asked,
+        desk,
         subject,
         news: events.create_proxy(),
         open: None,
@@ -118,6 +123,7 @@ pub fn run(asked: Asked) -> Result<()> {
         report: String::new(),
     };
     events.run_app(&mut app)?;
+    app.desk.close();
     app.failed.map_or(Ok(()), Err)
 }
 
@@ -132,6 +138,9 @@ impl App {
         let card = Arc::new(Card::open_named(Some(display), &self.asked.card)?);
         watch(&card, &self.asked);
         writeln!(self.report, "{}, {}", card.name(), card.driver())?;
+        self.desk
+            .performance()
+            .draws_on(card.name(), card.driver(), card.number());
         let screen = Screen::new(&card, window.clone(), false)?;
         drop(card);
         let news = self.news.clone();
@@ -216,6 +225,16 @@ impl App {
                 let _ = writeln!(self.report, "all programs {:.2} s after the card", after); // into a String: can't fail
             }
             Heard::Did(done, load, seconds) => {
+                self.desk.performance().rendered(Rendered {
+                    paths: done.samples,
+                    rays: done.samples + done.bounces + done.shadows,
+                    works: load.works,
+                    took: load.busy,
+                    longest: load.longest,
+                    waited: load.waited,
+                    ready: load.ready,
+                    slow: load.slow,
+                });
                 let t = &mut self.tally;
                 t.done = t.done.plus(&done);
                 t.load.works += load.works;
@@ -274,7 +293,9 @@ impl App {
             _ => {}
         }
         let to = self.asked.measure.as_ref().context("only when measuring")?;
-        std::fs::write(to, &self.report).with_context(|| format!("{} can't be written", to.display()))
+        let log = self.desk.performance().text();
+        std::fs::write(to, format!("{}\n{log}", self.report))
+            .with_context(|| format!("{} can't be written", to.display()))
     }
 
     fn close(&mut self) {

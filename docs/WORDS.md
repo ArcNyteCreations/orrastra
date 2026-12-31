@@ -202,6 +202,13 @@ wrong way costs a reader more than no name at all.
 | `ui::Sheet` | Many quads that stay on the card and are moved as one: the node editor's canvas |
 | `ui::Stroke` | A key with what is held beside it |
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
+| `render::Subject`, `Form`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; a form in its place |
+| `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
+| `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
+| `render::OnCard` | The renderer works on a card as long as this is there |
+| `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
+| path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
+| `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |
