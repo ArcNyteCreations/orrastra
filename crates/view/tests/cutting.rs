@@ -211,6 +211,16 @@ fn read(folder: &Path, name: &str) -> [Picture; 2] {
     files(folder, name).map(|file| Picture::read(&file).unwrap())
 }
 
+/// This picture, but where all of a pixel is within 2 of 255 of the kept one it is the kept one. Cards round the shade of a flat face up or
+/// down, and over a face that fills the picture a step that nobody sees adds up to more than an edge that is torn. An edge that moved or
+/// lost its smoothness is off by far more, and stays.
+fn unrounded(picture: &Picture, kept: &Picture) -> Picture {
+    let (shown, was) = (picture.shown(), kept.shown());
+    let near = |i: usize| (0..3).all(|k| shown[i][k].abs_diff(was[i][k]) <= 2);
+    let of = |i: usize| if near(i) { kept } else { picture }.pixels()[i];
+    Picture::new(picture.size(), (0..shown.len()).map(of).collect()).unwrap()
+}
+
 /// A thin cut stays whole while the hand moves, as far as the pictures kept here have it whole: in no place is a moving picture further from
 /// the same one at rest than there. A few of the cases, from all parts of the list; on a real card, and before the view is drawn in another
 /// way, set `ORRASTRA_ALL_CASES`.
@@ -235,7 +245,7 @@ fn edges_in_a_drag_are_no_worse_than_they_were() {
             p99: was.p99 + 2.0 * room,
             worst_tile: was.worst_tile + room,
         };
-        let same = Limits::SHORTCUT.broken_by(&off(&rest_then, &rest));
+        let same = Limits::SHORTCUT.broken_by(&off(&rest_then, &unrounded(&rest, &rest_then)));
         let broken = [most.broken_by(&is), same].concat();
         if !broken.is_empty() {
             worse.push(format!("{name}: {}", broken.join("; ")));

@@ -19,7 +19,6 @@ use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
 use crate::snapping::axes_of;
-use crate::strip::line_beside;
 use crate::view::pointer;
 
 /// A point or an edge lights up from this far, in points.
@@ -54,7 +53,7 @@ impl Found {
     }
 
     /// The same thing, wherever on it.
-    fn same(&self, o: &Found) -> bool {
+    pub fn same(&self, o: &Found) -> bool {
         let handle = |f: &Found| f.grip.as_ref().map(|g| g.anchor.handle.clone());
         self.object == o.object && handle(self) == handle(o)
     }
@@ -537,7 +536,6 @@ impl Inside {
                 radius: None,
             })),
         };
-        let but = self.strips.area.filter(|_| i == self.look.at);
         let shows = self.shows(i);
         let picked = picked.iter().rev().take(MARKS).map(of);
         let picked: Vec<Found> = picked.filter(|f| shows(&f.object)).collect();
@@ -583,7 +581,7 @@ impl Inside {
                 self.grab.coming.push((asked, mark));
             }
             let mark = self.grab.marks.iter().find(|m| m.of.found.same(found));
-            draw(ui, view, but, camera, part, found, mark, *color, *wide);
+            draw(ui, view, camera, part, found, mark, *color, *wide);
         }
     }
 
@@ -641,12 +639,11 @@ impl Inside {
     }
 }
 
-/// Draws one, `but` not over what lies there: its lines when they are known, and until then where it is.
+/// Draws one: its lines when they are known, and until then where it is.
 #[allow(clippy::too_many_arguments)]
 fn draw(
     ui: &mut Ui,
     view: Rect,
-    but: Option<Rect>,
     camera: &Camera,
     part: &Part,
     found: &Found,
@@ -663,16 +660,13 @@ fn draw(
         for ends in piece.windows(2) {
             let ends = [ends[0], ends[1]].map(|p| part.place.point(p));
             if let Some([a, b]) = line_on_screen(camera, view, ends) {
-                line_beside(ui, but, a, b, wide, line);
+                ui.line(a, b, wide, line);
             }
         }
     }
     let has_lines = mark.is_some_and(|m| !m.lines.is_empty());
     let at = part.place.point(mark.map_or(grip.anchor.at, |m| m.at));
-    if !has_lines
-        && let Some([x, y]) = on_screen(camera, view, at)
-        && !but.is_some_and(|r| r.has([x, y]))
-    {
+    if !has_lines && let Some([x, y]) = on_screen(camera, view, at) {
         let r = rect(x - 5.0, y - 5.0, 10.0, 10.0);
         let (fill, edge) = if here { (color, t::APP) } else { (Color::NONE, color) };
         ui.framed(r, fill, edge, 5.0);

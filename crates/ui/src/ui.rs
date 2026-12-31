@@ -646,6 +646,12 @@ impl Ui {
         (self.focus, self.focus_shown) = (Some(id), true);
     }
 
+    /// The number of this id is typed in from the next picture on.
+    pub fn open_field(&mut self, id: Id) {
+        self.opens = Some(id);
+        self.asks.again = Some(0.0);
+    }
+
     /// A press for something that is on or off. It counts at once, and holding on turns all others the mouse comes over the
     /// same way.
     pub fn turn(&mut self, id: Id, r: Rect, on: bool) -> (Touch, bool) {
@@ -996,6 +1002,22 @@ impl Ui {
         let (layer, from) = (self.layer, self.layers[self.layer].len());
         let did = inside(self);
         self.layers[layer][from..].iter_mut().for_each(|q| q.fixed = 1);
+        did
+    }
+
+    /// Where what is drawn next lies among what is drawn already, for [`Ui::beneath`].
+    pub fn here(&self) -> usize {
+        self.layers[self.layer].len()
+    }
+
+    /// What `inside` draws lies under all that was drawn since `from`. The mouse goes to what asks first, so what floats over a view
+    /// has to come before what lies in it.
+    pub fn beneath<R>(&mut self, from: usize, inside: impl FnOnce(&mut Ui) -> R) -> R {
+        let (layer, start) = (self.layer, self.here());
+        let did = inside(self);
+        let quads = &mut self.layers[layer][from..];
+        let new = quads.len() - (start - from);
+        quads.rotate_right(new);
         did
     }
 

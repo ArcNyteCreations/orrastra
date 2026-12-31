@@ -14,14 +14,16 @@ use crate::rights::Rights;
 use crate::{Desk, Folders, LineKind, Script, lock};
 
 /// When a script of a scene runs. "never" is one that is only kept there.
-pub(crate) const WHEN: [&str; 3] = ["never", "opened", "saved"];
+pub(crate) const WHEN: [&str; 6] = ["never", "opened", "saved", "before_render", "frame", "after_render"];
+/// Those that run in the process that renders, on its copy of the scene: before the first picture, before each, and after the last.
+pub(crate) const RENDERS: [&str; 3] = ["before_render", "frame", "after_render"];
 
 /// A script a scene brings along.
 #[derive(Clone, Debug)]
 pub struct SceneScript {
     pub name: Name,
     pub code: Name,
-    /// One of `never`, `opened` and `saved`.
+    /// One of `never`, `opened`, `saved`, `before_render`, `frame` and `after_render`.
     pub when: Name,
 }
 
@@ -65,6 +67,12 @@ pub fn scene_scripts(scene: &Scene) -> Vec<SceneScript> {
     all.iter().filter_map(read).collect()
 }
 
+/// The scripts of a scene that run with its renders.
+pub fn scripts_of_render(scene: &Scene) -> Vec<Name> {
+    let all = scene_scripts(scene).into_iter();
+    all.filter(|s| RENDERS.contains(&&*s.when)).map(|s| s.name).collect()
+}
+
 impl Events {
     /// The scripts that would run by themselves and wait for the person's word.
     pub fn waiting(&self) -> Arc<[SceneScript]> {
@@ -95,6 +103,16 @@ impl Events {
             now.waiting = waiting.into();
         }
         self.go(desk, run, event);
+    }
+
+    /// The scripts of a scene that run with a render, as far as the person allows them.
+    pub fn of_render(&self, scene: &Scene, rights: &Rights) -> Vec<Name> {
+        let now = lock(&self.now);
+        let may = |s: &SceneScript| {
+            let sum = contents(&s.code);
+            RENDERS.contains(&&*s.when) && (rights.allows(&sum) || now.once.contains(&sum))
+        };
+        scene_scripts(scene).into_iter().filter(may).map(|s| s.name).collect()
     }
 
     /// The person's word on those that wait.

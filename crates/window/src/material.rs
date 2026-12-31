@@ -245,15 +245,36 @@ impl Inside {
             .filter(|s| of_use(object, s))
             .collect();
         let before = lines.all.len();
-        let open = self.part(lines, of_object, "Material", weighing, true);
-        if open && lines.all() {
-            let mut first = vec![Line::Material(id, object)];
-            if let Some((id, material)) = own {
-                let of = Of::Material(id, material);
-                first.push(Line::Set(of, &LABEL, None));
-                let made_of = material_settings("").filter(|(part, _)| *part == "Made Of");
-                first.extend(made_of.flat_map(|(_, all)| all).map(|s| Line::Set(of, s, None)));
-            } else if let Some(missing) = object.material() {
+        let open = self.part(lines, of_object, "Material", weighing.clone(), true);
+        // which one it has, its name, and what it is made of
+        let mut first = vec![];
+        let named = |text: &str| text.to_lowercase().contains(&lines.wanted);
+        let label = own.map(|(id, m)| m.all().text("label").unwrap_or(id));
+        if (named("Material") || label.is_some_and(|l| named(l))) && (!lines.changed || object.material().is_some()) {
+            first.push(Line::Material(id, object));
+        }
+        if let Some((id, material)) = own {
+            let of = Of::Material(id, material);
+            let made_of = material_settings("").filter(|(part, _)| *part == "Made Of");
+            let all = std::iter::once(&*LABEL).chain(made_of.flat_map(|(_, all)| all));
+            let (shown, left_out): (Vec<&Setting>, Vec<_>) = all.partition(|s| self.fits(lines, of, "Material", s));
+            lines.hidden += left_out.len();
+            first.extend(shown.into_iter().map(|s| Line::Set(of, s, None)));
+        }
+        if !lines.all() {
+            if !first.is_empty() && lines.all.len() == before {
+                lines.all.push(Line::Head {
+                    id: Id::of(("part", "Material")),
+                    of: of_object,
+                    title: "Material",
+                    all: weighing,
+                    open: true,
+                });
+            }
+            let after = (before + 1).min(lines.all.len());
+            lines.all.splice(after..after, first);
+        } else if open {
+            if let (None, Some(missing)) = (own, object.material()) {
                 let text = format!("Its material {missing} isn't in the scene any more. It shows as the default");
                 first.push(Line::Wrong(text, t::AMBER));
             }
