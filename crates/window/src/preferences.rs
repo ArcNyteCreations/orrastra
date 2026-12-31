@@ -49,6 +49,8 @@ enum Line {
     Note(&'static str),
     /// Which program opens scenes.
     Opens,
+    /// Where unsaved work is kept.
+    Recovery,
 }
 
 const KEYS: &str = "Keys";
@@ -248,6 +250,9 @@ impl Inside {
                     {
                         lines.push(Line::Opens);
                     }
+                    if part == "Files" && fits("Recovery Files", "crash autosave backup folder unsaved") {
+                        lines.push(Line::Recovery);
+                    }
                     changed.then_some(Reset::Part(part))
                 }
             };
@@ -309,6 +314,18 @@ impl Inside {
             }
             Line::Preference(p) => self.preference_line(ui, row, p),
             Line::Command(c) => self.keys_line(ui, row, c),
+            Line::Recovery => {
+                let Some(folders) = self.desk.folders() else { return };
+                let folder = folders.local.join("sessions");
+                row.left(14.0);
+                ui.label(row.left(246.0), "Recovery Files", Face::Plain, t::BODY, t::TEXT_SOFT);
+                if ui.button(id.and("recovery"), row.left(140.0), "Show in Folder", false) {
+                    self.with_file("show_in_folder", &folder);
+                }
+                row.left(8.0);
+                let text = format!("Unsaved work is kept as you go, in {}", folder.display());
+                ui.label(row, &text, Face::Plain, t::SMALL, t::TEXT_OFF);
+            }
             Line::Opens => {
                 row.left(14.0);
                 ui.label(row.left(246.0), "Scene Files", Face::Plain, t::BODY, t::TEXT_SOFT);

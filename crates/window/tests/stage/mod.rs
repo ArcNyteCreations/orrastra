@@ -187,7 +187,15 @@ impl Stage {
             }
         }
         stroke.key = key.into();
-        self.step(vec![Event::Key(stroke)]);
+        // a keyboard sends the letter along with its key
+        let letter = match key {
+            "Space" => Some(" ".to_owned()),
+            _ if key.chars().count() > 1 || stroke.ctrl || stroke.alt => None,
+            _ if stroke.shift => Some(key.to_owned()),
+            _ => Some(key.to_lowercase()),
+        };
+        let letter = letter.map(Event::Text);
+        self.step(std::iter::once(Event::Key(stroke)).chain(letter).collect());
         self.step(vec![]);
     }
 

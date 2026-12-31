@@ -121,9 +121,11 @@ fn a_node_is_added_from_the_keys() {
     let before = steps(&s);
     let area = s.window.places()[1];
     let empty = [area.right() - 60.0, area.bottom() - 60.0];
-    for keeps in [false, true] {
+    for (keeps, opens) in [(false, "Space"), (true, "Shift+A")] {
         s.go(empty);
-        s.key("Shift+A");
+        s.key(opens);
+        let typed = s.find("Add a node").unwrap().0.value();
+        assert_eq!(typed, Some(""), "{opens} is typed into the search as well");
         s.write("sphere");
         s.key("Return");
         s.until(|n| n.scene.nodes().len() == 2);
@@ -268,6 +270,62 @@ fn nodes_are_pasted_at_the_mouse() {
     let head = if a[0] < b[0] { a } else { b };
     let far = (head[0] - mouse[0]).hypot(head[1] - mouse[1]);
     assert!(far < 260.0, "the mouse is at {mouse:?}, and the copy at {head:?}");
+}
+
+/// The button is beside the canvas. The canvas ran away under the new node as long as the mouse stayed there.
+#[test]
+fn a_node_from_the_button_waits_for_the_mouse_on_the_canvas() {
+    let mut s = with(&[("field_box", [0.0, 0.0])], &[]);
+    s.click_on("Add Node");
+    s.write("sphere");
+    s.until(|_| true);
+    let (was, button) = (s.head(0), s.mouse);
+    s.key("Return");
+    s.until(|n| n.scene.nodes().len() == 2);
+    let began = std::time::Instant::now();
+    while began.elapsed().as_secs_f64() < 0.3 {
+        s.step(vec![]);
+    }
+    assert_eq!(s.mouse, button);
+    assert_eq!(s.head(0), was, "the canvas moved");
+    let area = s.window.places()[1];
+    assert!(area.has(s.head(1)), "the new one is in sight");
+    let placed = s.head(1);
+    // on its way in it crosses the edge, which doesn't push the canvas either
+    s.go([area.x + area.w / 2.0, area.y + 4.0]);
+    s.step(vec![]);
+    s.until(|_| true);
+    assert_eq!(s.head(0), was);
+    let to = [area.x + area.w / 2.0, area.y + area.h * 0.8];
+    s.go(to);
+    s.until(|_| true);
+    let head = s.head(1);
+    let middle = area.middle();
+    let went = [
+        head[0] - placed[0] - to[0] + middle[0],
+        head[1] - placed[1] - to[1] + middle[1],
+    ];
+    assert!(
+        went[0].hypot(went[1]) < 3.0,
+        "it isn't where the mouse is, but {went:?} from there"
+    );
+    s.click(to);
+    s.go([to[0], to[1] - 300.0]);
+    s.until(|_| true);
+    assert_eq!(s.head(1), head, "it was put down");
+}
+
+/// The cards are drawn before the wheel is asked for, so without another picture nothing was seen until the mouse moved.
+#[test]
+fn a_turn_of_the_wheel_shows_at_once() {
+    let mut s = with(&[("field_box", [0.0, 0.0])], &[]);
+    s.go(s.window.places()[1].middle());
+    s.until(|_| true);
+    s.step(vec![]);
+    let still = s.window.ui_of(0).asks.again;
+    assert!(still.is_none_or(|a| a > 0.0), "{still:?}");
+    s.step(vec![Event::Wheel([0.0, -2.0])]);
+    assert_eq!(s.window.ui_of(0).asks.again, Some(0.0));
 }
 
 /// The canvas is where it was when a scene is opened again.

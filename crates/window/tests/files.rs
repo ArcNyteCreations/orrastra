@@ -349,3 +349,22 @@ fn a_server_is_looked_at_once_the_person_says_so() {
     assert!(s.find("oak.png").is_some());
     assert_eq!(&*s.window.desk().preferences().text("servers"), server);
 }
+
+/// What is not saved is asked about before the person looks for a file, and only once.
+#[test]
+fn open_asks_before_a_file_is_chosen() {
+    let folder = Folder::new("asks");
+    let mut s = at_home(&folder);
+    let other = folder.file("other.orrastra");
+    orrastra_scene::save(&s.now().scene, &other, How::default()).unwrap();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.key("Ctrl+O");
+    s.step(vec![]);
+    assert_eq!(s.window.wants_file(), None);
+    s.click_on("Don't Save");
+    assert_eq!(s.window.wants_file(), Some(File::Open));
+    s.window.chosen(File::Open, Some(&other));
+    s.until(|n| n.file.as_ref() == Some(&other));
+    assert!(s.now().scene.objects().is_empty());
+}

@@ -164,6 +164,7 @@ impl Inside {
             typing: Typing::default(),
         });
         self.picking.hover = None;
+        ui.focus = None; // the keys are for the tool now, not for the button that Tab went to
         ui.again(0.0);
         if !here {
             self.desk.wake(); // for the window with the view

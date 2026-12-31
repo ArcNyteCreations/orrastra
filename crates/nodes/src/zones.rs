@@ -18,6 +18,8 @@ pub enum Zone {
     Each(Arc<[Arc<Geometry>]>),
     /// So many runs, each with what the one before it made.
     Repeat(usize, Arc<Geometry>),
+    /// A process of its own runs it: see [`crate::world`].
+    Simulation,
 }
 
 pub(crate) const CODES: &[NodeCode] = &[

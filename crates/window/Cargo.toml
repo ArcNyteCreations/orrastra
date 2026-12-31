@@ -23,3 +23,7 @@ workspace = true
 [dev-dependencies]
 accesskit_consumer = "0.39"
 tempfile = "3"
+
+[[test]]
+name = "simulations"
+harness = false # it starts itself

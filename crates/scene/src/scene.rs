@@ -720,15 +720,17 @@ impl Scene {
         Wires::of(&self.wires.from, node).map(|(_, w)| w)
     }
 
-    /// The node and what it is made from, nearest first. No more than `most`.
+    /// The node and what it is made from, nearest first. No more than `most`. Where assets are opened up, those inside instead of
+    /// the assets.
     pub fn steps(&self, node: &Name, most: usize) -> Vec<Name> {
-        let mut all = vec![node.clone()];
+        let mut all = vec![self.giver(node, None).clone()];
         let mut at = 0;
         while at < all.len() && all.len() < most {
             let node = all[at].clone();
             for wire in self.wires_in(&node) {
-                if all.len() < most && !all.contains(&wire.from) {
-                    all.push(wire.from.clone());
+                let from = self.giver(&wire.from, Some(&wire.out));
+                if all.len() < most && !all.contains(from) {
+                    all.push(from.clone());
                 }
             }
             at += 1;
@@ -740,9 +742,16 @@ impl Scene {
     /// it.
     pub fn dimensions(&self, object: &Object) -> Option<V3> {
         let node = object.node()?;
-        let (low, high) = self.bounds(node)?;
-        let mut steps = self.steps(node, 100).into_iter().filter_map(|n| self.nodes.get(&n));
-        if steps.any(|n| !self.driven(n.all()).is_empty()) {
+        let ((low, high), opened) = match self.bounds_here(node) {
+            Some(bounds) => (bounds, None),
+            None => {
+                let opened = self.with_assets_opened()?;
+                (opened.bounds_here(node)?, Some(opened))
+            }
+        };
+        let scene = opened.as_ref().unwrap_or(self);
+        let mut steps = scene.steps(node, 100).into_iter().filter_map(|n| scene.nodes.get(&n));
+        if steps.any(|n| !scene.driven(n.all()).is_empty()) {
             return None;
         }
         let own = object.transform();

@@ -207,15 +207,35 @@ pub struct Cleaned {
     pub after: u64,
 }
 
-/// Takes out of the folder what neither the scene nor one of its kept copies names. With `only_look` it says what that would
-/// save. Whatever happens on the way, everything that is needed is there.
-pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
-    let (folder, own) = (folder(path), own_name(path));
-    let mut named: HashSet<Sum> = HashSet::new();
+/// What the scene file and its kept copies say, all that share the folder.
+pub fn texts(path: &Path) -> Result<Vec<String>> {
+    let own = own_name(path);
     let around = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    let mut all = vec![];
+    for entry in fs::read_dir(around)? {
+        let file = entry?.path();
+        if file.is_file() && is_name(&own_name(&file), &own) {
+            let text = fs::read_to_string(&file);
+            let failed = || {
+                format!(
+                    "{} can't be read, so nothing was cleaned up",
+                    crate::files::shown(&file)
+                )
+            };
+            all.push(text.with_context(failed)?);
+        }
+    }
+    Ok(all)
+}
+
+/// Takes out of the folder what neither the scene nor one of its kept copies names. With `only_look` it says what that would
+/// save. Whatever happens on the way, everything that is needed is there.
+pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
+    let folder = folder(path);
+    let mut named: HashSet<Sum> = HashSet::new();
     // renamed meanwhile, what the scene needs would look like nobody's
     ensure!(
         path.is_file(),
@@ -226,22 +246,13 @@ pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
         true => lock(&folder)?,
         false => None,
     };
-    for entry in fs::read_dir(around)? {
-        let file = entry?.path();
-        if file.is_file() && is_name(&own_name(&file), &own) {
-            let text = fs::read_to_string(&file).with_context(|| {
-                format!(
-                    "{} can't be read, so nothing was cleaned up",
-                    crate::files::shown(&file)
-                )
-            })?;
-            let mark = format!("\"{MARK}\"");
-            named.extend(
-                text.split(&mark)
-                    .skip(1)
-                    .filter_map(|m| Sum::read(m.split('"').nth(1)?)),
-            );
-        }
+    for text in texts(path)? {
+        let mark = format!("\"{MARK}\"");
+        named.extend(
+            text.split(&mark)
+                .skip(1)
+                .filter_map(|m| Sum::read(m.split('"').nth(1)?)),
+        );
     }
     let data = Data::open(&folder)?;
     if let Some(broken) = data.broken.first() {

@@ -233,3 +233,28 @@ app.keep_script(name="Hello", code="print('it ran')", on="opened")
     until(&mut s, "it runs", |s| said(s, "it ran"));
     assert!(s.find("Allow This Time").is_none());
 }
+
+/// Closing says that a script is at work and stops, also when all is saved.
+#[test]
+fn closing_names_a_script_that_runs() {
+    let mut s = Stage::new();
+    let code = "import time\nwhile True:\n    time.sleep(0.01)\n";
+    s.window.desk().run("run_script", [("code", code.into())]);
+    let began = Instant::now();
+    while s.window.desk().python().running().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        s.step(vec![]);
+    }
+    s.window.close();
+    s.step(vec![]);
+    s.step(vec![]);
+    assert!(!s.window.closed());
+    s.click_on("Cancel");
+    assert!(!s.window.closed());
+    s.window.close();
+    s.step(vec![]);
+    s.step(vec![]);
+    s.click_on("Close");
+    s.step(vec![]);
+    assert!(s.window.closed());
+}

@@ -117,7 +117,8 @@ fn shapes(scene: &Scene) -> BTreeMap<Name, String> {
     let one = |(id, object): (&Name, &std::sync::Arc<orrastra_scene::Object>)| {
         let node = object.node()?;
         let out = scene.kind(scene.nodes().get(node)?)?.outputs.first()?.id.clone();
-        Some((id.clone(), told(opened.all(), node, &out)))
+        let told = told(opened.all(), node, &out);
+        Some((id.clone(), format!("{told}, {:?} big", scene.dimensions(object))))
     };
     let mut all: BTreeMap<_, _> = scene.objects().iter().filter_map(one).collect();
     // and where what goes along with them is
@@ -296,7 +297,9 @@ fn what_an_object_shows_of_an_opened_asset_is_what_it_gives() {
     let mut without = Edit::new(saved.state.clone());
     let was = shapes(&saved.state.scene)["O"].clone();
     assert!(
-        was.starts_with("field_transform") && was.contains("field_sphere"),
+        was.starts_with("field_transform")
+            && was.contains("field_sphere")
+            && was.ends_with("Some([1.0, 1.0, 1.0]) big"),
         "{was}"
     );
     go(&mut saved, "finish_asset_edit", &[]).unwrap();
