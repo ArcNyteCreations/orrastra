@@ -227,3 +227,27 @@ fn programs_are_kept_for_the_next_start() {
     assert_eq!(files().len(), 1);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// The last step to an HDR screen gives plain light, 1 for each 80 cd/m²: white where the slider says, and past it what goes past white.
+#[test]
+fn an_hdr_screen_gets_plain_light() {
+    let card = card();
+    let mut turns = Turns::new(&card).unwrap();
+    let [from, into] = [0, 1].map(|_| Image::new(&card, [4, 1], Format::Light).unwrap());
+    // 0, 0.5, 1 and 1.5 as numbers of 16 bits
+    let pixels = [0u16, 0x3800, 0x3c00, 0x3e00].map(|x| [x, x, x, 0x3c00]);
+    let bytes = Buffer::of(&card, &pixels).unwrap();
+    let program = Compute::new(&card, orrastra_gpu::code!("bright"), "bright").unwrap();
+    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+    work.fill(&from, [0, 0], [4, 1], &bytes, 0);
+    let told = [from.number(), into.number(), 4, 1, (240.0f32 / 80.0).to_bits()];
+    work.compute(&program, &told, [1; 3]);
+    work.send().unwrap();
+    let got = into.read(&mut turns).unwrap();
+    let got: Vec<u16> = got.chunks(8).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    // 0, 0.642, 3 and 7.62
+    for (got, wants) in got.into_iter().zip([0u16, 0x3923, 0x4200, 0x479f]) {
+        assert!(got.abs_diff(wants) < 4, "{got:x}, not {wants:x}");
+    }
+    assert_eq!(card.mistakes(), 0);
+}

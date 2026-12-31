@@ -25,6 +25,7 @@ wrong way costs a reader more than no name at all.
 | transform, `scene::Transform` | An object's location, rotation, scale, delta and origin, as they are written down. A matrix, `scene::Matrix`, is the same worked out | The node type of the old app, `field_transform` |
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
 | world, `Places::world` | From the shape's own space to the scene | |
+| view transform, `color::View` | How light becomes color on a screen, by name: Standard, AgX. On screen and in files it is "View", as in Blender's Color Management | `render::View` and the 3D view: where the eye is |
 | key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
 | `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
 | action, `scene::Action` | The channels of what moves together, as a record of its own. Objects and nodes say which one they use | `accesskit::Action`, what a screen reader asks for |
@@ -235,6 +236,11 @@ wrong way costs a reader more than no name at all.
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::OnCard` | The renderer works on a card as long as this is there |
 | `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
+| `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |
+| `color::Output`, `Colors` | The screen or file the colors are for; a grade worked out for one, as the card reads it |
+| `color::Check`, `Zone` | What is shown in place of the colors to judge the light: false color or clipping; one band of false color |
+| `gpu::Bright` | What an HDR screen can do: how bright its white is, and how many times that it goes |
+| `render::ToScreen`, `Lay` | The step on the card from light to screen; lays a picture into a larger image |
 | path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
 | `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |

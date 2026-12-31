@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 blake3 = "1"
 immutable-chunkmap = { version = "2.1", default-features = false }
+orrastra-color = { path = "../color" }
 orrastra-store = { path = "../store" }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

@@ -723,6 +723,11 @@ impl Vulkan {
         if lets_go {
             extensions.extend(both.map(CStr::as_ptr));
         }
+        // the colors of an HDR screen
+        let colors = ext::swapchain_colorspace::NAME;
+        if display.is_some() && !plain && has.iter().any(|e| e.extension_name_as_c_str() == Ok(colors)) {
+            extensions.push(colors.as_ptr());
+        }
         // Vulkan's own checker, in debug builds and tests, where it is installed. The automatic build insists on it.
         // SAFETY: only asks what is installed.
         let layers = unsafe { entry.enumerate_instance_layer_properties() }?;

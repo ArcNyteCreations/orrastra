@@ -1,0 +1,13 @@
+[package]
+name = "orrastra-color"
+description = "From light to the colors of a screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+
+[lints]
+workspace = true

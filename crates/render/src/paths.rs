@@ -181,8 +181,6 @@ shared!(Told {
     most: u32,
     most_slow: u32,
     until: u64,
-    into: u32,
-    bright: f32,
     rows: [u32; 2],
     spent_most: u32,
     spare: u32,
