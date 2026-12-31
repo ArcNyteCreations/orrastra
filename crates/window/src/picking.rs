@@ -42,6 +42,8 @@ pub(crate) struct Picking {
     /// What is under the pointer, as it was found last, and what is being found.
     under: Option<(Spot, Arc<[Found]>)>,
     finds: Option<(Spot, Receiver<Vec<Found>>)>,
+    /// Where the button went down with nothing else held. A drag from there moves what is picked, when it is on that.
+    pressed: Option<Spot>,
     /// The last plain click, and how many things it went behind the first.
     deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
@@ -417,10 +419,10 @@ impl Inside {
             Some(TRANSFORM) => Some("move"),
             Some(tool) => Some(tool).filter(|t| *t != SHAPE),
             None => {
-                let alone = !self.picking.by_ctrl;
-                let picked = |of: &Found| self.is_picked.contains(&of.object);
-                let on = self.grab.under_hand.as_ref().is_some_and(picked);
-                (alone && on).then_some("move")
+                // until it is known what was there it is a box
+                let pressed = self.picking.pressed.as_ref()?;
+                let (_, found) = self.picking.under.as_ref().filter(|(spot, _)| spot.same(pressed))?;
+                self.is_picked.contains(&found.first()?.object).then_some("move")
             }
         }
     }
@@ -453,6 +455,15 @@ impl Inside {
         if touch.pressed && ui.held(Button::Left) {
             self.grab.under_hand = self.picking.hover.clone();
             self.picking.start = Some(mouse);
+            let alone = !ui.input.ctrl && !ui.input.shift && self.look.tool.is_none();
+            self.picking.pressed = alone.then(|| self.spot(ui, view, mouse, parts));
+            if let Some(spot) = self.picking.pressed.clone()
+                && !self.picking.under.as_ref().is_some_and(|(known, _)| known.same(&spot))
+            {
+                let asked = spot.clone();
+                let answer = self.work_out(move |_| Ok(spot.under()));
+                self.picking.finds = Some((asked, answer));
+            }
             self.picking.line = vec![mouse];
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
         }

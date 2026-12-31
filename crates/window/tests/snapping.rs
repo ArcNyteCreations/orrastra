@@ -195,6 +195,18 @@ fn the_cursor_and_the_work_plane_go_on_what_is_clicked() {
     s.key("Ctrl+Z");
     s.until(|n| n.scene.cursor().is_none_or(|(at, _)| at == [0.0; 3]));
 
+    // given up while the button is down it is where it was, and Escape again gives the Select tool
+    hand(&mut s, "Cursor Tool");
+    over(&mut s, target);
+    s.press();
+    s.until(is_there);
+    s.key("Escape");
+    s.release();
+    s.until(|n| n.scene.cursor().is_none_or(|(at, _)| at == [0.0; 3]));
+    assert!(s.window.look().tool.is_some());
+    s.key("Escape");
+    assert!(s.window.look().tool.is_none());
+
     // the work plane, on the upper face: its middle is a place too
     s.key("Shift+W");
     let place = frame(&s.now().scene, "Cube");

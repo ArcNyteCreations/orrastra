@@ -150,6 +150,8 @@ connect.source - ""
 connect.target - ""
 copy
 copy.objects - None
+copy_material
+copy_material.objects - None
 copy_nodes
 copy_nodes.nodes - None
 copy_report
@@ -300,6 +302,9 @@ get_objects.names - None
 get_parts
 get_picked
 get_view_settings
+give_material
+give_material.material - ""
+give_material.objects - None
 glide
 go_layout
 go_modeling
@@ -372,6 +377,7 @@ list_cameras
 list_data
 list_data.node - None
 list_data.object - None
+list_materials
 list_nodes
 list_objects
 list_scripts
@@ -441,6 +447,10 @@ mute_wires.wires - ""
 new_collection
 new_collection.inside - None
 new_collection.label - ""
+new_material
+new_material.label - None
+new_material.objects - None
+new_material.stuff - "steel"
 new_scene
 new_script
 new_workspace
@@ -557,6 +567,8 @@ remove_cut
 remove_from_collection
 remove_from_collection.collections - None
 remove_from_collection.objects - None
+remove_material
+remove_material.material - ""
 remove_script
 remove_script.name - ""
 remove_unused
@@ -718,6 +730,8 @@ set_custom.node - None
 set_custom.object - None
 set_custom.owner - None
 set_custom.value - None
+set_default_material
+set_default_material.material - ""
 set_expression
 set_expression.node - None
 set_expression.object - None
@@ -744,6 +758,11 @@ set_key.node - None
 set_key.object - None
 set_key.param - ""
 set_key.value - None
+set_material_param
+set_material_param.how - "set"
+set_material_param.material - ""
+set_material_param.param - ""
+set_material_param.value - ""
 set_node_param
 set_node_param.how - "set"
 set_node_param.node - ""
@@ -898,6 +917,7 @@ tool_rotate
 tool_scale
 tool_select
 tool_shape
+tool_transform
 turn_about_picked
 turn_as_ball
 turn_down
@@ -937,6 +957,8 @@ ways_blender
 ways_houdini
 ways_max
 ways_maya
+weigh
+weigh.objects - None
 wholly_inside
 why_hidden
 why_hidden.object - ""

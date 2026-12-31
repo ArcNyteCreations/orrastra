@@ -260,10 +260,31 @@ impl Inside {
             _ => None,
         };
         let Some(what) = what else { return false };
+        // given up in the middle of it, it is where it was
+        if self.snaps.placing.is_some() && (ui.key("Escape") || ui.away) {
+            if let Some(placing) = self.snaps.placing.take()
+                && placing.what != Placed::Pivot
+            {
+                self.desk.take_back(placing.drag);
+            }
+            self.look.aim = None;
+            ui.again(0.0);
+            return true;
+        }
         if self.snaps.placing.is_none() && self.look.aim.is_some() && (ui.key("Escape") || ui.pressed(Button::Right)) {
             self.look.aim = None;
             ui.again(0.0);
             return true;
+        }
+        if self.snaps.placing.is_none() && self.look.aim.is_none() && !by_key {
+            if ui.key("Escape") {
+                self.look.tool = None;
+                ui.again(0.0);
+                return true;
+            }
+            if ui.pressed(Button::Right) {
+                return false; // the menu
+            }
         }
         let Some(mouse) = ui.mouse().filter(|_| touch.hover || self.snaps.placing.is_some()) else {
             return false;

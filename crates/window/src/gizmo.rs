@@ -151,8 +151,8 @@ fn filled(ui: &mut Ui, points: &[[f32; 2]], color: Color, thin: bool) {
             .map(|(a, b)| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
             .collect();
         cuts.sort_by(f32::total_cmp);
-        for pair in cuts.chunks_exact(2) {
-            ui.fill(orrastra_ui::rect(pair[0], y - 0.5, pair[1] - pair[0], 1.0), inside, 0.0);
+        for [from, to] in cuts.as_chunks().0 {
+            ui.fill(orrastra_ui::rect(*from, y - 0.5, to - from, 1.0), inside, 0.0);
         }
         y += 1.0;
     }

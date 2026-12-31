@@ -371,6 +371,9 @@ fn boxes_and_lassos_take_what_they_touch() {
         let [x, y] = places[i];
         ([x - r, y - r], [x + r, y + r])
     };
+    // begun beside it: from on a picked one the drag moves that
+    let beside = [[400.0, 560.0], [700.0, 520.0], [900.0, 420.0]];
+    let onto = |i: usize| (beside[i], places[i]);
     let boxed = |s: &mut Stage, (from, to): ([f32; 2], [f32; 2]), held: [bool; 3]| {
         drag(s, from, to);
         s.held = held;
@@ -389,14 +392,14 @@ fn boxes_and_lassos_take_what_they_touch() {
     );
     // touching is enough, whichever way the box is drawn
     assert_eq!(boxed(&mut s, around(0, 10.0), new), ["Cube"]);
-    assert_eq!(boxed(&mut s, around(1, 10.0), more), ["Cube", "Cube.001"]);
-    let (low, high) = around(2, 10.0);
-    assert_eq!(boxed(&mut s, (high, low), more).len(), 3);
-    assert_eq!(boxed(&mut s, around(0, 10.0), less), ["Cube.001", "Cube.002"]);
-    assert_eq!(boxed(&mut s, around(1, 10.0), both), ["Cube.001"]);
+    assert_eq!(boxed(&mut s, onto(1), more), ["Cube", "Cube.001"]);
+    let (low, high) = onto(2);
+    assert_eq!(boxed(&mut s, (low, high), more).len(), 3);
+    assert_eq!(boxed(&mut s, onto(0), less), ["Cube.001", "Cube.002"]);
+    assert_eq!(boxed(&mut s, onto(1), both), ["Cube.001"]);
     // wholly inside: a box over a part of it is not enough
     s.window.look().wholly = true;
-    assert!(boxed(&mut s, around(1, 10.0), new).is_empty());
+    assert!(boxed(&mut s, onto(1), new).is_empty());
     assert!(boxed(&mut s, around(1, 150.0), new).contains(&"Cube.001".into()));
     s.window.look().wholly = false;
     // a lasso around the first and the last, past the one between them
