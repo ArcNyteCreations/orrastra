@@ -16,6 +16,7 @@ mod grab;
 mod layout;
 mod list;
 mod many;
+mod many_marks;
 mod material;
 mod memory;
 mod messages;
@@ -234,6 +235,8 @@ struct Inside {
     number_area: Rect,
     report: Option<String>,
     form: Option<Form>,
+    /// What was asked for with the last form, until it is done.
+    sent: Option<Form>,
     file: Option<File>,
     files: Files,
     pastes: bool,
@@ -576,6 +579,7 @@ impl Window {
                 took: vec![],
                 report: None,
                 form: None,
+                sent: None,
                 file: None,
                 files: Files::default(),
                 pastes: false,

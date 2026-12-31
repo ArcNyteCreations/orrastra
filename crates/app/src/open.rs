@@ -350,6 +350,9 @@ impl Open {
 
     /// Hands on what happened to the window. True when it has something new to show.
     pub fn event(&mut self, event: winit::event::WindowEvent) -> bool {
+        if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) && crate::devices::is_over(&self.window) {
+            return false;
+        }
         let took = self.hands.take(event, self.scale);
         if took {
             self.hands.go_round(&self.window, self.scale);

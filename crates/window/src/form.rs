@@ -2,7 +2,9 @@
 //! What floats over the window: the inputs of a tool, and the question before a scene goes. The inputs come from the list
 //! of tools, so every tool that needs some can be used by hand.
 
-use orrastra_core::{Args, Ask, Command, Run, State, Who, count_pattern, kept_planes, saved as saved_selections};
+use orrastra_core::{
+    Args, Ask, Command, Run, State, Who, count_pattern, kept_planes, names_things, saved as saved_selections,
+};
 use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, render_settings, unit_settings};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
@@ -114,7 +116,8 @@ impl Form {
             "new" | "among" | "at" | "seen_from" | "seen_along" => false,
             "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
-            "objects" | "nodes" => self.command.id != "rename",
+            // it is about what is picked, but for the commands that pick by name
+            "objects" | "nodes" => ["select", "select_nodes", "set_switch"].contains(&self.command.id),
             _ => true,
         };
         self.command.inputs.iter().filter(asks).collect()
@@ -153,7 +156,24 @@ impl Inside {
         self.menus_at_mouse(ui);
     }
 
+    /// A form whose command was refused comes back as it was filled in. Not in the way of something newer.
+    fn form_back(&mut self, ui: &mut Ui) {
+        if self.sent.is_none() || self.desk.behind() {
+            return;
+        }
+        let refused = self.desk.take_refused();
+        let form = self
+            .sent
+            .take_if(|f| refused.is_some_and(|ask| *ask.id == *f.command.id));
+        self.sent = None;
+        if let Some(form) = form.filter(|_| self.form.is_none() && !ui.something_open()) {
+            self.form = Some(Form { fresh: true, ..form });
+            ui.again(0.0);
+        }
+    }
+
     fn form_box(&mut self, ui: &mut Ui, whole: Rect) {
+        self.form_back(ui);
         let id = Id::of("form");
         let hidden = self.drawn_in(self.look.at, &self.parts.get()).1;
         let Some(form) = &mut self.form else { return };
@@ -295,7 +315,12 @@ impl Inside {
             ui.shut();
             if yes {
                 // Text for a setting that takes something else: a number, on or off, a list.
-                let mut values = form.values;
+                let mut values = form.values.clone();
+                for input in form.command.inputs.iter().filter(|i| names_things(i)) {
+                    if values.text(&input.id).is_some_and(|t| t.trim().is_empty()) {
+                        values.set(&input.id, Value::Null); // no names are left out, and not a list of none
+                    }
+                }
                 if let Some(Value::Text(text)) = values.get("value").cloned()
                     && let Ok(value) = Value::read(&text)
                 {
@@ -311,11 +336,13 @@ impl Inside {
                     ui.again(0.0);
                     return;
                 }
+                drop(self.desk.take_refused());
                 self.desk.ask(Ask {
                     id: form.command.id.into(),
                     args: self.in_this_view(form.command, args),
                     drag: None,
                 });
+                self.sent = Some(form);
             }
         }
     }

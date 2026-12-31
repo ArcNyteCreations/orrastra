@@ -159,7 +159,8 @@ pub(super) fn list() -> Vec<Command> {
             &[],
             "edit mode switch other transfer",
             5,
-            "With the Shape tool only objects that are picked light up. To go on with the one under the mouse press Alt+Q",
+            "With the Shape tool, points, edges and faces of what is picked come before those of all else, and a box takes only them. \
+             A click on another object goes on with that one",
             |l, _| l.stays = !l.stays,
         ),
         (

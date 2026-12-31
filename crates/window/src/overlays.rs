@@ -95,6 +95,7 @@ impl Inside {
         if i == self.look.at && self.grabs().is_some() {
             let hidden = self.grab.away.1.len();
             let key = command("show_all").map_or("", |c| self.chosen.key(c));
+            lines.extend(self.left_out_marks());
             if hidden > 0 {
                 lines.push(format!("Hidden points, edges, faces: {hidden}   {key}: show"));
             }
