@@ -16,6 +16,7 @@ mod material;
 mod pace;
 mod paths;
 mod placed;
+mod plain;
 mod programs;
 mod recipes;
 mod reference;
@@ -30,6 +31,7 @@ pub mod trials;
 
 pub use camera::{Bend, Part, Projection, Ray, View};
 pub use material::{Instructions, Look, Material, NITS, Noise, OpenPbr, Principled, Slot};
+pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
 pub use renderer::{Heard, OnCard, Order, Renderer, Shown};
 pub use screen::{Lay, ToScreen};

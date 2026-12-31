@@ -11,6 +11,7 @@ mod make;
 mod record;
 mod soup;
 mod spill;
+mod whole;
 
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -22,6 +23,7 @@ use orrastra_store::{Block, Bytes};
 pub use make::Maker;
 pub use soup::MeshPoint;
 use soup::{KINDS, Soup};
+pub use whole::Whole;
 
 /// A geometry, or a mesh, as a tree of patches.
 #[derive(Default)]

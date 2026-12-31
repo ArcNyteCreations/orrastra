@@ -19,7 +19,7 @@ use orrastra_gpu::Card;
 use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
-use crate::ahead::{Coming, Ready};
+use crate::ahead::{Coming, Meshes, Ready};
 use crate::pictures::{How, Picture, is_other, is_whole};
 use crate::sums::{Kept, Pace, SumsFiles};
 
@@ -206,6 +206,7 @@ impl Work<'_> {
         let mut opens = Some(opens);
         let mut on_card: Option<OnCard> = None;
         let mut coming: Option<Coming> = None;
+        let meshes = Meshes::default();
         for (i, frame) in left.iter().copied().enumerate() {
             let place = self.one.file(frame);
             if !self.is_mine(&place, frame, skips, shares)? {
@@ -215,7 +216,7 @@ impl Work<'_> {
             self.now.frame = Some(frame);
             (self.now.part, self.now.samples) = (0.0, 0.0);
             let next = coming.take().filter(|c| c.frame == frame);
-            let next = next.unwrap_or_else(|| Coming::begin(&self.desk, &self.one, frame, i));
+            let next = next.unwrap_or_else(|| Coming::begin(&self.desk, &self.one, frame, i, &meshes));
             let ready = loop {
                 if let Some(ready) = next.look() {
                     break ready;
@@ -249,7 +250,7 @@ impl Work<'_> {
                 .iter()
                 .copied()
                 .find(|f| !skips || !is_whole(&self.one.file(*f)));
-            coming = after.map(|f| Coming::begin(&self.desk, &self.one, f, i + 1));
+            coming = after.map(|f| Coming::begin(&self.desk, &self.one, f, i + 1, &meshes));
             match self.trace(frame, &ready, &mut on_card) {
                 Ok(Ok(picture)) => self.writes(frame, place, picture)?,
                 Ok(Err(ends)) => return Ok(Some(ends)),

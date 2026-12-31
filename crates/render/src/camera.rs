@@ -82,6 +82,9 @@ pub struct Ray {
 }
 
 impl View {
+    /// The eye is no farther from [`View::middle`].
+    pub(crate) const OFF_MIDDLE: f32 = 56.0;
+
     /// A camera like an eye.
     pub fn plain(at: [f64; 3], axes: [[f64; 3]; 3], half: f64) -> View {
         View {
@@ -178,6 +181,11 @@ impl View {
         })
     }
 
+    /// How wide a pixel is at distance 1 or, without perspective, everywhere.
+    pub(crate) fn pixel_wide(&self, size: [u32; 2]) -> f64 {
+        self.on_card(self.middle(), size).grows.into()
+    }
+
     pub(crate) fn on_card(&self, middle: [f64; 3], size: [u32; 2]) -> ViewOnCard {
         let Part { whole: size, begin } = self.whole(size);
         let small = |v: [f64; 2]| v.map(|x| x as f32);
@@ -197,7 +205,7 @@ impl View {
             Projection::Flat { half, before } => (1, vec![half, before], 2.0 * half / tall * self.pixel.max(1.0)),
             Projection::Globe { up, round } => (2, two(up, round), most(round, up)),
             Projection::CubeFace => (3, vec![], PI / 2.0 / wide.min(tall)),
-            Projection::MirrorBall => (4, vec![], 8.0 / wide / least),
+            Projection::MirrorBall => (4, vec![], 4.0 / wide / least),
             Projection::Fisheye { sees } => (5, vec![sees / 2.0], sees / wide / least),
             Projection::FisheyeLens { sees, long } => (6, vec![sees / 2.0, long], 2.0 / wide / long),
             Projection::FisheyeMeasured { sees, numbers } => {

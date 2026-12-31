@@ -449,6 +449,20 @@ fn cameras(home: &Path) {
     done(1);
     assert!(pixels(home.join("e.png")) == around);
     desk.close();
+
+    // large geometry gets ready beside a view, and a render waits for it
+    let mut large = Scene::new();
+    let grid = Value::read(r#"{"size": [9, 9, 0], "rows": 300, "columns": 300}"#).unwrap();
+    large.set_node("grid", Node::new("grid", grid.map().unwrap().clone(), [0.0; 2]));
+    large.set_object(&Name::from("object grid"), Object::new("grid", Some("grid")));
+    for (id, value) in [("width", 32), ("height", 18), ("spp", 1)] {
+        large.set_render(id, value.into());
+    }
+    let finals = ask(home, "large", &large, &[1], "f.png", 300.0);
+    start(&finals).wait().unwrap();
+    wait(&finals, "large");
+    let large = pixels(home.join("f.png"));
+    assert!(at(&large, 16, 16) != at(&large, 16, 0), "the ground is there");
 }
 
 /// Nothing is simulated when the render begins, and the window wants the same frames meanwhile.

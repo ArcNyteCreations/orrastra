@@ -2,9 +2,9 @@
 //! What a picture is of, worked out on threads of its own, so the next one comes while this one is traced. A frame of a simulation that
 //! is not there yet is waited for: the desk has it made, as it does for a window.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -24,6 +24,9 @@ pub struct Ready {
     pub shot: Option<(Shot, Name)>,
 }
 
+/// What took long to get ready of large geometry and of shapes that are drawn as a mesh. The next frame takes from it what is the same there.
+pub type Meshes = Arc<Mutex<Arc<Surfaces>>>;
+
 /// A frame on its way. It is given up when this is dropped.
 pub struct Coming {
     pub frame: i64,
@@ -34,17 +37,18 @@ pub struct Coming {
 
 impl Coming {
     /// Begins it. `turn` keeps what two frames want apart: there are never more than two.
-    pub fn begin(desk: &Desk, one: &Arc<Final>, frame: i64, turn: usize) -> Coming {
+    pub fn begin(desk: &Desk, one: &Arc<Final>, frame: i64, turn: usize, meshes: &Meshes) -> Coming {
         let (to, from) = channel();
         let over = Arc::<AtomicBool>::default();
         let waits = Arc::<AtomicBool>::default();
         let (desk, one, mine, waiting) = (desk.clone(), one.clone(), over.clone(), waits.clone());
+        let meshes = meshes.clone();
         std::thread::spawn(move || {
             let who = ["final", "final after"][turn % 2];
             desk.go_to(frame as f64);
             // the frame before is worked out by now, so what a script changes is for this one
             let fails = desk.run_with_final(&one, "frame");
-            let mut did = work_out(&desk, &one, frame, who, &mine, &waiting);
+            let mut did = work_out(&desk, &one, frame, who, &mine, &waiting, &meshes);
             if let Ok(ready) = &mut did {
                 ready
                     .wrong
@@ -88,6 +92,7 @@ fn work_out(
     who: &'static str,
     over: &AtomicBool,
     waits: &AtomicBool,
+    meshes: &Meshes,
 ) -> Result<Ready> {
     let state = desk.now();
     let time = Time {
@@ -154,24 +159,26 @@ fn work_out(
     let wrong = wrongs(&state.scene, &results.wrong);
     let (send, made) = channel();
     let (engine, scene) = (engine.clone(), state.scene.clone());
+    let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
-        let parts = Parts::of(
-            &scene,
-            version,
-            time,
-            &results,
-            &Surfaces::default(),
-            &Parts::for_renders(),
-            &bench,
-        )?;
-        Ok(parts.subject(&scene))
+        let mut surfaces = known;
+        loop {
+            let old = Parts::for_renders();
+            let parts = Parts::of(&scene, version, time, &results, &surfaces, &old, &bench)?;
+            // a view shows what is ready so far, and a render needs all of it
+            if !surfaces.lack(&parts, true) {
+                return Ok((parts.subject(&scene)?, surfaces));
+            }
+            surfaces = Arc::new(surfaces.more(&parts, &bench)?);
+        }
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);
-    let subject = made
+    let (subject, surfaces) = made
         .recv()
         .map_err(|_| anyhow!("Working out the scene was stopped"))??;
+    *meshes.lock().unwrap_or_else(PoisonError::into_inner) = surfaces;
     Ok(Ready { subject, wrong, shot })
 }
 
