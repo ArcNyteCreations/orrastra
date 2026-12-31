@@ -27,8 +27,8 @@ const STAND: usize = 1024;
 const FAR: usize = 24;
 /// Each patch stands for so many others at most.
 const WIDE: usize = 4;
-/// What took longer to make is kept on the disk for the next time.
-const LONG: Duration = Duration::from_millis(200);
+/// What took longer to make is kept on the disk for the next time. A town has hundreds of small ones, and all of them together count.
+const LONG: Duration = Duration::from_millis(50);
 /// Of more copies than this it is not kept in which order they lie, as each block of them is then read by too many others.
 const ORDERED: u64 = 1 << 23;
 /// So many orders are known at most.
@@ -136,9 +136,11 @@ impl Maker {
         {
             if let Some(levels) = levels.upgrade().filter(|_| bench.store.keeps()) {
                 // a full disk only means that they are made again the next time
-                let _ = bench
-                    .store
-                    .keep(&key, &record::write(&levels), levels.all_blocks().iter());
+                let _ = bench.keep(&key, &record::write(&levels), levels.all_blocks());
+                if bench.job.stopped() {
+                    let mut unkept = self.unkept.lock().unwrap_or_else(PoisonError::into_inner);
+                    unkept.push((key, Arc::downgrade(&levels)));
+                }
             }
         }
         bench.job.check()

@@ -285,10 +285,15 @@ impl Store {
         self.0.disk.has_room()
     }
 
+    /// Sees that a block is on the disk.
+    pub fn write(&self, block: &Block) -> Result<()> {
+        block.0.write()
+    }
+
     /// Keeps a result for the next time: what is told about it in `record`, and the blocks that tells of.
     pub fn keep<'a>(&self, key: &[u8; 32], record: &[u8], blocks: impl Iterator<Item = &'a Block>) -> Result<()> {
         for block in blocks {
-            block.0.write()?;
+            self.write(block)?;
         }
         let sum = Sum::of(record);
         let _there = self.0.disk.write(&sum, record)?;

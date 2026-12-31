@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_jobs::Job;
-use orrastra_store::Store;
+use orrastra_store::{Block, Store};
 
 pub use bits::Bits;
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
@@ -60,5 +60,14 @@ impl Bench {
     pub fn needs(&self, bytes: u64) -> Result<()> {
         self.job.needs(bytes)?;
         self.store.make_room()
+    }
+
+    /// Keeps a result for the next time, see [`Store::keep`], on all threads that are free: one alone can't keep up with the
+    /// others in a large scene. What was written stays when the job is stopped, so the next one goes on from there.
+    pub fn keep(&self, key: &[u8; 32], record: &[u8], blocks: Vec<Block>) -> Result<()> {
+        let (store, blocks) = (self.store.clone(), Arc::new(blocks));
+        let all = blocks.clone();
+        self.job.share(all.len(), move |i| store.write(&all[i]))?;
+        self.store.keep(key, record, blocks.iter())
     }
 }
