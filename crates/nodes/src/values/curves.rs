@@ -7,6 +7,7 @@ use std::collections::BinaryHeap;
 use anyhow::{Result, ensure};
 use orrastra_geometry::vector::{Vector, less, long, unit};
 use orrastra_geometry::{Between, Column, Compare, Domain, Formula, Held, Here, Lines, ValueKind};
+use orrastra_jobs::Job;
 
 use super::near::{Asked, Spot, target};
 use super::{near, quick, values};
@@ -202,7 +203,7 @@ impl Ord for Cost {
 
 /// For every point the next one on the cheapest way along the edges to an end, itself where there is none, and what the way costs
 /// (Dijkstra). An edge costs the mean of its two points.
-fn cheapest(held: &Held, ends: &[bool], cost: &[f32], by_length: bool) -> (Vec<usize>, Vec<f64>) {
+fn cheapest(job: &Job, held: &Held, ends: &[bool], cost: &[f32], by_length: bool) -> Result<(Vec<usize>, Vec<f64>)> {
     let mut round: Vec<Vec<(usize, f64)>> = vec![vec![]; ends.len()];
     for [a, b] in held.edges().ends {
         let mut much = (0.5 * (f64::from(cost[a]) + f64::from(cost[b]))).max(0.0);
@@ -219,7 +220,12 @@ fn cheapest(held: &Held, ends: &[bool], cost: &[f32], by_length: bool) -> (Vec<u
         costs[end] = 0.0;
         open.push(Reverse((Cost(0.0), end)));
     }
+    let mut looks = 0u32;
     while let Some(Reverse((Cost(so_far), p))) = open.pop() {
+        looks = looks.wrapping_add(1);
+        if looks.is_multiple_of(4096) {
+            job.check()?;
+        }
         if so_far > costs[p] {
             continue;
         }
@@ -233,7 +239,7 @@ fn cheapest(held: &Held, ends: &[bool], cost: &[f32], by_length: bool) -> (Vec<u
         }
     }
     let costs = costs.into_iter().map(|c| if c.is_finite() { c } else { 0.0 });
-    (next, costs.collect())
+    Ok((next, costs.collect()))
 }
 
 /// A number for each point, as the rows here see it.
@@ -248,11 +254,12 @@ fn paths(call: &Call) -> Result<Vec<Data>> {
         let points = here.on(Domain::Point);
         let ends = points.mask(Some(&asks[0]))?.expect("it was asked for");
         let (next, costs) = cheapest(
+            &here.bench.job,
             &here.geometry.held(here.bench)?,
             &ends,
             &points.read(&asks[1])?,
             by_length,
-        );
+        )?;
         Ok(vec![
             from_points(here, next.into_iter().map(|p| p as f32))?,
             from_points(here, costs.into_iter().map(|c| c as f32))?,
@@ -275,6 +282,9 @@ fn passed(call: &Call) -> Result<Vec<Data>> {
             // a way that goes in a circle ends when it could have passed every point
             for _ in 0..=next.len() {
                 (many[now], all) = (many[now] + 1, all + 1);
+                if all % 65_536 == 0 {
+                    here.bench.job.check()?;
+                }
                 match usize::try_from(next[now]).ok().filter(|p| *p < next.len() && *p != now) {
                     Some(then) => now = then,
                     None => break,

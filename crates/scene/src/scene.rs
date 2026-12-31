@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
@@ -44,6 +45,7 @@ pub struct Scene {
     wires: Wires,
     loose: Arc<[Value]>, // wires without one of their ends: of no use, but the file had them
     stamp: u64,          // see `stamp`
+    home: Option<Arc<Path>>,
 }
 
 /// Where in a scene something is said.
@@ -480,6 +482,15 @@ impl Scene {
     /// Two scenes with the same stamp have the same nodes, objects and actions, so what was worked out from them still holds.
     pub fn stamp(&self) -> u64 {
         self.stamp
+    }
+
+    /// The folder that its file is in. Nothing of it is written down.
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    pub fn set_home(&mut self, folder: Option<&Path>) {
+        self.home = folder.map(Into::into);
     }
 
     fn new_stamp(&mut self) {

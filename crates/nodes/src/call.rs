@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{Shape, ShapeKind, Spot};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{Map, Name, NodeKind, Time, Value, outside};
+use orrastra_scene::{Map, Name, NodeKind, Scene, Time, Value, outside};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -67,6 +67,8 @@ pub struct Call<'a> {
     /// The settings that name files, and where those are at this moment.
     pub(crate) files: &'a [(&'static str, String)],
     pub(crate) camera: Option<&'a Map>,
+    /// The scene, when the name of a file comes in by a wire: it says which may be opened.
+    pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
 }
 
@@ -113,10 +115,17 @@ impl Call<'_> {
         there(&file.expect("its code says it reads this file").1)
     }
 
-    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name.
+    /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name. Opens
+    /// only what [`Scene::may_open`] lets it.
     pub fn file_named(&self, name: &str) -> Result<PathBuf> {
         ensure!(!self.files.is_empty(), "This type of node reads no files");
-        there(&outside::at_frame(name.trim(), self.frame))
+        let name = name.trim();
+        ensure!(
+            self.names.is_none_or(|scene| scene.may_open(name, self.frame)),
+            "{name} is not in the scene's folder. A name that comes by a wire opens only files there. For any other, type its whole \
+             path into one text"
+        );
+        there(&outside::at_frame(name, self.frame))
     }
 
     /// The camera that the scene is rendered with: `eye`, `target`, `up`, `fov`, and the `width` and `height` of the picture.

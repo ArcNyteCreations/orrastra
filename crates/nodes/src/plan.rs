@@ -41,6 +41,8 @@ pub(crate) enum How {
         frame: f64,
         files: Vec<(&'static str, String)>,
         camera: Option<Map>,
+        /// When the name of a file comes in by a wire.
+        names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
     },
@@ -112,6 +114,8 @@ pub(crate) struct Plan {
     timed: HashSet<Name>,
     /// Those that see through the camera.
     viewers: HashSet<Name>,
+    /// Those that get the name of a file by a wire.
+    named: HashSet<Name>,
     /// By node or object: whose expressions read its settings, or looked for it in vain.
     read_by: HashMap<User, HashSet<Name>>,
 }
@@ -125,6 +129,7 @@ impl Plan {
             held: HashMap::new(),
             timed: HashSet::new(),
             viewers: HashSet::new(),
+            named: HashSet::new(),
             read_by: HashMap::new(),
         }
     }
@@ -149,6 +154,9 @@ impl Plan {
         }
         if camera(&self.within.scene) != camera(&scene) {
             changed.extend(self.viewers.drain());
+        }
+        if self.within.scene.home() != scene.home() {
+            changed.extend(self.named.drain());
         }
         // a wire of a node that is new or of another type now may have led nowhere before
         let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
@@ -419,6 +427,7 @@ impl Plan {
             key.text(id);
         }
         if by_wire {
+            self.named.insert(name.clone());
             // which file it is shows only when the wire is worked out, so what is in it can't be in the key: never used again
             static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -451,6 +460,7 @@ impl Plan {
             frame: now.frame,
             files,
             camera,
+            names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
                 Box::new(Within {
                     time: now,

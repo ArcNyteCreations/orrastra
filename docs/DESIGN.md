@@ -80,6 +80,8 @@ All of it is in `crates/scene` and runs in jobs. The commands are in `core/comma
 - **Files a scene uses** (`scene/outside.rs`). A setting holds the full path while the scene is open. The file has a table, `files`, with the way from the scene, size, date and sum of each. On opening, the way from the scene is tried first, then the
   full path, so a folder that moved, or a drive with another letter, changes nothing. What is a path is known by its look, so the files of nodes that aren't here yet are listed too. `####` stands for a row of numbered files.
   **A server is not looked at by itself:** that signs in there, and a scene from someone else can name any. It waits until the person looks there, opens or saves there, or puts it in the preference *Trusted Servers*.
+  **A name that comes by a wire** opens only files in the scene's folder, or ones that the scene also names in full in some text (`Scene::may_open`, asked by `Call::file_named`). Otherwise a script of an AI, or a scene from someone else, could
+  put the name of any file together from pieces that nobody sees as a path.
   A missing file keeps its path. It is looked for by name, then by sum; finding one by hand offers the others that lie the same way from there.
 - **One file to send** (`scene/one_file.rs`): a zip of a folder with the scene, its packs and its files. Opening it makes that folder beside it. *Collect Files* copies outside files into `files` beside the scene.
   **No file leaves the computer unseen:** whoever made the scene can have named any. Only what lies in the scene's folder and is named by a setting for such files (`one_file::along`) goes when nobody was asked. The window lists all of them with
