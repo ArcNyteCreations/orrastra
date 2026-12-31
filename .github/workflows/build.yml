@@ -203,13 +203,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: shapes  # as the view draws them: every file of its tests that is not in the next two parts
-            crates: -p orrastra-view --lib --test '[!dp]*'
+          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
+            crates: -p orrastra-view --lib --test '[!dep]*'
           - part: shapes in detail
             crates: -p orrastra-view --test 'd*'
             pack: shapes
           - part: shapes seen  # whole pictures of them
             crates: -p orrastra-view --test 'p*'
+            pack: shapes
+          - part: render view  # what the picture engine gets of the view
+            crates: -p orrastra-view --test 'e*'
             pack: shapes
           - part: field
             crates: -p orrastra-field -p orrastra-cutting
