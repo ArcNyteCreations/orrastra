@@ -77,6 +77,18 @@ fn run(tracer: &mut Tracer, warm: Duration, long: Duration) -> Result<Row> {
     })
 }
 
+/// Waits until all that went to the card is done, by a tiny work behind it.
+fn settled(card: &Arc<Card>, turns: &mut Turns) -> Result<()> {
+    let (from, into) = (Buffer::of(card, &[0u32])?, Buffer::of(card, &[0u32])?);
+    let mut work = turns
+        .begin(Duration::MAX)?
+        .context("the graphics card did not finish")?;
+    work.copy(&from, 0, &into, 0, 4);
+    work.send()?;
+    turns.finish()?;
+    Ok(())
+}
+
 /// How soon shapes can be seen: from their steps as the scene has them to a first picture.
 fn shapes(
     card: &Arc<Card>,
@@ -93,10 +105,11 @@ fn shapes(
     };
     let mut tracer = Tracer::new(card, asked.limits)?;
     tracer.ready()?;
+    let mut turns = Turns::new(card)?;
     let forms = |subject: &Subject| subject.forms.len();
     let began = Instant::now();
     tracer.begin(open, false, &view, [64, 64], quality, None)?;
-    tracer.given()?;
+    settled(card, &mut turns)?;
     say(&format!(
         "{} forms of the hall ready after {:.1} ms\n",
         forms(open),
@@ -112,7 +125,7 @@ fn shapes(
             let subject = trials::subject(&[shape], &[(0, upright([0.0; 3], 1.0))], trials::NOON);
             let written = ms(began);
             tracer.begin(&subject, false, &view, size, quality, None)?;
-            tracer.given()?;
+            settled(card, &mut turns)?;
             // the first one also makes room
             if i > 0 {
                 writes.push(written);
@@ -318,13 +331,7 @@ pub fn asleep(asked: &Asked, to: &PathBuf) -> Result<()> {
         let view = look([x + nearer, y, z], asked.to, 0.45);
         let began = Instant::now();
         big.begin(&subject, same, &view, size, quality, None)?;
-        let (from, into) = (Buffer::of(&card, &[0u32])?, Buffer::of(&card, &[0u32])?);
-        let mut work = turns
-            .begin(Duration::MAX)?
-            .context("the graphics card did not finish")?;
-        work.copy(&from, 0, &into, 0, 4);
-        work.send()?;
-        turns.finish()?;
+        settled(&card, &mut turns)?;
         Ok(began.elapsed().as_secs_f32() * 1e3)
     };
     look_there(&mut big, false)?;

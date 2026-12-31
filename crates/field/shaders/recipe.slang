@@ -864,13 +864,13 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
 // for the first steps which it is, or goes by what was noted: `picks`, of which there are BITS.
 static const uint BITS = 64;
 
-float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks)
+float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks)
 {
-    many &= ~SIMPLE;
+    const bool SOLIDS = DEEP == 1;
     looks++;
-    float now = FAR, aside[ASIDE] = {};
-    float3 places[FOLDS] = {};
-    uint folds[FOLDS] = {};
+    float now = FAR, aside[UP] = {};
+    float3 places[DEEP] = {};
+    uint folds[DEEP] = {};
     uint up = 0, deep = 0;
     for (uint k = 0; k < many; k++)
     {
@@ -883,16 +883,16 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
         if (kind <= JOIN)
         {
             float a = now, b;
-            if (kind == JOIN)
+            if (!SOLIDS && kind == JOIN)
             {
                 up--;
-                b = aside[min(up, ASIDE - 1)];
+                b = aside[min(up, UP - 1)];
                 if ((s.bits & SWAPPED) == 0) { a = b; b = now; }
             }
-            else b = solid<true>(r, s, p);
+            else b = solid<DEEP != 1>(r, s, p);
             if (how == BEGINS)
             {
-                if (k > 0 && up < ASIDE) aside[up] = now;
+                if (!SOLIDS && k > 0 && up < UP) aside[up] = now;
                 up++;
                 now = as_ == OPPOSITE ? -b : b;
                 continue;
@@ -906,6 +906,7 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
             now = seam == SHARP ? (second ? b : a) : seamed(seam, s.seam, s.bits >> 24, a, b, flips);
             if (flips) now = -now;
         }
+        else if (SOLIDS) continue;
         else if (kind < MIRROR)
         {
             if (asks) second = now < 0.0;
@@ -913,14 +914,14 @@ float beside_it(Recipe* r, uint first, uint many, float3 p, bool notes, inout ui
         }
         else if (kind != BACK)
         {
-            uint d = min(deep++, FOLDS - 1);
+            uint d = min(deep++, DEEP - 1);
             folds[d] = i;
             places[d] = p;
             p = unfolded(r, s, own(s, p));
         }
         else
         {
-            uint d = min(--deep, FOLDS - 1);
+            uint d = min(--deep, DEEP - 1);
             Step* fold = r.steps + folds[d];
             p = places[d];
             float3 l = own(fold, p);
@@ -955,7 +956,12 @@ public float3 facing(Recipe* r, float3 p, float3 way)
     for (uint i = 0; i <= AROUND; i++)
     {
         float3 beside = i == 0 ? 0.0 : corner_of(i - 1);
-        all_ += beside * beside_it(r, c.first, c.many, p + APART * beside, i == 0, picks);
+        float3 at = p + APART * beside;
+        float v;
+        // a list that is SIMPLE needs next to no memory for it
+        if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks);
+        else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks);
+        all_ += beside * v;
     }
     return upward(all_, way);
 }

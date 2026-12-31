@@ -26,6 +26,9 @@ const BLOCKS: u32 = 1 << 16;
 const BLOCKS_A_STEP: u32 = 16;
 const LISTED: u32 = 192;
 
+/// Room to work in is kept up to so many bytes: enough for a part of 1,000 steps.
+const KEPT: u64 = 64 << 20;
+
 /// Bytes of a block of 64 cells.
 const CELLS: u64 = 64 * 12;
 
@@ -284,6 +287,11 @@ impl Recipes {
         work.copy(&scratch.lists, 0, &sorted, cells, lists);
         work.copy(&from, 0, &held, 0, from.bytes());
         work.send()?;
+        // the room of a whole scene is not kept: what follows is one shape at a time
+        if scratch.bytes() > KEPT {
+            turns.finish()?;
+            self.scratch = None;
+        }
         let address = held.address();
         let held = Arc::new([held, sorted]);
         let there = |i: usize| RecipeThere {
