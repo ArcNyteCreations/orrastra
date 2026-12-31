@@ -41,6 +41,7 @@ pub struct Card {
     pub(crate) groups: [u32; 3], // the most groups of one compute step
     pub(crate) tick: Option<f32>, // nanoseconds in one step of the card's clock, where it has one
     pub(crate) rays: Option<khr::acceleration_structure::Device>, // where it has ray hardware
+    pub(crate) rays_even: u64, // what the room beside a tree that is being built is lined up to
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
@@ -205,6 +206,13 @@ impl Card {
             // SAFETY: nothing made with it is left.
             unsafe { device.destroy_device(None) }
         })?;
+        let mut trees = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
+        if asks {
+            let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut trees);
+            // SAFETY: only reads what the card can do, and it has that extension.
+            unsafe { vulkan.instance.get_physical_device_properties2(physical, &mut all) };
+        }
+        let rays_even = u64::from(trees.min_acceleration_structure_scratch_offset_alignment.max(1));
         let rays = asks.then(|| khr::acceleration_structure::Device::new(&vulkan.instance, &device));
         // SAFETY: this queue was asked for just above.
         let queue = unsafe { device.get_device_queue(family, 0) };
@@ -220,6 +228,7 @@ impl Card {
             groups: is.limits.max_compute_work_group_count,
             tick: ticks.then_some(is.limits.timestamp_period),
             rays,
+            rays_even,
             memory: Mutex::new(Some(memory)),
             table,
             kept: Kept::default(),
