@@ -545,6 +545,15 @@ fn a_crash_in_a_large_drag_costs_no_more() {
         }
     }
     let over = began.elapsed();
+    // before the session is opened: Windows lets nobody read what is locked then
+    let entries = fs::read_dir(&sessions)
+        .unwrap()
+        .flatten()
+        .map(|f| fs::read(f.path()).unwrap());
+    let most = entries
+        .flat_map(|text| text.split(|b| *b == b'\n').map(<[u8]>::len).max())
+        .max();
+    assert!(most > Some(1 << 20), "{most:?} bytes are no large drag");
     let (back, now) = recover(crashed.path());
     let kept = was.iter().rposition(|w| w.1 == place(&now)).expect("a place it had");
     let lost = over - was.get(kept + 1).map_or(over, |w| w.0);
@@ -555,14 +564,6 @@ fn a_crash_in_a_large_drag_costs_no_more() {
         was.len(),
         steps.max()
     );
-    let entries = fs::read_dir(&sessions)
-        .unwrap()
-        .flatten()
-        .map(|f| fs::read(f.path()).unwrap());
-    let most = entries
-        .flat_map(|text| text.split(|b| *b == b'\n').map(<[u8]>::len).max())
-        .max();
-    assert!(most > Some(1 << 20), "{most:?} bytes are no large drag");
     assert!(lost < Duration::from_secs(5), "{lost:?} are lost");
     back.close();
     desk.close();

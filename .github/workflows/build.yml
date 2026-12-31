@@ -334,7 +334,7 @@ jobs:
         include:
           - part: window
           # apart from the others: the software driver takes long for them, and twice as long on a slow machine
-          - part: shapes
+          - part: shapes  # a file of tests of the first two crates must not begin with e or l: it would run nowhere
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view --lib --bins --test '[!el]*'
           - part: materials  # and all else the picture engine gets of the view
             crates: -p orrastra-view --test like_cycles --test 'e*'
