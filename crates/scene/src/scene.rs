@@ -550,7 +550,7 @@ impl Scene {
         Some((get("location"), get("rotation")))
     }
 
-    /// Two scenes with the same stamp have the same nodes, objects and actions, so what was worked out from them still holds.
+    /// Two scenes with the same stamp have the same nodes, wires, objects and actions, so what was worked out from them still holds.
     pub fn stamp(&self) -> u64 {
         self.stamp
     }
@@ -1085,6 +1085,7 @@ impl Scene {
 
     pub fn add_wire(&mut self, wire: Wire) {
         self.has("links");
+        self.new_stamp();
         self.touched
             .get_or_insert_default()
             .wires
@@ -1113,6 +1114,7 @@ impl Scene {
             .get_or_insert_default()
             .wires
             .push((wire.to.clone(), place));
+        self.new_stamp();
         self.wires.remove(place, &lost);
         self.wires.put(place, wire);
         true
@@ -1120,6 +1122,7 @@ impl Scene {
 
     /// Removes every wire into this input.
     pub fn unplug(&mut self, node: &str, into: &str) {
+        self.new_stamp();
         let gone: Vec<_> = Wires::of(&self.wires.into, node)
             .filter(|(_, w)| &*w.into == into)
             .map(|(place, w)| (place, w.clone()))
@@ -1140,6 +1143,7 @@ impl Scene {
     }
 
     fn replace_wires_in(&mut self, node: &str, new: Vec<Arc<Wire>>) {
+        self.new_stamp();
         let old: Vec<_> = Wires::of(&self.wires.into, node).map(|(p, w)| (p, w.clone())).collect();
         let touched = &mut self.touched.get_or_insert_default().wires;
         touched.extend(old.iter().map(|(place, wire)| (wire.to.clone(), *place)));

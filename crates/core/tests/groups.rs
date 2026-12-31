@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orrastra_core::{Args, Edit, State, change, command};
-use orrastra_nodes::{Time, at};
+use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{Action, Name, Opened, Scene, Value, node_at};
 
 struct Chance(u64);
@@ -24,12 +24,18 @@ impl Chance {
     }
 }
 
-/// Unions with many inputs, whose order counts here, and moves; two objects show two of the last nodes.
+/// Unions with many inputs, whose order counts here, and moves; two objects show two of the last nodes, and each has a child.
 fn scene(chance: &mut Chance) -> Edit {
     let many = 6 + chance.below(5);
     let (mut nodes, mut links) = (vec![], vec![]);
-    let kinds = ["field_sphere", "field_transform", "field_boolean", "field_boolean"];
-    let kinds: Vec<&str> = (0..many).map(|_| kinds[chance.below(4)]).collect();
+    let kinds = [
+        "field_sphere",
+        "field_transform",
+        "field_move",
+        "field_boolean",
+        "field_boolean",
+    ];
+    let kinds: Vec<&str> = (0..many).map(|_| kinds[chance.below(5)]).collect();
     for (i, kind) in kinds.iter().copied().enumerate() {
         let size = i + 1;
         let keys = match chance.below(3) {
@@ -38,17 +44,21 @@ fn scene(chance: &mut Chance) -> Edit {
         };
         // some read another one, also one that comes later, or one that is gone
         let from = chance.below(many + 1);
-        let has = |i: usize| kinds.get(i).is_none_or(|kind| *kind != "field_transform");
+        let has = |i: usize| {
+            kinds
+                .get(i)
+                .is_none_or(|kind| !["field_transform", "field_move"].contains(kind))
+        };
         let expr = match chance.below(2) {
             0 if has(i) && has(from) => format!(r#", "expr": {{"radius": "ch('n{from}.radius') + value"}}"#),
             _ => String::new(),
         };
         nodes.push(format!(
-            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {size}}}{keys}{expr}}}"#
+            r#""n{i}": {{"type": "{kind}", "pos": [{i}, 0], "params": {{"radius": {size}, "end": [{size}, 0, 0]}}{keys}{expr}}}"#
         ));
         let inputs: &[&str] = match kind {
             "field_boolean" => &["a", "b", "b", "b"],
-            "field_transform" => &["field"],
+            "field_transform" | "field_move" => &["field"],
             _ => &[],
         };
         for into in inputs.iter().filter(|_| i > 0) {
@@ -60,7 +70,8 @@ fn scene(chance: &mut Chance) -> Edit {
             ));
         }
     }
-    let shown = [many - 1, many - 2 - chance.below(2)].map(|n| format!(r#""O{n}": {{"node": "n{n}"}}"#));
+    let shown = [many - 1, many - 2 - chance.below(2)]
+        .map(|n| format!(r#""O{n}": {{"node": "n{n}"}}, "C{n}": {{"parent": "O{n}"}}"#));
     let text = format!(
         r#"{{"format": "orrun", "version": 69, "graph": {{"nodes": {{{}}}, "links": [{}], "objects": {{{}}}}}}}"#,
         nodes.join(","),
@@ -108,7 +119,18 @@ fn shapes(scene: &Scene) -> BTreeMap<Name, String> {
         let out = scene.kind(scene.nodes().get(node)?)?.outputs.first()?.id.clone();
         Some((id.clone(), told(opened.all(), node, &out)))
     };
-    scene.objects().iter().filter_map(one).collect()
+    let mut all: BTreeMap<_, _> = scene.objects().iter().filter_map(one).collect();
+    // and where what goes along with them is
+    for (id, _) in scene.objects().iter().filter(|(_, o)| o.parent().is_some()) {
+        let at = [1.0, 11.0].map(|frame| {
+            let time = Time { frame, fps: 24.0 };
+            places(scene, time).world(id).unwrap().at.map(|x| (x * 1e6).round())
+        });
+        let moves = scene.movers().contains(id);
+        assert!(moves || at[0] == at[1], "{id} moves and is not known to");
+        all.insert(id.clone(), format!("{at:?} {moves}"));
+    }
+    all
 }
 
 /// Adds a node of the same type with some of its wires, and an object that shows it.
@@ -202,7 +224,7 @@ fn no_object_changes_its_shape() {
                 }
                 continue;
             }
-            let (id, given) = match chance.below(10) {
+            let (id, given) = match chance.below(12) {
                 0 | 1 => ("group_nodes", vec![("nodes", some)]),
                 2 => ("ungroup_nodes", vec![("nodes", group)]),
                 3 | 4 => {
@@ -210,11 +232,12 @@ fn no_object_changes_its_shape() {
                     ("create_asset", vec![("group", group), ("name", name)])
                 }
                 5 => ("edit_asset", vec![("node", asset)]),
-                6 => ("finish_asset_edit", vec![("group", group), ("only", true.into())]),
+                6 | 10 | 11 => ("finish_asset_edit", vec![("group", group), ("only", true.into())]),
                 7 => ("put_in_group", vec![("nodes", some), ("group", group)]),
                 8 => {
                     let node = chance.of(&nodes).map_or("none".into(), Value::Text);
-                    ("promote_param", vec![("node", node), ("param", "radius".into())])
+                    let param = ["radius", "end"][chance.below(2)];
+                    ("promote_param", vec![("node", node), ("param", param.into())])
                 }
                 _ => ("separate_nodes", vec![("nodes", some)]),
             };
