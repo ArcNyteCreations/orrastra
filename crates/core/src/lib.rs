@@ -49,6 +49,7 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
+pub use commands::drops::Falling;
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
     custom_values, help, kept_planes, link, names_things, saved, unused, with_ids, with_labels,

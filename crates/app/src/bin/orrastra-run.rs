@@ -100,6 +100,7 @@ fn run(job: Job) -> Result<bool> {
         || {},
     );
     desk.log_performance(None);
+    orrastra_window::drops::open(&desk, Default::default());
     let said = desk.python().hear();
     let printer = std::thread::spawn(move || {
         for line in said {

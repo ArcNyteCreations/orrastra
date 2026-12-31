@@ -3,9 +3,9 @@
 
 mod stage;
 
-use orrastra_core::State;
+use orrastra_core::{Script, State};
 use orrastra_nodes::{Time, places};
-use orrastra_scene::{Matrix, Name, Scene, V3, minus};
+use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
 use orrastra_ui::{Button, Event, Rect, rect};
 use stage::{Camera, Stage};
 
@@ -467,4 +467,77 @@ fn a_middle_on_the_far_side_is_not_there() {
         .map(|p| far(*p, top))
         .fold(f64::MAX, f64::min);
     assert!(least > 0.1, "it is on it, {least:e} beside: {was:?}");
+}
+
+/// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
+/// the same.
+#[test]
+fn a_dropped_thing_lands_on_what_is_below() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    desk.run("move", [("by", [-0.4, 2.3, 2.0].into())]);
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] > 1.5);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let plate = frame(&s.now().scene, "Cube");
+    let up = plate.turn.map(|row| row[2] / 0.4);
+    let over = |p: V3| (0..3).map(|k| (p[k] - plate.at[k]) * up[k]).sum::<f64>();
+    let top = over(corner(&s, "Cube", TOP));
+    photo(&mut s, &mut camera, "drop-before");
+
+    s.go(view(&s).middle());
+    s.key("End");
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    // a corner of it touches the plate, and none is in it
+    let lowest = |s: &Stage| {
+        let corners = (0..4).map(|k| {
+            corner(
+                s,
+                "Cube.001",
+                [0, 1]
+                    .map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 })
+                    .into_iter()
+                    .chain([-1.0])
+                    .collect::<Vec<f64>>()
+                    .try_into()
+                    .unwrap(),
+            )
+        });
+        corners.map(over).fold(f64::MAX, f64::min) - top
+    };
+    assert!(lowest(&s).abs() < 1e-9, "{:e} off", lowest(&s));
+    let level = frame(&s.now().scene, "Cube.001");
+    assert_eq!([level.at[0], level.at[1]], [was[0], was[1]]);
+    photo(&mut s, &mut camera, "drop-below");
+
+    // the same step, now standing square on it
+    let how = Value::Map([("align".into(), true.into())].into_iter().collect());
+    desk.run("adjust_last", [("inputs", how)]);
+    s.until(|n| frame(&n.scene, "Cube.001").turn != level.turn);
+    let stands = frame(&s.now().scene, "Cube.001").turn.map(|row| row[2] / 0.5);
+    assert!(far(stands, up) < 1e-9, "{stands:?} instead of {up:?}");
+    assert!(lowest(&s).abs() < 1e-9, "{:e} off", lowest(&s));
+    photo(&mut s, &mut camera, "drop-aligned");
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+
+    // away from the eye: it is as far to the side in the view as before
+    s.key("Shift+End");
+    s.until(|n| frame(&n.scene, "Cube.001").at != was);
+    let look = s.window.look().view().camera;
+    let [before, after] = [was, frame(&s.now().scene, "Cube.001").at].map(|p| look.place(p));
+    assert!((0..2).all(|k| (before[k] - after[k]).abs() < 1e-9) && after[2] > before[2]);
+    photo(&mut s, &mut camera, "drop-behind");
+
+    s.key("Ctrl+Z");
+    s.until(|n| frame(&n.scene, "Cube.001").at == was);
+    let script = Script {
+        code: "app.drop_to_floor(objects='Cube.001')".into(),
+        ..Script::default()
+    };
+    assert!(desk.python().wait(&desk, script));
+    s.until(|n| frame(&n.scene, "Cube.001").at[2] < was[2]);
+    let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
+    assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
 }

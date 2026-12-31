@@ -7,6 +7,7 @@ mod cameras;
 mod collections;
 mod constraints;
 mod custom;
+pub(crate) mod drops;
 mod expressions;
 mod files;
 mod frames;
@@ -270,6 +271,8 @@ impl Command {
             Run::Change(_) => Does::Changes,
             Run::Window(_) => Does::Shows,
             Run::Addon(_) => Does::Addon,
+            // it is worked out beside the scene, and then it changes that as any other
+            Run::Outside(_) if drops::drops(self.id) => Does::Changes,
             Run::Outside(_) => Does::Beyond,
         }
     }
@@ -618,6 +621,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         planes::list(),
         loading::list(),
         origins::list(),
+        drops::list(),
         parents::list(),
         constraints::list(),
         keys::list(),

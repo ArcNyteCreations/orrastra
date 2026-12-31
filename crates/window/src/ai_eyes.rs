@@ -4,21 +4,19 @@
 
 use std::cmp::Ordering::Equal;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use orrastra_core::ai::{Shot, Shown as AiPicture};
-use orrastra_core::{CardMemory, Desk, Job, Jobs, Urgency};
-use orrastra_geometry::Bench;
+use orrastra_core::{CardMemory, Desk, Jobs, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::{Engine, Wrong};
 use orrastra_scene::{Map, Name, Value};
-use orrastra_view::{Part, Parts, Shown, Surfaces, Viewer};
+use orrastra_view::{Part, Parts, Shown, Viewer};
 
 use crate::view::eye_of;
+use crate::worked_out::Patient;
 
 /// How long shapes may take that are not worked out yet. After that the picture says what is missing.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -43,60 +41,17 @@ pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
     });
 }
 
-/// Does something with shapes in a job, and waits for it.
-fn worked<T: Send + 'static>(
-    engine: &Engine,
-    jobs: &Jobs,
-    what: impl FnOnce(&Bench) -> Result<T> + Send + 'static,
-) -> Result<T> {
-    let (send, made) = channel();
-    let after = move |made| drop(send.send(made));
-    let engine = engine.clone();
-    let work = move |job: &Arc<Job>| what(&engine.bench(job));
-    jobs.start("AI surfaces", "Drawing for an AI", Urgency::Panel, work, after);
-    made.recv()?
-}
-
 fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), shot: &Shot) -> Result<AiPicture> {
-    static VERSION: AtomicU64 = AtomicU64::new(1);
     let (scene, time) = (&shot.state.scene, shot.time);
-    let ask = |many: bool| {
-        let version = VERSION.fetch_add(1, Ordering::Relaxed);
-        let wants = move |scene: &_| if many { Parts::wants(scene, time) } else { vec![] };
-        engine.want("AI", version, scene, time, Urgency::Panel, wants);
-        version
+    let waits = Patient {
+        engine,
+        jobs,
+        who: "AI",
+        what: "Drawing for an AI",
+        urgency: Urgency::Panel,
+        patience: PATIENCE,
     };
-    let (version, began) = (ask(true), Instant::now());
-    let results = loop {
-        let results = engine.results("AI");
-        if results.version == version && (results.done || began.elapsed() > PATIENCE) {
-            break results;
-        }
-        ensure!(
-            began.elapsed() < 2 * PATIENCE,
-            "Orrastra has too much to do to draw a picture now"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    let mut surfaces = Arc::new(Surfaces::default());
-    let parts_of = |surfaces: &Arc<Surfaces>| {
-        let (scene, results, surfaces) = (scene.clone(), results.clone(), surfaces.clone());
-        worked(engine, jobs, move |bench| {
-            Parts::of(&scene, version, time, &results, &surfaces, &Parts::default(), bench)
-        })
-    };
-    let mut parts = parts_of(&surfaces);
-    ask(false); // nobody needs to hold them any longer
-    // some shapes are drawn as a mesh, which gets finer step by step. Out of time, a rough one will do
-    while let Ok(rough) = &parts
-        && surfaces.lack(rough, true)
-        && began.elapsed() < PATIENCE
-    {
-        let (old, of) = (surfaces.clone(), rough.clone());
-        surfaces = Arc::new(worked(engine, jobs, move |bench| old.more(&of, bench))?);
-        parts = parts_of(&surfaces);
-    }
-    let parts = parts?;
+    let (parts, results) = waits.parts(scene, time, Default::default(), true)?;
 
     let size = shot.size;
     let wide = f64::from(size[0]) / f64::from(size[1]);

@@ -7,16 +7,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, Value, one_file};
+use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
+use crate::commands::drops::{self, Drops, Falling, Landed};
 use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
 use crate::events::{self, Allow, Events, SceneScript};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
@@ -251,6 +252,8 @@ pub(crate) enum Message {
     },
     /// Something went wrong elsewhere, in words.
     Tell(String),
+    /// Where dropped objects come to rest.
+    Landed(Box<Landed>),
     /// Only answers.
     Here(Sender<()>),
     /// Everything before this is done.
@@ -507,6 +510,8 @@ pub(crate) struct Shared {
     addons: Addons,
     rights: Rights,
     events: Events,
+    /// Works out where things land. Set by who knows how things look.
+    pub drops: OnceLock<Box<Drops>>,
     folders: Option<Folders>,
     safe: AtomicBool,
     over: AtomicBool,
@@ -589,6 +594,7 @@ impl Desk {
                 addons: Addons::new(addons, rights.clone()),
                 rights,
                 events: Events::default(),
+                drops: OnceLock::new(),
                 folders,
                 safe: AtomicBool::new(start.safe),
                 over: AtomicBool::new(false),
@@ -909,6 +915,11 @@ impl Desk {
     /// Without someone who waits for the answer the person is told.
     pub(crate) fn take_back_calls(&self, calls: Vec<u64>, answer: Option<Sender<Result<Vec<Name>, String>>>) {
         self.tell_scene(Message::TakeBackCalls(calls, answer));
+    }
+
+    /// What works out where dropped objects land.
+    pub fn drops(&self, drops: impl Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync + 'static) {
+        let _ = self.shared.drops.set(Box::new(drops)); // the first one does
     }
 
     pub(crate) fn tell_scene(&self, what: Message) {
@@ -1703,7 +1714,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
             message,
-            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..)
+            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..) | Message::Landed(_)
         );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
@@ -1721,6 +1732,7 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
             }
+            Message::Landed(landed) => (landed.command.id.into(), now.land(desk, *landed)),
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
                 ("undo".into(), Ok(()))
@@ -2007,6 +2019,9 @@ impl Now {
 
     /// Runs a command on the newest state, with inputs that are complete.
     fn run(&mut self, desk: &Desk, command: &'static Command, args: Args) -> Result<()> {
+        if drops::drops(command.id) {
+            return drops::start(desk, &self.state, command, args, None);
+        }
         let mut edit = Edit::new(State::clone(&self.state));
         run_change(&mut edit, command, &args)?;
         if let Some(said) = &edit.said {
@@ -2014,6 +2029,45 @@ impl Now {
         }
         let name = named(command, &args, &self.state);
         let did = Last::new(command, args, &self.state, &edit);
+        self.take(desk, edit, name, Who::Person, Some(did));
+        Ok(())
+    }
+
+    /// Puts dropped objects where they came to rest, as a step of the command that dropped them.
+    fn land(&mut self, desk: &Desk, landed: Landed) -> Result<()> {
+        let Landed {
+            command,
+            inputs,
+            over,
+            adjusts,
+            moves,
+            said,
+        } = landed;
+        ensure!(
+            self.state.version == over,
+            "Nothing was dropped, because the scene changed meanwhile. Try again"
+        );
+        let before = self.undo.back().filter(|_| adjusts).map(|step| step.before.clone());
+        let before = before.unwrap_or_else(|| self.state.clone());
+        let mut edit = Edit::new(State::clone(&before));
+        if let Some(moves) = &moves {
+            let put = crate::command("put_down").expect("it is one of ours");
+            run_change(&mut edit, put, moves)?;
+        }
+        if let Some(said) = &edit.said {
+            said.tell(desk);
+        }
+        if let Some(said) = said {
+            desk.note(&said);
+        }
+        if adjusts {
+            // also when it now changes nothing: the step stays, to adjust it further
+            edit.changed = true;
+            self.undo.pop_back();
+            desk.used(std::mem::replace(&mut self.state, before));
+        }
+        let name = named(command, &inputs, &self.state);
+        let did = Last::new(command, inputs, &self.state, &edit);
         self.take(desk, edit, name, Who::Person, Some(did));
         Ok(())
     }
@@ -2291,6 +2345,9 @@ impl Now {
         let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
         let before = step.before.clone();
         let args = last.command.inputs(&before, &args)?;
+        if drops::drops(last.command.id) {
+            return drops::start(desk, &self.state, last.command, args, Some(&before));
+        }
         let mut edit = Edit::new(State::clone(&before));
         run_change(&mut edit, last.command, &args)?;
         // also when it now changes nothing: the step stays, to adjust it further
