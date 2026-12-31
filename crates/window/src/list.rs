@@ -1085,7 +1085,7 @@ impl Inside {
         let Some(mouse) = ui.mouse() else { return };
         let (a, b) = (start.min(mouse[1] - top), start.max(mouse[1] - top));
         let [x, _] = ui.start;
-        let went = b - a > 4.0;
+        let went = b - a > self.look.navigation.drags;
         if went {
             let r = rect(x.min(mouse[0]), a + top, (x - mouse[0]).abs().max(1.0), b - a);
             ui.framed(r, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
@@ -1123,7 +1123,7 @@ impl Inside {
         if self.list.carry.is_none()
             && let Some(held) = self.list.held.clone().filter(|_| ui.held(Button::Left))
             && self.list.renaming.is_none()
-            && (mouse[0] - ui.start[0]).hypot(mouse[1] - ui.start[1]) > 5.0
+            && (mouse[0] - ui.start[0]).hypot(mouse[1] - ui.start[1]) > self.look.navigation.drags
         {
             self.list.carry = self.take(&held);
         }

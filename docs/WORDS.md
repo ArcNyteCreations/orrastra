@@ -109,7 +109,7 @@ wrong way costs a reader more than no name at all.
 | `core::Found`, `FoundKind`, `Search` | One line that search found; what it is; how well something fits what was typed |
 | `core::Opens` | What a command opens over the window |
 | `core::Look` | What belongs to the window and not to the scene: views, what commands ask of the panels. Not undone |
-| `core::Camera`, `Navigation` | Where a view looks from; how the mouse and other devices move it |
+| `core::Camera`, `Navigation`, `Puck` | Where a view looks from; how the person wants the mouse, the keys and a 3D mouse to move it; the part for the 3D mouse |
 | `core::Alone`, `Through` | Only some objects shown in one view (Blender's local view); looking from an object |
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |

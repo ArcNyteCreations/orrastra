@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use orrastra_scene::{Map, Name, Value};
 
-use crate::{Camera, Handling, Pivot, Tool};
+use crate::{Camera, Handling, Pivot, PreferenceChange, Preferences, Tool};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -263,7 +263,8 @@ pub enum Ways {
     Houdini,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How the person wants to move in a view: from their preferences.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Navigation {
     pub ways: Ways,
     /// Turns about what is picked, not about what is under the mouse.
@@ -277,19 +278,91 @@ pub struct Navigation {
     pub touchpad: bool,
     /// A new place to look from is glided to.
     pub glides: bool,
+    pub turn_speed: f64,
+    /// How far a key turns, in degrees.
+    pub turn_step: f64,
+    /// Looking from a side has no perspective.
+    pub flat_sides: bool,
+    /// Zooms by dragging to the side, not up and down.
+    pub zoom_sideways: bool,
+    pub zoom_reversed: bool,
+    /// How far a button goes before it is a drag, in points. Less is a click.
+    pub drags: f32,
+    /// The ball and the buttons in the view.
+    pub ball_shown: bool,
+    pub puck: Puck,
 }
 
-impl Default for Navigation {
-    fn default() -> Navigation {
+/// How a 3D mouse moves a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puck {
+    pub speed: f64,
+    /// So little is a cap that rests.
+    pub rests: f64,
+    /// Which axes are turned round: to the side, up, near, tipping, turning.
+    pub reversed: [bool; 5],
+}
+
+const WAYS: [(Ways, &str); 4] = [
+    (Ways::Blender, "Blender"),
+    (Ways::Maya, "Maya"),
+    (Ways::Max, "3ds Max"),
+    (Ways::Houdini, "Houdini"),
+];
+
+impl Navigation {
+    pub fn of(chosen: &Preferences) -> Navigation {
+        let ways = chosen.text("navigation_ways");
+        let reversed = |id: &str, i: usize| {
+            let all = chosen.get(id);
+            all.list().and_then(|l| l.get(i)) == Some(&Value::Bool(true))
+        };
         Navigation {
-            ways: Ways::Blender,
-            about_picked: false,
-            ball: false,
-            zoom_to_mouse: true,
-            digits: false,
-            touchpad: false,
-            glides: true,
+            ways: WAYS.iter().find(|w| *w.1 == *ways).map_or(Ways::Blender, |w| w.0),
+            about_picked: chosen.is("turn_about_picked"),
+            ball: chosen.is("turn_as_ball"),
+            zoom_to_mouse: chosen.is("zoom_to_mouse"),
+            digits: chosen.is("digits_are_pad"),
+            touchpad: chosen.is("two_fingers_turn"),
+            glides: chosen.is("glides"),
+            turn_speed: chosen.number("turn_speed"),
+            turn_step: chosen.number("turn_step"),
+            flat_sides: chosen.is("flat_from_sides"),
+            zoom_sideways: *chosen.text("zoom_drag") == *"To the Side",
+            zoom_reversed: chosen.is("zoom_reversed"),
+            drags: chosen.number("drag_threshold") as f32,
+            ball_shown: chosen.is("navigation_ball"),
+            puck: Puck {
+                speed: chosen.number("puck_speed"),
+                rests: chosen.number("puck_rests"),
+                reversed: std::array::from_fn(|i| match i {
+                    0..3 => reversed("puck_slides_reversed", i),
+                    _ => reversed("puck_turns_reversed", i - 3),
+                }),
+            },
         }
+    }
+
+    /// What a command of the menus changed since, for the person's preferences.
+    pub fn changes(&self, since: &Navigation) -> Vec<PreferenceChange> {
+        let mut all = vec![];
+        if self.ways != since.ways {
+            let name = WAYS.iter().find(|w| w.0 == self.ways).expect("all are there").1;
+            all.push(Preferences::set("navigation_ways", name.into()));
+        }
+        for (id, now, was) in [
+            ("turn_about_picked", self.about_picked, since.about_picked),
+            ("turn_as_ball", self.ball, since.ball),
+            ("zoom_to_mouse", self.zoom_to_mouse, since.zoom_to_mouse),
+            ("glides", self.glides, since.glides),
+            ("digits_are_pad", self.digits, since.digits),
+            ("two_fingers_turn", self.touchpad, since.touchpad),
+        ] {
+            if now != was {
+                all.push(Preferences::set(id, now.into()));
+            }
+        }
+        all
     }
 }
 
@@ -364,7 +437,7 @@ impl View {
     }
 
     /// Looks from this side. From there already: from the opposite one, when `flips`.
-    pub fn look_from(&mut self, side: usize, flips: bool) {
+    fn look_from(&mut self, side: usize, flips: bool) {
         use crate::camera::SIDES;
         let there = self.camera.is_from() == Some(SIDES[side].0);
         let (_, turn, tilt) = SIDES[if there && flips { (side + 3) % 6 } else { side }];
@@ -380,15 +453,6 @@ impl View {
         }
         self.through = None;
         self.jump(to);
-    }
-
-    /// Steps of a key: turns, in steps of 15 degrees.
-    pub fn step(&mut self, side: f64, up: f64) {
-        let angle = 15f64.to_radians();
-        self.through = None;
-        let mut to = self.camera;
-        to.orbit(to.target, [side * angle, up * angle]);
-        self.go(to);
     }
 
     fn write(&self) -> Value {
@@ -453,7 +517,7 @@ impl Default for Look {
             still: false,
             views: vec![View::default()],
             at: 0,
-            navigation: Navigation::default(),
+            navigation: Navigation::of(&Preferences::default()),
             tool: None,
             handling: Handling::default(),
             outline: None,
@@ -486,6 +550,36 @@ impl Look {
 
     pub fn view_mut(&mut self) -> &mut View {
         &mut self.views[self.at]
+    }
+
+    /// The person looks from this side. From there already: from the opposite one, when `flips`.
+    pub fn look_from(&mut self, side: usize, flips: bool) {
+        let flat_sides = self.navigation.flat_sides;
+        let view = self.view_mut();
+        let was = view.camera;
+        view.look_from(side, flips);
+        if !flat_sides {
+            (view.camera.flat, view.camera.side) = (was.flat, was.side);
+        }
+    }
+
+    /// Steps of a key: turns to the side and up.
+    pub fn step(&mut self, side: f64, up: f64) {
+        let angle = self.navigation.turn_step.to_radians();
+        let view = self.view_mut();
+        view.through = None;
+        let mut to = view.camera;
+        to.orbit(to.target, [side * angle, up * angle]);
+        view.go(to);
+    }
+
+    /// The same about the line of sight.
+    pub fn roll(&mut self, side: f64) {
+        let angle = self.navigation.turn_step.to_radians();
+        let view = self.view_mut();
+        let mut to = view.camera;
+        to.roll(side * angle);
+        view.go(to);
     }
 
     /// The views of a panel. A new panel gets one like the one the person is in.
