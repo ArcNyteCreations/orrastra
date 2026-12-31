@@ -562,7 +562,16 @@ impl Scene {
 
     /// The 3D cursor: where it is, and how it is turned, in degrees. None while nobody has set it.
     pub fn cursor(&self) -> Option<(V3, V3)> {
-        let Value::Map(all) = self.top("cursor")? else {
+        self.stands("cursor")
+    }
+
+    /// The work plane, in the same way: Z points out of it. None while it is the floor.
+    pub fn plane(&self) -> Option<(V3, V3)> {
+        self.stands("plane")
+    }
+
+    fn stands(&self, name: &str) -> Option<(V3, V3)> {
+        let Value::Map(all) = self.top(name)? else {
             return None;
         };
         let get = |name| all.get(name).and_then(Value::numbers).unwrap_or_default();
@@ -788,13 +797,7 @@ impl Scene {
         if steps.any(|n| !scene.driven(n.all()).is_empty()) {
             return None;
         }
-        let own = object.transform();
-        let turn = own.from_shape().turn;
-        let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
-        Some(std::array::from_fn(|i| {
-            let along: f64 = (0..3).map(|k| (turn[i][k] * half[k]).abs()).sum();
-            crate::neat(2.0 * along * (own.scale[i] * own.delta.scale[i]).abs())
-        }))
+        Some(object.size_of((low, high)))
     }
 
     /// Every wire. For jobs.

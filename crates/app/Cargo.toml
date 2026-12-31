@@ -15,6 +15,7 @@ orrastra-core = { path = "../core" }
 orrastra-field = { path = "../field" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-output = { path = "../output" }
 orrastra-render = { path = "../render" }
 orrastra-scene = { path = "../scene" }
 orrastra-ui = { path = "../ui" }

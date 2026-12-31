@@ -1,0 +1,1209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A shape on the graphics card, of any kind and with any number of steps: its value at a place, and where a ray meets it.
+// src/written.rs makes the list of steps and says how it works; the answers are those of src/gauge.rs, and render/tests/shapes.rs holds
+// the two together. Which steps matter where, cells.slang finds out.
+module recipe;
+import solids;
+
+public struct Step
+{
+    public float3 at; public uint bits;     // the kind in the low 8, how it is joined, the seam, and what is flat
+    public float3 x; public float a;        // the way to its own space, by rows, for what is counted from `at`
+    public float3 y; public float b;
+    public float3 z; public float c;
+    public float d, e, f, g;
+    public float h, seam, cost, deep;       // deep: farther from 0 than this the value that comes out doesn't matter
+};
+
+// Which steps matter in one small cube of space: `many` numbers from `first` on in the recipe's lists. Or it is cut into 4 x 4 x 4
+// smaller ones, which are block `first`. Without any there is no surface in it, and none nearer to its middle than `clear`, which is below 0
+// where all of it is inside.
+public struct Cell { public uint first, many; public float clear; };
+public static const uint CUT_UP = 0xffffffff;
+// Of a list, beside how many: it is solids alone, each joined to what is in hand. Nearly all are, and most of a ray's time goes there.
+public static const uint SIMPLE = 1u << 30;
+
+public struct Recipe
+{
+    public Step* steps;
+    public float4* data;
+    public Cell* cells;                     // in blocks of 64, for many recipes
+    public uint* lists;                     // the same
+    public float3 low; public float size;   // where the coarsest cells begin, and the side of each
+    public uint3 count; public uint many;   // coarsest cells each way, and steps
+    public uint block;                      // the first of theirs
+    public uint first;                      // where the list of all steps begins
+    public uint2 spare;
+};
+
+// The kinds of step: `Kind` in src/written.rs.
+public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
+    SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14;
+public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39;
+public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
+public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4;
+public static const uint SHARP = 0, ROUND = 1, CHAMFER = 2, SMOOTH = 3, COLUMNS = 4, STAIRS = 5, PIPE = 6, ENGRAVE = 7, GROOVE = 8,
+    TONGUE = 9;
+public static const uint SWAPPED = 1u << 15;
+static const uint FLAT_CORNER = 1u << 16, FLAT_LOW = 1u << 17, FLAT_HIGH = 1u << 18, CUT_ENDS = 1u << 19, BLOCK = 1u << 20;
+
+// What a list says of a step besides its number, where the steps before it were left out: it begins a value, or the opposite of it; or
+// it is no step, and the value in hand becomes its opposite.
+public static const uint NUMBER = 0x3fffffff, AS_WRITTEN = 0, ALONE = 1, OPPOSITE = 2, TURN = 3;
+
+public static const uint ASIDE = 13;        // values put aside at once, one more than src/written.rs allows
+public static const uint FOLDS = 4;
+public static const float FAR = 1.0e30;
+
+public uint kind_of(Step* s) { return s.bits & 0xff; }
+public uint how_of(Step* s) { return (s.bits >> 8) & 7; }
+public uint seam_of(Step* s) { return (s.bits >> 11) & 15; }
+public uint axis_of(Step* s) { return (s.bits >> 16) & 3; }
+uint toward_of(Step* s) { return (s.bits >> 18) & 3; }
+
+// What was looked at so far, for whoever counts and for whoever must stop in time.
+public static uint looks = 0, solids = 0;
+
+public float3 own(Step* s, float3 p) { p -= s.at; return float3(dot(p, s.x), dot(p, s.y), dot(p, s.z)); }
+
+// The solids. ---------------------------------------------------------------------------------------------------------------------------
+
+float ended(Step* s, float side, float z)
+{
+    float low = -s.c - z, high = z - s.c;
+    bool cuts = (s.bits & CUT_ENDS) != 0;
+    side = cuts && s.e <= 0.0 ? max(side, low) : both(side, low, s.e, (s.bits & FLAT_LOW) != 0);
+    return cuts && s.f <= 0.0 ? max(side, high) : both(side, high, s.f, (s.bits & FLAT_HIGH) != 0);
+}
+
+// `line`: how far it is from the drawn outline, for a solid that has one.
+float pulled(Step* s, uint kind, float3 l, float line)
+{
+    float2 sides = abs(l.xy) - float2(s.a, s.b);
+    if ((s.bits & BLOCK) != 0)
+    {
+        float end = abs(l.z) - s.c;
+        if (s.d <= 0.0) return both(both(sides.x, sides.y, 0.0, false), end, 0.0, false);
+        float cut = max(max(sides.x + sides.y, sides.y + end), sides.x + end) + s.d;
+        return max(max(max(sides.x, sides.y), end), cut * ROOT);
+    }
+    float side;
+    if (kind == BOX) side = both(sides.x, sides.y, s.d, (s.bits & FLAT_CORNER) != 0);
+    else if (kind == CIRCLE) side = length(l.xy) - s.a;
+    else if (kind == SIDES) side = regular(l.xy, uint(s.b), s.a, s.h, s.d);
+    else side = line - s.d;
+    if (s.g > 0.0) side = max(side, -side - s.g);
+    return ended(s, side, l.z);
+}
+
+float cone(Step* s, float3 l)
+{
+    float2 q = float2(length(l.xy), l.z), k1 = float2(s.b, s.c), k2 = float2(s.b - s.a, 2.0 * s.c);
+    float2 ca = float2(q.x - min(q.x, q.y < 0.0 ? s.a : s.b), abs(q.y) - s.c);
+    float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
+    return (cb.x < 0.0 && ca.y < 0.0 ? -1.0 : 1.0) * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+float lattice(Step* s, uint kind, float3 l)
+{
+    float cell = s.a, v;
+    if (kind == CUBIC)
+    {
+        float3 q = l + 0.5 * cell;
+        q = abs(q - cell * floor(q / cell) - 0.5 * cell);
+        v = min(length(q.yz), min(length(q.xz), length(q.xy)));
+    }
+    else
+    {
+        float2 x = turned(l.x / cell), y = turned(l.y / cell), z = turned(l.z / cell);
+        float steep = (kind == GYROID ? 1.5 : 1.6) * 6.28318530718 / cell;
+        v = abs(kind == GYROID ? x.x * y.y + y.x * z.y + z.x * x.y : x.y + y.y + z.y) / steep;
+    }
+    return v - 0.5 * s.b;
+}
+
+// Between the sharp edge of two faces and what replaces it.
+float taken(float a, float b, float size, bool flat_, bool outside)
+{
+    return outside ? max(max(a, b), -both(a, b, size, flat_)) : max(-both(-a, -b, size, flat_), -min(a, b));
+}
+
+float edge(Recipe* r, Step* s, float3 l)
+{
+    float4* row = r.data + uint(s.a);
+    float3 to = l - row[2].xyz, q = abs(l) - float3(s.b, s.c, s.d);
+    float body = taken(dot(to, row[0].xyz), dot(to, row[1].xyz), s.e, s.f != 0.0, s.g != 0.0);
+    return max(body, length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0));
+}
+
+float rim(Step* s, float3 l)
+{
+    float past = length(l.xy) - s.a;
+    float body = taken(l.z, s.c != 0.0 ? -past : past, s.b, s.d != 0.0, s.e != 0.0);
+    return max(body, length(float2(l.z, past)) - 2.5 * s.b);
+}
+
+float tube(Step* s, float3 l)
+{
+    float t = l.z, on = clamp(t, s.d != 0.0 ? -FAR : 0.0, s.e != 0.0 ? FAR : s.a);
+    float round_ = length(float3(l.xy, t - on)) - lerp(s.b, s.c, saturate(t / s.a));
+    float past = max(s.d != 0.0 ? -t : -FAR, s.e != 0.0 ? t - s.a : -FAR);
+    return corner(round_, past) * s.f;
+}
+
+// An outline carried along a line: src/sweep.rs says what these do.
+struct Leg { float3 from; float long_; float3 to; float size; float3 z; float size2; float3 x; float tilt; float3 y; float tilt2; };
+struct Turn { float3 next, hinge, out_, last; bool is_one; };
+struct Swept
+{
+    float4* head;
+    int many() { return int(head[0].x); }
+    Leg* leg(int i) { return (Leg*)(head + 2) + i; }
+    // -1: it ends there
+    int neighbor(int i, bool after)
+    {
+        int n = many(), next = after ? i + 1 : i - 1;
+        return head[0].y == 0.0 && (next < 0 || next >= n) ? -1 : (next + n) % n;
+    }
+};
+
+float past_ends(Swept w, int i, float t)
+{
+    return max(w.neighbor(i, false) < 0 ? -t : -FAR, w.neighbor(i, true) < 0 ? t - w.leg(i).long_ : -FAR);
+}
+
+float profile(Swept w, int i, float3 off, float t)
+{
+    Leg* leg = w.leg(i);
+    float part = saturate(t / leg.long_), size = lerp(leg.size, leg.size2, part);
+    float2 turn = turned(lerp(leg.tilt, leg.tilt2, part) * 0.15915494309);
+    float a = dot(off, leg.x), b = dot(off, leg.y), u = turn.y * a + turn.x * b, v = turn.y * b - turn.x * a;
+    float3 numbers = w.head[1].xyz;
+    if (w.head[0].w == 0.0)
+        return corner(abs(u) - (numbers.x * size - numbers.z), abs(v) - (numbers.y * size - numbers.z)) - numbers.z;
+    float by = max(size, 1.0e-12);
+    return drawn(float2(u, v) / by, w.head + 2 + 5 * w.many(), uint(numbers.x)) * size;
+}
+
+Turn turn_at(Swept w, int i)
+{
+    Turn t = {};
+    int next = w.neighbor(i, true);
+    if (next < 0) return t;
+    float3 z = w.leg(i).z;
+    t.next = w.leg(next).z;
+    float on = dot(z, t.next);
+    float3 out_ = z * on - t.next, across = cross(z, t.next);
+    if (dot(across, across) < 1.0e-12) return t;
+    t.is_one = true;
+    t.hinge = normalize(across);
+    t.out_ = normalize(out_);
+    t.last = normalize(z - t.next * on);
+    return t;
+}
+
+// How far a place is from a leg, or from the corner at its end: from its side, and how far past the end of that it is. All of an outline is
+// worked out here only: it is most of what a sweep makes the card's programs long with.
+float2 at_leg(Swept w, int i, float3 p, bool in_corner, Turn turn)
+{
+    Leg* leg = w.leg(i);
+    float3 off = p - leg.from;
+    float t = dot(off, leg.z), past = 0.0;
+    if (in_corner)
+    {
+        float3 from = p - leg.to, along = turn.hinge * dot(from, turn.hinge);
+        float high = length(from - along), side = max(max(dot(from, turn.last), dot(from, turn.out_)), 0.0);
+        bool inside = dot(from, turn.next) < 0.0 && dot(from, leg.z) > 0.0;
+        off = turn.out_ * (inside ? high : side) + along;
+        past = inside ? 0.0 : sqrt(max(high * high - side * side, 0.0));
+        t = leg.long_;
+    }
+    float d = profile(w, i, off, t);
+    return in_corner ? float2(d, past) : float2(corner(d, past_ends(w, i, t)), 0.0);
+}
+
+// The nearest place on the far side of two planes through the middle.
+float3 into(float3 p, float3 one, float3 two)
+{
+    float3 a = p - one * min(dot(p, one), 0.0), b = p - two * min(dot(p, two), 0.0);
+    if (dot(a, two) >= -1.0e-5 * length(p)) return a;
+    if (dot(b, one) >= -1.0e-5 * length(p)) return b;
+    float3 hinge = normalize(cross(one, two));
+    return hinge * dot(p, hinge);
+}
+
+// How deep a place in it is, no deeper than `deep`: along the legs before it and after it, as far as it matters.
+float goes_on(Swept w, int begin, float3 p, float deep)
+{
+    int many = min(w.many(), 64);
+    for (int side = 0; side < 2; side++)
+    {
+        bool after = side == 1;
+        float3 at = p;
+        int i = begin;
+        for (int k = 0; k < many; k++)
+        {
+            int next = w.neighbor(i, after);
+            if (next < 0) break;
+            int one = after ? i : next, two = after ? next : i;
+            float3 stop = w.leg(one).to, z = w.leg(one).z, from = at - stop;
+            Turn turn = turn_at(w, one);
+            float3 start = turn.is_one ? turn.next : z;
+            // beside a corner a place may lie beside both legs: the other one is reached only past the end of its own
+            float3 first = stop + into(from, -z, after ? -z : -start), second = stop + into(from, after ? z : start, start);
+            for (int j = 0; j < (turn.is_one ? 3 : 2); j++)
+            {
+                if (j == 1 && !after && k == 0) continue; // it begins there, or around the other end
+                float3 to = j == 0 ? first : j == 1 ? second : at;
+                float2 d = at_leg(w, j == 1 ? two : one, to, j == 2, turn);
+                deep = min(deep, max(j == 2 ? max(d.y - length(at - p), length(at - p)) : length(to - p), -d.x));
+            }
+            at = after ? second : first;
+            solids += 4;
+            if (length(at - p) >= deep) break;
+            i = next;
+        }
+    }
+    return deep;
+}
+
+float sweep(Recipe* r, Step* s, float3 p)
+{
+    Swept w = { r.data + uint(s.a) };
+    int i = int(s.b);
+    Leg* leg = w.leg(i);
+    Turn turn = turn_at(w, i);
+    float t = dot(p - leg.from, leg.z), d = FAR;
+    for (int j = 0; j < (turn.is_one ? 2 : 1); j++)
+    {
+        float2 a = at_leg(w, i, p, j == 1, turn);
+        if (j == 0 && t < 0.0 && w.neighbor(i, false) >= 0) a.y = -t;
+        if (j == 0 && t > leg.long_ && w.neighbor(i, true) >= 0) a.y = t - leg.long_;
+        d = min(d, a.y > 0.0 ? corner(a.x, a.y) : a.x);
+    }
+    if (d < 0.0) d = -goes_on(w, i, p, -d);
+    return d * w.head[0].z;
+}
+
+// How far a place is from a solid, below 0 inside.
+public float solid<let SWEEPS : bool>(Recipe* r, Step* s, float3 p)
+{
+    solids += uint(s.cost);
+    float3 l = own(s, p);
+    uint kind = kind_of(s);
+    float line = 0.0;
+    if (kind == DRAWN || kind == REVOLVED)
+    {
+        float2 q = kind == DRAWN ? l.xy : float2(length(l.xy), l.z);
+        line = s.h >= 0.0 ? drawn_near(q, r.data + uint(s.h)) : drawn(q, r.data + uint(s.a), uint(s.b));
+    }
+    if (kind <= DRAWN) return pulled(s, kind, l, line);
+    switch (kind)
+    {
+        case CONE: return cone(s, l);
+        case TORUS: return length(float2(length(l.xy) - s.a, l.z)) - s.b;
+        case HALF_SPACE: return dot(l, float3(s.a, s.b, s.c)) - s.d;
+        case REVOLVED: return line;
+        case TUBE: return tube(s, l);
+        case SWEEP: if (SWEEPS) return sweep(r, s, l); else return FAR;
+        case EDGE: return edge(r, s, l);
+        case RIM: return rim(s, l);
+        default: return lattice(s, kind, l);
+    }
+}
+
+// How fast the value of a solid grows with the distance, at most.
+public float steep(uint kind)
+{
+    return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
+}
+
+// The seams. ----------------------------------------------------------------------------------------------------------------------------
+
+// Whether the second surface only marks a line on the first.
+public bool marks(uint seam) { return seam >= ENGRAVE; }
+
+public float marked(uint seam, float r, float a, float b)
+{
+    b = abs(b);
+    if (seam == ENGRAVE) return max(a, (a + r - b) * 0.5);
+    if (seam == GROOVE) return max(a, min(a + r, r - b));
+    return min(a, max(a - r, b - r));
+}
+
+// Two values joined, the lower one with what stands where they meet. `inner`: it is the opposite of two that both have to hold.
+public float seamed(uint seam, float r, uint steps, float a, float b, bool inner)
+{
+    float sharp = min(a, b);
+    switch (seam)
+    {
+        case ROUND: return -both(-a, -b, r, false);
+        case CHAMFER: return -both(-a, -b, r, true);
+        case SMOOTH:
+        {
+            float h = max(r - abs(a - b), 0.0) / r;
+            return sharp - h * h * r * 0.25;
+        }
+        case COLUMNS:
+        case STAIRS:
+        {
+            if (seam == COLUMNS && steps >= 2)
+            {
+                float cr = r * 1.41421356 / (float(steps - 1) * 2.0 + 1.41421356);
+                float x = (a + b) * ROOT - ROOT * r + cr * (inner ? -ROOT : 1.41421356);
+                float y = (b - a) * ROOT + ((steps & 1) != 0 ? cr : 0.0) + (inner ? cr : 0.0);
+                y = wrap(y + cr, 2.0 * cr) - cr;
+                float far = length(float2(x, y));
+                return min(sharp, max((inner ? max(cr - far, x) : min(far - cr, x)) * ROOT, max(a, b) - r));
+            }
+            float s = r / float(seam == STAIRS ? max(steps, 1) : 1), u = b - r;
+            return min(sharp, 0.5 * (u + a + abs(wrap(u - a + s, 2.0 * s) - s)));
+        }
+        case PIPE: return min(sharp, length(float2(a, b)) - r);
+        default: return sharp;
+    }
+}
+
+// What a value is besides its number. `clear`: how far around there is surely no surface, with the sign of the value. `grows`: how much
+// faster than the distance it can grow. Only where two ends of something bent meet it doesn't grow but jumps: no nearer than `jump`, and
+// to no less than `after`, which gets smaller with the distance as the value does.
+public struct Value { public float v, clear, grows, jump, after; };
+
+public Value plain(float v, float grows) { return { v, v / grows, grows, FAR, FAR }; }
+
+public Value opposite(Value a) { return { -a.v, -a.clear, a.grows, a.jump, -FAR }; }
+
+// How far around no value is on the other side of 0.
+float free_of(float v, float grows, float jump, float after)
+{
+    return v > 0.0 ? min(v / grows, max(jump, after / grows)) : max(v / grows, -jump);
+}
+
+// `clear` is at least what the value itself says.
+public Value sure(float v, float clear, float grows, float jump, float after)
+{
+    float free = free_of(v, grows, jump, after);
+    return { v, v > 0.0 ? max(clear, free) : min(clear, free), grows, jump, after };
+}
+
+public Value joined(Step* s, uint how, Value a, Value b, out bool takes)
+{
+    uint seam = seam_of(s);
+    float r = s.seam, jump = min(a.jump, b.jump), low_a = min(a.after, a.v), low_b = min(b.after, b.v);
+    if (how == BETWEEN)
+    {
+        takes = s.a > 0.5;
+        float v = (1.0 - s.a) * a.v + s.a * b.v - s.b;
+        return sure(v, 0.0, max((1.0 - s.a) * a.grows + s.a * b.grows, 1.0), jump, (1.0 - s.a) * low_a + s.a * low_b - s.b);
+    }
+    if (marks(seam))
+    {
+        float v = marked(seam, r, a.v, b.v), grows = max(a.grows, seam == ENGRAVE ? 0.5 * (a.grows + b.grows) : b.grows), clear = 0.0;
+        // a groove only takes away, a tongue only adds near both
+        if (seam != TONGUE) clear = max(a.clear, 0.0);
+        else if (v > 0.0)
+            clear = max(min(a.clear, max(free_of(a.v - r, a.grows, a.jump, a.after - r), free_of(abs(b.v) - r, b.grows, b.jump, -FAR))), 0.0);
+        else clear = min(a.clear, 0.0);
+        takes = how == SUBTRACT ? -b.v > a.v : how == UNION ? b.v < a.v : b.v > a.v;
+        return sure(v, clear, grows, jump, seam == TONGUE ? low_a - r : low_a);
+    }
+    bool flips = how != UNION;
+    if (flips) a = opposite(a);
+    if (how == INTERSECT) b = opposite(b);
+    takes = b.v < a.v;
+    Value o;
+    if (seam == SHARP) o = { min(a.v, b.v), min(a.clear, b.clear), max(a.grows, b.grows), jump, min(a.after, b.after) };
+    else
+    {
+        float v = seamed(seam, r, s.bits >> 24, a.v, b.v, flips), clear = min(a.clear, b.clear);
+        Value near = a, other = b;
+        if (takes) { near = b; other = a; }
+        // what is added lies within `reach` of both surfaces and no farther than `out_` from the nearer one
+        float reach = seam == SMOOTH ? 1.25 * r : r, out_ = seam == ROUND ? 0.2929 * r : seam == CHAMFER ? 0.5 * r : seam == SMOOTH ? 0.25 * r : r;
+        if (near.v > 0.0)
+        {
+            float past = max(free_of(near.v - out_, near.grows, near.jump, near.after - out_), free_of(other.v - reach, other.grows, other.jump, other.after - reach));
+            clear = max(min(clear, past), 0.0);
+        }
+        float grows = max(a.grows, b.grows);
+        if (seam == CHAMFER) grows = max(grows, (a.grows + b.grows) * ROOT);
+        else if (seam != SMOOTH && seam != STAIRS) grows = length(float2(a.grows, b.grows));
+        o = sure(v, clear, grows, jump, min(a.after, b.after) - out_);
+    }
+    if (!flips) return o;
+    o = opposite(o);
+    // it is no less than either of the two
+    o.after = how == SUBTRACT ? low_a : max(low_a, low_b);
+    return o;
+}
+
+// Folded space. -------------------------------------------------------------------------------------------------------------------------
+
+float sheared(float c) { return 0.5 * (abs(c) + sqrt(c * c + 4.0)); }
+
+public float beside(float3 p, float3 low, float3 high) { return length(max(max(low - p, p - high), 0.0)); }
+
+struct Curved { float far; int leg; float3 q; };
+
+// How far a place is from a part of a curve, and where on the straight shape it comes from.
+float on_leg(float4* legs, int many, int i, uint axis, float3 p, out float3 q)
+{
+    float4* leg = legs + 4 * i;
+    float3 to = p - leg[0].xyz;
+    float on = clamp(dot(to, leg[1].xyz), i == 0 ? -FAR : 0.0, i + 1 == many ? FAR : leg[0].w);
+    float3 off = to - leg[1].xyz * on;
+    q = 0.0;
+    q[axis] = leg[1].w + on;
+    q[(axis + 1) % 3] = dot(off, leg[2].xyz);
+    q[(axis + 2) % 3] = dot(off, leg[3].xyz);
+    return length(off);
+}
+
+Curved on_curve(float4* data, uint axis, float3 p)
+{
+    int many = min(int(data[4].x), 256);
+    Curved best = { FAR, 0, 0.0 };
+    for (int i = 0; i < many; i++)
+    {
+        float3 q;
+        float far = on_leg(data + 5, many, i, axis, p, q);
+        // around a corner two parts are as near: always the first
+        if (far < best.far * (1.0 - 1.0e-6)) best = { far, i, q };
+    }
+    return best;
+}
+
+float3 caged(float4* data, float3 p)
+{
+    float3 low = data[4].xyz, high = data[5].xyz, q = p;
+    uint3 counts = uint3(data[6].xyz);
+    int goes = min(int(data[4].w), 12);
+    for (int k = 0; k < goes; k++)
+    {
+        float3 t = saturate((q - low) / (high - low)), s = 1.0 - t;
+        float4 parts[3];
+        for (uint i = 0; i < 3; i++)
+            parts[i] = counts[i] == 2 ? float4(s[i], t[i], 0, 0) : counts[i] == 3 ? float4(s[i] * s[i], 2.0 * s[i] * t[i], t[i] * t[i], 0)
+                : float4(s[i] * s[i] * s[i], 3.0 * s[i] * s[i] * t[i], 3.0 * s[i] * t[i] * t[i], t[i] * t[i] * t[i]);
+        float3 all_ = 0.0;
+        uint n = 0;
+        for (uint z = 0; z < min(counts.z, 4); z++)
+            for (uint y = 0; y < min(counts.y, 4); y++)
+                for (uint x = 0; x < min(counts.x, 4); x++)
+                    all_ += data[7 + n++].xyz * (parts[0][x] * parts[1][y] * parts[2][z]);
+        q = p - all_;
+    }
+    return q;
+}
+
+// Where a place in the folded space comes from. `l` is in the space of the step.
+public float3 unfolded(Recipe* r, Step* s, float3 l)
+{
+    solids += uint(s.cost);
+    uint axis = axis_of(s), toward = toward_of(s), u = (axis + 1) % 3, v = (axis + 2) % 3;
+    float3 q = l;
+    switch (kind_of(s))
+    {
+        case MIRROR: q[axis] = abs(l[axis]); break;
+        case BEND:
+        {
+            float side = s.b < 0.0 ? -1.0 : 1.0, t = s.b - l[toward];
+            q[axis] = angle(l[axis] * side, t * side) * s.b;
+            q[toward] = s.b - side * length(float2(l[axis], t));
+            break;
+        }
+        case TWIST:
+        {
+            float2 turn = turned(-s.b * l[axis] * 0.15915494309);
+            q[u] = turn.y * l[u] - turn.x * l[v];
+            q[v] = turn.x * l[u] + turn.y * l[v];
+            break;
+        }
+        case TAPER:
+        {
+            float wide = max(1.0 + s.b * l[axis], 0.05);
+            q[u] /= wide;
+            q[v] /= wide;
+            break;
+        }
+        case WAVE: q[toward] -= s.b * turned(l[axis] / s.c + s.d * 0.15915494309).x; break;
+        case CAGE: q = caged(r.data + uint(s.a), l); break;
+        case CURVE: q = on_curve(r.data + uint(s.a), axis, l).q; break;
+    }
+    return q;
+}
+
+// How far a place is from what a fold goes around: from the middle of a bend, from an axis, from a curve.
+public float off_fold(Recipe* r, Step* s, float3 l)
+{
+    uint kind = kind_of(s), axis = axis_of(s);
+    if (kind == CURVE) return on_curve(r.data + uint(s.a), axis, l).far;
+    return kind == BEND ? length(float2(l[axis], s.b - l[toward_of(s)])) : length(float2(l[(axis + 1) % 3], l[(axis + 2) % 3]));
+}
+
+// The least and the most that distances got longer on the way there, for what is at most `d` away. `far`: `off_fold` of the place.
+public float2 stretch(Recipe* r, Step* s, float3 l, float far, float d)
+{
+    float2 ends = float2(max(far - d, 0.0), far + d);
+    float4* data = r.data + uint(s.a);
+    switch (kind_of(s))
+    {
+        case BEND: return max(abs(s.b) / max(float2(far + d, far - d), 1.0e-6 * abs(s.b)), 1.0);
+        case TWIST: return float2(sheared(s.b * ends.x), sheared(s.b * ends.y));
+        case TAPER:
+        {
+            float2 size = max(1.0 + s.b * (l[axis_of(s)] + float2(-d, d)), 0.05);
+            float wide = max(size.x, size.y), thin = min(size.x, size.y);
+            return float2(max(sheared(s.b * ends.x / (wide * wide)) * max(1.0 / wide, 1.0), 1.0 / wide),
+                max(sheared(s.b * ends.y / (thin * thin)) * max(1.0 / thin, 1.0), 1.0 / thin));
+        }
+        case WAVE: return sheared(s.b * 6.28318530718 / s.c);
+        case CAGE: return data[5].w;
+        case CURVE: return 1.0 / max(1.0 - data[4].y * ends, 0.1);
+        default: return 1.0;
+    }
+}
+
+// How far around a place in the bend its two ends meet: there the straight shape has a second place for it, `q`.
+float two_ends(Step* s, float3 l, inout float3 q)
+{
+    float side = s.b < 0.0 ? -1.0 : 1.0, a = l[axis_of(s)], t = (s.b - l[toward_of(s)]) * side;
+    q[axis_of(s)] -= 6.28318530718 * abs(s.b) * (q[axis_of(s)] < 0.0 ? -1.0 : 1.0);
+    return t < 0.0 ? abs(a) : length(float2(a, t));
+}
+
+// From where the places come that are at most `d` away from `l`: all of them are at most as far from `q` as this says.
+public float ball(Recipe* r, Step* s, float3 l, float3 q, float d)
+{
+    uint kind = kind_of(s);
+    float4* data = r.data + uint(s.a);
+    if (kind == MIRROR) return d;
+    if (kind == CAGE) return d * data[6].w;
+    if (kind == CURVE)
+    {
+        uint axis = axis_of(s);
+        Curved near = on_curve(data, axis, l);
+        int many = min(int(data[4].x), 256);
+        float most = d;
+        for (int i = 0; i < many; i++)
+        {
+            float3 other;
+            if (on_leg(data + 5, many, i, axis, l, other) <= near.far * (1.0 + 1.0e-5) + 2.0 * d) most = max(most, d + length(other - near.q));
+        }
+        return most;
+    }
+    float most = d * stretch(r, s, l, off_fold(r, s, l), d).y;
+    if (kind == BEND)
+    {
+        float3 other = q;
+        // however far the shape is from there: what comes after the bend may grow it, or look for what is nearest
+        if (two_ends(s, l, other) < d) return most + length(other - q);
+    }
+    return most;
+}
+
+// Something bent has a second place for some of space, and there the value jumps from that of one to that of the other. How near that
+// can be (x), and to how little (y).
+float2 jump_of(Recipe* r, Step* s, float3 l, float3 q, float most)
+{
+    uint kind = kind_of(s);
+    float4* data = r.data + uint(s.a);
+    float2 all_ = FAR;
+    if (kind == BEND)
+    {
+        float3 other = q;
+        all_.x = two_ends(s, l, other);
+        all_.y = beside(other, data[2].xyz, data[3].xyz) / most;
+    }
+    else if (kind == CURVE)
+    {
+        uint axis = axis_of(s);
+        int many = min(int(data[4].x), 256);
+        Curved near = on_curve(data, axis, l);
+        for (int i = 0; i < many; i++)
+        {
+            if (i == near.leg) continue;
+            float3 other;
+            float far = on_leg(data + 5, many, i, axis, l, other);
+            // beside a corner that both go around alike it is one and the same place
+            if (length(other - q) < 1.0e-3) continue;
+            // the later one of two is the nearest only from where it begins
+            float near_by = 0.5 * (far - near.far), begins = i > 0 ? -dot(l - data[5 + 4 * i].xyz, data[6 + 4 * i].xyz) : 0.0;
+            all_ = min(all_, float2(max(near_by, begins), beside(other, data[2].xyz, data[3].xyz) / most));
+        }
+    }
+    return all_;
+}
+
+// How far `l` is from the box around all that is folded; inside, below 0, how far from its nearest side.
+public float around_all(Recipe* r, Step* s, float3 l)
+{
+    if (kind_of(s) == MIRROR) return -FAR;
+    float4* data = r.data + uint(s.a);
+    float far = beside(l, data[0].xyz, data[1].xyz);
+    float3 in_ = max(data[0].xyz - l, l - data[1].xyz);
+    return far > 0.0 ? far : max(in_.x, max(in_.y, in_.z));
+}
+
+// What a value in folded space is outside of it. `l` is the place there, `q` where it came from.
+public Value out_of(Recipe* r, Step* s, float3 l, float3 q, Value a)
+{
+    uint kind = kind_of(s);
+    if (kind == MIRROR) return a;
+    float off = off_fold(r, s, l), most = stretch(r, s, l, off, 0.0).y, v = a.v / most;
+    // so far around a place as here, as long as nothing jumps, it is `free` and `jump` around where it comes from
+    float2 around = float2(abs(a.clear), a.jump);
+    for (int i = 0; i < 2; i++)
+        if (around[i] < FAR) around[i] /= kind == CAGE ? r.data[uint(s.a) + 6].w : stretch(r, s, l, off, around[i] / most).y;
+    float free = around.x, grows = a.grows * stretch(r, s, l, off, free).y / most;
+    // what it was divided by changes as well: the farther from the surface, the more that does
+    float turns = kind == BEND ? 1.0 / s.b : kind == TWIST ? 0.5 * s.b : kind == TAPER ? 3.5 * s.b : kind == CURVE ? r.data[uint(s.a) + 4].y : 0.0;
+    grows += abs(a.v * turns);
+    if (kind == CAGE) grows = a.grows * r.data[uint(s.a) + 6].w / most;
+    grows = max(grows, 1.0);
+    float2 jump = jump_of(r, s, l, q, most);
+    free = min(free, v > 0.0 ? max(jump.x, jump.y / grows) : jump.x);
+    jump = min(jump, float2(around.y, a.after / most));
+    // where it stretches without end the value drops to nothing far from the shape. Out there it is what is left to its box
+    float far = around_all(r, s, l);
+    if (far > 0.0) { v = max(v, far); free = max(free, far); jump.y = max(jump.y, far); }
+    return sure(v, v < 0.0 ? -free : free, grows, jump.x, jump.y);
+}
+
+// Changes of the value in hand. ---------------------------------------------------------------------------------------------------------
+
+float height_at(Recipe* r, uint first, uint i) { return r.data[first + i / 4][i % 4]; }
+
+float noise(float3 p, int64_t seed)
+{
+    float3 whole = floor(p), f = p - whole, fade = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    int64_t3 at = int64_t3(int(whole.x), int(whole.y), int(whole.z));
+    float all_ = 0.0;
+    for (uint i = 0; i < 8; i++)
+    {
+        uint3 on = uint3((i >> 2) & 1, (i >> 1) & 1, i & 1);
+        float3 part = select(on == 1, fade, 1.0 - fade);
+        int64_t h = ((at.x + int64_t(on.x)) * 73856093ll) ^ ((at.y + int64_t(on.y)) * 19349663ll) ^ ((at.z + int64_t(on.z)) * 83492791ll) ^ (seed * 2654435761ll);
+        h = (h ^ (h >> 13)) * 1274126177ll;
+        h ^= h >> 16;
+        all_ += part.x * part.y * part.z * (float(uint(h & 0xffffffll)) / 16777215.0 * 2.0 - 1.0);
+    }
+    return all_;
+}
+
+// How high a surface is lifted at a place, and how much that can change with the distance at most. Whatever the height is, it lies between
+// `ends`.
+public float lifted(Recipe* r, Step* s, float3 l, out float slope, out float2 ends)
+{
+    uint kind = kind_of(s);
+    float h = 0.0;
+    ends = float2(-1.0, 1.0);
+    if (kind == NOISE)
+    {
+        uint many = min(uint(s.c), 16);
+        int64_t seed = int64_t((uint64_t(asuint(s.e)) << 32) | uint64_t(asuint(s.d)));
+        float size = 1.0, all_ = 0.0;
+        for (uint o = 0; o < many; o++)
+        {
+            h += size * noise(l * (float(1u << o) / s.b), seed + int64_t(17 * o));
+            all_ += size;
+            size *= 0.5;
+        }
+        h /= all_;
+        slope = s.g;
+    }
+    else if (kind == PICTURE)
+    {
+        uint axis = axis_of(s), i = axis == 0 ? 1 : 0, k = axis == 2 ? 1 : 2, first = uint(s.c), w = uint(s.d), high = uint(s.e);
+        float2 on = saturate(float2(l[i], l[k]) / s.b + 0.5) * float2(w - 1, high - 1);
+        uint2 at = min(uint2(on), uint2(w, high) - 2);
+        float2 f = on - float2(at);
+        uint n = at.y * w + at.x;
+        h = lerp(lerp(height_at(r, first, n), height_at(r, first, n + 1), f.x), lerp(height_at(r, first, n + w), height_at(r, first, n + w + 1), f.x), f.y);
+        slope = s.g;
+        ends = float2(0.0, 1.0);
+    }
+    else
+    {
+        l /= s.b;
+        slope = 6.28318530718 * abs(s.a) / s.b;
+        if (kind == KNURL)
+        {
+            h = min(abs(turned(0.5 * (l.x + l.z)).x), abs(turned(0.5 * (l.y - l.z)).x)) * 2.0 - 1.0;
+            slope *= 1.41422;
+        }
+        else if (kind == RIPPLES) h = turned(l.z).x;
+        else h = turned(l.x).x * turned(l.y).x * turned(l.z).x;
+    }
+    ends *= s.a;
+    ends = float2(min(ends.x, ends.y), max(ends.x, ends.y));
+    return h * s.a;
+}
+
+// How much smaller a value is made after its surface was lifted.
+public float slowed(Step* s)
+{
+    uint kind = kind_of(s);
+    return (kind == NOISE || kind == PICTURE) && s.a != 0.0 ? s.f : 1.0;
+}
+
+float changed(Recipe* r, Step* s, float3 p, float v)
+{
+    uint kind = kind_of(s);
+    if (kind == SHELL) return abs(v) - s.a;
+    if (kind == OFFSET) return v - s.a;
+    solids += uint(s.cost);
+    float slope;
+    float2 ends;
+    return (v - lifted(r, s, own(s, p), slope, ends)) / slowed(s);
+}
+
+public Value changed(Recipe* r, Step* s, float3 p, Value a)
+{
+    uint kind = kind_of(s);
+    if (kind == SHELL) return sure(abs(a.v) - s.a, 0.0, a.grows, a.jump, max(a.after, 0.0) - s.a);
+    if (kind == OFFSET) return sure(a.v - s.a, 0.0, a.grows, a.jump, a.after - s.a);
+    solids += uint(s.cost);
+    float slope;
+    float2 ends;
+    float h = lifted(r, s, own(s, p), slope, ends), by = slowed(s);
+    return sure((a.v - h) / by, 0.0, (a.grows + slope) / by, a.jump, (a.after - ends.y) / by);
+}
+
+// Going through a list. -----------------------------------------------------------------------------------------------------------------
+
+// The value of a list that is SIMPLE. It puts nothing aside, and so needs no memory beside the card's registers.
+Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
+{
+    Value now = plain(FAR, 1.0);
+    owner = 0;
+    for (uint k = 0; k < many; k++)
+    {
+        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30;
+        if (as_ == TURN) { now = opposite(now); continue; }
+        Step* s = r.steps + i;
+        uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
+        Value one = plain(solid<false>(r, s, p), steep(kind_of(s)));
+        bool takes = true;
+        if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
+        else if (seam_of(s) != SHARP) now = joined(s, how, now, one, takes);
+        else
+        {
+            if (how == SUBTRACT) one = opposite(one);
+            bool adds = how == UNION;
+            takes = adds ? one.v < now.v : one.v > now.v;
+            if (takes) now.v = one.v;
+            now.clear = adds ? min(now.clear, one.clear) : max(now.clear, one.clear);
+            now.grows = max(now.grows, one.grows);
+        }
+        if (takes) owner = i;
+    }
+    return now;
+}
+
+// The value at `p` from these steps, and the one whose surface is the nearest.
+public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
+{
+    looks++;
+    if ((many & SIMPLE) != 0) return simple(r, first, many & ~SIMPLE, p, owner);
+    Value now = plain(FAR, 1.0), aside[ASIDE] = {};
+    float3 places[FOLDS] = {};
+    uint folds[FOLDS] = {}, owners[ASIDE] = {};
+    uint up = 0, deep = 0;
+    owner = 0;
+    for (uint k = 0; k < many; k++)
+    {
+        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30;
+        if (as_ == TURN) { now = opposite(now); continue; }
+        Step* s = r.steps + i;
+        uint kind = kind_of(s), how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
+        if (kind <= JOIN)
+        {
+            Value one = now, two;
+            uint other = i;
+            bool swaps = false;
+            if (kind == JOIN)
+            {
+                up--;
+                two = aside[min(up, ASIDE - 1)];
+                other = owners[min(up, ASIDE - 1)];
+                swaps = (s.bits & SWAPPED) == 0;
+            }
+            else two = plain(solid<true>(r, s, p), steep(kind));
+            if (how == BEGINS)
+            {
+                if (k > 0 && up < ASIDE) { aside[up] = now; owners[up] = owner; }
+                up++;
+                now = as_ == OPPOSITE ? opposite(two) : two;
+                owner = i;
+                continue;
+            }
+            if (swaps) { one = two; two = now; }
+            bool takes;
+            now = joined(s, how, one, two, takes);
+            if (takes != swaps) owner = other;
+        }
+        else if (kind < MIRROR)
+            now = changed(r, s, p, now);
+        else if (kind != BACK)
+        {
+            places[min(deep, FOLDS - 1)] = p;
+            folds[min(deep, FOLDS - 1)] = i;
+            deep++;
+            p = unfolded(r, s, own(s, p));
+        }
+        else
+        {
+            deep--;
+            Step* fold = r.steps + folds[min(deep, FOLDS - 1)];
+            float3 before = places[min(deep, FOLDS - 1)];
+            now = out_of(r, fold, own(fold, before), p, now);
+            p = before;
+        }
+    }
+    return now;
+}
+
+// The value alone, close to a place where `value` was asked. Of what decides alone, the lower one of two and the side of a wall, it notes
+// for the first steps which it is, or goes by what was noted: `picks`, of which there are BITS.
+static const uint BITS = 64;
+
+float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, float3 p, bool notes, inout uint64_t picks)
+{
+    const bool SOLIDS = DEEP == 1;
+    looks++;
+    float now = FAR, aside[UP] = {};
+    float3 places[DEEP] = {};
+    uint folds[DEEP] = {};
+    uint up = 0, deep = 0;
+    for (uint k = 0; k < many; k++)
+    {
+        uint word = r.lists[first + k], i = word & NUMBER, as_ = word >> 30;
+        uint64_t bit = 1ull << (k % 64);
+        if (as_ == TURN) { now = -now; continue; }
+        Step* s = r.steps + i;
+        uint kind = kind_of(s), how = as_ == AS_WRITTEN ? how_of(s) : BEGINS, seam = seam_of(s);
+        bool second = k < BITS && (picks & bit) != 0, asks = notes || k >= BITS;
+        if (kind <= JOIN)
+        {
+            float a = now, b;
+            if (!SOLIDS && kind == JOIN)
+            {
+                up--;
+                b = aside[min(up, UP - 1)];
+                if ((s.bits & SWAPPED) == 0) { a = b; b = now; }
+            }
+            else b = solid<DEEP != 1>(r, s, p);
+            if (how == BEGINS)
+            {
+                if (!SOLIDS && k > 0 && up < UP) aside[up] = now;
+                up++;
+                now = as_ == OPPOSITE ? -b : b;
+                continue;
+            }
+            if (how == BETWEEN) { now = (1.0 - s.a) * a + s.a * b - s.b; continue; }
+            if (marks(seam)) { now = marked(seam, s.seam, a, b); continue; }
+            bool flips = how != UNION;
+            if (flips) a = -a;
+            if (how == INTERSECT) b = -b;
+            if (asks) second = b < a;
+            now = seam == SHARP ? (second ? b : a) : seamed(seam, s.seam, s.bits >> 24, a, b, flips);
+            if (flips) now = -now;
+        }
+        else if (SOLIDS) continue;
+        else if (kind < MIRROR)
+        {
+            if (asks) second = now < 0.0;
+            now = kind == SHELL ? (second ? -now : now) - s.a : changed(r, s, p, now);
+        }
+        else if (kind != BACK)
+        {
+            uint d = min(deep++, DEEP - 1);
+            folds[d] = i;
+            places[d] = p;
+            p = unfolded(r, s, own(s, p));
+        }
+        else
+        {
+            uint d = min(--deep, DEEP - 1);
+            Step* fold = r.steps + folds[d];
+            p = places[d];
+            float3 l = own(fold, p);
+            now /= stretch(r, fold, l, off_fold(r, fold, l), 0.0).y;
+        }
+        if (notes && k < BITS && second) picks |= bit;
+    }
+    return now;
+}
+
+// Four places around one, for how a value changes there.
+static const uint AROUND = 4;
+static const float APART = 0.02;
+
+float3 corner_of(uint i) { return float3(i == 0 || i == 3 ? 1 : -1, i == 2 || i == 3 ? 1 : -1, i == 1 || i == 3 ? 1 : -1); }
+
+// `all_`: the sum of these places, each times the value there.
+float3 upward(float3 all_, float3 way)
+{
+    float long_ = length(all_);
+    return long_ > 1.0e-4 && long_ < 1.0e15 ? all_ / long_ : -way;
+}
+
+// Which way the surface faces at `p`: that surface which is the nearest at `p` itself, so at an edge it is never something between two.
+// Where all is the same, as on a sheet without thickness, it faces the eye.
+public float3 facing(Recipe* r, float3 p, float3 way)
+{
+    Place c = place_at(r, p);
+    if (c.many == 0) return -way;
+    uint64_t picks = 0;
+    float3 all_ = 0.0;
+    for (uint i = 0; i <= AROUND; i++)
+    {
+        float3 beside = i == 0 ? 0.0 : corner_of(i - 1);
+        float3 at = p + APART * beside;
+        float v;
+        // a list that is SIMPLE needs next to no memory for it
+        if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks);
+        else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks);
+        all_ += beside * v;
+    }
+    return upward(all_, way);
+}
+
+// Rays. ---------------------------------------------------------------------------------------------------------------------------------
+
+public struct Place { public uint first, many; public float clear; public float3 corner; public float size; };
+
+// The smallest cell a place lies in.
+public Place place_at(Recipe* r, float3 p)
+{
+    float size = r.size;
+    uint3 at = uint3(clamp(int3(floor((p - r.low) / size)), int3(0), int3(r.count) - 1)), blocks = (r.count + 3) / 4, b = at / 4, in_ = at % 4;
+    float3 corner = r.low + size * float3(at);
+    Cell cell = r.cells[64 * (r.block + (b.z * blocks.y + b.y) * blocks.x + b.x) + (in_.z * 4 + in_.y) * 4 + in_.x];
+    for (uint i = 0; i < 2 && cell.many == CUT_UP; i++)
+    {
+        size *= 0.25;
+        in_ = uint3(clamp(int3(floor((p - corner) / size)), int3(0), int3(3)));
+        corner += size * float3(in_);
+        cell = r.cells[64 * cell.first + (in_.z * 4 + in_.y) * 4 + in_.x];
+    }
+    return { cell.first, cell.many, cell.clear, corner, size };
+}
+
+static const float LEAP = 0.05;
+// Less than this is as exact as the numbers are.
+public static const float OUTSIDE = 1.0e-4;
+
+public static const uint PASSED = 0, MET = 1, PAUSED = 2;
+
+// How a march went. PASSED: there is nothing. MET: the surface is at `far`. PAUSED: it used up what it was allowed, there is nothing up
+// to `far`, and it can go on from there.
+public struct Marched { public uint how; public float far; public uint step; };
+
+// Follows a ray from outside to the surface, no farther than `most`: `looks_most` looks at most, and no new one once it worked out so many
+// solids. The ray is `wide` wide where it starts, and gets `cone` wider with each unit; a hit is exact to a small part of that. Each look
+// brings it on by a least length, so a march that goes on often enough always ends. `way` has length 1.
+// `inside`: for a ray that starts inside, to where it comes out. Between two solids that touch, the value says that a surface is there, but
+// there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
+// `asks`, when it is more than 0: nobody knows yet whether it starts inside, and it does when it starts deeper than this.
+public Marched march(Recipe* r, float3 from, float3 way, float begin, float most, float wide, float cone, float asks, inout bool inside, uint looks_most, uint solids_most)
+{
+    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
+    uint before = solids;
+    float3 over = 1.0 / way, high = r.low + r.size * float3(r.count);
+    float3 a = (r.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
+    float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
+    far += 1.0e-3;
+    const float behind = most + 0.01 + 0.1 * (wide + cone * most);
+    if (inside)
+    {
+        far = begin;
+        leave = behind;
+    }
+    // What is worked out is always the value at one place, for one of four reasons, so all of it stands here once: ASKS whether it starts
+    // inside; LOOKS for the surface; NEARS it, where it is next to one; and CHECKS it. Whatever is begun is brought to its end.
+    const uint LOOKS = 0, NEARS = 1, CHECKS = 2, ASKS = 3;
+    uint doing = asks > 0.0 ? ASKS : LOOKS, i = 0, tries = 0, sides = 0, first = 0, many = 0, home = 0, home_many = 0;
+    bool enters = true, jumps = false, leapt = false;
+    float clear = 0.0;                                              // of a cell without steps
+    // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a wall. What a cell says
+    // holds only inside it, so no step leaves it. `last` of the last `step` was surely free.
+    float reach = 1.5, last = 0.0, step = 0.0, old = 0.0, end = 0.0, close = 0.0, free = 0.0, grows = 1.0, on = 0.0, careful = 0.0;
+    float3 at = 0.0, up = 0.0;                                      // of the check
+    float v = 0.0, begun_far = 0.0, begun_step = 0.0, begun_v = 0.0;
+    uint owner = 0, begun_owner = 0;
+    while (doing != LOOKS || (i < looks_most && solids - before < solids_most && far + last - step < leave))
+    {
+        float3 p = doing == CHECKS ? at : doing == ASKS ? from : from + way * far;
+        if (enters)
+        {
+            if (inside && any(p < r.low || p > high)) return { MET, far, 0 };
+            Place c = place_at(r, p);
+            enters = false;
+            first = c.first;
+            many = c.many;
+            clear = c.clear;
+            if (doing == LOOKS)
+            {
+                float3 to = (select(way > 0.0, c.corner + c.size, c.corner) - from) * over;
+                end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
+                step = last = old = 0.0;
+                leapt = false;
+                reach = 1.5;
+                home = first;
+                home_many = many;
+                if (many == 0)
+                {
+                    if (inside && c.clear >= 0.0) return { MET, far, 0 };
+                    far = inside ? end : max(end, far + c.clear - length(p - c.corner - 0.5 * c.size));
+                    i++;
+                    looks++;
+                    enters = true;
+                    continue;
+                }
+            }
+        }
+        if (doing == ASKS && many == 0)
+        {
+            inside = clear < 0.0;
+            if (inside) { far = begin; leave = behind; }
+            doing = LOOKS;
+            enters = true;
+            continue;
+        }
+        if (doing == CHECKS && sides < AROUND) p += APART * corner_of(sides);
+        uint its;
+        Value now = value(r, first, many, p, its);
+        bool goes_on = false;
+        if (doing == ASKS)
+        {
+            inside = now.v < -asks;
+            if (inside) { far = begin; leave = behind; }
+            doing = LOOKS;
+            enters = true;
+            continue;
+        }
+        if (doing == LOOKS)
+        {
+            i++;
+            v = now.v;
+            free = now.clear;
+            close = max(5.0e-4, 0.1 * (wide + cone * far));
+            if (inside)
+            {
+                if (v > OUTSIDE)
+                {
+                    if (!leapt) return { MET, far, its };
+                    careful = far;
+                    leapt = false;
+                    far += last - step;
+                    step = last;
+                    continue;
+                }
+                // Where the value jumps next to nothing is surely free, maybe all the way: see below. Not near a way out, nor a hair
+                // beyond it (`v` above 0), or a thin gap is missed
+                last = max(min(-free, end - far), 0.5 * close);
+                leapt = v < 0.0 && last < LEAP && free > 0.9 * v / now.grows && far >= careful && far + LEAP < end;
+                step = leapt ? LEAP : last;
+                far += step;
+                enters = far >= end;
+                continue;
+            }
+            if (leapt ? v < close : step > last && last + max(free, 0.0) < step)
+            {
+                careful = far;
+                leapt = false;
+                far += last - step;
+                step = last;
+                reach = 1.0;
+                continue;
+            }
+            // coming in steeply, the last half pixel is nearly a straight line: no need to creep along it
+            jumps = free < 0.9 * v / now.grows;
+            goes_on = !(v < close || (v < 5.0 * close && old - v > 0.3 * step));
+            if (!goes_on)
+            {
+                doing = NEARS;
+                tries = 0;
+                owner = its;
+                grows = now.grows;
+                begun_far = far; begun_step = step; begun_v = v; begun_owner = owner;
+            }
+        }
+        else if (doing == NEARS)
+        {
+            // free here and free there, but not all the way between: that may be a thin wall, seen from far away
+            if (abs(now.v) >= abs(v) || (now.v > 0.0 && on > (max(v, 0.0) + now.v) / grows)) { far -= on; tries = 3; }
+            else { step += on; v = now.v; owner = its; tries++; }
+        }
+        else if (sides < AROUND)
+        {
+            up += corner_of(sides) * now.v;
+            if (++sides < AROUND) continue;
+            // down the slope a real surface comes nearer with every step
+            at -= upward(up, way) * v;
+            enters = true;
+            continue;
+        }
+        else
+        {
+            goes_on = many == 0 || now.v > 0.5 * v;
+            v = now.v;
+            tries++;
+            sides = 0;
+            up = 0.0;
+        }
+        if (doing == NEARS)
+        {
+            if (tries < 3 && abs(v) > 1.0e-3 && old > v)
+            {
+                on = clamp(v * step / (old - v), -step, 5.0 * close);
+                far += on;
+                continue;
+            }
+            if (v > close)
+            {
+                // back over a place where the value jumps
+                far = begun_far; step = begun_step; v = begun_v; owner = begun_owner;
+                goes_on = true;
+            }
+            else
+            {
+                // Whether the surface is as near as the value says. Inside of a cut it may not be: where the cutter ends in the open, the
+                // value is how far that end is, and holes seen from far away would close.
+                begun_v = v;
+                doing = CHECKS;
+                at = from + way * far;
+                up = 0.0;
+                tries = sides = 0;
+            }
+        }
+        if (doing == CHECKS && !goes_on)
+        {
+            if (v <= 1.0e-3 || tries >= 4) return { far < leave ? MET : PASSED, far, owner };
+            continue;
+        }
+        if (doing != LOOKS)
+        {
+            // on along it as before
+            doing = LOOKS;
+            v = begun_v;
+            first = home;
+            many = home_many;
+            free = max(free, 1.0e-3);
+        }
+        free = max(free, 2.0e-4);
+        old = v;
+        last = free;
+        if (far + free >= end) { far = end; step = last = 0.0; enters = true; continue; }
+        // Beside a place where the value jumps next to nothing is surely free, all along it. There a step is as long as may be missed, and
+        // goes back when the surface was in it
+        leapt = jumps && free < LEAP && far >= careful && far + LEAP < end;
+        step = leapt ? LEAP : far + free * reach < end ? free * reach : free;
+        far += step;
+    }
+    // the last step may have reached farther than was free, and nobody looked there yet
+    far += last - step;
+    return { far < leave ? PAUSED : PASSED, far, 0 };
+}

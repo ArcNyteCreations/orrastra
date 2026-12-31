@@ -41,9 +41,9 @@ impl Inside {
     pub fn view(&mut self, ui: &mut Ui, panel: u64, whole: Rect) {
         let parts = self.parts.get();
         self.sooner.drawn(&parts);
-        let gives_up = self.is_picking() || self.hand.zooms && ui.pressed(Button::Right);
-        if self.hand.zooms && (ui.key("Escape") || ui.pressed(Button::Right)) {
-            (self.hand.zooms, self.picking.start) = (false, None);
+        let gives_up = self.is_picking() || self.hand.boxes.is_some() && ui.pressed(Button::Right);
+        if self.hand.boxes.is_some() && (ui.key("Escape") || ui.pressed(Button::Right)) {
+            (self.hand.boxes, self.picking.start) = (None, None);
         }
         let mut views = self.look.views_of(panel);
         let areas = split(whole, views.len());
@@ -85,12 +85,14 @@ impl Inside {
         menu: bool,
     ) {
         let asked: Vec<usize> = views.iter().map(|(i, _)| *i).collect();
-        ui.within(whole, |ui| {
+        let floats = ui.within(whole, |ui| {
             // words stay readable over bright things
             let top = ui.px(rect(whole.x, whole.y, whole.w, 90.0));
             ui.quad(Quad::plain(top, t::APP.thin(0.75)).fade(t::APP.thin(0.0)));
+            let floats = ui.here();
             // these buttons lie over the views, so they come before the mouse in them
             self.header(ui, whole);
+            floats
         });
         let at = self.look.at;
         for (i, area) in views.iter().filter(|(i, _)| *i == at) {
@@ -115,7 +117,13 @@ impl Inside {
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
                 }
-                self.run_tool(ui, Some(*area));
+                self.run_tool(ui, Some((*area, parts)));
+                if !dragged && self.places(ui, *area, &touch, parts) {
+                    return;
+                }
+                if !dragged && self.gizmo(ui, *area, &touch, parts) {
+                    return;
+                }
                 let asks = touch.pressed && ui.pressed(Button::Right);
                 let asks = asks || touch.hover && (ui.key("ContextMenu") || ui.key("Shift+F10"));
                 if asks && menu && !dragged && self.dropper.is_none() {
@@ -139,22 +147,25 @@ impl Inside {
             let camera = self.drawn_from(ui, i);
             let c = &camera;
             let eye = eye_of(c);
-            ui.within(*area, |ui| {
+            if i != self.look.at {
+                ui.within(*area, |ui| self.view_buttons(ui, i, *area, top_of(whole, *area)));
+            }
+            let lies_in_it = |ui: &mut Ui| {
                 self.camera_frame(ui, i, *area);
+                self.snap_marks(ui, i, *area, c, eye.grid());
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
-                if i != self.look.at {
-                    self.view_buttons(ui, i, *area, top_of(whole, *area));
-                }
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
                 if i == self.look.at {
+                    self.gizmo_marks(ui, *area, c, parts);
                     self.tool_marks(ui, *area, c);
                     self.pressed_keys(ui, *area);
                 }
                 if views.len() > 1 && i == self.look.at {
                     ui.framed(*area, Color::NONE, t::AMBER.thin(0.6), 0.0);
                 }
-            });
+            };
+            ui.within(*area, |ui| ui.beneath(floats, lies_in_it));
             let (parts, hidden) = self.drawn_in(i, parts);
             let look = &self.look.views[i];
             let shown = Shown {
@@ -169,7 +180,8 @@ impl Inside {
                     .filter(|h| i == self.look.at && !self.is_picked.contains(h)),
                 eye,
                 colors: look.shading == Shading::Color,
-                grid: look.grid && look.overlays,
+                // the grid of the work plane is in its place
+                grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
                 xray: look.xray.then_some(look.clear as f32),
             };
@@ -186,13 +198,14 @@ impl Inside {
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),
             ("toggle_grid", "grid"),
+            ("toggle_snap", "magnet"),
         ] {
             let r = bar.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
         // in what is left; they fold up when that is little
         let menus = [
-            "View", "Navigate", "Overlays", "Select", "Tools", "Add", "Object", "Camera",
+            "View", "Navigate", "Overlays", "Select", "Tools", "Snap", "Add", "Object", "Camera",
         ];
         self.menus(ui, &mut bar, &menus);
     }

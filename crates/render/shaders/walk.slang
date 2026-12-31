@@ -3,13 +3,18 @@
 // work: all it has to keep is one number and how far a march came. Both only ever grow, so every ray comes to its end, whatever the scene
 // is like. Rays that are too much for one go take this way, and every ray does on a card without ray hardware.
 module walk;
-import field;
+import recipe;
 import cost;
 import paths;
 import shapes;
 import material;
 import subject;
 import forms;
+import plain;
+
+// Boxes in triangles, lines or dots that are looked at in one go.
+public static const uint PLAIN_BOXES = 256;
+static const uint LEAST_NUMBER = 0x00800000;
 
 public interface IWalk
 {
@@ -17,19 +22,12 @@ public interface IWalk
     public static bool meet(Subject* s, Asked a, out Met met, out Stand stand);
 }
 
-// The nearer one is met, and of two at the same place the first: then the order they are found in changes nothing.
-public bool is_nearer(float far, uint thing, Met than) { return far < than.far || (far == than.far && thing < than.thing); }
-
 uint page_of(Shapes* s, uint thing)
 {
     uint page = 0;
     while (page + 1 < s.pages_many && s.pages[page + 1].first_thing <= thing) page++;
     return page;
 }
-
-// A shadow's way: it ends at the first solid thing that is found. Where there is none, the nearest of those that let light through is met.
-// So how far a walk looks doesn't get less with what is met, as it does for other rays.
-public float looks_to(Asked a, Met met) { return a.any ? a.far : met.far; }
 
 // Goes on with a walk, past so many boxes at most and until it cost so much (`spent`). True once it is done.
 public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, uint boxes_most, uint solids_most)
@@ -46,7 +44,15 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(min(x.x, min(x.y, x.z)), looks_to(a, met));
         bool outside = enter > leave + 1.0e-6 * abs(leave);
         if (!outside && node.thing == NONE) { stand.at++; continue; }
-        if (!outside)
+        if (!outside && is_plain(s.forms[thing_at(s, node.thing, a.time).form].kind))
+        {
+            // where it stands in there is a number of a box, kept as the bits of a plain number above 0
+            uint at = stand.reached == 0.0 ? 0 : asuint(stand.reached) - LEAST_NUMBER;
+            bool done = meet_plain(subject, page_of(s, node.thing), node.thing, a, met, at, PLAIN_BOXES);
+            if (ends_at(subject, a, met)) return true;
+            if (!done) { stand.reached = asfloat(at + LEAST_NUMBER); continue; }
+        }
+        else if (!outside)
         {
             Marched m = meet_thing(s, node.thing, a, looks_to(a, met), stand.reached, MARCH_LOOKS, MARCH_SOLIDS);
             if (m.how == MET)

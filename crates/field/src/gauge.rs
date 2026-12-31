@@ -26,7 +26,7 @@ pub use routes::Gone;
 pub(crate) use routes::Route;
 
 type P3 = [f64; 3];
-type Box3 = [P3; 2];
+pub(crate) type Box3 = [P3; 2];
 
 /// Farther than anything is.
 const FAR: f64 = 1e6;
@@ -37,10 +37,12 @@ const MOST: u32 = 1 << 22;
 #[derive(Debug)]
 pub struct Gauge {
     shape: Arc<Shape>,
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
+    /// Around each node that is a shape: [`Gauge::bounds`] with what seams add past it, [`Gauge::hold`] and [`Gauge::bounds`] of it.
+    pub(crate) boxes: Vec<[Box3; 3]>,
     /// How many use each.
     users: Vec<u32>,
-    root: usize,
+    pub(crate) root: usize,
     leaves: Vec<Arc<str>>,
     /// The node of each.
     places: Vec<u32>,
@@ -118,7 +120,7 @@ pub struct Found {
 }
 
 #[derive(Debug)]
-enum Node {
+pub(crate) enum Node {
     Nothing,
     Leaf(u32, Box<Leaf>),
     Placed(Spot, usize),
@@ -145,7 +147,7 @@ enum Node {
 
 /// A box that holds all of a node, and how fast the value grows outside of it with the distance to it, at least.
 #[derive(Clone, Copy, Debug)]
-struct Around {
+pub(crate) struct Around {
     low: V3,
     high: V3,
     grows: f64,
@@ -164,8 +166,8 @@ impl Around {
 }
 
 #[derive(Debug, Default)]
-struct Group {
-    items: Vec<Item>,
+pub(crate) struct Group {
+    pub items: Vec<Item>,
     /// Those that grow at all, to be found by their boxes.
     tree: Tree,
     sorted: Vec<u32>,
@@ -174,16 +176,16 @@ struct Group {
 }
 
 #[derive(Debug)]
-struct Item {
-    node: usize,
-    spot: Option<Copied>,
+pub(crate) struct Item {
+    pub node: usize,
+    pub spot: Option<Copied>,
     around: Around,
 }
 
 /// Where a copy is.
 #[derive(Clone, Copy, Debug)]
-struct Copied {
-    at: Spot,
+pub(crate) struct Copied {
+    pub at: Spot,
     /// As it goes into [`Owner::copy`].
     copy: u64,
     /// The step in [`Gauge::copied`], and which of its copies.
@@ -192,10 +194,10 @@ struct Copied {
 }
 
 #[derive(Debug)]
-struct Joined {
-    how: Operation,
-    seam: Seam,
-    node: usize,
+pub(crate) struct Joined {
+    pub how: Operation,
+    pub seam: Seam,
+    pub node: usize,
     around: Around,
 }
 
@@ -259,7 +261,12 @@ fn round_both([a, b]: Box3, [c, d]: Box3) -> Box3 {
     ]
 }
 
-fn grown([low, high]: Box3, by: f64) -> Box3 {
+fn with_room([low, high]: Box3) -> Box3 {
+    let long = (0..3).fold(f64::NEG_INFINITY, |a, i| a.max(high[i] - low[i]));
+    grown([low, high], 0.01 * long)
+}
+
+pub(crate) fn grown([low, high]: Box3, by: f64) -> Box3 {
     [low.map(|x| x - by), high.map(|x| x + by)]
 }
 
@@ -276,6 +283,7 @@ impl Gauge {
         let mut gauge = Gauge {
             shape: shape.clone(),
             nodes: vec![],
+            boxes: vec![],
             users: vec![],
             root: 0,
             leaves: vec![],
@@ -306,6 +314,9 @@ impl Gauge {
         for shape in order {
             let of = |s: &Arc<Shape>| (known[&key(s)], used[&key(s)] == 1);
             let made = gauge.add(shape, &of);
+            gauge.boxes.resize(gauge.nodes.len(), [EMPTY; 3]);
+            let bounds = with_room(made.said);
+            gauge.boxes[made.node] = [round_both(bounds, made.seams), made.hold, bounds];
             known.insert(key(shape), made);
         }
         let Known {
@@ -358,9 +369,7 @@ impl Gauge {
 
     /// A box around it with a little room, as the old app gives it.
     pub fn bounds(&self) -> Box3 {
-        let [low, high] = self.said;
-        let long = (0..3).fold(f64::NEG_INFINITY, |a, i| a.max(high[i] - low[i]));
-        grown(self.said, 0.01 * long)
+        with_room(self.said)
     }
 
     /// [`Gauge::bounds`], larger where the surface is past it: a seam that bulges, or something bent and then made thicker. For
@@ -585,8 +594,15 @@ impl Gauge {
         }
         let sharp = seam.kind == SeamKind::Sharp || seam.size <= 0.0;
         let r = if sharp { 0.0 } else { seam.size };
-        let near = a.near.min(b.near);
-        let (far, farthest) = (larger(a.far, b.far), a.farthest.max(b.farthest));
+        let mut near = a.near.min(b.near);
+        let (mut far, mut farthest) = (larger(a.far, b.far), a.farthest.max(b.farthest));
+        if how == Operation::Intersect && !marks {
+            // what is cut out of a lattice moves out no farther than what cut it: it stays in both
+            let is_in = |a: &Known, b: &Known| common(a.hold, b.hold) == a.hold && common(a.seams, b.seams) == a.seams;
+            if let Some((one, _)) = [(&a, &b), (&b, &a)].iter().find(|(a, b)| is_in(a, b)) {
+                (near, far, farthest) = (one.near, one.far, one.farthest);
+            }
+        }
         let pad = r * match seam.kind {
             SeamKind::Sharp => 0.0,
             SeamKind::Round => 1.0 - std::f64::consts::FRAC_1_SQRT_2,
@@ -943,7 +959,7 @@ impl Node {
         }
     }
 
-    fn from(&self, each: &mut dyn FnMut(usize)) {
+    pub fn from(&self, each: &mut dyn FnMut(usize)) {
         match self {
             Node::Nothing | Node::Leaf(..) => {}
             Node::Placed(_, a)

@@ -25,6 +25,7 @@ pub mod outside;
 mod piece;
 mod places;
 mod recipes;
+mod renders;
 mod scene;
 mod stamp;
 mod steps;
@@ -47,8 +48,8 @@ pub use ids::{Ids, is_id, new_id};
 pub use kinds::{Kind, NodeKind, Range, Setting, Socket, kind, kinds, read_setting};
 pub use materials::{MODELS, Material, material_setting, material_settings};
 pub use matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, after, back, flipped, lengths, neat, stretch_of, stretched, turned,
-    volume,
+    Matrix, Order, Rotation, STILL, Turn, V3, after, back, flipped, lengths, minus, neat, plus, sized, stretch_of,
+    stretched, turned, unit, volume, way,
 };
 pub use matter::{MATTER, Matter, matter};
 pub use motion::{curve_shape, held_frame, motion, still_frames};
@@ -56,6 +57,7 @@ pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, o
 pub use piece::ON_CANVAS;
 pub use piece::replace_names;
 pub use places::{Moment, Places, keep};
+pub use renders::render_settings;
 pub use scene::{FORMAT, Node, OLD_APP, Scene, User, Wire, stem};
 pub use stamp::Stamp;
 pub use table::Table;

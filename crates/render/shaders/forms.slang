@@ -2,30 +2,21 @@
 // How a ray meets each kind of form, and which way that faces there. The same code for the card's ray hardware and for our own tree: both
 // only find the boxes.
 module forms;
-import field;
-import shapes;
+import plain;
 import recipe;
-import round;
+import shapes;
+import recipes;
 
-// One line a kind, here, in `form_depth` and in `form_facing`. `inside`: the ray starts inside and goes to where it comes out.
-Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, bool inside, uint looks_most, uint solids_most)
+// One line a kind that is marched, here and in `form_facing`. The others are in plain.slang. `inside`: the ray starts inside and goes to where
+// it comes out. With `asks` more than 0 nobody
+// knows that yet: it does when it starts deeper than this, and `inside` says so from then on. That is asked here, as it takes the same
+// formulas, and a card's driver takes long for a program that has them twice.
+Marched march_form(Form* f, float3 from, float3 way, float most, float wide, float cone, float asks, inout bool inside, uint looks_most, uint solids_most)
 {
     switch (f.kind)
     {
-        case RECIPE: return march_recipe(f, from, way, most, wide, cone, inside, looks_most, solids_most);
-        case CONE: case TORUS: return march_round(f, from, way, most, wide, cone, inside, looks_most, solids_most);
+        case RECIPE: return march_recipe(f, from, way, most, wide, cone, asks, inside, looks_most, solids_most);
         default: return { PASSED, most, 0 };
-    }
-}
-
-// How deep inside a place is, at least roughly; 0 or below outside.
-float form_depth(Form* f, float3 p)
-{
-    switch (f.kind)
-    {
-        case RECIPE: return recipe_depth(f, p);
-        case CONE: case TORUS: return round_depth(f, p);
-        default: return 0.0;
     }
 }
 
@@ -35,7 +26,6 @@ float3 form_facing(Form* f, float3 p, float3 way)
     switch (f.kind)
     {
         case RECIPE: return recipe_facing(f, p, way);
-        case CONE: case TORUS: return round_facing(f, p);
         default: return -way;
     }
 }
@@ -74,11 +64,11 @@ public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, inout floa
     Inner i = inner(t, f, a);
     float wide = (a.wide + a.grows * i.enter / i.scale) * t.least, grows = a.grows * t.least / i.scale;
     // a ray can only start inside of a thing when it does so inside of its box
-    if (begins && i.enter <= a.near * i.scale) inside = form_depth(f, i.from) > 0.5 * max(1.0e-3, 0.1 * wide);
+    float asks = begins && i.enter <= a.near * i.scale ? 0.5 * max(1.0e-3, 0.1 * wide) : 0.0;
     i.leave = min(i.leave, most * i.scale * 1.000001 + 1.0e-3);
     // the way out may be a little behind the end of its box
-    if (i.enter >= i.leave && !inside) return { PASSED, most, 0 };
-    Marched m = march_form(f, i.from, i.way, i.leave - i.enter, wide, grows, inside, looks_most, solids_most);
+    if (i.enter >= i.leave && !inside && asks == 0.0) return { PASSED, most, 0 };
+    Marched m = march_form(f, i.from, i.way, i.leave - i.enter, wide, grows, asks, inside, looks_most, solids_most);
     m.far = (i.enter + m.far) / i.scale;
     // of two at the same place the first is met, so that one is not too far
     if (m.how == MET && m.far > most) m.how = PASSED;
@@ -104,8 +94,9 @@ public Touched touched(Shapes* s, Asked a, Met m)
 {
     Thing t = thing_at(s, m.thing, a.time);
     Form* f = s.forms + t.form;
-    Inner i = inner(t, f, a);
     Touched o;
+    if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off); return o; }
+    Inner i = inner(t, f, a);
     o.own = i.from + i.way * (m.far * i.scale - i.enter);
     float3 up = form_facing(f, o.own, i.way);
     up = t.back[0] * up.x + t.back[1] * up.y + t.back[2] * up.z;

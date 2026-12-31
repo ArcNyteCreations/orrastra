@@ -63,6 +63,14 @@ wrong way costs a reader more than no name at all.
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
+| landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
+| target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
+| base, `core::Base` | What of the moved thing lands | |
+| axes, `core::Axes` | Which way X, Y and Z go for tools. Commands and Blender call it orientation | The lines through the zero point, `ViewLook::axes` |
+| gizmo | The arrows, squares and rings of a tool over the view | A handle, which is a point, an edge or a face |
+| grip, `tools::Grip` | One arrow, square or ring of the gizmo | `Grip` in `window/grab.rs`, a part of a shape |
+| work plane, `Scene::plane` | Where moves stay and new shapes stand in place of the floor | |
+| course, `field::Course` | An edge from end to end, with its middle or center | |
 | pivot, `core::Pivot` | The point several objects turn and size about | The point a view turns about |
 | hover | What a click would pick now | |
 | region, `view::Region` | A part of the view: what is in a box or a lasso | |
@@ -73,6 +81,8 @@ wrong way costs a reader more than no name at all.
 | asset, `scene::Asset` | A type of node that is made of nodes | |
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
@@ -147,6 +157,8 @@ wrong way costs a reader more than no name at all.
 | patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
+| plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
+| wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |
@@ -244,6 +256,11 @@ wrong way costs a reader more than no name at all.
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
+| `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
+| cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |
+| in `field/shaders`: `Value`, clear, jump | What a shape's value is at a place, with how far around surely nothing is, and how near it changes at once because something bent meets itself |
+| march | Following a ray through one shape, value by value |
+| `render::trials` | Made-up subjects for tests and for measuring a card |
 | `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::OnCard` | The renderer works on a card as long as this is there |

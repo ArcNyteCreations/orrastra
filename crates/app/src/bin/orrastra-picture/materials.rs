@@ -56,7 +56,7 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
     let order = [0, 0, 1, 2, 3, 4, 5, 5, 4, 3, 2, 1, 0, 6];
     for (i, room) in order.into_iter().enumerate() {
         let (name, materials) = &rooms[room];
-        let (subject, view) = closed_room(materials.clone(), BLOCKS)?;
+        let (subject, view) = closed_room(materials.clone(), BLOCKS);
         tracer.begin(&subject, false, &view, size, quality, None)?;
         let row = run(&mut tracer, warm, long)?;
         if i > 0 {

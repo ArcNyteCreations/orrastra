@@ -2,7 +2,7 @@
 //! What rays meet in the made-up subjects, worked out another way: every solid there is a block or a round hole, and a ray is inside of
 //! one along a single stretch.
 
-use orrastra_field::Packed;
+use orrastra_field::StepOnCard;
 use orrastra_render::{Given, Kind, Projection, Subject, View};
 
 type P = [f64; 3];
@@ -30,11 +30,10 @@ fn dot(a: P, b: P) -> f64 {
 impl Exact {
     pub fn of(subject: &Subject) -> Exact {
         let solids = subject.forms.iter().map(|form| {
-            let Kind::Recipe { steps, many, .. } = &form.kind else {
+            let Kind::Recipe(written) = &form.kind else {
                 panic!("only recipes")
             };
-            let steps = &steps[..*many as usize];
-            let one = |s: &Packed| {
+            let one = |s: &StepOnCard| {
                 let bits = s[0][3].to_bits();
                 let v = |r: usize| [s[r][0], s[r][1], s[r][2]].map(f64::from);
                 assert!(bits & 0xff < 2, "only blocks and round holes");
@@ -43,11 +42,11 @@ impl Exact {
                     axes: [v(1), v(2), v(3)],
                     round: bits & 0xff == 1,
                     half: [s[1][3], s[2][3]].map(f64::from),
-                    ends: [s[4][0], s[4][1]].map(f64::from),
-                    cut: bits & 0x100 != 0,
+                    ends: [-s[3][3], s[3][3]].map(f64::from),
+                    cut: bits >> 8 & 7 == 2,
                 }
             };
-            steps.iter().map(one).collect()
+            written.steps.iter().map(one).collect()
         });
         let things = subject.things.iter().map(|t| {
             let turn = t.place.map(|r| [r[0], r[1], r[2]]);

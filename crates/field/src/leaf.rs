@@ -41,14 +41,14 @@ pub(crate) enum Leaf {
 /// What [`Pulled`] says of its outline and ends.
 #[derive(Debug)]
 pub(crate) struct Outlined {
-    outline: Outline,
-    half: [f64; 2],
-    tall: f64,
-    corner: Bend,
-    low: Bend,
-    high: Bend,
-    ends: Ends,
-    wall: f64,
+    pub outline: Outline,
+    pub half: [f64; 2],
+    pub tall: f64,
+    pub corner: Bend,
+    pub low: Bend,
+    pub high: Bend,
+    pub ends: Ends,
+    pub wall: f64,
     names: Vec<Arc<str>>,
     points: Vec<Arc<str>>,
     /// 1 when the points of a drawn outline go round to the left, -1 to the right.
@@ -56,7 +56,7 @@ pub(crate) struct Outlined {
 }
 
 #[derive(Debug)]
-enum Outline {
+pub(crate) enum Outline {
     Box,
     Circle,
     Sides(u32),
@@ -66,15 +66,15 @@ enum Outline {
 /// The piece along an edge.
 #[derive(Debug)]
 pub(crate) struct Along {
-    normals: [P3; 2],
-    from: P3,
-    middle: P3,
+    pub normals: [P3; 2],
+    pub from: P3,
+    pub middle: P3,
     /// Along the edge, into the piece, and across.
-    axes: [P3; 3],
-    half: P3,
-    size: f64,
-    flat: bool,
-    outside: bool,
+    pub axes: [P3; 3],
+    pub half: P3,
+    pub size: f64,
+    pub flat: bool,
+    pub outside: bool,
 }
 
 impl Bend {
@@ -239,6 +239,16 @@ impl Leaf {
             Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => {
                 Some(o.half[0] - if (side - WALL) % 2 == 1 { o.wall } else { 0.0 })
             }
+            _ => None,
+        }
+    }
+
+    /// The middle of a flat side.
+    pub fn middle(&self, side: u32) -> Option<P3> {
+        let end = |tall: f64| [0.0, 0.0, if side == HIGH { tall } else { -tall }];
+        match self {
+            Leaf::Pulled(o) => o.middle(side),
+            Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
             _ => None,
         }
     }
@@ -535,6 +545,37 @@ impl Outlined {
             }
         };
         if (side - WALL) % 2 == 1 { -far - self.wall } else { far }
+    }
+
+    /// The middle of a side. Of an end, the middle of the box around the outline.
+    fn middle(&self, side: u32) -> Option<P3> {
+        let corners: Vec<[f64; 2]> = match &self.outline {
+            Outline::Box => {
+                let [x, y] = self.half;
+                vec![[x, y], [-x, y], [-x, -y], [x, -y]]
+            }
+            Outline::Circle if side >= WALL => return None,
+            Outline::Circle => vec![[0.0; 2]],
+            Outline::Sides(n) => (0..(*n).max(3))
+                .map(|i| {
+                    let (sin, cos) = libm::sincos(std::f64::consts::TAU * f64::from(i) / f64::from((*n).max(3)));
+                    [self.half[0] * sin, self.half[0] * cos]
+                })
+                .collect(),
+            Outline::Drawn(points) => points.clone(),
+        };
+        if side < WALL {
+            let end = |k: usize, f: fn(f64, f64) -> f64| corners.iter().map(|c| c[k]).reduce(f).unwrap_or(0.0);
+            let [x, y] = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
+            return Some([x, y, if side == HIGH { self.tall } else { -self.tall }]);
+        }
+        let i = ((side - WALL) / 2) as usize;
+        if matches!(self.outline, Outline::Box) {
+            let [x, y] = self.half;
+            return Some([[x, 0.0, 0.0], [-x, 0.0, 0.0], [0.0, y, 0.0], [0.0, -y, 0.0]][i]);
+        }
+        let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+        Some([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.0])
     }
 
     /// As [`Pulled::side`] reads it. The inside of a wall says so.

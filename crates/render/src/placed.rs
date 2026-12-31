@@ -5,46 +5,57 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use orrastra_field::{Cells, Packed, V3};
+use orrastra_field::V3;
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
-use crate::material::Material;
+use crate::material::{Material, flags};
 use crate::paths::{
-    Field, FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard,
+    FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, Page, ShapesOnCard, SubjectOnCard, ThingOnCard,
 };
-use crate::programs::First;
+use crate::plain::{PlainThere, Wires};
+use crate::recipes::{RecipeThere, Recipes};
 use crate::subject::{Form, Kind, Rows, Subject};
 use crate::tables::tables;
 use crate::tree::{NONE, Node, Tree};
 
-/// So many bytes at most go to the card in one work, and so many solids are worked out to sort steps into cells.
+/// So many bytes at most go to the card in one work.
 const BYTES: usize = 32 << 20;
-const SOLIDS: u64 = 4 << 20;
 
 /// The kinds of form as shaders/shapes.slang numbers them.
 const RECIPE: u32 = 0;
-const CONE: u32 = 1;
-const TORUS: u32 = 2;
+const TRIANGLES: u32 = 1;
+const LINES: u32 = 2;
+const DOTS: u32 = 3;
 
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
     pub middle: [f64; 3],
     pub bytes: u64,
+    /// How thick lines and dots may get before their boxes are too small. None without any.
+    wires: Option<Wires>,
+    _plain: PlainThere,
     _held: Vec<Buffer>,
+    _recipes: Vec<RecipeThere>,
     _trees: Vec<PlacedTree>,
     _box: Option<BoxTree>,
 }
 
 impl SubjectThere {
-    /// `most` is how many things a page holds.
+    /// Whether it is good for lines this thick.
+    pub fn holds(&self, wires: &Wires) -> bool {
+        self.wires.is_none_or(|w| w.holds(wires))
+    }
+
+    /// `most` is how many things a page holds, and `wires` how thick lines may get.
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
-        first: &First,
+        recipes: &mut Recipes,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
+        wires: Wires,
     ) -> Result<SubjectThere> {
         let mut held = vec![];
         let mut send = |turns: &mut Turns, what: &[u8]| -> Result<u64> {
@@ -54,53 +65,30 @@ impl SubjectThere {
             Ok(at)
         };
 
-        // what each kind needs, all of a kind one after the other: first counted from 0, then from where it came to lie
-        let (mut steps, mut fields, mut rounds, mut cells) = (vec![], vec![], vec![], 0);
-        let place = |form: &Arc<Form>| {
+        let plain = PlainThere::new(card, turns, &subject.forms)?;
+        let written = |form: &Arc<Form>| match &form.kind {
+            Kind::Recipe(written) => Some(written.clone()),
+            _ => None,
+        };
+        let written: Vec<_> = subject.forms.iter().filter_map(written).collect();
+        let there = recipes.ready(card, turns, &written)?;
+        let mut next = there.iter();
+        let place = |(form, plain): (&Arc<Form>, &u64)| {
             let (kind, data) = match &form.kind {
-                Kind::Recipe {
-                    steps: own,
-                    many,
-                    cells: sorted,
-                } => {
-                    fields.push(Field {
-                        steps: steps.len() as u64,
-                        cells,
-                        low: sorted.low,
-                        size: sorted.size,
-                        count: sorted.count,
-                        many: *many,
-                    });
-                    steps.extend_from_slice(bytemuck::cast_slice(own));
-                    cells += sorted.many() * Cells::BYTES;
-                    (RECIPE, fields.len() - 1)
-                }
-                Kind::Cone(one) => (CONE, add(&mut rounds, *one)),
-                Kind::Torus(one) => (TORUS, add(&mut rounds, *one)),
+                Kind::Recipe(_) => (RECIPE, next.next().expect("one for each").address),
+                Kind::Triangles(_) => (TRIANGLES, *plain),
+                Kind::Lines(_) => (LINES, *plain),
+                Kind::Dots(_) => (DOTS, *plain),
             };
             FormOnCard {
                 low: form.low,
                 kind,
                 high: form.high,
                 spare: 0,
-                data: data as u64,
+                data,
             }
         };
-        let mut forms: Vec<FormOnCard> = subject.forms.iter().map(place).collect();
-        let steps = send(turns, &steps)?;
-        let room = Buffer::new(card, cells.max(1), Memory::Card)?;
-        for field in &mut fields {
-            field.steps += steps;
-            field.cells += room.address();
-        }
-        let fields_at = send(turns, bytemuck::cast_slice(&fields))?;
-        let rounds_at = send(turns, bytemuck::cast_slice(&rounds))?;
-        for form in &mut forms {
-            form.data = match form.kind {
-                RECIPE => fields_at + form.data * size_of::<Field>() as u64,
-                _ => rounds_at + form.data * size_of::<Packed>() as u64,
-            };
-        }
+        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain.at).map(place).collect();
         let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
 
         let (mut things, mut boxes, mut placed) = (vec![], vec![], vec![]);
@@ -125,7 +113,22 @@ impl SubjectThere {
                 material: thing.material,
                 id: thing.id,
             });
-            let (around, rows) = box_of(&thing.place, middle, form.low, form.high);
+            let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
+            if form.kind.is_wire() {
+                let thick = wires.most(around);
+                let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
+                let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
+                    (low[k], high[k]) = (low[k] - wider[k], high[k] + wider[k]);
+                    (low, high)
+                });
+                (around, rows) = box_of(&thing.place, middle, low, high);
+            }
+            if plain.trees[thing.form as usize].is_some() {
+                rows = std::array::from_fn(|r| {
+                    let [x, y, z, at] = thing.place[r];
+                    [x, y, z, at - middle[r]].map(|x| x as f32)
+                });
+            }
             boxes.push(around);
             placed.push(rows);
         }
@@ -185,11 +188,20 @@ impl SubjectThere {
                 .context("the graphics card did not finish")?;
             let one = BoxTree::new(card, &mut work)?;
             work.send()?;
+            // as `is_solid` in shaders/material.slang
+            let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS;
+            let solid = |thing: &ThingOnCard| materials[thing.material as usize].flags & open == 0;
             let all: Vec<Placed> = tree
                 .pages
                 .iter()
                 .flat_map(|(run, _)| run.clone().zip(run.clone().map(|i| i - run.start)))
-                .map(|(i, number)| Placed::new(placed[tree.order[i as usize] as usize], number, 0xff, &one))
+                .map(|(i, number)| {
+                    let rows = placed[tree.order[i as usize] as usize];
+                    match &plain.trees[things[i as usize].form as usize] {
+                        Some(triangles) => Placed::triangles(rows, number, 0xff, solid(&things[i as usize]), triangles),
+                        None => Placed::new(rows, number, 0xff, &one),
+                    }
+                })
                 .collect();
             for (run, _) in &tree.pages {
                 let from = sent(
@@ -219,27 +231,6 @@ impl SubjectThere {
         let pages_many = pages.len() as u32;
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
-        // which steps matter in which cell, as many forms in one work as fit
-        let solids = |f: &Field| f.count.iter().map(|c| u64::from(*c)).product::<u64>() * u64::from(f.many);
-        let mut left = &fields[..];
-        while !left.is_empty() {
-            let mut much = 0;
-            let fit = left.iter().take_while(|f| {
-                much += solids(f);
-                much <= SOLIDS
-            });
-            let (now, rest) = left.split_at(fit.count().max(1));
-            let mut work = turns
-                .begin(Duration::MAX)?
-                .context("the graphics card did not finish")?;
-            for field in now {
-                work.compute(&first.sort, field, field.count.map(|c| c.div_ceil(4)));
-            }
-            work.send()?;
-            left = rest;
-        }
-
-        held.push(room);
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -249,22 +240,23 @@ impl SubjectThere {
                     pages: pages_at,
                     pages_many,
                     nodes_many: nodes.len() as u32,
+                    ..Default::default()
                 },
                 materials: materials_at,
                 lights: lights_at,
             },
             middle,
-            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            bytes: plain.bytes()
+                + held.iter().map(Buffer::bytes).sum::<u64>()
+                + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
+            _plain: plain,
             _held: held,
+            _recipes: there,
             _trees: trees,
             _box: one_box,
         })
     }
-}
-
-fn add<T>(all: &mut Vec<T>, one: T) -> usize {
-    all.push(one);
-    all.len() - 1
 }
 
 fn lights(subject: &Subject) -> LightsOnCard {
@@ -281,16 +273,46 @@ fn lights(subject: &Subject) -> LightsOnCard {
 
 /// A new buffer on the card with these bytes, sent there in pieces.
 pub(crate) fn sent(card: &Arc<Card>, turns: &mut Turns, what: &[u8]) -> Result<Buffer> {
-    let to = Buffer::new(card, what.len().max(4) as u64, Memory::Card)?;
-    for (i, piece) in what.chunks(BYTES).enumerate() {
-        let from = Buffer::of(card, piece)?;
+    sent_all(card, turns, &[what])
+}
+
+/// The same with several, one right after the other.
+pub(crate) fn sent_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]]) -> Result<Buffer> {
+    let bytes = all.iter().map(|what| what.len()).sum::<usize>();
+    let to = Buffer::new(card, bytes.max(4) as u64, Memory::Card)?;
+    put_all(card, turns, all, &to)?;
+    Ok(to)
+}
+
+/// Into a buffer that is there, from its beginning on.
+pub(crate) fn put(card: &Arc<Card>, turns: &mut Turns, what: &[u8], to: &Buffer) -> Result<()> {
+    put_all(card, turns, &[what], to)
+}
+
+fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer) -> Result<()> {
+    let bytes = all.iter().map(|what| what.len()).sum::<usize>();
+    let mut all = all.iter().filter(|what| !what.is_empty());
+    let (mut left, mut at): (&[u8], _) = (&[], 0);
+    while at < bytes {
+        // as much as fits one work
+        let (mut from, mut full) = (Buffer::new(card, BYTES.min(bytes - at) as u64, Memory::Write)?, 0);
+        while full < from.bytes() as usize {
+            if left.is_empty() {
+                left = all.next().expect("all together are so many bytes");
+            }
+            let (now, rest) = left.split_at(left.len().min(from.bytes() as usize - full));
+            from.write(full as u64, now);
+            full += now.len();
+            left = rest;
+        }
         let mut work = turns
             .begin(Duration::MAX)?
             .context("the graphics card did not finish")?;
-        work.copy(&from, 0, &to, (i * BYTES) as u64, piece.len() as u64);
+        work.copy(&from, 0, to, at as u64, full as u64);
         work.send()?;
+        at += full;
     }
-    Ok(to)
+    Ok(())
 }
 
 fn unit(v: [f64; 3]) -> [f64; 3] {

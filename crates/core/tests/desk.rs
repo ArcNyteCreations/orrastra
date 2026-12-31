@@ -125,6 +125,28 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
+        ("set_cursor", args([("location", [0.2, 0.0, 1.0].into())])),
+        ("cursor_to_selected", args([])),
+        ("cursor_to_active", args([])),
+        ("cursor_to_grid", args([])),
+        ("selected_to_cursor", args([])),
+        ("selected_together", args([])),
+        ("selected_to_active", args([])),
+        ("selected_to_grid", args([])),
+        ("cursor_to_zero", args([])),
+        (
+            "set_work_plane",
+            args([
+                ("location", [0.0, 0.0, 1.0].into()),
+                ("rotation", [0.0, 30.0, 0.0].into()),
+            ]),
+        ),
+        ("keep_work_plane", args([("name", "Roof".into()), ("new", KEPT.into())])),
+        ("work_plane_to_cursor", args([])),
+        ("work_plane_to_active", args([])),
+        ("use_work_plane", args([("name", "Roof".into())])),
+        ("forget_work_plane", args([("name", "Roof".into())])),
+        ("work_plane_to_floor", args([])),
         ("set_cursor", args([("location", [0.0, 0.0, 1.0].into())])),
         ("origin_to_cursor", args([])),
         ("set_origin", args([("at", [0.0, 0.0, 3.0].into())])),
@@ -340,6 +362,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
         ),
         (
+            "set_render_settings",
+            args([
+                ("spp", 64.into()),
+                ("output", "shot_####.exr".into()),
+                ("region", true.into()),
+            ]),
+        ),
+        ("clear_render_region", args([])),
+        (
             "set_colors",
             args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
         ),
@@ -516,6 +547,7 @@ const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
     r#"{"graph": {"nodes": {"a": {"type": "field_box"}}, "objects": {"a": {"node": "a", "label": "Lid"}}}}"#;
+const KEPT: &str = "~00000000000000000000000ac0";
 const NODE: &str = "~00000000000000000000000abc";
 const COPIES: &str = "~00000000000000000000000abf";
 const OTHER: &str = "~00000000000000000000000abd";
@@ -1384,6 +1416,47 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.close();
 }
 
+/// A turn goes about the middle of what was picked. Done again it goes about the middle of what is picked now, and one about the 3D
+/// cursor goes about that again.
+#[test]
+fn a_turn_done_again_goes_about_what_is_picked_now() {
+    let desk = Desk::open(|| {});
+    for (name, x) in [("Cube", 1.5), ("Cube.001", 0.0), ("Cube.002", 4.0)] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+        desk.run("move", [("by", [x, 0.0, 0.0].into())]);
+    }
+    let pick = |all: &[&str]| {
+        let all = all.iter().map(|n| Value::from(*n)).collect();
+        desk.run("select", [("objects", Value::List(all))]);
+    };
+    let turn = |about: [f64; 3]| {
+        let by = [0.0, 0.0, 90.0].into();
+        desk.run("rotate", [("by", by), ("about", about.into())]);
+    };
+    let turned = |name: &str, times: usize| {
+        let there = until(&desk, |_| {
+            desk.history().done.iter().filter(|s| s.0.starts_with("Rotate")).count() == times
+        });
+        center(&there, name).map(|x| (x * 1e6).round() / 1e6)
+    };
+    pick(&["Cube"]);
+    let z = center(&until(&desk, |s| s.picked.len() == 1), "Cube")[2];
+    turn([1.5, 0.0, z]);
+    pick(&["Cube.001"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.001", 2), [0.0, 0.0, z]);
+    pick(&["Cube.001", "Cube.002"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.002", 3), [2.0, 2.0, z], "about the middle of the two");
+    pick(&["Cube"]);
+    turn([0.0, 0.0, 0.0]);
+    assert_eq!(turned("Cube", 4), [0.0, 1.5, z]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube", 5), [-1.5, 0.0, z], "a point of its own stays");
+    desk.close();
+}
+
 /// Each time a step further back, and forward again. What is gone is said.
 #[test]
 fn what_steps_used_is_picked_again() {
@@ -1482,9 +1555,18 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes.
+            // Unload does once it knows the boxes; and how every type of node is added, which are found as nodes. Scripts of
+            // the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
-                || ["keep_bakes", "select_parts", "set_unloaded", "add_step", "add_object"].contains(&c.id),
+                || [
+                    "keep_bakes",
+                    "select_parts",
+                    "set_unloaded",
+                    "add_step",
+                    "add_object",
+                    "render_final"
+                ]
+                .contains(&c.id),
             "{} has no place on screen",
             c.id
         );
@@ -1729,4 +1811,53 @@ fn points_edges_and_faces_are_picked_with_their_object() {
         assert!(why.contains(says), "{why}");
     }
     desk.close();
+}
+
+/// With Y at 90 degrees one place can be said by many numbers: the one that is turned changes, and no other.
+#[test]
+fn a_gimbal_turn_changes_one_number() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    let one = id(&edit.state, "Cube");
+    let object = || ("object", one.as_ref().into());
+    let was = [10.0, 90.0, 20.0];
+    go(
+        &mut edit,
+        "set_object_param",
+        args([object(), ("param", "rotation".into()), ("value", was.into())]),
+    );
+    go(
+        &mut edit,
+        "rotate",
+        args([("by", [0.0, 0.0, 400.0].into()), ("orientation", "GIMBAL".into())]),
+    );
+    let now = edit
+        .state
+        .scene
+        .objects()
+        .get(&one)
+        .unwrap()
+        .transform()
+        .rotation
+        .degrees()
+        .1;
+    assert_eq!(now, [10.0, 90.0, 420.0]);
+}
+
+/// What another build wrote stays.
+#[test]
+fn kept_planes_in_an_unknown_form_are_not_written_over() {
+    let mut edit = Edit::new(State::default());
+    let roof = Value::List(vec!["Roof".into()].into());
+    edit.scene().set_top("planes", roof.clone());
+    go(
+        &mut edit,
+        "set_work_plane",
+        args([("location", [0.0, 0.0, 2.0].into())]),
+    );
+    let keep = command("keep_work_plane")
+        .unwrap()
+        .ready(&args([("name", "New".into())]));
+    assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
+    assert_eq!(edit.state.scene.top("planes"), Some(&roof));
 }

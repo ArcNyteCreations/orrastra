@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The steps of a render that ask no ray: what each work does, new paths, and the picture.
 import table;
-import field;
 import random;
 import paths;
 import shapes;
@@ -11,13 +10,6 @@ import camera;
 import engine;
 
 [[vk::push_constant]] Told told;
-
-// Which steps of a recipe matter in each of its cells.
-struct Sorts { Field field; };
-[[vk::push_constant]] Sorts sorts;
-
-[shader("compute")] [numthreads(4, 4, 4)]
-void sort(uint3 at : SV_DispatchThreadID) { if (all(at < sorts.field.count)) sort_cell(sorts.field, at); }
 
 uint[3] groups(uint many) { return { (many + 63) / 64, 1, 1 }; }
 
@@ -67,10 +59,10 @@ void make(uint i : SV_DispatchThreadID)
         for (uint k = 0; k < SUMS; k++)
             if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
     }
-    Chance chance = chance_of(pixel, sample, e.seed);
+    Chance chance = chance_at(e, pixel, sample);
     float time = chance.two(0, IN_SHUTTER).x;
     float share;
-    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
+    Asked a = camera_ray(e.view, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
     p.sample_state = sample;

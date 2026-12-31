@@ -3,7 +3,7 @@
 //! here and nowhere else.
 
 mod bring;
-mod cameras;
+pub(crate) mod cameras;
 mod collections;
 mod constraints;
 mod custom;
@@ -23,6 +23,8 @@ mod origins;
 mod panels;
 mod parents;
 mod places;
+mod planes;
+mod renders;
 mod scripts;
 mod select;
 mod settings;
@@ -35,6 +37,7 @@ pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
+pub use planes::kept_planes;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub use select::{count_pattern, saved};
@@ -613,6 +616,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         panels::list(),
         objects::list(),
         places::list(),
+        planes::list(),
         loading::list(),
         origins::list(),
         parents::list(),
@@ -629,6 +633,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         custom::list(),
         settings::list(),
         simulations::list(),
+        renders::list(),
         scripts::list(),
         help::list(),
     ]

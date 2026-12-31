@@ -3,7 +3,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -16,6 +16,7 @@ use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
 use crate::body::Body;
+use crate::engine::Drawn;
 use crate::making::{Making, What, plain, shorter};
 use crate::ray::Ray;
 use crate::surfaces::{Surface, Surfaces};
@@ -52,7 +53,9 @@ pub struct Bodies {
     pub wrong: bool,
     /// Boxes stand for what is lost: what it was called, and where the first one is, in the shape's space in meters.
     pub lost: Vec<(Arc<str>, [f64; 3])>,
-    from: Source,
+    pub(crate) from: Source,
+    /// The same for the picture engine, once it was asked for.
+    pub(crate) drawn: OnceLock<Drawn>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
@@ -107,6 +110,11 @@ pub(crate) enum Look {
 }
 
 impl Placed {
+    /// What it is a mesh of, for a shape that the view draws as one.
+    pub(crate) fn surface(&self) -> Option<&Surface> {
+        self.exact.as_ref().map(|(surface, _)| &**surface)
+    }
+
     /// What is drawn, for geometry.
     pub fn levels(&self) -> Option<&Arc<Levels>> {
         match &self.look {
@@ -176,6 +184,13 @@ pub struct Parts {
     pub of: (u64, Time),
     /// The objects that can be elsewhere at another frame, once another one was asked for.
     movers: Option<Arc<HashSet<Name>>>,
+    /// All that is seen has every change up to this version of the scene, though it may still be older than `of`. A node on show in
+    /// the place of others doesn't change the number, as it does there.
+    pub has: u64,
+    /// The same once there is a mesh of each shape that needs one.
+    pub(crate) comes: u64,
+    /// Where the objects stood lately whose shape is still to come.
+    pub(crate) stood: Arc<HashMap<Name, Stood>>,
     /// Which results and which meshes it was made from.
     from: [u64; 2],
     /// It waits for none of them.
@@ -190,8 +205,37 @@ pub struct Parts {
     pub less: [usize; 2],
     /// Since when an object has changed together with its shape, and the shape is not worked out yet.
     pub waits: Option<Instant>,
+    /// For a render, where other objects can be hidden than in the view and none are unloaded.
+    renders: bool,
     /// It has a shape that its scene does not have yet, see [`Parts::ahead`]: the number that was given for it.
     pub ahead: Option<u64>,
+}
+
+/// Where an object stood in the last versions of the scene, and its origin. A shape that comes late is shown where its object was then.
+#[derive(Clone, Default)]
+pub(crate) struct Stood(Vec<(u64, Matrix, V3)>);
+
+impl Stood {
+    /// So many versions, which is more than nodes lie behind a hand.
+    const MOST: usize = 32;
+
+    fn and(&self, now: (u64, Matrix, V3)) -> Stood {
+        let mut all = self.0.clone();
+        if all.last() != Some(&now) {
+            all.push(now);
+        }
+        all.drain(..all.len().saturating_sub(Stood::MOST));
+        Stood(all)
+    }
+
+    /// None when that isn't known: nobody looked at this version, or it moves by keys.
+    fn at(&self, version: u64) -> Option<(Matrix, V3)> {
+        let one = |mut all: Box<dyn Iterator<Item = &(u64, Matrix, V3)> + '_>| {
+            let (_, place, origin) = *all.next()?;
+            all.all(|o| (o.1, o.2) == (place, origin)).then_some((place, origin))
+        };
+        one(Box::new(self.0.iter())).or_else(|| one(Box::new(self.0.iter().filter(move |o| o.0 == version))))
+    }
 }
 
 /// So long an object that changed together with its shape is shown as it was, and all others with it. Joining, cutting and
@@ -199,10 +243,23 @@ pub struct Parts {
 pub const HOLD: Duration = Duration::from_millis(100);
 
 impl Parts {
+    /// Nothing, to begin with for renders: what comes of it has the objects that show there.
+    pub fn for_renders() -> Parts {
+        Parts {
+            renders: true,
+            ..Parts::default()
+        }
+    }
+
     /// What has to be worked out to draw a scene.
     pub fn wants(scene: &Scene, time: Time) -> Vec<Want> {
-        let nodes: Vec<&Name> = seen(scene, time)
-            .filter(|(_, object)| object.unloaded().is_none())
+        Parts::default().all_wanted(scene, time)
+    }
+
+    /// The same for what comes of this one next.
+    pub fn all_wanted(&self, scene: &Scene, time: Time) -> Vec<Want> {
+        let nodes: Vec<&Name> = seen(scene, time, self.renders)
+            .filter(|(_, object)| self.renders || object.unloaded().is_none())
             .filter_map(|(_, object)| shape_node(scene, object))
             .collect();
         let mut known = HashSet::new();
@@ -253,11 +310,20 @@ impl Parts {
         };
         let (mut waits, mut settled, mut unmeshed) = (false, true, false);
         let mut less = [0; 2];
-        let mut behind = HashSet::new();
+        // the results can be of a newer scene than this one, and where things stand then is of this one
+        let up_to = results.has.min(version);
+        let (mut behind, mut has) = (HashSet::new(), up_to);
         let mut newer_shapes = HashMap::<&Name, Arc<Bodies>>::new();
+        let mut stood = HashMap::new();
+        let mut stands_at = |id: &Name, shown: Option<&Arc<Part>>, place, origin| {
+            // It begins with where the object is shown: it may have moved in versions that nobody looked at.
+            let begins = || Stood(shown.map(|b| (old.has, b.place, b.origin)).into_iter().collect());
+            let before = old.stood.get(id).cloned().unwrap_or_else(begins);
+            stood.insert(id.clone(), before.and((version, place, origin)));
+        };
         let selectable = scene.all_shown("selectable");
         let mut left = old.all.iter().peekable(); // both by id, so nothing has to be looked up
-        let seen = seen(scene, time).map(|(id, object)| {
+        let seen = seen(scene, time, old.renders).map(|(id, object)| {
             while left.next_if(|p| p.object < *id).is_some() {}
             let before = left.next_if(|p| p.object == *id);
             let is_same = |before: &&Arc<Part>| before.alone.as_ref().is_some_and(|was| Arc::ptr_eq(was, object));
@@ -273,7 +339,7 @@ impl Parts {
         let seen: Vec<_> = seen.collect();
         let others = seen.iter().filter(|(.., stand)| stand.is_none());
         let others = others.map(|(id, ..)| (*id).clone()).collect();
-        let mut stands = Stand::all(scene, time, others, &bench.job)?.into_iter();
+        let mut stands = Stand::all(scene, time, others, old.renders, &bench.job)?.into_iter();
         // then an object has the shape it had
         let same_results = goes_on && nothing_new;
         for (i, (id, object, before, stand)) in seen.into_iter().enumerate() {
@@ -320,6 +386,9 @@ impl Parts {
             }) {
                 // none of the results are of this scene yet, so there is nothing to look up
                 settled = false;
+                if old.stood.contains_key(id) {
+                    stands_at(id, Some(before), place, origin);
+                }
                 less[0] += usize::from(before.shape.partly);
                 less[1] += usize::from(before.shape.wrong);
                 shapes.entry(node.clone()).or_insert_with(|| before.shape.clone());
@@ -332,13 +401,22 @@ impl Parts {
                 None => true,
             };
             settled &= !comes;
+            // not of all in a large scene that only wait for a word that they are the same
+            let moves = |before: &Arc<Part>| (before.place, before.origin) != (place, origin);
+            let is_old = outcome.is_none_or(|o| o.old) || old.stood.contains_key(id);
+            if comes && before.is_some_and(|before| is_old || moves(before)) {
+                stands_at(id, before, place, origin);
+            }
             waits |= comes && before.is_some_and(|before| before.node != *node || before.place != place);
             let shape = match shapes.get(node) {
                 Some(shape) => shape.clone(),
                 None => {
                     let Some(from) = outcome.and_then(shape_of) else {
                         // until its own shape is there
-                        behind.extend(comes.then(|| id.clone()));
+                        if comes {
+                            behind.insert(id.clone());
+                            has = has.min(old.has);
+                        }
                         all.extend(before.filter(|_| comes).cloned());
                         continue;
                     };
@@ -369,19 +447,30 @@ impl Parts {
             if shape.waits() && before.is_some() {
                 waits |= before.is_some_and(|before| before.place != place);
                 behind.insert(id.clone());
+                stands_at(id, before, place, origin);
                 // while a hand goes on dragging, each value it was at is shown as soon as it is ready
-                let newer = before.and_then(|before| Some((before, surfaces.since(before.shape.number, node)?)));
-                if let Some((before, from)) = newer.filter(|(before, _)| before.node == *node) {
+                let newer = before.filter(|before| before.node == *node).and_then(|before| {
+                    let ready = surfaces.since(before.shape.number, node)?;
+                    let (place, origin) = ready.stood.get(id)?.at(ready.of)?;
+                    Some((before, ready, place, place.back()?, origin))
+                });
+                if let Some((before, ready, place, back, origin)) = newer {
+                    has = has.min(ready.of);
                     let shape = match newer_shapes.get(node) {
                         Some(shape) => Arc::clone(shape),
-                        None => Arc::new(Bodies::of(from, &mut HashSet::new(), surfaces, bench)?),
+                        None => Arc::new(Bodies::of(&ready.bodies.from, &mut HashSet::new(), surfaces, bench)?),
                     };
                     newer_shapes.insert(node, shape.clone());
                     all.push(Arc::new(Part {
                         shape,
+                        place,
+                        back,
+                        origin,
+                        alone: None,
                         ..Part::clone(before)
                     }));
                 } else {
+                    has = has.min(old.has);
                     all.extend(before.cloned());
                 }
                 continue;
@@ -458,11 +547,15 @@ impl Parts {
                 Some(movers) => movers.clone(),
                 None => old.movers.clone().filter(|_| goes_on),
             },
+            has: has.max(old.has), // nothing goes back
+            comes: up_to,
+            stood: stood.into(),
             from,
             settled,
             behind: behind.into(),
             unmeshed,
             waits: waits.then_some(since),
+            renders: old.renders,
             ahead: None,
         })
     }
@@ -520,10 +613,9 @@ impl Parts {
         self.of == (version, time) && !self.unmeshed
     }
 
-    /// The nodes whose geometry is not ready, and that geometry.
-    pub(crate) fn waiting(&self) -> impl Iterator<Item = (&Name, &Source)> {
-        let all = self.shapes.iter().filter(|(_, shape)| shape.later && shape.waits());
-        all.map(|(node, shape)| (node, &shape.from))
+    /// The nodes of which something is not ready, and what they make.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = (&Name, &Arc<Bodies>)> {
+        self.shapes.iter().filter(|(_, shape)| shape.waits())
     }
 
     fn empty(&self, id: &Name) -> Option<&Empty> {
@@ -607,17 +699,15 @@ impl Parts {
 
     /// The box around some of them, in meters.
     pub fn bounds<'a>(parts: impl Iterator<Item = &'a Arc<Part>>) -> Option<(V3, V3)> {
-        let all = parts.flat_map(|part| part.shape.bodies.iter().map(move |b| (part, b.bounds)));
-        let corners = all.flat_map(|(part, ends)| {
-            (0..8).map(move |k| part.place.point(std::array::from_fn(|i| ends[k >> i & 1][i])))
-        });
-        corners.fold(None, |all: Option<(V3, V3)>, c| {
-            let (low, high) = all.unwrap_or((c, c));
-            Some((
-                std::array::from_fn(|i| low[i].min(c[i])),
-                std::array::from_fn(|i| high[i].max(c[i])),
-            ))
-        })
+        parts
+            .flat_map(|part| part.corners())
+            .fold(None, |all: Option<(V3, V3)>, c| {
+                let (low, high) = all.unwrap_or((c, c));
+                Some((
+                    std::array::from_fn(|i| low[i].min(c[i])),
+                    std::array::from_fn(|i| high[i].max(c[i])),
+                ))
+            })
     }
 }
 
@@ -676,6 +766,12 @@ pub(crate) fn enter(from: V3, way: V3, [near, grow]: [f64; 2], [low, high]: [V3;
 }
 
 impl Part {
+    /// The corners of the boxes around its bodies, turned as it is, in the world.
+    pub fn corners(&self) -> impl Iterator<Item = V3> {
+        let boxes = self.shape.bodies.iter().map(|b| b.bounds);
+        boxes.flat_map(move |ends| (0..8).map(move |k| self.place.point(std::array::from_fn(|i| ends[k >> i & 1][i]))))
+    }
+
     /// What of it a ray may meet, from a point in meters: it goes through its box. Lines and dots beside the ray count too: up to
     /// `slack` meters off where it starts, and so much more for each meter along it.
     pub(crate) fn near(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> impl Iterator<Item = Near<'_>> {
@@ -708,25 +804,28 @@ enum Stand {
 
 impl Stand {
     /// How these are at a moment. In a scene where everything moves this is most of the work of a frame, so it is shared out.
-    fn all(scene: &Scene, time: Time, ids: Vec<Name>, job: &Arc<Job>) -> Result<Vec<Stand>> {
+    fn all(scene: &Scene, time: Time, ids: Vec<Name>, renders: bool, job: &Arc<Job>) -> Result<Vec<Stand>> {
         const AT_ONCE: usize = 256;
         if ids.len() <= AT_ONCE {
-            return Ok(Stand::some(scene, time, &ids));
+            return Ok(Stand::some(scene, time, &ids, renders));
         }
         let (scene, many) = (scene.clone(), ids.len());
         let some = move |i: usize| {
             let ids = ids.chunks(AT_ONCE).nth(i).unwrap_or_default();
-            Ok(Stand::some(&scene, time, ids))
+            Ok(Stand::some(&scene, time, ids, renders))
         };
         Ok(job.share(many.div_ceil(AT_ONCE), some)?.into_iter().flatten().collect())
     }
 
-    fn some(scene: &Scene, time: Time, ids: &[Name]) -> Vec<Stand> {
+    fn some(scene: &Scene, time: Time, ids: &[Name], renders: bool) -> Vec<Stand> {
         let (mut stand, selectable) = (places(scene, time), scene.all_shown("selectable"));
         let one = |id: &Name| {
             let (place, origin) = stand.world_and_origin(id).unwrap_or((Matrix::NONE, [0.0; 3]));
             let object = stand.object(id).unwrap_or_default();
-            if let Some(around) = object.unloaded().filter(|_| shape_node(scene, &object).is_some()) {
+            if let Some(around) = object
+                .unloaded()
+                .filter(|_| !renders && shape_node(scene, &object).is_some())
+            {
                 let [low, high] = around.unwrap_or([[-0.5; 3], [0.5; 3]]);
                 let half = |k: usize| (high[k] - low[k]) / 2.0;
                 let inner = Matrix {
@@ -770,10 +869,19 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// The objects that are not hidden then. By id, which is always the same order.
-fn seen(scene: &Scene, time: Time) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
-    let (all, shown) = (scene.objects().iter(), scene.all_shown("view"));
-    let (now, blinks) = (at(time).object, scene.all_driven(&["view", "viewport"]));
+fn seen(scene: &Scene, time: Time, renders: bool) -> impl Iterator<Item = (&Name, &Arc<Object>)> {
+    let (sight, switches) = if renders {
+        ("render", &["render"][..])
+    } else {
+        ("view", &["view", "viewport"][..])
+    };
+    let (all, shown) = (scene.objects().iter(), scene.all_shown(sight));
+    let (now, blinks) = (at(time).object, scene.all_driven(switches));
+    let only = if renders { scene.renders_only() } else { None };
     all.filter(move |(id, object)| {
+        if only.is_some_and(|only| !only.iter().any(|o| o.text() == Some(id))) {
+            return false;
+        }
         if blinks(object.all()) {
             shown(&now(scene, id, object, time))
         } else {
@@ -840,6 +948,7 @@ impl Bodies {
             wrong: false,
             lost: vec![],
             from: from.clone(),
+            drawn: OnceLock::new(),
             surfaces: vec![],
             later: false,
             number: surfaces.number,

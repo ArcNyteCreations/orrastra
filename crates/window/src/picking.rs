@@ -10,12 +10,14 @@ use anyhow::Result;
 use orrastra_core::{Camera, Job, Outline, SHAPE, Urgency, command};
 use orrastra_field::Kinds;
 use orrastra_scene::{Name, Value};
+use orrastra_tools::TRANSFORM;
 use orrastra_ui::{Button, Face, Id, Item, Rect, Touch, Ui, rect, theme as t};
 use orrastra_view::{Empty, Part, Parts, Region};
 
 use crate::Inside;
 use crate::cameras::camera_of;
 use crate::grab::{Found, Twins};
+use crate::navigate::BoxFor;
 use crate::overlays::{lines_of, shows_empty};
 use crate::view::{eye_of, pointer};
 
@@ -41,6 +43,8 @@ pub(crate) struct Picking {
     /// What is under the pointer, as it was found last, and what is being found.
     under: Option<(Spot, Arc<[Found]>)>,
     finds: Option<(Spot, Receiver<Vec<Found>>)>,
+    /// Where the button went down with nothing else held. A drag from there moves what is picked, when it is on that.
+    pressed: Option<Spot>,
     /// The last plain click, and how many things it went behind the first.
     deep: Option<(Spot, usize)>,
     /// What the list under the pointer shows.
@@ -96,7 +100,7 @@ pub(crate) struct Spot {
 }
 
 impl Spot {
-    fn same_place(&self, o: &Spot) -> bool {
+    pub fn same_place(&self, o: &Spot) -> bool {
         (self.at, self.camera, self.point) == (o.at, o.camera, o.point)
     }
 
@@ -106,6 +110,10 @@ impl Spot {
             && Arc::ptr_eq(&self.parts.empties, &o.parts.empties)
             && Arc::ptr_eq(&self.hidden, &o.hidden)
             && (self.shapes, self.empties, self.kinds) == (o.shapes, o.empties, o.kinds)
+    }
+
+    pub fn is_hidden(&self, object: &Name) -> bool {
+        self.hidden.contains(object)
     }
 
     pub fn counts(&self, part: &Part) -> bool {
@@ -447,6 +455,20 @@ impl Inside {
         }
     }
 
+    /// The tool that a drag in the view begins. Without one in the hand, a drag on what is picked moves it.
+    fn dragged_by(&self) -> Option<&'static str> {
+        match self.look.tool {
+            Some(TRANSFORM) => Some("move"),
+            Some(tool) => Some(tool).filter(|t| *t != SHAPE),
+            None => {
+                // until it is known what was there it is a box
+                let pressed = self.picking.pressed.as_ref()?;
+                let (_, found) = self.picking.under.as_ref().filter(|(spot, _)| spot.same(pressed))?;
+                self.is_picked.contains(&found.first()?.object).then_some("move")
+            }
+        }
+    }
+
     /// What the mouse picks in the view, when no tool runs and nothing moves the view.
     pub(crate) fn pick(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) {
         if ui.ids_of(0, |ui| self.list(ui)) {
@@ -457,13 +479,13 @@ impl Inside {
             && !ui.something_open()
             && self.form.is_none();
         let ends = self.picking.start.is_some() && (ui.pressed(Button::Right) || ui.away);
-        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.zooms;
+        let busy = self.look.tool.is_some() || self.look.outline.is_some() || self.hand.boxes.is_some();
         if ends || free && (busy || self.picking.start.is_some()) && ui.key("Escape") {
-            let nothing = self.picking.start.is_none() && self.look.outline.is_none() && !self.hand.zooms;
+            let nothing = self.picking.start.is_none() && self.look.outline.is_none() && self.hand.boxes.is_none();
             if nothing {
                 self.look.tool = None;
             }
-            (self.look.outline, self.hand.zooms) = (None, false);
+            (self.look.outline, self.hand.boxes) = (None, None);
             self.picking.start = None;
             ui.again(0.0);
             return;
@@ -475,11 +497,30 @@ impl Inside {
         if touch.pressed && ui.held(Button::Left) {
             self.grab.under_hand = self.picking.hover.clone();
             self.picking.start = Some(mouse);
+            let alone = !ui.input.ctrl && !ui.input.shift && self.look.tool.is_none();
+            self.picking.pressed = alone.then(|| self.spot(ui, view, mouse, parts));
+            if let Some(spot) = self.picking.pressed.clone()
+                && !self.picking.under.as_ref().is_some_and(|(known, _)| known.same(&spot))
+            {
+                let asked = spot.clone();
+                let answer = self.work_out(move |_| Ok(spot.under()));
+                self.picking.finds = Some((asked, answer));
+            }
             self.picking.line = vec![mouse];
             self.picking.by_ctrl = ui.input.ctrl && self.look.outline.is_none();
         }
         let Some(start) = self.picking.start else {
-            return self.hover(ui, view, touch, parts);
+            let lit = self.picking.hover.clone();
+            self.hover(ui, view, touch, parts);
+            // the bar and the marks of this picture were made before it was known
+            let same = match (&self.picking.hover, &lit) {
+                (Some(now), Some(lit)) => now.same(lit),
+                (now, lit) => now.is_none() && lit.is_none(),
+            };
+            if !same {
+                ui.again(0.0);
+            }
+            return;
         };
         self.picking.hover = None;
         let line = &mut self.picking.line;
@@ -490,16 +531,16 @@ impl Inside {
         let went = line.iter().any(far);
         let lasso = match self.look.outline {
             Some(outline) => outline == Outline::Lasso,
-            None => self.picking.by_ctrl && !self.hand.zooms,
+            None => self.picking.by_ctrl && self.hand.boxes.is_none(),
         };
-        if went && self.look.outline.is_none() && !self.hand.zooms && self.pulls() {
+        if went && self.look.outline.is_none() && self.hand.boxes.is_none() && self.pulls() {
             self.picking.start = None;
             return;
         }
         if went
-            && !self.hand.zooms
+            && self.hand.boxes.is_none()
             && self.look.outline.is_none()
-            && let Some(tool) = self.look.tool.filter(|t| *t != SHAPE)
+            && let Some(tool) = self.dragged_by()
         {
             self.picking.start = None;
             // what isn't seen stays where it is
@@ -520,7 +561,7 @@ impl Inside {
             ui.framed(area, t::TEXT.thin(0.08), t::TEXT.thin(0.7), 0.0);
         }
         let how = self.how(ui, went);
-        if went && !self.hand.zooms {
+        if went && self.hand.boxes.is_none() {
             let sign = match how {
                 "more" => "+",
                 "less" => "-",
@@ -534,9 +575,11 @@ impl Inside {
             return;
         }
         self.picking.start = None;
-        if std::mem::take(&mut self.hand.zooms) {
-            if went {
-                self.zoom_to(ui, view, area, parts);
+        if let Some(what) = self.hand.boxes.take() {
+            match what {
+                _ if !went => {}
+                BoxFor::Zoom => self.zoom_to(ui, view, area, parts),
+                BoxFor::Region => self.render_region(view, area),
             }
             return;
         }
@@ -598,7 +641,7 @@ impl Inside {
     /// What the bar below says while a box or a lasso is drawn, or about to be.
     pub(crate) fn picking_says(&self) -> Option<&'static str> {
         let went = self.picking.line.len() > 1 && self.picking.start.is_some();
-        if self.hand.zooms || !(went || self.look.outline.is_some()) {
+        if self.hand.boxes.is_some() || !(went || self.look.outline.is_some()) {
             return None;
         }
         Some(match went {

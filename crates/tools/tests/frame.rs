@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Ask, Camera, Command, Desk, Pointer, Run, State, Unseen, Where, command};
-use orrastra_scene::{Kind, Map, Range, STILL, Setting, V3, Value, turned};
+use orrastra_scene::{Kind, Map, Range, Setting, V3, Value, turned};
 use orrastra_tools::{
     Drag, End, Follows, Held, Hold, Input, Let, Lock, Number, Of, Ring, Strip, Told, Tool, Turned, tool,
 };
@@ -81,8 +81,7 @@ fn hold(middle: V3) -> Hold {
     Hold {
         given: [("node".into(), "plate".into())].into_iter().collect(),
         middle,
-        axes: STILL,
-        local: false,
+        ..Hold::default()
     }
 }
 

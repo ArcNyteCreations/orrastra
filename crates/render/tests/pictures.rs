@@ -2,17 +2,19 @@
 //! Whole pictures, on whatever card there is: Mesa's software driver will do.
 
 mod checks;
+#[path = "../../field/tests/dice/mod.rs"]
+mod dice;
 mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
-use orrastra_field::{Join, Outline, Place, Solid};
+use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
-use orrastra_render::trials::{self, block, look, recipe, upright};
+use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Heard, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved, Shown, Subject,
-    Sun, Thing, ToScreen, Tracer, View,
+    Bend, Form, Given, Heard, Kind, Limits, Look, Material, Order, Part, Principled, Projection, Quality, Renderer,
+    Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -43,10 +45,16 @@ fn turn() -> MutexGuard<'static, Option<Stage>> {
 fn stage(turn: &mut Option<Stage>) -> &Stage {
     turn.get_or_insert_with(|| {
         let card = card();
-        let made = [false, true].map(|own_walk| {
+        let one = &|own_walk| {
             let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
             tracer.ready().unwrap();
             tracer
+        };
+        // side by side: the longest program of each keeps one core busy, for over a minute on a slow machine
+        let made = std::thread::scope(|s| {
+            [false, true]
+                .map(|own_walk| s.spawn(move || one(own_walk)))
+                .map(|made| made.join().unwrap())
         });
         Stage { card, made }
     })
@@ -121,7 +129,7 @@ fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
 
 /// Leaves of half a millimeter, 30 m from the point the card counts from. There its numbers are coarse against their size.
 fn small_and_far() -> (Subject, View) {
-    let (mut subject, mut view) = trials::leaves(300).unwrap();
+    let (mut subject, mut view) = trials::leaves(300);
     let off = [29.3, -27.1, 30.4];
     for thing in &mut subject.things {
         thing.place = std::array::from_fn(|r| thing.place[r].map(|x| x * 0.005));
@@ -139,25 +147,20 @@ fn heap() -> (Subject, View) {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 16) % many
     };
-    let form = |half: [f32; 3]| {
-        let mut steps = vec![(block(half), Join::Add)];
-        for k in 0..9_u8 {
-            let middle = [k % 3, k / 3].map(|c| f32::from(c) - 1.0);
-            let hole = Solid {
-                outline: Outline::Circle,
-                half: [0.25 * half[0].min(half[1]), 0.0],
-                low: -900.0,
-                high: 900.0,
-                place: Place::on(
-                    [middle[0] * half[0] * 0.65, middle[1] * half[1] * 0.65, 0.0],
-                    [0.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0],
-                ),
-                ..block([0.0; 3])
-            };
-            steps.push((hole, Join::Cut));
-        }
-        Arc::new(Form::recipe(&recipe(&steps), 12).unwrap().unwrap())
+    let form = |half: [f64; 3]| {
+        let holes = (0..9_u8).map(|k| {
+            let middle = [k % 3, k / 3].map(|c| f64::from(c) - 1.0);
+            let at = [middle[0] * half[0] * 0.65, middle[1] * half[1] * 0.65, 0.0];
+            put(
+                hole(0.25 * half[0].min(half[1]), 450.0),
+                at,
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+            )
+        });
+        let mut forms = Form::all_of(&cut(block(half), holes.collect()));
+        assert_eq!(forms.len(), 1);
+        forms.remove(0).0
     };
     let material = |change: &dyn Fn(&mut Principled)| {
         let mut p = Principled::default();
@@ -230,10 +233,11 @@ fn the_same_picture_whatever_the_works_are_like() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     for (scene, size) in [
-        (trials::yard().unwrap(), [97, 61]),
-        (trials::leaves(300).unwrap(), [64, 48]),
+        (trials::yard(), [97, 61]),
+        (trials::leaves(300), [64, 48]),
         (small_and_far(), [64, 48]),
-        (trials::plates(trials::looks::clear_and_shiny()).unwrap(), [96, 24]),
+        (trials::mixed().unwrap(), [64, 48]),
+        (trials::plates(trials::looks::clear_and_shiny()), [96, 24]),
         (heap(), [48, 32]),
     ] {
         let first = sums(&mut stage.began(SMALL, &scene, size, 5));
@@ -283,11 +287,11 @@ fn every_ray_ends_and_meets_what_is_there() {
     let stage = stage(&mut turn);
     let size = [96, 64];
     for (name, scene) in [
-        ("corridor", trials::corridor().unwrap()),
-        ("low sun", trials::low_sun().unwrap()),
-        ("slots", trials::slots(500).unwrap()),
-        ("leaves", trials::leaves(500).unwrap()),
-        ("yard", trials::yard().unwrap()),
+        ("corridor", trials::corridor()),
+        ("low sun", trials::low_sun()),
+        ("slots", trials::slots(500)),
+        ("leaves", trials::leaves(500)),
+        ("yard", trials::yard()),
     ] {
         let mut first = None;
         for own_walk in [false, true] {
@@ -317,16 +321,106 @@ fn every_ray_ends_and_meets_what_is_there() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// Shapes of all kinds, copies and bent ones among them, are met by our own walk where the ray hardware meets them.
+#[test]
+fn both_ways_of_asking_rays_meet_the_same() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    // an endless one would be all there is to see. Number 13 and some others, laid along a curve and bent once more, take a minute alone
+    let is_small = |shape: &Arc<Shape>| {
+        let [low, high] = Gauge::new(shape).size();
+        (0..3).all(|k| low[k] > -5.0 && high[k] < 5.0)
+    };
+    let shapes: Vec<_> = (100..)
+        .map(|i| dice::Dice(i).recipe(2))
+        .filter(is_small)
+        .take(40)
+        .collect();
+    let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
+    let places: Vec<_> = (0..40).map(|i| (i, upright(at(i), 1.0))).collect();
+    let sun = Sun {
+        to: [0.5, -0.4, 0.8],
+        light: [3.0; 3],
+        wide: 0.5,
+    };
+    let scene = (
+        trials::subject(&shapes, &places, sun),
+        look([5.0, -30.0, 25.0], [0.0; 3], 0.5),
+    );
+    let [one, two] = [false, true].map(|own_walk| {
+        let mut tracer = stage.began(Limits { own_walk, ..SMALL }, &scene, [120, 80], 1);
+        finish(&mut tracer);
+        tracer.given().unwrap()
+    });
+    let mut seen: Vec<_> = one.iter().map(|g| g.thing).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert!(seen.len() > 15, "only {} shapes are in the picture", seen.len());
+    // two programs round differently in the last bit: a hit may be off by as much as a march is exact, and at an edge the next thing met
+    let part = 0.2 * 2.0 * 0.5 / 80.0; // of a pixel, at distance 1
+    let off = one
+        .iter()
+        .zip(&two)
+        .filter(|(a, b)| a.thing != b.thing || (a.depth - b.depth).abs() > part * a.depth);
+    let off = off.count();
+    assert!(off < 5, "{off} pixels meet something else");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Far from the middle of a scene everything looks as it does there.
+#[test]
+fn far_from_the_middle_nothing_changes() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let mut near = None;
+    for far in [0.0, 1e3, 1e5] {
+        let (mut subject, mut view) = trials::yard();
+        for k in 0..2 {
+            subject.things.iter_mut().for_each(|thing| thing.place[k][3] += far);
+            view.at[k] += far;
+        }
+        tracer
+            .begin(&subject, false, &view, [120, 80], quality(2), None)
+            .unwrap();
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        let near = near.get_or_insert_with(|| given.clone());
+        let off = near
+            .iter()
+            .zip(&given)
+            .filter(|(a, b)| a.thing != b.thing || (a.depth - b.depth).abs() > 1e-5 * a.depth);
+        // beside an edge the last bit decides
+        let off = off.count();
+        assert!(off < 5, "{far} m away {off} pixels meet something else");
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// Through every kind of camera each pixel shows what is there, and as much light arrives as the lens lets through.
 #[test]
 fn every_kind_of_camera_shows_what_is_there() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     let size = [64, 48];
-    let (subject, eye) = trials::yard().unwrap();
+    let (subject, eye) = trials::yard();
     let nothing = Subject {
         sky: [1.0; 3],
         ..Default::default()
+    };
+    // a dot far ahead, three pixels wide, and up to three times as tall where pixels are wider than they show
+    let dot = Subject {
+        forms: vec![Arc::new(
+            trials::plain(Kind::Dots, &[([0.0; 3], None)], &[[0]]).unwrap(),
+        )],
+        things: vec![Thing {
+            form: 0,
+            place: upright(std::array::from_fn(|k| eye.at[k] - 9.0 * eye.axes[2][k]), 0.001),
+            material: 0,
+            id: 0,
+        }],
+        materials: vec![Material::plain([0.5; 3])],
+        ..nothing.clone()
     };
     let mut tracer = stage.tracer(SMALL);
     let of = |kind| View { kind, ..eye };
@@ -376,6 +470,12 @@ fn every_kind_of_camera_shows_what_is_there() {
             wrong.len(),
             &wrong[..wrong.len().min(5)]
         );
+        if view.clip[1] > 9.0 && view.shift == [0.0; 2] {
+            tracer.begin(&dot, false, &view, size, quality(1), None).unwrap();
+            finish(&mut tracer);
+            let many = tracer.given().unwrap().iter().filter(|g| g.thing == 0).count();
+            assert!((4..=24).contains(&many), "{view:?} shows a dot in {many} pixels");
+        }
         tracer.begin(&nothing, false, &view, size, quality(1), None).unwrap();
         for (i, got) in light(&mut tracer).into_iter().enumerate() {
             let pixel = [i as u32 % size[0], i as u32 / size[0]];
@@ -389,6 +489,46 @@ fn every_kind_of_camera_shows_what_is_there() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// A part of a picture, and what lies around it, is made of the same paths as in the whole one.
+#[test]
+fn a_part_is_the_same_as_in_the_whole_picture() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (subject, eye) = trials::yard();
+    let made = |size, part| {
+        let mut tracer = stage.tracer(SMALL);
+        let view = View { part, ..eye };
+        tracer.begin(&subject, false, &view, size, quality(4), None).unwrap();
+        (light(&mut tracer), tracer.given().unwrap())
+    };
+    let whole = [64, 48];
+    let (all, given) = made(whole, None);
+    let begin = [20, 11];
+    let (part, part_given) = made([24, 16], Some(Part { whole, begin }));
+    let (around, around_given) = made([74, 56], Some(Part { whole, begin: [-5, -4] }));
+    let mut lit = 0;
+    for y in 0..48usize {
+        for x in 0..64usize {
+            let i = y * 64 + x;
+            let wide = (y + 4) * 74 + x + 5;
+            assert!(
+                around[wide] == all[i] && around_given[wide] == given[i],
+                "{x} {y} with more around"
+            );
+            if (20..44).contains(&x) && (11..27).contains(&y) {
+                let small = (y - 11) * 24 + x - 20;
+                assert!(
+                    part[small] == all[i] && part_given[small] == given[i],
+                    "{x} {y} of the part"
+                );
+                lit += usize::from(all[i] != [0.0; 3]);
+            }
+        }
+    }
+    assert!(lit > 200, "{lit}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// What the camera shows begins at its clip start. Where that lies inside of a solid, the solid is seen from inside, where it ends, and so
 /// is what is nearer than that. It never becomes a cut face, and never a hole.
 #[test]
@@ -396,14 +536,10 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     let size = [64, 48];
-    let (yard, eye) = trials::yard().unwrap();
+    let (yard, eye) = trials::yard();
     // a block of 1 m, whose middle is 5 m away
-    let one = Subject {
-        forms: vec![Arc::new(
-            Form::recipe(&recipe(&[(block([500.0; 3]), Join::Add)]), 12)
-                .unwrap()
-                .unwrap(),
-        )],
+    let one = |form: Arc<Form>| Subject {
+        forms: vec![form],
         things: vec![Thing {
             form: 0,
             place: upright([0.0; 3], 0.001),
@@ -412,6 +548,10 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
         }],
         ..yard.clone()
     };
+    let blocks = [
+        one(Form::all_of(&block([500.0; 3])).remove(0).0),
+        one(Arc::new(block_of_triangles([500.0; 3]))),
+    ];
     let straight = look([5.0, 0.0, 0.0], [0.0; 3], 0.05);
     for own_walk in [false, true] {
         let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
@@ -423,13 +563,15 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
         };
         for (start, thing, depth) in [(4.0, 7, 4.5), (5.0, 7, 5.5), (5.4, 7, 5.5), (6.0, u32::MAX, 0.0)] {
             let clip = [start, 100.0];
-            let all = given(&one, &View { clip, ..straight });
-            let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
-            assert!(
-                off.is_none(),
-                "from {start} m on, own walk {own_walk}: {:?}",
-                off.map(|g| (g.thing, g.depth))
-            );
+            for one in &blocks {
+                let all = given(one, &View { clip, ..straight });
+                let off = all.iter().find(|g| g.thing != thing || (g.depth - depth).abs() > 2e-3);
+                assert!(
+                    off.is_none(),
+                    "from {start} m on, own walk {own_walk}: {:?}",
+                    off.map(|g| (g.thing, g.depth))
+                );
+            }
         }
         // a flat view and one through a lens, among many blocks with holes
         for step in 0..8 {
@@ -454,7 +596,7 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
 fn a_picture_goes_on_on_another_card() {
     let mut turn = turn();
     let stage = stage(&mut turn);
-    let scene = trials::yard().unwrap();
+    let scene = trials::yard();
     let size = [90, 57];
     let whole = sums(&mut stage.began(SMALL, &scene, size, 6));
     let limits = Limits {
@@ -504,7 +646,7 @@ fn what_is_finished_stays_as_it_is() {
         ..SMALL
     };
     let mut tracer = stage.tracer(limits);
-    let (subject, view) = trials::yard().unwrap();
+    let (subject, view) = trials::yard();
     for later in 1..20 {
         tracer
             .begin(&subject, later > 1, &view, [90, 57], quality(6), None)
@@ -526,7 +668,7 @@ fn what_is_finished_stays_as_it_is() {
 fn light_is_neither_lost_nor_made() {
     let mut turn = turn();
     let stage = stage(&mut turn);
-    let (mut subject, view) = trials::yard().unwrap();
+    let (mut subject, view) = trials::yard();
     subject.sun = None;
     subject.sky = [1.0; 3];
     subject
@@ -543,12 +685,12 @@ fn light_is_neither_lost_nor_made() {
     let mean = white.iter().map(|p| p[1]).sum::<f32>() / white.len() as f32;
     assert!((mean - 1.0).abs() < 0.003, "{mean}");
 
-    let floor = recipe(&[(block([500.0, 500.0, 5.0]), orrastra_field::Join::Add)]);
+    let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
     let mut subject = Subject {
-        forms: vec![Arc::new(Form::recipe(&floor, 4).unwrap().unwrap())],
+        forms: vec![floor],
         things: vec![Thing {
             form: 0,
-            place: upright([0.0; 3], 0.1),
+            place: within(&upright([0.0; 3], 0.1), &own[0]),
             material: 0,
             id: 7,
         }],
@@ -599,6 +741,142 @@ fn light_is_neither_lost_nor_made() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// From inside a ball of triangles nothing outside is seen, not between two of them either, on any way that light goes on: no light of
+/// the sky comes in. In all sizes, and far from the middle. From outside, in white, it can't be told from a white sky.
+#[test]
+fn nothing_shines_through_triangles() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    for own_walk in [false, true] {
+        let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
+        for (size, at, smooth, around) in [
+            (1e-3, [0.0; 3], false, 40),
+            (1.0, [1000.0, -2000.0, 30.0], true, 9),
+            (1e-5, [0.3, 0.2, 0.1], true, 40),
+        ] {
+            let subject = Subject {
+                forms: vec![Arc::new(trials::ball(400.0, around, smooth).unwrap())],
+                things: vec![Thing {
+                    form: 0,
+                    place: upright(at, size),
+                    material: 0,
+                    id: 0,
+                }],
+                materials: vec![Material::plain([1.0; 3])],
+                sun: None,
+                sky: [1.0; 3],
+            };
+            let away = |x: f64| [at[0] + x * size, at[1] + 0.3 * x * size, at[2] + 0.1 * x * size];
+            let (inside, outside) = (look(at, away(1.0), 3.0), look(away(1500.0), at, 0.2));
+            let many = Quality {
+                bounces: 40,
+                ..quality(4)
+            };
+            tracer.begin(&subject, false, &inside, [96, 96], many, None).unwrap();
+            let shines = light(&mut tracer).iter().filter(|l| l[0] > 0.0).count();
+            assert_eq!(shines, 0, "{size}, own walk {own_walk}");
+            tracer.begin(&subject, false, &outside, [48, 48], many, None).unwrap();
+            let white = light(&mut tracer);
+            let mean = white.iter().map(|l| l[0]).sum::<f32>() / white.len() as f32;
+            assert!((mean - 1.0).abs() < 1e-3, "{size}, own walk {own_walk}: {mean}");
+        }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A block, from half its sides, made of twelve triangles.
+fn block_of_triangles(half: [f32; 3]) -> Form {
+    let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { -half[k] } else { half[k] });
+    let points: Vec<_> = (0..8).map(|i| (corner(i), None)).collect();
+    let sides = [
+        [0, 2, 1, 3],
+        [4, 5, 6, 7],
+        [0, 1, 4, 5],
+        [2, 6, 3, 7],
+        [0, 4, 2, 6],
+        [1, 3, 5, 7],
+    ];
+    let corners: Vec<_> = sides
+        .iter()
+        .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*c, *b, *d]])
+        .collect();
+    trials::plain(Kind::Triangles, &points, &corners).unwrap()
+}
+
+/// A block of twelve triangles gives the picture of the block itself: its place, its shadow, and the light it hands on.
+#[test]
+fn a_block_of_triangles_looks_like_the_block() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let half = [300.0, 200.0, 250.0];
+    let (mut subject, view) = trials::yard();
+    let size = [120, 80];
+    let forms = [
+        Form::all_of(&block(half)).remove(0).0,
+        Arc::new(block_of_triangles(half.map(|x| x as f32))),
+    ];
+    let look_of = |change: &dyn Fn(&mut Principled)| {
+        let mut p = Principled::default();
+        change(&mut p);
+        Material::new(Look::Principled(p))
+    };
+    // Light goes in on one side and out on another, and a shadow goes through what has holes until it comes to something solid. Right at the
+    // edge of a recipe a ray is as wide as its pixel, so there it can miss the second face: that many pixels, and so much of the light, differ
+    let looks = [
+        ("plain", None, 0.35, 300, 1e-3),
+        (
+            "glass",
+            Some(look_of(&|p| p.transmission_weight = 1.0)),
+            0.35,
+            1500,
+            1e-2,
+        ),
+        ("holes", Some(look_of(&|p| p.alpha = 0.3)), 0.8, 700, 1e-2),
+    ];
+    let mut tracers = [false, true].map(|own_walk| stage.tracer(Limits { own_walk, ..SMALL }));
+    for (name, material, dark, at_edges, much) in looks {
+        if let Some(material) = material {
+            subject.materials.iter_mut().skip(1).for_each(|m| *m = material.clone());
+        }
+        let mut by_hardware: Option<Vec<[f32; 3]>> = None;
+        for tracer in &mut tracers {
+            let mut pictures = vec![];
+            for form in &forms {
+                subject.forms[1] = form.clone();
+                tracer.begin(&subject, false, &view, size, quality(16), None).unwrap();
+                pictures.push((light(tracer), tracer.given().unwrap()));
+            }
+            let [(light, given), (other_light, other_given)] = &pictures[..] else {
+                unreachable!()
+            };
+            // each pixel had the same chances in both, so only at edges a path may go another way
+            let differs = |a: f32, b: f32| (a - b).abs() > 0.02 * (a + b);
+            let many_differ = |light: &[[f32; 3]]| {
+                let both = light.iter().zip(other_light);
+                both.filter(|(a, b)| differs(a[1], b[1])).count()
+            };
+            let off = many_differ(light);
+            let elsewhere =
+                |(a, b): &(&Given, &Given)| a.thing != b.thing || (a.depth - b.depth).abs() > 1e-3 * a.depth;
+            let moved = given.iter().zip(other_given).filter(elsewhere).count();
+            let shade = light.iter().filter(|l| l[1] < dark).count();
+            let all = |l: &[[f32; 3]]| l.iter().map(|l| l[1]).sum::<f32>();
+            let more = all(other_light) / all(light) - 1.0;
+            println!(
+                "{name}: {off} pixels have other light, {more} more in all, {moved} show something else, {shade} are in shade"
+            );
+            assert!(
+                off < at_edges && more.abs() < much && moved < 10 && shade > 100,
+                "{name}"
+            );
+            // and it is the same however triangles are found
+            let own = many_differ(by_hardware.get_or_insert_with(|| other_light.clone()));
+            assert!(own < 10, "{name}: {own} pixels have other light in our own walk");
+        }
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// The same for what light goes through and what it comes off: solid glass, clear and frosted, a sheet with holes, thin panes, metal, and
 /// all of it one behind the other. And the sun is as bright in a mirror as in the sky.
 #[test]
@@ -635,7 +913,7 @@ fn glass_and_mirrors_neither_lose_nor_make_light() {
         holes,
         metal(0.4),
     ];
-    let (mut subject, _) = trials::plates(all).unwrap();
+    let (mut subject, _) = trials::plates(all);
     subject.materials[0] = Material::plain([1.0; 3]);
     subject.sun = None;
     subject.sky = [1.0; 3];
@@ -714,12 +992,7 @@ fn no_material_stops_the_engine() {
         wrong(-1.0e30),
         too_big,
     ];
-    let mut tracer = stage.began(
-        Limits { fixed: None, ..SMALL },
-        &trials::plates(all).unwrap(),
-        [96, 24],
-        4,
-    );
+    let mut tracer = stage.began(Limits { fixed: None, ..SMALL }, &trials::plates(all), [96, 24], 4);
     finish(&mut tracer);
     assert_eq!(tracer.done().bad, 0);
     assert_eq!(stage.card.mistakes(), 0);
@@ -749,7 +1022,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     let size = [64, 48];
-    let thin = recipe(&[(block([400.0, 150.0, 1.0]), orrastra_field::Join::Add)]);
+    let (thin, own) = Form::all_of(&block([400.0, 150.0, 1.0])).remove(0);
     for own_walk in [false, true] {
         let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
         for (tilt, away) in [
@@ -765,10 +1038,10 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
             let place = [[1.0, 0.0, 0.0, 7.0], [0.0, cos, -sin, 3.0], [0.0, sin, cos, 2.0]];
             let scale = |r: [f64; 4]| [r[0] * 1.5e-4, r[1] * 1.5e-4, r[2] * 1.5e-4, r[3]];
             let subject = Subject {
-                forms: vec![Arc::new(Form::recipe(&thin, 12).unwrap().unwrap())],
+                forms: vec![thin.clone()],
                 things: vec![Thing {
                     form: 0,
-                    place: place.map(scale),
+                    place: within(&place.map(scale), &own[0]),
                     material: 0,
                     id: 0,
                 }],
@@ -808,7 +1081,7 @@ fn the_thread_goes_on_when_the_card_is_lost() {
     let _turn = turn();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
-    let scene = trials::yard().unwrap();
+    let scene = trials::yard();
     let size = [90, 57];
     let order = |samples| Order {
         subject: Arc::new(scene.0.clone()),
@@ -1037,7 +1310,7 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let card = card();
     let lent = renderer.use_card(&card);
-    let (subject, mut view) = trials::leaves(50_000).unwrap();
+    let (subject, mut view) = trials::leaves(50_000);
     let mut first_after = |subject: &Arc<Subject>| {
         view.at[0] += 0.01;
         let began = std::time::Instant::now();
@@ -1077,4 +1350,95 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
         "{rested:?} {anew:?}"
     );
     drop(lent);
+}
+
+/// From far away one dot stands for hundreds that lie in its thickness. The cloud is as large as with all of them, and nothing is where
+/// none is.
+#[test]
+fn a_thick_cloud_of_dots_keeps_its_outline() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (many, size) = (10_000, [96, 64]);
+    let (mut subject, _) = trials::rows(vec![trials::cloud(many).unwrap()]);
+    // as it is, and flat along the way it is looked at
+    for flat in [1.0, 0.025] {
+        let mut place = upright([0.0; 3], 0.001);
+        place[0][0] *= flat;
+        // one, and no floor
+        subject.things = vec![Thing {
+            form: 1,
+            place,
+            material: 0,
+            id: 7,
+        }];
+        let half = 0.2;
+        let view = look([4.0, 0.0, 0.0], [0.0; 3], half);
+        let mut tracer = stage.began(SMALL, &(subject.clone(), view), size, 1);
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        // where each lies on the picture, in pixels; it is 1.5 thick each way
+        let dots: Vec<[f64; 2]> = (0..many)
+            .map(|i| {
+                let mut at: [f64; 3] = std::array::from_fn(|k| 0.5 * trials::some(3 * i + k as u32) - 0.25);
+                at[0] *= flat;
+                let at = std::array::from_fn(|k| at[k] - view.at[k]);
+                let on = |k: usize| orrastra_field::dot(at, view.axes[k]);
+                let pixel = f64::from(size[1]) / 2.0 / half / -on(2);
+                [
+                    f64::from(size[0]) / 2.0 + on(0) * pixel,
+                    f64::from(size[1]) / 2.0 - on(1) * pixel,
+                ]
+            })
+            .collect();
+        let (mut ours, mut all) = (0, 0);
+        for (i, given) in given.iter().enumerate() {
+            let [x, y] = [i as u32 % size[0], i as u32 / size[0]].map(|x| f64::from(x) + 0.5);
+            let off = dots.iter().map(|d| (d[0] - x).hypot(d[1] - y)).fold(f64::MAX, f64::min);
+            ours += u32::from(given.thing == 7);
+            all += u32::from(off < 1.5);
+            // a ray goes through any place of its pixel
+            assert!(
+                given.thing != 7 || off < 1.5 + 0.8,
+                "a dot at {x}, {y}, {off} pixels from the next"
+            );
+        }
+        println!("{ours} pixels of {all}");
+        assert!(
+            all > 100 && f64::from(ours) > 0.9 * f64::from(all),
+            "{ours} pixels of {all}, {flat} as deep"
+        );
+    }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Seen from a few millimeters away, the ray hardware's own numbers for how far a triangle is may be rough. Ours count. A pixel may still show the
+/// neighbor of a triangle, at the side they share.
+#[test]
+fn a_tiny_thing_is_as_far_as_it_is() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (mut subject, _) = trials::rows(vec![trials::ball(300.0, 40, false).unwrap()]);
+    // 3 mm wide, and 30 m from where the card counts from
+    subject.things = vec![Thing {
+        form: 1,
+        place: upright([30.0, -21.0, 4.0], 5e-6),
+        material: 0,
+        id: 7,
+    }];
+    let scene = (subject, look([30.006, -20.997, 4.002], [30.0, -21.0, 4.0], 0.3));
+    let depths = [false, true].map(|own_walk| {
+        let mut tracer = stage.began(Limits { own_walk, ..SMALL }, &scene, [96, 64], 1);
+        finish(&mut tracer);
+        let given = tracer.given().unwrap();
+        given.iter().map(|g| g.depth).collect::<Vec<_>>()
+    });
+    let there = depths[0].iter().filter(|d| **d > 0.0).count();
+    let pairs = depths[0].iter().zip(&depths[1]);
+    let off = pairs.filter(|(a, b)| (*a - *b).abs() > 1e-5 * **a).count();
+    println!("{off} of {there}");
+    assert!(
+        there > 1000 && off < 10,
+        "{off} of {there} are elsewhere in our own walk"
+    );
+    assert_eq!(stage.card.mistakes(), 0);
 }

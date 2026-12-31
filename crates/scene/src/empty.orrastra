@@ -57,7 +57,7 @@
     "spectral": false,
     "max_bounces": 8,
     "seed": 0,
-    "output": "renders/shot_####.exr",
+    "output": "renders/{scene}_####.exr",
     "active_camera": "",
     "camera": null,
     "motion_blur": false,

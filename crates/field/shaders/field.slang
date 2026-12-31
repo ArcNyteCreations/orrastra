@@ -2,6 +2,7 @@
 // A recipe on the graphics card: its value at a point, and where a ray meets it. The same rules as src/lib.rs and
 // src/solid.rs, which say what the names mean; tests/card.rs holds the two together.
 module field;
+import solids;
 
 public struct Step
 {
@@ -17,14 +18,13 @@ static const uint CUT = 0x100, FLAT_SEAM = 0x200, FLAT_CORNER = 0x400, FLAT_LOW 
 static const uint DRAWN = 254, TUBE = 255;    // `sides` for these; half_x and half_y are then the first point and how many
 static const uint WORDS = 4;     // Recipe::MOST / 32
 static const float FAR = 1.0e6;
-static const float ROOT = 0.70710678;
 static const float SPILL = 0.2;  // what a cell says holds a little outside it too, up to this share of its side
 
 // The steps that matter in one small cube of space.
 public struct Cell
 {
     uint steps[WORDS];           // a bit for each; none where the cube holds no surface
-    float start;                 // the value before the first of them; with none, how far around its middle there is nothing, below 0 inside
+    float start;                 // the value before the first of them; with none, how far around its middle there is nothing
     float grows;                 // how much faster than the distance the value grows here, at most
 }
 
@@ -34,87 +34,6 @@ public struct Field
     public Cell* cells;
     public float3 low; public float size;      // the corner of the first cell, and the side of each
     public uint3 count; public uint many;      // cells each way, and steps
-}
-
-float both(float a, float b, float r, bool flat_)
-{
-    if (flat_) return max(max(a, b), (a + b + r) * ROOT);
-    return min(max(a, b), -r) + length(max(float2(a, b) + r, 0.0));
-}
-
-// `turn` is the cosine of half a side's angle, worked out on the processor: a card's own sine and arc tangent are off by
-// enough to see.
-float regular(float2 p, uint n, float r, float turn, float round_)
-{
-    float2 half_ = float2(sqrt(1.0 - turn * turn), turn), whole = float2(2.0 * half_.x * half_.y, 1.0 - 2.0 * half_.x * half_.x);
-    float deep = r * turn;
-    round_ = min(round_, deep * 0.999);
-    deep -= round_;
-    float side = deep * half_.x / half_.y;
-    // turned back side by side until the nearest one lies between straight up and the first corner
-    p.x = abs(p.x);
-    for (uint i = 0; i < n / 2 && p.x * whole.y > p.y * whole.x; i++)
-        p = float2(p.x * whole.y - p.y * whole.x, p.x * whole.x + p.y * whole.y);
-    float ahead = dot(p, half_) - deep, across = abs(p.x * half_.y - p.y * half_.x) - side;
-    return (across <= 0.0 ? ahead : length(float2(ahead, across))) - round_;
-}
-
-// From a point to a side of an outline, squared. `e` and `p` are from the side's end.
-float side(float2 p, float2 e)
-{
-    float2 off = p - e * saturate(dot(p, e) / max(dot(e, e), 1.0e-12));
-    return dot(off, off);
-}
-
-bool left(float2 p, float2 e) { return p.x * e.y < p.y * e.x; }
-
-// The same as below from only the sides that matter near p (src/grid.rs). `grid` is where that begins.
-float drawn_near(float2 p, float4* grid)
-{
-    float2 low = grid.xy, size = grid.zw;
-    float n = grid[1].x;
-    float2 on = clamp(p, low, low + size * n);
-    float2 at = clamp(floor((on - low) / size), 0.0, n - 1.0);
-    float4 cell = grid[2 + uint(at.y * n + at.x)];
-    float v = cell.w;
-    if (cell.y > 0.0)
-    {
-        // Which side of the line p is on: the same as the cell's middle, changed by every side crossed on the way there, first
-        // along x and then along y.
-        float2 middle = low + (at + 0.5) * size;
-        bool inside = cell.z < 0.0;
-        float near = 1.0e30;
-        float4* sides = grid + uint(cell.x);
-        for (uint i = 0; i < uint(cell.y); i++)
-        {
-            float2 to = sides[i].xy, from = sides[i].zw, e = from - to;
-            near = min(near, side(on - to, e));
-            bool turn = left(float2(middle.x, on.y) - to, e);
-            if ((to.y > on.y) != (from.y > on.y) && left(on - to, e) != turn) inside = !inside;
-            if ((to.x > middle.x) != (from.x > middle.x) && left(middle - to, e) != turn) inside = !inside;
-        }
-        v = inside ? -sqrt(near) : sqrt(near);
-    }
-    // outside the grid: at least as far as this, for the grid holds all of the outline
-    float out_ = length(p - on);
-    return out_ > 0.0 ? length(float2(out_, max(v, 0.0))) : v;
-}
-
-// A closed line through these points.
-float drawn(float2 p, float4* points, uint many)
-{
-    float near = 1.0e30;
-    bool inside = false;
-    float2 from = points[many - 1].xy;
-    for (uint i = 0; i < many; i++)
-    {
-        float2 to = points[i].xy, e = from - to, w = p - to;
-        near = min(near, side(w, e));
-        // whether a line straight along x crosses this side
-        if ((to.y > p.y) != (from.y > p.y) && left(w, e) == (e.y > 0.0)) inside = !inside;
-        from = to;
-    }
-    return inside ? -sqrt(near) : sqrt(near);
 }
 
 // Round, through these points; the last number of each is the radius there.
@@ -243,7 +162,7 @@ public void sort_cell(Field f, uint3 at)
     }
     bool none = least > 0.0 || most < 0.0;
     for (uint w = 0; w < WORDS; w++) cell.steps[w] = none ? 0 : steps[w];
-    cell.start = !none ? start : most < 0.0 ? min(clear.y, -1.0e-3) : max(clear.y, 0.0);
+    cell.start = none ? clear.y : start;
     cell.grows = grows;
 }
 
@@ -301,7 +220,7 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
         Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
         float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
         float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
-        if (!holds_surface(cell))
+        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
         {
             far = max(end, far + (cell.start - length(p - corner - 0.5 * f.size) - wide * far) / (1.0 + wide));
             continue;
@@ -319,80 +238,31 @@ public float clear_way(Field f, float3 from, float3 way, float wide)
 public bool march_on(Field f, float3 from, float3 way, float begin, float most, float cone, int tries, out Hit hit)
 {
     hit = {};
-    Marched m = march_some<false>(f, from, way, begin, most, 0.0, cone, uint(tries), 0xffffffff);
-    if (m.how != MET) return false;
-    hit.far = m.far;
-    hit.step = m.step;
-    hit.normal = facing(f, from + way * m.far, way);
-    return true;
-}
-
-// Which way the surface faces at a place on it.
-public float3 facing(Field f, float3 p, float3 way) { return slope(f, cell_at(f, p), p, way); }
-
-Cell* cell_at(Field f, float3 p)
-{
-    int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
-    return f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
-}
-
-// Whether the surface is as near as the value says. Inside of a cut it may not be: where the cutter ends in the open, the value is how far
-// that end is, and holes seen from far away would close. Down the slope a real surface comes nearer with every step.
-bool is_there(Field f, Cell* cell, float3 p, float v, float3 way)
-{
-    for (int i = 0; i < 4 && v > 1.0e-3; i++)
-    {
-        p -= slope(f, cell, p, way) * v;
-        cell = cell_at(f, p);
-        uint owner;
-        float next = value(f, cell, p, owner).x;
-        if (next > 0.5 * v) return false;
-        v = next;
-    }
-    return true;
-}
-
-public static const uint PASSED = 0, MET = 1, PAUSED = 2;
-
-// How a march went. PASSED: there is nothing. MET: the surface is at `far`. PAUSED: it used up what it was allowed, there is nothing up
-// to `far`, and it can go on from there.
-public struct Marched { public uint how; public float far; public uint step; };
-
-// Follows a ray like march, for a while: `looks` looks at most, and no new one once it worked out so many `solids`. The ray is `wide`
-// wide where it starts, and gets `cone` wider with each millimeter. Each look brings it on by a least length, so a march that goes on
-// often enough always ends. `SURE`: it looks twice whether the surface is there, and for thin walls. The 3D view goes without that until the picture engine draws
-// it: its program would be half as large again.
-public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
-{
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
-    uint before = solids;
     float3 over = 1.0 / way, high = f.low + f.size * float3(f.count);
     float3 a = (f.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
     float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
     far += 1.0e-3;
-    uint i = 0;
-    while (i < looks_most && solids - before < solids_most && far < leave)
+    for (int i = 0; i < tries && far < leave; i++)
     {
         float3 p = from + way * far;
         int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
         Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
         float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
         float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
-        if (!holds_surface(cell))
+        if (all(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) == 0))
         {
             far = max(end, far + cell.start - length(p - corner - 0.5 * f.size));
-            i++;
-            looks++;
             continue;
         }
         // Steps reach farther than is surely free, and go back when two of them don't touch: many fewer looks along a
         // wall. What a cell says holds only inside it, so no step leaves it.
         float reach = 1.5, last = 0.0, step = 0.0, old = 0.0;
-        for (; i < looks_most && solids - before < solids_most; i++)
+        for (; i < tries; i++)
         {
             uint owner;
             float2 now = value(f, cell, from + way * far, owner);
-            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * (wide + cone * far));
+            float v = now.x, free = max(now.y, v / cell.grows), close = max(5.0e-4, 0.1 * cone * far);
             if (reach > 1.0 && last + max(free, 0.0) < step)
             {
                 far += last - step;
@@ -409,72 +279,22 @@ public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, flo
                     uint other;
                     float next = value(f, cell, from + way * (far + on), other).x;
                     if (abs(next) >= abs(v)) break;
-                    // free here and free there, but not all the way between: that may be a thin wall, seen from far away
-                    if (SURE && next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
                     far += on;
                     step += on;
                     owner = other;
                     v = next;
                 }
-                if (!SURE || (v <= close && is_there(f, cell, from + way * far, v, way))) return { far < leave ? MET : PASSED, far, owner };
-                // on along it as before
-                free = max(v / cell.grows, 1.0e-3);
+                hit.far = far;
+                hit.step = owner;
+                hit.normal = slope(f, cell, from + way * far, way);
+                return far < leave;
             }
             old = v;
             last = free;
-            if (far + free >= end) { far = end; step = last = 0.0; break; }
+            if (far + free >= end) { far = end; break; }
             step = far + free * reach < end ? free * reach : free;
             far += step;
         }
-        // the last step may have reached farther than was free, and nobody looked there yet
-        if (step > last) far += last - step;
     }
-    return { far < leave ? PAUSED : PASSED, far, 0 };
+    return false;
 }
-
-public float behind(float most, float wide, float cone) { return most + 0.01 + 0.1 * (wide + cone * most); }
-
-bool holds_surface(Cell* cell) { return any(uint4(cell.steps[0], cell.steps[1], cell.steps[2], cell.steps[3]) != 0); }
-
-// How deep a place lies inside: not more than 0 outside, and endlessly deep where no surface is near.
-public float depth_at(Field f, float3 p)
-{
-    Cell* cell = cell_at(f, p);
-    uint owner;
-    return holds_surface(cell) ? -value(f, cell, p, owner).x : cell.start < 0.0 ? FAR : 0.0;
-}
-
-// The same as march_some for a ray that starts inside: to where it comes out. Between two solids that touch, the value says that a surface
-// is there, but there is no way out, so this only ends where it is outside. That may be a little behind `most`, the end of what holds it all.
-// No solid reaches the edge of its cells (`Recipe::cells`), so nothing is asked outside them.
-public Marched march_out(Field f, float3 from, float3 way, float most, float wide, float cone, uint looks_most, uint solids_most)
-{
-    way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
-    uint before = solids, owner = 0;
-    float3 over = 1.0 / way;
-    float far = 0.0;
-    most = behind(most, wide, cone);
-    for (uint i = 0; i < looks_most && solids - before < solids_most && far < most; i++)
-    {
-        float3 p = from + way * far;
-        int3 at = clamp(int3(floor((p - f.low) / f.size)), int3(0), int3(f.count) - 1);
-        Cell* cell = f.cells + (at.z * f.count.y + at.y) * f.count.x + at.x;
-        // what a cell says holds only inside it
-        float3 corner = f.low + f.size * float3(at), to = (select(way > 0.0, corner + f.size, corner) - from) * over;
-        float end = max(min(to.x, min(to.y, to.z)), far) + 1.0e-3;
-        if (!holds_surface(cell))
-        {
-            if (cell.start >= 0.0) return { MET, far, owner };
-            looks++;
-            far = end;
-            continue;
-        }
-        float v = value(f, cell, p, owner).x;
-        if (v > OUTSIDE) return { MET, far, owner };
-        far += max(min(-v / cell.grows, end - far), 0.5 * max(5.0e-4, 0.1 * (wide + cone * far)));
-    }
-    return { far < most ? PAUSED : PASSED, far, owner };
-}
-
-// Less than this is as exact as the numbers are.
-public static const float OUTSIDE = 1.0e-4;

@@ -189,6 +189,17 @@ impl Object {
         self.setting(name).and_then(Value::numbers).unwrap_or_default()
     }
 
+    /// How big it is along its own axes when its shape has these bounds, its parents left out.
+    pub fn size_of(&self, (low, high): (V3, V3)) -> V3 {
+        let own = self.transform();
+        let turn = own.from_shape().turn;
+        let half: V3 = std::array::from_fn(|i| (high[i] - low[i]) / 2.0);
+        std::array::from_fn(|i| {
+            let along: f64 = (0..3).map(|k| (turn[i][k] * half[k]).abs()).sum();
+            crate::neat(2.0 * along * (own.scale[i] * own.delta.scale[i]).abs())
+        })
+    }
+
     pub fn transform(&self) -> Transform {
         let mode = self.setting("rotation_mode").and_then(Value::text).unwrap_or_default();
         let four = |name| self.setting(name).and_then(Value::numbers).unwrap_or_default();
@@ -553,6 +564,12 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                 ),
                 switch("render", "In Renders", "Seen in final renders", true),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
+                switch(
+                    "snaps",
+                    "Snap To",
+                    "Other things can land on it. Off: tools and the 3D cursor go past it",
+                    true,
+                ),
                 switch("keep", "Keep", "Stays when unused things are cleaned up", false),
                 text("note", "Note", "For whoever opens the scene"),
             ],

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Camera, Desk, Preferences, Urgency};
 use orrastra_gpu::{Card, Turns};
 use orrastra_nodes::Time;
+use orrastra_scene::{Node, Object, Value, Wire};
 use orrastra_store::{CardMemory, Short};
 use orrastra_view::{Parts, Shown, Surfaces, Viewer};
 use stage::{in_a_job, made, of, pixels, seen, wired};
@@ -439,4 +440,65 @@ fn off(a: &[u8], b: &[u8], size: [u32; 2]) -> u64 {
 /// Where the shape begins in the middle of a picture at 4K, in pixels from the top.
 fn top(picture: &[u8]) -> usize {
     (0..2160).find(|y| picture[(y * 3840 + 1920) * 4] > 110).unwrap()
+}
+
+/// A block that leans, so it is drawn as a mesh, gets taller while its object goes up by half of that. Its new shape, which comes some
+/// versions late, was seen where the object stood before the drag.
+#[test]
+fn a_shape_that_comes_late_stands_where_its_object_was_then() {
+    rises(0);
+    rises(2);
+}
+
+/// The nodes are so many steps behind the hand.
+fn rises(late: u64) {
+    let desk = Desk::open(|| {});
+    let (mut shown, mut surfaces) = (Parts::default(), Arc::<Surfaces>::default());
+    let leaner = |step: u64| {
+        let high = 1.0 + 0.5 * step as f64;
+        let mut scene = orrastra_scene::Scene::new();
+        let node = |kind: &str, set: &str, to: [f64; 3]| {
+            let settings = [(set, Value::from(to))].into_iter().map(|(n, v)| (n.into(), v));
+            Node::new(kind, settings.collect(), [0.0; 2])
+        };
+        scene.set_node("box", node("field_box", "size", [1.0, 1.0, high]));
+        scene.set_node("leans", node("field_stretch", "shear", [0.1, 0.0, 0.0]));
+        scene.add_wire(Wire::new("box", "field", "leans", "field"));
+        let mut object = Object::new("leaner", Some("leans"));
+        object.set("location", [0.0, 0.0, high / 2.0].into());
+        scene.set_object("leaner", object);
+        scene
+    };
+    for step in std::iter::once(1).chain(late + 2..=late + 12) {
+        let (scene, of_nodes) = (leaner(step), if step == 1 { 1 } else { step - late });
+        let time = Time::first(&scene);
+        let engine = desk.engine();
+        engine.want("view", of_nodes, &leaner(of_nodes), time, Urgency::View, move |s| {
+            Parts::wants(s, time)
+        });
+        let results = loop {
+            let results = engine.results("view");
+            if results.done && results.version == of_nodes {
+                break results;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        // the first is made whole, and after it there is one round for each step of the hand
+        for _ in 0..if step == 1 { 2 } else { 1 } {
+            shown = of(&desk, &scene, step, time, &results, &surfaces, &shown);
+            let parts = shown.clone();
+            surfaces = Arc::new(in_a_job(&desk, move |bench| surfaces.more(&parts, bench)));
+        }
+        if let Some((low, top)) = Parts::bounds(shown.all.iter()) {
+            assert!(low[2].abs() < 0.01, "at step {step} its foot is at {}", low[2]);
+            let is = 1.0 + 0.5 * shown.has as f64;
+            assert!(
+                (top[2] - is).abs() < 0.01,
+                "at step {step} the top is at {}, not {is}",
+                top[2]
+            );
+        }
+        std::thread::sleep(orrastra_view::HOLD / 4);
+    }
+    assert!(shown.has > 4, "it stands still at step {}", shown.has);
 }

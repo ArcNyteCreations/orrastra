@@ -2,13 +2,14 @@
 // What a ray meets among all things, by the card's ray hardware. It finds the boxes, in no order that is known, and can't be stopped and
 // taken up again. So a ray that is too much for one go starts anew in our own walk.
 module rays;
-import field;
+import recipe;
 import cost;
 import paths;
 import shapes;
 import material;
 import subject;
 import forms;
+import plain;
 import walk;
 
 static const uint BOXES_MOST = 192;                  // that one ray looks into
@@ -16,12 +17,27 @@ static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 
 public struct Hardware : IWalk
 {
+    // The hardware goes through triangles by itself. True when the nearest it knows of is one, and nearer than all else: then it is in `met`.
+    // A shadow ends at the first that is solid. Those that let light through come as candidates then, and none of them is taken for the end.
+    static bool triangle(Subject* subject, Asked a, RayQuery<RAY_FLAG_NONE> query, uint page, inout Met met)
+    {
+        if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+        Shapes* s = &subject.shapes;
+        uint thing = s.pages[page].first_thing + query.CommittedInstanceID(), triangle = query.CommittedPrimitiveIndex();
+        if (met.page == page && met.thing == thing && met.box == triangle) return true;
+        Met now = { triangle_far(s, thing, triangle, a, query.CommittedRayT()), page, thing, triangle, 0 };
+        if (!ends_at(subject, a, now) && !is_nearer(now.far, thing, met)) return false;
+        met = now;
+        return true;
+    }
+
     public static bool meet(Subject* subject, Asked a, out Met met, out Stand stand)
     {
         Shapes* s = &subject.shapes;
         stand = START;
         met = nothing(a.far);
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
+        bool unseen = false;         // boxes of lines or dots were left
         uint before = spent(), boxes = 0;
         float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
         // through every page that begins nearer than what was met, the nearest first
@@ -45,16 +61,34 @@ public struct Hardware : IWalk
             uint first = s.pages[page].first_thing;
             RayQuery<RAY_FLAG_NONE> query;
             RayDesc ray = { a.from, a.near, a.way, looks_to(a, met) };
-            query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), RAY_FLAG_NONE, 0xff, ray);
+            query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
             while (query.Proceed())
             {
-                if (query.CandidateType() != CANDIDATE_PROCEDURAL_PRIMITIVE) continue;
                 uint thing = first + query.CandidateInstanceID();
                 if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
                     query.Abort();
                     met = nothing(a.far);
                     return false;
+                }
+                if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+                {
+                    uint number = query.CandidatePrimitiveIndex();
+                    float far = triangle_far(s, thing, number, a, query.CandidateTriangleRayT());
+                    if (is_nearer(far, thing, met)) met = { far, page, thing, number, 0 };
+                    continue;
+                }
+                if (triangle(subject, a, query, page, met)) unsure = false;
+                if (is_plain(s.forms[thing_at(s, thing, a.time).form].kind))
+                {
+                    Met was = met;
+                    uint at = 0;
+                    if (!meet_plain(subject, page, thing, a, met, at, 4 * PLAIN_BOXES)) unseen = true;
+                    if (ends_at(subject, a, met)) { query.Abort(); return true; }
+                    if (a.any || met.thing != thing || (was.thing == thing && was.far == met.far)) continue;
+                    unsure = false;
+                    query.CommitProceduralPrimitiveHit(met.far);
+                    continue;
                 }
                 float reached = 0.0;
                 Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, MARCH_SOLIDS);
@@ -74,7 +108,13 @@ public struct Hardware : IWalk
                 unsure = m.how == PAUSED;
                 query.CommitProceduralPrimitiveHit(m.far);
             }
+            if (triangle(subject, a, query, page, met))
+            {
+                if (ends_at(subject, a, met)) return true;
+                unsure = false;
+            }
         }
+        unsure = unsure || unseen;
         if (unsure) met = nothing(a.far);
         return !unsure;
     }

@@ -247,7 +247,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
-        ..parts.subject(&scene)
+        ..parts.subject(&scene)?
     };
     Ok((subject, grade))
 }

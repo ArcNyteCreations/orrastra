@@ -1123,6 +1123,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fax"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
+
+[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1718,6 +1724,7 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "tiff 0.11.3",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2747,6 +2754,7 @@ dependencies = [
  "orrastra-field",
  "orrastra-gpu",
  "orrastra-nodes",
+ "orrastra-output",
  "orrastra-render",
  "orrastra-scene",
  "orrastra-store",
@@ -2907,6 +2915,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "orrastra-output"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "bytemuck",
+ "exr",
+ "image",
+ "orrastra-color",
+ "orrastra-core",
+ "orrastra-gpu",
+ "orrastra-nodes",
+ "orrastra-render",
+ "orrastra-scene",
+ "orrastra-store",
+ "orrastra-view",
+ "png",
+ "tempfile",
+ "tiff 0.10.3",
+ "windows-sys 0.61.2",
+ "zstd",
+]
+
+[[package]]
 name = "orrastra-render"
 version = "0.0.1"
 dependencies = [
@@ -2960,6 +2992,7 @@ name = "orrastra-tools"
 version = "0.0.1"
 dependencies = [
  "orrastra-core",
+ "orrastra-field",
  "orrastra-nodes",
  "orrastra-scene",
 ]
@@ -3010,6 +3043,7 @@ dependencies = [
  "orrastra-geometry",
  "orrastra-gpu",
  "orrastra-nodes",
+ "orrastra-output",
  "orrastra-scene",
  "orrastra-tools",
  "orrastra-ui",
@@ -4475,6 +4509,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiff"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af9605de7fee8d9551863fd692cce7637f548dbd9db9180fcc07ccc6d26c336f"
+dependencies = [
+ "flate2",
+ "half",
+ "quick-error",
+ "weezl",
+]
+
+[[package]]
+name = "tiff"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
+dependencies = [
+ "fax",
+ "flate2",
+ "half",
+ "quick-error",
+ "weezl",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "tiny-skia"
 version = "0.11.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4966,6 +5026,12 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wide"

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use orrastra_field::HandleKind;
 use orrastra_scene::{Map, Name, Value};
 
-use crate::{Camera, Handling, Pivot, PreferenceChange, Preferences};
+use crate::{Camera, Handling, PreferenceChange, Preferences};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -122,6 +122,10 @@ pub struct Look {
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
+    /// The next click says where this is.
+    pub aim: Option<Aim>,
+    /// The point a click gave to turn about. Another pivot or another selection ends it.
+    pub pivot_at: Option<orrastra_scene::V3>,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
     /// Box and lasso take only what is in them as a whole.
@@ -173,17 +177,39 @@ pub enum Go {
     Key(bool),
 }
 
+/// The commands that lie round the mouse together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pie {
+    /// Sides to look from.
+    View,
+    /// Where the 3D cursor and what is picked can go.
+    Snap,
+    Axes,
+    Pivot,
+}
+
+/// What the next click in the view gives a place to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// The point tools turn about, until something else is picked.
+    Pivot,
+    /// The work plane.
+    Plane,
+}
+
 /// What a command opens over the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opens {
     Messages,
     Jobs,
+    Renders,
     Help,
     About,
     Favorites,
     /// The Add menu, under the mouse.
     Add,
-    ViewPie,
+    /// Up to eight commands round the mouse.
+    Pie(Pie),
     /// The ring with what can be added, round the mouse.
     AddRing,
     /// The first of the menus at the top, to go on with the arrow keys.
@@ -258,6 +284,8 @@ pub enum Task {
     Center,
     /// The next box that is drawn is filled with what is in it.
     ZoomBox,
+    /// The next box that is drawn is all that renders make of the camera's picture.
+    RenderRegion,
     Walk,
     Alone,
     /// Leaves out what is picked.
@@ -533,6 +561,8 @@ impl Default for Look {
             tool: None,
             only: None,
             handling: Handling::default(),
+            aim: None,
+            pivot_at: None,
             outline: None,
             wholly: false,
             keys: false,
@@ -687,19 +717,14 @@ impl Look {
     /// For the file of a scene: where its views look, and what its tools go by.
     pub fn write(&self) -> Value {
         let views: Vec<Value> = self.views.iter().map(View::write).collect();
-        let pivot = Pivot::ALL
-            .iter()
-            .find(|p| p.0 == self.handling.pivot)
-            .map_or("", |p| p.1);
         let all = [
             ("views", Value::List(views.into())),
             ("at", (self.at as i64).into()),
-            ("local", self.handling.local.into()),
-            ("pivot", pivot.into()),
             ("wholly", self.wholly.into()),
         ];
         let frame = self.time.map(|t| ("frame", t.into()));
-        Value::Map(all.into_iter().chain(frame).map(|(n, v)| (n.into(), v)).collect())
+        let all = all.into_iter().chain(frame).map(|(n, v)| (n.into(), v));
+        Value::Map(all.chain(self.handling.write()).collect())
     }
 
     /// Shows what a file says, as far as it makes sense. Whether it said where the views look.
@@ -717,16 +742,9 @@ impl Look {
             let at = all.get("at").and_then(Value::number).unwrap_or(0.0) as usize;
             (self.at, self.views) = (at.min(views.len() - 1), views);
         }
-        if let Some(pivot) = Pivot::ALL
-            .iter()
-            .find(|p| all.text("pivot").is_some_and(|t| **t == *p.1))
-        {
-            self.handling.pivot = pivot.0;
-        }
-        for (name, on) in [("local", &mut self.handling.local), ("wholly", &mut self.wholly)] {
-            if let Some(Value::Bool(is)) = all.get(name) {
-                *on = *is;
-            }
+        self.handling.read(all);
+        if let Some(Value::Bool(is)) = all.get("wholly") {
+            self.wholly = *is;
         }
         says
     }
