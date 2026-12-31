@@ -249,7 +249,7 @@ can show one node, each with its own place and origin.
 
 ## Simulations
 
-A simulation is a start, an end, and nodes between them that take what it was and give what it is a moment later. Solvers come in stage 5, through the same door: a node that reads `Reads::World`. For now there are *Particle Step* and *Push Apart*, small ones to try it all with.
+A simulation is a start, an end, and nodes between them that take what it was and give what it is a moment later. Solvers come in stage 5, through the same door: a node that reads `Reads::World`. For now there are *Step Particles* and *Push Apart*, small ones to try it all with.
 
 - **Those that feel each other are one world** (`nodes/world.rs`). A world has one clock, and in each pass everyone goes by where everyone was a pass before, so no order counts and no wire makes a loop. A simulation without a node that feels others is a world of its own: what it does never hangs on another.
 - **The window's process never steps one.** The end is of the sort *simulated*: its key is worked out here, and its frame is looked up. When the frame is not there, the engine writes a *wish* and the node says it waits.
