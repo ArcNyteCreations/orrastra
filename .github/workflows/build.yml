@@ -16,8 +16,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0  # its files only help a second build in the same place
 
 # All of it together takes 10 minutes at most. When a job nears that, split it into two side by side.
+# What outside code builds to is kept for later runs, saved by main only and without our own crates, which every run builds
+# anew. Saving everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing
+# when Cargo.lock changes, and a pull request takes the nearest there is.
 jobs:
   # The program people download, built, looked at and tried out.
   windows:
@@ -25,14 +29,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
         with:
           path: |
             ~/.cargo/bin/cargo-about.exe
             ~/.cargo/registry
             target
-          key: windows-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: windows-build-
+          key: deps-windows-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Build
@@ -89,6 +94,19 @@ jobs:
           name: pictures-of-the-window
           path: pictures
           if-no-files-found: ignore
+      - name: Leave only the outside code to save
+        id: tidy
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clean --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.tidy.outcome == 'success'
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about.exe
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the two crates
   # that ask most of it go on their own; a new crate lands in the rest by itself.
@@ -106,19 +124,32 @@ jobs:
             crates: --workspace --exclude orrastra-field --exclude orrastra-cutting
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: windows-tests-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: windows-tests-${{ matrix.part }}-
+          key: deps-windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('deps-windows-{0}-', matrix.part) || '' }}
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
       - name: Test
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
           cargo test --locked ${{ matrix.crates }}
+      - name: Leave only the outside code to save
+        id: tidy
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clean --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.tidy.outcome == 'success'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
   linux:
@@ -128,13 +159,14 @@ jobs:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             target
-          key: linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: linux-
+          key: deps-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && 'deps-linux-' || '' }}
       - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 libfontconfig-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -151,3 +183,15 @@ jobs:
           wait $first
       - name: Resize, hide and close the window of the cutting test
         run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
+      - name: Leave only the outside code to save
+        id: tidy
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clean --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.tidy.outcome == 'success'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
