@@ -618,6 +618,11 @@ fn a_node_that_reads_a_file_goes_by_what_is_in_it() {
         let time = Time { frame, fps: 24.0 };
         let results = works.ask_at(&scene, time, vec![want("a")], Urgency::View);
         let outcome = &results.all[&want("a")];
+        assert_eq!(
+            outcome.timed,
+            file.contains('#'),
+            "whether the view waits for it while playing"
+        );
         match (&outcome.wrong, outcome.data.as_deref()) {
             (None, Some([Data::Value(long)])) => Ok(Evaluator::new(std::slice::from_ref(long)).run(0, 1, &[])[0][0]),
             _ => Err(format!("{:?}", results.wrong)),

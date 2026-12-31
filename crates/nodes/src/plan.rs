@@ -342,7 +342,7 @@ impl Plan {
         let changes = moves(scene, node);
         let time = (!muted && code.reads.contains(&Reads::Time)).then_some(now);
         let mut files = vec![];
-        let mut by_wire = false;
+        let (mut by_wire, mut by_frame) = (false, false);
         for read in code.reads.iter().filter(|_| !muted) {
             let Reads::File(setting) = *read else { continue };
             let place = kind.settings.iter().position(|s| *s.id == *setting);
@@ -350,9 +350,7 @@ impl Plan {
             let wired = kind.inputs.iter().position(|i| *i.id == *setting);
             let wired = wired.is_some_and(|i| before.all.iter().any(|(into, ..)| *into == i));
             by_wire |= wired;
-            if wired || outside::has_frames(path) {
-                self.timed.insert(name.clone());
-            }
+            by_frame |= wired || outside::has_frames(path);
             files.push((setting, outside::at_frame(path, now.frame)));
         }
         let known = |(into, from, out)| {
@@ -415,11 +413,12 @@ impl Plan {
                 })
             }),
         };
-        if time.is_some() || changes {
+        if time.is_some() || changes || by_frame {
             self.timed.insert(name.clone());
         }
         let held = matches!(code.sort, Sort::Held(_));
-        let timed = time.is_some() || !muted && (changes || held) || inputs.iter().any(|(_, from, _)| from.timed);
+        let timed =
+            time.is_some() || by_frame || !muted && (changes || held) || inputs.iter().any(|(_, from, _)| from.timed);
         for read in reads {
             self.read_by.entry(read).or_default().insert(name.clone());
         }
