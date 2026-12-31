@@ -13,8 +13,8 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Form, Heard, Limits, Look, Material, Order, Principled, Projection, Quality, Renderer, Saved, Shown, Subject,
-    Sun, Thing, ToScreen, Tracer, View,
+    Bend, Form, Heard, Limits, Look, Material, Mixture, Order, Part, Principled, Projection, Quality, Renderer, Saved,
+    Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -795,6 +795,59 @@ fn no_material_stops_the_engine() {
     let mut tracer = stage.began(Limits { fixed: None, ..SMALL }, &trials::plates(all), [96, 24], 4);
     finish(&mut tracer);
     assert_eq!(tracer.done().bad, 0);
+
+    // of nothing it is black, and as many parts as there can be share the light rightly with what goes through and what shines
+    let share = 1.0 / 32.0;
+    let part = |x: f32| Part {
+        much: share.into(),
+        of: Material::plain([x; 3]),
+    };
+    let full = Mixture {
+        parts: (0..Mixture::PARTS_MOST)
+            .map(|k| part(if k < 18 { 0.0 } else { 0.8 }))
+            .collect(),
+        open: Some((1.0 / 8.0).into()),
+        glow: Some((1.0 / 16.0).into()),
+    };
+    // what goes through meets the other side from inside, and what that throws back stays in there
+    let own = 6.0 * share as f32 * 0.8;
+    let inside = (1.0 / 8.0 + 1.0 / 16.0) / (1.0 - own);
+    let expects = own + 1.0 / 16.0 + inside / 8.0;
+    for (mixture, wants) in [(Mixture::default(), 0.0), (full, expects)] {
+        let mut material = Material::plain([0.5; 3]);
+        material.mixture = Some(mixture);
+        let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+        let subject = Subject {
+            forms: vec![floor],
+            things: vec![Thing {
+                form: 0,
+                place: within(&upright([0.0; 3], 0.1), &own[0]),
+                material: 0,
+                id: 7,
+                object: 0,
+            }],
+            materials: vec![material],
+            sky: [1.0; 3],
+            ..Default::default()
+        };
+        let view = look([0.0, 0.0, 5.0], [0.0, 0.1, 0.0], 0.2);
+        tracer
+            .begin(
+                &subject,
+                false,
+                &view,
+                [16, 16],
+                Quality {
+                    bounces: 12,
+                    ..quality(64)
+                },
+                None,
+            )
+            .unwrap();
+        let all = light(&mut tracer);
+        let mean = all.iter().map(|p| p[1]).sum::<f32>() / all.len() as f32;
+        assert!((mean - wants).abs() < 0.01, "{mean}, not {wants}");
+    }
     assert_eq!(stage.card.mistakes(), 0);
 }
 

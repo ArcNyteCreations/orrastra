@@ -8,6 +8,9 @@ use orrastra_nodes::{self as nodes, Data, Results, Shader, Want, Wrong};
 use orrastra_render::{Lobe, Look, Material, Mixture, NITS, OpenPbr, Part, Principled, Slot};
 use orrastra_scene::{DISPLACEMENT, MODELS, Material as Kept, Name, SURFACE, Value, material_setting};
 
+// What the nodes let pass, the engine takes.
+const _: () = assert!(Shader::PARTS_MOST == Mixture::PARTS_MOST);
+
 /// Where a material comes from.
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) enum Of {

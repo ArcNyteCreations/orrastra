@@ -54,10 +54,10 @@ pub enum Lobe {
 /// What [`Shader::filling`] has, all of it or nothing.
 pub const FILLING: [&str; 5] = ["density", "color", "absorption", "anisotropy", "emission"];
 
-/// So many surfaces can be mixed, as in the old app.
-const PARTS_MOST: usize = 24;
-
 impl Shader {
+    /// So many surfaces can be mixed, as in the old app.
+    pub const PARTS_MOST: usize = 24;
+
     fn times(&self, much: &Formula) -> Shader {
         let by = |f: &Option<Formula>| f.as_ref().map(|f| f * much);
         let part = |p: &Part| Part {
@@ -86,8 +86,9 @@ impl Shader {
         };
         self.parts.extend(other.parts);
         ensure!(
-            self.parts.len() <= PARTS_MOST,
-            "A material can be mixed of {PARTS_MOST} surfaces at most, and this one would be of {}",
+            self.parts.len() <= Self::PARTS_MOST,
+            "A material can be mixed of {} surfaces at most, and this one would be of {}",
+            Self::PARTS_MOST,
             self.parts.len()
         );
         if self.filling.is_empty() {

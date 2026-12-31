@@ -1527,7 +1527,7 @@ fn nodes_say_how_a_material_looks() {
         &[("colour", [0.5, 0.0, 0.0].into()), ("metallic", 1.0.into())],
     );
     add("glass", "look_lobe", &[("kind", "glass".into())]);
-    add("half", "look_mix", &[("amount", 0.25.into())]);
+    add("half", "look_mix", &[("factor", 0.25.into())]);
     add("place", "value_position", &[]);
     add("later", "look_seen", &[]);
     for (from, out, to, into) in [("red", "shader", "half", "a"), ("glass", "shader", "half", "b")] {
@@ -1555,6 +1555,17 @@ fn nodes_say_how_a_material_looks() {
     );
     give("gone", &[(SURFACE, "nowhere", "shader")]);
     give("not yet", &[(SURFACE, "later", "shader")]);
+    // the red one is inside of an asset
+    let mut edit = Edit::new(State {
+        scene,
+        ..State::default()
+    });
+    for (id, param, value) in [("group_nodes", "nodes", "red"), ("create_asset", "name", "Red")] {
+        let args: Args = [(param.into(), Value::from(value))].into_iter().collect();
+        change(&mut edit, id, &command(id).unwrap().ready(&args)).unwrap();
+    }
+    let scene = edit.state.scene;
+    assert!(scene.nodes().get("red").is_none());
 
     let (parts, _) = made(&desk, &scene, &Parts::default());
     let (engine, time) = (desk.engine(), Time::first(&scene));
@@ -1581,7 +1592,9 @@ fn nodes_say_how_a_material_looks() {
         ([0.5, 0.0, 0.0], 1.0, 0.5)
     );
     assert!(of("one").given.is_empty() && of("one").mixture.is_none());
-    assert_eq!(of("two").mixture.unwrap().parts.len(), 2);
+    let shares = of("two").mixture.unwrap().parts;
+    let shares: Vec<_> = shares.iter().map(|p| p.much.everywhere().unwrap()[0]).collect();
+    assert_eq!(shares, [0.75, 0.25 * 0.8], "the glass is a bit grey by itself");
     let moved = of("moved");
     assert_eq!(moved.given.len(), 4, "a number and a way");
     assert!(

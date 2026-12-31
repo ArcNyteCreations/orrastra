@@ -202,7 +202,6 @@ impl Evaluator {
         Evaluator::placed(maker, outs)
     }
 
-    /// Whether every row gets the same.
     /// The steps, in their order.
     pub fn lines(&self) -> &[Line] {
         &self.lines
@@ -231,6 +230,7 @@ impl Evaluator {
         }
     }
 
+    /// Whether every row gets the same.
     pub(crate) fn is_same(&self) -> bool {
         self.outs.iter().flatten().all(|out| matches!(out, Source::Number(_)))
     }

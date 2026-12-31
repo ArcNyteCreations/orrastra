@@ -314,11 +314,17 @@ impl Scene {
         next.extend(a.iter().zip(&b).map(|(a, b)| (Name::from(a.1), Name::from(b.1))));
         let but_place = |node: &Node| {
             let mut all = node.all().clone();
-            ["pos", "label", "net", "size"]
+            ["pos", "label", "net", "size", "action"]
                 .into_iter()
                 .for_each(|name| drop(all.take(name)));
             all
         };
+        // its keys count too, not what holds them: that has another id here
+        fn keys(of: &Scene, node: &Node) -> Option<Map> {
+            let mut all = of.actions().get(node.action()?)?.all().clone();
+            drop(all.take("label"));
+            Some(all)
+        }
         let mut seen = HashSet::new();
         while let Some(pair) = next.pop() {
             if seen.contains(&pair) {
@@ -327,7 +333,7 @@ impl Scene {
             let (a, b) = &pair;
             match (self.nodes().get(a), other.nodes().get(b)) {
                 (None, None) => {}
-                (Some(x), Some(y)) if but_place(x) == but_place(y) => {
+                (Some(x), Some(y)) if but_place(x) == but_place(y) && keys(self, x) == keys(other, y) => {
                     let (x, y): (Vec<_>, Vec<_>) = (self.wires_in(a).collect(), other.wires_in(b).collect());
                     if x.len() != y.len() || !x.iter().zip(&y).all(|(x, y)| x.out == y.out && x.into == y.into) {
                         return false;

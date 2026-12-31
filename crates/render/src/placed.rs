@@ -11,7 +11,7 @@ use orrastra_field::V3;
 use orrastra_geometry::{Dots, Picture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, Turns};
 
-use crate::material::Material;
+use crate::material::{Material, flags};
 use crate::paths::{
     FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
     SubjectOnCard, ThingOnCard,
@@ -230,7 +230,9 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            formulas: packed.iter().any(|m| !m.words.is_empty()),
+            formulas: packed
+                .iter()
+                .any(|m| !m.words.is_empty() || m.flags & flags::MIXED != 0),
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             _held: held,
             _recipes: there,

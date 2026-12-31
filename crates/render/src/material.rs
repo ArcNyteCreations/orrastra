@@ -64,7 +64,8 @@ pub struct Part {
 }
 
 impl Mixture {
-    pub const PARTS_MOST: usize = 18;
+    /// As in the old app. The nodes know it too: `nodes::Shader::PARTS_MOST`.
+    pub const PARTS_MOST: usize = 24;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -332,10 +333,10 @@ slots! {
     COAT_NORMAL = 58;
 }
 
-pub(crate) const LOOK_SLOTS: usize = 61;
+pub(crate) const LOOK_SLOTS: usize = 78;
 /// What the formulas of a mixture give instead: three numbers for each part from 0 on, and these.
-pub(crate) const MIXED_GLOW: Slot = Slot(54);
-pub(crate) const MIXED_OPEN: Slot = Slot(57);
+pub(crate) const MIXED_GLOW: Slot = Slot(72);
+pub(crate) const MIXED_OPEN: Slot = Slot(75);
 
 /// Of a material, as the programs know them: shaders/material.slang.
 pub(crate) mod flags {

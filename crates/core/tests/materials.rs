@@ -214,3 +214,69 @@ fn unused_ones_are_cleaned_up_and_the_same_are_found() {
     picked.sort();
     assert_eq!(picked, ["a".into(), "c".into()] as [Name; 2]);
 }
+
+/// Whatever is done to the nodes that make a material, it is made by one that is there and gives what it takes, or it says that it isn't.
+#[test]
+fn a_material_follows_its_nodes() {
+    let bench = Bench::new();
+    bench.run("new_material", [("objects", names(&["a"])), ("stuff", "gold".into())]);
+    let id = Value::Text(bench.material("a").0.unwrap());
+    bench.run("use_material_nodes", [("material", id.clone())]);
+    let new = |kind: &str| {
+        bench.run("add_node", [("type", kind.into())]);
+        bench.0.now().nodes[0].clone()
+    };
+    // the type of node that gives the surface, and by what name
+    let surface = || {
+        let m = bench.material("a").1;
+        let (node, out) = m.fed("surface")?;
+        let scene = &bench.0.now().scene;
+        let kind = scene.kind(scene.nodes().get(node).expect("it is there")).unwrap();
+        let out = kind.outputs.iter().find(|o| *o.id == *out).expect("it gives that");
+        assert_eq!(&*out.carries, "shader");
+        Some((Name::from(node), kind.id.to_string()))
+    };
+    let said = || bench.0.notice().map(|n| n.text.clone()).unwrap_or_default();
+    let look = surface().unwrap().0;
+
+    // a group with nothing but the shader in it becomes an asset, is opened, and closed again
+    bench.run("group_nodes", [("nodes", names(&[&look]))]);
+    bench.run("create_asset", [("name", "Look".into())]);
+    let (asset, kind) = surface().unwrap();
+    assert_eq!(kind, "asset.look", "{}", said());
+    bench.run("edit_asset", [("node", Value::Text(asset))]);
+    assert_eq!(surface().unwrap().1, "look_surface", "{}", said());
+    bench.run("finish_asset_edit", []);
+    let look = surface().unwrap();
+    assert_eq!(look.1, "asset.look", "{}", said());
+
+    // a mix in between: without it the look is what went into it
+    let mix = new("look_mix");
+    bench.run("link_nodes", [("nodes", names(&[&look.0, &mix]))]);
+    let feed = || {
+        let args = [
+            ("material", id.clone()),
+            ("param", "surface".into()),
+            ("node", Value::Text(mix.clone())),
+        ];
+        bench.run("feed_material", args);
+        assert_eq!(surface().unwrap().0, mix);
+    };
+    feed();
+    bench.run("dissolve_nodes", [("nodes", names(&[&mix]))]);
+    assert_eq!(surface(), Some(look), "{}", said());
+    bench.run("undo", []);
+
+    // another type goes on where it can, and says so where not
+    let swap = |to: &str| bench.run("swap_node", [("nodes", names(&[&mix])), ("type", to.into())]);
+    swap("look_lobe");
+    assert_eq!(surface().unwrap(), (mix.clone(), "look_lobe".into()));
+    swap("value_math");
+    assert_eq!(surface(), None);
+    assert!(said().contains("the look of"), "{}", said());
+    bench.run("undo", []);
+
+    bench.run("delete_nodes", [("nodes", names(&[&mix]))]);
+    assert_eq!(surface(), None);
+    assert!(said().contains("lost what nodes gave"), "{}", said());
+}
