@@ -227,11 +227,11 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
         std::thread::sleep(Duration::from_millis(2));
     };
     let (send, made) = std::sync::mpsc::channel();
-    let engine = engine.clone();
+    let (engine, shown) = (engine.clone(), scene.clone());
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
         Parts::of(
-            &scene,
+            &shown,
             1,
             time,
             &results,
@@ -247,7 +247,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let subject = Subject {
         sun: Some(SUN),
         sky: [0.5, 0.6, 0.8],
-        ..parts.subject()?
+        ..parts.subject(&scene)?
     };
     Ok((subject, grade))
 }

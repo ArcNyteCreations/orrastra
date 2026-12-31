@@ -43,8 +43,11 @@ fn hills(bench: &Bench, along: u64) -> Geometry {
     land(bench, along, |[x, y]| [x, y, height(x, y)])
 }
 
+/// Where a point of a flat land goes.
+type Land = fn([f32; 2]) -> [f32; 3];
+
 /// Squares over 10 by 10 meters, with each point where `there` puts it.
-fn land(bench: &Bench, along: u64, there: fn([f32; 2]) -> [f32; 3]) -> Geometry {
+fn land(bench: &Bench, along: u64, there: Land) -> Geometry {
     let side = along + 1;
     let points = Cuts::even(side * side);
     let step = 10.0 / along as f32;
@@ -261,7 +264,7 @@ fn lines_and_dots_grow_fewer() {
 #[test]
 fn the_whole_has_no_gaps() {
     const ALONG: u64 = 150;
-    let lands: [(&str, fn([f32; 2]) -> [f32; 3]); 2] = [
+    let lands: [(&str, Land); 2] = [
         ("hills", |[x, y]| [x, y, height(x, y)]),
         ("all sizes", |all| {
             let [x, y] = all.map(|x| 5e-4 * ((x - 5.0) * 3.2).sinh());

@@ -26,7 +26,7 @@ pub struct Changes {
 
 impl Changes {
     pub fn between(before: &Scene, now: &Scene) -> Changes {
-        let [objects, collections, tops, actions] = now.differs_beside(before);
+        let [objects, collections, tops, actions, materials] = now.differs_beside(before);
         let nodes = now.differs(before);
         let mut all = Changes {
             nodes: nodes.len(),
@@ -45,9 +45,13 @@ impl Changes {
                 _ => all.changed.push((id.clone(), now.label(id).clone())),
             }
         }
-        for id in &collections {
-            let label = |s: &Scene| s.collections().get(id).map(|c| c.label().unwrap_or(id).clone());
-            match (label(before), label(now)) {
+        let collection = |s: &Scene, id: &Name| s.collections().get(id).map(|c| c.label().unwrap_or(id).clone());
+        let material = |s: &Scene, id: &Name| s.materials().get(id).map(|m| m.label().unwrap_or(id).clone());
+        let beside = collections
+            .iter()
+            .map(|id| (id, collection(before, id), collection(now, id)));
+        for (id, was, is) in beside.chain(materials.iter().map(|id| (id, material(before, id), material(now, id)))) {
+            match (was, is) {
                 (None, Some(label)) => all.made.push((id.clone(), label)),
                 (Some(label), None) => all.deleted.push((id.clone(), label)),
                 (_, Some(label)) => all.changed.push((id.clone(), label)),
@@ -58,6 +62,7 @@ impl Changes {
             .into_iter()
             .chain(seen)
             .chain(collections)
+            .chain(materials)
             .chain(tops)
             .chain(actions)
             .collect();

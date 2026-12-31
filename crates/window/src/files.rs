@@ -362,6 +362,12 @@ impl Inside {
                     let name = |id: &Name| now.scene.nodes().get(id).map(|_| now.scene.title(id));
                     let nodes = nodes.into_iter().map(|id| (name(&id).unwrap_or_default(), id));
                     listed.unused = nodes.map(|(name, id)| (id, name)).collect();
+                    let materials = now.scene.unused_materials().into_iter();
+                    listed.unused.extend(materials.map(|id| {
+                        let label = now.scene.materials().get(&id).and_then(|m| m.label().cloned());
+                        let name = format!("{}, a material", label.as_ref().unwrap_or(&id));
+                        (id, name)
+                    }));
                     listed.unused.extend(
                         kinds
                             .into_iter()
@@ -785,7 +791,7 @@ impl Inside {
             let text = match many {
                 0 if !done => "Looking...",
                 0 => "Everything in this scene is used",
-                _ => "No object is made of these. What you mark to keep stays.",
+                _ => "Nothing uses these. What you mark to keep stays.",
             };
             ui.label(inner.top(26.0), text, Face::Plain, t::BODY, t::TEXT_FAINT);
             let mut disk = inner.cut_bottom(66.0);
@@ -816,7 +822,8 @@ impl Inside {
                 line(ui, me, r, false);
                 ui.label(r.shrink(8.0, 0.0), name, Face::Plain, t::BODY, t::TEXT);
                 ui.say(me, Role::ListItem, name, r, |_| {});
-                if self.now.scene.nodes().get(node).is_some()
+                let scene = &self.now.scene;
+                if (scene.nodes().get(node).is_some() || scene.materials().get(node).is_some())
                     && ui.button(me.and("keep"), keep.center(62.0, 22.0), "Keep", false)
                 {
                     did = Some(Row::Keep(node.clone()));
@@ -828,6 +835,14 @@ impl Inside {
             Some(Row::Go(go)) => {
                 self.desk.run(go, []);
                 self.files.times += u64::from(go == "clean_up_data");
+            }
+            Some(Row::Keep(id)) if self.now.scene.materials().get(&id).is_some() => {
+                let args = [
+                    ("material", Value::Text(id)),
+                    ("param", "keep".into()),
+                    ("value", true.into()),
+                ];
+                self.desk.run("set_material_param", args);
             }
             Some(Row::Keep(node)) => self
                 .desk

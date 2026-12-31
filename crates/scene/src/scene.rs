@@ -13,10 +13,10 @@ use immutable_chunkmap::map::Map as Shared;
 use crate::assets::{self, Assets};
 use crate::groups::GROUP;
 use crate::value::{group, quoted};
-use crate::{Action, Collection, Map, Name, Object, Table, Touched, V3, Value, actions, steps};
+use crate::{Action, Collection, Map, Material, Name, Object, Table, Touched, V3, Value, actions, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 2;
+pub const FORMAT: i64 = 3;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;
@@ -32,17 +32,19 @@ pub(crate) static WRITER: LazyLock<String> =
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub(crate) top: Map,            // the file's own entries in their order; "graph" only marks its place
-    pub(crate) graph: Map, // the same for the graph; "nodes", "links", "objects", "collections" and "actions" mark theirs
+    pub(crate) graph: Map, // the same for the graph; "nodes", "links", "objects", "collections", "actions" and "materials" mark theirs
     pub(crate) assets: Arc<Assets>, // what the graph says of them, read
     pub(crate) nodes: Table<Node>,
     pub(crate) objects: Table<Object>,
     pub(crate) collections: Table<Collection>,
     pub(crate) actions: Table<Action>,
+    pub(crate) materials: Table<Material>,
     of_group: Pairs, // finds the nodes of a group
-    // each finds objects: from their node, their parent, their label
+    // each finds objects: from their node, their parent, their label, their material
     of_node: Pairs,
     of_parent: Pairs,
     of_label: Pairs,
+    of_material: Pairs,
     // who uses an action
     acts: Pairs,
     node_acts: Pairs,
@@ -386,6 +388,15 @@ impl Scene {
                 }
                 graph.set("actions", Value::Null);
             }
+            if let Some(Value::Map(materials)) = graph.get("materials") {
+                for (name, material) in materials.iter() {
+                    let Value::Map(material) = material else {
+                        bail!("material {name} is not a group of settings");
+                    };
+                    scene.materials.set(name, Material::read(material.clone()));
+                }
+                graph.set("materials", Value::Null);
+            }
             if let Some(collections) = graph.get("collections") {
                 let Value::Map(collections) = collections else {
                     bail!("its collections are not a group of settings");
@@ -494,6 +505,14 @@ impl Scene {
                             Value::Map(action.all().clone()).write_to(out, level);
                         });
                     }
+                    ("materials", Value::Null) => {
+                        let all = self.materials.in_order();
+                        group(out, level, ['{', '}'], all.into_iter(), |out, (name, one), level| {
+                            quoted(out, name);
+                            out.push_str(": ");
+                            Value::Map(one.all().clone()).write_to(out, level);
+                        });
+                    }
                     ("collections", Value::Null) => {
                         let all = self.collections.in_order();
                         group(out, level, ['{', '}'], all.into_iter(), |out, (name, one), level| {
@@ -586,6 +605,16 @@ impl Scene {
     /// The keys of everything, by id.
     pub fn actions(&self) -> &Table<Action> {
         &self.actions
+    }
+
+    /// What objects are made of, by id.
+    pub fn materials(&self) -> &Table<Material> {
+        &self.materials
+    }
+
+    /// The objects that name a material.
+    pub fn objects_made_of(&self, material: &str) -> impl Iterator<Item = &Name> {
+        second(&self.of_material, material)
     }
 
     /// The objects that use an action.
@@ -791,9 +820,9 @@ impl Scene {
     }
 
     /// The same for objects, collections, the scene's own settings by the names of the file, with the parts of its graph beside the
-    /// nodes, and actions. An object whose keys are others is another one too.
-    pub fn differs_beside(&self, other: &Scene) -> [BTreeSet<Name>; 4] {
-        let mut all = [const { BTreeSet::new() }; 4];
+    /// nodes, actions, and materials. An object whose keys are others is another one too.
+    pub fn differs_beside(&self, other: &Scene) -> [BTreeSet<Name>; 5] {
+        let mut all = [const { BTreeSet::new() }; 5];
         apart(self.objects.iter(), other.objects.iter(), |id| {
             all[0].insert(id.clone());
         });
@@ -803,6 +832,9 @@ impl Scene {
         apart(self.actions.iter(), other.actions.iter(), |action| {
             all[0].extend(self.objects_acting(action).cloned());
             all[3].insert(action.clone());
+        });
+        apart(self.materials.iter(), other.materials.iter(), |id| {
+            all[4].insert(id.clone());
         });
         let names = self.top.iter().chain(other.top.iter()).map(|(name, _)| name);
         all[2].extend(
@@ -846,6 +878,12 @@ impl Scene {
         for (id, action) in self.actions.iter() {
             if let Some(all) = action.all().changed(but, &mut |v| how(&user, v)) {
                 new.actions.set(id, Action::read(all));
+            }
+        }
+        let user = User::Part("materials".into());
+        for (id, material) in self.materials.iter() {
+            if let Some(all) = material.all().changed(but, &mut |v| how(&user, v)) {
+                new.materials.set(id, Material::read(all));
             }
         }
         for (own, all) in [(&mut new.top, &self.top), (&mut new.graph, &self.graph)] {
@@ -942,8 +980,8 @@ impl Scene {
         self.put_object(id, object);
     }
 
-    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent or label, by which
-    /// they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
+    /// Changes many objects at once, which is far quicker than one after the other. Not their node, parent, label or
+    /// material, by which they are found. `how` says None for one that stays as it is. Gives about how many bytes keeping both scenes costs; 0
     /// when nothing changed.
     pub fn change_objects(&mut self, ids: &[Name], how: impl Fn(&Object) -> Option<Object>) -> usize {
         let mut bytes = 0;
@@ -951,7 +989,8 @@ impl Scene {
         self.touched.get_or_insert_default().objects.extend_from_slice(ids);
         self.objects.change(ids, |old| {
             let new = how(old).filter(|new| new != old)?;
-            debug_assert!((old.node(), old.parent(), old.label()) == (new.node(), new.parent(), new.label()));
+            let found_by = |o: &Object| [o.node(), o.parent(), o.label(), o.material()].map(Option::<&Name>::cloned);
+            debug_assert!(found_by(old) == found_by(&new));
             bytes += 128 + 2 * size_of::<Value>() * new.all().len(); // nearly all names and values are shared
             Some(new)
         });
@@ -983,12 +1022,14 @@ impl Scene {
             object.parent().cloned(),
             object.label().cloned(),
             object.action().cloned(),
+            object.material().cloned(),
         ];
         let all = [
             &mut self.of_node,
             &mut self.of_parent,
             &mut self.of_label,
             &mut self.acts,
+            &mut self.of_material,
         ];
         for (all, first) in all.into_iter().zip(new) {
             if let Some(key) = first.map(|f| (f, id.clone()))
@@ -1016,6 +1057,7 @@ impl Scene {
                 o.parent().cloned(),
                 o.label().cloned(),
                 o.action().cloned(),
+                o.material().cloned(),
             ]
         };
         let (old, new) = (ends(old), new.map(ends).unwrap_or_default());
@@ -1024,6 +1066,7 @@ impl Scene {
             &mut self.of_parent,
             &mut self.of_label,
             &mut self.acts,
+            &mut self.of_material,
         ];
         for ((all, old), new) in all.into_iter().zip(old).zip(new) {
             if old != new
@@ -1041,6 +1084,16 @@ impl Scene {
         match what {
             Some(what) => self.collections.set(id, what),
             None => drop(self.collections.remove(id)),
+        }
+    }
+
+    /// Writes down what a material is, or takes it away. Nothing that is worked out hangs on it.
+    pub fn set_material(&mut self, id: &str, what: Option<Material>) {
+        self.has("materials");
+        self.touched.get_or_insert_default().materials.push(id.into());
+        match what {
+            Some(what) => self.materials.set(id, what),
+            None => drop(self.materials.remove(id)),
         }
     }
 
@@ -1182,7 +1235,7 @@ impl Scene {
 
     /// Writes down something [`Scene::graph`] gives; null takes it away.
     pub fn set_graph(&mut self, name: &str, value: Value) {
-        debug_assert!(!["nodes", "links", "objects", "collections"].contains(&name));
+        debug_assert!(!["nodes", "links", "objects", "collections", "materials"].contains(&name));
         self.has("nodes");
         self.graph.put(name, value);
         if name == "assets" {
