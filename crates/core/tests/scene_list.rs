@@ -75,7 +75,12 @@ fn what_is_new_goes_into_the_active_collection_and_can_be_moved() {
         scene
             .objects()
             .iter()
-            .map(|(id, _)| scene.world(id).unwrap().at)
+            .map(|(id, _)| {
+                orrastra_nodes::places(scene, orrastra_nodes::Time::first(scene))
+                    .world(id)
+                    .unwrap()
+                    .at
+            })
             .collect()
     };
     let before = places(&edit);
@@ -147,7 +152,10 @@ fn what_hides_an_object_is_said_and_isolating_twice_changes_nothing() {
     let mut edit = hall();
     let why = |edit: &Edit, label: &str| -> Vec<String> {
         let id = edit.state.scene.called(label).next().unwrap();
-        hidden_by(&edit.state.scene, id).iter().map(|h| h.to_string()).collect()
+        hidden_by(&edit.state.scene, orrastra_nodes::Time::first(&edit.state.scene), id)
+            .iter()
+            .map(|h| h.to_string())
+            .collect()
     };
     assert!(why(&edit, "Sphere").is_empty());
     let off = [("objects", ""), ("collections", "Hall"), ("switch", "viewport")];

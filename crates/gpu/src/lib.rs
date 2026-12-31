@@ -14,6 +14,7 @@
 
 mod awake;
 mod card;
+mod kept;
 mod painter;
 mod program;
 mod screen;

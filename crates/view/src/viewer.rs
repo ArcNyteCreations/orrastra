@@ -2,6 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
@@ -173,16 +174,24 @@ impl Paints {
             over: thin,
             sorts: !thin,
         };
-        let paint = |corner, [solid, seen_through]: [&'static str; 2]| {
+        let all = [
+            ["corner", "color", "color_thin"],
+            ["corner_inside", "color_inside", "color_thin"],
+            ["whole", "behind", "behind"],
+            ["mesh_corner", "mesh_color", "mesh_thin"],
+            ["line_corner", "wire_color", "wire_thin"],
+            ["dot_corner", "wire_color", "wire_thin"],
+        ];
+        let [outside, inside, behind, triangles, lines, dots] = side_by_side(all, |[corner, solid, seen_through]| {
             Paint::new(card, CODE, corner, if thin { seen_through } else { solid }, how)
-        };
+        })?;
         Ok(Paints {
-            outside: paint("corner", ["color", "color_thin"])?,
-            inside: paint("corner_inside", ["color_inside", "color_thin"])?,
-            behind: paint("whole", ["behind"; 2])?,
-            triangles: paint("mesh_corner", ["mesh_color", "mesh_thin"])?,
-            lines: paint("line_corner", ["wire_color", "wire_thin"])?,
-            dots: paint("dot_corner", ["wire_color", "wire_thin"])?,
+            outside,
+            inside,
+            behind,
+            triangles,
+            lines,
+            dots,
         })
     }
 }
@@ -239,16 +248,40 @@ fn rows(size: [u32; 2], part: u32, parts: u32) -> Range<u32> {
     row(part)..row(part + 1)
 }
 
+/// Makes programs, each on a thread of its own: a driver takes up to 0.4 s for one, and does several as fast.
+fn side_by_side<N: Copy + Send, T: Send, const MANY: usize>(
+    names: [N; MANY],
+    make: impl Fn(N) -> Result<T> + Sync,
+) -> Result<[T; MANY]> {
+    let made: Result<Vec<T>> = std::thread::scope(|s| {
+        let make = &make;
+        let threads = names.map(|name| s.spawn(move || make(name)));
+        threads.into_iter().map(joined).collect()
+    });
+    Ok(made?.try_into().ok().expect("one for each name"))
+}
+
+fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|broke| std::panic::resume_unwind(broke))
+}
+
 impl Viewer {
     /// The rough picture has so many fewer pixels each way.
     pub const ROUGH: u32 = 3;
 
     pub fn new(card: &Arc<Card>) -> Result<Viewer> {
+        let (computes, solid) = std::thread::scope(|s| {
+            let computes = s.spawn(|| side_by_side(["sort", "finish"], |name| Compute::new(card, CODE, name)));
+            let solid = Paints::new(card, false);
+            (joined(computes), solid)
+        });
+        let ([sort, finish], solid) = (computes?, solid?);
+        card.save_programs();
         Ok(Viewer {
             card: card.clone(),
-            sort: Compute::new(card, CODE, "sort")?,
-            finish: Compute::new(card, CODE, "finish")?,
-            solid: Paints::new(card, false)?,
+            sort,
+            finish,
+            solid,
             thin: None,
             store: Buffer::new(card, 16 << 20, Memory::Card)?,
             used: 0,
@@ -383,6 +416,7 @@ impl Viewer {
             self.keep(work, &shown.parts)?;
             if shown.xray.is_some() && self.thin.is_none() {
                 self.thin = Some(Paints::new(&self.card, true)?);
+                self.card.save_programs();
             }
             let whole = draw(self, work, &held)?;
             held.shows = (whole && !self.waits).then(|| shown.clone());

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail};
 use orrastra_field::{Shape, ShapeKind};
 use orrastra_geometry::{Bench, Formula, Geometry, ValueKind};
-use orrastra_scene::{NodeKind, Scene, Value};
+use orrastra_scene::{NodeKind, Time, Value};
 
 use crate::values::{identity, taken_apart};
 use crate::{Data, Matrix, Upstream};
@@ -40,32 +40,12 @@ pub enum Sort {
     Whole(fn(&Call) -> Result<u64>),
     /// Has what comes before it worked out itself, as often as it wants and with things given, by [`Call::upstream`].
     Upstream,
+    /// Passes on what comes in as it is at another frame, which this tells from the settings and the moment.
+    Held(HeldAt),
 }
 
-/// The moment a scene is worked out for.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Time {
-    pub frame: f64,
-    pub fps: f64,
-}
-
-impl Time {
-    /// The frame the scene opens at.
-    pub fn first(scene: &Scene) -> Time {
-        let general = |name: &str| match scene.top("settings") {
-            Some(Value::Map(all)) => all.get(name)?.number(),
-            _ => None,
-        };
-        Time {
-            frame: general("frame_start").unwrap_or(0.0),
-            fps: general("fps").unwrap_or(24.0),
-        }
-    }
-
-    pub fn seconds(self) -> f64 {
-        self.frame / self.fps.max(1e-6) // a file can say 0
-    }
-}
+/// The frame a node of [`Sort::Held`] shows.
+pub type HeldAt = fn(setting: &dyn Fn(&str) -> Value, now: Time) -> f64;
 
 /// All that a node's function gets.
 pub struct Call<'a> {

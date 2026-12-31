@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Finished programs, kept in a file for the next start. The driver takes about a second for all of ours. It keeps them too,
+//! but in one store for every program on the PC, and when that is full it starts over each time.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
+
+use ash::prelude::VkResult;
+use ash::vk;
+
+use crate::Card;
+
+/// What the driver made of our programs so far.
+#[derive(Default)]
+pub(crate) struct Kept(RwLock<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    cache: vk::PipelineCache, // null as long as nobody wants anything kept
+    file: PathBuf,
+    /// What the file belongs to.
+    stamp: u64,
+    /// How much of it is in the file.
+    saved: usize,
+}
+
+impl Kept {
+    /// Runs `make` with what is kept, and keeps what it makes.
+    pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
+        make(self.0.read().unwrap_or_else(PoisonError::into_inner).cache)
+    }
+
+    /// # Safety
+    /// The card is done, and nothing is made with it any more.
+    pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
+        let mut inner = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: promised by the caller.
+        unsafe { device.destroy_pipeline_cache(std::mem::take(&mut inner.cache), None) };
+    }
+}
+
+impl Card {
+    /// From here on takes finished programs from a file in this folder, where there are some for this card, its driver and
+    /// this build of Orrastra. Whoever makes programs calls [`Card::save_programs`] after it.
+    pub fn keep_programs(&self, folder: &Path) {
+        // SAFETY: only reads what the card says about itself.
+        let is = unsafe { self.vulkan.instance.get_physical_device_properties(self.physical) };
+        let file = folder.join(format!("programs-{:04x}-{:04x}.bin", is.vendor_id, is.device_id));
+        // Another build has other programs. Starting afresh keeps the old ones from piling up.
+        let build = std::env::current_exe().and_then(std::fs::metadata);
+        let build = build.ok().map(|m| (m.len(), m.modified().ok()));
+        let stamp = hash(&(build, is.driver_version, is.pipeline_cache_uuid));
+        let there = std::fs::read(&file).unwrap_or_default(); // the first start has none
+        let there = opened(&there, stamp).unwrap_or_default();
+
+        let new = |data| {
+            let info = vk::PipelineCacheCreateInfo::default().initial_data(data);
+            // SAFETY: the driver made this data: `opened` found it whole, and from the same driver.
+            self.ask(|d| unsafe { d.create_pipeline_cache(&info, None) })
+        };
+        let Ok(cache) = new(there).or_else(|_| new(&[])) else {
+            return; // it goes without; a lost card is noticed by the next who asks
+        };
+        let mut inner = self.kept.0.write().unwrap_or_else(PoisonError::into_inner);
+        let saved = there.len();
+        let old = std::mem::replace(
+            &mut *inner,
+            Inner {
+                cache,
+                file,
+                stamp,
+                saved,
+            },
+        );
+        // SAFETY: the lock says that nobody makes programs with it.
+        unsafe { self.device.destroy_pipeline_cache(old.cache, None) };
+    }
+
+    /// Writes the programs made by now into the file, if there are new ones. When that fails, the next start is slower and
+    /// tries again: nothing to trouble the person with.
+    pub fn save_programs(&self) {
+        let mut inner = self.kept.0.write().unwrap_or_else(PoisonError::into_inner);
+        if inner.cache == vk::PipelineCache::null() {
+            return;
+        }
+        let cache = inner.cache;
+        // SAFETY: the cache lives as long as the lock is held.
+        let data: VkResult<Vec<u8>> = self.ask(|d| unsafe { d.get_pipeline_cache_data(cache) });
+        let Ok(data) = data else { return };
+        if data.len() <= inner.saved {
+            return;
+        }
+        // another Orrastra may read the file right now, or write its own
+        let new = inner.file.with_extension(format!("{}.new", std::process::id()));
+        let written = inner.file.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let written = written
+            .and_then(|()| std::fs::write(&new, closed(&data, inner.stamp)))
+            .and_then(|()| std::fs::rename(&new, &inner.file));
+        match written {
+            Ok(()) => inner.saved = data.len(),
+            Err(_) => drop(std::fs::remove_file(&new)),
+        }
+    }
+}
+
+fn hash(what: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    what.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The data as it is in the file: after a number that only fits these bytes and this stamp. Drivers trust what they are given.
+fn closed(data: &[u8], stamp: u64) -> Vec<u8> {
+    [&hash(&(stamp, data)).to_le_bytes(), data].concat()
+}
+
+/// The data of a file, if it is whole and has this stamp.
+fn opened(file: &[u8], stamp: u64) -> Option<&[u8]> {
+    let (number, data) = file.split_first_chunk()?;
+    (hash(&(stamp, data)) == u64::from_le_bytes(*number)).then_some(data)
+}

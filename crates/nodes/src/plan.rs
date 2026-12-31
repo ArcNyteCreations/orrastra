@@ -4,10 +4,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use orrastra_scene::{Name, NodeKind, Scene, Value, kind};
+use orrastra_scene::{Name, Node, NodeKind, Scene, Value, kind};
 
 use crate::call::{SKIPPED, skips};
-use crate::channels::setting_at;
+use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
 use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
 
@@ -34,7 +34,7 @@ pub(crate) enum How {
         muted: bool,
         time: Option<Time>,
         /// For a type that has what comes before it worked out itself.
-        within: Option<Within>,
+        within: Option<Box<Within>>,
     },
     /// There already.
     There(Vec<Data>),
@@ -59,7 +59,7 @@ impl Spec {
 
     pub fn quick(&self) -> bool {
         match &self.how {
-            How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick),
+            How::Code { code, muted: false, .. } => matches!(code.sort, Sort::Quick | Sort::Held(_)),
             How::Code { muted: true, .. } | How::Facts => false, // joining and measuring go through all rows
             How::There(_) | How::Cannot(_) => true,
         }
@@ -98,6 +98,8 @@ pub(crate) struct Plan {
     codes: Codes,
     within: Within,
     found: HashMap<Name, Arc<Spec>>,
+    /// The same at other frames, where a node holds what comes before it. Only as long as the frame is the same.
+    held: HashMap<Name, Vec<(u64, Arc<Spec>)>>,
     /// Those that change with the frame.
     timed: HashSet<Name>,
     /// By node: whose expressions read its settings.
@@ -110,6 +112,7 @@ impl Plan {
             codes: codes.clone(),
             within,
             found: HashMap::new(),
+            held: HashMap::new(),
             timed: HashSet::new(),
             read_by: HashMap::new(),
         }
@@ -117,6 +120,10 @@ impl Plan {
 
     pub fn scene(&self) -> &Scene {
         &self.within.scene
+    }
+
+    pub fn time(&self) -> Time {
+        self.within.time
     }
 
     pub fn nodes(&self) -> usize {
@@ -127,6 +134,7 @@ impl Plan {
         let mut changed: Vec<Name> = scene.differs(&self.within.scene).into_iter().collect();
         if self.within.time != time {
             changed.extend(self.timed.drain());
+            self.held.clear();
         }
         // a wire of a node that is new or of another type now may have led nowhere before
         let kind = |scene: &Scene, name| scene.nodes().get(name).map(|n| n.kind.clone());
@@ -155,54 +163,115 @@ impl Plan {
             let readers = self.read_by.remove(&name).into_iter().flatten();
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
-            if self.found.remove(&name).is_some() {
+            let held = self.held.remove(&name).is_some();
+            if self.found.remove(&name).is_some() || held {
                 changed.extend(self.within.scene.wires_out(&name).map(|w| w.to.clone()));
             }
         }
     }
 
-    /// What there is to do for a node. Goes as deep as the graph is, with a list of its own.
+    /// What there is to do for a node.
     pub fn spec(&mut self, name: &Name) -> Arc<Spec> {
-        if let Some(known) = self.found.get(name) {
+        self.spec_at(name, None)
+    }
+
+    fn known(&self, name: &Name, at: Option<f64>) -> Option<&Arc<Spec>> {
+        match at {
+            None => self.found.get(name),
+            Some(at) => self
+                .held
+                .get(name)?
+                .iter()
+                .find(|(f, _)| *f == at.to_bits())
+                .map(|(_, s)| s),
+        }
+    }
+
+    /// At the frame it is, or at another. Goes as deep as the graph is, with a list of its own.
+    fn spec_at(&mut self, name: &Name, at: Option<f64>) -> Arc<Spec> {
+        if let Some(known) = self.known(name, at) {
             return known.clone();
         }
-        // each node on the way, what comes into it, and how much of that was looked at
-        let mut path = vec![(name.clone(), self.before(name), 0)];
-        let mut on_path = HashMap::from([(name.clone(), 0)]);
-        let mut circle: HashSet<Name> = HashSet::new();
-        while let Some((here, before, at)) = path.last_mut() {
-            if let Some((_, from, _)) = before.get(*at) {
-                *at += 1;
-                if self.found.contains_key(from) {
+        // each node on the way with its frame, what comes into it and at which, and how much of that was looked at
+        let mut path = vec![(name.clone(), at, self.before(name, at), 0)];
+        let key = |name: &Name, at: Option<f64>| (name.clone(), at.map(f64::to_bits));
+        let mut on_path = HashMap::from([(key(name, at), 0)]);
+        let mut circle: HashSet<(Name, Option<u64>)> = HashSet::new();
+        while let Some((_, _, before, done)) = path.last_mut() {
+            if let Some((_, from, _)) = before.all.get(*done) {
+                *done += 1;
+                let (from, at) = (from.clone(), before.at);
+                if self.known(&from, at).is_some() {
                     continue;
                 }
-                let from = from.clone();
-                if let Some(start) = on_path.get(&from) {
-                    circle.extend(path[*start..].iter().map(|(name, ..)| name.clone()));
+                if let Some(start) = on_path.get(&key(&from, at)) {
+                    circle.extend(path[*start..].iter().map(|(name, at, ..)| key(name, *at)));
                 } else {
-                    on_path.insert(from.clone(), path.len());
-                    let before = self.before(&from);
-                    path.push((from, before, 0));
+                    on_path.insert(key(&from, at), path.len());
+                    let before = self.before(&from, at);
+                    path.push((from, at, before, 0));
                 }
                 continue;
             }
-            let (here, before) = (here.clone(), std::mem::take(before));
-            path.pop();
-            on_path.remove(&here);
-            let spec = if circle.contains(&here) {
+            let Some((here, at, before, _)) = path.pop() else { break };
+            on_path.remove(&key(&here, at));
+            let spec = if circle.contains(&key(&here, at)) {
                 let title = self.within.scene.title(&here);
                 cannot(&here, title, Wrong::Failed(CIRCLE.into()))
             } else {
-                self.make(&here, before)
+                self.make(&here, at, before)
             };
-            self.found.insert(here, Arc::new(spec));
+            match at {
+                None => drop(self.found.insert(here, Arc::new(spec))),
+                Some(at) => self.held.entry(here).or_default().push((at.to_bits(), Arc::new(spec))),
+            }
         }
-        self.found[name].clone()
+        self.known(name, at).expect("just worked out").clone()
+    }
+
+    fn time_at(&self, at: Option<f64>) -> Time {
+        Time {
+            frame: at.unwrap_or(self.within.time.frame),
+            ..self.within.time
+        }
+    }
+
+    /// What comes into a node, and the frame that is from.
+    fn before(&mut self, name: &Name, at: Option<f64>) -> Before {
+        let all = self.wired(name);
+        let node = self.within.scene.nodes().get(name);
+        let code = node.and_then(|n| self.codes.get(&*n.kind));
+        let (
+            Some(node),
+            Some(NodeCode {
+                sort: Sort::Held(frame),
+                ..
+            }),
+        ) = (node, code)
+        else {
+            return Before { all, at };
+        };
+        if is_muted(node) || all.is_empty() {
+            return Before { all, at };
+        }
+        self.timed.insert(name.clone());
+        let time = self.time_at(at);
+        let kind = kind(&node.kind).expect("it has code");
+        let setting = |id: &str| {
+            let setting = kind.setting(id).expect("a setting of this type");
+            setting_at(&self.within.scene, node, setting, time, &mut vec![])
+        };
+        let held = frame(&setting, time);
+        let same = held == self.within.time.frame;
+        Before {
+            all,
+            at: (!same).then_some(held),
+        }
     }
 
     /// The inputs of a node that count: which one, the node its wire comes from, and by which output. The first wire of an input
     /// that takes one.
-    fn before(&self, name: &Name) -> Vec<(usize, Name, usize)> {
+    fn wired(&self, name: &Name) -> Vec<(usize, Name, usize)> {
         let scene = &self.within.scene;
         let Some(to) = scene.nodes().get(name).and_then(|n| kind(&n.kind)) else {
             return vec![];
@@ -235,8 +304,9 @@ impl Plan {
         all
     }
 
-    fn make(&mut self, name: &Name, before: Vec<(usize, Name, usize)>) -> Spec {
+    fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
         let title = self.within.scene.title(name);
+        let now = self.time_at(at);
         if let Some(given) = self.within.given.get(name) {
             return Spec {
                 node: name.clone(),
@@ -264,9 +334,10 @@ impl Plan {
         let settings = kind
             .settings
             .iter()
-            .map(|s| setting_at(scene, node, s, self.within.time, &mut reads));
+            .map(|s| setting_at(scene, node, s, now, &mut reads));
         let settings: Vec<Value> = settings.collect();
-        let muted = node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true));
+        let muted = is_muted(node);
+        let changes = moves(scene, node);
         let timed = code.reads.iter().any(|reads| match reads {
             Reads::Time => true,
             Reads::TimeUnless0(id) => {
@@ -274,18 +345,25 @@ impl Plan {
                 settings[i.expect("a setting of this type")].number() != Some(0.0)
             }
         });
-        let time = (!muted && timed).then_some(self.within.time);
-        let inputs: Vec<_> = before
-            .into_iter()
-            .map(|(into, from, out)| (into, self.found[&from].clone(), out))
-            .collect();
+        let time = (!muted && timed).then_some(now);
+        let known = |(into, from, out)| {
+            (
+                into,
+                self.known(&from, before.at).expect("worked out before").clone(),
+                out,
+            )
+        };
+        let inputs: Vec<_> = before.all.into_iter().map(known).collect();
 
         let mut key = KeyMaker::new(&kind.id);
         key.number(u64::from(code.version)).number(u64::from(muted));
         if !muted {
-            settings.iter().for_each(|s| {
-                key.text(&s.write_short());
-            });
+            // what a node holds is known by what comes in, and the same for as long as that is
+            if !matches!(code.sort, Sort::Held(_)) {
+                settings.iter().for_each(|s| {
+                    key.text(&s.write_short());
+                });
+            }
         }
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
@@ -300,9 +378,14 @@ impl Plan {
             settings,
             muted,
             time,
-            within: within.then(|| self.within.clone()),
+            within: within.then(|| {
+                Box::new(Within {
+                    time: now,
+                    ..self.within.clone()
+                })
+            }),
         };
-        if time.is_some() {
+        if time.is_some() || changes {
             self.timed.insert(name.clone());
         }
         for read in reads {
@@ -316,6 +399,17 @@ impl Plan {
             inputs,
         }
     }
+}
+
+/// What comes into a node: which input, the node its wire comes from, and by which output.
+struct Before {
+    all: Vec<(usize, Name, usize)>,
+    /// The frame it is from, when that is not the one that is asked for.
+    at: Option<f64>,
+}
+
+fn is_muted(node: &Node) -> bool {
+    node.all().map("flags").and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
 }
 
 const CIRCLE: &str = "Its wires go in a circle";

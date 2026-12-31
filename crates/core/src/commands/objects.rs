@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Matrix, Name, Object, Rotation, Scene, Value, kind, object_setting};
+use orrastra_nodes::Time;
+use orrastra_scene::{
+    Constraint, Map, Matrix, Name, Object, Rotation, Scene, Value, constraint_of, kind, object_setting,
+};
 
 use super::{
     Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
@@ -191,7 +194,9 @@ pub(super) fn list() -> Vec<Command> {
                 ("", 0),
                 "Everything about many objects at once, and under `world` where each stands: three rows of four numbers",
                 answer(|s, a| {
-                    let mut places = orrastra_scene::Places::new(&s.scene);
+                    let first = Time::first(&s.scene);
+                    let frame = a.frame().unwrap_or(first.frame);
+                    let mut places = orrastra_nodes::places(&s.scene, Time { frame, ..first });
                     let ids: Vec<Name> = match a.given("names")? {
                         Some(names) => names.iter().map(|n| super::object(s, n)).collect::<Result<_>>()?,
                         None => s.scene.objects().iter().map(|(id, _)| id.clone()).collect(),
@@ -204,7 +209,7 @@ pub(super) fn list() -> Vec<Command> {
                             .get(&id)
                             .ok_or_else(|| anyhow!("There is no object {id}"))?;
                         let mut record = object.all().clone();
-                        record.set("world", places.world(&id, object).value());
+                        record.set("world", places.world(&id).unwrap_or(Matrix::NONE).value());
                         all.push((id, Value::Map(record)));
                     }
                     Ok(Value::Map(all.into_iter().collect()))
@@ -287,10 +292,11 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
         if copies.contains_key(&old) {
             continue;
         }
-        let mut node = edit.node(&old)?;
+        let mut node = edit.bare_node(&old)?;
         let [x, y] = node.at();
         node.put_at([x + 40.0, y + 40.0]);
         let new = edit.id()?;
+        edit.own_action(&new, &mut node);
         edit.put_node(&new, node);
         let scene = &edit.state.scene;
         let there = scene.wires_in(&old).filter(|w| scene.nodes().get(&w.from).is_some());
@@ -310,8 +316,43 @@ fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name, Name>) ->
 
 /// What an object says that we know how to copy. The rest comes along as it is, and may still point at the original.
 fn is_known(what: &str) -> bool {
-    ["label", "node", "collections", "slant", "parent_inverse", "locked"].contains(&what)
+    [
+        "label",
+        "node",
+        "collections",
+        "slant",
+        "parent_inverse",
+        "parent_later",
+        "locked",
+        "constraints",
+        "action",
+        "expr",
+    ]
+    .contains(&what)
         || object_setting(what).is_some()
+}
+
+/// Where a copy goes by what was copied with it, it goes by that copy: later parents and constraints.
+fn among(object: &mut Object, copies: &HashMap<Name, Name>) {
+    let other = |of: &Map, what: &str| {
+        let mut of = of.clone();
+        if let Some(copy) = of.text(what).and_then(|name| copies.get(name)).cloned() {
+            of.set(what, Value::Text(copy));
+        }
+        Value::Map(of)
+    };
+    let all: Vec<Constraint> = object.constraints().collect();
+    if !all.is_empty() {
+        let all = all.iter().map(|c| other(&c.0, "target"));
+        object.set("constraints", Value::List(all.collect()));
+    }
+    if let Some(later) = object.all().get("parent_later").and_then(Value::list) {
+        let later = later.iter().map(|one| match one {
+            Value::Map(one) => other(one, "parent"),
+            one => one.clone(),
+        });
+        object.set("parent_later", Value::List(later.collect()));
+    }
 }
 
 fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
@@ -319,7 +360,8 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
     let copies: HashMap<Name, Name> = all.iter().map(|o| Ok((o.clone(), edit.id()?))).collect::<Result<_>>()?;
     let mut nodes = HashMap::new();
     for old in &all {
-        let mut object = edit.object(old)?;
+        let mut object = edit.bare_object(old)?;
+        edit.own_action(&copies[old], &mut object);
         if let Some(node) = object.node().cloned()
             && !linked
             && edit.state.scene.nodes().get(&node).is_some()
@@ -332,6 +374,7 @@ fn duplicate(edit: &mut Edit, args: &Args, linked: bool) -> Result<()> {
         if let Some(parent) = object.parent().and_then(|p| copies.get(p)).cloned() {
             object.set("parent", Value::Text(parent));
         }
+        among(&mut object, &copies);
         if object.all().iter().any(|(what, _)| !is_known(what)) {
             object.set("copy_of", Value::Text(old.clone()));
         }
@@ -457,7 +500,7 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
     let active = edit.state.active.clone().filter(|a| all.contains(a));
     let main = active.unwrap_or_else(|| all[all.len() - 1].clone());
     let (shape, out) = solid(edit, &main)?;
-    let world = |edit: &Edit, id: &Name| edit.state.scene.world(id).unwrap_or(Matrix::NONE);
+    let world = |edit: &Edit, id: &Name| edit.world(id);
     let flat = |edit: &Edit, id: &Name| {
         anyhow!(
             "The scale of {} is zero, so there is nothing to work on",
@@ -536,8 +579,8 @@ fn rename(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// Writes the rotation of an object another way. It stands as it did.
-pub(super) fn set_mode(object: &mut Object, mode: Value) -> Result<()> {
-    if object.driven().iter().any(|d| d.starts_with("rotation")) {
+pub(super) fn set_mode(scene: &Scene, object: &mut Object, mode: Value) -> Result<()> {
+    if scene.driven(object.all()).iter().any(|d| d.starts_with("rotation")) {
         bail!("It has keys on its rotation, so how it is written can't change");
     }
     let was = object.transform();
@@ -562,6 +605,9 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
         ];
         return rename(edit, &args.into_iter().map(|(n, v)| (n.into(), v)).collect());
     }
+    if let Some((constraint, setting)) = constraint_of(param) {
+        return super::constraints::set(edit, id, constraint, setting, value);
+    }
     let setting = object_setting(param).ok_or_else(|| anyhow!("Objects have no setting {param}"))?;
     let value = checked(setting, value)?;
     let mut object = edit.object(id)?;
@@ -576,17 +622,14 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
         },
         "origin" => {
             let origin = value.numbers().unwrap_or_default();
-            return places::set_origin(edit, id, origin, was.origin_rotation);
+            return places::set_origin(edit, id, origin, was.origin_rotation, false);
         }
         "origin_rotation" => {
             let axes = value.numbers().unwrap_or_default();
-            return places::set_origin(edit, id, was.origin, axes);
+            return places::set_origin(edit, id, was.origin, axes, false);
         }
         "parent_takes" => {
-            let (before, frame) = (
-                edit.state.scene.held(id),
-                object.parent().and_then(|p| edit.state.scene.frame(p)),
-            );
+            let (before, frame) = (edit.held(id), object.parent().map(|p| edit.leads(p)));
             object.set(param, value);
             if let Some(frame) = frame {
                 parents::hold(&mut object, &frame, &before)
