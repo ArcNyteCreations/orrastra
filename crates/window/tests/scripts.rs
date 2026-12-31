@@ -175,6 +175,7 @@ fn an_addon_is_installed_set_up_and_used() {
     camera.save(&mut s, "addon-offer");
     s.click_on("Install");
     until(&mut s, "it is there", |s| s.find("Row of Tiles").is_some());
+    s.click_on("Units"); // folded, there is room for what an add-on shows below
     s.click_on("Many");
     s.key("Ctrl+A");
     s.write("4");

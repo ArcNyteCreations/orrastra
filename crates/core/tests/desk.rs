@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, State, Where, change, command, commands, search};
+use orrastra_core::{Args, Ask, Desk, Edit, Preferences, Run, Script, State, Where, change, command, commands, search};
 use orrastra_nodes::{Anchor, Time, places};
 use orrastra_scene::{Matrix, Name, Object, Scene, V3, Value, turned};
 
@@ -186,6 +186,14 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_empty", args([])),
         ("select", objects("Empty,Pipe")),
         ("select_parts", args([("parts", Value::List([].into()))])),
+        (
+            "hide_parts",
+            args([(
+                "parts",
+                Value::read(r#"[{"kind": "face", "of": [{"shape": "a", "face": "+z"}]}]"#).unwrap(),
+            )]),
+        ),
+        ("show_parts", args([])),
         ("add_constraint", args([("type", "child_of".into())])),
         ("add_constraint", args([("type", "limit_location".into())])),
         ("move_constraint", args([])),
@@ -368,6 +376,15 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "set_units",
             args([("length_unit", "cm".into()), ("separate_units", true.into())]),
         ),
+        (
+            "set_render_settings",
+            args([
+                ("spp", 64.into()),
+                ("output", "shot_####.exr".into()),
+                ("region", true.into()),
+            ]),
+        ),
+        ("clear_render_region", args([])),
         (
             "set_colors",
             args([("view_transform", "AgX".into()), ("exposure", 1.5.into())]),
@@ -1414,6 +1431,47 @@ fn the_last_thing_can_be_adjusted_and_repeated() {
     desk.close();
 }
 
+/// A turn goes about the middle of what was picked. Done again it goes about the middle of what is picked now, and one about the 3D
+/// cursor goes about that again.
+#[test]
+fn a_turn_done_again_goes_about_what_is_picked_now() {
+    let desk = Desk::open(|| {});
+    for (name, x) in [("Cube", 1.5), ("Cube.001", 0.0), ("Cube.002", 4.0)] {
+        desk.run("add_cube", []);
+        until(&desk, |s| s.scene.called(name).next().is_some());
+        desk.run("move", [("by", [x, 0.0, 0.0].into())]);
+    }
+    let pick = |all: &[&str]| {
+        let all = all.iter().map(|n| Value::from(*n)).collect();
+        desk.run("select", [("objects", Value::List(all))]);
+    };
+    let turn = |about: [f64; 3]| {
+        let by = [0.0, 0.0, 90.0].into();
+        desk.run("rotate", [("by", by), ("about", about.into())]);
+    };
+    let turned = |name: &str, times: usize| {
+        let there = until(&desk, |_| {
+            desk.history().done.iter().filter(|s| s.0.starts_with("Rotate")).count() == times
+        });
+        center(&there, name).map(|x| (x * 1e6).round() / 1e6)
+    };
+    pick(&["Cube"]);
+    let z = center(&until(&desk, |s| s.picked.len() == 1), "Cube")[2];
+    turn([1.5, 0.0, z]);
+    pick(&["Cube.001"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.001", 2), [0.0, 0.0, z]);
+    pick(&["Cube.001", "Cube.002"]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube.002", 3), [2.0, 2.0, z], "about the middle of the two");
+    pick(&["Cube"]);
+    turn([0.0, 0.0, 0.0]);
+    assert_eq!(turned("Cube", 4), [0.0, 1.5, z]);
+    desk.run("repeat_last", []);
+    assert_eq!(turned("Cube", 5), [-1.5, 0.0, z], "a point of its own stays");
+    desk.close();
+}
+
 /// Each time a step further back, and forward again. What is gone is said.
 #[test]
 fn what_steps_used_is_picked_again() {
@@ -1512,7 +1570,8 @@ fn every_tool_can_be_found_on_screen() {
         assert_eq!(
             c.menu.is_none(),
             // The end of what "Bake Simulation" began, which nobody asks for by itself; what a click in the view does; what
-            // Unload does once it knows the boxes, and a drop once it knows where things land; and how every type of node is added, which are found as nodes.
+            // Unload does once it knows the boxes, and a drop once it knows where things land; and how every type of node is added, which are found as nodes. Scripts of
+            // the old app say render_final: Render Animation.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -1520,7 +1579,8 @@ fn every_tool_can_be_found_on_screen() {
                     "set_unloaded",
                     "put_down",
                     "add_step",
-                    "add_object"
+                    "add_object",
+                    "render_final"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",
@@ -1816,4 +1876,64 @@ fn kept_planes_in_an_unknown_form_are_not_written_over() {
         .ready(&args([("name", "New".into())]));
     assert!(change(&mut edit, "keep_work_plane", &keep).is_err());
     assert_eq!(edit.state.scene.top("planes"), Some(&roof));
+}
+
+/// Drops that take a while, as in a heavy scene. The keys count for what was picked when they were pressed, undo takes back what still falls
+/// and nothing else, and a script that drops things can be stopped.
+#[test]
+fn quick_hands_and_slow_drops() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let desk = Desk::open(|| {});
+    let long = Arc::new(std::sync::atomic::AtomicU64::new(150));
+    let takes = long.clone();
+    desk.drops(move |_, falling| {
+        let began = Instant::now();
+        while began.elapsed().as_millis() < u128::from(takes.load(Relaxed)) && !(falling.given_up)() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let down = Matrix {
+            at: [0.0, 0.0, -1.0],
+            ..Matrix::NONE
+        };
+        Ok(vec![Some(down); falling.groups.len()])
+    });
+    desk.run("add_cube", []);
+    desk.run("add_sphere", []);
+    until(&desk, |s| s.scene.objects().len() == 2);
+    let high = |s: &State, label: &str| world(&s.scene, s.scene.called(label).next().unwrap()).at[2];
+    let start = ["Cube", "Sphere"].map(|label| high(&desk.now(), label));
+    let fell = |s: &State| [0, 1].map(|i| start[i] - high(s, ["Cube", "Sphere"][i]));
+    let pick = |label: &str| desk.run("select", [("objects", label.into()), ("how", "new".into())]);
+
+    pick("Cube");
+    desk.run("drop_onto_below", []);
+    pick("Sphere");
+    desk.run("drop_onto_below", []);
+    pick("Cube");
+    until(&desk, |s| fell(s) == [1.0, 1.0]);
+
+    // the second is taken back, then the first
+    desk.run("drop_onto_below", []);
+    desk.run("drop_to_floor", []);
+    desk.run("undo", []);
+    desk.run("undo", []);
+    desk.run("undo", []); // and now the step before them
+    until(&desk, |s| fell(s) == [1.0, 0.0]);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(fell(&desk.now()), [1.0, 0.0]);
+    assert!(!desk.messages().iter().any(|m| m.bad));
+
+    long.store(60_000, Relaxed);
+    let to = desk.clone();
+    let code = "app.drop_to_floor(objects='Cube')".into();
+    let script = Script {
+        code,
+        ..Script::default()
+    };
+    let runs = std::thread::spawn(move || to.python().wait(&to, script));
+    std::thread::sleep(Duration::from_millis(500));
+    desk.run("stop_script", []);
+    let began = Instant::now();
+    runs.join().unwrap();
+    assert!(began.elapsed().as_secs() < 20 && fell(&desk.now()) == [1.0, 0.0]);
 }

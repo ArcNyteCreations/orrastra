@@ -635,6 +635,7 @@ fn the_work_plane_goes_by_what_is_picked() {
     let mut camera = Camera::new(&s);
     two(&mut s);
     let tops = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0]].map(|c| corner(&s, "Cube", c));
+    pick(&mut s, "Cube");
     s.go(view(&s).middle());
     s.key("Tab");
     let on: V3 = std::array::from_fn(|i| 0.4 * tops[0][i] + 0.6 * tops[1][i]);

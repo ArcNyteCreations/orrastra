@@ -85,6 +85,8 @@ wrong way costs a reader more than no name at all.
 | asset, `scene::Asset` | A type of node that is made of nodes | |
 | opened, `scene::Opened` | A scene whose assets are replaced by the nodes inside, to be worked out | A scene that was opened from a file |
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
+| final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
+| sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | simulation | The nodes between the start and end of one, which go on from moment to moment | A job |
 | world (of simulations), `nodes::world::World` | The simulations that feel each other and go on one clock | The space objects are in |
 | pass, `nodes::Step` | One small move of a world. A frame can take several | A step to undo; a step of a shape |
@@ -134,6 +136,10 @@ wrong way costs a reader more than no name at all.
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
 | part, `State::parts` | A point, an edge or a face that is picked | `view::Part`, one object as the 3D view draws it; a part of the speed trial |
+| net, `field::Net` | All points, edges and faces of a shape, each with its neighbors | A network of computers |
+| sight, `field::Sight` | Asks a shape what hides a place of it from an eye | |
+| rule, `picks::Rule` | Finds points, edges and faces from those that are picked, such as a loop | A constraint of an object, whose cards are in `window/rules.rs` |
+| among, `picks::Among` | The shapes a rule looks at (`Body`), and their parts (`Item`) | The input `among` of commands: objects by name |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | route | One way from a finished shape down to a solid in it | The way to a file |
 | eye, `field::Eye` | Where a person looks from, as the shape sees it | `core::Camera` |
@@ -157,6 +163,8 @@ wrong way costs a reader more than no name at all.
 | patch, `levels::Patch` | One branch of that tree: a box, a mesh, and how far it is from the real surface | A part of a shape: that is a face |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
+| plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
+| wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
 | lost card | One whose driver was reset, or that is gone. Nothing made with it works any more, and a new `Card` takes its place | A mistake in a program for the card |

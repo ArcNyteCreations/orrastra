@@ -30,7 +30,9 @@ fn dot(a: P, b: P) -> f64 {
 impl Exact {
     pub fn of(subject: &Subject) -> Exact {
         let solids = subject.forms.iter().map(|form| {
-            let Kind::Recipe(written) = &form.kind;
+            let Kind::Recipe(written) = &form.kind else {
+                panic!("only recipes")
+            };
             let one = |s: &StepOnCard| {
                 let bits = s[0][3].to_bits();
                 let v = |r: usize| [s[r][0], s[r][1], s[r][2]].map(f64::from);

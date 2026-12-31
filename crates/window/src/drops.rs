@@ -87,7 +87,7 @@ fn work_out(desk: &Desk, drop: &Falling, known: &Known) -> Result<Vec<Option<Mat
         what: "Dropping",
         urgency: Urgency::Hand,
         patience: PATIENCE,
-        given_up: &drop.given_up,
+        given_up: &*drop.given_up,
     };
     let surfaces = known.surfaces.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let parts = known.parts.lock().unwrap_or_else(PoisonError::into_inner).clone();

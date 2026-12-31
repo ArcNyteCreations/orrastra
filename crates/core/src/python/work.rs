@@ -14,7 +14,7 @@ use super::log::LineKind;
 use super::{CONSOLE, sum};
 use crate::addons::function;
 use crate::ai::Watch;
-use crate::commands::{Args, Command, Run, drops, unknown};
+use crate::commands::{Args, Command, HIDE_OTHERS, Run, drops, pick_now, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
 use crate::{Desk, Edit, State, Who, command};
 
@@ -209,6 +209,18 @@ impl Work {
                 Ok(said)
             }
             Run::Change(_) => self.change(command, args),
+            Run::Picks(_) => {
+                let args = command.inputs(&self.edit.state, args)?.at(self.edit.frame);
+                let (made, note) = pick_now(&self.desk, &self.edit.state, command, &args, turn.host())?;
+                let id = if command.id == HIDE_OTHERS {
+                    "hide_parts"
+                } else {
+                    "select_parts"
+                };
+                let said = self.change(crate::command(id).expect("it is one of ours"), &made)?;
+                note.iter().for_each(|note| self.print(note, LineKind::Note));
+                Ok(said)
+            }
             Run::Addon(addon) => {
                 let args = command.inputs(&self.edit.state, args)?;
                 let host = self.desk.addons().host(addon)?;
@@ -290,10 +302,12 @@ impl Work {
             }
             id if drops::drops(id) => {
                 let args = args.at(self.edit.frame);
+                let host = turn.host().clone();
                 // where things land hangs on everything there is, so it counts as read
                 let (at, over) = (self.asked.commands.len(), self.edit.state.version);
                 self.asked.questions.push((at, id.into(), args.clone(), over));
-                let (moves, said) = drops::work_out(&self.desk, &self.edit.state, id, args, Arc::default())?;
+                let (moves, said) =
+                    drops::work_out(&self.desk, &self.edit.state, id, args, Arc::new(move || host.stopped()))?;
                 if let Some(said) = said {
                     self.print(&said, LineKind::Note);
                 }

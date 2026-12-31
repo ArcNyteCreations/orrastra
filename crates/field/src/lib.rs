@@ -24,7 +24,10 @@ use anyhow::{Result, ensure};
 
 pub use deform::{Deform, Heights};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
-pub use handles::{Course, Eye, Handle, HandleKind, Kinds, Reached, Standing, Twin};
+pub use handles::{
+    Course, Eye, Handle, HandleKind, Kinds, Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint, Reached, Sight,
+    Standing, Twin,
+};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
@@ -33,7 +36,7 @@ pub use shape::{
 pub use solid::{Edge, Outline, Place, Point, Solid};
 pub use sweep::{Profile, Stop, Sweep};
 pub use tiles::{Tiles, Within};
-pub use tree::Tree;
+pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
 pub use written::{StepOnCard, Written};
 

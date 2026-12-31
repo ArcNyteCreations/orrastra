@@ -223,16 +223,16 @@ fn own_size(width: &Value, height: &Value) -> Option<[u32; 2]> {
     size.iter().all(|x| *x > 0).then_some(size)
 }
 
-/// The width over the height of the picture that a camera with these settings makes, as seen.
+/// The size of the picture that a camera with these settings makes, in pixels.
+pub fn size(scene: &Scene, width: &Value, height: &Value) -> [u32; 2] {
+    let number = |id| scene.render_setting(id).number().unwrap_or(1.0) as u32;
+    own_size(width, height).unwrap_or_else(|| ["width", "height"].map(number))
+}
+
+/// The width over the height of that picture, as seen.
 pub fn aspect(scene: &Scene, width: &Value, height: &Value) -> f64 {
-    let render = scene.top("render").and_then(Value::map);
-    let number = |id: &str, without: f64| render.and_then(|r| r.get(id)?.number()).unwrap_or(without);
-    let [w, h] = match own_size(width, height) {
-        Some(size) => size.map(f64::from),
-        None => [number("width", 1920.0), number("height", 1080.0)],
-    };
-    let pixel = render.and_then(|r| r.map("options")?.get("pixel_aspect")?.number());
-    w * pixel.unwrap_or(1.0) / h.max(1.0)
+    let [w, h] = size(scene, width, height).map(f64::from);
+    w * scene.render_setting("pixel_aspect").number().unwrap_or(1.0) / h
 }
 
 /// The object that a camera means by a name: its id or its label. "hero/head" is a joint of one; until characters are here, all of it.

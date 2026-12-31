@@ -175,6 +175,9 @@ impl Inside {
                     i => match &*here[i - 3 - EXAMPLES.len()].when {
                         "opened" => "Kept in this scene, and runs when it is opened",
                         "saved" => "Kept in this scene, and runs when it is saved",
+                        "before_render" => "Kept in this scene, and runs before it is rendered",
+                        "frame" => "Kept in this scene, and runs before each picture of a render",
+                        "after_render" => "Kept in this scene, and runs after it was rendered",
                         _ => "Kept in this scene",
                     },
                 },

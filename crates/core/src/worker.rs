@@ -3,12 +3,13 @@
 //! memory. So the window keeps its pace, and a solver that crashes takes nothing along. Both sides are here. What it makes goes to
 //! the disk (`nodes/src/stepper.rs`); between the two go one request and short lines of news.
 
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_jobs::{Job, Jobs, Urgency};
@@ -48,6 +49,8 @@ pub(crate) struct Request {
 pub(crate) enum Told {
     /// This run has this frame now.
     Frame(Name, i64),
+    /// Another Orrastra simulates this. Its frames come to the same place.
+    Waits,
     /// It comes no further, for this reason.
     Failed(Name),
     /// All that was asked for is there, or it stopped as it was told to. What it had is on the disk.
@@ -184,6 +187,7 @@ impl Told {
         let all: Vec<Value> = match self {
             Told::Frame(run, frame) => vec!["frame".into(), run.as_ref().into(), (*frame).into()],
             Told::Failed(why) => vec!["failed".into(), why.as_ref().into()],
+            Told::Waits => vec!["waits".into()],
             Told::Done => vec!["done".into()],
         };
         Value::List(all.into()).write_short()
@@ -201,6 +205,7 @@ impl Told {
             ) {
                 ("frame", Some(run), Some(frame)) => Told::Frame(run.into(), frame as i64),
                 ("failed", Some(why), _) => Told::Failed(why.into()),
+                ("waits", ..) => Told::Waits,
                 ("done", ..) => Told::Done,
                 _ => return None,
             },
@@ -249,18 +254,23 @@ fn work(request: &Request, say: &dyn Fn(Told)) -> Result<()> {
     let shelf = Shelf::new(&request.runs);
     shelf.look()?;
     request.damaged.iter().for_each(|sum| shelf.forget(*sum));
-    store.use_shelf(Some(shelf));
+    store.use_shelf(Some(shelf.clone()));
     let jobs = Jobs::new(request.threads, &budget);
     let engine = Engine::new(&jobs, &store, &[], || {});
     let bench = engine.bench(&one_job(&jobs));
     let job = bench.job.clone();
+    let stops = job.clone();
     std::thread::spawn(move || {
         // its input ends when it is told to stop, and when its Orrastra is gone, whatever ended that
         let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
-        job.stop();
+        stops.stop();
         std::thread::sleep(GRACE);
         std::process::exit(1);
     });
+    let Some(_turn) = turn(request, &job, say)? else {
+        return Ok(());
+    };
+    shelf.look()?; // what the other one made
     let (scene, fps, end, until) = (&request.scene, request.fps, &request.end, request.until);
     let made = simulate(&engine, &bench, scene, fps, end, until, |run, frame| {
         say(Told::Frame(run.clone(), frame));
@@ -270,6 +280,29 @@ fn work(request: &Request, say: &dyn Fn(Told)) -> Result<()> {
     jobs.end();
     store.close();
     made
+}
+
+/// Waits until nobody else simulates the same: a window and what renders its scene both want it, and one of them is enough. None when it
+/// is told to stop first.
+fn turn(request: &Request, job: &Job, say: &dyn Fn(Told)) -> Result<Option<File>> {
+    std::fs::create_dir_all(&request.runs)?;
+    let name = blake3::hash(request.end.as_bytes()).to_hex();
+    let file = File::create(request.runs.join(format!("{}.turn", &name[..16])))?;
+    let mut told: Option<Instant> = None;
+    while let Err(e) = file.try_lock() {
+        if let std::fs::TryLockError::Error(_) = e {
+            break; // some shared drives can't lock: at worst it is worked out twice
+        }
+        if job.stopped() {
+            return Ok(None);
+        }
+        if told.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            told = Some(Instant::now());
+            say(Told::Waits);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(Some(file))
 }
 
 /// What shows the engine that all of this is one piece of work, which can be stopped.

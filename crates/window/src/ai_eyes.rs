@@ -4,7 +4,6 @@
 
 use std::cmp::Ordering::Equal;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,7 +43,7 @@ pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
 
 fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), shot: &Shot) -> Result<AiPicture> {
     let (scene, time) = (&shot.state.scene, shot.time);
-    let (called, given_up) = (Called::new("AI"), AtomicBool::new(false));
+    let called = Called::new("AI");
     let waits = Patient {
         engine,
         jobs,
@@ -52,7 +51,7 @@ fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), 
         what: "Drawing for an AI",
         urgency: Urgency::Panel,
         patience: PATIENCE,
-        given_up: &given_up,
+        given_up: &|| false,
     };
     let (parts, results) = waits.parts(scene, time, Default::default(), true)?;
 

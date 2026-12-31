@@ -2,13 +2,13 @@
 //! What a scene looks like once all of it is worked out, for those who can wait for it: AI programs that look, and things that fall.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
-use orrastra_core::{Job, Jobs, Urgency};
+use orrastra_core::{GivenUp, Job, Jobs, Urgency};
 use orrastra_geometry::Bench;
 use orrastra_nodes::{Engine, Results, Time};
 use orrastra_scene::Scene;
@@ -49,7 +49,7 @@ pub struct Patient<'a> {
     /// How long shapes may take that are not worked out yet.
     pub patience: Duration,
     /// Turns true when nobody needs it any more.
-    pub given_up: &'a AtomicBool,
+    pub given_up: &'a GivenUp,
 }
 
 /// Newer than any version of a window's scene, so that nobody takes one for the other.
@@ -76,7 +76,7 @@ impl Patient<'_> {
     }
 
     fn is_given_up(&self) -> bool {
-        self.given_up.load(Ordering::Relaxed)
+        (self.given_up)()
     }
 
     /// What is worked out of the scene when all is, or when the patience is over. `known` saves work. Shapes that are drawn as a mesh have at

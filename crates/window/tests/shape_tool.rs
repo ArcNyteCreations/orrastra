@@ -135,9 +135,11 @@ fn what_lights_up_is_what_a_click_picks() {
     s.until(|n| n.parts.len() == 1);
     assert!(s.find("Settings of Cylinder").is_some(), "the step that made it");
     photo(&mut s, &mut camera, "edge-and-its-step");
-    // beside the shape: nothing stays picked
+    // beside the shape: first the parts are let go, then the object
     let v = view(&s);
     let ground = [v.x + 60.0, v.bottom() - 60.0];
+    s.click(ground);
+    s.until(|n| n.parts.is_empty() && n.picked.len() == 1);
     s.click(ground);
     s.until(|n| n.parts.is_empty() && n.picked.is_empty());
 }

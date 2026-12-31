@@ -4,7 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::Time;
@@ -23,9 +23,11 @@ pub struct Falling {
     pub groups: Vec<Vec<Name>>,
     /// The inputs of the command `drop_objects`.
     pub args: Args,
-    /// Turns true when nobody waits for it any more.
-    pub given_up: Arc<AtomicBool>,
+    pub given_up: Arc<GivenUp>,
 }
+
+/// Whether nobody waits for it any more.
+pub type GivenUp = dyn Fn() -> bool + Send + Sync;
 
 /// Works out by what each of the groups of a [`Falling`] is moved, in the world. None: there is nothing to rest on.
 pub type Drops = dyn Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync;
@@ -159,7 +161,7 @@ pub(crate) fn work_out(
     state: &State,
     id: &str,
     args: Args,
-    given_up: Arc<AtomicBool>,
+    given_up: Arc<GivenUp>,
 ) -> Result<(Option<Args>, Option<String>)> {
     let args = whole(id, args).by_id(state)?;
     let scene = &state.scene;
@@ -262,6 +264,13 @@ pub(crate) struct Underway {
     pub given_up: Arc<AtomicBool>,
 }
 
+impl Underway {
+    /// What comes of it is let fall then.
+    pub fn give_up(self) {
+        self.given_up.store(true, Ordering::Relaxed);
+    }
+}
+
 /// What came of a drop, on its way to the scene.
 pub(crate) struct Landed {
     pub of: Underway,
@@ -287,7 +296,9 @@ pub(crate) fn start(
     };
     let (from, to, of) = (before.unwrap_or(state).clone(), desk.clone(), underway.clone());
     let work = move || {
-        let work = || work_out(&to, &from, of.command.id, of.inputs.clone(), of.given_up.clone());
+        let mark = of.given_up.clone();
+        let given_up = Arc::new(move || mark.load(Ordering::Relaxed));
+        let work = || work_out(&to, &from, of.command.id, of.inputs.clone(), given_up);
         // the scene's thread always hears of it, or no other drop would ever begin
         let found = catch_unwind(AssertUnwindSafe(work));
         let found = found.unwrap_or_else(|_| Err(anyhow!("Where they land could not be worked out")));

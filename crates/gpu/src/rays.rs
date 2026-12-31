@@ -52,18 +52,30 @@ impl Tree {
         }
     }
 
-    /// Everything `info` names lives until the work is done.
-    fn build(&self, work: &mut Work, info: vk::AccelerationStructureBuildGeometryInfoKHR, many: u32) -> Result<()> {
-        let rays = self.card.rays.as_ref().expect("there is a tree");
-        let aside = Buffer::new(&self.card, self.aside, Memory::Card)?; // goes once the work is done
-        let info = info
-            .dst_acceleration_structure(self.tree)
-            .scratch_data(vk::DeviceOrHostAddressKHR {
-                device_address: aside.address().next_multiple_of(self.card.rays_even),
-            });
-        let range = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(many)];
-        // SAFETY: the work is being recorded outside any drawing, and the tree and `aside` live until it is done.
-        unsafe { rays.cmd_build_acceleration_structures(work.commands(), &[info], &[&range]) };
+    /// Builds trees over so many things each, all at once. Everything the `info`s name lives until the work is done.
+    fn build_all<'a>(
+        work: &mut Work,
+        all: impl Iterator<Item = (&'a Tree, vk::AccelerationStructureBuildGeometryInfoKHR<'a>, u32)>,
+    ) -> Result<()> {
+        let all: Vec<_> = all.collect();
+        let Some((first, ..)) = all.first() else { return Ok(()) };
+        let card = &first.card;
+        let rays = card.rays.as_ref().expect("there is a tree");
+        let even = card.rays_even;
+        let bytes = all.iter().map(|(tree, ..)| tree.aside.next_multiple_of(even)).sum();
+        let aside = Buffer::new(card, bytes, Memory::Card)?; // goes once the work is done
+        let mut at = aside.address().next_multiple_of(even);
+        let infos = all.iter().map(|(tree, info, _)| {
+            let scratch = vk::DeviceOrHostAddressKHR { device_address: at };
+            at += (tree.aside - even).next_multiple_of(even);
+            info.dst_acceleration_structure(tree.tree).scratch_data(scratch)
+        });
+        let infos: Vec<_> = infos.collect();
+        let range = |many: u32| [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(many)];
+        let ranges: Vec<_> = all.iter().map(|(.., many)| range(*many)).collect();
+        let ranges: Vec<&[_]> = ranges.iter().map(|r| &r[..]).collect();
+        // SAFETY: the work is being recorded outside any drawing, and the trees and `aside` live until it is done.
+        unsafe { rays.cmd_build_acceleration_structures(work.commands(), &infos, &ranges) };
         work.settle();
         Ok(())
     }
@@ -94,12 +106,66 @@ impl BoxTree {
         let geometry = one_box(corners);
         let info = info(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL, &geometry);
         let tree = Tree::new(card, &info, vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL, 1)?;
-        tree.build(work, info, 1)?;
+        Tree::build_all(work, [(&tree, info, 1)].into_iter())?;
         Ok(BoxTree(tree))
     }
 }
 
-/// Where one box of a [`PlacedTree`] lies, as the hardware reads it.
+/// Triangles between points in the card's memory.
+#[derive(Clone, Copy, Debug)]
+pub struct Triangles {
+    /// Where the points lie: 16 bytes each, their place first.
+    pub points: u64,
+    pub many_points: u32,
+    /// Where the numbers of their points lie, three for each triangle.
+    pub corners: u64,
+    pub many: u32,
+}
+
+/// Triangles that the hardware meets by itself, from both sides.
+pub struct TriangleTree(Tree);
+
+impl TriangleTree {
+    /// One for each, all built at once. Points and corners may go once the work is done.
+    pub fn all(card: &Arc<Card>, work: &mut Work, of: &[Triangles]) -> Result<Vec<TriangleTree>> {
+        let kind = vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL;
+        let geometries = of.iter().map(|t| {
+            let at = |device_address| vk::DeviceOrHostAddressConstKHR { device_address };
+            let data = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
+                .vertex_format(vk::Format::R32G32B32_SFLOAT)
+                .vertex_data(at(t.points))
+                .vertex_stride(16)
+                .max_vertex(t.many_points.saturating_sub(1))
+                .index_type(vk::IndexType::UINT32)
+                .index_data(at(t.corners));
+            [vk::AccelerationStructureGeometryKHR::default()
+                .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
+                .geometry(vk::AccelerationStructureGeometryDataKHR { triangles: data })
+                .flags(vk::GeometryFlagsKHR::OPAQUE)]
+        });
+        let geometries: Vec<_> = geometries.collect();
+        let trees = geometries
+            .iter()
+            .zip(of)
+            .map(|(geometry, t)| Tree::new(card, &info(kind, geometry), kind, t.many));
+        let trees: Vec<Tree> = trees.collect::<Result<_>>()?;
+        Tree::build_all(
+            work,
+            trees
+                .iter()
+                .zip(&geometries)
+                .zip(of)
+                .map(|((tree, g), t)| (tree, info(kind, g), t.many)),
+        )?;
+        Ok(trees.into_iter().map(TriangleTree).collect())
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.0.room.bytes()
+    }
+}
+
+/// Where one box of a [`PlacedTree`] lies, or triangles, as the hardware reads it.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct Placed {
@@ -113,12 +179,26 @@ impl Placed {
     /// `rows` brings the box from 0 to 1 to where it lies. A program finds `number` (24 bits) when a ray meets the box, and a ray
     /// meets it only when one of the bits of `mask` is among its own.
     pub fn new(rows: [[f32; 4]; 3], number: u32, mask: u8, what: &BoxTree) -> Placed {
+        Placed::of(rows, number, mask, &what.0)
+    }
+
+    /// The same for triangles, which `rows` brings from their own space to where they are. Those that are not `solid` a program can look at
+    /// one by one.
+    pub fn triangles(rows: [[f32; 4]; 3], number: u32, mask: u8, solid: bool, what: &TriangleTree) -> Placed {
+        let flag = vk::GeometryInstanceFlagsKHR::FORCE_NO_OPAQUE.as_raw() << 24;
+        Placed {
+            offset_flags: if solid { 0 } else { flag },
+            ..Placed::of(rows, number, mask, &what.0)
+        }
+    }
+
+    fn of(rows: [[f32; 4]; 3], number: u32, mask: u8, what: &Tree) -> Placed {
         debug_assert!(number < 1 << 24);
         Placed {
             rows,
             number_mask: number | u32::from(mask) << 24,
             offset_flags: 0,
-            tree: what.0.address,
+            tree: what.address,
         }
     }
 }
@@ -157,8 +237,8 @@ impl PlacedTree {
     pub fn build(&self, work: &mut Work, from: &Buffer, many: u32) -> Result<()> {
         assert!(many <= self.most && u64::from(many) * size_of::<Placed>() as u64 <= from.bytes());
         let geometry = all_placed(from.address());
-        self.tree
-            .build(work, info(vk::AccelerationStructureTypeKHR::TOP_LEVEL, &geometry), many)
+        let info = info(vk::AccelerationStructureTypeKHR::TOP_LEVEL, &geometry);
+        Tree::build_all(work, [(&self.tree, info, many)].into_iter())
     }
 
     /// What a program makes a `RaytracingAccelerationStructure` of. Good as long as this lives.

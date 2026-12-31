@@ -59,13 +59,13 @@ void make(uint i : SV_DispatchThreadID)
         for (uint k = 0; k < SUMS; k++)
             if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
     }
-    Chance chance = chance_of(pixel, sample, e.seed);
+    Chance chance = chance_at(e, pixel, sample);
     float time = chance.two(0, IN_SHUTTER).x;
     float share;
-    Asked a = camera_ray(e.view, e.pixels.size, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
+    Asked a = camera_ray(e.view, pixel, chance.two(0, IN_PIXEL), chance.two(0, IN_LENS), time, share);
     Path p = {};
     p.pixel = pixel.x | (pixel.y << 16);
-    p.sample_state = sample;
+    p.sample_state = sample | ASKS;
     p.from = a.from;
     p.way = pack_way(a.way);
     p.near = a.near;

@@ -89,6 +89,9 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
             look.handling.snapping.to.has(*target)
         }
         "wholly_inside" => look.wholly,
+        "stay_on_object" => look.stays,
+        "lock_pick" => look.locked_pick,
+        "see_through" => look.see_through || look.view().xray,
         "toggle_keys" => look.keys,
         "play" => look.plays,
         _ => return is_on_in_view(look, id),
@@ -425,6 +428,7 @@ impl Inside {
             match what {
                 Opens::Messages => ui.open(Id::of("messages"), whole),
                 Opens::Jobs => ui.open(Id::of("jobs"), whole),
+                Opens::Renders => ui.open(Id::of("renders"), whole),
                 Opens::About => ui.open(Id::of("about"), whole),
                 Opens::Help => self.help(ui),
                 Opens::Report => self.copy_report(ui),
@@ -560,7 +564,7 @@ impl Inside {
 
     /// With the menu of the bar for time, where that has no room.
     pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect, time: bool) {
-        const MENUS: [&str; 6] = ["Animation", "File", "Edit", "Script", "Window", "Help"];
+        const MENUS: [&str; 7] = ["Animation", "File", "Edit", "Render", "Script", "Window", "Help"];
         let all = if time { &MENUS[..] } else { &MENUS[1..] };
         ui.fill(bar, t::HEADER, t::PANEL_RADIUS);
         let bar = bar.shrink(6.0, 0.0);
@@ -710,7 +714,8 @@ impl Inside {
         const SHOWN: usize = 2;
         let jobs = self.desk.jobs().oldest(100);
         let slow: Vec<_> = jobs.iter().filter(|j| j.since() > Duration::from_millis(300)).collect();
-        let mut busy = self.simulating_now(ui, &mut left);
+        let mut busy = self.rendering_now(ui, &mut left);
+        busy |= self.simulating_now(ui, &mut left);
         for (i, job) in slow.iter().take(SHOWN).enumerate() {
             busy = true;
             let much = job.progress().map(|p| format!("  {:.0} %", (p * 100.0).floor()));

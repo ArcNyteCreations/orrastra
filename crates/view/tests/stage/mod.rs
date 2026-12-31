@@ -154,3 +154,56 @@ pub fn wired(nodes: &[(&str, &str, &str)], wires: &[&str]) -> Scene {
     scene.set_object("all", Object::new("all", nodes.last().map(|node| node.0)));
     scene
 }
+
+/// Objects by their settings, as a file has them, all of them showing one shape.
+pub fn scene(shape: Node, objects: &[&str]) -> Scene {
+    let mut scene = Scene::new();
+    scene.set_node("shape", shape);
+    for (i, settings) in objects.iter().enumerate() {
+        let mut object = Object::new(&format!("thing {i}"), Some("shape"));
+        let Value::Map(all) = Value::read(settings).unwrap() else {
+            panic!("no settings")
+        };
+        all.iter().for_each(|(name, value)| object.set(name, value.clone()));
+        scene.set_object(&format!("thing{i}"), object);
+    }
+    scene
+}
+
+/// Copies of copies, turned, stretched and mirrored, beside points that stand for nothing.
+pub fn crowd() -> Scene {
+    let wires = [
+        "small.geometry few.points",
+        "box.geometry few.things",
+        "ground.geometry many.points",
+        "few.geometry many.things",
+    ];
+    wired(
+        &[
+            ("small", "grid", r#"{"size": [0.5, 0.5, 0], "rows": 2, "columns": 2}"#),
+            ("box", "box_mesh", r#"{"size": [0.2, 0.3, 0.4]}"#),
+            (
+                "few",
+                "instance_on_points",
+                r#"{"rotation": [20, 30, 0], "scale": [1, -1, 0.5]}"#,
+            ),
+            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 5, "columns": 5}"#),
+            (
+                "many",
+                "instance_on_points",
+                r#"{"random_turn": 180, "random_size": 0.5}"#,
+            ),
+        ],
+        &wires,
+    )
+}
+
+/// Turned, stretched unevenly, mirrored, about an origin of their own, beside a stretched parent, and far too flat.
+pub const PLACES: [&str; 6] = [
+    r#"{"location": [-3, 0, 0], "rotation": [30, 40, 50], "scale": [2, 0.5, 1]}"#,
+    r#"{"location": [0, 0, 0], "rotation": [10, 0, 80], "scale": [-1, 1.5, 0.7]}"#,
+    r#"{"location": [3, 0, 0], "rotation": [0, 60, 0], "origin": [0.5, 0.5, 0.5], "origin_rotation": [0, 0, 30], "scale": [1, 1, 2]}"#,
+    r#"{"location": [0.5, 2, 1], "rotation": [0, 0, 45], "parent": "thing0", "scale": [0.5, 1, 1]}"#,
+    r#"{"location": [0, -3, 0], "scale": [1, 0.002, 1]}"#,
+    r#"{"location": [0, 0, 3], "scale": [1, 0, 1]}"#,
+];

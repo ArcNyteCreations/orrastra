@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The scene's own thread: the one place where the scene changes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -13,20 +13,26 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, Value, one_file};
+use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
 use crate::commands::drops::{self, Drops, Falling, Landed, Underway};
-use crate::commands::{Args, Command, Run, command, own_commands, switched, unknown};
+use crate::commands::{
+    Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
+    switched, these, unknown,
+};
 use crate::events::{self, Allow, Events, SceneScript};
+use crate::finals::{Final, Finals, FinalsShown};
 use crate::journal::{Done, Journal, Moment, Origin, Session};
+use crate::picks::same;
 use crate::preferences::{Drawer, PreferenceChange, Preferences};
 use crate::rights::Rights;
 use crate::sessions::{self, Back, Then};
 use crate::simulations::Simulations;
 use crate::{
-    Addons, Conflict, Edit, Folders, Home, Job, Jobs, PerformanceLog, Python, Scripts, Urgency, home, lock, python,
+    Addons, Conflict, Edit, Folders, Home, Job, Jobs, Nets, On, PerformanceLog, Python, Scripts, Urgency, home, lock,
+    python,
 };
 
 /// Dropping as many undone steps is told.
@@ -84,6 +90,8 @@ pub struct Last {
     pub collections: Arc<[Name]>,
     /// The ids of what it made.
     pub made: Vec<Name>,
+    /// The points, edges and faces that were picked before a rule picked others.
+    pub began: Option<Arc<[Anchor]>>,
 }
 
 impl Last {
@@ -94,6 +102,7 @@ impl Last {
             picked: before.picked.clone(),
             collections: before.collections.clone(),
             made: edit.made.clone(),
+            began: None,
         }
     }
 }
@@ -195,6 +204,56 @@ impl State {
     }
 }
 
+/// Parts that were found beside the window, to be picked. The command `select_parts` does the same with what a script wrote.
+pub struct PickParts {
+    /// Each once.
+    pub parts: Arc<[Anchor]>,
+    pub how: &'static str,
+    /// The objects that are picked stay so.
+    pub stay: bool,
+    /// The scene they were found in. Nothing is picked on a shape that is another one by the time they come.
+    pub from: Arc<State>,
+    /// The shapes they are on, where a part that has its name with others can be among them. Without: a name is a part.
+    pub on: On,
+    /// What a person should know about it.
+    pub note: Option<String>,
+    /// What found them.
+    pub(crate) rule: Option<ByRule>,
+}
+
+impl PickParts {
+    pub fn new(parts: Arc<[Anchor]>, how: &'static str, stay: bool, from: Arc<State>) -> PickParts {
+        PickParts {
+            parts,
+            how,
+            stay,
+            from,
+            on: vec![],
+            note: None,
+            rule: None,
+        }
+    }
+}
+
+/// A rule that picked parts, so that its settings can be changed afterwards.
+pub(crate) struct ByRule {
+    pub command: &'static Command,
+    pub args: Args,
+    /// What was picked when it was first asked.
+    pub began: Arc<[Anchor]>,
+    /// Which one it is, as they were asked.
+    pub number: u64,
+}
+
+/// Goes with the job of a rule. However that ends, the next rule can begin then.
+pub(crate) struct Under(Desk, pub u64);
+
+impl Drop for Under {
+    fn drop(&mut self) {
+        self.0.tell_scene(Message::RuleOver(self.1));
+    }
+}
+
 /// A command on its way.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -230,6 +289,9 @@ pub struct Dragged {
 
 pub(crate) enum Message {
     Ask(Ask),
+    Pick(PickParts),
+    /// The job of this rule has ended.
+    RuleOver(u64),
     /// Takes back this drag, if it is the last step.
     TakeBack(u64),
     /// Takes back these scripts of an AI, if they are the last steps. The answer: what the steps were called.
@@ -453,6 +515,8 @@ pub struct Start {
     pub offline: bool,
     /// Only a script runs, which can run again: what is done is not kept for after a crash.
     pub passing: bool,
+    /// For a process that renders: how many bytes results may take in memory and on the disk. It asks for no renders itself.
+    pub limits: Option<[u64; 2]>,
 }
 
 fn of_gb(gb: f64) -> u64 {
@@ -502,6 +566,7 @@ pub(crate) struct Shared {
     card_memory: Arc<CardMemory>,
     jobs: Jobs,
     engine: Engine,
+    nets: Arc<Nets>,
     /// The person has something in hand, and nobody else may change the scene under it.
     held: AtomicBool,
     ai: Ai,
@@ -523,6 +588,7 @@ pub(crate) struct Shared {
     journal: Option<Journal>,
     pub conflict: Mutex<Option<Conflict>>,
     pub simulations: Simulations,
+    pub finals: FinalsShown,
 }
 
 impl Desk {
@@ -545,7 +611,10 @@ impl Desk {
             saved: 1,
             ..State::default()
         };
-        let (wake, store) = (Arc::new(wake), crate::memory::open(folders.as_ref(), &preferences));
+        let (wake, store) = (
+            Arc::new(wake),
+            crate::memory::open(folders.as_ref(), &preferences, start.limits),
+        );
         let jobs = Jobs::new(cores - 1, store.budget()); // one stays free for the window and the scene
         let engine = Engine::new(&jobs, &store, &[], {
             let wake = wake.clone();
@@ -563,6 +632,11 @@ impl Desk {
         let rights = Rights::open(rights, start.offline, failed.clone());
         let addons = folders.as_ref().map(|f| f.local.join("addons"));
         let (simulations, begin) = Simulations::new();
+        let own = folders
+            .as_ref()
+            .filter(|_| start.limits.is_none())
+            .map(|f| f.local.clone());
+        let (finals, begin_finals) = FinalsShown::new(own);
         let desk = Desk {
             to,
             shared: Arc::new(Shared {
@@ -587,6 +661,7 @@ impl Desk {
                 store,
                 jobs,
                 engine,
+                nets: Arc::default(),
                 held: AtomicBool::new(false),
                 ai: Ai::new(folders.as_ref().map(|f| f.local.join("ai")), rights.clone()),
                 python: Python::new(of_gb(rights.memory())),
@@ -606,6 +681,7 @@ impl Desk {
                 journal,
                 conflict: Mutex::default(),
                 simulations,
+                finals,
             }),
         };
         let mine = desk.clone();
@@ -617,6 +693,7 @@ impl Desk {
             .spawn(move || run(&mine, &from))
             .expect("a thread can start");
         begin(desk.clone());
+        begin_finals(desk.clone());
         wrong.iter().for_each(|w| desk.tell(w, true));
         for server in desk.preferences().text("servers").split(',').map(str::trim) {
             orrastra_scene::outside::trust(&format!("//{server}/"));
@@ -711,6 +788,11 @@ impl Desk {
     /// Works out nodes for whoever shows something.
     pub fn engine(&self) -> &Engine {
         &self.shared.engine
+    }
+
+    /// All points, edges and faces of the shapes that were asked last.
+    pub fn nets(&self) -> &Arc<Nets> {
+        &self.shared.nets
     }
 
     pub(crate) fn journal(&self) -> Option<&Journal> {
@@ -840,6 +922,11 @@ impl Desk {
         let old = dragged.replace(Arc::new(new));
         drop(dragged);
         self.used(old);
+    }
+
+    /// Picks points, edges and faces, however many.
+    pub fn pick(&self, what: PickParts) {
+        self.tell_scene(Message::Pick(what));
     }
 
     /// The last drag, also after its end.
@@ -1058,6 +1145,7 @@ impl Desk {
             let _ = ended.recv(); // a save that was just asked for is a job by now
         }
         self.shared.over.store(true, Ordering::Release);
+        self.shared.finals.look();
         self.ai().end();
         self.python().host().end();
         self.shared.simulations.end();
@@ -1295,6 +1383,46 @@ impl Desk {
             file_name(path)
         );
         Ok(())
+    }
+
+    /// Opens the scene of a final as it was, and waits until it is there. The frames of its simulations are those the scene has.
+    pub fn open_final(&self, finals: &Finals, one: &Final) -> Result<()> {
+        one.servers
+            .iter()
+            .for_each(|server| orrastra_scene::outside::trust(&format!("//{server}/")));
+        let beside = one.beside.clone().unwrap_or_else(|| finals.scene_file(&one.id));
+        let put = Put {
+            beside: Some(beside),
+            older: true,
+            ..Put::new(finals.scene(one)?)
+        };
+        let before = self.now().opened;
+        self.put(put, self.now().version);
+        self.settle();
+        ensure!(self.now().opened != before, "The scene of this render was not opened");
+        Ok(())
+    }
+
+    pub(crate) fn scripts_with_render(&self, scene: &Scene) -> Vec<Name> {
+        self.shared.events.of_render(scene, &self.shared.rights)
+    }
+
+    /// Runs the scripts of a scene that go with a render at this moment of it, one after the other. The names of those that failed.
+    pub fn run_with_final(&self, one: &Final, event: &str) -> Vec<Name> {
+        let all = crate::events::scene_scripts(&self.now().scene).into_iter();
+        let runs = all.filter(|s| *s.when == *event && one.scripts.contains(&s.name));
+        let fails = runs.filter(|script| {
+            let run = crate::Script {
+                name: script.name.to_string(),
+                code: script.code.to_string(),
+                event: true,
+                ..crate::Script::default()
+            };
+            !self.python().wait(self, run)
+        });
+        let fails = fails.map(|s| s.name).collect();
+        self.settle();
+        fails
     }
 
     /// Saves the scene to its file and waits for it.
@@ -1666,6 +1794,11 @@ struct Now {
     marks: Vec<(Name, Arc<State>)>,
     /// What the last change touched, for the journal.
     touched: Option<Touched>,
+    /// The rule that is being worked out, and how many there were.
+    rule: Option<u64>,
+    rules: u64,
+    /// What goes on from what that rule finds, and the picks after it.
+    waits: VecDeque<Message>,
 }
 
 fn run(desk: &Desk, from: &Receiver<Message>) {
@@ -1692,6 +1825,9 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         spare: None,
         marks: vec![],
         touched: None,
+        rule: None,
+        rules: 0,
+        waits: VecDeque::new(),
     };
     if let Some(journal) = desk.journal() {
         journal.scene(Origin::New, now.moment(), None);
@@ -1722,7 +1858,12 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
         let (mut origin, mut happened) = (None, None);
         let asked = matches!(
             message,
-            Message::Ask(_) | Message::TakeBack(_) | Message::TakeBackCalls(..) | Message::Landed(_)
+            Message::Ask(_)
+                | Message::Pick(_)
+                | Message::RuleOver(_)
+                | Message::TakeBack(_)
+                | Message::TakeBackCalls(..)
+                | Message::Landed(_)
         );
         let (id, did) = match message {
             Message::Tell(why) => ("".into(), Err(anyhow!(why))),
@@ -1740,7 +1881,27 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
                 (ask.id, did)
             }
-            Message::Landed(landed) => (landed.of.command.id.into(), now.land(desk, *landed)),
+            Message::Landed(landed) => {
+                let id = landed.of.command.id.into();
+                let did = catch_unwind(AssertUnwindSafe(|| now.land(desk, *landed)));
+                let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
+                (id, did)
+            }
+            Message::Pick(what) => {
+                let did = catch_unwind(AssertUnwindSafe(|| now.pick_or_wait(desk, what)));
+                let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the pick is as it was")));
+                ("select_parts".into(), did)
+            }
+            Message::RuleOver(rule) => {
+                if now.rule == Some(rule) {
+                    now.rule = None;
+                    // in the order they were asked, and before all that came since
+                    let waited = std::mem::take(&mut now.waits);
+                    desk.shared.behind.fetch_add(waited.len() as u64, Ordering::AcqRel);
+                    waited.into_iter().rev().for_each(|message| line.push_front(message));
+                }
+                ("select_parts".into(), Ok(()))
+            }
             Message::TakeBack(drag) => {
                 now.take_back(desk, drag);
                 ("undo".into(), Ok(()))
@@ -1930,12 +2091,16 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
 impl Now {
     fn ask(&mut self, desk: &Desk, ask: &Ask) -> Result<()> {
         let command = command(&ask.id).ok_or_else(|| unknown(&ask.id))?;
+        if self.waits(command, ask) {
+            return Ok(());
+        }
         if let Run::Outside(run) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
             if drops::drops(command.id) {
                 return self.run(desk, command, args);
             }
             match command.id {
+                "undo" if self.take_back_drop(desk) => {}
                 "undo" => self.back(desk, 1, true),
                 "redo" => self.back(desk, 1, false),
                 "go_to_step" => {
@@ -1966,6 +2131,11 @@ impl Now {
                 _ => run(desk, &self.state, &args)?,
             }
             return Ok(());
+        }
+        if let Run::Picks(_) = command.run {
+            let args = command.inputs(&self.state, &ask.args)?;
+            let began = self.state.parts.clone();
+            return self.pick_by(desk, command, args, began);
         }
         if let Run::Addon(addon) = command.run {
             let args = command.inputs(&self.state, &ask.args)?;
@@ -2031,6 +2201,10 @@ impl Now {
     /// Runs a command on the newest state, with inputs that are complete.
     fn run(&mut self, desk: &Desk, command: &'static Command, args: Args) -> Result<()> {
         if drops::drops(command.id) {
+            // what is picked now, and not when its turn comes
+            let mut args = args;
+            let all: Vec<Value> = args.objects(&self.state)?.into_iter().map(Value::Text).collect();
+            args.0.set("objects", Value::List(all.into()));
             // one after the other, so the second finds the first where it came to rest
             let same = |of: &'static Command, inputs: &Args| of.id == command.id && *inputs == args;
             match (&self.falling, self.falls_later.back()) {
@@ -2067,6 +2241,21 @@ impl Now {
         done
     }
 
+    /// Undo while something still falls: the newest drop doesn't happen, and that is all. One that was only changed in the strip goes back
+    /// as a step.
+    fn take_back_drop(&mut self, desk: &Desk) -> bool {
+        let waited = self.falls_later.pop_back().is_some();
+        let old = if waited { None } else { self.falling.take() };
+        let is_new = waited || old.as_ref().is_some_and(|of| !of.adjusts);
+        if let Some(old) = old {
+            old.give_up();
+        }
+        if is_new {
+            desk.note("The drop was taken back before it landed");
+        }
+        is_new
+    }
+
     /// Puts dropped objects where they came to rest, as a step of the command that dropped them.
     fn put_down(&mut self, desk: &Desk, Landed { of, found }: Landed) -> Result<()> {
         let Underway {
@@ -2097,12 +2286,122 @@ impl Now {
         if adjusts {
             // also when it now changes nothing: the step stays, to adjust it further
             edit.changed = true;
+            // what was picked while it fell stays picked
+            edit.state.pick_again(&self.state.all_picked());
             self.undo.pop_back();
             desk.used(std::mem::replace(&mut self.state, before));
         }
         let name = named(command, &inputs, &self.state);
         let did = Last::new(command, inputs, &self.state, &edit);
         self.take(desk, edit, name, Who::Person, Some(did));
+        Ok(())
+    }
+
+    fn pick_by(&mut self, desk: &Desk, command: &'static Command, args: Args, began: Arc<[Anchor]>) -> Result<()> {
+        self.rules += 1;
+        self.rule = Some(self.rules);
+        let under = Under(desk.clone(), self.rules);
+        pick_by(desk, &self.state, command, args, began, under)
+    }
+
+    /// Whether this waits for the rule before it. In a row of changes to the settings of one the newest counts.
+    fn waits(&mut self, command: &Command, ask: &Ask) -> bool {
+        let goes_on = matches!(command.run, Run::Picks(_)) || ["adjust_last", "hide_parts"].contains(&command.id);
+        if self.rule.is_none() || !goes_on {
+            return false;
+        }
+        let which = |ask: &Ask| -> Option<Vec<Name>> {
+            let given = ask.args.0.get("inputs").filter(|_| *ask.id == *"adjust_last")?;
+            Some(given.map()?.iter().map(|(name, _)| name.clone()).collect())
+        };
+        let new = which(ask);
+        self.waits
+            .pop_back_if(|last| new.is_some() && matches!(last, Message::Ask(last) if which(last) == new));
+        self.waits.push_back(Message::Ask(ask.clone()));
+        true
+    }
+
+    /// A pick by hand that goes on from what is picked waits for the rule before it, and all do when something else waits. A new pick
+    /// alone takes its place at once.
+    fn pick_or_wait(&mut self, desk: &Desk, what: PickParts) -> Result<()> {
+        if self.rule.is_some() && what.rule.is_none() {
+            if what.how != "new" || !self.waits.is_empty() {
+                self.waits.push_back(Message::Pick(what));
+                return Ok(());
+            }
+            self.rule = None;
+        }
+        self.pick(desk, what)
+    }
+
+    /// The rule comes to nothing, and so does what was to go on from it. The next pick begins anew.
+    fn drop_waiting(&mut self) {
+        let pick = self.waits.iter().position(|m| matches!(m, Message::Pick(_)));
+        self.waits.drain(..pick.unwrap_or(self.waits.len()));
+    }
+
+    fn pick(&mut self, desk: &Desk, mut what: PickParts) -> Result<()> {
+        let state = self.state.clone();
+        let (from, now) = (&what.from, &state);
+        if from.opened != now.opened {
+            return Ok(()); // it was about the scene before
+        }
+        if let Some(rule) = &what.rule {
+            if self.rule != Some(rule.number) {
+                return Ok(()); // a click has taken its place
+            }
+            if from.parts != now.parts || from.picked != now.picked {
+                self.drop_waiting();
+                return Ok(()); // something else was picked meanwhile
+            }
+        }
+        let on: BTreeSet<&Name> = what.parts.iter().filter_map(|p| p.object.as_ref()).collect();
+        let others = (from.version != now.version).then(|| now.scene.differs(&from.scene));
+        let node = |state: &State, object: &Name| state.scene.objects().get(object).and_then(|o| o.node().cloned());
+        let is_as_before = |object: &&Name| {
+            let is = node(now, object);
+            let steps = || now.scene.steps(is.as_ref().expect("asked before"), 100_000);
+            let same = |others: &BTreeSet<Name>| !steps().iter().any(|step| others.contains(step));
+            is.is_some() && is == node(from, object) && others.as_ref().is_none_or(same)
+        };
+        if !on.iter().all(is_as_before) {
+            if what.rule.is_some() {
+                self.drop_waiting();
+            }
+            bail!("The shape changed before it was known what to pick there, so nothing was picked. Pick again");
+        }
+        let (hidden, before) = (hidden_as_written(&now.scene), hidden_as_written(&from.scene));
+        if !Arc::ptr_eq(&hidden, &before) && !hidden.is_empty() {
+            // some may have been hidden since
+            let hidden = read_hidden(&hidden);
+            let which = |p| (Anchor::name(p), same(&what.on, p));
+            let hidden: HashSet<_> = hidden.iter().map(which).collect();
+            let left = what.parts.iter().filter(|p| !hidden.contains(&which(p)));
+            what.parts = left.cloned().collect();
+        }
+        if let Some(rule) = what.rule.as_ref().filter(|r| r.command.id == HIDE_OTHERS) {
+            let hide = command("hide_parts").ok_or_else(|| unknown(rule.command.id))?;
+            let args = hide.inputs(now, &hide.ready(&these(&what.parts)))?;
+            return self.run(desk, hide, args);
+        }
+        let mut edit = Edit::new(State::clone(now));
+        pick_these(&mut edit, &what);
+        if let Some(said) = &edit.said {
+            said.tell(desk);
+        }
+        self.take(desk, edit, "Pick".into(), Who::Person, None);
+        if let Some(rule) = what.rule.filter(|r| !r.command.inputs.is_empty()) {
+            let state = Arc::make_mut(&mut self.state);
+            // no step to undo, but its settings can be changed as long as nothing else is picked or done
+            state.last = Some(Arc::new(Last {
+                command: rule.command,
+                args: rule.args,
+                picked: state.picked.clone(),
+                collections: state.collections.clone(),
+                made: vec![],
+                began: Some(rule.began),
+            }));
+        }
         Ok(())
     }
 
@@ -2300,6 +2599,9 @@ impl Now {
             spare: None,
             marks: back.marks.into_iter().map(|(name, then)| (name, state(then))).collect(),
             touched: None,
+            rule: None,
+            rules: self.rules,
+            waits: VecDeque::new(),
         };
         let old = std::mem::replace(self, new);
         desk.used((old.state, old.undo.into_iter().map(|s| s.before).collect::<Vec<_>>()));
@@ -2356,7 +2658,7 @@ impl Now {
         self.drag = None;
         self.falls_later.clear();
         if let Some(old) = self.falling.take() {
-            old.given_up.store(true, Ordering::Relaxed);
+            old.give_up();
         }
         self.spare = None;
         self.marks.clear();
@@ -2384,10 +2686,15 @@ impl Now {
             "Something is still falling. Change this once it has landed"
         );
         // what was changed a moment ago counts too, though it has not landed yet
-        let newest = going.filter(|of| of.over == self.state.version).map(|of| &of.inputs);
+        let is_newest = |of: &&Underway| of.over == self.state.version && of.command.id == last.command.id;
+        let newest = going.filter(is_newest).map(|of| &of.inputs);
         let mut args = newest.unwrap_or(&last.args).clone();
         for (name, value) in given.iter() {
             args.0.set(name, value.clone());
+        }
+        if let Some(began) = &last.began {
+            let args = last.command.inputs(&self.state, &args)?;
+            return self.pick_by(desk, last.command, args, began.clone());
         }
         let step = self.undo.back().ok_or_else(|| anyhow!("There is nothing to adjust"))?;
         let before = step.before.clone();
@@ -2395,7 +2702,7 @@ impl Now {
         if drops::drops(last.command.id) {
             let going = drops::start(desk, &self.state, last.command, args, Some(&before))?;
             if let Some(old) = self.falling.replace(going) {
-                old.given_up.store(true, Ordering::Relaxed);
+                old.give_up();
             }
             return Ok(());
         }
@@ -2441,10 +2748,46 @@ impl Now {
             args.0
                 .set("objects", Value::List(shown.into_iter().map(Value::Text).collect()));
         }
-        let args = last
-            .command
-            .inputs(&self.state, &last.command.ready(&args.at(desk.frame())))?;
+        let mut args = args.at(desk.frame());
+        if let Some(about) = self.same_middle(&last, &args)? {
+            args.0.set("about", about.into());
+        }
+        let args = last.command.inputs(&self.state, &last.command.ready(&args))?;
         self.run(desk, last.command, args)
+    }
+
+    /// The point to turn or size about when `last` is done again with these inputs. It was the middle of what was picked then, or the
+    /// place of the active object: now it is that of what is picked now. None for a point of its own, such as the 3D cursor.
+    fn same_middle(&self, last: &Arc<Last>, args: &Args) -> Result<Option<V3>> {
+        let Some(about) = last.args.0.get("about").and_then(Value::numbers::<3>) else {
+            return Ok(None);
+        };
+        // an undone step has the scene after it, where that point is the same
+        let steps = self.undo.iter().chain(&self.redo);
+        let is_it = |s: &&Step| s.did.as_ref().is_some_and(|did| Arc::ptr_eq(did, last));
+        let Some(step) = steps.rev().find(is_it) else {
+            return Ok(None);
+        };
+        let points = |state: &State, args: &Args, picked: &Arc<[Name]>| -> Result<Vec<V3>> {
+            let mut edit = Edit::new(state.clone());
+            edit.frame = args.frame();
+            edit.state.picked = picked.clone();
+            let mut places = edit.places();
+            let objects = args.objects(&edit.state)?;
+            Ok(objects.iter().filter_map(|o| Some(places.frame(o)?.at)).collect())
+        };
+        let then = points(&step.before, &last.args, &last.picked)?;
+        let now = points(&self.state, args, &self.state.picked)?;
+        let middle = |all: &[V3]| -> Option<V3> {
+            let sum = |i: usize| all.iter().map(|p| p[i]).sum::<f64>();
+            (!all.is_empty()).then(|| std::array::from_fn(|i| sum(i) / all.len() as f64))
+        };
+        let is_about = |p: Option<V3>| p.is_some_and(|p| (0..3).all(|i| (p[i] - about[i]).abs() < 1e-6));
+        Ok(match () {
+            () if is_about(middle(&then)) => middle(&now),
+            () if is_about(then.last().copied()) => now.last().copied(), // the active one was picked last
+            () => None,
+        })
     }
 
     fn take_back(&mut self, desk: &Desk, drag: u64) {

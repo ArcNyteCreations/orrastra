@@ -236,7 +236,8 @@ const SHOWN: f64 = 50.0;
 
 impl Written {
     /// All of a shape: what stands in it several times is written once, with every place. And why some of it is left out, in plain words:
-    /// what the card has no steps for.
+    /// what the card has no steps for. A step with parts of several materials is left out with all of them if one of them has to be, so
+    /// that a mesh can stand for it.
     pub fn all(of: &Gauge) -> (Vec<(Written, Vec<Spot>)>, Vec<Error>) {
         if of.is_empty() {
             return (vec![], vec![]);
@@ -304,29 +305,30 @@ impl Written {
         }
         let needs = needs(of);
         let (mut written, mut left_out) = (vec![], vec![]);
-        for (nodes, spots, wanted) in all {
+        let mut missing = HashSet::new();
+        for (nodes, spots, wanted) in &all {
             let made_of = wanted.part.map(|id| of.materials()[id as usize].name.clone());
-            let of = |nodes: &[usize]| {
-                let made = Written::of(of, &needs, &parts, wanted, nodes)?;
-                Ok(Written {
-                    made_of: made_of.clone(),
-                    ..made
-                })
+            let mut put = |nodes: &[usize]| {
+                let made = Written::of(of, &needs, &parts, *wanted, nodes)?;
+                let made_of = made_of.clone();
+                written.push((
+                    (nodes.to_vec(), wanted.said),
+                    (Written { made_of, ..made }, spots.clone()),
+                ));
+                Ok(())
             };
-            match of(&nodes) {
-                Ok(made) => written.push((made, spots)),
-                Err(e) if nodes.len() == 1 => left_out.push(e),
-                // then each by itself, so that only those are missing that can't be there
-                Err(_) => {
-                    for node in nodes {
-                        match of(&[node]) {
-                            Ok(made) => written.push((made, spots.clone())),
-                            Err(e) => left_out.push(e),
-                        }
-                    }
+            match put(nodes) {
+                Ok(()) => {}
+                Err(e) if nodes.len() == 1 => {
+                    missing.insert((nodes.clone(), wanted.said));
+                    left_out.push(e);
                 }
+                // then each by itself, so that only those are missing that can't be there
+                Err(_) => left_out.extend(nodes.iter().filter_map(|node| put(&[*node]).err())),
             }
         }
+        written.retain(|(step, _)| !missing.contains(step));
+        let written = written.into_iter().map(|(_, made)| made).collect();
         (written, left_out)
     }
 
