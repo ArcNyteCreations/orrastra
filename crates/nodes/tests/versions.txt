@@ -9,6 +9,16 @@ bundle_join 1 af6a069910cd9036
 bundle_names 1 3306bdb1acbb9f6a
 bundle_put 1 af6a069910cd9036
 bundle_take 1 562d46a787825a29
+camera_body 1 b621ceeaf7c6a581
+camera_focus 1 8ad9b8011d618bbd
+camera_impact 1 8dcd4c1fc5344b2a
+camera_lens 1 8ad9b8011d618bbd
+camera_move 1 1b57ff563e4b4a2f
+camera_operator 1 3e16f5ce4dc8c604
+camera_output 1 9d4cdb7b9f093ba9
+camera_rig 1 ea4a8c127c1fbaad
+camera_shake 1 b78124bf08ad1727
+camera_stereo 1 b78124bf08ad1727
 copies_array 1 a5fdb40bc076e41f
 copies_on_parts 1 98e05d0ec3d433fb
 copies_vary 1 0128d8c35d43f033
@@ -113,7 +123,7 @@ push_apart 1 0f7bfe423eb98bf0
 repeat_begin 1 d90e2c47d24ac6f3
 repeat_end 1 bbd0443f4499bbc2
 scatter 1 9615ed0e43685d0c
-scene_camera 1 2e43385829c0515d
+scene_camera 1 7ac7b0d1e3c2ca9a
 scene_final 1 a4a81e148a4d8947
 shading_normals 1 34241259920b0513
 shape_bounds 1 da33bcbb309bd2b1

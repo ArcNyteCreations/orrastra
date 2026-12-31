@@ -6,10 +6,15 @@ fn main() {
         println!("cargo::rustc-link-arg-tests=/STACK:8388608");
     }
     orrastra_slang::compile(
-        &["queues", "by_rays", "by_own", "slow", "screen", "surfaces"]
-            .map(|name| format!("shaders/{name}.slang"))
-            .each_ref()
-            .map(String::as_str),
+        &[
+            "shaders/queues.slang",
+            "shaders/by_rays.slang",
+            "shaders/by_own.slang",
+            "shaders/slow.slang",
+            "shaders/screen.slang",
+            "shaders/surfaces.slang",
+            "tests/there_and_back.slang",
+        ],
         &["shaders", "../field/shaders", "../gpu/shaders"],
     );
 }

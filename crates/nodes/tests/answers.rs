@@ -197,6 +197,7 @@ fn nodes_answer_as_the_old_app() {
     // crates/view/tests/picture.rs and simulations.rs look at these
     seen.extend(["field_stretch", "particle_step", "push_apart"].map(String::from));
     here.iter()
+        .filter(|of| !of.starts_with("camera_")) // cameras.rs beside this looks at them
         .for_each(|of| assert!(seen.contains(*of), "no case for {of}"));
 }
 

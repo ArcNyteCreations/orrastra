@@ -14,9 +14,10 @@ use anyhow::{Result, anyhow};
 use orrastra_color::{Check, Colors, Grade, Output};
 use orrastra_gpu::{Card, Image};
 
+use crate::camera::View;
 use crate::programs::Rest;
 use crate::screen::ToScreen;
-use crate::subject::{Subject, View};
+use crate::subject::Subject;
 use crate::tracer::{Done, Limits, Load, Pixel, Quality, Saved, Tracer};
 
 /// The sums come down to main memory this often: so much a lost card costs.

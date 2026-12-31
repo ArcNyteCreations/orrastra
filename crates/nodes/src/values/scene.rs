@@ -30,7 +30,7 @@ fn fixed(rows: [[f64; 4]; 4]) -> Data {
 }
 
 fn camera(call: &Call) -> Result<Vec<Data>> {
-    let camera = call.camera()?;
+    let camera = &*call.camera()?;
     let number = |name: &str, without: f64| camera.get(name).and_then(|v| v.number()).unwrap_or(without);
     let (eye, up) = (vector(camera, "eye", [0.0; 3]), vector(camera, "up", [0.0, 0.0, 1.0]));
     let to = less(vector(camera, "target", [0.0; 3]), eye);

@@ -8,14 +8,14 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Frames, Map, Name, NodeKind, Opened, Scene, User, Value, still_frames};
+use orrastra_scene::{Frames, Map, Matrix, Name, NodeKind, Opened, Scene, User, Value, still_frames};
 
 use crate::call::{SKIPPED, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
 use crate::runs::Kept;
 use crate::world::{self, BAKED, Chain, Step, Wish, World};
-use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong};
+use crate::{Data, Given, Key, NodeCode, Reads, Sort, Time, Wrong, camera};
 
 /// Finds the code for a type.
 pub(crate) type Codes = Arc<HashMap<&'static str, &'static NodeCode>>;
@@ -37,6 +37,9 @@ pub(crate) struct Spec {
     pub passing: bool,
 }
 
+/// A node as it is worked out, and one of its outputs.
+type Output = (Arc<Spec>, usize);
+
 #[derive(Clone)]
 pub(crate) enum How {
     Code {
@@ -48,12 +51,14 @@ pub(crate) enum How {
         id: Option<Name>,
         frame: f64,
         files: Vec<(&'static str, String)>,
-        camera: Option<Map>,
+        camera: Option<Box<Seen>>,
         /// When the name of a file comes in by a wire.
         names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
         within: Option<Box<Within>>,
         step: Option<Step>,
+        /// What comes into the end of a camera's nodes at each frame, and by which output.
+        shot: Arc<[Output]>,
     },
     /// A frame that another process made, and that is only looked up.
     Kept(Kept),
@@ -113,7 +118,7 @@ impl Spec {
     /// Whether it goes on without what can't be made and comes into this input, and tells what is missing there.
     pub fn keeps_places(&self, into: usize) -> bool {
         match &self.how {
-            How::Code { kind, muted: false, .. } => kind.inputs[into].keeps_places(),
+            How::Code { kind, muted: false, .. } => kind.inputs.get(into).is_some_and(|i| i.keeps_places()),
             How::Through => into > 0, // the first output is what an object shows, whatever is wrong with the others
             _ => false,
         }
@@ -184,11 +189,13 @@ pub(crate) struct Plan {
     pub within: Within,
     found: HashMap<Name, Arc<Spec>>,
     /// The same at other frames, where a node holds what comes before it. Only as long as the frame is the same.
-    held: HashMap<Name, Vec<(u64, Arc<Spec>)>>,
+    held: HashMap<Name, HashMap<u64, Arc<Spec>>>,
     /// Those that change with the frame, and the frames at which they are as they were found.
     timed: HashMap<Name, Frames>,
     /// Those that see through the camera.
     viewers: HashSet<Name>,
+    /// What comes into the end of each camera's nodes over its shot.
+    shots: HashMap<Name, Taken>,
     /// Those that get the name of a file by a wire.
     pub named: HashSet<Name>,
     /// Those that hang on the pass of a simulation, and which of them feel the others.
@@ -210,6 +217,7 @@ impl Plan {
             held: HashMap::new(),
             timed: HashMap::new(),
             viewers: HashSet::new(),
+            shots: HashMap::new(),
             named: HashSet::new(),
             read_by: HashMap::new(),
             steppers: HashMap::new(),
@@ -286,8 +294,20 @@ impl Plan {
         let opened = self.within.opened.clone();
         self.chains.retain(|_, chain| chain.follow(&opened, &changed).is_ok());
         let scene = opened.all();
-        if camera(before) != camera(scene) {
-            changed.extend(self.viewers.drain());
+        // a camera also goes by objects and by the size of the picture
+        let same = before.stamp() == scene.stamp() && before.top("render") == scene.top("render");
+        let nodes_differ = !changed.is_empty();
+        // which camera is in use, and where, hangs on much: it is looked at anew
+        changed.extend(self.viewers.drain());
+        for (name, shot) in &mut self.shots {
+            if shot.waits.follow(opened.clone(), changed.clone()) {
+                shot.from = None;
+            }
+            if !same {
+                let stays = |id: &Name| object(before, id) == object(scene, id);
+                shot.tracks.retain(|_, track| track.holds(nodes_differ, stays));
+                changed.push(name.clone());
+            }
         }
         if before.home() != scene.home() {
             changed.extend(self.named.drain());
@@ -319,6 +339,7 @@ impl Plan {
         if !changed.is_empty() {
             self.worlds.clear();
             self.chains.clear();
+            changed.extend(self.shots.drain().map(|(name, _)| name));
             changed.extend(self.ends());
         }
         self.forget(changed);
@@ -327,16 +348,21 @@ impl Plan {
     /// Looks at these and all that hangs on them anew, the next time somebody asks. Says whether any was known.
     fn forget(&mut self, mut changed: Vec<Name>) -> bool {
         let mut any = false;
+        let mut cameras = HashSet::new();
         while let Some(name) = changed.pop() {
             let readers = self.read_by.remove(&User::Node(name.clone())).into_iter().flatten();
             changed.extend(readers);
             // One that nobody asked for has nothing behind it that somebody asked for.
             let held = self.held.remove(&name).is_some();
+            // whoever comes after a camera hangs on what comes before it
+            let handed = self.is_camera(&name) && cameras.insert(name.clone());
             if self.found.remove(&name).is_some() || held {
                 any = true;
-                changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
                 changed.extend(self.gives_through(&name));
+            } else if !handed {
+                continue;
             }
+            changed.extend(self.within.scene().wires_out(&name).map(|w| w.to.clone()));
         }
         any
     }
@@ -361,12 +387,7 @@ impl Plan {
     fn known(&self, name: &Name, at: Option<f64>) -> Option<&Arc<Spec>> {
         match at {
             None => self.found.get(name),
-            Some(at) => self
-                .held
-                .get(name)?
-                .iter()
-                .find(|(f, _)| *f == at.to_bits())
-                .map(|(_, s)| s),
+            Some(at) => self.held.get(name)?.get(&at.to_bits()),
         }
     }
 
@@ -406,7 +427,10 @@ impl Plan {
             };
             match at {
                 None => drop(self.found.insert(here, Arc::new(spec))),
-                Some(at) => self.held.entry(here).or_default().push((at.to_bits(), Arc::new(spec))),
+                Some(at) => {
+                    let held = self.held.entry(here).or_default();
+                    held.insert(at.to_bits(), Arc::new(spec));
+                }
             }
         }
         self.known(name, at).expect("just worked out").clone()
@@ -427,9 +451,19 @@ impl Plan {
         if code.is_some_and(|code| matches!(code.sort, Sort::Simulated)) && !given {
             return self.before_simulated(name, at);
         }
-        let all = self.wired(name);
+        if self.is_camera(name) && !given {
+            return Before { all: vec![], at }; // it has a plan of its own
+        }
+        let mut all = self.wired(name);
         let node = self.within.scene().nodes().get(name);
         let code = node.and_then(|n| self.codes.get(&*n.kind));
+        if let Some(node) = node.filter(|n| !n.muted() && !given)
+            && code.is_some_and(|code| code.reads.contains(&Reads::Camera))
+            && let Some(camera) = camera::in_use(self.within.scene(), self.time_at(at).frame)
+        {
+            let kind = self.within.scene().kind(node).expect("it has code");
+            all.push((kind.inputs.len(), camera, 0)); // behind its own inputs, as if a wire were there
+        }
         let (
             Some(node),
             Some(NodeCode {
@@ -560,11 +594,87 @@ impl Plan {
                 None if scene.nodes().get(&wire.from).is_none() && !to.inputs[into].keeps_places() => continue,
                 None => 0,
             };
+            let Some((from, out)) = self.through_cameras(&wire.from, out) else {
+                continue;
+            };
             if to.inputs[into].many || all.iter().all(|(i, ..)| *i != into) {
-                all.push((into, wire.from.clone(), out));
+                all.push((into, from, out));
             }
         }
         all
+    }
+
+    fn is_camera(&self, name: &str) -> bool {
+        let node = self.within.scene().nodes().get(name).filter(|n| !n.muted());
+        let code = node.and_then(|n| self.codes.get(&*n.kind));
+        code.is_some_and(|code| matches!(code.sort, Sort::Shot))
+    }
+
+    /// Where a wire begins. Nodes can go on behind the end of a camera: they take what comes into it.
+    fn through_cameras(&self, from: &Name, out: usize) -> Option<(Name, usize)> {
+        let (mut from, mut out, mut seen) = (from.clone(), out, HashSet::new());
+        while self.is_camera(&from) {
+            if !seen.insert(from.clone()) {
+                return None;
+            }
+            (from, out) = self.first_wire(&from)?;
+        }
+        Some((from, out))
+    }
+
+    /// Where the wire into a node with one input begins.
+    fn first_wire(&self, name: &str) -> Option<(Name, usize)> {
+        let scene = self.within.scene();
+        let mut wires = scene.wires_in(name).filter(|w| !w.muted());
+        wires.find_map(|wire| {
+            let kind = scene.kind(scene.nodes().get(&wire.from)?)?;
+            let out = kind.outputs.iter().position(|o| o.id == wire.out)?;
+            Some((wire.from.clone(), out))
+        })
+    }
+
+    /// What comes into the end of a camera's nodes at each of so many frames, once when nothing in it moves. The key also says where the
+    /// objects are that it goes by. Both are kept: a long shot has many frames, and most changes are elsewhere.
+    fn shot(&mut self, camera: &Name, many: usize) -> (Arc<[Output]>, Option<Key>) {
+        let Some((first, out)) = self
+            .first_wire(camera)
+            .and_then(|(n, out)| self.through_cameras(&n, out))
+        else {
+            return (Arc::new([]), None);
+        };
+        let fps = self.within.time.fps;
+        let known = self.shots.remove(camera).filter(|t| t.waits.time().fps == fps);
+        let mut taken = known.unwrap_or_else(|| Taken {
+            waits: Plan::new(
+                &self.codes,
+                Within {
+                    time: camera::frames(fps, 1)[0],
+                    ..self.within.clone()
+                },
+            )
+            .into(),
+            from: None,
+            tracks: HashMap::new(),
+        });
+        let wired = (first, out, many);
+        let from = taken.from.take().filter(|from| from.wired == wired);
+        let from = from.unwrap_or_else(|| Incoming::of(&mut taken.waits, wired));
+        let mut key = KeyMaker::new("shot");
+        key.key(&from.key);
+        let scene = self.within.scene();
+        let mut old = std::mem::take(&mut taken.tracks);
+        for name in &from.follows {
+            let Some(track) = camera::Track::of(scene, camera, name, fps, many, old.remove(name)) else {
+                key.text(name); // which one is missing makes another shot
+                continue;
+            };
+            key.key(&track.key);
+            taken.tracks.insert(name.clone(), track);
+        }
+        let all = from.all.clone();
+        taken.from = Some(from);
+        self.shots.insert(camera.clone(), taken);
+        (all, Some(key.done()))
     }
 
     /// The same for an asset: what comes into it is what its outputs give, from the nodes inside.
@@ -702,10 +812,34 @@ impl Plan {
                 Reads::Id | Reads::TimeUnless0(_) | Reads::File(_) | Reads::Camera | Reads::Step | Reads::World => {}
             }
         }
-        let sees = !muted && code.reads.contains(&Reads::Camera);
-        let camera = if sees { camera(scene) } else { None };
-        if sees {
+        let mut seen = None;
+        if !muted && code.reads.contains(&Reads::Camera) {
             self.viewers.insert(name.clone());
+            let by_node = before.all.iter().find(|(into, ..)| *into == kind.inputs.len());
+            seen = Seen::of(scene, by_node.map(|(_, camera, _)| camera), now);
+            if by_node.is_some() {
+                (time, frames) = (Some(now), Frames::NONE);
+            }
+            if !scene
+                .top("markers")
+                .and_then(Value::list)
+                .unwrap_or_default()
+                .is_empty()
+            {
+                frames = Frames::NONE; // one of them may cut to another camera
+            }
+        }
+        let mut shot: Arc<[Output]> = Arc::new([]);
+        let mut shot_key = None;
+        if matches!(code.sort, Sort::Shot) && !muted {
+            let many = camera::long_enough(now.frame);
+            (shot, shot_key) = self.shot(name, many);
+            let last = (camera::FIRST + many as i64 - 1) as f64;
+            time = Some(now.at(last));
+            frames = Frames {
+                from: f64::NEG_INFINITY,
+                to: last - 1.0,
+            };
         }
         let feels = !muted && code.reads.contains(&Reads::World);
         let steps = feels || !muted && code.reads.contains(&Reads::Step);
@@ -743,8 +877,16 @@ impl Plan {
         if let Some(time) = time {
             key.number(time.frame.to_bits()).number(time.fps.to_bits());
         }
-        if let Some(camera) = &camera {
-            key.text(&Value::Map(camera.clone()).write_short());
+        if let Some(seen) = &seen {
+            key.text(&Value::Map(seen.camera.clone()).write_short());
+            key.text(&seen.carried.map_or(Value::Null, |m| m.value()).write_short());
+        }
+        if let Some(shot) = &shot_key {
+            key.key(shot);
+        }
+        if matches!(code.sort, Sort::Shot) && !muted {
+            let [width, height] = ["width", "height"].map(setting);
+            key.number(camera::aspect(scene, width, height).to_bits());
         }
         if let Some(id) = &id {
             key.text(id);
@@ -780,7 +922,7 @@ impl Plan {
         for (into, from, out) in &inputs {
             key.number(*into as u64).key(&from.key).number(*out as u64);
         }
-        let within = matches!(code.sort, Sort::Upstream) && !muted;
+        let within = matches!(code.sort, Sort::Upstream | Sort::Shot) && !muted;
         let passing = self.within.step.is_some() && (feels || inputs.iter().any(|(_, from, _)| from.passing));
         let how = How::Code {
             step,
@@ -792,7 +934,8 @@ impl Plan {
             id,
             frame: now.frame,
             files,
-            camera,
+            camera: seen.map(Box::new),
+            shot,
             names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
                 Box::new(Within {
@@ -836,14 +979,81 @@ fn object(scene: &Scene, id: &Name) -> [Option<*const ()>; 2] {
     ]
 }
 
-/// The camera of the render settings, with the size of the picture it makes.
-fn camera(scene: &Scene) -> Option<Map> {
-    let render = scene.top("render")?.map()?;
-    let mut camera = render.map("camera")?.clone();
-    for size in ["width", "height"] {
-        camera.set(size, render.get(size)?.clone());
+/// What a node that sees through the camera has to know.
+#[derive(Clone)]
+pub(crate) struct Seen {
+    /// The size of the picture, and the camera of the render settings when that is the one in use.
+    pub camera: Map,
+    /// How the camera in use is carried along, when it is made of nodes. Its path comes in behind the node's own inputs.
+    pub carried: Option<Matrix>,
+}
+
+impl Seen {
+    fn of(scene: &Scene, node: Option<&Name>, now: Time) -> Option<Seen> {
+        let render = scene.top("render")?.map()?;
+        let mut camera = match node {
+            Some(_) => Map::default(),
+            None => render.map("camera")?.clone(),
+        };
+        for size in ["width", "height"] {
+            camera.set(size, render.get(size)?.clone());
+        }
+        let carried = node.map(|node| camera::carried(scene, node, now));
+        Some(Seen { camera, carried })
     }
-    Some(camera)
+}
+
+/// What comes into the end of a camera's nodes at each frame.
+struct Taken {
+    /// A plan of its own, which knows the nodes before it at every frame.
+    waits: Box<Plan>,
+    from: Option<Incoming>,
+    /// Where the objects are that its nodes go by, by the names they are called there.
+    tracks: HashMap<String, camera::Track>,
+}
+
+/// What a camera's nodes give at each frame.
+struct Incoming {
+    /// The node that is wired in, by which output, and for how many frames.
+    wired: (Name, usize, usize),
+    all: Arc<[Output]>,
+    /// The objects they go by, as they call them.
+    follows: Vec<String>,
+    key: Key,
+}
+
+impl Incoming {
+    fn of(waits: &mut Plan, wired: (Name, usize, usize)) -> Incoming {
+        let (first, out, many) = &wired;
+        let frames = camera::frames(waits.time().fps, *many);
+        let start = waits.spec_at(first, Some(frames[0].frame));
+        let still = start.frames == Frames::ALL;
+        let mut follows: Vec<String> = vec![];
+        let (mut left, mut seen) = (vec![&start], HashSet::new());
+        while let Some(spec) = left.pop() {
+            if let How::Code { kind, settings, .. } = &spec.how {
+                follows.extend(camera::follows(kind, settings).into_iter().map(String::from));
+            }
+            left.extend(spec.inputs.iter().map(|(_, s, _)| s).filter(|s| seen.insert(s.key)));
+        }
+        follows.sort_unstable();
+        follows.dedup();
+        let mut all = vec![(start, *out)];
+        if !still {
+            let rest = frames[1..].iter();
+            all.extend(rest.map(|time| (waits.spec_at(first, Some(time.frame)), *out)));
+        }
+        let mut key = KeyMaker::new("incoming");
+        for (from, out) in &all {
+            key.key(&from.key).number(*out as u64);
+        }
+        Incoming {
+            key: key.done(),
+            all: all.into(),
+            follows,
+            wired,
+        }
+    }
 }
 
 /// What comes into a node: which input, the node its wire comes from, and by which output.
