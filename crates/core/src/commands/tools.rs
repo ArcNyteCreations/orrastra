@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which tool the hand holds in the 3D view, what tools go by, and the outlines that pick.
 
+use orrastra_field::HandleKind;
+
 use super::view::rows;
 use super::{Args, Command};
 use crate::look::{Look, Outline};
-use crate::tools::{Pivot, Tool};
+use crate::tools::{Pivot, SHAPE};
 
 /// Id, name, icon, keys, help and what it does.
 type Held = (
@@ -17,7 +19,7 @@ type Held = (
 );
 
 pub(super) fn list() -> Vec<Command> {
-    let tools: [Held; 4] = [
+    let tools: [Held; 5] = [
         (
             "tool_select",
             "Select Tool",
@@ -32,7 +34,7 @@ pub(super) fn list() -> Vec<Command> {
             "move",
             &[],
             "Drag in the view to move what is picked. Stays until another tool is chosen; G moves once",
-            |l, _| l.tool = Some(Tool::Move),
+            |l, _| l.tool = Some("move"),
         ),
         (
             "tool_rotate",
@@ -40,7 +42,7 @@ pub(super) fn list() -> Vec<Command> {
             "rotate",
             &[],
             "Drag in the view to turn what is picked. Stays until another tool is chosen; R turns once",
-            |l, _| l.tool = Some(Tool::Rotate),
+            |l, _| l.tool = Some("rotate"),
         ),
         (
             "tool_scale",
@@ -48,7 +50,44 @@ pub(super) fn list() -> Vec<Command> {
             "scale",
             &[],
             "Drag in the view to size what is picked. Stays until another tool is chosen; S sizes once",
-            |l, _| l.tool = Some(Tool::Scale),
+            |l, _| l.tool = Some("scale"),
+        ),
+        (
+            "tool_shape",
+            "Shape Tool",
+            "vertexsel",
+            &["Tab"],
+            "Points, edges and faces of a shape light up, and a click picks them. Hold the key to have it for a moment",
+            |l, _| l.tool = Some(SHAPE),
+        ),
+    ];
+    let kinds = vec![
+        (
+            "shape_points",
+            "Only Points",
+            &[][..],
+            "vertex select mode corners",
+            4,
+            "With the Shape tool only points light up. Its key while that is on is 1; again, and all do",
+            (|l, _| only(l, HandleKind::Point)) as fn(&mut Look, &Args),
+        ),
+        (
+            "shape_edges",
+            "Only Edges",
+            &[],
+            "edge select mode",
+            4,
+            "With the Shape tool only edges light up. Its key while that is on is 2; again, and all do",
+            |l, _| only(l, HandleKind::Edge),
+        ),
+        (
+            "shape_faces",
+            "Only Faces",
+            &[],
+            "face select mode sides",
+            4,
+            "With the Shape tool only faces light up. Its key while that is on is 3; again, and all do",
+            |l, _| only(l, HandleKind::Face),
         ),
     ];
     let handling = vec![
@@ -141,8 +180,13 @@ pub(super) fn list() -> Vec<Command> {
             .map(move |c| Command { icon: Some(icon), ..c })
     });
     tools
+        .chain(rows("Tools", kinds))
         .chain(rows("Tools", handling))
         .chain(rows("Select", outlines))
         .chain(rows("Overlays", keys))
         .collect()
+}
+
+fn only(look: &mut Look, kind: HandleKind) {
+    look.only = (look.only != Some(kind)).then_some(kind);
 }

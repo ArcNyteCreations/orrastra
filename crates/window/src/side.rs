@@ -234,7 +234,7 @@ pub(crate) fn lengths_of([low, high]: [[f64; 3]; 2], unit: &Unit) -> String {
 }
 
 /// What people know a choice as, where a file calls it otherwise.
-fn choice_name<'a>(all: &[Name], choice: &'a str) -> &'a str {
+pub(crate) fn choice_name<'a>(all: &[Name], choice: &'a str) -> &'a str {
     let joins = |c: &&str| all.iter().any(|a| **a == **c);
     match choice {
         // of shapes; layers of colors are subtracted

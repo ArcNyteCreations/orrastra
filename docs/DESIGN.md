@@ -16,7 +16,7 @@ The core design, as it is built. The plan's section 3 says what it is for; this 
 | `levels` | Geometry in levels of detail, for whoever looks at it from somewhere | nodes, scenes, the card |
 | `field` | Shapes as recipes of solids and cuts, worked out in Rust and on the card | nodes, scenes |
 | `nodes` | What each type of node does, and the engine that works out what is wanted | the card, windows |
-| `core` | The one list of commands, tools that are dragged, undo, Python, what the panels read | the card, toolkits |
+| `core` | The one list of commands, undo, Python, what the panels read | the card, toolkits |
 | `tools` | The frame around every tool: numbers that follow the hand, typing, locks, the strip, the ring | the card, windows |
 | `view` | The 3D view: draws shapes into an image | toolkits |
 | `render` | The picture engine: follows paths of light through shapes, on a thread of its own | nodes, scenes, toolkits |
@@ -330,7 +330,7 @@ As the old app's, for data and nodes. For pictures it is still open.
 - A command also has search words, one line of help, keys, where it applies, its place in the menus, and a check that says **why not** in words.
 - Menus, search, keys, the tool column, right-click, Python and AI are all made from that list. There is nothing else to add a tool
   to, and no way to make one that can't be reached. A test fails for a command with no place on screen.
-- **Tools that are dragged** (moving, turning, the cutter) are in `core` too. A tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
+- **Tools that are dragged** (moving, turning, the cutter) are in `tools`. One use of a tool is a plain value: it takes the input described above, holds what the drag has so far, and gives
   a command with the drag's gesture number. The window, scripts and tests drive the very same tool.
 - What a command asks of the panels and windows, it puts in `Look::arrange`; the window does it with the panel that was last under the mouse.
 - Old command names stay where they fit, so old scripts mostly read the same.
@@ -374,7 +374,7 @@ What belongs to the person and not to a scene (`core/preferences.rs`): how Orras
 **The page** (`window/preferences.rs`) stands in place of the scene, so menus, number fields and questions work on it as anywhere. Keys that mean the scene do nothing meanwhile (`stays`); a tool from a menu leaves the page first.
 Only one thing can be open over the window (`Ui::open`), so a menu that leads to a question is closed by it.
 
-**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one.
+**Menus** are all `Inside::menu_with`: groups of commands. A right click on any line or tool button opens the menu about the command itself: favorite, key, help. A pie (`Ui::pie`) is up to eight of them; the same way always gives the same one. The ring (`tools::Ring`, *Add Ring*) is a pie with a row below it of what was used last.
 
 **What a person is told** goes through `Desk::tell`, with a green check mark for what was done, or `Desk::note` for what only is to be known. It shows for as long as it takes to read twice, and the last 200 stay in Help > Messages. Errors are counted in the bottom bar until that list is opened. F1 shows the tooltip of what is under the
 mouse as a box, so whoever writes a good tooltip has written the help.
@@ -557,7 +557,7 @@ So far `orrastra-picture` alone uses this step, and only its window goes to an H
   most; an answer that comes later is taken up in mid-drag. Zooming goes a share of that distance with each notch, through a surface once it
   is right before the eye, and on by the size of the scene where nothing is.
 - **`core::Look` holds the views of all panels**, each with its own camera, shading, overlays and local view. The one the mouse is in has the keys, except in the
-  middle of a drag. A running tool counts anew from where it is when the view moves (`Drag::view_moves`). None of it is a step to undo. It
+  middle of a drag. A running tool counts anew from where it is when the view moves (`Input::Here`). None of it is a step to undo. It
   goes into the scene's file as `look` in its `window` entry whenever that is saved, without making the scene a changed one. Saved views are data of the scene (`views`), and
   saving one is a step.
 - **Looking through a camera** (`window/cameras.rs`): the engine works out the camera's whole path once (`Data::CameraPath`), and each frame reads its `Shot` from it. The view stands there
@@ -576,12 +576,21 @@ So far `orrastra-picture` alone uses this step, and only its window goes to an H
 
 ## Picking and tools
 
-- **One rule for every tool that runs in the view** (`core::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
-  it gives its whole command anew each time, all under one gesture number. A click or Enter keeps it (letting go, when it began with a button held down). Escape, the right button or going to
-  another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only *Duplicate* leaves its copy, as in Blender, and says so.
-- **What a tool says about itself** is its command, its unit, its number at rest and how the hand moves it. Axis and plane locks, own axes, steps, fine moves, arrows,
-  typed numbers, the lines in the view and the words in the bar below come with the rule. *Handling* (own axes, pivot) counts for all tools and is kept with the look.
-- **The active tool** is one value, `Look::tool`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
+- **One rule for every tool that runs in the view** (`tools::Drag`, `window/dragging.rs`). It begins with a hold on what is picked, and changes nothing until the hand moves or a number is typed. From then on
+  it gives its whole command anew each time, all under one gesture number. A click goes on to its next number, and after the last one keeps it, as Enter does at once (letting go, when it began with a button held down).
+  Escape, the right button or going to another window takes that one step back, so scene, pick and undo are as they were. The click that ends a tool never picks. Only what copies leaves its copy, as in Blender, and says so.
+- **A tool is data** (`tools::Tool`, all of them in `TOOLS`): a command, which of its numbers the hand moves and how (`Follows`), keys and what is remembered. Axis and plane locks, own axes, steps, fine moves, arrows,
+  typed numbers, the lines in the view, the strip and the words in the bar below come with the rule. The window knows no tool by name, except which three keys lead from one to another (G, R, S).
+- **When the view moves under a tool** the window says so: `Input::Pointer` with the camera from before, for how far it came, then `Input::Here` with the new one.
+- **The Shape tool** (`window/grab.rs`, Tab over the view) is the one tool without a command. With it points, edges and faces come first in the list of what is under the pointer, so hover, click, the next one behind and *Alt+click* need nothing of their own.
+  They are named by `field::Twin`; a twin is made in a job, one for each shape, and the last 16 are kept. How a pick is drawn is worked out in a job too (`Mark`), in the space of the shape, so it stays on the shape while the view turns:
+  the whole edge, also where something hides it; a face as slanted lines where it is seen, made anew when the view rests. A pick that is no longer there is a gray ring where it was.
+- **Tapped, the key switches; held, it lends** the tool until it is let go of (`tools::Held`). Whether it is still down is asked of `Input::down`. 1, 2 and 3 leave only points, edges or faces.
+- **By keys alone:** the arrows go to the next handle that way, Enter picks it. It stays lit until the mouse moves.
+- **The strip** (`window/strip.rs`) lies at the lower left of the view and is made anew for each picture from `tools::Strip`: of the tool that runs, else with a part picked of the step that made it, else of the last thing done (F9 brings that to the mouse).
+  So it can't show what is no longer there. Lines over the view leave it free (`line_beside`).
+- *Handling* (own axes, pivot) counts for all tools and is kept with the look.
+- **The active tool** is one value, `Look::tool`, the id of its command or `SHAPE`; none means Select. The keys G, R and S run a tool once. Escape with nothing running goes back to Select.
 - **With several windows** a tool belongs to the view the person was in last, or to the first one the mouse comes into. It can be asked for in a window without that view: keys and typed
   numbers then count there, the mouse only in the view (`Inside::view_is_here`). A menu or list that waits for a pick opens in the window it was asked for in.
 - **What is under the pointer is found in a job,** and so is what is in a box or a lasso (`window/picking.rs`). A click is remembered with the view as it was at that moment, and

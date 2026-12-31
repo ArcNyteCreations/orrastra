@@ -358,7 +358,7 @@ impl Part {
     }
 
     /// Where a ray meets it first, in meters.
-    fn hit(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> Option<f64> {
+    pub fn hit(self: &Arc<Part>, from: V3, way: V3, slack: [f64; 2]) -> Option<f64> {
         let near = self.near(from, way, slack);
         near.filter_map(|n| n.hit()).min_by(f64::total_cmp)
     }
