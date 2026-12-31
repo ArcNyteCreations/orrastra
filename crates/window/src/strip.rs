@@ -225,9 +225,13 @@ impl Inside {
         if self.strips.at_mouse.is_some() || self.form.is_some() {
             return;
         }
-        let Some(strip) = self.strip_now().and_then(|s| Laid::new(ui, s, view.w - 28.0)) else {
+        let Some(mut strip) = self.strip_now().and_then(|s| Laid::new(ui, s, view.w - 28.0)) else {
             return;
         };
+        // in a small view what one works on is not to lie under it; the panel at the right has the rest
+        while strip.rows.len() > 1 && strip.size()[1] > view.h / 5.0 {
+            strip.rows.pop();
+        }
         let [w, h] = strip.size();
         let r = rect(view.x + 14.0, view.bottom() - 72.0 - h, w, h);
         if view.h < h + 190.0 {
