@@ -113,6 +113,20 @@ fn a_scene_is_found_again_by_hand_and_as_it_was() {
     s.window.chosen(File::Open, Some(&shot));
     s.until(|n| n.scene.objects().len() == 2);
     assert!(s.window.look().camera.distance < 100.0);
+    // The same when nothing is said, as in old scenes: all of it is shown, once it is there.
+    let mut far = s.now().scene.clone();
+    far.set_top("window", Value::Null);
+    let id = far.objects().iter().next().unwrap().0.clone();
+    let mut object = far.objects().get(&id).unwrap().as_ref().clone();
+    object.set("location", Value::List([500.0, 0.0, 0.0].map(Value::from).into()));
+    far.set_object(&id, object);
+    orrastra_scene::save(&far, &folder.file("far.orrastra"), How::default()).unwrap();
+    s.window.chosen(File::Open, Some(&folder.file("far.orrastra")));
+    s.until(|n| n.file.as_ref().is_some_and(|f| f.ends_with("far.orrastra")));
+    s.step(vec![]);
+    assert!(s.window.look().camera.distance > 400.0, "{:?}", s.window.look().camera);
+    s.window.chosen(File::Open, Some(&shot));
+    s.until(|n| n.file.as_ref() == Some(&shot));
 
     // One that is broken says so, and offers what is left.
     std::fs::write(&shot, "").unwrap();

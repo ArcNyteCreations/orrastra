@@ -18,6 +18,9 @@ impl Inside {
 
     /// Shows what was asked to be framed.
     pub(crate) fn frame_view(&mut self, ui: &Ui, parts: &Parts) {
+        if self.frames_opened() {
+            self.look.frame = Some(Seen::All);
+        }
         if self.look.frame.is_some() && !self.frames_nodes(ui) {
             let all = match self.look.frame.take() {
                 Some(Seen::Picked) => with_empties(

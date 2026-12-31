@@ -7,8 +7,9 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
-use orrastra_scene::{Map, Scene, Value, write_whole};
+use orrastra_scene::{Map, Scene, Value, data, write_whole};
 
+use crate::desk::Put;
 use crate::{Folders, lock};
 
 const MANY: usize = 20;
@@ -35,6 +36,19 @@ pub(crate) fn seconds() -> i64 {
     since.map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Gives a damaged startup scene another name, with its data.
+fn set_aside(path: &Path) -> Option<PathBuf> {
+    let name = |n: usize| match n {
+        1 => "startup-damaged.orrastra".to_owned(),
+        _ => format!("startup-damaged-{n}.orrastra"),
+    };
+    let mut free = (1..).map(|n| path.with_file_name(name(n)));
+    let aside = free.find(|p| !p.exists() && !data::folder(p).exists())?;
+    std::fs::rename(path, &aside).ok()?;
+    let _ = std::fs::rename(data::folder(path), data::folder(&aside)); // most have none
+    Some(aside)
+}
+
 impl Home {
     pub fn new(folders: Folders) -> Home {
         Home(folders)
@@ -45,22 +59,21 @@ impl Home {
         self.0.person.join("startup.orrastra")
     }
 
-    /// The scene for New. One that is damaged is set aside, and Orrastra's own is given with a word about it.
-    pub(crate) fn first(&self) -> (Scene, Option<String>) {
+    /// The scene for New, and the file it is from. One that is damaged is set aside, and Orrastra's own is given with a word
+    /// about it.
+    pub(crate) fn first(&self) -> (Put, Option<String>) {
         let path = self.startup();
         if !path.exists() {
-            return (Scene::new(), None);
+            return (Put::new(Scene::new()), None);
         }
         match orrastra_scene::open(&path, |_| Ok(())) {
-            Ok(scene) => (scene, None),
+            Ok(scene) => (Put::like(scene, Some(path)), None),
             Err(e) => {
-                let aside = path.with_file_name("startup-damaged.orrastra");
-                let _ = std::fs::rename(&path, &aside);
-                let why = format!(
-                    "Your startup scene can't be opened, so this is Orrastra's own. Yours is now {}. {e:#}",
-                    aside.display()
-                );
-                (Scene::new(), Some(why))
+                // one that another program holds, or that is on a disk that is away, may be fine
+                let aside = std::fs::read(&path).ok().and_then(|_| set_aside(&path));
+                let now = aside.map_or(String::new(), |a| format!(" Yours is now {}.", a.display()));
+                let why = format!("Your startup scene can't be opened, so this is Orrastra's own.{now} {e:#}");
+                (Put::new(Scene::new()), Some(why))
             }
         }
     }

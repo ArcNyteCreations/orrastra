@@ -9,6 +9,9 @@ use crate::{Collection, Map, Name, Node, Object, Scene, Value};
 /// Entries whose text is the id of something, also ids of the old app, which look like any word.
 const POINTS: [&str; 4] = ["node", "parent", "net", "collections"];
 
+/// Where a piece says what could not come with it.
+const LEFT_OUT: &str = "left_out";
+
 impl Scene {
     /// These objects with their shapes, these nodes with the wires among them, and these collections, with whatever of the scene
     /// they need. What they only point at, such as an object that is followed, stays behind.
@@ -92,7 +95,30 @@ impl Scene {
                 piece.set_top("files", Value::Map(files));
             }
         }
+        let left = self.sculpted(&piece);
+        if !left.is_empty() {
+            piece.set_top(LEFT_OUT, Value::List(left.into_iter().map(Value::Text).collect()));
+        }
         piece
+    }
+
+    /// What was sculpted in the old app, by name: nodes in this piece, and shapes of their own when it is the whole scene. Their
+    /// data lies in a folder beside the scene and can't come along before there is something to sculpt with.
+    fn sculpted(&self, piece: &Scene) -> Vec<Name> {
+        let nodes = piece.nodes().in_order().into_iter();
+        let nodes = nodes.filter(|(_, n)| *n.kind == *"sculpt_layer");
+        let mut all: Vec<Name> = nodes.map(|(id, _)| id.clone()).collect();
+        if !piece.objects().is_empty() && piece.objects().len() == self.objects().len() {
+            let shapes = self.top("bricks").and_then(Value::list).unwrap_or_default();
+            all.extend(shapes.iter().filter_map(|b| b.map()?.text("name").cloned()));
+        }
+        all
+    }
+
+    /// What should have come with this piece and could not.
+    pub fn left_out(&self) -> Vec<Name> {
+        let all = self.top(LEFT_OUT).and_then(Value::list).unwrap_or_default();
+        all.iter().filter_map(Value::text).map(Name::from).collect()
     }
 
     /// The nodes made of nodes that these use, also those inside one another.
@@ -207,10 +233,7 @@ impl Scene {
                     .and_then(Value::map)
                     .is_none_or(|o| o.get(p).is_none())
             }) {
-                // the way beside that scene is none from ours
-                let mut about = about.map().cloned().unwrap_or_default();
-                about.take("beside");
-                ours.set(path, Value::Map(about));
+                ours.set(path, about.clone());
             }
             self.set_top("files", Value::Map(ours));
         }

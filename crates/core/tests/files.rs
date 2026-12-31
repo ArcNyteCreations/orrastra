@@ -253,7 +253,7 @@ fn saving_opening_and_going_back() {
     desk.run("save_startup", []);
     told(&desk, "startup");
     desk.run("new_scene", []);
-    let now = until(&desk, |s| s.beside.is_none().then(|| s.clone()));
+    let now = until(&desk, |s| (!s.older).then(|| s.clone()));
     assert_eq!(
         (labels(&now).len(), now.name().as_str(), now.changed()),
         (2, "untitled", false)
@@ -300,7 +300,7 @@ fn a_collection_of_another_scene_comes_in_with_all_that_is_in_it() {
         "bring_in",
         [
             ("path", text(&folder.path().join("from.orrastra"))),
-            ("things", "Old".into()),
+            ("groups", "Old".into()),
         ],
     );
     let now = until(&to, |s| (s.scene.objects().len() == 3).then(|| s.clone()));

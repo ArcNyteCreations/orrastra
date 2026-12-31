@@ -6,8 +6,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use orrastra_store::{PackFile, Sum, packs};
 
 use crate::{Map, Name, Scene, Value};
@@ -41,54 +42,85 @@ pub(crate) fn own_name(path: &Path) -> String {
     format!("{stem}.orrastra")
 }
 
-/// The packs of a scene.
-pub struct Data(Vec<PackFile>);
+/// Whether two names are one file's. Windows says so of `Shot` and `shot`; elsewhere it only means that more is kept.
+pub(crate) fn is_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The packs of a scene. Only one is open at a time: there can be more than the system lets a program open.
+pub struct Data {
+    paths: Vec<PathBuf>,
+    /// The packs that have a block, and how many bytes it takes there.
+    places: HashMap<Sum, (u64, Vec<usize>)>,
+    open: Mutex<Option<(usize, PackFile)>>,
+    /// Those that can't be read.
+    broken: Vec<PathBuf>,
+}
 
 impl Data {
     /// Packs that can't be read are left out: what only they have is missing then, and said to be.
     pub fn open(folder: &Path) -> Result<Data> {
-        Ok(Data(
-            packs(folder)?.into_iter().filter_map(|(_, pack)| pack.ok()).collect(),
-        ))
+        let mut data = Data {
+            paths: packs(folder)?,
+            places: HashMap::new(),
+            open: Mutex::default(),
+            broken: vec![],
+        };
+        for (i, path) in data.paths.iter().enumerate() {
+            let Ok(pack) = PackFile::open(path) else {
+                data.broken.push(path.clone());
+                continue;
+            };
+            for sum in pack.sums() {
+                let long = pack.stored(sum).unwrap_or_default();
+                data.places.entry(*sum).or_insert((long, vec![])).1.push(i);
+            }
+        }
+        Ok(data)
     }
 
     pub fn has(&self, sum: &Sum) -> bool {
-        self.0.iter().any(|p| p.long(sum).is_some())
+        self.places.contains_key(sum)
     }
 
     pub fn read(&self, sum: &Sum) -> Result<Vec<u8>> {
-        // a pack may be damaged where another is not
-        let all = self.0.iter().filter(|p| p.long(sum).is_some());
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let mut last = None;
-        for pack in all {
-            match pack.read(sum) {
-                Ok(bytes) => return Ok(bytes),
-                Err(e) => last = Some(e),
+        // a pack may be damaged where another is not
+        for i in self.places.get(sum).into_iter().flat_map(|(_, all)| all) {
+            if open.as_ref().is_none_or(|(o, _)| o != i) {
+                *open = PackFile::open(&self.paths[*i]).ok().map(|pack| (*i, pack));
+            }
+            match open.as_ref().map(|(_, pack)| pack.read(sum)) {
+                Some(Ok(bytes)) => return Ok(bytes),
+                Some(Err(e)) => last = Some(e),
+                None => {}
             }
         }
         Err(last.context("it is not there")?)
     }
 }
 
-/// Writes what is not in the folder yet, as one pack.
-pub fn write(folder: &Path, blocks: &[(Sum, &[u8])]) -> Result<()> {
+/// Those that are not in the folder yet, each once.
+pub(crate) fn missing<'a>(folder: &Path, mut blocks: Vec<(Sum, &'a [u8])>) -> Result<Vec<(Sum, &'a [u8])>> {
+    if !blocks.is_empty() {
+        let there = Data::open(folder)?;
+        let mut seen = HashSet::new();
+        blocks.retain(|(s, _)| !there.has(s) && seen.insert(*s));
+    }
+    Ok(blocks)
+}
+
+/// Writes these as one pack.
+pub(crate) fn write(folder: &Path, blocks: &[(Sum, &[u8])]) -> Result<()> {
     if blocks.is_empty() {
         return Ok(());
     }
     fs::create_dir_all(folder)?;
-    let there = Data::open(folder)?;
-    let mut seen = HashSet::new();
-    let new: Vec<_> = blocks
-        .iter()
-        .filter(|(s, _)| !there.has(s) && seen.insert(*s))
-        .collect();
-    if new.is_empty() {
-        return Ok(());
-    }
     // named by what is in it: the same save done twice makes the same pack
-    let all: Vec<u8> = new.iter().flat_map(|(s, _)| s.0).collect();
+    let all: Vec<u8> = blocks.iter().flat_map(|(s, _)| s.0).collect();
     let path = folder.join(format!("{}.pack", &Sum::of(&all).to_string()[..32]));
-    PackFile::write(&path, new.into_iter().map(|(s, b)| Ok((*s, b))))
+    PackFile::write(&path, blocks.iter().map(|(s, b)| Ok((*s, b))))
 }
 
 fn stands_for(value: &Value) -> Option<Sum> {
@@ -176,9 +208,15 @@ pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // renamed meanwhile, what the scene needs would look like nobody's
+    ensure!(
+        path.is_file(),
+        "{} is not there under that name, so nothing was cleaned up",
+        crate::files::shown(path)
+    );
     for entry in fs::read_dir(around)? {
         let file = entry?.path();
-        if file.is_file() && own_name(&file) == own {
+        if file.is_file() && is_name(&own_name(&file), &own) {
             let text = fs::read_to_string(&file).with_context(|| {
                 format!(
                     "{} can't be read, so nothing was cleaned up",
@@ -193,26 +231,22 @@ pub fn clean_up(path: &Path, only_look: bool) -> Result<Cleaned> {
             );
         }
     }
-    let all = packs(&folder)?;
+    let data = Data::open(&folder)?;
+    if let Some(broken) = data.broken.first() {
+        bail!("{} is damaged, so nothing was cleaned up", crate::files::shown(broken));
+    }
     let mut before = 0;
-    for (path, pack) in &all {
-        ensure!(
-            pack.is_ok(),
-            "{} is damaged, so nothing was cleaned up",
-            crate::files::shown(path)
-        );
+    for path in &data.paths {
         before += fs::metadata(path)?.len();
     }
-    let old: Vec<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
-    let data = Data(all.into_iter().filter_map(|(_, p)| p.ok()).collect());
-    let there: HashSet<&Sum> = data.0.iter().flat_map(PackFile::sums).collect();
-    let mut keep: Vec<&Sum> = there.iter().copied().filter(|s| named.contains(*s)).collect();
+    let old = data.paths.clone();
+    let mut keep: Vec<&Sum> = data.places.keys().filter(|s| named.contains(*s)).collect();
     keep.sort_unstable();
-    if keep.len() == there.len() && old.len() < 100 {
+    if keep.len() == data.places.len() && old.len() < 100 {
         return Ok(Cleaned { before, after: before });
     }
     if only_look {
-        let size = |s: &&Sum| data.0.iter().find_map(|p| p.stored(s)).unwrap_or_default();
+        let size = |s: &&Sum| data.places[*s].0;
         let after = keep.iter().map(size).sum::<u64>().min(before);
         return Ok(Cleaned { before, after });
     }

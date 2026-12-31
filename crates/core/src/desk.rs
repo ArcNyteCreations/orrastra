@@ -38,8 +38,11 @@ pub struct State {
     /// scene itself.
     pub collections: Arc<[Name]>,
     pub file: Option<PathBuf>,
-    /// Where it was read from, when it is no file to save to: an older version of a scene. What lies beside that one belongs to it.
+    /// Where it was read from, when it is no file to save to: an older version, or the startup scene. What lies beside that one
+    /// belongs to it.
     pub beside: Option<PathBuf>,
+    /// It is an older version of a scene.
+    pub older: bool,
     /// Which opened scene it is. All its versions share the file, also after undo.
     pub opened: u64,
     /// Counts scenes, so two states with the same number hold the same scene.
@@ -92,12 +95,27 @@ impl State {
 
     pub fn name(&self) -> String {
         let stem = |f: &PathBuf| Some(f.file_stem()?.to_string_lossy().into_owned());
-        let older = || Some(format!("{} (older version)", stem(self.beside.as_ref()?)?));
+        let older = || {
+            Some(format!(
+                "{} (older version)",
+                stem(self.beside.as_ref().filter(|_| self.older)?)?
+            ))
+        };
         self.file
             .as_ref()
             .and_then(stem)
             .or_else(older)
             .unwrap_or("untitled".into())
+    }
+
+    /// The file on disk that a person knows it by: its own, or the older version that was opened.
+    pub fn place(&self) -> Option<&Path> {
+        self.file.as_deref().or(self.beside.as_deref().filter(|_| self.older))
+    }
+
+    /// What its own data lies beside.
+    pub fn source(&self) -> Option<&Path> {
+        self.file.as_deref().or(self.beside.as_deref())
     }
 }
 
@@ -136,15 +154,22 @@ pub(crate) struct Put {
     scene: Scene,
     file: Option<PathBuf>,
     beside: Option<PathBuf>,
+    older: bool,
 }
 
 impl Put {
     /// One that has no file.
     pub fn new(scene: Scene) -> Put {
+        Put::like(scene, None)
+    }
+
+    /// The same, read from the startup scene.
+    pub fn like(scene: Scene, startup: Option<PathBuf>) -> Put {
         Put {
             scene,
             file: None,
-            beside: None,
+            beside: startup,
+            older: false,
         }
     }
 }
@@ -163,6 +188,8 @@ struct Saved {
     version: u64,
     path: PathBuf,
     turn: u64,
+    /// What is known of its outside files now.
+    files: Option<Value>,
 }
 
 /// What is picked: the objects, the active one, the nodes.
@@ -450,14 +477,7 @@ impl Desk {
     pub(crate) fn open_file(&self, path: PathBuf, older: bool, over: u64) {
         let (desk, from) = (self.clone(), path.clone());
         let name = file_name(&path);
-        let work = move |job: &Arc<Job>| {
-            let from = if one_file::is_packed(&from) {
-                one_file::unpack(&from, |part| job.is_at(part))?
-            } else {
-                from
-            };
-            Ok((orrastra_scene::open(&from, |part| job.is_at(part))?, from))
-        };
+        let work = move |job: &Arc<Job>| one_file::open_any(&from, |part| job.is_at(part));
         let after = move |did: Result<(Scene, PathBuf)>| match did {
             Ok((scene, from)) => {
                 if let Some(format) = scene.newer() {
@@ -475,7 +495,13 @@ impl Desk {
                 if let Some(file) = &file {
                     desk.remember(file, objects);
                 }
-                desk.put(Put { scene, file, beside }, over);
+                let put = Put {
+                    scene,
+                    file,
+                    beside,
+                    older,
+                };
+                desk.put(put, over);
             }
             Err(e) => {
                 let why = format!("{e:#}");
@@ -547,7 +573,7 @@ impl Desk {
 
     /// `to` is asked in the job, once it is this one's turn.
     pub(crate) fn save_to(&self, state: &State, to: impl FnOnce() -> PathBuf + Send + 'static, copy: bool) {
-        let (desk, from) = (self.clone(), state.file.clone().or_else(|| state.beside.clone()));
+        let (desk, from) = (self.clone(), state.source().map(Path::to_owned));
         let (mut scene, version, opened) = (state.scene.clone(), state.version, state.opened);
         let kept = lock(&self.shared.kept).clone();
         let mut window = match scene.top("window") {
@@ -584,19 +610,20 @@ impl Desk {
         let work = move || {
             let to = to();
             let newest = lock(&all.shared.saves).done.get(&to).copied();
+            let mut files = None;
             if newest.is_none_or(|n| n < turn) {
                 let how = orrastra_scene::How {
                     from: from.as_deref(),
                     older: 1,
                 };
-                orrastra_scene::save(&scene, &to, how)?;
+                files = orrastra_scene::save(&scene, &to, how)?;
                 lock(&all.shared.saves).done.insert(to.clone(), turn);
             }
-            Ok(to)
+            Ok((to, files))
         };
         let name = state.name();
         self.alone(&format!("Saving {name}"), work, move |did| match did {
-            Ok(path) => {
+            Ok((path, files)) => {
                 let name = file_name(&path);
                 if copy {
                     desk.tell(&format!("Saved a copy, {name}"), false);
@@ -608,6 +635,7 @@ impl Desk {
                     version,
                     path,
                     turn,
+                    files,
                 }));
                 desk.tell(&format!("Saved {name}"), false);
             }
@@ -855,11 +883,17 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 let why = anyhow!("{name} was not opened, because you changed this scene meanwhile. Open it again");
                 ("open".into(), Err(why))
             }
-            Message::Put(Put { scene, file, beside }, _) => {
+            Message::Put(put, _) => {
+                let Put {
+                    scene,
+                    file,
+                    beside,
+                    older,
+                } = put;
                 let mut edit = Edit::new(State::clone(&now.state));
                 *edit.scene() = scene;
                 edit.state.read_picked();
-                edit.state.beside = beside;
+                (edit.state.beside, edit.state.older) = (beside, older);
                 desk.found_several(BTreeMap::new());
                 edit.state.opened = now.files.len() as u64;
                 now.open(desk, edit);
@@ -878,6 +912,15 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                         version: s.version,
                         turn: s.turn,
                     };
+                }
+                if now.state.opened == s.opened
+                    && let Some(Value::Map(files)) = s.files
+                {
+                    // no change of the scene, and no step to undo
+                    let scene = &mut Arc::make_mut(&mut now.state).scene;
+                    let mut all = scene.top("files").and_then(Value::map).cloned().unwrap_or_default();
+                    files.iter().for_each(|(path, about)| all.set(path, about.clone()));
+                    scene.set_top("files", Value::Map(all));
                 }
                 ("saved".into(), Ok(()))
             }

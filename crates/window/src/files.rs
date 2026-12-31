@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use orrastra_core::{Broken, Camera, Desk, Job, Panel, Recent, Seen, Shading, State, Urgency, Workspace, unused};
-use orrastra_scene::{Map, Name, Scene, User, Value, data, outside};
+use orrastra_core::{Broken, Camera, Desk, Job, Panel, Recent, Shading, State, Urgency, Workspace, unused};
+use orrastra_scene::{Map, Name, Scene, User, Value, data, one_file, outside};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Face, Id, Rect, TextField, Typed, Ui, rect, theme as t};
 
@@ -61,7 +61,9 @@ struct Listed {
     unused: Vec<(Name, String)>,
     /// Data on the disk that nothing names, in bytes.
     disk: u64,
+    /// Of the scene in this file, which is another one than was chosen when that was packed.
     things: Vec<Thing>,
+    from: Option<PathBuf>,
     /// Why there is nothing to show.
     why: Option<String>,
 }
@@ -78,6 +80,13 @@ struct Thing {
     id: Name,
     label: String,
     collection: bool,
+}
+
+impl Thing {
+    /// An object and a collection can have the same id.
+    fn key(&self) -> Name {
+        format!("{}{}", if self.collection { "collection " } else { "object " }, self.id).into()
+    }
 }
 
 /// Missing files that lie beside one that was found by hand, and that one: each old path with its new one.
@@ -110,6 +119,8 @@ pub struct Files {
     /// The scene whose view is on screen.
     opened: u64,
     view: Option<Value>,
+    /// All of the scene is to be shown once it is there, unless the person looks around before that. From here.
+    frames: Option<Camera>,
 }
 
 const WIDE: f32 = 760.0;
@@ -148,7 +159,7 @@ impl Inside {
     /// Another file was chosen in place of a missing one. When others of its folder are there too, both ways are offered.
     pub fn relinked(&mut self, path: &Path) {
         let Some(old) = self.files.relink.take() else { return };
-        let new = Name::from(path.to_string_lossy().as_ref());
+        let new = Name::from(outside::in_place_of(&old, &path.to_string_lossy()));
         let (desk, scene, offer) = (self.desk.clone(), self.now.scene.clone(), self.files.offer.clone());
         self.desk.jobs().start(
             "relink",
@@ -320,7 +331,7 @@ impl Inside {
             match &what {
                 Boxed::Recent => listed.recent = desk.home().map(|h| h.recent()).unwrap_or_default(),
                 Boxed::Older => {
-                    let file = now.file.as_deref().or(now.beside.as_deref());
+                    let file = now.place();
                     listed.older = file.map(|f| with_dates(&orrastra_scene::older(f))).unwrap_or_default();
                 }
                 Boxed::Broken(broken) => listed.older = with_dates(&broken.older),
@@ -342,8 +353,15 @@ impl Inside {
                     let did = file.and_then(|f| data::clean_up(f, true).ok());
                     listed.disk = did.map_or(0, |d| d.before - d.after);
                 }
-                Boxed::Bring(from) => match orrastra_scene::open(from, |part| job.is_at(part)) {
-                    Ok(scene) => listed.things = things(&scene),
+                Boxed::Bring(from) => match one_file::open_any(from, |part| job.is_at(part)) {
+                    Ok((scene, there)) => {
+                        if there != *from {
+                            let folder = there.parent().unwrap_or(&there).display();
+                            desk.tell(&format!("Unpacked into {folder}"), false);
+                        }
+                        listed.things = things(&scene);
+                        listed.from = Some(there);
+                    }
                     Err(e) => listed.why = Some(format!("{e:#}")),
                 },
                 _ => {}
@@ -525,7 +543,7 @@ impl Inside {
             }
             if !several.is_empty() {
                 let mut part = inner.cut_bottom(34.0 + several.len().min(6) as f32 * LINE);
-                let text = "Found in several places. Click the right one:";
+                let text = "These may be the right ones. Click the one to use:";
                 ui.label(part.top(30.0), text, Face::Plain, t::BODY, t::WARNING);
                 rows(ui, id.and("several"), part, several.len(), |ui, i, r| {
                     let (old, new) = several[i];
@@ -725,7 +743,7 @@ impl Inside {
                 }
                 // one that is found, or all that is chosen
                 Some(Typed::Enter(_)) if !self.files.chosen.is_empty() => brings = Some(self.files.chosen.clone()),
-                Some(Typed::Enter(_)) if found.len() == 1 => brings = Some([found[0].id.clone()].into()),
+                Some(Typed::Enter(_)) if found.len() == 1 => brings = Some([found[0].key()].into()),
                 Some(Typed::Back(_)) => brings = Some(BTreeSet::new()),
                 _ => {}
             }
@@ -739,7 +757,7 @@ impl Inside {
                 };
                 if ui.button(id.and("bring"), foot.cut_right(130.0), &label, true) {
                     brings = Some(match chosen {
-                        0 => listed.things.iter().map(|t| t.id.clone()).collect(),
+                        0 => listed.things.iter().map(Thing::key).collect(),
                         _ => self.files.chosen.clone(),
                     });
                 }
@@ -754,8 +772,9 @@ impl Inside {
             }
             rows(ui, id, inner, found.len(), |ui, i, r| {
                 let one = found[i];
-                let me = id.and(&*one.id);
-                let on = self.files.chosen.contains(&one.id);
+                let key = one.key();
+                let me = id.and(&*key);
+                let on = self.files.chosen.contains(&key);
                 let touch = line(ui, me, r, on);
                 let mut text = r.shrink(8.0, 0.0);
                 let icon = if one.collection {
@@ -768,9 +787,9 @@ impl Inside {
                 ui.say(me, Role::ListItem, &one.label, r, |n| n.set_selected(on));
                 if touch.clicked {
                     if on {
-                        self.files.chosen.remove(&one.id);
+                        self.files.chosen.remove(&key);
                     } else {
-                        self.files.chosen.insert(one.id.clone());
+                        self.files.chosen.insert(key);
                     }
                     ui.again(0.0);
                 }
@@ -778,10 +797,18 @@ impl Inside {
         });
         let Some(all) = brings else { return };
         if !all.is_empty() {
-            let things: Vec<Name> = all.into_iter().collect();
-            let path = from.to_string_lossy();
-            self.desk
-                .run("bring_in", [("path", path.as_ref().into()), ("things", names(&things))]);
+            let of = |collection| {
+                let these = listed.things.iter();
+                let these = these.filter(|t| t.collection == collection && all.contains(&t.key()));
+                these.map(|t| t.id.clone()).collect::<Vec<Name>>()
+            };
+            let path = listed.from.as_deref().unwrap_or(from).to_string_lossy();
+            let args = [
+                ("path", path.as_ref().into()),
+                ("things", names(&of(false))),
+                ("groups", names(&of(true))),
+            ];
+            self.desk.run("bring_in", args);
         }
         self.shut_files(ui);
     }
@@ -930,9 +957,10 @@ impl Inside {
                 Some(Value::Map(window)) => window.map("view").cloned(),
                 _ => None,
             };
+            self.files.frames = None;
             match view {
                 Some(view) => self.look_as(&view),
-                None if self.now.file.is_some() || self.now.beside.is_some() => self.look.frame = Some(Seen::All),
+                None if self.now.source().is_some() => self.files.frames = Some(self.look.camera),
                 None => self.look.camera = Camera::FIRST,
             }
         }
@@ -941,6 +969,25 @@ impl Inside {
             self.files.view = Some(now.clone());
             self.desk.keep(self.now.opened, "view", now);
         }
+    }
+
+    /// Whether the scene that was opened is to be shown now, all of it.
+    pub fn frames_opened(&mut self) -> bool {
+        let Some(from) = self.files.frames else { return false };
+        if self.look.camera != from {
+            self.files.frames = None;
+            return false;
+        }
+        let engine = self.desk.engine();
+        let made = engine.results("view");
+        let there = made.done && made.version == self.now.version;
+        let of = (self.now.version, engine.number() * 2);
+        let shown = self.parts.is_done(of) || self.parts.is_done((of.0, of.1 + 1));
+        let now = there && shown;
+        if now {
+            self.files.frames = None;
+        }
+        now
     }
 
     fn view_now(&self) -> Value {
@@ -1000,7 +1047,7 @@ impl Inside {
         };
         match view.map("camera").and_then(camera_of) {
             Some(camera) => look.camera = camera,
-            None => look.frame = Some(Seen::All), // a view nobody could get out of
+            None => self.files.frames = Some(look.camera), // a view nobody could get out of
         }
     }
 }
@@ -1207,7 +1254,7 @@ fn things(scene: &Scene) -> Vec<Thing> {
 
 /// What to do when the scene's own data is not beside it.
 fn data_words(missing: usize, now: &State) -> Option<String> {
-    let file = now.file.as_deref().or(now.beside.as_deref()).filter(|_| missing > 0)?;
+    let file = now.source().filter(|_| missing > 0)?;
     let folder = data::folder(file);
     let folder = folder.file_name()?.to_string_lossy();
     Some(format!(

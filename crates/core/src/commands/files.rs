@@ -34,11 +34,15 @@ pub(super) fn list() -> Vec<Command> {
                         Urgency::Hand,
                         {
                             let desk = d.clone();
-                            move |_| Ok(desk.home().map_or_else(|| (Scene::new(), None), |h| h.first()))
+                            move |_| {
+                                Ok(desk
+                                    .home()
+                                    .map_or_else(|| (Put::new(Scene::new()), None), |h| h.first()))
+                            }
                         },
                         move |first| match first {
-                            Ok((scene, said)) => {
-                                desk.put(Put::new(scene), over);
+                            Ok((put, said)) => {
+                                desk.put(put, over);
                                 if let Some(said) = said {
                                     desk.tell(&said, true);
                                 }
@@ -198,8 +202,13 @@ pub(super) fn list() -> Vec<Command> {
                 file("The scene file to take something from"),
                 maybe(text(
                     "things",
-                    "Things",
-                    "Their names or ids with commas between; all when left out",
+                    "Objects",
+                    "Names or ids of its objects, with commas between",
+                )),
+                maybe(text(
+                    "groups",
+                    "Collections",
+                    "Names or ids of its collections; all of the scene when both are left out",
                 )),
             ],
             ..plain(
@@ -208,15 +217,15 @@ pub(super) fn list() -> Vec<Command> {
                 ("File", 3),
                 "Copy objects and collections of another scene into this one",
                 outside(|d, _, a| {
-                    let (path, things) = (path(a)?, a.given("things")?);
+                    let (path, things, groups) = (path(a)?, a.given("things")?, a.given("groups")?);
                     let (from, desk) = (path.clone(), d.clone());
                     d.jobs().start(
                         "bring in",
                         &format!("Bringing in from {}", crate::desk::file_name(&path)),
                         Urgency::Hand,
                         move |job| {
-                            let scene = orrastra_scene::open(&from, |p| job.is_at(p))?;
-                            Ok(from_scene(&scene, things)?.write())
+                            let (scene, _) = one_file::open_any(&from, |p| job.is_at(p))?;
+                            Ok(from_scene(&scene, things, groups)?.write())
                         },
                         move |piece| match piece {
                             Ok(piece) => desk.run("paste", [("piece", piece.as_str().into())]),
@@ -287,16 +296,25 @@ pub(super) fn list() -> Vec<Command> {
                 "Copy all outside files into a folder beside the scene, and use those",
                 outside(|d, s, _| {
                     let (scene, path, desk) = (s.scene.clone(), s.file.clone().context("It has no file")?, d.clone());
+                    let others = made_of_scenes(&scene);
                     d.jobs().start(
                         "collect",
                         "Collecting files",
                         Urgency::Hand,
                         move |job| one_file::collect(&scene, &path, |p| job.is_at(p)),
                         move |new| match new {
-                            Ok(new) if new.is_empty() => desk.tell("All files are beside the scene already", false),
                             Ok(new) => {
-                                desk.tell(&format!("{} copied beside the scene", files(new.len())), false);
-                                change_paths(&desk, new);
+                                let mut said = match new.len() {
+                                    0 => "All files that are there are beside the scene already".to_owned(),
+                                    many => format!("{} copied beside the scene", files(many)),
+                                };
+                                if others {
+                                    said += ", but not what the scenes it is made of use";
+                                }
+                                desk.tell(&said, others);
+                                if !new.is_empty() {
+                                    change_paths(&desk, new);
+                                }
                             }
                             Err(e) => desk.tell(&format!("{e:#}"), true),
                         },
@@ -315,7 +333,8 @@ pub(super) fn list() -> Vec<Command> {
                 "Write the scene with everything it uses into one file, to send it or put it away",
                 outside(|d, s, a| {
                     let (to, desk) = (elsewhere(s, a)?, d.clone());
-                    let (scene, from) = (s.scene.clone(), s.file.clone().or_else(|| s.beside.clone()));
+                    let (scene, from) = (s.scene.clone(), s.source().map(Path::to_owned));
+                    let (gone, others) = (scene.unfilled(), made_of_scenes(&scene));
                     let name = crate::desk::file_name(&to);
                     d.jobs().start(
                         "pack",
@@ -323,15 +342,25 @@ pub(super) fn list() -> Vec<Command> {
                         Urgency::Hand,
                         move |job| one_file::pack(&scene, from.as_deref(), &to, |p| job.is_at(p)),
                         move |missing| match missing {
-                            Ok(missing) if missing.is_empty() => desk.tell(&format!("Everything is in {name}"), false),
                             Ok(missing) => {
-                                let names: Vec<_> = missing.iter().take(3).map(|p| outside::file_name(p)).collect();
-                                let more = if missing.len() > 3 { " and others" } else { "" };
-                                let text = format!(
-                                    "{name} is written, but without what is missing: {}{more}",
-                                    names.join(", ")
-                                );
-                                desk.tell(&text, true);
+                                let mut without = vec![];
+                                if !missing.is_empty() {
+                                    let names: Vec<_> = missing.iter().take(3).map(|p| outside::file_name(p)).collect();
+                                    let more = if missing.len() > 3 { " and others" } else { "" };
+                                    without.push(format!("missing files ({}{more})", names.join(", ")));
+                                }
+                                if gone > 0 {
+                                    without.push("data of the scene itself that is missing".to_owned());
+                                }
+                                if others {
+                                    without.push("the files that the scenes it is made of use".to_owned());
+                                }
+                                if without.is_empty() {
+                                    desk.tell(&format!("Everything is in {name}"), false);
+                                } else {
+                                    let text = format!("{name} is written, but without {}", without.join(", and "));
+                                    desk.tell(&text, true);
+                                }
                             }
                             Err(e) => desk.tell(&format!("{e:#}"), true),
                         },
@@ -549,12 +578,27 @@ fn path(args: &Args) -> Result<PathBuf> {
     }
 }
 
-/// With our ending, when none was typed.
-fn named(mut path: PathBuf) -> PathBuf {
-    if path.extension().is_none() {
-        path.set_extension("orrastra");
+/// With our ending: without it nobody could open it again by hand. The old app's, and those of kept files, are refused when it
+/// comes to writing.
+fn named(path: PathBuf) -> PathBuf {
+    let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if ending == "orrun" || ending.starts_with("orrastra") {
+        return path;
     }
-    path
+    let mut name = path.into_os_string();
+    name.push(".orrastra");
+    name.into()
+}
+
+/// Whether it is put together from other scene files, as the old app could.
+fn made_of_scenes(scene: &Scene) -> bool {
+    let parts = scene.top("compose").and_then(Value::map);
+    let any = |name| {
+        parts
+            .and_then(|p| p.get(name)?.list())
+            .is_some_and(|all| !all.is_empty())
+    };
+    any("sublayers") || any("references")
 }
 
 /// The same, and not the file the scene itself is in.
@@ -610,21 +654,23 @@ fn find(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         move |found| match found {
             Ok((0, _)) => done.tell("No file is missing", false),
             Ok((many, found)) => {
-                let (sure, several): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, places)| places.len() == 1);
+                let (sure, several): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, found)| found.sure);
                 let left = many - sure.len() - several.len();
                 let mut said = format!("{} found", files(sure.len()));
                 if !several.is_empty() {
-                    said += &format!(", {} in several places: choose which", several.len());
+                    said += &format!(", {} to choose by hand", several.len());
                 }
                 if left > 0 {
                     said += &format!(", {left} not");
                 }
                 done.tell(&said, left > 0);
-                done.found_several(several.into_iter().collect());
+                done.found_several(several.into_iter().map(|(old, new)| (old, new.places)).collect());
                 if !sure.is_empty() {
                     change_paths(
                         &done,
-                        sure.into_iter().map(|(old, new)| (old, new[0].clone())).collect(),
+                        sure.into_iter()
+                            .map(|(old, new)| (old, new.places[0].clone()))
+                            .collect(),
                     );
                 }
             }
@@ -635,23 +681,21 @@ fn find(desk: &Desk, state: &State, args: &Args) -> Result<()> {
 }
 
 /// These objects and collections of another scene, by name or id, with what goes along. All of it when nothing is named.
-fn from_scene(scene: &Scene, things: Option<Vec<Name>>) -> Result<Scene> {
+fn from_scene(scene: &Scene, things: Option<Vec<Name>>, groups: Option<Vec<Name>>) -> Result<Scene> {
     let state = State {
         scene: scene.clone(),
         ..State::default()
     };
-    let Some(things) = things else {
+    if things.is_none() && groups.is_none() {
         let objects: Vec<Name> = scene.objects().iter().map(|(id, _)| id.clone()).collect();
         let collections: Vec<Name> = scene.collections().iter().map(|(id, _)| id.clone()).collect();
         return bring::of(&state, &objects, &collections);
-    };
-    let (mut objects, mut collections) = (vec![], vec![]);
-    for name in things {
-        match super::collection(&state, &name) {
-            Ok(id) => collections.push(id),
-            Err(_) => objects.push(super::object(&state, &name)?),
-        }
     }
+    let named = |all: Option<Vec<Name>>, find: fn(&State, &Name) -> Result<Name>| {
+        let all = all.unwrap_or_default();
+        all.iter().map(|name| find(&state, name)).collect::<Result<Vec<_>>>()
+    };
+    let (mut objects, collections) = (named(things, super::object)?, named(groups, super::collection)?);
     let collections = super::collections::sub(scene, &collections);
     objects.extend(super::collections::members(scene, &collections));
     let mut seen = std::collections::HashSet::new();

@@ -83,7 +83,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         dialog = dialog.add_filter("All files", &["*"]);
     }
     // beside the scene that is open; without one the system goes where it was last
-    let beside = now.file.as_deref().or(now.beside.as_deref()).and_then(|f| f.parent());
+    let beside = now.place().and_then(|f| f.parent());
     if let Some(folder) = beside {
         dialog = dialog.set_directory(folder);
     }
