@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use crate::data::{self, Data};
 use crate::scene::{OLD_NAME, WRITER};
@@ -18,7 +18,6 @@ const BIGGEST: u64 = 2 << 30; // what the old app allowed
 pub fn open(path: &Path, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<Scene> {
     let name = shown(path);
     outside::trust(&folder_of(path)); // the person chose it there
-    let damaged = || format!("{name} is damaged or not a scene");
     let mut file = File::open(path).map_err(|e| in_words(e, &format!("{name} can't be opened")))?;
     let long = file.metadata().map_or(0, |m| m.len());
     ensure!(long <= BIGGEST, "{name} is too big for a scene");
@@ -35,7 +34,8 @@ pub fn open(path: &Path, mut goes_on: impl FnMut(f32) -> Result<()>) -> Result<S
         text.iter().any(|b| !matches!(b, 0 | b' ' | b'\n' | b'\r')),
         "{name} is damaged: there is nothing in it"
     );
-    let text = String::from_utf8(text).with_context(damaged)?;
+    let text =
+        String::from_utf8(text).map_err(|_| anyhow!("{name} is damaged or not a scene: what is in it is no text"))?;
     let scene = Scene::read(&text).with_context(|| format!("{name} can't be opened"))?;
     drop(text);
     goes_on(0.7)?;

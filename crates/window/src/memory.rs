@@ -59,8 +59,12 @@ impl Inside {
     /// At the right end of the bar. A click opens the box.
     pub(crate) fn memory_button(&mut self, ui: &mut Ui, bar: &mut Rect) {
         let used = self.desk.use_now();
+        let frames = match used.shelf {
+            0 => String::new(),
+            kept => format!("   frames {}", size(kept)),
+        };
         let text = format!(
-            "memory {} of {}   disk {} of {}",
+            "memory {} of {}   disk {} of {}{frames}",
             size(used.memory),
             size(used.most_memory),
             size(used.disk),
@@ -114,7 +118,8 @@ impl Inside {
         let mut draft = self.memory.draft;
 
         let rows = heavy.len().clamp(1, 8) as f32 * t::ROW;
-        let area = middle(whole, 560.0, 298.0 + rows);
+        let frames = if used.shelf > 0 { 30.0 } else { 0.0 };
+        let area = middle(whole, 560.0, 298.0 + rows + frames);
         let (mut done, mut clear, mut chosen) = (false, false, None);
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
@@ -147,6 +152,21 @@ impl Inside {
             let mut row = inner.top(30.0);
             row.cut_right(196.0);
             level(ui, row, "Undo", undo, undo_most);
+            if used.shelf > 0 {
+                let mut row = inner.top(frames);
+                let label = "Simulated frames on the disk. They count for no limit";
+                ui.label(row.cut_right(196.0), &size(used.shelf), Face::Mono, t::SMALL, t::TEXT);
+                ui.label(row, label, Face::Plain, t::BODY, t::TEXT_SOFT);
+                let how = "Simulated Frames\nThey stay until you delete them: Animation > Delete Simulated Frames";
+                ui.tip(id.and("frames"), row, ui.over(row), how);
+                ui.say(
+                    id.and("frames"),
+                    Role::Label,
+                    &format!("Simulated frames, {}", size(used.shelf)),
+                    row,
+                    |_| {},
+                );
+            }
             let help = "Results beyond the memory go to the disk. Those that took long stay there for the next time.";
             let (text, color) = match used.short {
                 None => (help.into(), t::TEXT_FAINT),

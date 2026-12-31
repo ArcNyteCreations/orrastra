@@ -17,6 +17,16 @@ use orrastra_window::{Pen, Picture, Window};
 /// tests beside this one, took over 30 seconds for what takes one.
 pub const PATIENCE: Duration = Duration::from_secs(120);
 
+fn bounds(node: &Node) -> Option<Rect> {
+    let b = node.bounds()?;
+    Some(rect(
+        b.x0 as f32,
+        b.y0 as f32,
+        (b.x1 - b.x0) as f32,
+        (b.y1 - b.y0) as f32,
+    ))
+}
+
 pub struct Stage {
     pub window: Window,
     /// The window the hands are in; 0 is the main one.
@@ -213,20 +223,21 @@ impl Stage {
     pub fn find(&self, label: &str) -> Option<(&Node, Rect)> {
         let tree = self.tree.as_ref()?;
         let (_, node) = tree.nodes.iter().find(|(_, n)| n.label() == Some(label))?;
-        let b = node.bounds()?;
-        Some((
-            node,
-            rect(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32),
-        ))
+        Some((node, bounds(node)?))
+    }
+
+    /// The card of this node.
+    pub fn card(&self, id: &str) -> (&Node, Rect) {
+        let mut all = self.tree.iter().flat_map(|t| &t.nodes).map(|n| &n.1);
+        let node = all.find(|n| n.author_id() == Some(id)).expect("cards are read aloud");
+        (node, bounds(node).expect("it has a place"))
     }
 
     /// Where an input or an output of a card is, by the order the nodes were made in.
     pub fn plug(&self, card: usize, output: bool, place: u32) -> [f32; 2] {
         let canvas = self.window.canvas();
         let card = &canvas.cards[card];
-        let r = self
-            .find(&format!("{} {}", card.title, card.id))
-            .expect("cards are read aloud");
+        let r = self.card(&card.id);
         let ([x, y], zoom) = (card.plug(output, place), r.1.w / card.width);
         [r.1.x + (x - card.at[0]) * zoom, r.1.y + (y - card.at[1]) * zoom]
     }
@@ -235,10 +246,7 @@ impl Stage {
     pub fn head(&self, card: usize) -> [f32; 2] {
         let canvas = self.window.canvas();
         let card = &canvas.cards[card];
-        let r = self
-            .find(&format!("{} {}", card.title, card.id))
-            .expect("cards are read aloud")
-            .1;
+        let r = self.card(&card.id).1;
         [r.x + r.w * 0.9, r.y + 10.0 * r.w / card.width]
     }
 

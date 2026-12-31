@@ -275,6 +275,7 @@ impl Store {
             most_memory: budget.most(),
             disk: self.0.disk.used(),
             most_disk: self.0.disk.most(),
+            shelf: self.shelf().map_or(0, |shelf| shelf.long()),
             short: self.0.disk.short(),
         }
     }
@@ -336,6 +337,8 @@ pub struct Use {
     pub most_memory: u64,
     pub disk: u64,
     pub most_disk: u64,
+    /// What lies on the shelf, simulated frames. No limit counts for that: it stays until a person deletes it.
+    pub shelf: u64,
     /// Nothing is kept for the next time as long as less than this is free on the drive.
     pub short: Option<u64>,
 }

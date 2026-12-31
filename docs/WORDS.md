@@ -73,6 +73,8 @@ wrong way costs a reader more than no name at all.
 | bake, `nodes::Bake` | Frames of a simulation that stay whatever changes | |
 | shelf, `store::Shelf` | A folder where data stays until a person deletes it | `store::Disk`, the cache |
 | worker process, `core::worker::Worker` | The process that simulates | A worker thread of `jobs` |
+| step (on an object), `core::Adding::Step` | A node that goes between an object and what it shows | A step of a recipe; a step to undo |
+| tag | What stands over a node card: the object that shows it, or that none does yet | |
 | preview | A node that the view shows for now, without a change to the scene | |
 | result | What a node made. It never changes, and is known by its key | |
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |

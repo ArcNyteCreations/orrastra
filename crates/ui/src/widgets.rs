@@ -87,7 +87,17 @@ impl Ui {
             Some(why) => self.why(id, r, touch.hover, help, why),
             None => self.tip(id, r, touch.hover, help),
         }
-        self.say_button(id, help.lines().next().unwrap_or_default(), r, on.then_some(true));
+        let name = help.lines().next().unwrap_or_default();
+        self.say(id, Role::Button, name, r, |n| {
+            n.add_action(Action::Click);
+            n.add_action(Action::Focus);
+            if on {
+                n.set_toggled(Toggled::True);
+            }
+            if off.is_some() {
+                n.set_disabled();
+            }
+        });
         touch.clicked && off.is_none()
     }
 
@@ -186,7 +196,11 @@ impl Ui {
             let keys = ui.width(i.keys, Face::Plain, t::SMALL);
             ui.width(i.text, Face::Plain, t::BODY) + if keys > 0.0 { keys + 32.0 } else { 0.0 }
         };
-        let widest = all.iter().map(|i| width(self, i)).fold(0.0, f32::max);
+        const NONE: &str = "Nothing has this in its name";
+        let widest = match all {
+            [] => self.width(NONE, Face::Plain, t::BODY),
+            all => all.iter().map(|i| width(self, i)).fold(0.0, f32::max),
+        };
         let icons = all.iter().any(|i| i.icon.is_some() || i.on.is_some());
         let before = if icons { 30.0 } else { 12.0 };
         let w = (widest + before + 16.0).max(by.w).max(120.0);
@@ -245,7 +259,7 @@ impl Ui {
                 ui.find_line(id.and("find"), inner.top(head).shrink(4.0, 4.0));
             }
             if all.is_empty() {
-                ui.centered(inner, "Nothing has this in its name", Face::Plain, t::BODY, t::TEXT_OFF);
+                ui.centered(inner, NONE, Face::Plain, t::BODY, t::TEXT_OFF);
             }
             ui.group(id.and("menu"), Role::Menu, "", area, |ui| {
                 ui.scroll(id.and("menu"), inner, h - 2.0 - head, |ui, top| {

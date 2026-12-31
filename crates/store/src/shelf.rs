@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,6 +32,8 @@ struct Inner {
     writer: Mutex<Writer>,
     index: Mutex<Index>,
     held: Mutex<Option<File>>,
+    /// What it takes on the disk, as far as it was seen.
+    long: AtomicU64,
 }
 
 #[derive(Default)]
@@ -79,6 +82,7 @@ impl Shelf {
             writer: Mutex::default(),
             index: Mutex::default(),
             held: Mutex::default(),
+            long: AtomicU64::new(0),
         }))
     }
 
@@ -123,6 +127,8 @@ impl Shelf {
             Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
             Err(e) => return Err(e.into()),
         };
+        let long = all.iter().filter_map(|path| Some(fs::metadata(path).ok()?.len())).sum();
+        self.0.long.store(long, Ordering::Relaxed);
         let own = lock(&self.0.writer).name.clone();
         let is_own =
             |path: &Path| !own.is_empty() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&own));
@@ -252,6 +258,7 @@ impl Shelf {
         }
         let (file, end) = writer.now.as_mut().expect("just begun");
         let place = pack_file::write_block(file, *end, sum, bytes.len() as u64, &stored)?;
+        self.0.long.fetch_add(place.end() - *end, Ordering::Relaxed);
         *end = place.end();
         let kept = Kept {
             file: file.clone(),
@@ -291,6 +298,11 @@ impl Shelf {
         OpenOptions::new().append(true).create(true).open(log)?.sync_all()?;
         writer.fresh = false;
         Ok(())
+    }
+
+    /// What it took on the disk when it was looked at last. Takes no time.
+    pub fn long(&self) -> u64 {
+        self.0.long.load(Ordering::Relaxed)
     }
 
     /// What it takes on the disk.
@@ -403,6 +415,7 @@ impl Shelf {
         let new = std::mem::take(&mut *lock(&new.0.index));
         *lock(&self.0.index) = new;
         *lock(&self.0.writer) = Writer::default();
+        self.0.long.store(self.bytes(), Ordering::Relaxed);
         Ok(())
     }
 }
@@ -541,6 +554,9 @@ mod tests {
         pack_file::write_at(&OpenOptions::new().write(true).open(pack).unwrap(), &[9, 9, 9], at).unwrap();
         let other = Shelf::new(&there);
         other.look().unwrap();
+        let long = |path: &PathBuf| fs::metadata(path).unwrap().len();
+        let on_disk: u64 = pack_file::packs(&there).unwrap().iter().map(long).sum();
+        assert!(other.long() >= on_disk, "a person is told what they take");
         for (i, (_, sum, bytes)) in all.iter().enumerate() {
             assert_eq!(read(&other, sum).as_ref() == Some(bytes), i != 2);
         }

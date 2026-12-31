@@ -7,6 +7,7 @@ mod find;
 mod hands;
 mod info;
 mod sheet;
+mod shown;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -79,6 +80,7 @@ pub struct Nodes {
     infos: Worked<Infos>,
     pictures: Worked<Pictures>,
     drew: cards::Drew,
+    tags: shown::Tags,
     /// The group that is open.
     pub group: Option<Name>,
     /// How this one was looked at when that was last noted.
@@ -121,6 +123,7 @@ impl Default for Nodes {
             at: [0.0; 2],
             zoom: 1.0,
             drew: cards::Drew::default(),
+            tags: shown::Tags::default(),
             canvas: Worked::default(),
             sheet: Worked::default(),
             infos: Worked::default(),
@@ -457,6 +460,7 @@ impl Inside {
     pub fn node_editor(&mut self, ui: &mut Ui, mut area: Rect) {
         ui.fill(area, t::PANEL, t::PANEL_RADIUS);
         self.nodes.keep_up(&self.now);
+        let whole = area;
         let me = self.panel.unwrap_or_default();
         let others: Vec<u64> = self.panels_of(Editor::Nodes);
         if self.last == me || !others.contains(&self.canvases.last) {
@@ -493,7 +497,7 @@ impl Inside {
         let label = format!("Node Editor, {} nodes", self.now.scene.nodes().len());
         ui.group(id, Role::Group, &label, area, |ui| {
             ui.within(area, |ui| {
-                self.keys_on_nodes(ui, &canvas);
+                self.keys_on_nodes(ui, whole, &canvas);
                 self.carried(ui, id, area, &canvas);
                 let map = self.overview(ui, id, area);
                 self.on_canvas(ui, id, area, &canvas);

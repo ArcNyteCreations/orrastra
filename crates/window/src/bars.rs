@@ -3,13 +3,15 @@
 
 use std::time::Duration;
 
-use orrastra_core::{Command, Editor, Look, Opens, Pivot, Run, Shading, Tool, Ways, command, commands, plain_name};
+use orrastra_core::{
+    Command, Editor, Look, Opens, Pivot, Run, Shading, Tool, Ways, command, commands, of_lights, plain_name,
+};
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
 use crate::Inside;
 use crate::messages::{Help, time};
-use crate::side::grouped;
+use crate::side::{counted, grouped};
 
 /// The icon file for a name in the list of tools.
 fn icon(name: &str) -> &'static str {
@@ -187,12 +189,14 @@ impl Inside {
     pub fn command_menu(&mut self, ui: &mut Ui, me: Id, names: &[&str]) {
         if ui.is_open(me) {
             let all: Vec<_> = names.iter().flat_map(|n| self.menu_of(n)).collect();
-            self.menu_with(ui, me, &all, true);
+            let assets = names.contains(&"Add");
+            self.menu_with(ui, me, &all, true, assets);
         }
     }
 
-    /// A menu of these commands, if it is open. A right click on a line opens what can be done with the command itself.
-    pub fn menu_with(&mut self, ui: &mut Ui, id: Id, parts: &[Vec<&'static Command>], own: bool) {
+    /// A menu of these commands, if it is open, with the scene's own types of nodes under them where `assets` says so. A right
+    /// click on a line opens what can be done with the command itself.
+    pub fn menu_with(&mut self, ui: &mut Ui, id: Id, parts: &[Vec<&'static Command>], own: bool, assets: bool) {
         if !ui.is_open(id) {
             return;
         }
@@ -215,7 +219,8 @@ impl Inside {
             .iter()
             .scan(0, |at, p| Some(std::mem::replace(at, *at + p.len())))
             .collect();
-        let items: Vec<Item> = all
+        let own_types = if assets { self.now.scene.assets() } else { vec![] };
+        let commands = all
             .iter()
             .zip(texts.iter().zip(&helps))
             .enumerate()
@@ -227,10 +232,24 @@ impl Inside {
                 off: (c.refuses)(&self.now),
                 on: self.on(c.id),
                 line: i > 0 && starts.contains(&i),
-            })
-            .collect();
-        if let Some(i) = ui.menu(id, &items) {
-            self.go(ui, all[i].id);
+            });
+        let own_items = own_types.iter().enumerate().map(|(i, one)| Item {
+            text: &one.kind.name,
+            help: match &*one.help {
+                "" => "An asset of this scene",
+                help => help,
+            },
+            icon: Some("nodetree"),
+            line: i == 0,
+            ..Item::default()
+        });
+        let items: Vec<Item> = commands.chain(own_items).collect();
+        let chosen = ui.menu(id, &items);
+        let of = chosen.and_then(|i| Some(own_types.get(i.checked_sub(all.len())?)?.kind.id.clone()));
+        match (of, chosen) {
+            (Some(of), _) => self.add_type(&of, false),
+            (None, Some(i)) => self.go(ui, all[i].id),
+            _ => {}
         }
     }
 
@@ -314,22 +333,22 @@ impl Inside {
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
                     let how = "Right-click any tool or line of a menu to put it into your Quick Favorites";
-                    self.desk.tell(how, false);
+                    self.desk.note(how);
                 }
                 Opens::Favorites => ui.open_at_mouse(favorites),
             }
         }
         if ui.is_open(add) {
             let lines = self.menu_of("Add");
-            self.menu_with(ui, add, &lines, true);
+            self.menu_with(ui, add, &lines, true, true);
         }
-        self.menu_with(ui, favorites, &[self.chosen.favorites()], false);
+        self.menu_with(ui, favorites, &[self.chosen.favorites()], false, false);
         let on = if self.now.picked.is_empty() {
             ON_NOTHING
         } else {
             ON_OBJECT
         };
-        self.menu_with(ui, object, &parts_of(on), false);
+        self.menu_with(ui, object, &parts_of(on), false, false);
         self.own_menu(ui);
         // the same places as in Blender
         const SIDES: [&str; 8] = [
@@ -666,21 +685,24 @@ impl Inside {
 
     /// How much is in the scene.
     fn statistics(&self) -> String {
-        let count = |n: usize, what: &str| format!("{} {what}{}", grouped(n as u64), if n == 1 { "" } else { "s" });
         let mut said = vec![];
         if !self.now.picked.is_empty() {
             said.push(format!("{} picked", grouped(self.now.picked.len() as u64)));
             let active = self.now.active.as_ref().filter(|a| self.is_picked.contains(*a));
             said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
         }
-        said.push(count(self.now.scene.objects().len(), "object"));
-        said.push(count(self.now.scene.nodes().len(), "node"));
+        said.push(counted(self.now.scene.objects().len(), "object"));
+        let lights = of_lights(&self.now.scene).len();
+        if lights > 0 {
+            said.push(counted(lights, "light"));
+        }
+        said.push(counted(self.now.scene.nodes().len(), "node"));
         let told = self.told.get();
         if let Some(facts) = self.now.nodes.last().and_then(|n| told.facts.get(n))
             && facts.points > 0
         {
-            said.push(count(facts.points as usize, "point"));
-            said.push(count(facts.faces as usize, "face"));
+            said.push(counted(facts.points as usize, "point"));
+            said.push(counted(facts.faces as usize, "face"));
         }
         said.join("   ")
     }

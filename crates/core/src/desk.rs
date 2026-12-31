@@ -153,6 +153,8 @@ pub struct History {
 pub struct Notice {
     pub text: Name,
     pub bad: bool,
+    /// Something to know, about what did not happen or not as asked. Nothing was done, and nothing is broken.
+    pub note: bool,
     /// When it was said last, and how many times in a row.
     pub at: Instant,
     pub times: usize,
@@ -870,12 +872,22 @@ impl Desk {
 
     /// Tells the person something.
     pub fn tell(&self, text: &str, bad: bool) {
+        self.say(text, bad, false);
+    }
+
+    /// Tells the person something that is neither done nor broken: why a key does nothing here, or what was left alone.
+    pub fn note(&self, text: &str) {
+        self.say(text, false, true);
+    }
+
+    fn say(&self, text: &str, bad: bool, note: bool) {
         {
             let mut all = lock(&self.shared.messages);
-            let again = all.pop_back_if(|last| *last.text == *text && last.bad == bad);
+            let again = all.pop_back_if(|last| *last.text == *text && last.bad == bad && last.note == note);
             all.push_back(Notice {
                 text: text.into(),
                 bad,
+                note,
                 at: Instant::now(),
                 times: again.map_or(1, |last| last.times + 1),
             });
@@ -1840,7 +1852,7 @@ impl Now {
         if stepped {
             self.undo.pop_back();
         } else if let Some(said) = &edit.said {
-            desk.tell(said, false); // once is enough for a drag
+            said.tell(desk); // once is enough for a drag
         }
         desk.used(std::mem::replace(&mut self.state, before));
         let changed = edit.changed;
@@ -1865,7 +1877,7 @@ impl Now {
         let mut edit = Edit::new(State::clone(&self.state));
         run_change(&mut edit, command, &args)?;
         if let Some(said) = &edit.said {
-            desk.tell(said, false);
+            said.tell(desk);
         }
         let name = named(command, &args, &self.state);
         let did = Last::new(command, args, &self.state, &edit);
@@ -1894,7 +1906,7 @@ impl Now {
             while self.undo.len() > steps || self.undo.len() > 1 && bytes(&self.undo) > most {
                 desk.used(self.undo.pop_front().map(|s| s.before));
                 if !std::mem::replace(&mut self.dropped, true) {
-                    desk.tell("The oldest steps can no longer be undone, to save memory", false);
+                    desk.note("The oldest steps can no longer be undone, to save memory");
                 }
             }
             self.versions += 1;
@@ -1934,7 +1946,7 @@ impl Now {
             let text = format!(
                 "{count} undone steps were dropped. Edit > Bring Back Undone Steps returns them, until the next change"
             );
-            desk.tell(&text, false);
+            desk.note(&text);
         }
     }
 
@@ -2192,7 +2204,7 @@ impl Now {
         }
         if going.over {
             let why = "What you had dragged so far stays, because something else changed the scene since. Undo goes back further";
-            desk.tell(why, false);
+            desk.note(why);
             return;
         }
         self.undo.pop_back();
@@ -2325,6 +2337,11 @@ fn named(command: &Command, args: &Args, before: &State) -> Name {
     let label = |id: &Name| before.scene.collections().get(id)?.label().cloned();
     if command.menu.is_some_and(|m| m.0 == "Add") {
         return format!("Add {name}").into();
+    }
+    if let "add_step" | "add_object" = command.id
+        && let Some(kind) = before.scene.kind_of(args.text("type"))
+    {
+        return format!("Add {}", kind.name).into();
     }
     if let Some(name) = crate::commands::set_name(command, args, before) {
         return name.into();
