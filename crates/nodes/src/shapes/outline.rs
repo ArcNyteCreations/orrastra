@@ -18,7 +18,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     let [mut corner, mut cap, wall, turn] = ["corner", "cap", "wall", "turn"].map(|id| call.number(id));
     let (every, tall) = (call.number("corner_radius"), thick / 2.0);
     let (copies, mirror) = (call.word("copies") != "none", call.word("mirror") != "none");
-    let mut names = vec![];
+    let (mut names, mut ids) = (vec![], vec![]);
     let points = match call.word("shape") {
         "circle" => None,
         "ngon" => {
@@ -31,7 +31,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
         }
         "lasso" => {
             let points;
-            (points, names) = drawn(call.word("points"))?;
+            (points, names, ids) = drawn(call.word("points"))?;
             Some(points)
         }
         _ => Some(vec![
@@ -63,6 +63,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
                 (_, Some(points)) => Pulled {
                     corner: Bend::default(),
                     names,
+                    points: ids,
                     ..straight(Contour::Drawn(points), half, tall, bend(tall))
                 },
             }),
@@ -85,15 +86,16 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
         _ => [bevel, Bend::default()],
     };
     let one = |mirrored: bool| {
-        let (mut outline, mut round, mut names) = (Contour::Circle, 0.0, names.clone());
+        let (mut outline, mut round) = (Contour::Circle, 0.0);
+        let (mut names, mut ids) = (names.clone(), ids.clone());
         if let Some(points) = &points {
             let mut points = points.clone();
             if mirrored {
                 points.iter_mut().for_each(|p| p[0] = -p[0]);
-                turn_round(&mut points, &mut names);
+                turn_round(&mut points, &mut names, &mut ids);
             }
             if corner > 0.0 && flat {
-                (points, names) = cut_corners(&points, &names, corner);
+                (points, [names, ids]) = cut_corners(&points, [&names, &ids], corner);
             } else if corner > 0.0 {
                 round = corner.min(corner_limit(&points, true));
                 points = inset(&points, round);
@@ -110,6 +112,7 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             ends: Ends::Cut,
             wall,
             names,
+            points: ids,
             ..straight(outline, [w / 2.0; 2], tall, Bend::default())
         }
     };
@@ -134,14 +137,18 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     }
 }
 
+/// The points of an outline, what the side at each is called, and what the point itself is.
+type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
+
 /// An outline drawn by hand, the way round that has its inside on the left.
 /// Its points may have ids.
-fn drawn(text: &str) -> Result<(Vec<P2>, Vec<Arc<str>>)> {
+fn drawn(text: &str) -> Result<Drawn> {
     let points: Option<Vec<_>> = list(text)?.iter().map(Value::outline_point).collect();
     let points = points.context("An outline is a list of points [x, y]")?;
     let has_ids = points.iter().any(|(_, id)| id.is_some());
     let name = |(i, (_, id)): (usize, &(P2, Option<Arc<str>>))| id.clone().unwrap_or_else(|| i.to_string().into());
     let mut names: Vec<_> = points.iter().enumerate().map(name).filter(|_| has_ids).collect();
+    let mut ids = names.clone();
     let mut points: Vec<P2> = points.iter().map(|(p, _)| *p).collect();
     ensure!(points.len() >= 3, "A drawn outline needs at least 3 points");
     ensure!(
@@ -153,14 +160,15 @@ fn drawn(text: &str) -> Result<(Vec<P2>, Vec<Arc<str>>)> {
         .sum::<f64>()
         < 0.0
     {
-        turn_round(&mut points, &mut names);
+        turn_round(&mut points, &mut names, &mut ids);
     }
-    Ok((points, names))
+    Ok((points, names, ids))
 }
 
 /// The other way round. Each side keeps its name, though it starts at its other end now.
-fn turn_round(points: &mut [P2], names: &mut [Arc<str>]) {
+fn turn_round(points: &mut [P2], names: &mut [Arc<str>], ids: &mut [Arc<str>]) {
     points.reverse();
+    ids.reverse();
     names.reverse();
     names.rotate_left(names.len().min(1));
 }
@@ -236,19 +244,23 @@ fn fits(points: &[P2], r: f64) -> bool {
 }
 
 /// Every outside corner cut flat, this far back along each side. What is new is called after the point it replaces.
-fn cut_corners(points: &[P2], names: &[Arc<str>], size: f64) -> (Vec<P2>, Vec<Arc<str>>) {
+fn cut_corners(points: &[P2], names: [&[Arc<str>]; 2], size: f64) -> (Vec<P2>, [Vec<Arc<str>>; 2]) {
     let size = size.min(corner_limit(points, false));
-    let (mut cut, mut called) = (vec![], vec![]);
+    let (mut cut, mut called) = (vec![], [vec![], vec![]]);
     for (i, [before, p, after]) in around(points).enumerate() {
         let ((a, _), (b, _)) = (way(p, before), way(p, after));
         let (cross, along) = (a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
         if cross < -f64::sin(0.1) || along > 0.0 && cross < 0.0 {
             cut.extend([a, b].map(|to| [p[0] + size * to[0], p[1] + size * to[1]]));
-            called.extend(names.get(i).map(|name| format!("{name}, corner").into()));
+            for (called, names) in called.iter_mut().zip(names) {
+                called.extend(names.get(i).map(|name| format!("{name}, corner").into()));
+            }
         } else {
             cut.push(p);
         }
-        called.extend(names.get(i).cloned());
+        for (called, names) in called.iter_mut().zip(names) {
+            called.extend(names.get(i).cloned());
+        }
     }
     (cut, called)
 }

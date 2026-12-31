@@ -193,7 +193,7 @@ impl Dice {
                 count: 1 + self.of(7),
                 axis,
             },
-            5 => Change::Copies((0..3).map(|_| self.spot()).collect()),
+            5 => Change::Copies((0..3).map(|id| (id, self.spot())).collect()),
             6 => Change::Relief {
                 relief: [Relief::Ripples, Relief::Knurl, Relief::Bumps][self.of(3) as usize],
                 depth: 0.05,
@@ -292,5 +292,6 @@ pub fn block([a, b, tall]: P3) -> Pulled {
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
+        points: vec![],
     }
 }

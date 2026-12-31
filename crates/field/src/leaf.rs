@@ -50,6 +50,9 @@ pub(crate) struct Outlined {
     pub ends: Ends,
     pub wall: f64,
     names: Vec<Arc<str>>,
+    points: Vec<Arc<str>>,
+    /// 1 when the points of a drawn outline go round to the left, -1 to the right.
+    round: f64,
 }
 
 #[derive(Debug)]
@@ -107,6 +110,11 @@ impl Leaf {
             ends: p.ends,
             wall: p.wall,
             names: p.names.clone(),
+            points: p.points.clone(),
+            round: match &p.outline {
+                Contour::Drawn(points) => area(points).signum(),
+                _ => 1.0,
+            },
         })
     }
 
@@ -127,22 +135,111 @@ impl Leaf {
         }))
     }
 
-    /// What the face nearest to a place on it is called.
-    pub fn face(&self, p: P3) -> String {
+    /// The side nearest to a place on it, by its number.
+    pub fn side_at(&self, p: P3) -> u32 {
         let out = p[0].hypot(p[1]);
         match self {
-            Leaf::Pulled(pulled) => pulled.face(p),
+            Leaf::Pulled(pulled) => pulled.side_at(p),
+            Leaf::Cone([_, _, tall]) if p[2].abs() - tall > self.side(WALL, p) => end(p[2]),
+            Leaf::Cone(_) => WALL,
+            Leaf::Revolved(points) => WALL + nearest([out, p[2]], points) as u32,
+            _ => WALL,
+        }
+    }
+
+    /// The sides that come within `d` of a place.
+    pub fn sides(&self, p: P3, d: f64) -> Vec<u32> {
+        if self.value(p).abs() > d {
+            return vec![];
+        }
+        let mut all = match self {
+            Leaf::Pulled(o) => o.sides([p[0], p[1]], d),
+            Leaf::Cone(_) => vec![LOW, HIGH, WALL],
+            Leaf::Revolved(points) => (0..points.len() as u32)
+                .filter(|i| off([p[0].hypot(p[1]), p[2]], points, *i as usize) <= d)
+                .map(|i| WALL + i)
+                .collect(),
+            _ => vec![WALL],
+        };
+        all.retain(|side| self.side(*side, p).abs() <= d);
+        all
+    }
+
+    /// How far a place is from a side that goes on without an end, below 0 on the inside.
+    pub fn side(&self, side: u32, p: P3) -> f64 {
+        let out = p[0].hypot(p[1]);
+        match self {
+            Leaf::Pulled(o) => o.side(side, p),
+            Leaf::Cone([.., tall]) if side < WALL => far_end(side, p, *tall),
             Leaf::Cone([low, high, tall]) => {
-                let side = (2.0 * tall).hypot(low - high);
-                let beside = (out - 0.5 * (low + high) + 0.5 * (low - high) * p[2] / tall) * 2.0 * tall / side;
-                if p[2].abs() - tall > beside {
-                    end(p[2])
-                } else {
-                    "wall".into()
-                }
+                let long = (2.0 * tall).hypot(low - high);
+                (out - 0.5 * (low + high) + 0.5 * (low - high) * p[2] / tall) * 2.0 * tall / long
             }
-            Leaf::Revolved(points) => format!("s{}", nearest([out, p[2]], points)),
+            Leaf::Revolved(points) => {
+                let i = (side - WALL) as usize;
+                line([out, p[2]], points[i], points[(i + 1) % points.len()]) * area(points).signum()
+            }
+            _ => self.value(p),
+        }
+    }
+
+    /// What a side is called.
+    pub fn side_name(&self, side: u32) -> String {
+        match self {
+            Leaf::Pulled(o) => o.side_name(side),
+            _ if side == LOW => "-z".into(),
+            _ if side == HIGH => "+z".into(),
+            Leaf::Revolved(_) => format!("s{}", side - WALL),
             _ => "wall".into(),
+        }
+    }
+
+    /// What the edge is called where two sides of a drawn outline follow each other: by the point there.
+    pub fn point_name(&self, a: u32, b: u32) -> Option<String> {
+        match self {
+            Leaf::Pulled(o) => o.point_name(a, b),
+            _ => None,
+        }
+    }
+
+    /// The sides a name stands for: one, or the two at a point of a drawn outline. Empty when there is none.
+    pub fn named(&self, name: &str) -> Vec<u32> {
+        match self {
+            Leaf::Pulled(o) => o.named(name),
+            Leaf::Cone(_) => match name {
+                "-z" => vec![LOW],
+                "+z" => vec![HIGH],
+                "wall" => vec![WALL],
+                _ => vec![],
+            },
+            Leaf::Revolved(points) => {
+                let i = name.strip_prefix('s').and_then(|i| i.parse().ok());
+                i.filter(|i| (*i as usize) < points.len())
+                    .map(|i: u32| WALL + i)
+                    .into_iter()
+                    .collect()
+            }
+            _ if name == "wall" => vec![WALL],
+            _ => vec![],
+        }
+    }
+
+    pub fn is_flat(&self, side: u32) -> bool {
+        match self {
+            Leaf::Pulled(o) => side < WALL || !matches!(o.outline, Outline::Circle),
+            Leaf::HalfSpace(..) => true,
+            Leaf::Cone(_) => side < WALL,
+            _ => false,
+        }
+    }
+
+    /// Of the round wall of a cylinder.
+    pub fn radius(&self, side: u32) -> Option<f64> {
+        match self {
+            Leaf::Pulled(o) if side >= WALL && matches!(o.outline, Outline::Circle) => {
+                Some(o.half[0] - if (side - WALL) % 2 == 1 { o.wall } else { 0.0 })
+            }
+            _ => None,
         }
     }
 
@@ -327,54 +424,172 @@ fn lattice(pattern: Pattern, cell: f64, p: P3) -> f64 {
     }
 }
 
-fn end(z: f64) -> String {
-    (if z > 0.0 { "+z" } else { "-z" }).into()
+/// The numbers of sides: the two ends, then those around. Of an outline every second is the inside of a wall.
+const LOW: u32 = 0;
+const HIGH: u32 = 1;
+const WALL: u32 = 2;
+
+fn end(z: f64) -> u32 {
+    if z > 0.0 { HIGH } else { LOW }
+}
+
+fn far_end(side: u32, p: P3, tall: f64) -> f64 {
+    (if side == HIGH { p[2] } else { -p[2] }) - tall
+}
+
+/// Twice what an outline covers, below 0 when it goes round to the right.
+pub(crate) fn area(points: &[[f64; 2]]) -> f64 {
+    let next = points.iter().cycle().skip(1);
+    points.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum()
+}
+
+/// How far a point is to the right of the line from `a` to `b`.
+fn line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let to = [b[0] - a[0], b[1] - a[1]];
+    ((p[0] - a[0]) * to[1] - (p[1] - a[1]) * to[0]) / to[0].hypot(to[1]).max(1e-300)
+}
+
+/// How far a point is from one side of an outline.
+fn off(p: [f64; 2], points: &[[f64; 2]], i: usize) -> f64 {
+    drawn(p, [points[i], points[(i + 1) % points.len()]].into_iter()).abs()
 }
 
 /// The number of the side of an outline that is nearest.
 fn nearest(p: [f64; 2], points: &[[f64; 2]]) -> usize {
-    let far = |i: usize| drawn(p, [points[i], points[(i + 1) % points.len()]].into_iter()).abs();
     (0..points.len())
-        .min_by(|a, b| far(*a).total_cmp(&far(*b)))
+        .min_by(|a, b| off(p, points, *a).total_cmp(&off(p, points, *b)))
         .unwrap_or_default()
 }
 
+/// Ends the name of a side that is the inside of a wall.
+const INSIDE: &str = ", inside";
+
 impl Outlined {
-    /// As [`Pulled::side`] reads it. The inside of a wall says so.
-    fn face(&self, [x, y, z]: P3) -> String {
-        let out = x.hypot(y);
-        let (beside, name) = match &self.outline {
+    fn around(&self) -> u32 {
+        match &self.outline {
+            Outline::Box => 4,
+            Outline::Circle => 1,
+            Outline::Sides(n) => (*n).max(3),
+            Outline::Drawn(points) => points.len() as u32,
+        }
+    }
+
+    fn side_at(&self, [x, y, z]: P3) -> u32 {
+        let (beside, i) = match &self.outline {
             Outline::Box => {
                 let [a, b] = [x.abs() - self.half[0], y.abs() - self.half[1]];
-                let (far, at, name) = if a > b { (a, x, 'x') } else { (b, y, 'y') };
-                (far, format!("{}{name}", if at > 0.0 { '+' } else { '-' }))
+                if a > b {
+                    (a, u32::from(x <= 0.0))
+                } else {
+                    (b, 2 + u32::from(y <= 0.0))
+                }
             }
-            Outline::Circle => (out - self.half[0], "wall".into()),
+            Outline::Circle => (x.hypot(y) - self.half[0], 0),
             Outline::Sides(n) => {
                 let n = (*n).max(3);
                 // from the corner at +Y on
                 let on = (x.atan2(y) / std::f64::consts::TAU * f64::from(n)).floor() as i64;
-                (
-                    regular(x, y, n, self.half[0], 0.0),
-                    format!("s{}", on.rem_euclid(i64::from(n))),
-                )
+                (regular(x, y, n, self.half[0], 0.0), on.rem_euclid(i64::from(n)) as u32)
             }
             Outline::Drawn(points) => {
-                let i = nearest([x, y], points);
-                let name = self.names.get(i).map_or_else(|| i.to_string(), |id| id.to_string());
-                (
-                    drawn([x, y], points.iter().copied()) - self.corner.size,
-                    format!("s{name}"),
-                )
+                let far = drawn([x, y], points.iter().copied()) - self.corner.size;
+                (far, nearest([x, y], points) as u32)
             }
         };
         let is_inner = self.wall > 0.0 && beside < -0.5 * self.wall;
         let beside = if is_inner { -beside - self.wall } else { beside };
         match z.abs() - self.tall > beside {
             true => end(z),
-            false if is_inner => name + ", inside",
-            false => name,
+            false => WALL + 2 * i + u32::from(is_inner),
         }
+    }
+
+    fn sides(&self, p: [f64; 2], d: f64) -> Vec<u32> {
+        let near = |i: &u32| match &self.outline {
+            Outline::Drawn(points) => off(p, points, *i as usize) <= d + self.wall + self.corner.size,
+            _ => true,
+        };
+        let around = (0..self.around()).filter(near).flat_map(|i| {
+            let inner = (self.wall > 0.0).then_some(WALL + 2 * i + 1);
+            [Some(WALL + 2 * i), inner].into_iter().flatten()
+        });
+        [LOW, HIGH].into_iter().chain(around).collect()
+    }
+
+    fn side(&self, side: u32, p: P3) -> f64 {
+        if side < WALL {
+            return far_end(side, p, self.tall);
+        }
+        let (i, [x, y, _]) = ((side - WALL) / 2, p);
+        let far = match &self.outline {
+            Outline::Box => [x - self.half[0], -x - self.half[0], y - self.half[1], -y - self.half[1]][i as usize],
+            Outline::Circle => x.hypot(y) - self.half[0],
+            Outline::Sides(n) => {
+                let slice = std::f64::consts::PI / f64::from((*n).max(3));
+                let (sin, cos) = libm::sincos(slice * f64::from(2 * i + 1));
+                x * sin + y * cos - self.half[0] * libm::cos(slice)
+            }
+            Outline::Drawn(points) => {
+                let (a, b) = (points[i as usize], points[(i as usize + 1) % points.len()]);
+                line([x, y], a, b) * self.round - self.corner.size
+            }
+        };
+        if (side - WALL) % 2 == 1 { -far - self.wall } else { far }
+    }
+
+    /// As [`Pulled::side`] reads it. The inside of a wall says so.
+    fn side_name(&self, side: u32) -> String {
+        if side < WALL {
+            return ["-z", "+z"][side as usize].into();
+        }
+        let i = (side - WALL) as usize / 2;
+        let name = match &self.outline {
+            Outline::Box => ["+x", "-x", "+y", "-y"][i].into(),
+            Outline::Circle => "wall".into(),
+            Outline::Sides(_) => format!("s{i}"),
+            Outline::Drawn(_) => self.names.get(i).map_or_else(|| format!("s{i}"), |id| format!("s{id}")),
+        };
+        if (side - WALL) % 2 == 1 { name + INSIDE } else { name }
+    }
+
+    fn point_name(&self, a: u32, b: u32) -> Option<String> {
+        let Outline::Drawn(points) = &self.outline else {
+            return None;
+        };
+        if a.min(b) < WALL || (a + b) % 2 == 1 {
+            return None;
+        }
+        let (i, k, n) = ((a - WALL) / 2, (b - WALL) / 2, points.len() as u32);
+        let at = match () {
+            () if (i + 1) % n == k => k,
+            () if (k + 1) % n == i => i,
+            () => return None,
+        };
+        let name = self
+            .points
+            .get(at as usize)
+            .map_or_else(|| format!("p{at}"), |id| format!("p{id}"));
+        Some(if (a - WALL) % 2 == 1 { name + INSIDE } else { name })
+    }
+
+    fn named(&self, name: &str) -> Vec<u32> {
+        let (plain, inner) = match name.strip_suffix(INSIDE) {
+            Some(plain) if self.wall > 0.0 => (plain, 1),
+            Some(_) => return vec![],
+            None => (name, 0),
+        };
+        if let (Outline::Drawn(_), Some(id)) = (&self.outline, plain.strip_prefix('p')) {
+            let n = self.around();
+            let at = self.points.iter().position(|p| **p == *id).map(|i| i as u32);
+            let at = at.or_else(|| id.parse().ok().filter(|i| self.points.is_empty() && *i < n));
+            return at.map_or(vec![], |i| [(i + n - 1) % n, i].map(|i| WALL + 2 * i + inner).into());
+        }
+        let around = (0..self.around()).map(|i| WALL + 2 * i + inner);
+        let ends = [LOW, HIGH].into_iter().filter(|_| inner == 0);
+        ends.chain(around)
+            .find(|side| self.side_name(*side) == name)
+            .into_iter()
+            .collect()
     }
 
     fn value(&self, [x, y, z]: P3) -> f64 {

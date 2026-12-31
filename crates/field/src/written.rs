@@ -12,7 +12,7 @@ use anyhow::{Error, Result, anyhow, bail, ensure};
 
 use crate::V3;
 use crate::deform::{Deform, Deformed};
-use crate::gauge::{Box3, Gauge, Group, Joined, Node, grown};
+use crate::gauge::{Box3, Copied, Gauge, Group, Joined, Node, grown};
 use crate::grid::grid;
 use crate::leaf::{Along, Leaf, Outline, Outlined};
 use crate::shape::{Ends, Operation, Pattern, Relief, SeamKind, Spot};
@@ -259,7 +259,7 @@ impl Written {
                     let mut beside = vec![];
                     for item in group.items.iter().rev() {
                         match &item.spot {
-                            Some((at, _)) => left.push((item.node, spot.then(at))),
+                            Some(copy) => left.push((item.node, spot.then(&copy.at))),
                             None if of.has_copies(item.node) => left.push((item.node, spot)),
                             None => beside.push(item.node),
                         }
@@ -510,7 +510,7 @@ impl Writer<'_> {
     fn alone(&mut self, node: usize, f: &Frame, deep: f64) -> Result<()> {
         let of = self.of;
         let needs = |w: &Self, i: usize| w.needs[i].alone;
-        let item = |f: &Frame, spot: &Option<(Spot, u64)>| spot.as_ref().map_or(*f, |(at, _)| f.spot(at));
+        let item = |f: &Frame, spot: &Option<Copied>| spot.as_ref().map_or(*f, |copy| f.spot(&copy.at));
         match &of.nodes[node] {
             Node::Nothing => bail!("there is nothing of it"),
             Node::Leaf(..) => self.join(node, f, &Joint::sharp(How::Begins, deep)),
@@ -657,7 +657,7 @@ impl Writer<'_> {
             Node::Least(group) if joint.kind == SeamKind::Sharp && matches!(joint.how, How::Union | How::Subtract) => {
                 stacker::maybe_grow(1 << 17, 1 << 21, || {
                     for item in &group.items {
-                        let f = item.spot.as_ref().map_or(*f, |(at, _)| f.spot(at));
+                        let f = item.spot.as_ref().map_or(*f, |copy| f.spot(&copy.at));
                         self.join(item.node, &f, joint)?;
                     }
                     Ok(())

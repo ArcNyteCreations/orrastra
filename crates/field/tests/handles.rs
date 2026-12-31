@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A hand finds the points and edges that are there, and no others, and their names hold while the shape is worked on.
+
+use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
+use std::time::Instant;
+
+use orrastra_field::{
+    Bend, Change, Contour, Deform, Ends, Eye, Face, Gone, HandleKind, Kinds, Operation, Pulled, Reached, Seam,
+    SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale, sub, unit,
+};
+
+type P3 = [f64; 3];
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, low: f64, high: f64) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        low + (high - low) * ((self.0 >> 33) as f64 / f64::from(1u32 << 31))
+    }
+
+    fn of(&mut self, many: usize) -> usize {
+        self.roll(0.0, many as f64) as usize
+    }
+}
+
+// ---- what is really there, worked out from planes and round walls alone ----
+
+#[derive(Clone, Copy)]
+enum Wall {
+    Flat(P3, f64),
+    /// Round an axis along Z.
+    Round([f64; 2], f64),
+}
+
+impl Wall {
+    fn value(&self, p: P3) -> f64 {
+        match self {
+            Wall::Flat(n, d) => dot(*n, p) - d,
+            Wall::Round([x, y], r) => (p[0] - x).hypot(p[1] - y) - r,
+        }
+    }
+
+    fn out(&self, p: P3) -> P3 {
+        match self {
+            Wall::Flat(n, _) => *n,
+            Wall::Round([x, y], _) => unit([p[0] - x, p[1] - y, 0.0]),
+        }
+    }
+
+    fn mirrored(&self) -> Wall {
+        match *self {
+            Wall::Flat(n, d) => Wall::Flat([-n[0], n[1], n[2]], d),
+            Wall::Round([x, y], r) => Wall::Round([-x, y], r),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Solid {
+    cuts: bool,
+    walls: Vec<Wall>,
+}
+
+/// Solids joined and cut one after the other. `half`: which side of X counts, for one half of a mirror.
+struct Truth {
+    solids: Vec<Solid>,
+    half: Option<f64>,
+}
+
+impl Truth {
+    fn value(&self, p: P3) -> f64 {
+        self.solids.iter().fold(f64::MAX, |all, s| {
+            let own = s.walls.iter().fold(f64::MIN, |v, w| v.max(w.value(p)));
+            if s.cuts { all.max(-own) } else { all.min(own) }
+        })
+    }
+
+    /// Which way each wall faces that has surface right beside a place on it. Walls in one plane count once.
+    fn around(&self, p: P3, ways: u32) -> Vec<P3> {
+        let mut all: Vec<P3> = vec![];
+        for w in self.solids.iter().flat_map(|s| &s.walls) {
+            if w.value(p).abs() > 1e-9 {
+                continue;
+            }
+            let n = w.out(p);
+            let a = unit(cross(
+                n,
+                if n[0].abs() < 0.8 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                },
+            ));
+            let b = cross(n, a);
+            let shows = (0..ways).any(|i| {
+                let turn = (f64::from(i) + 0.1) * TAU / f64::from(ways);
+                let q = add(p, scale(add(scale(a, turn.cos()), scale(b, turn.sin())), 2e-5));
+                let q = sub(q, scale(w.out(q), w.value(q)));
+                let [out, inside] = [1e-7, -1e-7].map(|by| self.value(add(q, scale(w.out(q), by))));
+                self.value(q).abs() < 1e-12 && (out > 0.0) != (inside > 0.0)
+            });
+            if shows && !all.iter().any(|m| dot(*m, n).abs() > 1.0 - 1e-9) {
+                all.push(n);
+            }
+        }
+        all
+    }
+
+    fn is_real(&self, p: P3, many: usize) -> bool {
+        if self.half.is_some_and(|half| p[0] * half < -1e-7) {
+            return false;
+        }
+        // the plane of the mirror is where the other half begins
+        let more = usize::from(self.half.is_some() && p[0].abs() < 1e-7);
+        // an edge may be said to end a fiftieth of a pixel too late
+        self.value(p).abs() < 5e-6 && self.around(p, 240).len() + more >= many
+    }
+
+    /// Every place where three walls meet and show.
+    fn corners(&self) -> Vec<P3> {
+        let walls: Vec<Wall> = self.solids.iter().flat_map(|s| s.walls.clone()).collect();
+        let mut all: Vec<P3> = vec![];
+        for (i, a) in walls.iter().enumerate() {
+            for (k, b) in walls.iter().enumerate().skip(i + 1) {
+                for c in &walls[k + 1..] {
+                    for p in met([a, b, c]) {
+                        if self.value(p).abs() < 1e-9
+                            && !all.iter().any(|q| long(sub(*q, p)) < 1e-7)
+                            && self.half.is_none_or(|half| p[0] * half > 1e-6)
+                            && self.around(p, 40).len() > 2
+                        {
+                            all.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+}
+
+/// Where three walls meet: only the ways of a part that is cut from above, two upright walls and a level one.
+fn met(three: [&Wall; 3]) -> Vec<P3> {
+    let level: Vec<f64> = three
+        .iter()
+        .filter_map(|w| match w {
+            Wall::Flat([_, _, z], d) if z.abs() > 0.5 => Some(z * d),
+            _ => None,
+        })
+        .collect();
+    let up: Vec<&Wall> = three
+        .into_iter()
+        .filter(|w| !matches!(w, Wall::Flat([_, _, z], _) if z.abs() > 0.5))
+        .collect();
+    let (&[z], &[a, b]) = (&level[..], &up[..]) else {
+        return vec![];
+    };
+    let flat = match (a, b) {
+        (Wall::Flat(n, d), Wall::Flat(m, e)) => {
+            let all = n[0] * m[1] - n[1] * m[0];
+            if all.abs() < 1e-3 {
+                return vec![];
+            }
+            vec![[(d * m[1] - e * n[1]) / all, (e * n[0] - d * m[0]) / all]]
+        }
+        (Wall::Flat(n, d), Wall::Round(c, r)) | (Wall::Round(c, r), Wall::Flat(n, d)) => {
+            let far = d - n[0] * c[0] - n[1] * c[1];
+            let half = (r * r - far * far).max(0.0).sqrt();
+            [half, -half]
+                .map(|h| [c[0] + n[0] * far - n[1] * h, c[1] + n[1] * far + n[0] * h])
+                .into()
+        }
+        (Wall::Round(c, r), Wall::Round(e, s)) => {
+            let to = [e[0] - c[0], e[1] - c[1]];
+            let wide = to[0].hypot(to[1]);
+            let far = (wide * wide + r * r - s * s) / (2.0 * wide);
+            let half = (r * r - far * far).max(0.0).sqrt();
+            let to = to.map(|x| x / wide);
+            [half, -half]
+                .map(|h| [c[0] + to[0] * far - to[1] * h, c[1] + to[1] * far + to[0] * h])
+                .into()
+        }
+    };
+    flat.into_iter().map(|[x, y]| [x, y, z]).collect()
+}
+
+// ---- made-up parts ----
+
+fn shape(kind: ShapeKind, by: &str) -> Arc<Shape> {
+    Shape::new(kind, &by.into())
+}
+
+fn pulled(outline: Contour, at: P3, degrees: f64, half: [f64; 2], tall: f64) -> Pulled {
+    let none = Bend::default();
+    Pulled {
+        at,
+        degrees: [0.0, 0.0, degrees],
+        outline,
+        half,
+        tall,
+        corner: none,
+        low: none,
+        high: none,
+        turn: 0.0,
+        ends: Ends::Edged,
+        wall: 0.0,
+        names: vec![],
+        points: vec![],
+    }
+}
+
+fn block(by: &str, at: P3, half: P3) -> Arc<Shape> {
+    shape(
+        ShapeKind::Pulled(pulled(Contour::Box, at, 0.0, [half[0], half[1]], half[2])),
+        by,
+    )
+}
+
+fn join(a: &Arc<Shape>, b: Arc<Shape>, how: Operation, seam: Seam, by: &str) -> Arc<Shape> {
+    let (a, b) = (a.clone(), vec![b]);
+    shape(ShapeKind::Joined { a, b, how, seam }, by)
+}
+
+fn cut(a: &Arc<Shape>, b: Arc<Shape>, by: &str) -> Arc<Shape> {
+    join(a, b, Operation::Subtract, Seam::SHARP, by)
+}
+
+fn changed(of: &Arc<Shape>, change: Change, by: &str) -> Arc<Shape> {
+    let of = of.clone();
+    shape(ShapeKind::Changed { of, change }, by)
+}
+
+fn walls(what: usize, [x, y, z]: P3, degrees: f64, half: [f64; 2], tall: f64) -> Vec<Wall> {
+    let mut all = vec![
+        Wall::Flat([0.0, 0.0, 1.0], z + tall),
+        Wall::Flat([0.0, 0.0, -1.0], tall - z),
+    ];
+    let (sides, far): (usize, _) = match what {
+        0 => (4, half),
+        1 => {
+            all.push(Wall::Round([x, y], half[0]));
+            return all;
+        }
+        _ => (6, [half[0] * (PI / 6.0).cos(); 2]),
+    };
+    all.extend((0..sides).map(|i| {
+        let turn = degrees.to_radians() + i as f64 * TAU / sides as f64;
+        let n = [turn.cos(), turn.sin(), 0.0];
+        Wall::Flat(n, n[0] * x + n[1] * y + far[i % 2])
+    }));
+    all
+}
+
+/// A plate that many boxes, cylinders and six-sided bars are cut out of or put on, `size` the bevels.
+fn part(seed: u64, many: usize, size: f64, low: f64) -> (Arc<Shape>, Vec<Solid>) {
+    let mut dice = Dice(seed);
+    let half = [0.2, 0.13, 0.04];
+    let mut all = block("plate", [0.0; 3], half);
+    let mut solids = vec![Solid {
+        cuts: false,
+        walls: walls(0, [0.0; 3], 0.0, [half[0], half[1]], half[2]),
+    }];
+    for i in 0..many {
+        let what = dice.of(3);
+        let at = [dice.roll(low, 0.18), dice.roll(-0.11, 0.11), half[2]];
+        let (degrees, tall) = (dice.roll(0.0, 170.0), dice.roll(0.006, 0.03));
+        let wide = [dice.roll(0.006, 0.022), dice.roll(0.006, 0.02)];
+        let outline = [Contour::Box, Contour::Circle, Contour::Sides(6)][what].clone();
+        let mut solid = pulled(outline, at, degrees, wide, tall);
+        solid.low.size = 0.2 * size;
+        let how = [Operation::Subtract, Operation::Union][usize::from(dice.of(6) == 0)];
+        let kind = [SeamKind::Round, SeamKind::Chamfer][dice.of(2)];
+        let seam = Seam {
+            kind: if size == 0.0 { SeamKind::Sharp } else { kind },
+            size: size * dice.roll(0.5, 1.5),
+            steps: 0,
+        };
+        let solid = shape(ShapeKind::Pulled(solid), &format!("solid{i}"));
+        all = join(&all, solid, how, seam, &format!("join{i}"));
+        solids.push(Solid {
+            cuts: how == Operation::Subtract,
+            walls: walls(what, at, degrees, wide, tall),
+        });
+    }
+    (all, solids)
+}
+
+/// Looks at a place from another, on a 4K screen.
+fn eye(from: P3, at: P3) -> Eye {
+    let ahead = unit(sub(at, from));
+    let right = unit(cross(ahead, [0.01, 0.0, 1.0]));
+    let up = cross(right, ahead);
+    let zoom = 2160.0 / 0.6;
+    Eye {
+        from,
+        right: scale(right, zoom),
+        up: scale(up, zoom),
+        ahead,
+        flat: false,
+    }
+}
+
+fn from_above() -> Eye {
+    eye([0.42, -0.52, 0.5], [0.0, 0.0, 0.02])
+}
+
+const RADIUS: f64 = 0.5;
+
+/// Bent up round Y, as [`Deform::Bend`] does it.
+fn bent([x, y, z]: P3) -> P3 {
+    let (far, turn) = (RADIUS - z, x / RADIUS);
+    [far * turn.sin(), y, RADIUS - far * turn.cos()]
+}
+
+fn straight([x, y, z]: P3) -> P3 {
+    let far = x.hypot(RADIUS - z);
+    [x.atan2(RADIUS - z) * RADIUS, y, RADIUS - far]
+}
+
+#[test]
+fn a_hand_finds_the_points_and_edges_that_are_there_and_no_others() {
+    let mut said = String::new();
+    let (mut missed, mut tried) = (0, 0);
+    for (name, seed) in [("sharp", 1), ("beveled", 2), ("mirrored", 3), ("bent", 4)] {
+        let is_bent = seed == 4;
+        let (many, low) = if seed > 2 { (9, 0.01) } else { (18, -0.18) };
+        let (mut all, solids) = part(seed, many, if seed == 1 { 0.0 } else { 0.002 }, low);
+        let mut truth = vec![Truth { solids, half: None }];
+        if seed > 2 {
+            all = changed(&all, Change::Mirror(0), "mirror");
+            let mut solids = truth[0].solids.clone();
+            for w in solids.iter_mut().flat_map(|s| &mut s.walls) {
+                *w = w.mirrored();
+            }
+            truth[0].half = Some(1.0);
+            let half = Some(-1.0);
+            truth.push(Truth { solids, half });
+        }
+        if is_bent {
+            let bend = Deform::Bend {
+                axis: 0,
+                toward: 2,
+                radius: RADIUS,
+            };
+            all = changed(&all, Change::Deform(bend), "bend");
+        }
+        let twin = Twin::new(&all);
+        let forth = |p: P3| if is_bent { bent(p) } else { p };
+        let is_real = |p: P3, many| {
+            truth
+                .iter()
+                .any(|t| t.is_real(if is_bent { straight(p) } else { p }, many))
+        };
+
+        // points, and places on the straight edges beside them
+        let mut wanted: Vec<(HandleKind, P3)> = vec![];
+        for (t, p) in truth.iter().flat_map(|t| t.corners().into_iter().map(move |p| (t, p))) {
+            wanted.push((HandleKind::Point, forth(p)));
+            let out = t.around(p, 40);
+            for (i, a) in out.iter().enumerate() {
+                for b in &out[i + 1..] {
+                    let along = unit(cross(*a, *b));
+                    let beside = [0.003, -0.003].map(|by| add(p, scale(along, by)));
+                    let beside = beside.into_iter().filter(|p| t.is_real(*p, 2));
+                    wanted.extend(beside.map(|p| (HandleKind::Edge, forth(p))));
+                }
+            }
+        }
+        let mut dice = Dice(99);
+        let (mut times, mut found_all) = (vec![], 0);
+        for from in [[0.42, -0.52, 0.5], [-0.46, 0.44, 0.42]] {
+            let eye = eye(from, [0.0, 0.0, 0.02]);
+            let mut probe = twin.gauge().probe();
+            for _ in 0..200 {
+                let (kind, want) = wanted[dice.of(wanted.len())];
+                let to = sub(want, from);
+                if probe.hit(from, unit(to), 10.0).is_some_and(|h| h.far < long(to) - 1e-6) {
+                    continue; // something is in front of it
+                }
+                let on = eye.sees(want);
+                let (far, turn) = (dice.roll(0.0, 9.0), dice.roll(0.0, TAU));
+                let at = [on[0] + far * turn.cos(), on[1] + far * turn.sin()];
+                let begun = Instant::now();
+                let found = twin.under(&eye, at, 12.0, Kinds::ALL);
+                times.push(begun.elapsed().as_secs_f64() * 1e3);
+                for r in &found {
+                    let many = match r.handle.kind {
+                        HandleKind::Point => 3,
+                        HandleKind::Edge => 2,
+                        HandleKind::Face => continue,
+                    };
+                    found_all += 1;
+                    assert!(
+                        is_real(r.at, many),
+                        "{name}: no such thing: {:?} at {:?}",
+                        r.handle,
+                        r.at
+                    );
+                }
+                // of an edge any place near the pointer will do
+                let near = if kind == HandleKind::Point {
+                    1e-6
+                } else {
+                    20.0 * long(to) / long(eye.right)
+                };
+                let there = found
+                    .iter()
+                    .any(|r| r.handle.kind == kind && long(sub(r.at, want)) < near);
+                (missed, tried) = (missed + usize::from(!there), tried + 1);
+                if !there {
+                    said += &format!("{name}: missed {kind:?} at {want:?}\n");
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        let [middle, most] = [2, 100].map(|part| times[times.len() - 1 - times.len() / part]);
+        assert!(
+            middle < 20.0,
+            "{name}: {middle:.1} ms for one look, so the light lags behind the hand"
+        );
+        said += &format!("{name}: {found_all} found, {middle:.2} ms in the middle, {most:.2} in 99 of 100\n");
+    }
+    println!("{said}");
+    assert!(missed * 100 < tried, "{missed} of {tried} missed\n{said}");
+}
+
+#[test]
+fn a_wall_inside_the_material_makes_no_edge() {
+    // the bar's side goes on inside the plate, and meets the cut there at 5 degrees
+    let plate = block("plate", [0.0; 3], [0.2, 0.13, 0.04]);
+    let bar = block("bar", [-0.05, 0.0, 0.04], [0.05, 0.05, 0.01]);
+    let slot = pulled(Contour::Box, [0.02, 0.0, 0.04], 5.0, [0.02, 0.05], 0.03);
+    let all = cut(
+        &join(&plate, bar, Operation::Union, Seam::SHARP, "put"),
+        shape(ShapeKind::Pulled(slot), "slot"),
+        "cut",
+    );
+    let twin = Twin::new(&all);
+    let eye = eye([0.3, 0.1, 0.4], [0.0, 0.0, 0.02]);
+    let away = 0.02 * (1.0 - 5f64.to_radians().cos()) / 5f64.to_radians().sin();
+    let buried = [0.0, -away, 0.03];
+    let found = twin.under(&eye, eye.sees(buried), 12.0, Kinds::ALL);
+    assert_eq!(
+        found.iter().map(|r| r.handle.kind).collect::<Vec<_>>(),
+        [HandleKind::Face],
+        "{found:?}"
+    );
+}
+
+/// What is under a place, as it is seen from above.
+fn grab(twin: &Twin, kind: HandleKind, p: P3) -> Reached {
+    let eye = from_above();
+    let mut found = twin.under(&eye, eye.sees(p), 12.0, Kinds::ALL).into_iter();
+    found
+        .find(|r| r.handle.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind:?} at {p:?}"))
+}
+
+fn stands(all: &Arc<Shape>, r: &Reached) -> Standing {
+    Twin::new(all).stands(&r.handle, r.on, r.rest)
+}
+
+#[track_caller]
+fn is_at(all: &Arc<Shape>, r: &Reached, p: P3) {
+    match stands(all, r) {
+        Standing::Here(now) => assert!(long(sub(now.at, p)) < 1e-6, "at {:?}, not {p:?}", now.at),
+        other => panic!("{:?} should be at {p:?}, but {other:?}", r.handle),
+    }
+}
+
+const ROUND: Seam = Seam {
+    kind: SeamKind::Round,
+    size: 0.004,
+    steps: 0,
+};
+
+#[test]
+fn a_name_holds_while_the_shape_is_worked_on() {
+    let plate = block("plate", [0.0; 3], [0.2, 0.13, 0.04]);
+    let slot = |x: f64| block("slot", [x, 0.0, 0.04], [0.02, 0.05, 0.01]);
+    let with = |plate, x| join(plate, slot(x), Operation::Subtract, ROUND, "cut");
+    let all = with(&plate, 0.0);
+    let twin = Twin::new(&all);
+    let corner = grab(&twin, HandleKind::Point, [0.02, -0.05, 0.04]);
+    let edge = grab(&twin, HandleKind::Edge, [0.02, 0.01, 0.04]);
+    let face = grab(&twin, HandleKind::Face, [0.1, 0.1, 0.04]);
+    let sides = |r: &Reached| {
+        r.handle
+            .of
+            .iter()
+            .map(|f| format!("{} {}", f.by, f.side))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sides(&corner), ["plate +z", "slot +x", "slot -y"]);
+    assert_eq!(sides(&edge), ["plate +z", "slot +x"]);
+    assert_eq!(sides(&face), ["plate +z"]);
+
+    // the edge goes along with the slot, what lies on the plate doesn't
+    let moved = with(&plate, 0.03);
+    is_at(&moved, &corner, [0.05, -0.05, 0.04]);
+    is_at(&moved, &edge, [0.05, 0.01, 0.04]);
+    is_at(&moved, &face, [0.1, 0.1, 0.04]);
+
+    // steps before and after it, and one through its corner
+    let early = cut(&plate, block("early", [0.1, 0.0, 0.04], [0.01; 3]), "first");
+    is_at(&with(&early, 0.0), &corner, corner.at);
+    let through = cut(&all, block("a", [0.04, -0.07, 0.04], [0.02; 3]), "later");
+    is_at(&through, &corner, corner.at);
+
+    // in a row it is the first one that was meant, and a grabbed copy says which it is
+    let row = |count| {
+        let step = [0.09, 0.0, 0.0];
+        changed(&slot(-0.1), Change::Array { count, step }, "row")
+    };
+    let cuts = |count| join(&plate, row(count), Operation::Subtract, ROUND, "cut");
+    is_at(&cuts(3), &corner, [-0.08, -0.05, 0.04]);
+    let third = grab(&Twin::new(&cuts(3)), HandleKind::Point, [0.1, -0.05, 0.04]);
+    let step: Arc<str> = "row".into();
+    assert_eq!(third.handle.of[1].copies, [(step.clone(), Which::Copy(2))]);
+    assert!(matches!(stands(&cuts(2), &third), Standing::Gone(Gone::Copy(by, Which::Copy(2))) if by == step));
+
+    // copies on points go by the ids of these
+    let on = |ids: &[i64]| {
+        let spot = |id: &i64| {
+            let at = [0.05 * *id as f64, 0.0, 0.0];
+            (*id, Spot { at, ..Spot::HERE })
+        };
+        cut(
+            &plate,
+            changed(&slot(-0.1), Change::Copies(ids.iter().map(spot).collect()), "on"),
+            "cut",
+        )
+    };
+    let second = grab(&Twin::new(&on(&[1, 3, 4])), HandleKind::Point, [0.07, -0.05, 0.04]);
+    is_at(&on(&[3, 1]), &second, [0.07, -0.05, 0.04]);
+
+    // cut away, and what is not there any more
+    let away = cut(&all, block("away", [0.02, -0.05, 0.04], [0.015; 3]), "later");
+    assert!(matches!(stands(&away, &corner), Standing::Covered(p) if long(sub(p, corner.at)) < 1e-6));
+    assert!(matches!(stands(&plate, &corner), Standing::Gone(Gone::Solid(by)) if *by == *"slot"));
+    assert!(matches!(stands(&with(&plate, 0.5), &face), Standing::Here(_)));
+    let mut other = pulled(Contour::Circle, [0.0, 0.0, 0.04], 0.0, [0.02; 2], 0.01);
+    other.low.size = 0.002;
+    let hole = cut(&plate, shape(ShapeKind::Pulled(other), "slot"), "cut");
+    assert!(matches!(stands(&hole, &corner), Standing::Gone(Gone::Side(face)) if face.side == "+x"));
+
+    // one solid in two places: nothing says which
+    let above = Spot::new([0.0, 0.3, 0.0], [0.0; 3], 1.0);
+    let twice = join(
+        &all,
+        shape(ShapeKind::Placed(above, all.clone()), "move"),
+        Operation::Union,
+        Seam::SHARP,
+        "both",
+    );
+    assert!(matches!(stands(&twice, &corner), Standing::Several(all) if all.len() == 2));
+}
+
+#[test]
+fn an_edge_of_a_drawn_outline_is_its_point() {
+    let drawn = |points: &[(&str, [f64; 2])]| {
+        let outline = Contour::Drawn(points.iter().map(|(_, p)| *p).collect());
+        let ids: Vec<Arc<str>> = points.iter().map(|(id, _)| (*id).into()).collect();
+        let mut solid = pulled(outline, [0.0; 3], 0.0, [0.0; 2], 0.04);
+        (solid.names, solid.points) = (ids.clone(), ids);
+        shape(ShapeKind::Pulled(solid), "drawn")
+    };
+    let (a, b, c) = (("a", [0.1, -0.1]), ("b", [0.1, 0.1]), ("c", [-0.1, 0.0]));
+    let twin = Twin::new(&drawn(&[a, b, c]));
+    let corner = grab(&twin, HandleKind::Point, [0.1, -0.1, 0.04]);
+    let names = |of: &[Face]| of.iter().map(|f| f.side.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&corner.handle.of), ["+z", "pa"]);
+    let edge = grab(&twin, HandleKind::Edge, [0.1, -0.1, 0.0]);
+    assert_eq!(names(&edge.handle.of), ["pa"]);
+    // one more point beside it is another side there, and the same edge
+    let more = drawn(&[a, ("d", [0.12, 0.0]), b, c]);
+    is_at(&more, &corner, [0.1, -0.1, 0.04]);
+    is_at(&more, &edge, edge.at);
+}
+
+#[test]
+fn an_edge_is_drawn_from_end_to_end() {
+    let long_of = |line: &[P3]| line.windows(2).map(|w| long(sub(w[1], w[0]))).sum::<f64>();
+    let plate = block("plate", [0.0; 3], [0.2, 0.13, 0.04]);
+    let slot = block("slot", [0.0, -0.13, 0.04], [0.05, 0.02, 0.01]);
+    let hole = pulled(Contour::Circle, [0.0, 0.05, 0.04], 0.0, [0.03; 2], 0.02);
+    let all = cut(&plate, slot, "cut");
+    let all = join(
+        &all,
+        shape(ShapeKind::Pulled(hole), "hole"),
+        Operation::Subtract,
+        ROUND,
+        "other",
+    );
+    let twin = Twin::new(&all);
+    let front = twin.line(&grab(&twin, HandleKind::Edge, [0.1, -0.13, 0.04]), 1e-5);
+    assert!((long_of(&front) - 0.15).abs() < 1e-6, "{}", long_of(&front));
+    let rim = grab(&twin, HandleKind::Edge, [0.03, 0.05, 0.04]);
+    assert!((rim.radius.unwrap() - 0.03).abs() < 1e-12);
+    let line = twin.line(&rim, 1e-5);
+    assert_eq!(line.first(), line.last());
+    assert!((long_of(&line) - TAU * 0.03).abs() < 1e-4, "{}", long_of(&line));
+}
+
+/// An offset rounds the outside edges, and a round is no side: edges end where it begins, and a face goes on over it.
+#[test]
+fn a_part_made_thicker_keeps_its_edges_and_faces() {
+    let half = [0.1, 0.1, 0.04];
+    let thick = changed(&block("plate", [0.0; 3], half), Change::Offset(0.003), "thick");
+    let all = cut(&thick, block("slot", [0.05, 0.1, 0.04], [0.02, 0.05, 0.01]), "cut");
+    let twin = Twin::new(&all);
+    let edge = grab(&twin, HandleKind::Edge, [0.03, 0.08, 0.043]);
+    let line = twin.line(&edge, 1e-5);
+    let far = line.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+    assert!((far - 0.1).abs() < 2e-5, "it ends at {far}");
+
+    let [y, z] = [0.8, 0.6].map(|part| 0.003 * part);
+    let on_round = [-0.05, -0.1 - y, 0.04 + z];
+    let face = grab(&twin, HandleKind::Face, on_round);
+    assert!(face.out[0][1] < -0.5 && face.out[0][2] > 0.5, "on the round");
+    is_at(&all, &face, face.at);
+    // thicker still, it is on the round as before
+    let more = changed(&block("plate", [0.0; 3], half), Change::Offset(0.004), "thick");
+    let [x, y, z] = face.at;
+    is_at(&more, &face, [x, -0.1 + (y + 0.1) / 0.75, 0.04 + (z - 0.04) / 0.75]);
+
+    // the sides of what was cut out move the other way
+    let plate = block("plate", [0.0; 3], half);
+    let slot = block("slot", [0.05, 0.0, 0.04], [0.04, 0.05, 0.01]);
+    let all = changed(&cut(&plate, slot, "cut"), Change::Offset(0.003), "thick");
+    let corner = [0.013, 0.0, 0.033];
+    is_at(&all, &grab(&Twin::new(&all), HandleKind::Edge, corner), corner);
+}
+
+/// Every three sides near the pointer were tried with each other: 64 bars through one middle took seconds.
+#[test]
+fn a_wheel_of_many_bars_takes_no_longer() {
+    let bar = block("bar", [0.0; 3], [0.15, 0.004, 0.01]);
+    let wheel = changed(&bar, Change::Radial { count: 64, axis: 2 }, "wheel");
+    let (twin, eye) = (Twin::new(&wheel), from_above());
+    let began = Instant::now();
+    for x in [0.0, 0.02] {
+        let found = twin.under(&eye, eye.sees([x, 0.0, 0.01]), 12.0, Kinds::ALL);
+        assert_eq!(found.last().unwrap().handle.of[0].side, "+z");
+    }
+    let took = began.elapsed();
+    assert!(took.as_millis() < 500, "{took:?}");
+    let end = grab(&twin, HandleKind::Edge, [0.15, 0.0, 0.01]);
+    assert_eq!(end.handle.of.len(), 2);
+}

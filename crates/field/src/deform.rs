@@ -222,6 +222,14 @@ impl Deformed {
         self.tree = Tree::new(&boxes, &|| Ok(())).expect("nothing stops it");
     }
 
+    /// How far it moves a surface out or in after all, at most.
+    pub fn height(&self) -> f64 {
+        match &self.of {
+            Deform::Noise { height, .. } | Deform::Picture { height, .. } => height.abs(),
+            _ => 0.0,
+        }
+    }
+
     /// Whether it pushes the surface in and out instead of moving places.
     pub fn pushes(&self) -> bool {
         matches!(self.of, Deform::Noise { .. } | Deform::Picture { .. })
