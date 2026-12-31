@@ -125,6 +125,7 @@ impl Dice {
         let (one, flat) = (unit(at), self.of(2) == 0);
         let ratio = if flat { 0.5 + c } else { 1.0 };
         let size = 0.3 * b;
+        let outside = self.of(2) == 0;
         if self.of(3) == 0 {
             let side = unit(cross(one, self.place(1.0)));
             let other = cross(one, side);
@@ -143,6 +144,8 @@ impl Dice {
             };
             return Bevel {
                 edge: 0,
+                asked: 0.0,
+                outside,
                 walls: [Wall::plane(at, one), wall],
                 flat,
                 ratio,
@@ -179,6 +182,8 @@ impl Dice {
         });
         Bevel {
             edge: 0,
+            asked: 0.0,
+            outside,
             walls: [Wall::plane(at, one), Wall::plane(at, other)],
             flat,
             ratio,

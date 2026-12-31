@@ -4,6 +4,7 @@
 module bevel;
 
 static const uint HEAD = 14;
+static const float PAST_CUT = 0.1, PAST_FILL = 0.02;
 static const uint ALL = 1, BALL = 2, OVER = 3, OVER_FIRST = 4, OVER_SECOND = 5, OR_THIRD = 6, ON_SECOND = 7, ON_FIRST = 8;
 
 // How far a place is from something and which way that grows. `v` is as if every wall were flat, `real_` as it is.
@@ -146,7 +147,7 @@ public float bevel(float4* rows, float3 p, float deep)
 {
     float4 first = rows[0], second = rows[1];
     uint stops = uint(first.x);
-    bool closed = first.y != 0.0;
+    bool closed = (uint(first.y) & 1) != 0, outside = first.y >= 2.0;
     float near = 1.0e30, size = 0.0;
     float4 from = rows[HEAD];
     for (uint i = 0; i < (closed ? stops : stops - 1); i++)
@@ -180,7 +181,8 @@ public float bevel(float4* rows, float3 p, float deep)
     b.v += dot(b.g, off);
     a.real_ = wall(rows + 2, p).v;
     b.real_ = wall(rows + 4, p).v;
-    float x = a.real_, y = b.real_;
+    float past_ = size * (outside ? PAST_CUT : PAST_FILL), into = outside ? 0.0 : past_, out_ = outside ? past_ : 0.0;
+    float x = a.real_ - past_, y = b.real_ - past_;
     float2 own = first.z != 0.0 ? float2(-size, -size * first.w) : float2(size);
     // far away it is enough to know how far it is at least
     float least = beside, most = max(beside, 0.0) + 0.5 * size;
@@ -198,9 +200,9 @@ public float bevel(float4* rows, float3 p, float deep)
         c.v += dot(c.g, off);
         c.real_ = wall(at, p).v;
         if (i == 2) c.v = c.real_ = -1.0e30;
-        else if (kind == ON_SECOND) x = min(x, c.real_);
-        else if (kind == ON_FIRST) y = min(y, c.real_);
-        else past = max(past, kind == OR_THIRD ? -c.real_ : c.real_);
+        else if (kind == ON_SECOND) x = min(x, c.real_ - out_);
+        else if (kind == ON_FIRST) y = min(y, c.real_ - out_);
+        else past = max(past, kind == OR_THIRD ? -c.real_ - into : c.real_ - out_);
         float now = corner(kind, a, b, c, own, i == 2 ? 0.0 : at[2].xy, i == 2 ? 0.0 : at[2].zw, i == 2 ? 0.0 : at[3], p);
         if (i == 0) { done = now; before = in_all; }
         else if (i == 2) done -= now;

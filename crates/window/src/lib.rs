@@ -6,6 +6,7 @@ mod addons;
 mod ai;
 mod ai_eyes;
 mod bars;
+mod bevels;
 mod cameras;
 mod dragging;
 mod files;
@@ -51,7 +52,7 @@ use orrastra_core::{
     Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
-use orrastra_scene::{Name, Scene, Value};
+use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown, Surfaces};
@@ -211,6 +212,9 @@ struct Inside {
     to: Destination,
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
+    /// What the last use of each tool left for the next.
+    used: HashMap<&'static str, Map>,
+    shorts: bevels::Shorts,
     picking: picking::Picking,
     grab: grab::Grab,
     strips: strip::Strips,
@@ -525,6 +529,8 @@ impl Window {
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
+                used: HashMap::new(),
+                shorts: bevels::Shorts::default(),
                 picking: picking::Picking::default(),
                 grab: grab::Grab::default(),
                 strips: strip::Strips::default(),

@@ -35,14 +35,6 @@ pub struct Bevels {
     pub held: bool,
 }
 
-/// One bevel, ready to be cut off or joined on.
-#[derive(Clone, Debug)]
-pub struct Beveled {
-    /// An outside edge, which is cut off. The others are filled in.
-    pub outside: bool,
-    pub bevel: Bevel,
-}
-
 /// Why an edge has no bevel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unbeveled {
@@ -57,7 +49,7 @@ pub enum Unbeveled {
 /// What came of the bevels that were wanted.
 #[derive(Clone, Debug, Default)]
 pub struct Made {
-    pub all: Vec<Beveled>,
+    pub all: Vec<Bevel>,
     pub without: Vec<(usize, Unbeveled)>,
     /// Where a bevel is held back the most: how large it is there. And on how many edges it is.
     pub least: Option<(P3, f64)>,
@@ -97,9 +89,9 @@ fn is_held(size: f64, asked: f64) -> bool {
 
 impl Bevel {
     /// The smallest it is anywhere, when that is less than was asked for.
-    pub fn held_to(&self, asked: f64) -> Option<f64> {
+    pub fn held_to(&self) -> Option<f64> {
         let least = self.stops.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
-        is_held(least, asked).then_some(least)
+        is_held(least, self.asked).then_some(least)
     }
 }
 
@@ -182,16 +174,15 @@ impl Twin {
                     ),
                 ]
             });
-            made.all.push(Beveled {
+            made.all.push(Bevel {
                 outside: piece.outside,
-                bevel: Bevel {
-                    edge: piece.edge,
-                    walls: piece.walls,
-                    flat: want.flat,
-                    ratio: want.ratio,
-                    stops: piece.stops.clone(),
-                    ends,
-                },
+                edge: piece.edge,
+                asked: want.size,
+                walls: piece.walls,
+                flat: want.flat,
+                ratio: want.ratio,
+                stops: piece.stops.clone(),
+                ends,
             });
         }
         made

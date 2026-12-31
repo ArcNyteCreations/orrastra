@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, shown_settings,
-    view_settings, with_ids, with_labels,
+    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, is_left_over, line, link,
+    shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::CAMERA;
 use orrastra_nodes::{Facts, Time, places, try_at};
@@ -492,7 +492,8 @@ impl Inside {
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
-            let all = known.iter().flat_map(|k| &k.settings).collect();
+            let all = known.iter().flat_map(|k| &k.settings);
+            let all = all.filter(|s| !is_left_over(s, node.setting(&s.id))).collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most
@@ -510,6 +511,11 @@ impl Inside {
                         text += &format!(", {}", lengths_of(around, &self.unit("m")));
                     }
                     about.push(Line::Note(text));
+                }
+                if let Some((object, _)) = object {
+                    let says = self.bevel_says(&scene, object, id);
+                    let lines = says.iter().flat_map(|said| fitted(ui, said, side.w - 36.0));
+                    about.extend(lines.collect::<Vec<_>>().into_iter().map(Line::Note));
                 }
                 about.extend(
                     told.simulations

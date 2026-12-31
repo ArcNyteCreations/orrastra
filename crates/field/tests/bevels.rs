@@ -28,8 +28,24 @@ fn balls(sharp: &Arc<Shape>, made: &Arc<Shape>, all: &Made, near: &[P3], r: f64,
         if v.abs() > 1e-10 || old.abs() < 0.002 * r || long(sub(p, near[i % near.len()])) > 3.0 * wide {
             continue;
         }
+        // just on a crease nothing says which way it faces
+        let steps = (0..6).map(|i| {
+            std::array::from_fn(|k| {
+                if k == i / 2 {
+                    1e-7 - 2e-7 * f64::from(i as u8 % 2)
+                } else {
+                    0.0
+                }
+            })
+        });
+        if steps
+            .map(|to: P3| made.normal(add(p, to), 1e-8))
+            .any(|m| long(sub(m, n)) > 2e-4)
+        {
+            continue;
+        }
         // a wall it runs into comes to light under it
-        let ends = |b: &Beveled| b.bevel.ends.iter().flatten().any(|e| e.wall.look(p).0.abs() < 1e-6);
+        let ends = |b: &Bevel| b.ends.iter().flatten().any(|e| e.wall.look(p).0.abs() < 1e-6);
         if all.all.iter().any(ends) {
             continue;
         }
@@ -37,8 +53,8 @@ fn balls(sharp: &Arc<Shape>, made: &Arc<Shape>, all: &Made, near: &[P3], r: f64,
         let side = old.signum();
         let middle = add(p, scale(n, side * r));
         // it touches both walls of an edge, or a wall and the round of another edge
-        let walls = |b: &Beveled| {
-            let off = b.bevel.walls.map(|w| (w.look(middle).0 + r).abs());
+        let walls = |b: &Bevel| {
+            let off = b.walls.map(|w| (w.look(middle).0 + r).abs());
             off[0].max(off[1])
         };
         let edge = all
@@ -48,16 +64,11 @@ fn balls(sharp: &Arc<Shape>, made: &Arc<Shape>, all: &Made, near: &[P3], r: f64,
             .map(walls)
             .fold(f64::INFINITY, f64::min);
         // a round that is filled in goes on where the outside edge beside it was cut off
-        let rolls = |b: &Beveled| {
+        let rolls = |b: &Bevel| {
             let to = if b.outside { r } else { -r };
             let middle = add(p, scale(n, to));
-            let [x, y] = b.bevel.walls.map(|w| w.look(middle).0 + r);
-            let walls = b
-                .bevel
-                .ends
-                .iter()
-                .flatten()
-                .map(|e| (e.wall.look(middle).0.abs() - r).abs());
+            let [x, y] = b.walls.map(|w| w.look(middle).0 + r);
+            let walls = b.ends.iter().flatten().map(|e| (e.wall.look(middle).0.abs() - r).abs());
             (x.hypot(y) - 2.0 * r).abs().max(walls.fold(f64::INFINITY, f64::min))
         };
         let off = all.all.iter().map(rolls).fold(edge, f64::min);
@@ -91,11 +102,7 @@ fn check(shape: &Arc<Shape>, at: &[(P3, P3)], r: f64) -> Made {
 #[track_caller]
 fn check_at(shape: &Arc<Shape>, at: &[(P3, P3)], asked: f64, r: f64) -> Made {
     let (new, made) = beveled(shape, at, round(asked), "b");
-    let mut near: Vec<P3> = made
-        .all
-        .iter()
-        .flat_map(|b| b.bevel.stops.iter().map(|s| s.at))
-        .collect();
+    let mut near: Vec<P3> = made.all.iter().flat_map(|b| b.stops.iter().map(|s| s.at)).collect();
     near.extend(at.iter().map(|(p, _)| *p));
     is_even(&new, &near, r);
     let (worst, many) = balls(shape, &new, &made, &near, r, asked);
@@ -241,7 +248,7 @@ fn a_round_has_the_size_asked_for_at_any_angle() {
         let at = [0.0, 0.0, 0.001];
         let made = check_at(&shape, &[(at, [0.1 * out.cos(), 0.1 * out.sin(), 0.01])], ball, r);
         // where they meet in a blade it goes back two sizes and no farther
-        assert!((made.all[0].bevel.stops[0].size - r).abs() < 1e-9);
+        assert!((made.all[0].stops[0].size - r).abs() < 1e-9);
     }
 }
 
@@ -319,11 +326,7 @@ fn a_wall_stays_and_a_split_edge_has_a_bevel_on_both_halves() {
         assert!((height - 0.01).abs() < 1e-6, "{wall} is {height} high");
         let least = made.least.map_or(0.002, |(_, size)| size);
         assert!((least - (0.5 * wall).min(0.002)).abs() < 1e-6, "{least}");
-        let near: Vec<P3> = made
-            .all
-            .iter()
-            .flat_map(|b| b.bevel.stops.iter().map(|s| s.at))
-            .collect();
+        let near: Vec<P3> = made.all.iter().flat_map(|b| b.stops.iter().map(|s| s.at)).collect();
         is_even(&new, &near, 0.002);
     }
 }
@@ -350,7 +353,7 @@ fn which_bevel_was_first_does_not_show() {
             let p = add(half, dice.place(0.008));
             // away from the surface a value only says how far it is at least
             let (a, b) = (a.value(p), b.value(p));
-            if a.abs().min(b.abs()) < 1e-4 {
+            if a.abs().min(b.abs()) < 1e-5 {
                 worst = worst.max((a - b).abs());
             }
         }
@@ -369,6 +372,29 @@ fn which_bevel_was_first_does_not_show() {
         if size[0] == size[1] {
             let one = beveled(&shape, &corner, want(size[0]), "b").0;
             assert!(off(&one, &first) < most);
+        }
+    }
+}
+
+/// What is taken off once ended just at the old walls, and there a skin without thickness stayed that rays met.
+#[test]
+fn nothing_stays_of_the_old_walls() {
+    let shape = plate();
+    let rims = [
+        ([-0.02, 0.015, 0.025], [-0.02, 0.05, 0.1]),
+        ([-0.01, 0.0, 0.01], [0.03, 0.0, 0.1]),
+    ];
+    for want in [round(0.002), flat(0.002)] {
+        let (shape, made) = beveled(&shape, &rims, want, "bevel");
+        assert!(made.all.iter().any(|b| b.outside) && made.all.iter().any(|b| !b.outside));
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for bevel in &made.all {
+            let at = scale(add(bevel.stops[0].at, bevel.stops[1].at), 0.5);
+            for wall in &bevel.walls {
+                let v = probe.value(sub(at, scale(wall.way, 0.2 * 0.002)));
+                assert!(if bevel.outside { v > 1e-5 } else { v < -1e-5 }, "{v} at {bevel:?}");
+            }
         }
     }
 }

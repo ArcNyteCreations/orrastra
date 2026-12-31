@@ -39,8 +39,8 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
             .bevels(&edges.iter().map(Anchor::place).collect::<Vec<_>>(), want)
             .all
         {
-            let one = shape(call, ShapeKind::Bevel(Box::new(made.bevel)));
-            if made.outside { cuts.push(one) } else { fills.push(one) }
+            let to = if made.outside { &mut cuts } else { &mut fills };
+            to.push(shape(call, ShapeKind::Bevel(Box::new(made))));
         }
     }
     // those of scenes of the old app

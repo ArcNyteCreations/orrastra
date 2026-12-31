@@ -482,6 +482,15 @@ impl Inside {
         }
     }
 
+    /// Where a picked part is now, in the space of its shape. None until that is known.
+    pub(crate) fn stands_at(&self, picked: &Anchor) -> Option<V3> {
+        let handle = |m: &&Mark| {
+            let of = m.of.found.grip.as_ref().map(|g| &g.anchor.handle);
+            Some(&m.of.found.object) == picked.object.as_ref() && of == Some(&picked.handle)
+        };
+        Some(self.grab.marks.iter().find(handle)?.at)
+    }
+
     /// Where a part is in the world, as it was found.
     fn place_of(&self, found: &Found, parts: &Parts) -> Option<V3> {
         let part = part_of(parts, &found.object)?;

@@ -84,6 +84,10 @@ pub struct BevelEnd {
 pub struct Bevel {
     /// Which of the edges its step was given, from 0. It says whose it is, not how it looks.
     pub edge: usize,
+    /// The size that was asked for. The stops say what became of it.
+    pub asked: f64,
+    /// It is taken off. Else it is filled in.
+    pub outside: bool,
     /// They face away from what is taken off or filled in.
     pub walls: [Wall; 2],
     pub flat: bool,
@@ -96,6 +100,9 @@ pub struct Bevel {
 
 /// Before the stops.
 const HEAD: usize = 14;
+/// What is taken off goes so far past its walls, in sizes, and what is filled in so far into them. If it ended just there, a skin
+/// without thickness would be left.
+const PAST: [f64; 2] = [0.1, 0.02];
 
 impl Wall {
     pub fn plane(at: P3, way: P3) -> Wall {
@@ -196,7 +203,7 @@ impl Bevel {
         let mut rows = vec![
             [
                 self.stops.len() as f64,
-                on(self.ends.is_none()),
+                on(self.ends.is_none()) + 2.0 * on(self.outside),
                 on(self.flat),
                 self.ratio,
             ],
@@ -400,7 +407,8 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
     let (none, half) = (T::of(0.0), T::of(0.5));
     let xyz = |r: &Row<T>| [r[0], r[1], r[2]];
     let stops = &rows[HEAD..];
-    let closed = rows[0][1] != none;
+    let outside = rows[0][1] >= T::of(2.0);
+    let closed = rows[0][1] == T::of(1.0) || rows[0][1] == T::of(3.0);
     let many = if closed { stops.len() } else { stops.len() - 1 };
     let (mut near, mut size) = (T::of(1e30), none);
     for i in 0..many {
@@ -446,7 +454,10 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
         false => [size; 2],
     };
     let [a, b] = [0, 1].map(|i| flat(&walls[i]));
-    let (x, y) = (a.real, b.real);
+    let past = size * T::of(PAST[usize::from(!outside)]);
+    // at an end wall it is the other way around: there a cut goes out, and what is filled in ends flush
+    let (into, out) = if outside { (none, past) } else { (past, none) };
+    let (x, y) = (a.real - past, b.real - past);
     if closed {
         let all = x.max(y).max(none - both(a, b, own).real);
         return all.min(beside.max(none) + half * size).max(beside);
@@ -465,10 +476,10 @@ pub(crate) fn value<T: Real>(rows: &[Row<T>], p: [T; 3]) -> T {
         let done = corner(kind, a, b, c, own, [on[0], on[1]], [on[2], on[3]], tip);
         ends[i] = (done.real, kind.is_in_all());
         match kind {
-            Corner::OnSecond => sharp[0] = sharp[0].min(c.real),
-            Corner::OnFirst => sharp[1] = sharp[1].min(c.real),
-            Corner::OrThird => sharp[2] = sharp[2].max(none - c.real), // nothing is changed in the wall it runs into
-            _ => sharp[2] = sharp[2].max(c.real),
+            Corner::OnSecond => sharp[0] = sharp[0].min(c.real - out),
+            Corner::OnFirst => sharp[1] = sharp[1].min(c.real - out),
+            Corner::OrThird => sharp[2] = sharp[2].max(none - c.real - into), // nothing is changed in the wall it runs into
+            _ => sharp[2] = sharp[2].max(c.real - out),
         }
     }
     let done = match ends {

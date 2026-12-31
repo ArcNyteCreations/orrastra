@@ -3,6 +3,7 @@
 //! here and the same for all: typed numbers, locks, round and fine steps, the arrows, cancel, one undo step, what is remembered
 //! for the next time, the strip and the ring. Knows no window and no card: a test or a script has the same hand.
 
+mod bevel;
 mod drag;
 mod gizmo;
 mod held;
@@ -104,6 +105,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         of_objects("scale", Follows::Times, 1.0),
         copies("duplicate"),
         copies("duplicate_linked"),
+        bevel::tool(),
     ];
     all.map(Arc::new).into()
 });

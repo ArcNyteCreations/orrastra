@@ -192,10 +192,17 @@ impl Inside {
 
     fn begin(&mut self, ui: &mut Ui, id: &str, pressed: Option<[f32; 2]>, lock: Option<Lock>) {
         let Some(tool) = tool(id) else { return };
-        let objects: Arc<[Name]> = self.in_reach().into();
-        let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
-            self.desk.tell("Nothing is picked", true);
-            return;
+        let (hold, objects, kept) = if tool.command.id == "bevel" {
+            match self.hold_of_edges(&self.parts.get()) {
+                Ok((hold, objects, looks)) => (hold, objects.into(), looks),
+                Err(why) => return self.desk.tell(&why, true),
+            }
+        } else {
+            let objects: Arc<[Name]> = self.in_reach().into();
+            let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
+                return self.desk.tell("Nothing is picked", true);
+            };
+            (hold, objects, Map::default())
         };
         self.forget_snaps();
         let here = self.view_is_here();
@@ -204,7 +211,7 @@ impl Inside {
         ui.drag += 1;
         let start = pointer(ui, self.view_area, from.unwrap_or(self.view_area.middle()));
         let camera = self.look.view().camera;
-        let mut drag = Drag::new(tool, hold, &Map::default(), number, &camera, start);
+        let mut drag = Drag::new(tool, hold, &kept, number, &camera, start);
         if let Some(ask) = drag.first() {
             self.desk.ask(ask);
         }
@@ -472,7 +479,7 @@ impl Inside {
     }
 
     /// Tells the tool what was done, and does what it answers. True when it is over.
-    fn told(&self, run: &mut Running, input: Input, camera: &Camera) -> bool {
+    fn told(&mut self, run: &mut Running, input: Input, camera: &Camera) -> bool {
         let told = run.drag.take(input, camera);
         if let Some(ask) = told.ask {
             self.desk.ask(ask);
@@ -486,7 +493,10 @@ impl Inside {
                 let left = "The copy is there, in the same place. Undo takes it away";
                 self.desk.tell(left, false);
             }
-            Some(End::Kept(_)) | None => {}
+            Some(End::Kept(kept)) => {
+                self.used.insert(run.drag.tool().command.id, kept.clone());
+            }
+            None => {}
         }
         told.end.is_some()
     }
@@ -519,6 +529,13 @@ impl Inside {
                 self.forget_snaps();
             }
         }
+        for (key, _) in run.drag.tool().keys.clone() {
+            if ui.key(key)
+                && let Some(input) = run.drag.key(key)
+            {
+                self.told(run, input, &camera);
+            }
+        }
         if run.chooses.is_none() {
             if run.drag.seeks().is_some() && ui.key("A") {
                 self.told(run, Input::Add, &camera);
@@ -531,7 +548,8 @@ impl Inside {
     }
 
     fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
-        self.told(&mut run, how, &self.look.view().camera);
+        let camera = self.look.view().camera;
+        self.told(&mut run, how, &camera);
         self.forget_snaps();
         ui.again(0.0);
     }
@@ -684,6 +702,11 @@ impl Inside {
                 Chooses::Base => "Click the place that is to land   B: leave it   Escape: back".into(),
                 Chooses::Pivot => "Click what to turn about   V: leave it   Escape: back".into(),
             }
+        } else if run.drag.tool().command.id == "bevel" && run.typing.is_empty() {
+            format!(
+                "{keep}: keep   Escape: back   Digits: exact   Shift: fine   Ctrl: steps   Arrows: nudge   F: round or flat   C: Clamp \
+                 Overlap"
+            )
         } else if run.typing.is_empty() {
             format!(
                 "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \

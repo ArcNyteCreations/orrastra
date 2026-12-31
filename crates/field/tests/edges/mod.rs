@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use orrastra_field::{
-    Beveled, Bevels, Eye, HandleKind, Kinds, Made, Operation, Pulled, Reached, Seam, Shape, ShapeKind, Twin, cross,
-    long, scale, sub, unit,
+    Bevel, Bevels, Eye, HandleKind, Kinds, Made, Operation, Pulled, Reached, Seam, Shape, ShapeKind, Twin, cross, long,
+    scale, sub, unit,
 };
 
 use crate::dice::block;
@@ -69,7 +69,7 @@ pub fn flat(size: f64) -> Bevels {
 pub fn put_on(shape: &Arc<Shape>, made: &Made, by: &str) -> Arc<Shape> {
     let some = |outside: bool| -> Vec<Arc<Shape>> {
         let all = made.all.iter().filter(|b| b.outside == outside);
-        all.map(|b: &Beveled| named(ShapeKind::Bevel(Box::new(b.bevel.clone())), by))
+        all.map(|b: &Bevel| named(ShapeKind::Bevel(Box::new(b.clone())), by))
             .collect()
     };
     let mut shape = shape.clone();

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::{Answers, Desk, Dragged, State, Urgency};
 use orrastra_geometry::Bench;
 use orrastra_nodes::{Ahead, Engine, Results, Time};
-use orrastra_scene::{Map, Name, Node};
+use orrastra_scene::{Map, Name, Node, Scene};
 use orrastra_ui::{Button, Ui};
 use orrastra_view::{Parts, Surfaces};
 
@@ -46,8 +46,8 @@ struct Way {
 }
 
 enum Ready {
-    /// So far the drag has changed nothing.
-    NotYet,
+    /// So far the drag has changed nothing. Or it has made something, and goes on with changing that: then the scene as it is with it.
+    NotYet(Option<Scene>),
     /// This drag goes the long way.
     Never,
     Yes(Held),
@@ -55,6 +55,8 @@ enum Ready {
 
 struct Held {
     node: Name,
+    /// What its settings are measured against.
+    base: Scene,
     /// What the view shows of it, by node.
     shown: Vec<(Name, Ahead)>,
     /// A shape came that takes longer.
@@ -127,13 +129,20 @@ impl Inside {
         };
         let begins = match &self.sooner.way {
             Some(way) if way.drag == dragged.number && way.time == time => {
-                matches!(way.ready.get(), Some(Ready::NotYet)) && way.asked != dragged.asked
+                matches!(way.ready.get(), Some(Ready::NotYet(_))) && way.asked != dragged.asked
             }
             Some(way) if way.drag == dragged.number => return None, // the frame changed under it
             _ => true,
         };
         if begins {
             let ready = Arc::new(OnceLock::new());
+            let base = match self.sooner.way.as_ref().filter(|way| way.drag == dragged.number) {
+                Some(way) => match way.ready.get() {
+                    Some(Ready::NotYet(base)) => base.clone(),
+                    _ => None,
+                },
+                None => None,
+            };
             let old = self.sooner.way.replace(Way {
                 drag: dragged.number,
                 asked: dragged.asked,
@@ -148,7 +157,7 @@ impl Inside {
                 self.desk.clone(),
             );
             let work = move |_: &Arc<_>| {
-                let made = Held::begin(&engine, &dragged, &from, &parts, time);
+                let made = Held::begin(&engine, &dragged, &from, base, &parts, time);
                 waker.used((from, parts));
                 Ok(made)
             };
@@ -178,17 +187,37 @@ impl Inside {
 }
 
 impl Held {
-    fn begin(engine: &Engine, dragged: &Dragged, from: &State, parts: &Parts, time: Time) -> Ready {
+    fn begin(
+        engine: &Engine,
+        dragged: &Dragged,
+        from: &State,
+        base: Option<Scene>,
+        parts: &Parts,
+        time: Time,
+    ) -> Ready {
         let Ok(new) = dragged.ask.on(from) else {
             return Ready::Never;
         };
-        let from = &from.scene;
-        let changed = new.differs(from);
-        if new.differs_beside(from).iter().any(|c| !c.is_empty()) || changed.len() > 1 {
-            return Ready::Never;
+        let is_first = base.is_none();
+        let from = &base.unwrap_or_else(|| from.scene.clone());
+        let mut changed = new.differs(from);
+        let [mut objects, others @ ..] = new.differs_beside(from);
+        if !is_first {
+            // each command makes them anew, but alike
+            let wires = |of: &Scene, node: &Name| of.wires_in(node).map(|w| (**w).clone()).collect::<Vec<_>>();
+            changed.retain(|n| new.nodes().get(n) != from.nodes().get(n) || wires(&new, n) != wires(from, n));
+            objects.retain(|o| new.objects().get(o) != from.objects().get(o));
+        }
+        let beside = !objects.is_empty() || others.iter().any(|c| !c.is_empty());
+        if beside || changed.len() > 1 {
+            let makes = new.nodes().len() > from.nodes().len();
+            return match is_first && (makes || !beside) {
+                true => Ready::NotYet(Some(new)),
+                false => Ready::Never,
+            };
         }
         let Some(node) = changed.into_iter().next() else {
-            return Ready::NotYet;
+            return Ready::NotYet((!is_first).then(|| from.clone()));
         };
         let (mut next, mut seen, mut shown) = (vec![node.clone()], HashSet::new(), vec![]);
         while let Some(at) = next.pop() {
@@ -200,6 +229,10 @@ impl Held {
         if shown.is_empty() || shown.len() > MOST {
             return Ready::Never;
         }
+        // the view may not show yet what the drag has made
+        if !is_first && !shown.iter().all(|at| parts.all.iter().any(|p| p.node == *at)) {
+            return Ready::NotYet(Some(from.clone()));
+        }
         let ways = shown.into_iter().map(|of| {
             let way = engine.ahead(from, time, &node, &of)?;
             Some((of, way))
@@ -209,6 +242,7 @@ impl Held {
         };
         let held = Held {
             node,
+            base: from.clone(),
             shown,
             ended: AtomicBool::new(false),
         };
@@ -223,8 +257,8 @@ impl Held {
     fn change(&self, dragged: &Dragged) -> Option<Map> {
         let from = dragged.from.as_ref()?;
         let new = dragged.ask.on(from).ok()?;
-        let (old, new) = (from.scene.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
-        let settings = &from.scene.kind(old)?.settings;
+        let (old, new) = (self.base.nodes().get(&self.node)?, new.nodes().get(&self.node)?);
+        let settings = &self.base.kind(old)?.settings;
         let mut change = Map::default();
         for s in settings.iter() {
             let of = |node: &Node| node.setting(&s.id).unwrap_or(&s.default).clone();

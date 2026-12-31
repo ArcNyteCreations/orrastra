@@ -528,7 +528,7 @@ fn a_bevel_is_the_same_on_the_card() {
         put(solid([30.0, 40.0, 20.0], [50.0, 0.0, 40.0]), Join::Cut);
         for (outside, join) in [(false, Join::Add), (true, Join::Cut)] {
             for bevel in made.all.iter().filter(|b| b.outside == outside) {
-                let (middle, points) = bevel.bevel.points(1e3);
+                let (middle, points) = bevel.points(1e3);
                 let (first, many) = (recipe.points.len() as u32, points.len() as u32);
                 recipe.points.extend(points);
                 let solid = Solid {

@@ -19,7 +19,7 @@ use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 type P3 = [f64; 3];
 type P2 = [f64; 2];
 
-pub use bevels::{Beveled, Bevels, Made, Unbeveled};
+pub use bevels::{Bevels, Made, Unbeveled};
 
 /// How many rays go out beside the pointer, on two rings.
 const RINGS: [(f64, u32); 2] = [(0.55, 6), (1.0, 12)];

@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+mod bevels;
 mod bring;
 mod cameras;
 mod collections;
@@ -32,6 +33,7 @@ mod steps;
 mod tools;
 mod view;
 
+pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
@@ -606,6 +608,7 @@ static ALL: LazyLock<RwLock<&'static [&'static Command]>> =
 static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
+        bevels::list(),
         bring::list(),
         cameras::list(),
         history::list(),
