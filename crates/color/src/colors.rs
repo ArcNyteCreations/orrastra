@@ -126,6 +126,7 @@ impl Colors {
     /// Light as exposure and white balance leave it.
     fn graded(&self, light: [f32; 3]) -> [f32; 3] {
         let t = &self.told;
+        let light = light.map(|x| x.clamp(-ENDLESS, ENDLESS)); // no 0 times endless further on
         times(&[t.red, t.green, t.blue].map(|[r, g, b, _]| [r, g, b]), light)
     }
 
@@ -177,6 +178,9 @@ impl Colors {
     }
 }
 
+/// Light is held to this before anything is done to it.
+const ENDLESS: f32 = 1.0e6;
+
 /// Light that a screen can show in some way. A color it doesn't have (below 0) becomes the strongest it has of the same kind, and light
 /// beyond the table gets darker without a change of color.
 fn shown(light: [f32; 3]) -> [f32; 3] {
@@ -194,10 +198,15 @@ fn shown(light: [f32; 3]) -> [f32; 3] {
 /// the next begins. It lies still, and pure black and white stay pure.
 fn grained(color: f32, strong: f32, [x, y]: [u32; 2], k: u32) -> f32 {
     let step = color.clamp(0.0, 1.0) * 255.0;
-    let room = step.min(255.0 - step).min(1.0);
     let two = scattered(x, y, k);
-    let grain = ((two & 0xffff) as f32 - (two >> 16) as f32) / 65536.0; // most often near 0, never beyond 1
-    (step + grain * strong * room + 0.5).floor().clamp(0.0, 255.0)
+    let [one, other] = [two & 0xffff, two >> 16].map(|x| x as f32);
+    let grain = if step.min(255.0 - step) < 1.0 {
+        // beside pure black and white: even, and never half a step, so those two stay as they are and the average is still right
+        ((one + 0.5) / 65536.0 - 0.5) * strong.min(1.0)
+    } else {
+        (one - other) / 65536.0 * strong // most often near 0, never beyond 1
+    };
+    (step + grain + 0.5).floor().clamp(0.0, 255.0)
 }
 
 /// A number for a pixel that looks like chance (PCG).

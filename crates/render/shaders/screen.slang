@@ -67,14 +67,15 @@ uint mixed(uint v)
 // The nearest of 256 steps after a grain as fine as one of them, which lies still.
 float3 grained(float3 color, float strong, uint2 at)
 {
-    float3 step = saturate(color) * 255.0, grain;
+    float3 step = saturate(color) * 255.0, fine, even;
     for (uint k = 0; k < 3; k++)
     {
         uint two = mixed(at.x + mixed(at.y + mixed(k)));
-        grain[k] = (float(two & 0xffff) - float(two >> 16)) / 65536.0;
+        fine[k] = (float(two & 0xffff) - float(two >> 16)) / 65536.0;
+        even[k] = (float(two & 0xffff) + 0.5) / 65536.0 - 0.5; // beside pure black and white
     }
-    float3 room = min(min(step, 255.0 - step), 1.0);
-    return clamp(floor(step + grain * strong * room + 0.5), 0.0, 255.0) / 255.0;
+    float3 grain = select(min(step, 255.0 - step) < 1.0, even * min(strong, 1.0), fine * strong);
+    return clamp(floor(step + grain + 0.5), 0.0, 255.0) / 255.0;
 }
 
 float3 false_color(Colors* c, float3 light)
@@ -103,7 +104,7 @@ void screen(uint2 at : SV_DispatchThreadID)
 {
     if (any(at >= shows.size)) return;
     Colors* c = shows.colors;
-    float3 light = images[shows.from][at].rgb;
+    float3 light = clamp(images[shows.from][at].rgb, -1.0e6, 1.0e6); // no 0 times endless further on
     light = float3(dot(c.red.rgb, light), dot(c.green.rgb, light), dot(c.blue.rgb, light));
     float3 color;
     float strong = c.dither, most = max(light.r, max(light.g, light.b));

@@ -456,7 +456,7 @@ fn the_card_shows_the_colors_that_are_read_off() {
     let mut turns = Turns::new(&card).unwrap();
     // from too dark to see to blinding, one in 20 of a color no screen has, as numbers of 16 bits
     let size = [96, 64];
-    let bits: Vec<[u16; 4]> = (0..size[0] * size[1])
+    let mut bits: Vec<[u16; 4]> = (0..size[0] * size[1])
         .map(|i| {
             let chance = |k: u32| (i * 4 + k).wrapping_mul(2_654_435_761) >> 8;
             let one = |k| {
@@ -466,6 +466,7 @@ fn the_card_shows_the_colors_that_are_read_off() {
             [one(0), one(1), one(2), 0x3c00]
         })
         .collect();
+    bits[0] = [0x7c00; 4]; // without end
     let from = Image::new(&card, size, Format::Light).unwrap();
     let bytes = Buffer::of(&card, &bits).unwrap();
     let mut work = turns.begin(std::time::Duration::MAX).unwrap().unwrap();

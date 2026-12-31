@@ -91,7 +91,7 @@ fn a_table_is_as_good_as_its_formula() {
 /// Without the grain the same ramp is off by a third of a step and more.
 #[test]
 fn a_dark_ramp_has_no_steps() {
-    let most_off = |dither| {
+    let most_off = |dither, from: f32| {
         let colors = Colors::new(
             &Grade {
                 dither,
@@ -101,7 +101,7 @@ fn a_dark_ramp_has_no_steps() {
             Check::None,
             None,
         );
-        let light = |x: u32| [0.002 + 0.004 * x as f32 / 2048.0; 3];
+        let light = |x: u32| [from + 0.004 * x as f32 / 2048.0; 3];
         let mut most: f32 = 0.0;
         for block in 0..64 {
             let (mut got, mut wants) = (0.0, 0.0);
@@ -115,8 +115,10 @@ fn a_dark_ramp_has_no_steps() {
         }
         most
     };
-    assert!(most_off(1.0) < 0.08, "{}", most_off(1.0));
-    assert!(most_off(0.0) > 0.35, "{}", most_off(0.0));
+    for from in [0.0, 0.002, 0.996] {
+        assert!(most_off(1.0, from) < 0.08, "from {from}: {}", most_off(1.0, from));
+    }
+    assert!(most_off(0.0, 0.002) > 0.35, "{}", most_off(0.0, 0.002));
     let colors = colors("Standard", Output::Srgb);
     for i in 0..4096 {
         let at = [i % 64, i / 64];
@@ -125,6 +127,7 @@ fn a_dark_ramp_has_no_steps() {
             ([0; 3], [255; 3])
         );
     }
+    assert_eq!(colors.bytes([f32::INFINITY; 3], [0, 0]), [255; 3]);
 }
 
 /// Lamps of one color from dim to blinding, colors that no screen has, and light that is far too strong: always a color, never a jump, and
