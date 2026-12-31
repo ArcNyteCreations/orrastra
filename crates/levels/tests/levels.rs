@@ -385,11 +385,14 @@ fn a_lost_frame_does_not_hold_up_the_next() {
     fn damage(folder: &Path) -> std::io::Result<u64> {
         let mut many = 0;
         for one in std::fs::read_dir(folder)? {
-            let (path, about) = (one.as_ref().unwrap().path(), one?.metadata()?);
+            // of the file itself: Windows lists one that is still open as empty
+            let path = one?.path();
+            let about = std::fs::metadata(&path)?;
             if about.is_dir() {
                 many += damage(&path)?;
             } else {
-                std::fs::write(&path, vec![7; about.len() as usize])?;
+                let mut file = std::fs::OpenOptions::new().write(true).open(&path)?;
+                std::io::Write::write_all(&mut file, &vec![7; about.len() as usize])?;
                 many += about.len();
             }
         }
