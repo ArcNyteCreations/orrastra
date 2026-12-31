@@ -752,8 +752,8 @@ impl Plan {
             let path = setting(path).text().unwrap_or_default();
             match look(&self.codes, path, now, &self.within.links) {
                 Ok(look) => links.push(look),
-                Err(e) => {
-                    let files = Arc::new(BTreeSet::from([PathBuf::from(path)]));
+                Err((e, files)) => {
+                    let files = Arc::new(files);
                     let before = files.iter().map(|file| seen(file)).collect();
                     self.linked.insert(name.clone(), vec![(files, before)]);
                     return cannot(name, title, Wrong::Failed(format!("{e:#}").into()));

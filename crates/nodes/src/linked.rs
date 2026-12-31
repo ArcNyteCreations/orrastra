@@ -43,10 +43,13 @@ struct About {
     still: bool,
 }
 
-/// How a file was when it was looked at. None: it was not there.
+/// How a file was when it was looked at. None: it was not there, or is on a server that nobody said may be looked at.
 pub(crate) type Seen = Option<(u64, SystemTime)>;
 
 pub(crate) fn seen(path: &Path) -> Seen {
+    if path.to_str().is_some_and(|path| outside::waits(path).is_some()) {
+        return None;
+    }
     let about = path.metadata().ok()?;
     Some((about.len(), about.modified().ok()?))
 }
@@ -61,10 +64,21 @@ pub(crate) struct Look {
     pub files: Arc<BTreeSet<PathBuf>>,
 }
 
-/// Looks at a scene file and at all it reads. Fails when it can't be a part of the scenes that are being worked out, `within`.
-pub(crate) fn look(codes: &Codes, path: &str, time: Time, within: &[Name]) -> Result<Look> {
-    let mut known = HashMap::new();
-    look_in(codes, path, time, &mut within.to_vec(), &mut known)
+/// Looks at a scene file and at all it reads. Fails when it can't be a part of the scenes that are being worked out, `within`, and
+/// then also gives the files where that can be mended.
+pub(crate) fn look(
+    codes: &Codes,
+    path: &str,
+    time: Time,
+    within: &[Name],
+) -> Result<Look, (anyhow::Error, BTreeSet<PathBuf>)> {
+    let (mut way, mut known) = (within.to_vec(), HashMap::new());
+    look_in(codes, path, time, &mut way, &mut known).map_err(|e| {
+        // the way still leads to where it failed
+        let mut files: BTreeSet<_> = way.iter().map(|file| PathBuf::from(&**file)).collect();
+        files.insert(path.into());
+        (e, files)
+    })
 }
 
 type Known = HashMap<Name, Look>;
@@ -306,4 +320,18 @@ fn work(call: &Call) -> Result<Vec<Data>> {
 fn id_of(object: &str) -> i64 {
     let sum = Sum::of(object.as_bytes()).0;
     i64::from_le_bytes(sum[..8].try_into().expect("eight bytes")) & i64::MAX
+}
+
+#[cfg(all(test, target_os = "linux"))] // here such a path leads to an own folder, so it would be found
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_is_not_asked_before_the_person_says_so() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let there = format!("/{}", file.path().display());
+        assert!(seen(file.path()).is_some() && seen(Path::new(&there)).is_none());
+        outside::trust(&there);
+        assert!(seen(Path::new(&there)).is_some());
+    }
 }

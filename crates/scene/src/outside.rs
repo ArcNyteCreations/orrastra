@@ -370,7 +370,10 @@ impl Scene {
             };
             let mut scene = self.clone();
             let mut all: Vec<Value> = all.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect();
-            all.retain(|v| !v.map().is_some_and(|link| scene.link(link)));
+            // a file written down in full, as the old app's own saves are, has what it links in it already
+            if parts.get("flat") != Some(&Value::Bool(true)) {
+                all.retain(|v| !v.map().is_some_and(|link| scene.link(link)));
+            }
             parts.set("references", Value::List(all.into()));
             scene.set_top("compose", Value::Map(parts));
             return scene;

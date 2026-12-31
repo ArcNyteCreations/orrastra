@@ -766,6 +766,10 @@ fn links_of_the_old_app_are_linked_scenes() {
     assert_eq!(node.setting("path"), Some(&there.to_str().unwrap().into()));
     let left = scene.top("compose").unwrap().write_short();
     assert!(left.contains("below.orrun") && left.contains("train") && !left.contains("house"));
+
+    // what the old app saved by itself has all it links in it already
+    fs::write(&path, text.replace(r#""compose": {"#, r#""compose": {"flat": true, "#)).unwrap();
+    assert!(open(&path).unwrap().objects().is_empty());
 }
 
 /// A town of two streets with a house in both, a street in the town's folder and one elsewhere. The house has a picture.
@@ -823,6 +827,11 @@ fn linked_scenes_come_along_with_all_they_use() {
     let one = at("one.orrastra");
     let lost = one_file::pack(&town, Some(&from), &one, Some(&all), |_| Ok(())).unwrap();
     assert_eq!((lost.missing, lost.left), (vec![], vec![]));
+    let house = fs::read(at("library/house.orrastra")).unwrap();
+    fs::write(at("library/house.orrastra"), "{ damaged").unwrap();
+    let lost = one_file::pack(&town, Some(&from), &at("less.orrastra"), Some(&all), |_| Ok(())).unwrap();
+    assert!(lost.missing.len() == 1 && lost.missing[0].contains("house"), "{lost:?}");
+    fs::write(at("library/house.orrastra"), house).unwrap();
     let (new, left) = one_file::collect(&town, &from, &all, |_| Ok(())).unwrap();
     assert_eq!((new.len(), left.len()), (3, 0));
     save(&town.with_paths(&new), &from, None).unwrap();

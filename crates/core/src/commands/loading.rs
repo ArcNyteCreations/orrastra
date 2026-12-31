@@ -129,7 +129,9 @@ fn unload(desk: &Desk, state: &State, all: Vec<Name>, load: Vec<Name>) -> Result
     let work = move |job: &std::sync::Arc<crate::Job>| {
         let bench = engine.bench(job);
         let around = |data: &std::sync::Arc<[Data]>| -> Result<Option<[V3; 2]>> {
-            match data.first() {
+            // what the view shows of it
+            let mut shapes = data.iter().filter(|d| matches!(d, Data::Field(_) | Data::Geometry(_)));
+            match shapes.next() {
                 Some(first) => bounds(first, &bench),
                 None => Ok(None),
             }

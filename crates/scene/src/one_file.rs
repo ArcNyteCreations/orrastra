@@ -199,7 +199,7 @@ fn long(path: &Path) -> u64 {
 /// What is not in the packed file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Without {
-    /// Those that are not there.
+    /// Those that are not there, and linked scenes that can't be opened.
     pub missing: Vec<Name>,
     /// Those that nobody said may come along.
     pub left: Vec<Name>,
@@ -386,11 +386,13 @@ impl Laid {
                 many
             });
             let leave = without.left.contains(&path);
-            let found = if leave { vec![] } else { files_of(&mut looker, &path) };
+            let linked = opens.contains(&path);
+            // one that can't be opened would take the paths of this computer along
+            let stays = leave || is_scene(&path) && !linked;
+            let found = if stays { vec![] } else { files_of(&mut looker, &path) };
             if found.is_empty() && !leave {
                 without.missing.push(path.clone());
             }
-            let linked = opens.contains(&path);
             // a scene of the old app is one of ours from then on
             let named = |name: &str| match name.strip_suffix(".orrun") {
                 Some(stem) if linked => format!("{stem}.orrastra"),

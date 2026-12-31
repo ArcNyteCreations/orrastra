@@ -125,6 +125,14 @@ fn a_circle_of_links_is_refused_and_what_is_gone_stands_as_a_box() {
     let made = geometry(&results, "lone");
     assert_eq!(made.points.many(), 3, "the box of what is gone too");
     assert!(made.things.iter().any(|thing| thing.whole.get("lost").is_some()));
+
+    // mended in the file that the town doesn't name itself
+    write(&house(3.0), &two);
+    let ends = Instant::now() + Duration::from_secs(20);
+    while works.wait().all[&want("circle")].wrong.is_some() {
+        assert!(Instant::now() < ends, "nobody saw that the circle is gone");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
