@@ -204,9 +204,8 @@ pub(super) fn add_object(edit: &mut Edit, args: &Args) -> Result<()> {
     ensure!(gives, "{name} makes no shape");
     // a plain shape stands on the ground, others start where their own middle is
     let low = edit.state.scene.bounds(&node).map_or(0.0, |(low, _)| low[2]);
-    let [x, y, z] = edit.state.scene.cursor().unwrap_or_default().0;
     let mut record = Object::new(&edit.state.scene.free_label(&name), Some(&node));
-    record.set("location", [x, y, z - low].into());
+    super::planes::stand_new(&edit.state.scene, &mut record, low);
     super::collections::into_active(edit, &mut record);
     edit.put_object(&object, record);
     edit.pick(vec![object]);

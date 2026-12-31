@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 orrastra-core = { path = "../core" }
+orrastra-field = { path = "../field" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
 

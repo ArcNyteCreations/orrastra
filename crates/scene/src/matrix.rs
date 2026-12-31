@@ -52,7 +52,7 @@ pub(crate) fn dot(a: V3, b: V3) -> f64 {
 }
 
 /// The same way, one long. None when it has none.
-pub(crate) fn unit(a: V3) -> Option<V3> {
+pub fn unit(a: V3) -> Option<V3> {
     let long = dot(a, a).sqrt();
     (long > 1e-12).then(|| a.map(|x| x / long))
 }
@@ -245,6 +245,11 @@ fn euler(Order(order): Order, degrees: V3) -> Turn {
 }
 
 impl Rotation {
+    /// The degrees about X, then Y, then Z of the world that make this rotation.
+    pub fn of(turn: &Turn) -> V3 {
+        Rotation::Euler(Order::XYZ, [0.0; 3]).with(turn).degrees().1
+    }
+
     pub fn turn(&self) -> Turn {
         match *self {
             Rotation::Euler(order, degrees) => euler(order, degrees),

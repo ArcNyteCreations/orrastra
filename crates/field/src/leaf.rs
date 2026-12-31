@@ -243,6 +243,16 @@ impl Leaf {
         }
     }
 
+    /// The middle of a flat side.
+    pub fn middle(&self, side: u32) -> Option<P3> {
+        let end = |tall: f64| [0.0, 0.0, if side == HIGH { tall } else { -tall }];
+        match self {
+            Leaf::Pulled(o) => o.middle(side),
+            Leaf::Cone([.., tall]) if side < WALL => Some(end(*tall)),
+            _ => None,
+        }
+    }
+
     /// How fast the value grows outside of its box with the distance to it, at least.
     pub fn grows(&self) -> f64 {
         match self {
@@ -535,6 +545,37 @@ impl Outlined {
             }
         };
         if (side - WALL) % 2 == 1 { -far - self.wall } else { far }
+    }
+
+    /// The middle of a side. Of an end, the middle of the box around the outline.
+    fn middle(&self, side: u32) -> Option<P3> {
+        let corners: Vec<[f64; 2]> = match &self.outline {
+            Outline::Box => {
+                let [x, y] = self.half;
+                vec![[x, y], [-x, y], [-x, -y], [x, -y]]
+            }
+            Outline::Circle if side >= WALL => return None,
+            Outline::Circle => vec![[0.0; 2]],
+            Outline::Sides(n) => (0..(*n).max(3))
+                .map(|i| {
+                    let (sin, cos) = libm::sincos(std::f64::consts::TAU * f64::from(i) / f64::from((*n).max(3)));
+                    [self.half[0] * sin, self.half[0] * cos]
+                })
+                .collect(),
+            Outline::Drawn(points) => points.clone(),
+        };
+        if side < WALL {
+            let end = |k: usize, f: fn(f64, f64) -> f64| corners.iter().map(|c| c[k]).reduce(f).unwrap_or(0.0);
+            let [x, y] = [0, 1].map(|k| 0.5 * (end(k, f64::min) + end(k, f64::max)));
+            return Some([x, y, if side == HIGH { self.tall } else { -self.tall }]);
+        }
+        let i = ((side - WALL) / 2) as usize;
+        if matches!(self.outline, Outline::Box) {
+            let [x, y] = self.half;
+            return Some([[x, 0.0, 0.0], [-x, 0.0, 0.0], [0.0, y, 0.0], [0.0, -y, 0.0]][i]);
+        }
+        let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+        Some([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.0])
     }
 
     /// As [`Pulled::side`] reads it. The inside of a wall says so.
