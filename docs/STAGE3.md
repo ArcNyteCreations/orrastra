@@ -140,6 +140,8 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 | `Material`, `Inside` | carried along | say which material a hit has, and what is inside | 5, 13 |
 | `Unknown` | nothing, kept in the file | the same | |
 
+Stage 4 brings more kinds, with their rows in [STAGE4.md](STAGE4.md) (*What stage 3's engine has to hold for it*). Piece 3 leaves room for them: a step may give out more than one face near a place, and may read tiles or a table made when the step changed.
+
 ### Huge scenes
 
 - **Copies stay a tree** (town, block, house, board), as the scene keeps them, each placed thing with its lasting id. Ids go beside, in our own tables, because the hardware's are 24 bits.

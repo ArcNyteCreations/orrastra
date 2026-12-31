@@ -111,6 +111,9 @@ What is settled in the code and why, newest last, and what is still open. Change
 - **Frames made by an older version of the code still play, and say so** (stage 2). They are made anew only when somebody asks, or when the simulation has to go on past them.
 - **A bake keeps its own frames, whatever changes** (stage 2), and *Free Bake* deletes nothing, so undo brings it back.
 - **A scene packed into one file goes without its simulated frames** (stage 2), baked ones too, and packing says so. They can be many times the size of the rest.
+- **Points, edges and faces are handles on a solid that stays a field** (stage 4). The owner agreed to six choices about pulling them (December 31, 2026, from pictures and words; to be felt again in the first build): a face that is no longer flat
+  folds, outward when pulled out and inward when pushed in; a plain drag on a corner sizes the box, and only with a key held that corner moves alone; a pocket cut earlier rides on its face and keeps its shape; bevels keep their width; a round rim shows no points
+  until one is added; pulled through itself is allowed and marked red.
 
 ## Open
 
@@ -126,7 +129,7 @@ What is settled in the code and why, newest last, and what is still open. Change
   picture; more than 128 steps; cuts into shapes that are not recipes.
 - **What a bevel does to a thin wall** (stage 4, with the owner). A seam acts wherever two surfaces are near each other, not only at the edge they make. So a wall between two
   cuts goes away over its whole height when it is thinner than the later cut's bevel (0.6 of its size when round). Ways out: hold the seam back by the
-  thickness of what is between, or let it count only where the two surfaces meet at an angle.
+  thickness of what is between, or let it count only where the two surfaces meet at an angle. [STAGE4.md](STAGE4.md), *Seams*, has a rule for it, tried on a processor with a few made-up shapes.
 - **The view's work for the card** (stage 1, before big scenes). It is one piece a picture, up to about 12 ms on a fast card. New shapes are sorted
   over several pictures and missing until then. 4 ms slices need smaller pieces. The memory for shapes only grows, and is filled anew when it is full.
 - **Programs for the card are made when the window opens** (those of X-ray when it is first on), side by side, while the thread that draws waits. Finished ones are kept in a file of our own (`gpu/src/kept.rs`), as the driver's own store is shared by every program on the PC and stores nothing new when it is full: then each start took a second longer. The file counts only for the same card, driver and build of Orrastra, and only when it is whole. Drivers trust it, so it lies in the person's own folder, as the driver's does. Jobs come when there are enough programs to wait for.
