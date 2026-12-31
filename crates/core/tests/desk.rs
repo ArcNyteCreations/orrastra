@@ -110,6 +110,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("scale", by([2.0, 2.0, 2.0].into())),
         ("rename", args([("label", "Pipe".into())])),
         ("set_object_param", of("Pipe", "rotation_mode", "QUATERNION".into())),
+        ("new_material", args([("stuff", "oak".into())])),
+        (
+            "set_material_param",
+            args([
+                ("material", "Oak".into()),
+                ("param", "principled.roughness".into()),
+                ("value", 0.25.into()),
+            ]),
+        ),
+        ("set_default_material", args([("material", "Oak".into())])),
+        ("give_material", args([])),
+        ("copy_material", args([])),
+        ("give_material", args([("material", "Oak".into())])),
+        ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
         ("set_cursor", args([("location", [0.0, 0.0, 1.0].into())])),
         ("origin_to_cursor", args([])),
@@ -1129,6 +1143,7 @@ fn no_command_takes_long_in_a_huge_scene() {
         }
         edit.scene().set_object(&name, object);
     }
+    edit.scene().take_touched(); // as after every step
     let mut yardstick = Yardstick::new();
     // These change every object there is.
     let every = |id| matches!(id, "hide_others" | "show_all" | "remove_unused");

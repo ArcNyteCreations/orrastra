@@ -339,7 +339,7 @@ pub(super) fn list() -> Vec<Command> {
                     "what",
                     "What",
                     "What to take from the active object",
-                    &["Shape", "Collections"],
+                    &["Shape", "Collections", "Material"],
                 ),
             ],
             refuses: super::TWO,
@@ -349,7 +349,7 @@ pub(super) fn list() -> Vec<Command> {
                 "make_links",
                 "Make Links...",
                 ("Object", 3),
-                "Let what is picked use the shape or the collections of the active object. Each stays in its place",
+                "Let what is picked use the shape, the collections or the material of the active object. Each stays in its place",
                 change(make_links),
             )
         },
@@ -668,6 +668,10 @@ fn make_links(edit: &mut Edit, args: &Args) -> Result<()> {
         .or_else(|| all.last().cloned())
         .ok_or_else(|| anyhow!("Nothing is picked"))?;
     let model = edit.object(&from)?;
+    if args.text("what") == "Material" {
+        let others: Vec<Name> = all.into_iter().filter(|id| *id != from).collect();
+        return super::materials::give(edit, &others, model.material().map(|m| &**m));
+    }
     let mut left: Vec<Name> = vec![];
     for id in all.iter().filter(|id| **id != from) {
         let mut object = edit.object(id)?;

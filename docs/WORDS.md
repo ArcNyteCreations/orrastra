@@ -111,6 +111,11 @@ wrong way costs a reader more than no name at all.
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
+| material, `scene::Material` | What an object is made of and how it looks, a record of the scene that objects share | The stuff alone; a tag of a shape |
+| matter, stuff, `scene::Matter` | A row of our table: steel, oak, with its density and usual look. A material is made of one | |
+| tag | What a shape says a part of it is made of, with the node *Physical Material* | |
+| measure, `nodes::Measure` | How much space and skin a shape has in the world, by what it is made of; one of those is a `Portion` | `view`'s size of things on screen |
+| weight, weigh | Kilograms, worked out from volume and density each time | How much a point follows a bone |
 | handle, `field::Handle` | A point, an edge or a face of a shape that a hand can grab, named by the sides that make it | What a window system gives for a window; a handle of a key's curve |
 | side | One flat or round wall of one solid. In `field` also taken as if it had no end | |
 | anchor, `nodes::Anchor` | What is written down to say *there* on a shape: a handle and a place on it | Where picked text begins, in `ui` |
@@ -206,6 +211,7 @@ wrong way costs a reader more than no name at all.
 | `geometry::Evaluator` | Runs formulas over a few rows at a time |
 | `geometry::Picture`, `Dots` | A picture that a formula reads, and its dots as few bytes as the file had |
 | `judge::Picture`, `Map`, `Score`, `Limits` | A picture as light; how different two look, pixel by pixel; that in three numbers; the most that still counts as the same |
+| `render::Reference` | A render so long that others are held to it, made of two halves with different grain, and how much those differ |
 | `judge::Flicker`, `LightError`, `Stray` | How much a clip changes that its reference does not; how far the light is off; one of the worst pixels |
 | `judge::blind` | Pairs of pictures for a person, who isn't told which is which. The key says it, once all are answered |
 | `nodes::Engine` | Works out what is wanted. `Results` is how it stands with that, `Outcome` with one node |

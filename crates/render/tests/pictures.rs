@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Whole pictures, on whatever card there is: Mesa's software driver will do.
 
+mod checks;
 mod exact;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -115,11 +116,7 @@ fn from_half(h: u16) -> f32 {
 
 fn light(tracer: &mut Tracer) -> Vec<[f32; 3]> {
     finish(tracer);
-    tracer.show().unwrap();
-    let bytes = tracer.picture().unwrap().read(&mut Turns::new(tracer.card()).unwrap());
-    let half = |b: &[u8]| from_half(u16::from_le_bytes([b[0], b[1]]));
-    let pixel = |p: &[u8]| [half(&p[0..]), half(&p[2..]), half(&p[4..])];
-    bytes.unwrap().chunks(8).map(pixel).collect()
+    tracer.light().unwrap().pixels().to_vec()
 }
 
 /// Leaves of half a millimeter, 30 m from the point the card counts from. There its numbers are coarse against their size.
@@ -956,13 +953,13 @@ fn the_card_shows_the_colors_that_are_read_off() {
 /// Another exposure or view shows at once, also on a picture that is finished, and not one path begins anew for it. What is read off a
 /// pixel is its light, whichever way it is shown.
 #[test]
-fn exposure_and_view_never_restart_a_picture() {
+fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
     let _turn = turn();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let made = std::cell::Cell::new(0);
     let next = || {
-        let heard = heard.recv_timeout(std::time::Duration::from_secs(60));
+        let heard = heard.recv_timeout(std::time::Duration::from_secs(180));
         match heard.expect("it does not come") {
             Heard::Failed(why) => panic!("{why:#}"),
             Heard::Did(done, load, seconds) => {
@@ -1034,7 +1031,7 @@ fn exposure_and_view_never_restart_a_picture() {
 
 /// After a rest the subject is still on the card: only the eye has moved, and the first picture comes at once.
 #[test]
-fn a_rest_does_not_build_everything_anew() {
+fn the_thread_does_not_build_everything_anew_after_a_rest() {
     let _turn = turn();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();

@@ -15,6 +15,7 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod materials;
 mod nodes;
 mod objects;
 mod origins;
@@ -146,10 +147,11 @@ impl FromIterator<(Name, Value)> for Args {
     }
 }
 
-/// The inputs that name objects, nodes and collections. A person writes names, everything inside goes by ids.
+/// The inputs that name objects, nodes, collections and materials. A person writes names, everything inside goes by ids.
 pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
 pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
 pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
+pub(crate) const MATERIALS: [&str; 1] = ["material"];
 
 /// An input that says what a command is done to, or what the new thing is called inside, not how it is done.
 pub fn names_things(input: &Setting) -> bool {
@@ -227,7 +229,7 @@ impl Args {
 
     /// The same with ids where names were written, each once.
     fn by_id(mut self, state: &State) -> Result<Args> {
-        for input in OBJECTS.iter().chain(&NODES).chain(&COLLECTIONS) {
+        for input in OBJECTS.iter().chain(&NODES).chain(&COLLECTIONS).chain(&MATERIALS) {
             let one = !["objects", "among", "nodes", "collections"].contains(input);
             let listed = matches!(self.0.get(input), Some(Value::List(_)));
             if one && !listed && self.text(input).is_empty() {
@@ -244,6 +246,7 @@ impl Args {
             let find = match () {
                 () if OBJECTS.contains(input) => find_object,
                 () if NODES.contains(input) => find_node,
+                () if MATERIALS.contains(input) => material,
                 () => collection,
             };
             let mut seen = HashSet::new();
@@ -413,6 +416,23 @@ fn collection(state: &State, name: &Name) -> Result<Name> {
         _ => {
             let all = all.iter().filter_map(|(_, c)| Some(&**c.label()?));
             bail!("There is no collection {name}{}", meant(name, all))
+        }
+    }
+}
+
+/// The material with this id, or this name.
+fn material(state: &State, name: &Name) -> Result<Name> {
+    let all = state.scene.materials();
+    if let Some(id) = all.name(name) {
+        return Ok(id.clone());
+    }
+    let mut called = all.iter().filter(|(_, m)| m.label() == Some(name));
+    match (called.next(), called.next()) {
+        (Some((id, _)), None) => Ok(id.clone()),
+        (Some(_), _) => bail!("Several materials are called {name}. Use the id of the one you mean"),
+        _ => {
+            let all = all.iter().filter_map(|(_, m)| Some(&**m.label()?));
+            bail!("There is no material {name}{}", meant(name, all))
         }
     }
 }
@@ -608,6 +628,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         constraints::list(),
         keys::list(),
         expressions::list(),
+        materials::list(),
         collections::list(),
         hiding::list(),
         nodes::list(),

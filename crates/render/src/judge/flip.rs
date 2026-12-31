@@ -40,6 +40,22 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// What a shortcut may differ by from a long reference. A person who looks for it may still tell them apart, so blind pairs come after.
+    pub const SHORTCUT: Limits = Limits {
+        mean: 0.02,
+        p99: 0.08,
+        worst_tile: 0.04,
+    };
+
+    /// All of them so many times as large.
+    pub fn times(self, by: f32) -> Limits {
+        Limits {
+            mean: self.mean * by,
+            p99: self.p99 * by,
+            worst_tile: self.worst_tile * by,
+        }
+    }
+
     /// What of a score is over, in words. Empty: the same.
     pub fn broken_by(&self, score: &Score) -> Vec<String> {
         let place = format!("the worst tile, at {}, {},", score.at[0], score.at[1]);
