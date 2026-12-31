@@ -229,6 +229,29 @@ impl Deformed {
         }
     }
 
+    /// How many times farther than the value says the surface of a shape in this box may move when it is made thicker: the value is
+    /// for the way that got shortest, and others got longer. Round the middle of a bend that never ends, so this stops somewhere.
+    pub fn slows_in(&self, [low, high]: [P3; 2]) -> f64 {
+        const MANY: usize = 4;
+        let (mut most, mut longer) = (1f64, 1f64);
+        for i in 0..(MANY + 1).pow(3) {
+            let part = [i % (MANY + 1), i / (MANY + 1) % (MANY + 1), i / (MANY + 1).pow(2)];
+            let q: P3 = std::array::from_fn(|k| low[k] + part[k] as f64 / MANY as f64 * (high[k] - low[k]));
+            let grows = self.grows(q);
+            longer = longer.max(grows);
+            most = most.max(self.back(self.there(q), 0.0, &mut |_, _| {})[1] * grows);
+        }
+        if let Deform::Bend { toward, radius, .. } = &self.of {
+            // it gets slower toward the middle, and what is made thicker grows that way
+            let past = 0.25 * (high[*toward] - low[*toward]);
+            let far = (low[*toward] - past - radius)
+                .max(radius - high[*toward] - past)
+                .max(0.0);
+            most = most.max(radius.abs() / far * longer);
+        }
+        most.min(1e3)
+    }
+
     /// From where the places at most `d` away from `p` come: calls `each` with places and how far around them the rest lies.
     /// The first is where `p` itself comes from. Gives the least and the most that distances got longer.
     pub fn back(&self, p: P3, d: f64, each: &mut dyn FnMut(P3, f64)) -> [f64; 2] {
@@ -533,7 +556,7 @@ impl Deformed {
             (q[u] * q[u] + q[v] * q[v]).sqrt()
         };
         match &self.of {
-            Deform::Bend { toward, radius, .. } => ((radius - q[*toward]) / radius).abs(),
+            Deform::Bend { toward, radius, .. } => ((radius - q[*toward]) / radius).abs().max(1.0),
             Deform::Twist { axis, rate } => sheared(rate * across(*axis)),
             Deform::Taper { axis, rate } => sheared(rate * across(*axis)) * (1.0 + rate * q[*axis]).max(1.0),
             Deform::Stretch { along, across, .. } => along.max(*across),
