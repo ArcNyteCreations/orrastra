@@ -17,6 +17,7 @@ mod pace;
 mod paths;
 mod placed;
 mod programs;
+mod recipes;
 mod reference;
 mod renderer;
 mod screen;

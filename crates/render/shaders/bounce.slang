@@ -3,7 +3,7 @@
 // columns of the hit, so they can be two programs with a queue between them whenever that is quicker.
 module bounce;
 import table;
-import field;
+import recipe;
 import random;
 import cost;
 import paths;

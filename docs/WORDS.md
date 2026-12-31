@@ -245,6 +245,11 @@ wrong way costs a reader more than no name at all.
 | `render::Surface` | The same as `Surface` in the shaders, on the processor. `Way`: where a path goes on |
 | in `render/shaders`: `Light`, `Looks`, `Facets`, `Film`, `Grain` | What comes back from one side, with the chance of that way; what a pixel gives out about a surface; its shine, from small facets; a thin film's colors; what is scattered like chalk |
 | in `render/shaders`: chance, `ONLY_WAY` | How likely a way was taken, for each unit of angle; a way that nothing else could have found |
+| `field::Written`, step, unit | A shape as rows of numbers that the card reads; one row; a thousandth of its size, the length everything in it is counted in |
+| cell, list, block | A small cube of a shape's space; the steps that matter in it; 64 cells beside each other, worked out together |
+| in `field/shaders`: `Value`, clear, jump | What a shape's value is at a place, with how far around surely nothing is, and how near it changes at once because something bent meets itself |
+| march | Following a ray through one shape, value by value |
+| `render::trials` | Made-up subjects for tests and for measuring a card |
 | `render::Tracer`, `Quality`, `Limits` | One picture in the making, work by work; what differs between a quick look and a final; how the work is cut up, which changes no bit of it |
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::OnCard` | The renderer works on a card as long as this is there |

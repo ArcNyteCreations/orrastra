@@ -6,7 +6,6 @@ use std::hash::{Hash, Hasher};
 
 use anyhow::Result;
 use orrastra_field::{Cells, Packed, Recipe, V3, add, dot, scale, sub};
-use orrastra_render::{Form, Kind};
 
 use crate::ray::Ray;
 
@@ -138,26 +137,6 @@ impl Body {
     pub fn prepare(&mut self) {
         if let Shape::Recipe(recipe) = &mut self.shape {
             recipe.speed_up(&mut self.packed);
-        }
-    }
-
-    /// The same for the picture engine.
-    pub(crate) fn form(&self) -> Form {
-        let kind = match &self.shape {
-            Shape::Recipe(_) => Kind::Recipe {
-                steps: self.packed.as_slice().into(),
-                many: self.many,
-                cells: self.cells,
-            },
-            Shape::Round(round) => match round.kind {
-                RoundKind::Cone(_) => Kind::Cone(self.packed[0]),
-                RoundKind::Torus(_) => Kind::Torus(self.packed[0]),
-            },
-        };
-        Form {
-            kind,
-            low: self.low,
-            high: self.high,
         }
     }
 

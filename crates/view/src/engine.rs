@@ -5,25 +5,25 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use orrastra_nodes::{Results, Time, Want};
-use orrastra_render::{Object, Rows, Subject, Thing};
+use orrastra_render::{Form, Kind, Object, Rows, Subject, Thing};
 use orrastra_scene::{Material, Matrix, Name, Scene, matter};
 
-use crate::body::Body;
 use crate::materials::{Materials, Of};
-use crate::parts::{self, MM, Parts};
+use crate::parts::{Bodies, Parts, Source};
 
 impl Parts {
-    /// All shapes that are recipes, as the engine knows them, by the light of an even sky, each made of what `scene` says. A
-    /// thing's id is its place in [`Parts::all`]. Geometry, which has levels, is not in it yet.
+    /// All shapes, as the engine knows them, by the light of an even sky, each made of what `scene` says. A thing's id is its place in
+    /// [`Parts::all`]. What the engine has no steps for, such as a smooth surface, is not in it yet, and neither is geometry, which has levels.
     ///
     /// `results` has what [`Parts::looks`] wants. What of the materials can't be drawn as it says comes beside it, in words.
     pub fn subject(&self, scene: &Scene, results: &Results) -> (Subject, Vec<String>) {
-        let (mut forms, mut known) = (vec![], HashMap::<*const Body, u32>::new());
-        let mut things = vec![];
+        let (mut forms, mut things) = (vec![], vec![]);
+        // objects of the same shape share its forms
+        let mut known = HashMap::<*const Bodies, u32>::new();
         let (mut objects, mut materials) = (vec![], Materials::new(results));
         for (id, part) in self.all.iter().enumerate() {
             let object = scene.objects().get(&part.object);
-            let own = object.is_some_and(|o| scene.has_material(o));
+            let named = object.is_some_and(|o| scene.has_material(o));
             let boxes = part.shape.bodies.iter().map(|b| b.bounds);
             let around = boxes.reduce(|[a, b], [c, d]| {
                 [
@@ -33,18 +33,24 @@ impl Parts {
             });
             let [low, high] = around.unwrap_or_default().map(|p| p.map(|x| x as f32));
             objects.push(Object {
-                place: rows(&part.place, [0.0; 3], 1.0),
+                place: std::array::from_fn(|r| {
+                    let [x, y, z] = part.place.turn[r];
+                    [x, y, z, part.place.at[r]]
+                }),
                 low,
                 high,
                 random: chance(&part.object),
                 ..Object::default()
             });
-            for placed in &part.shape.bodies {
-                let parts::Look::Recipe(body, at) = &placed.look else {
-                    continue;
-                };
+            let own = part.shape.forms();
+            let first = *known.entry(Arc::as_ptr(&part.shape)).or_insert_with(|| {
+                forms.extend(own.iter().map(|(form, _)| form.clone()));
+                (forms.len() - own.len()) as u32
+            });
+            for (form, (what, places)) in (first..).zip(own) {
+                let Kind::Recipe(written) = &what.kind;
                 // where the object names none, its shape may say what its parts are of
-                let said = placed.made_of.as_ref().filter(|_| !own);
+                let said = written.made_of.as_ref().filter(|_| !named);
                 let material = match said.and_then(|said| matter(said)) {
                     Some(of) => materials.index(Of::Matter(of.id), || Material::new(of.name, of)),
                     None => {
@@ -53,18 +59,13 @@ impl Parts {
                         materials.index(Of::Scene(id.cloned()), || material.clone())
                     }
                 };
-                let form = *known.entry(Arc::as_ptr(body)).or_insert_with(|| {
-                    forms.push(Arc::new(body.form()));
-                    forms.len() as u32 - 1
-                });
-                let unit = f64::from(body.unit) / MM;
-                things.push(Thing {
+                things.extend(places.iter().map(|own| Thing {
                     form,
-                    place: rows(&part.place, *at, unit),
+                    place: rows(&part.place, own),
                     material,
                     id: id as u32,
                     object: id as u32,
-                });
+                }));
             }
         }
         let subject = Subject {
@@ -93,12 +94,23 @@ impl Parts {
     }
 }
 
-/// From a body's own space to the world.
-fn rows(place: &Matrix, at: [f64; 3], unit: f64) -> Rows {
+impl Bodies {
+    /// What the engine draws of it, and where each part stands in the shape's space.
+    fn forms(&self) -> &[(Arc<Form>, Vec<Rows>)] {
+        self.forms.get_or_init(|| {
+            let Source::Shape(shape) = &self.from else {
+                return vec![];
+            };
+            Form::all_of(shape)
+        })
+    }
+}
+
+/// From a form's own space to the world.
+fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
-        let turn = place.turn[r];
-        let there = place.at[r] + (0..3).map(|k| turn[k] * at[k]).sum::<f64>();
-        [turn[0] * unit, turn[1] * unit, turn[2] * unit, there]
+        let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
+        [on(0), on(1), on(2), on(3) + place.at[r]]
     })
 }
 

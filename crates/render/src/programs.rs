@@ -8,6 +8,8 @@ use orrastra_gpu::{Card, Code, Compute};
 
 use crate::screen::SCREEN;
 
+use crate::recipes;
+
 const QUEUES: Code = orrastra_gpu::code!("queues");
 
 /// How first rays are asked on this card, for pictures without formulas or for all.
@@ -44,7 +46,8 @@ impl<T> Twice<T> {
 
 /// Enough for a picture of one step from the eye.
 pub(crate) struct First {
-    pub sort: Compute,
+    /// For the shapes, see [`crate::recipes::Recipes`].
+    pub sorting: Arc<[Compute; 2]>,
     glance: Twice<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
@@ -60,15 +63,19 @@ pub(crate) struct Rest {
 impl First {
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn new(card: &Arc<Card>, own: bool) -> Result<First> {
-        let [glance, sort, screen] = side_by_side(
+        let [glance, take, cut, screen] = side_by_side(
             card,
-            [(by(card, own, false), "glance"), (QUEUES, "sort"), (SCREEN, "screen")],
+            [
+                (by(card, own, false), "glance"),
+                (recipes::CODE, "take_blocks"),
+                (recipes::CODE, "cut_up"),
+                (SCREEN, "screen"),
+            ],
         )?;
-        let screen = Arc::new(screen);
         Ok(First {
-            sort,
+            sorting: Arc::new([take, cut]),
             glance: Twice([glance.into(), OnceLock::new()]),
-            screen,
+            screen: Arc::new(screen),
         })
     }
 
@@ -105,7 +112,7 @@ impl Rest {
     }
 }
 
-fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Result<[Compute; N]> {
+pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str); N]) -> Result<[Compute; N]> {
     let made: Vec<_> = std::thread::scope(|s| {
         let all = what.map(|(code, name)| s.spawn(move || Compute::new(card, code, name)));
         all.into_iter()

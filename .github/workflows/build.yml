@@ -202,8 +202,10 @@ jobs:
           - part: program  # started, used from outside, and killed
             crates: -p orrastra -p orrastra-mcp
           - part: render
-            crates: -p orrastra-render
+            crates: -p orrastra-render --test pictures
             later: -- --skip the_thread
+          - part: render parts  # everything but the pictures; a new file of tests has to fit one of these names
+            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
           - part: render thread  # each of these makes the engine's programs anew, over a minute on a slow machine
             crates: -p orrastra-render --test pictures
             later: the_thread

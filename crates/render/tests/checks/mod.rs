@@ -6,7 +6,6 @@
 
 use std::path::PathBuf;
 
-use orrastra_field::{Join, Place, Recipe};
 use orrastra_render::judge::{Limits, Picture, flip};
 use orrastra_render::reference;
 
@@ -32,8 +31,8 @@ fn checks() -> [Check; 5] {
         looks,
     };
     [
-        check("yard", trials::yard().unwrap(), 256, 0.5),
-        check("leaves", trials::leaves(300).unwrap(), 256, 0.5),
+        check("yard", trials::yard(), 256, 0.5),
+        check("leaves", trials::leaves(300), 256, 0.5),
         check("scratched", scratched(true), 256, 0.5),
         check("surfaces", surfaces(), 256, 2.0),
         check("room", room(), 128, 2.0),
@@ -137,51 +136,37 @@ fn make_the_references() {
     }
 }
 
-fn subject(recipes: &[Recipe]) -> Subject {
-    let (outside, _) = trials::yard().unwrap();
-    let forms = recipes.iter().map(|r| Arc::new(Form::recipe(r, 12).unwrap().unwrap()));
-    let thing = |i: u32| Thing {
-        form: i,
-        place: upright([0.0; 3], 0.005),
-        material: i,
-        id: i,
-        object: 0,
-    };
-    Subject {
-        forms: forms.collect(),
-        things: (0..recipes.len() as u32).map(thing).collect(),
-        ..outside
-    }
+const UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+/// Each in the middle, and of a material of its own.
+fn subject(shapes: &[Arc<Shape>]) -> Subject {
+    let places: Vec<_> = (0..shapes.len() as u32)
+        .map(|i| (i, upright([0.0; 3], 0.005)))
+        .collect();
+    trials::subject(shapes, &places, trials::NOON)
 }
 
 /// Mostly lit by light that came over its walls: the sun falls in at one side, which is open.
 fn room() -> (Subject, View) {
-    let mut opening = block([380.0, 60.0, 180.0]);
-    opening.place.at = [0.0, -300.0, 0.0];
-    let shell = recipe(&[
-        (block([400.0, 300.0, 200.0]), Join::Add),
-        (block([380.0, 280.0, 180.0]), Join::Cut),
-        (opening, Join::Cut),
-    ]);
-    let mut chest = block([70.0, 70.0, 70.0]);
-    chest.place = Place::on([100.0, 60.0, -110.0], [0.0, 0.0, 1.0], [0.8, 0.6, 0.0]);
+    let opening = put(block([380.0, 60.0, 180.0]), [0.0, -300.0, 0.0], UP, [1.0, 0.0, 0.0]);
+    let shell = cut(
+        block([400.0, 300.0, 200.0]),
+        vec![block([380.0, 280.0, 180.0]), opening],
+    );
+    let chest = put(block([70.0; 3]), [100.0, 60.0, -110.0], UP, [0.8, 0.6, 0.0]);
     let subject = Subject {
         materials: vec![Material::plain([0.5; 3]), Material::plain([0.6, 0.2, 0.1])],
-        ..subject(&[shell, recipe(&[(chest, Join::Add)])])
+        ..subject(&[shell, chest])
     };
     (subject, look([-1.6, -0.9, 0.2], [0.6, 0.6, -0.3], 0.6))
 }
 
 /// Blocks of metal, varnished paint, frosted glass and cloth on a floor of chalk.
 fn surfaces() -> (Subject, View) {
-    let mut floor = block([400.0, 400.0, 5.0]);
-    floor.place.at = [0.0, 0.0, -55.0];
-    let mut recipes = vec![recipe(&[(floor, Join::Add)])];
+    let mut shapes = vec![put(block([400.0, 400.0, 5.0]), [0.0, 0.0, -55.0], UP, [1.0, 0.0, 0.0])];
     for i in 0..4 {
-        let mut stone = block([40.0, 40.0, 50.0]);
-        let at = [i % 2, i / 2].map(|k| 130.0 * k as f32 - 65.0);
-        stone.place = Place::on([at[0], at[1], 0.0], [0.0, 0.0, 1.0], [0.96, 0.28, 0.0]);
-        recipes.push(recipe(&[(stone, Join::Add)]));
+        let [x, y] = [i % 2, i / 2].map(|k| 130.0 * f64::from(k) - 65.0);
+        shapes.push(put(block([40.0, 40.0, 50.0]), [x, y, 0.0], UP, [0.96, 0.28, 0.0]));
     }
     let look_of = |principled| Material::new(Look::Principled(principled));
     let subject = Subject {
@@ -211,16 +196,14 @@ fn surfaces() -> (Subject, View) {
                 ..Default::default()
             }),
         ],
-        ..subject(&recipes)
+        ..subject(&shapes)
     };
     (subject, look([0.7, -2.0, 1.3], [0.0, 0.0, -0.1], 0.45))
 }
 
 /// A plate with a scratch as wide as a pixel, or without it.
 fn scratched(scratch: bool) -> (Subject, View) {
-    let mut cut = block([30.0, 1.6, 2.0]);
-    cut.place = Place::on([0.0, 0.0, 4.0], [0.0, 0.0, 1.0], [0.9, 0.436, 0.0]);
-    let steps = [(block([80.0, 60.0, 4.0]), Join::Add), (cut, Join::Cut)];
-    let plate = recipe(&steps[..1 + usize::from(scratch)]);
+    let line = put(block([30.0, 1.6, 2.0]), [0.0, 0.0, 4.0], UP, [0.9, 0.436, 0.0]);
+    let plate = cut(block([80.0, 60.0, 4.0]), if scratch { vec![line] } else { vec![] });
     (subject(&[plate]), look([0.3, -0.7, 0.6], [0.0; 3], 0.4))
 }
