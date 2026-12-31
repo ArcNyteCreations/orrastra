@@ -738,7 +738,7 @@ fn from_scene(scene: &Scene, things: Option<Vec<Name>>, groups: Option<Vec<Name>
         let all = all.unwrap_or_default();
         all.iter().map(|name| find(&state, name)).collect::<Result<Vec<_>>>()
     };
-    let (mut objects, collections) = (named(things, super::object)?, named(groups, super::collection)?);
+    let (mut objects, collections) = (named(things, super::find_object)?, named(groups, super::collection)?);
     let collections = super::collections::sub(scene, &collections);
     objects.extend(super::collections::members(scene, &collections));
     let mut seen = std::collections::HashSet::new();

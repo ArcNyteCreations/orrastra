@@ -753,7 +753,7 @@ impl Open {
                 ("step", Value::Int(version as i64)),
                 ("after", Value::Int(after as i64)),
                 ("name", Value::Text(step.name.clone())),
-                ("who", if step.who == Who::Script { "script" } else { "person" }.into()),
+                ("who", step.who.word().into()),
                 ("change", Value::Map(change)),
             ]);
             self.changed = true;

@@ -3,6 +3,7 @@
 //! it just as the window does.
 
 mod addons;
+pub mod ai;
 mod camera;
 mod canvas;
 mod clocks;
@@ -69,7 +70,7 @@ pub use performance::{Average, Load, PerformanceLog};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
-pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script};
+pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
 pub use recover::Conflict;
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, search};

@@ -85,7 +85,7 @@ impl Worker {
         let (to, from) = (child.stdin.take(), child.stdout.take().expect("it is piped"));
         let to = Arc::new(Mutex::new(to));
         // From the start on it has no other limit than its own count: a solver would rather go slower than end.
-        let family = family::Whole::of(child, 0).context("The process that simulates can't start")?;
+        let family = family::Whole::of(child, 0, false).context("The process that simulates can't start")?;
         let (text, mine) = (request.write(), to.clone());
         std::thread::spawn(move || {
             if let Some(to) = lock(&mine).as_mut() {

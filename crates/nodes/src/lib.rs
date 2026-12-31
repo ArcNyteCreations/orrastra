@@ -31,7 +31,7 @@ pub use call::{Call, NodeCode, Reads, Sort};
 pub use center::Center;
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
-pub use expressions::{Thing, in_circle, looked_at, try_at};
+pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;

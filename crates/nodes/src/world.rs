@@ -560,7 +560,10 @@ impl Plan {
     }
 
     pub(crate) fn runs(&self) -> Vec<Run> {
-        self.chains.values().map(|chain| chain.run.clone()).collect()
+        // one that was deleted or baked since is still known, for undo
+        let nodes = self.within.scene().nodes();
+        let is_there = |end: &Name| nodes.get(end).is_some_and(|node| node.all().get(BAKED).is_none());
+        self.chains.values().map(|chain| &chain.run).filter(|run| run.parts.iter().all(is_there)).cloned().collect()
     }
 }
 

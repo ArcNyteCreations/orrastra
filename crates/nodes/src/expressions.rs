@@ -146,6 +146,20 @@ pub(crate) fn said(
     })
 }
 
+/// All that the expressions of a node read, straight and through others, and what they look for in vain.
+pub fn read_by(scene: &Scene, id: &Name, node: &Node) -> Vec<User> {
+    let mut reads = vec![];
+    if let Some(says) = node.all().map("expr") {
+        let sums = kept(scene);
+        let mut sums = lock(&sums);
+        for (channel, text) in says.iter() {
+            let place = sums.place(scene, &User::Node(id.clone()), channel, text.text());
+            sums.reads(place, &mut reads);
+        }
+    }
+    reads
+}
+
 /// What a channel would be with this expression, or why that gives nothing, so that it would be as it is without.
 pub fn try_at(scene: &Scene, user: &User, channel: &str, text: &str, time: Time) -> Result<f64> {
     let thing = thing_of(scene, user).context("It is gone")?;

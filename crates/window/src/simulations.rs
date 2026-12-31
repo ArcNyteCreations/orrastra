@@ -88,7 +88,8 @@ fn frames(all: &[[i64; 2]]) -> String {
     let one = |[from, to]: &[i64; 2]| if from == to { format!("{from}") } else { format!("{from} to {to}") };
     let more = if all.len() > 3 { " and more" } else { "" };
     let all: Vec<String> = all.iter().take(3).map(one).collect();
-    format!("frames {}{more}", all.join(", "))
+    let word = if all.len() == 1 && !all[0].contains(' ') { "frame" } else { "frames" };
+    format!("{word} {}{more}", all.join(", "))
 }
 
 impl Inside {

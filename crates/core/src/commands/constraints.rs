@@ -290,7 +290,7 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     );
     let target = match args.text("to") {
         "" => edit.state.picked.iter().rev().find(|p| **p != id).cloned(),
-        to => Some(super::object(&edit.state, &to.into())?),
+        to => Some(super::find_object(&edit.state, &to.into())?),
     };
     let target = target.filter(|_| kind.setting("target").is_some());
     if let Some(target) = &target {
@@ -361,7 +361,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, constraint: &str, setting: &str, v
         match name {
             "" => drop(one.0.take("target")),
             name => {
-                let target = super::object(&edit.state, &name.into())?;
+                let target = super::find_object(&edit.state, &name.into())?;
                 parents::apart(edit, id, &target, "go by")?;
                 one.0.set("target", Value::Text(target));
                 if kind.id == "child_of" {

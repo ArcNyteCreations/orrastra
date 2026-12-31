@@ -548,7 +548,7 @@ impl Manager {
             return !seen.iter().any(|other| other.same_way(run));
         }
         let own = run.id().split('/').next().unwrap_or_default();
-        self.desk.now().scene.nodes().get(own).is_none()
+        self.desk.now().scene.nodes().get(own).is_none_or(|node| node.all().get(BAKED).is_some())
     }
 
     fn go_on(&mut self) {

@@ -422,6 +422,7 @@ impl Inside {
             let r = right.cut_right(36.0).center(32.0, 32.0);
             self.tool_button(ui, r, id, icon);
         }
+        self.ai_mark(ui, &mut right);
 
         let names: Vec<String> = self.layout.spaces.iter().map(|s| s.name.clone()).collect();
         let wide: Vec<f32> = names
@@ -583,7 +584,7 @@ impl Inside {
             };
             self.busy_mark(ui, &mut left, &more, t::WARNING);
         }
-        for (addon, run) in self.running() {
+        for (whose, run) in self.running() {
             busy = true;
             let much = match run.progress {
                 Some([at, of]) if of > 0.0 => format!("  {:.0} %", (at / of * 100.0).clamp(0.0, 100.0).floor()),
@@ -591,9 +592,9 @@ impl Inside {
             };
             let text = format!("{}{much}  {}  {}", run.name, time(run.since.elapsed()), run.text);
             self.busy_mark(ui, &mut left, text.trim(), t::CYAN);
-            let (me, tip) = (Id::of(("stop script", &addon)), format!("Stop {}", run.name));
+            let (me, tip) = (Id::of(("stop script", &whose)), format!("Stop {}", run.name));
             if ui.tool(me, left.left(28.0).center(26.0, 26.0), "cancel", &tip, false, None) {
-                self.stop_running(addon.as_deref());
+                self.stop_running(&whose);
             }
             left.left(10.0);
         }
