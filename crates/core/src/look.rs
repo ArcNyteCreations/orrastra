@@ -5,9 +5,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use orrastra_field::HandleKind;
 use orrastra_scene::{Map, Name, Value};
 
-use crate::{Camera, Handling, Pivot, PreferenceChange, Preferences, Tool};
+use crate::{Camera, Handling, Pivot, PreferenceChange, Preferences};
 
 /// What a panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,8 +117,10 @@ pub struct Look {
     /// The view the mouse is in, or was in last. Keys and menus go to it.
     pub at: usize,
     pub navigation: Navigation,
-    /// The tool the hand holds: what a drag in a view does. None picks.
-    pub tool: Option<Tool>,
+    /// The tool the hand holds, by its command or [`crate::SHAPE`]: what a drag in a view does. None picks.
+    pub tool: Option<&'static str>,
+    /// With Shape only these light up. None: points, edges and faces.
+    pub only: Option<HandleKind>,
     pub handling: Handling,
     /// The next drag draws this, wherever it begins.
     pub outline: Option<Outline>,
@@ -181,6 +184,8 @@ pub enum Opens {
     /// The Add menu, under the mouse.
     Add,
     ViewPie,
+    /// The ring with what can be added, round the mouse.
+    AddRing,
     /// The first of the menus at the top, to go on with the arrow keys.
     Menus,
     /// Puts what a report of a mistake needs on the clipboard.
@@ -526,6 +531,7 @@ impl Default for Look {
             at: 0,
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
+            only: None,
             handling: Handling::default(),
             outline: None,
             wholly: false,

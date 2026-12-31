@@ -10,6 +10,7 @@ mod cameras;
 mod dragging;
 mod files;
 mod form;
+mod grab;
 mod layout;
 mod list;
 mod memory;
@@ -29,6 +30,7 @@ mod search;
 mod side;
 mod sight;
 mod simulations;
+mod strip;
 mod thumbnail;
 mod time;
 mod view;
@@ -41,8 +43,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Tool, Urgency,
-    Ways, Where, adding, command, commands, plain_name,
+    Adding, Args, Ask, Command, Desk, Editor, Job, Look, Navigation, Preferences, Run, Speeds, State, Urgency, Ways,
+    Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, Value};
@@ -206,6 +208,10 @@ struct Inside {
     /// The tool that runs in the view.
     drag: Option<dragging::Running>,
     picking: picking::Picking,
+    grab: grab::Grab,
+    strips: strip::Strips,
+    /// What can be added, round the mouse.
+    ring: orrastra_tools::Ring,
     /// The keys and buttons that were down last, and when.
     pressed: (String, f64),
     view_area: Rect,
@@ -252,7 +258,7 @@ struct Inside {
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
     /// A tool that begins once the one before it is taken back.
-    next: Option<Tool>,
+    next: Option<&'static str>,
     /// The list of undo steps is on screen.
     listing: bool,
     memory: Memory,
@@ -511,6 +517,21 @@ impl Window {
                 on: None,
                 drag: None,
                 picking: picking::Picking::default(),
+                grab: grab::Grab::default(),
+                strips: strip::Strips::default(),
+                ring: orrastra_tools::Ring {
+                    places: [
+                        Some("add_cube"),
+                        Some("add_cylinder"),
+                        Some("add_sphere"),
+                        Some("add_cone"),
+                        Some("add_torus"),
+                        Some("add_capsule"),
+                        Some("add_empty"),
+                        None,
+                    ],
+                    last: vec![],
+                },
                 pressed: (String::new(), 0.0),
                 view_area: Rect::default(),
                 drawn: vec![],
@@ -1153,11 +1174,11 @@ impl Inside {
             _ => command,
         };
         self.on = objects;
+        if self.ring.places.contains(&Some(command.id)) || matches!(command.menu, Some(("Add", 0 | 1))) {
+            self.ring.used(command.id);
+        }
         match (command.id, command.run) {
-            ("move", _) => self.begin_tool(ui, Tool::Move, None),
-            ("rotate", _) => self.begin_tool(ui, Tool::Rotate, None),
-            ("scale", _) => self.begin_tool(ui, Tool::Scale, None),
-            ("duplicate" | "duplicate_linked", _) => self.begin_copy(ui, command.id),
+            (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
@@ -1181,10 +1202,7 @@ impl Inside {
                 self.desk.prefer(self.look.navigation.changes(&before));
                 ui.again(0.0);
             }
-            ("adjust_last", _) => {
-                self.form = Form::of_last(&self.now);
-                ui.again(0.0);
-            }
+            ("adjust_last", _) => self.strip_at_mouse(ui),
             ("bookmark_nodes", _) => {
                 self.in_one(ui, Editor::Nodes, |all, ui| {
                     all.keep_place(ui);
@@ -1278,8 +1296,12 @@ impl Inside {
             Some((_, Editor::View)) => Where::View,
             _ => Where::Anywhere,
         };
+        self.shape_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
         for &command in commands() {
+            if command.id == "tool_shape" {
+                continue; // it can be held
+            }
             // The view's keys also work where nothing else wants them.
             let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
             let here = here && (!self.on_page() || stays(command));

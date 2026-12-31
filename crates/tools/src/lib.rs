@@ -8,9 +8,11 @@ mod held;
 mod ring;
 mod strip;
 
-use orrastra_core::Command;
+use std::sync::{Arc, LazyLock};
 
-pub use drag::{Drag, End, Guide, Hold, Input, Told};
+use orrastra_core::{Command, command};
+
+pub use drag::{Drag, End, Guide, Hold, Input, Lock, Told};
 pub use held::{Held, Let};
 pub use ring::Ring;
 pub use strip::{Control, Of, Strip, Turned};
@@ -27,6 +29,8 @@ pub struct Tool {
     /// Settings that are remembered for the next time. Never a length that the hand gave, a mirror or a pattern: these would
     /// come as a surprise.
     pub keeps: Vec<&'static str>,
+    /// What it makes is made at once and stays when the tool is given up, where it was made.
+    pub leaves: bool,
 }
 
 /// A setting that the hand moves.
@@ -51,6 +55,12 @@ pub enum Follows {
     Around,
     /// Meters away from the held place, as they look there.
     Away,
+    /// Three numbers, with the hand wherever it goes or along locked axes.
+    Place,
+    /// Degrees about three axes, of which one counts: the locked one, or that which points most toward the person.
+    Turn,
+    /// How many times the size along the three held axes.
+    Times,
     /// The mouse wheel, by the step of the setting. The pointer doesn't move it.
     Wheel,
 }
@@ -58,6 +68,42 @@ pub enum Follows {
 impl Follows {
     /// How many numbers the setting has.
     fn many(self) -> usize {
-        if self == Follows::Across { 2 } else { 1 }
+        match self {
+            Follows::Place | Follows::Turn | Follows::Times => 3,
+            Follows::Across => 2,
+            _ => 1,
+        }
     }
+}
+
+/// Every tool there is, in the order they are shown.
+static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
+    let of_objects = |id: &str, follows: Follows, from: f64| Tool {
+        command: command(id).expect("it is in the list"),
+        numbers: vec![Number {
+            input: "by",
+            follows,
+            from,
+        }],
+        keys: vec![],
+        keeps: vec![],
+        leaves: false,
+    };
+    let copies = |id: &str| Tool {
+        leaves: true,
+        ..of_objects(id, Follows::Place, 0.0)
+    };
+    let all = [
+        of_objects("move", Follows::Place, 0.0),
+        of_objects("rotate", Follows::Turn, 0.0),
+        of_objects("scale", Follows::Times, 1.0),
+        copies("duplicate"),
+        copies("duplicate_linked"),
+    ];
+    all.map(Arc::new).into()
+});
+
+/// The tool that gives this command, if a hand can use it.
+pub fn tool(id: &str) -> Option<Arc<Tool>> {
+    TOOLS.iter().find(|t| t.command.id == id).cloned()
 }

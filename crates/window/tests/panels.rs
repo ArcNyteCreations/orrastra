@@ -243,6 +243,7 @@ fn pinned_settings_stay() {
     desk.run("add_cylinder", []);
     s.until(|n| n.scene.objects().len() == 2);
     let cylinder = s.now().picked[0].clone();
+    s.click_on("Close until something else is done"); // the strip shows the same settings
     assert!(s.find("Radius").is_some() && s.find("Height").is_none());
     // it changes only what it shows, however many are picked
     desk.run("select_all", []);
@@ -278,6 +279,7 @@ fn two_views_of_different_size_each_look_right() {
     let mut s = Stage::new();
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
+    s.click_on("Close until something else is done"); // the strip is over one view only
     let view = place(&s, "3D View");
     s.go(view.middle());
     search(&mut s, "split side by side");

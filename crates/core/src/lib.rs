@@ -78,7 +78,7 @@ pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
-pub use tools::{Drag, Handling, Hold, Lock, Pivot, Pointer, Tool, round_to};
+pub use tools::{Handling, Pivot, Pointer, SHAPE, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};

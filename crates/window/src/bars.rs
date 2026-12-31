@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use orrastra_core::{
-    Command, Editor, Look, Opens, Pivot, Run, Shading, Tool, Ways, command, commands, of_lights, plain_name,
+    Command, Editor, Look, Opens, Pivot, Run, SHAPE, Shading, Ways, command, commands, of_lights, plain_name,
 };
+use orrastra_field::HandleKind;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
 
@@ -26,6 +27,7 @@ fn icon(name: &str) -> &'static str {
         "rotate" => "con_rotlike",
         "scale" => "con_sizelike",
         "select" => "restrict_select_off",
+        "vertexsel" => "vertexsel",
         "cut" => "select_subtract",
         "join" => "select_extend",
         _ => "info",
@@ -39,9 +41,13 @@ fn is_on(look: &Look, id: &str) -> Option<bool> {
         "toggle_script_names" => look.script_names,
         "toggle_meter" => look.meter,
         "tool_select" => look.tool.is_none(),
-        "tool_move" => look.tool == Some(Tool::Move),
-        "tool_rotate" => look.tool == Some(Tool::Rotate),
-        "tool_scale" => look.tool == Some(Tool::Scale),
+        "tool_move" => look.tool == Some("move"),
+        "tool_rotate" => look.tool == Some("rotate"),
+        "tool_scale" => look.tool == Some("scale"),
+        "tool_shape" => look.tool == Some(SHAPE),
+        "shape_points" => look.only == Some(HandleKind::Point),
+        "shape_edges" => look.only == Some(HandleKind::Edge),
+        "shape_faces" => look.only == Some(HandleKind::Face),
         "toggle_local" => look.handling.local,
         "pivot_median" => look.handling.pivot == Pivot::Median,
         "pivot_active" => look.handling.pivot == Pivot::Active,
@@ -322,7 +328,8 @@ impl Inside {
 
     /// The menus that open where the mouse is.
     pub fn menus_at_mouse(&mut self, ui: &mut Ui) {
-        let [add, favorites, object, pie] = ["add here", "favorites", "object menu", "view pie"].map(Id::of);
+        let [add, favorites, object, pie, ring] =
+            ["add here", "favorites", "object menu", "view pie", "add ring"].map(Id::of);
         if let Some(what) = self.look.opens.take() {
             let whole = Rect::default();
             match what {
@@ -333,6 +340,7 @@ impl Inside {
                 Opens::Report => self.copy_report(ui),
                 Opens::Add => ui.open_at_mouse(add),
                 Opens::ViewPie => ui.open_at_mouse(pie),
+                Opens::AddRing => ui.open_at_mouse(ring),
                 Opens::Menus => {}
                 Opens::Favorites if self.chosen.favorites().is_empty() => {
                     let how = "Right-click any tool or line of a menu to put it into your Quick Favorites";
@@ -386,8 +394,30 @@ impl Inside {
                 ..Item::default()
             })
             .collect();
-        if let Some(i) = ui.pie(pie, &items) {
+        if let Some(i) = ui.pie(pie, &items, &[]) {
             self.go(ui, sides[i].id);
+        }
+        if ui.is_open(ring) {
+            self.ring(ui, ring);
+        }
+    }
+
+    /// The ring: eight commands that keep their places, and below them what was used last.
+    fn ring(&mut self, ui: &mut Ui, id: Id) {
+        // where a pie has the places of a ring, which begin at the top and go round to the right
+        const PLACES: [usize; 8] = [6, 2, 4, 0, 7, 1, 5, 3];
+        let item = |c: &Option<&'static Command>| Item {
+            text: c.map_or("", |c| c.name),
+            off: c.is_none().then_some("Nothing is here"),
+            ..Item::default()
+        };
+        let places = PLACES.map(|i| self.ring.places[i].and_then(command));
+        let last: Vec<_> = self.ring.last.iter().map(|id| command(id)).collect();
+        let [around, below] = [&places[..], &last[..]].map(|all| all.iter().map(item).collect::<Vec<_>>());
+        if let Some(i) = ui.pie(id, &around, &below)
+            && let Some(Some(command)) = places.iter().chain(&last).nth(i)
+        {
+            self.go(ui, command.id);
         }
     }
 
@@ -585,6 +615,7 @@ impl Inside {
         left.left(8.0);
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
+        let picking = picking.or_else(|| self.grab_says());
         if let Some([value, keys]) = self.tool_says().or(picking) {
             let w = ui.label(left, &value, Face::Strong, t::BODY, t::VALUE);
             left.left(if value.is_empty() { 0.0 } else { w + 20.0 });
