@@ -580,6 +580,10 @@ impl Ahead {
 
 *A person can* move, turn and size with handles in the view, put the 3D cursor or a work plane on any face, and snap any tool to any point, edge, middle, face or center.
 
+Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The names in the table became `tools/snap.rs` and `tools/gizmo.rs`, and the plane needed no part of its own.
+
+*Left of it:* dropping things to the floor or onto what is below them; putting each thing on the surface behind it; a work plane halfway between two faces, or square to one along an edge; the view flat onto the work plane; snapped points laid down onto the work plane; the places where edges cross a mirror or a cut through the view. *With piece 3,* because they are about drawing: the plane shown before the press, turned to the solid that made the face (`axes_of` in `window/snapping.rs` has both ways), its own dots and grid, distances to the edges. A new tool snaps as soon as it is in `TOOLS`: its numbers say how it lands.
+
 *Passes if* every tool of the program snaps through the one part (a test lists them); the dot shown is where the thing lands, to the last digit, on turned and unevenly sized objects; an axis lock and a snap together keep the axis; Shift, Ctrl and both work in every drag; Escape gives everything back.
 
 ### 3. The cutter

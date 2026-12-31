@@ -2,18 +2,23 @@
 //! The hand and the keys while a tool runs in the 3D view. This is the same for all tools: what each one does with its numbers is
 //! in [`Drag`].
 
-use orrastra_core::{Camera, command};
-use orrastra_scene::{Map, Name, Units, Value};
-use orrastra_tools::{Drag, End, Follows, Guide, Hold, Input, Lock, tool};
-use orrastra_ui::{Button, Cursor, Entry, Face, Rect, Ui, Unit, reckon, rect, theme as t};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use orrastra_core::{Axes, Camera, Pointer, Targets, command};
+use orrastra_scene::{Map, Name, Units, Value, flipped};
+use orrastra_tools::{Around, Drag, End, Follows, Guide, Hold, Input, Lock, Tool, tool};
+use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
+use orrastra_view::Parts;
 
 use crate::Inside;
-use crate::overlays::{X, Y, Z, line_on_screen};
+use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::side::shown_unit;
+use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
 use crate::strip::line_beside;
 use crate::view::pointer;
 
-const AXES: [&str; 3] = ["X", "Y", "Z"];
+const LETTERS: [&str; 3] = ["X", "Y", "Z"];
 
 /// What works on whole objects, and can go on with one another.
 const OF_OBJECTS: [&str; 3] = ["move", "rotate", "scale"];
@@ -21,6 +26,8 @@ const OF_OBJECTS: [&str; 3] = ["move", "rotate", "scale"];
 /// A tool that runs.
 pub(crate) struct Running {
     pub drag: Drag,
+    /// Those it began with.
+    axes: Axes,
     /// Whether the mouse was in the view yet. From a button it comes from outside, and the drag starts where it comes in.
     pub inside: bool,
     /// Where the view looked from when the tool went on last, and where it was in the window.
@@ -28,6 +35,31 @@ pub(crate) struct Running {
     /// Began with a button held down: it ends when that is let go of.
     pressed: bool,
     typing: Typing,
+    /// What it works on, with all it holds.
+    held: Arc<HashSet<Name>>,
+    /// The next click says which place lands, or what it turns about.
+    chooses: Option<Chooses>,
+    /// It is done, but what lies under the pointer isn't known yet: from there and since then.
+    waits: Option<Waits>,
+    /// Where the mouse went down on an arrow or a ring. Let go of there, a number can be typed for it.
+    taken: Option<[f32; 2]>,
+    /// The hand doesn't move it: it hasn't gone far enough yet, or the number is typed.
+    still: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chooses {
+    Base,
+    Pivot,
+}
+
+#[derive(Clone, Copy)]
+struct Waits {
+    /// Enter ends it. A click goes on to the next number, if there is one.
+    ends: bool,
+    mouse: [f32; 2],
+    pointer: Pointer,
+    since: f64,
 }
 
 /// Numbers typed while a tool runs, one for each place in [`Drag::slots`].
@@ -145,11 +177,27 @@ impl Inside {
     /// Starts a tool on what is picked, as G, R and S do. It changes nothing until the mouse moves or a number is typed; one that
     /// copies does so at once. With `pressed` the mouse went down there, and it runs until that is let go of.
     pub(crate) fn begin_tool(&mut self, ui: &mut Ui, id: &str, pressed: Option<[f32; 2]>) {
+        self.begin(ui, id, pressed, None);
+    }
+
+    /// The same with the mouse gone down on an arrow or a ring: along that axis, or about the line of sight.
+    pub(crate) fn begin_with(&mut self, ui: &mut Ui, id: &str, pressed: [f32; 2], (lock, by_view): (Lock, bool)) {
+        let axes = self.look.handling.axes;
+        if by_view {
+            self.look.handling.axes = Axes::View;
+        }
+        self.begin(ui, id, Some(pressed), Some(lock));
+        self.look.handling.axes = axes;
+    }
+
+    fn begin(&mut self, ui: &mut Ui, id: &str, pressed: Option<[f32; 2]>, lock: Option<Lock>) {
         let Some(tool) = tool(id) else { return };
-        let Some(hold) = Hold::of_objects(&self.now, self.time(), &self.in_reach(), self.look.handling) else {
+        let objects: Arc<[Name]> = self.in_reach().into();
+        let Some(hold) = self.hold_of(objects.clone(), &tool)() else {
             self.desk.tell("Nothing is picked", true);
             return;
         };
+        self.forget_snaps();
         let here = self.view_is_here();
         let from = pressed.or(ui.mouse().filter(|m| here && self.view_area.has(*m)));
         let number = (1 << 62) + ui.drag;
@@ -160,12 +208,21 @@ impl Inside {
         if let Some(ask) = drag.first() {
             self.desk.ask(ask);
         }
+        if let Some(lock) = lock.filter(|l| *l != Lock::Free) {
+            drag.take(Input::Lock(lock), &camera);
+        }
         self.drag = Some(Running {
             drag,
+            axes: self.look.handling.axes,
             inside: from.is_some(),
             seen: None,
             pressed: pressed.is_some(),
             typing: Typing::default(),
+            held: Arc::new(objects.iter().cloned().collect()),
+            chooses: None,
+            waits: None,
+            taken: lock.and(pressed),
+            still: lock.is_some(),
         });
         self.picking.hover = None;
         ui.focus = None; // the keys are for the tool now, not for the button that Tab went to
@@ -175,15 +232,97 @@ impl Inside {
         }
     }
 
+    /// What a tool takes hold of: these objects, by the axes and the pivot that are chosen. Of thousands it takes long to work out.
+    pub(crate) fn hold_of(
+        &self,
+        objects: Arc<[Name]>,
+        tool: &Arc<Tool>,
+    ) -> impl FnOnce() -> Option<Hold> + Send + 'static {
+        /// Of more objects not every corner is asked whether it is the nearest.
+        const CORNERS: usize = 200;
+        let parts = self.parts.get();
+        let around = Around {
+            view: flipped(&self.look.view().camera.axes()),
+            normal: self.normal_of(&parts),
+            pivot: self.look.pivot_at,
+            ..Around::default()
+        };
+        let (now, time, tool, handling) = (self.now.clone(), self.time(), tool.clone(), self.look.handling);
+        move || {
+            let mine = || {
+                let place = |id| parts.all.get(*parts.places.get(id)? as usize);
+                objects.iter().filter_map(place)
+            };
+            let around = Around {
+                bounds: Parts::bounds(mine()).map(|(low, high)| [low, high]),
+                corners: mine().take(CORNERS).flat_map(|p| p.corners()).collect(),
+                ..around
+            };
+            Hold::of_objects(&now, time, &objects, &tool, handling, around)
+        }
+    }
+
+    /// What the tool could land on under the pointer is told to it. False while that is still being found out.
+    fn land(&mut self, ui: &Ui, run: &mut Running, parts: &Parts, view: Rect, mouse: [f32; 2]) -> bool {
+        let camera = self.look.view().camera;
+        let seeks = match (run.chooses, run.drag.seeks()) {
+            (Some(chooses), _) => Seeks {
+                to: Targets::ALL,
+                from: None,
+                held: run.held.clone(),
+                among: match chooses {
+                    Chooses::Base => Among::Held,
+                    Chooses::Pivot => Among::All,
+                },
+            },
+            (None, Some((to, from))) => Seeks {
+                to,
+                from: Some(from),
+                held: run.held.clone(),
+                among: Among::Others,
+            },
+            (None, None) => {
+                self.told(run, Input::Snap(None), &camera);
+                return true;
+            }
+        };
+        let (landing, fresh) = self.seek(self.spot(ui, view, mouse, parts), seeks);
+        self.told(run, Input::Snap(landing), &camera);
+        fresh
+    }
+
+    /// The click that says which place of the thing lands, or what it turns about. The tool goes on from here.
+    fn choose_on(&mut self, run: &mut Running, chooses: Chooses, here: Pointer) {
+        let camera = self.look.view().camera;
+        let Some(at) = run.drag.near() else {
+            self.desk.note(match chooses {
+                Chooses::Base => "Click a corner, an edge or a middle of what the tool holds",
+                Chooses::Pivot => "There is nothing here to turn about",
+            });
+            return;
+        };
+        run.chooses = None;
+        self.forget_snaps();
+        let input = match chooses {
+            Chooses::Base => Input::Base(at),
+            Chooses::Pivot => Input::About(at),
+        };
+        self.told(run, input, &camera);
+        self.told(run, Input::Here(here), &camera);
+    }
+
     /// Does what the hand and the keys tell the tool that runs. Without a `view` this is another window: a tool can be asked for
     /// there, and the keyboard stays with it until the mouse is pressed in the view.
-    pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Option<Rect>) {
+    pub(crate) fn run_tool(&mut self, ui: &mut Ui, view: Option<(Rect, &Parts)>) {
         let Some(mut run) = self.drag.take() else { return };
+        let (view, parts) = view.unzip();
         ui.keys
             .retain(|k| !k.again || ["Left", "Right", "Up", "Down", "Backspace"].contains(&&*k.key));
         let camera = self.look.view().camera;
-        let mouse = view.and_then(|view| Some((view, ui.mouse()?)));
-        let here = mouse.map(|(view, m)| pointer(ui, view, m));
+        // where it was let go of, for as long as it waits for what is there
+        let stays = run.waits;
+        let mouse = view.and_then(|view| Some((view, stays.map(|w| w.mouse).or(ui.mouse())?)));
+        let here = mouse.map(|(view, m)| stays.map_or_else(|| pointer(ui, view, m), |w| w.pointer));
         if let (Some((view, _)), Some(to)) = (mouse, here) {
             let was = run.seen.replace((camera, view));
             if let Some((was, place)) = was.filter(|was| run.inside && *was != (camera, view)) {
@@ -200,6 +339,7 @@ impl Inside {
         if ui.key("Escape") || ui.pressed(Button::Right) || ui.away && view.is_some() {
             return self.end(ui, run, Input::GiveUp);
         }
+        self.snap_keys(ui, &mut run, here.unwrap_or_default());
         if ui.key("Ctrl+Z") {
             run.typing = Typing::default();
             if self.told(&mut run, Input::Back, &camera) {
@@ -216,7 +356,7 @@ impl Inside {
             }
         }
         if !run.typing.sums() {
-            for (i, axis) in AXES.into_iter().enumerate() {
+            for (i, axis) in LETTERS.into_iter().enumerate() {
                 for (key, lock) in [
                     (axis.to_owned(), Lock::Axis(i)),
                     (format!("Shift+{axis}"), Lock::Plane(i)),
@@ -249,19 +389,70 @@ impl Inside {
                 self.told(&mut run, Input::Typed(i, value), &camera);
             }
         }
-        if let Some(to) = here.filter(|_| run.inside) {
+        if let (Some(from), Some((_, m)), true) = (run.taken, mouse, run.still && run.pressed) {
+            let far = (m[0] - from[0]).abs().max((m[1] - from[1]).abs());
+            run.still = far <= self.look.navigation.drags;
+            if ui.held(Button::Left) || view.is_none() {
+            } else if run.still {
+                run.pressed = false;
+                self.drag = Some(run);
+                return ui.again(0.0);
+            }
+        }
+        // while a place on it is chosen it stands where it was
+        let goes = run.inside && !run.still;
+        if let Some(to) = here.filter(|_| goes && run.chooses.is_none()) {
             self.told(&mut run, Input::Pointer(to), &camera);
+        }
+        let mut fresh = true;
+        if let (Some((view, mouse)), Some(parts)) = (mouse.filter(|_| goes || run.chooses.is_some()), parts) {
+            fresh = self.land(ui, &mut run, parts, view, mouse);
+        }
+        if let (Some(chooses), Some(here)) = (run.chooses, here) {
+            if ui.pressed(Button::Left) || ui.key("Return") || run.waits.is_some() {
+                let waits = run.waits.get_or_insert(Waits {
+                    ends: false,
+                    mouse: mouse.map(|m| m.1).unwrap_or_default(),
+                    pointer: here,
+                    since: ui.input.time,
+                });
+                if fresh || ui.input.time - waits.since > WAITS {
+                    run.waits = None;
+                    self.choose_on(&mut run, chooses, here);
+                }
+            }
+            ui.asks.cursor = Cursor::Hand;
+            ui.again(0.0);
+            self.drag = Some(run);
+            return;
         }
         let next = !run.pressed && ui.pressed(Button::Left);
         let let_go = run.pressed && view.is_some() && !ui.held(Button::Left);
-        if next || let_go || ui.key("Return") {
+        let enter = ui.key("Return");
+        if !fresh
+            && stays.is_none()
+            && (next || let_go || enter)
+            && let (Some((_, mouse)), Some(pointer)) = (mouse, here)
+        {
+            run.waits = Some(Waits {
+                ends: enter,
+                mouse,
+                pointer,
+                since: ui.input.time,
+            });
+        }
+        let waited = run.waits.filter(|w| fresh || ui.input.time - w.since > WAITS);
+        if waited.is_some() {
+            run.waits = None;
+        }
+        let ends = enter || waited.is_some_and(|w| w.ends);
+        if run.waits.is_none() && (next || let_go || enter || waited.is_some()) {
             let slots = run.drag.slots();
             let nonsense = run.typing.all.iter().zip(&slots).find(|(n, (i, _))| {
                 !n.text.is_empty() && n.read(&shown_unit(&self.units, unit_of(&run.drag, *i))).is_none()
             });
             let Some((number, _)) = nonsense.filter(|_| !run.pressed) else {
-                let last = !next && !let_go;
-                if last || run.drag.is_last() {
+                if ends || run.drag.is_last() {
                     return self.end(ui, run, Input::Keep);
                 }
                 self.told(&mut run, Input::Next, &camera);
@@ -273,8 +464,8 @@ impl Inside {
                 .tell(&format!("\"{}\" is not a number that fits here", number.shown()), true);
         }
         if view.is_some() {
-            ui.asks.cursor = Cursor::Grab;
-            ui.asks.endless = run.inside;
+            ui.asks.cursor = if run.still { Cursor::Hand } else { Cursor::Grab };
+            ui.asks.endless = run.inside && !run.still;
             ui.again(0.0);
         }
         self.drag = Some(run);
@@ -300,8 +491,48 @@ impl Inside {
         told.end.is_some()
     }
 
+    /// The keys that say what lands, and how a turn goes. Only while no number is typed: some are letters of units.
+    fn snap_keys(&mut self, ui: &mut Ui, run: &mut Running, here: Pointer) {
+        if !run.typing.is_empty() || run.waits.is_some() {
+            return;
+        }
+        let camera = self.look.view().camera;
+        let of_objects = OF_OBJECTS.contains(&run.drag.tool().command.id) || run.drag.tool().leaves;
+        let turns = run
+            .drag
+            .tool()
+            .numbers
+            .iter()
+            .any(|n| matches!(n.follows, Follows::Turn | Follows::Times));
+        for (key, chooses, can) in [
+            ("B", Chooses::Base, of_objects),
+            ("V", Chooses::Pivot, of_objects && turns),
+        ] {
+            if can && ui.key(key) {
+                if run.chooses.take() == Some(chooses) {
+                    self.told(run, Input::Rest(false), &camera);
+                    self.told(run, Input::Here(here), &camera);
+                } else {
+                    self.told(run, Input::Rest(true), &camera);
+                    run.chooses = Some(chooses);
+                }
+                self.forget_snaps();
+            }
+        }
+        if run.chooses.is_none() {
+            if run.drag.seeks().is_some() && ui.key("A") {
+                self.told(run, Input::Add, &camera);
+            }
+            let again = command("rotate").map_or("", |c| self.chosen.key(c));
+            if run.drag.tool().command.id == "rotate" && !again.is_empty() && ui.key(again) {
+                self.told(run, Input::Ball, &camera);
+            }
+        }
+    }
+
     fn end(&mut self, ui: &mut Ui, mut run: Running, how: Input) {
         self.told(&mut run, how, &self.look.view().camera);
+        self.forget_snaps();
         ui.again(0.0);
     }
 
@@ -311,6 +542,30 @@ impl Inside {
         let far = 100.0 * camera.distance;
         for guide in run.drag.guides() {
             let (lines, color) = match guide {
+                Guide::Landing(landing) => {
+                    landing_mark(ui, area, camera, &landing);
+                    continue;
+                }
+                Guide::Base(at) => {
+                    if let Some([x, y]) = on_screen(camera, area, at) {
+                        let ring =
+                            Quad::plain(ui.px(rect(x - 5.0, y - 5.0, 10.0, 10.0)), Color::NONE).round(ui.at(5.0));
+                        ui.quad(ring.border(t::VALUE, ui.at(2.0)));
+                    }
+                    continue;
+                }
+                Guide::Beside(ends) => {
+                    if let Some([a, b]) = line_on_screen(camera, area, ends) {
+                        dots(ui, a, b, t::CYAN);
+                    }
+                    continue;
+                }
+                Guide::Arm(from) => {
+                    if let (Some(a), Some(b)) = (on_screen(camera, area, from), ui.mouse().filter(|m| area.has(*m))) {
+                        dots(ui, a, b, t::TEXT_SOFT);
+                    }
+                    continue;
+                }
                 Guide::Line(ends) => (vec![ends], t::VALUE),
                 Guide::Axis { at, way, axis } => {
                     let end = |far: f64| std::array::from_fn(|r| at[r] + way[r] * far);
@@ -381,14 +636,23 @@ impl Inside {
             };
             let input = drag.tool().numbers[*i].input;
             let name = match follows(*i) {
-                Follows::Place | Follows::Turn | Follows::Times | Follows::Across if !same => AXES[*k],
+                Follows::Place | Follows::Turn | Follows::Times | Follows::Across if !same => LETTERS[*k],
                 Follows::Place | Follows::Turn | Follows::Times | Follows::Across => "",
                 _ => setting_of(drag, input).map_or("", |s| &s.name),
             };
             format!("{name} {}", value.trim_end()).trim_start().to_owned()
         };
-        let own = if local && lock != Lock::Free { "   own axes" } else { "" };
-        shown.iter().enumerate().map(one).collect::<Vec<_>>().join("   ") + own
+        let axes = match run.axes {
+            _ if !local || lock == Lock::Free => "",
+            Axes::Global | Axes::Local => "   own axes",
+            Axes::Normal => "   axes of the face",
+            Axes::Gimbal => "   gimbal axes",
+            Axes::View => "   axes of the view",
+            Axes::Cursor => "   axes of the cursor",
+            Axes::Parent => "   axes of the parent",
+            Axes::Plane => "   axes of the work plane",
+        };
+        shown.iter().enumerate().map(one).collect::<Vec<_>>().join("   ") + axes
     }
 
     /// The keys that go on with another tool, and which.
@@ -411,16 +675,42 @@ impl Inside {
         let keep = if run.pressed { "Let go" } else { "Click, Enter" };
         let others = self.other_tools(&run.drag).into_iter();
         let other: String = others.map(|(key, tool)| format!("   {key}: {tool}")).collect();
-        let keys = if run.typing.is_empty() {
+        let snap = match self.look.handling.snapping.on {
+            true => "Ctrl: don't snap   B: what lands   A: land between",
+            false => "Ctrl: snap, steps",
+        };
+        let keys = if let Some(chooses) = run.chooses {
+            match chooses {
+                Chooses::Base => "Click the place that is to land   B: leave it   Escape: back".into(),
+                Chooses::Pivot => "Click what to turn about   V: leave it   Escape: back".into(),
+            }
+        } else if run.typing.is_empty() {
             format!(
-                "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   Ctrl: steps   \
+                "{keep}: keep   Escape: back   X Y Z: one axis   Shift+X: all but X   Digits: exact   {snap}   \
                  Shift: fine   Arrows: nudge{other}"
             )
         } else {
             "Enter: keep   Escape: back   Tab: next axis   -: minus   /: one part of   =: sums   Backspace: delete"
                 .into()
         };
-        Some([format!("{name}   {numbers}"), keys])
+        let on = run.drag.guides().into_iter().find_map(|guide| match guide {
+            Guide::Landing(landing) => Some(format!("   {}", name_of(landing.target))),
+            _ => None,
+        });
+        Some([format!("{name}   {numbers}{}", on.unwrap_or_default()), keys])
+    }
+}
+
+/// A dotted line.
+fn dots(ui: &mut Ui, a: [f32; 2], b: [f32; 2], color: Color) {
+    const APART: f32 = 7.0;
+    let (x, y) = (b[0] - a[0], b[1] - a[1]);
+    let long = x.hypot(y);
+    let many = ((long / APART) as usize).min(600);
+    for i in 0..many {
+        let at = |on: f32| [a[0] + x * on / long, a[1] + y * on / long];
+        let on = i as f32 * APART;
+        ui.line(at(on), at((on + 3.0).min(long)), 1.5, color);
     }
 }
 
