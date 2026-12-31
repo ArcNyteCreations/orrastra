@@ -16,6 +16,8 @@ const LIST: &str = "scene list";
 const STEP: f32 = 14.0; // how far a row is moved in for what it is in
 const MARK: f32 = 22.0; // how wide a switch is
 const WAIT: f64 = 0.6; // seconds until a closed row opens under what is dragged
+const LIGHTS: &str =
+    "Lights are kept in the scene, but can't be picked or changed yet. They come with the picture engine";
 
 /// The switches of a row: how a command calls it, its icons when on and off, and its name.
 const MARKS: [(&str, [&str; 2], &str); 5] = [
@@ -822,6 +824,9 @@ impl Inside {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
             }
         }
+        if touch.hover && row.kind == RowKind::Light {
+            ui.tip(id, r, true, &format!("{label}\n{LIGHTS}"));
+        }
         self.touched(ui, touch, spot, i, rows);
     }
 
@@ -832,6 +837,9 @@ impl Inside {
             self.list.held = Some(spot.clone());
         }
         if row.kind == RowKind::Light {
+            if touch.clicked || touch.right {
+                self.desk.tell(LIGHTS, false);
+            }
             return;
         }
         let one = std::slice::from_ref(&row.id);
@@ -1369,6 +1377,11 @@ impl Inside {
         let mut items = vec![];
         let mut last = None;
         for (id, name) in all {
+            let help = match id {
+                "set_switch" => "Locked: clicks in the view go through it, and Delete leaves it",
+                "set_note" if inside.is_some() => "Something to know about it. It shows when the mouse is on its mark",
+                _ => command(id).map_or("", |c| c.help),
+            };
             let Some(c) = command(id) else {
                 line = true;
                 continue;
@@ -1379,7 +1392,7 @@ impl Inside {
                 c,
                 Item {
                     text: name,
-                    help: c.help,
+                    help,
                     keys: self.chosen.key(c),
                     off: (c.refuses)(&self.now),
                     line: std::mem::take(&mut line) || new && part.is_some(),
@@ -1395,8 +1408,36 @@ impl Inside {
                 let one = names(std::slice::from_ref(&inside));
                 self.desk.run("remove_from_collection", [("collections", one)]);
             }
+            ("set_switch", Some(_)) => {
+                let on = !self.row_lets();
+                let (objects, sets) = match self.list.menu.as_ref().map(|s| s.kind) {
+                    Some(RowKind::Collection) => (names(&[]), names(&self.now.collections)),
+                    _ => (names(&self.now.picked), names(&[])),
+                };
+                let args = [
+                    ("objects", objects),
+                    ("collections", sets),
+                    ("switch", "selectable".into()),
+                    ("on", on.into()),
+                ];
+                self.desk.run("set_switch", args);
+            }
+            ("set_note", Some(_)) => match self.list.menu.clone() {
+                Some(spot) if spot.kind != RowKind::Scene => self.write_note(ui, spot.kind, &spot.id),
+                _ => self.go(ui, "set_note"),
+            },
             // in the list hidden things are in sight
             _ => self.go_for(ui, items[i].0, None),
+        }
+    }
+
+    /// Whether what the menu is about can be picked in the view.
+    fn row_lets(&self) -> bool {
+        let Some(spot) = &self.list.menu else { return true };
+        let scene = &self.now.scene;
+        match spot.kind {
+            RowKind::Collection => scene.collections().get(&spot.id).is_none_or(|c| c.is("selectable")),
+            _ => scene.objects().get(&spot.id).is_none_or(|o| o.is("selectable")),
         }
     }
 
@@ -1406,18 +1447,29 @@ impl Inside {
             return;
         }
         let spot = self.list.menu.clone();
+        let lock = if self.row_lets() { "Lock" } else { "Unlock" };
         const LINE: (&str, &str) = ("", "");
         let all: Vec<(&'static str, &str)> = match spot.as_ref().map(|s| s.kind) {
-            None | Some(RowKind::Scene | RowKind::Light) => vec![("new_collection", "New Collection")],
+            None => vec![("new_collection", "New Collection"), ("paste", "Paste")],
+            Some(RowKind::Scene | RowKind::Light) => vec![
+                ("new_collection", "New Collection"),
+                ("paste", "Paste"),
+                LINE,
+                ("set_note", "Note..."),
+            ],
             Some(RowKind::Collection) => vec![
                 ("new_collection", "New Collection Inside"),
                 LINE,
                 ("rename_collection", "Rename"),
                 ("color_collections", "Set Color..."),
+                ("set_note", "Note..."),
+                LINE,
+                ("paste", "Paste into It"),
                 LINE,
                 ("select_collection", "Select Objects"),
                 ("deselect_collection", "Deselect Objects"),
                 ("isolate_collection", "Isolate, or Back Again"),
+                ("set_switch", lock),
                 LINE,
                 ("delete_collection", "Delete"),
                 ("delete_collection_hierarchy", "Delete Hierarchy"),
@@ -1426,7 +1478,12 @@ impl Inside {
                 let inside = spot.as_ref().is_some_and(|s| !s.inside.is_empty());
                 let mut all = vec![
                     ("rename", "Rename"),
+                    ("set_note", "Note..."),
+                    LINE,
+                    ("copy", "Copy"),
+                    ("paste", "Paste"),
                     ("duplicate", "Duplicate"),
+                    LINE,
                     ("frame_picked", "Show Where It Is"),
                     ("select_all_children", "Select Children"),
                     LINE,
@@ -1437,12 +1494,15 @@ impl Inside {
                     ("hide", "Hide"),
                     ("hide_others", "Hide Unselected"),
                     ("show_all", "Show All"),
+                    ("set_switch", lock),
                     LINE,
                     ("delete", "Delete"),
                     ("delete_hierarchy", "Delete Hierarchy"),
                 ];
                 if inside {
-                    all.insert(8, ("remove_from_collection", "Remove from This Collection"));
+                    let after = all.iter().position(|(id, _)| *id == "link_to_collection");
+                    let line = ("remove_from_collection", "Remove from This Collection");
+                    all.insert(after.map_or(0, |i| i + 1), line);
                 }
                 all
             }

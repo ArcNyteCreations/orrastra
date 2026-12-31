@@ -467,26 +467,41 @@ impl Inside {
         }
     }
 
-    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str) -> Option<Answer> {
+    /// Asks before something is lost: what is not saved, and with `running` what would stop.
+    pub fn ask_to_save(&mut self, ui: &mut Ui, whole: Rect, first: &str, running: &[String]) -> Option<Answer> {
         let id = Id::of("leave");
         if !ui.is_open(id) {
             return Some(Answer::Cancel);
         }
-        let area = middle(whole, 440.0, 122.0);
+        let changed = self.now.changed();
+        let stops = match running {
+            [] => None,
+            [one] => Some(format!("{one} is still running, and stops.")),
+            [one, more @ ..] => Some(format!("{one} and {} more are still running, and stop.", more.len())),
+        };
+        let area = middle(whole, 440.0, if changed && stops.is_some() { 146.0 } else { 122.0 });
         let mut answer = None;
         ui.above(area, |ui| {
             ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
             let mut inner = area.inside(14.0);
-            let ask = format!("Save {} {first}?", self.now.name());
+            let ask = match changed {
+                true => format!("Save {} {first}?", self.now.name()),
+                false => "Close Orrastra?".into(),
+            };
             ui.label(inner.top(24.0), &ask, Face::Strong, t::TITLE, t::TEXT);
-            let more = "What changed since the last save is lost otherwise.";
-            ui.label(inner.top(24.0), more, Face::Plain, t::BODY, t::TEXT_FAINT);
-            let mut row = inner.cut_bottom(30.0);
-            if ui.button(id.and("save"), row.cut_right(100.0), "Save", true) || ui.key("Return") {
-                answer = Some(Answer::Save);
+            let lost = changed.then(|| "What changed since the last save is lost otherwise.".to_owned());
+            for more in lost.into_iter().chain(stops) {
+                ui.label(inner.top(24.0), &more, Face::Plain, t::BODY, t::TEXT_FAINT);
             }
-            row.cut_right(8.0);
-            if ui.button(id.and("no"), row.cut_right(110.0), "Don't Save", false) {
+            let mut row = inner.cut_bottom(30.0);
+            if changed {
+                if ui.button(id.and("save"), row.cut_right(100.0), "Save", true) || ui.key("Return") {
+                    answer = Some(Answer::Save);
+                }
+                row.cut_right(8.0);
+            }
+            let no = if changed { "Don't Save" } else { "Close" };
+            if ui.button(id.and("no"), row.cut_right(110.0), no, !changed) || !changed && ui.key("Return") {
                 answer = Some(Answer::DontSave);
             }
             row.cut_right(8.0);
@@ -501,15 +516,15 @@ impl Inside {
     }
 }
 
-/// What a number of a form is after the person did something to it. A form has nothing to take back but the number itself.
+/// What a number of a form is after the person did something to it.
 pub fn after(x: f64, default: f64, change: Change) -> f64 {
     match change.what {
         What::To(to) | What::Slide { to, .. } => to,
         What::Add(by) => x + by,
         What::Times(by) => x * by,
         What::Default => default,
-        What::Row(all) => all.first().copied().unwrap_or(x),
-        What::Back | What::Says(_) => x,
+        What::Row(all) | What::Back(all) => all.first().copied().unwrap_or(x),
+        What::Says(_) => x,
     }
 }
 

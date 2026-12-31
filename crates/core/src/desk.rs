@@ -66,6 +66,8 @@ pub struct State {
     pub last: Option<Arc<Last>>,
     /// Names what Repeat Last would do.
     pub repeat: Option<Name>,
+    /// The objects that the last undo or redo changed.
+    pub undone: Arc<[Name]>,
 }
 
 /// A command that was done, and with what.
@@ -2209,6 +2211,7 @@ impl Now {
 
     fn back(&mut self, desk: &Desk, steps: usize, undo: bool) {
         let mut last = None;
+        let before = self.state.clone();
         for _ in 0..steps {
             let (from, to) = if undo {
                 (&mut self.undo, &mut self.redo)
@@ -2235,7 +2238,16 @@ impl Now {
             },
             false,
         );
-        Arc::make_mut(&mut self.state).last = None;
+        let (old, new) = (&before.scene, &self.state.scene);
+        let [mut objects, ..] = new.differs_beside(old);
+        let nodes = new.differs(old);
+        if !nodes.is_empty() {
+            let theirs = new.objects().iter();
+            let theirs = theirs.filter(|(_, o)| o.node().is_some_and(|n| nodes.contains(n)));
+            objects.extend(theirs.map(|(id, _)| id.clone()));
+        }
+        let state = Arc::make_mut(&mut self.state);
+        (state.last, state.undone) = (None, objects.into_iter().collect());
     }
 
     fn pick_back(&mut self, back: bool) -> Result<()> {

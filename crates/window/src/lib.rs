@@ -26,6 +26,7 @@ mod same;
 mod script;
 mod search;
 mod side;
+mod sight;
 mod thumbnail;
 mod time;
 mod view;
@@ -244,6 +245,11 @@ struct Inside {
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
+    sight: sight::Sight,
+    /// The 3D views this window has drawn in this picture, and where.
+    seen: Vec<(usize, Rect)>,
+    /// This version of the scene may go: the person said so before choosing what to open instead.
+    given_up: Option<u64>,
     closed: bool,
     speeds: Speeds, // measured by whoever opened the window
 }
@@ -265,7 +271,8 @@ struct Leaving {
 
 /// What comes once nothing can be lost.
 enum Then {
-    Close,
+    /// These scripts and add-ons stop.
+    Close(Vec<String>),
     Do(&'static str),
     Open(std::path::PathBuf),
     /// A session, by its folder.
@@ -508,6 +515,9 @@ impl Window {
                 ai: ai::Page::new(&desk),
                 addon: None,
                 leaving: None,
+                sight: sight::Sight::default(),
+                seen: vec![],
+                given_up: None,
                 recover: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
@@ -680,6 +690,9 @@ impl Window {
     pub fn chosen(&mut self, file: File, path: Option<&std::path::Path>) {
         let (ui, inside) = self.parts(self.inside.front);
         match (file, path) {
+            (File::Open, Some(path)) if inside.given_up == Some(inside.desk.now().version) => {
+                inside.with_file("load_scene", path);
+            }
             (File::Open, Some(path)) => inside.leave_for(ui, Then::Open(path.into())),
             (File::Older, Some(path)) => inside.leave_for(ui, Then::Older(path.into())),
             (File::Save, Some(path)) => inside.with_file("save_scene", path),
@@ -858,6 +871,8 @@ impl Inside {
         for (command, args) in self.desk.for_window() {
             match command.run {
                 Run::Window(_) if command.id == "run_trial" => self.go(ui, command.id),
+                // a script that closes Orrastra knows that it runs
+                Run::Window(_) if command.id == "quit" => self.leave_for(ui, Then::Close(vec![])),
                 Run::Window(run) => run(&mut self.look, &args),
                 _ => {}
             }
@@ -942,6 +957,7 @@ impl Inside {
         self.look.still = self.chosen.is("reduce_motion") || self.system.still;
         self.views_go();
         self.drawn.clear();
+        self.seen.clear();
 
         let [w, h] = ui.input.size;
         let whole = rect(0.0, 0.0, w, h);
@@ -987,6 +1003,7 @@ impl Inside {
             self.panels(ui, rest);
         }
         if self.window == self.front {
+            self.look_for_new(ui);
             self.messages(ui, rest);
             self.say_trouble(ui, rest);
             self.over_everything(ui, whole);
@@ -1070,7 +1087,7 @@ impl Inside {
             ("save_view", _) => self.save_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) => {}
-            ("new_scene" | "open_practice" | "run_trial", _) => self.leave_for(ui, Then::Do(command.id)),
+            ("new_scene" | "open_practice" | "run_trial" | "load_scene", _) => self.leave_for(ui, Then::Do(command.id)),
             _ => self.go_now(ui, command),
         }
     }
@@ -1247,7 +1264,13 @@ impl Inside {
     /// Takes the next step of what waits in `leaving`.
     fn leave(&mut self, ui: &mut Ui, whole: Rect) {
         if std::mem::take(&mut self.look.quit) {
-            self.leave_for(ui, Then::Close);
+            let running = self.running().into_iter().map(|(whose, one)| match whose {
+                messages::Whose::Person => format!("The script {}", one.name),
+                messages::Whose::Addon(_) => format!("The add-on {}", one.name),
+                messages::Whose::Ai => "The AI's work".into(),
+            });
+            let running = running.collect();
+            self.leave_for(ui, Then::Close(running));
         }
         match self.ask_about_conflict(ui, whole) {
             Some(recover::Conflicted::Over) => self.desk.run("save", [("replace", true.into())]),
@@ -1258,21 +1281,24 @@ impl Inside {
         let Some(leaving) = &mut self.leaving else { return };
         match leaving.at {
             At::Looks if self.desk.behind() => ui.again(0.0),
-            At::Looks if self.desk.now().changed() => {
+            At::Looks if self.desk.now().changed() || matches!(&leaving.then, Then::Close(all) if !all.is_empty()) => {
                 leaving.at = At::Asks;
                 ui.open(Id::of("leave"), whole);
             }
             At::Looks => self.left(ui),
             At::Asks => {
-                let first = match leaving.then {
-                    Then::Close => "before closing",
-                    _ => "first",
+                let (first, running) = match &leaving.then {
+                    Then::Close(running) => ("before closing", running.clone()),
+                    _ => ("first", vec![]),
                 };
-                let answer = self.ask_to_save(ui, whole, first);
+                let answer = self.ask_to_save(ui, whole, first, &running);
                 let Some(leaving) = &mut self.leaving else { return };
                 match answer {
                     Some(form::Answer::Save) => {
                         leaving.at = At::Saves(Instant::now(), self.now.saved);
+                        if let Then::Close(running) = &mut leaving.then {
+                            running.clear(); // that they stop was on screen too
+                        }
                         self.go(ui, "save");
                     }
                     Some(form::Answer::DontSave) => self.left(ui),
@@ -1293,11 +1319,14 @@ impl Inside {
 
     fn left(&mut self, ui: &mut Ui) {
         match self.leaving.take().map(|l| l.then) {
-            Some(Then::Close) => {
+            Some(Then::Close(_)) => {
                 self.closed = true;
                 ui.again(0.0);
             }
-            Some(Then::Do(id)) => command(id).into_iter().for_each(|c| self.go_now(ui, c)),
+            Some(Then::Do(id)) => {
+                self.given_up = Some(self.desk.now().version);
+                command(id).into_iter().for_each(|c| self.go_now(ui, c));
+            }
             Some(Then::Open(path)) => self.with_file("load_scene", &path),
             Some(Then::Recover(folder)) => self.desk.recover(&folder, self.desk.now().version),
             Some(Then::Older(path)) => self.with_file("open_older", &path),

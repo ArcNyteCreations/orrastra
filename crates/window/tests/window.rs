@@ -1179,3 +1179,35 @@ fn a_shape_drawn_as_a_mesh_changes_while_it_plays() {
         std::thread::sleep(Duration::from_millis(4));
     }
 }
+
+/// A key from the menu of a setting, and the line of a script that gives it the same again.
+#[test]
+fn the_menu_of_a_setting_sets_a_key_and_gives_a_script() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1600.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    typed(&mut s, "Location Y", "3");
+    s.right_click(s.place("Location Y"));
+    s.click_on("Set Key Here");
+    s.until(|n| n.scene.actions().iter().count() == 1);
+    s.right_click(s.place("Location Y"));
+    s.click_on("Delete Key Here");
+    s.until(|n| n.scene.actions().iter().count() == 0);
+    let line = copy_part(&mut s, "Location Y", "Copy as Script");
+    typed(&mut s, "Location Y", "7");
+    s.window.desk().run("run_script", [("code", line.as_str().into())]);
+    s.until(|n| {
+        let object = n.scene.objects().get(n.active.as_ref().unwrap()).unwrap();
+        object.setting("location").unwrap().numbers::<3>().unwrap()[1] == 3.0
+    });
+    s.right_click(s.place("Location Y"));
+    s.click_on("Help on This");
+    s.step(vec![]);
+    let nodes = &s.tree.as_ref().unwrap().nodes;
+    let help: Vec<_> = nodes
+        .iter()
+        .filter_map(|(_, n)| n.label()?.strip_prefix("Help: "))
+        .collect();
+    assert_eq!(help, ["Location"]);
+}

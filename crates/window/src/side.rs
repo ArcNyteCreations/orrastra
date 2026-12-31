@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, custom_values, link, shown_settings, with_ids, with_labels,
+    Addon, Args, Ask, Command, PanelRow, STEPS, command, custom_values, line, link, shown_settings, with_ids,
+    with_labels,
 };
 use orrastra_nodes::{Facts, Time, places, try_at};
 use orrastra_scene::{
@@ -20,6 +21,7 @@ use orrastra_ui::{
 
 use crate::Inside;
 use crate::form::numeric;
+use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
 use crate::rules::rule_id;
@@ -43,7 +45,7 @@ pub enum Of<'a> {
 }
 
 impl<'a> Of<'a> {
-    fn id(self) -> &'a Name {
+    pub(crate) fn id(self) -> &'a Name {
         static NONE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| "".into());
         match self {
             Of::Node(id, ..) | Of::Object(id, _) | Of::Rule(id, ..) => id,
@@ -1131,7 +1133,7 @@ impl Inside {
                 let params: Vec<Name> = (from..from + all.len()).map(|i| of.path(&s.channel(i))).collect();
                 set(&params, Value::List(all.into_iter().map(Value::from).collect()), "set");
             }
-            What::Back => drag.into_iter().for_each(|d| self.desk.take_back(d)),
+            What::Back(_) => drag.into_iter().for_each(|d| self.desk.take_back(d)),
             What::Says(_) => {} // done above
         }
     }
@@ -1344,7 +1346,7 @@ impl Inside {
                             let ids = &[of.path(&s.id)];
                             self.set(of, ids, Value::Null, "default", None, !ui.input.alt);
                         }
-                        What::Back => change.drag.into_iter().for_each(|d| self.desk.take_back(d)),
+                        What::Back(_) => change.drag.into_iter().for_each(|d| self.desk.take_back(d)),
                         What::Says(_) => self.change(ui, id, of, s, 0, change),
                         _ => {}
                     }
@@ -1754,7 +1756,38 @@ impl Inside {
                 add(Do::Free(part), "Take the Expression Away", help, "", None, false);
             }
         }
-        add(Do::Script, "Copy Script Name", "What a script calls it", "", None, true);
+        // over one of three numbers it is about that one, elsewhere about all three
+        if let Some(keys) = self.keys_of(of, s, part) {
+            let (text, help) = match keys.here {
+                true => ("Delete Key Here", "Takes the key at this frame away"),
+                false => ("Set Key Here", "Keeps this value at this frame"),
+            };
+            let does = command(if keys.here { "delete_key" } else { "insert_key" });
+            let key = does.map_or("", |c| self.chosen.key(c));
+            add(Do::Key(part, !keys.here), text, help, key, off, true);
+        }
+        if script_of(of, s, now).is_some() {
+            let help = "The line that gives it this value, to run in the Python panel";
+            add(Do::Line, "Copy as Script", help, "", None, true);
+        }
+        let on_top = script_of(of, s, now).is_none();
+        add(
+            Do::Script,
+            "Copy Script Name",
+            "What a script calls it",
+            "",
+            None,
+            on_top,
+        );
+        let key = command("help_here").map_or("", |c| self.chosen.key(c));
+        add(
+            Do::Help,
+            "Help on This",
+            "All there is to say about it",
+            key,
+            None,
+            false,
+        );
         let shown: Vec<Item> = items.iter().map(|(_, i)| i.clone()).collect();
         let Some(chosen) = ui.menu(menu, &shown) else { return };
         let all = !ui.input.alt;
@@ -1800,6 +1833,15 @@ impl Inside {
                     self.set_expression(of, &params, "", Value::Null, all);
                 }
             }
+            Do::Key(part, on) => self.key(of, s, part, on),
+            Do::Line => ui.asks.copy = script_of(of, s, now),
+            Do::Help => {
+                let about = part.unwrap_or(0);
+                let driven = self.driven(of, s, about);
+                let text = tip(of, s, about, now, unit, false, off, driven);
+                self.help = Some(Help::Text(text));
+                ui.ids_of(0, |ui| ui.open_at_mouse(Id::of("help")));
+            }
             Do::Script => ui.asks.copy = Some(of.path(&part.map_or(s.id.clone(), |i| s.channel(i))).to_string()),
         }
     }
@@ -1839,7 +1881,34 @@ enum Do {
     Link(usize),
     /// Has no expression from then on.
     Free(Option<usize>),
+    /// Sets a key at this frame, or takes it away.
+    Key(Option<usize>, bool),
+    /// The command that gives it its value.
+    Line,
     Script,
+    Help,
+}
+
+/// The line of a script that gives a setting the value it has.
+fn script_of(of: Of, s: &Setting, now: &Value) -> Option<String> {
+    let text = |n: &Name| Value::Text(n.clone());
+    let set = |what: &str| vec![(what.into(), text(of.id())), ("param".into(), text(&of.path(&s.id)))];
+    let (id, args) = match of {
+        Of::Addon(_) => return None,
+        Of::Object(..) | Of::Rule(..) => ("set_object_param", set("object")),
+        Of::Node(..) => ("set_node_param", set("node")),
+        Of::Scene(_) => {
+            let args = [(s.id.clone(), now.clone())].into_iter().collect();
+            return Some(line(command("set_units")?, &args));
+        }
+        Of::Custom(object, _) => {
+            let whose = object.map(|o| ("object".into(), text(o)));
+            let name = ("name".into(), text(&s.id));
+            ("set_custom", whose.into_iter().chain([name]).collect())
+        }
+    };
+    let args = args.into_iter().chain([("value".into(), now.clone())]).collect();
+    Some(line(command(id)?, &args))
 }
 
 /// A field that waits for a click on an object.

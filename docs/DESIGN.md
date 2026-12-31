@@ -519,7 +519,3 @@ Once a second Orrastra writes down how busy the PC was and what it was doing its
 - **Where:** `performance` in the folder of this PC (`core::Folders`), a `.csv` file for each run of the window, and for each of `orrastra-run` that takes 5 seconds or more. Of both sorts the last 100 are kept, 25 MB at most. Nothing is sent. *Copy Report* has the last minute, the slow moments of the last hour and, after a crash, the last minute before
   it. *Window > Speed* shows the load too. *Performance Log* in the preferences turns the file off. While nothing happens there is one line a minute. The speed trial adds a table of it.
 - **The load comes from the system:** on Windows from the counters its Task Manager shows, whoever made the card. On Linux the card's load is not known. The column `log ms` says what the log itself took.
-
-## Not in this stage
-
-Loading in chunks, sandboxing, AI connection: later in stage 2. How they are built is in [STAGE2.md](STAGE2.md).
