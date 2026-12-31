@@ -1088,14 +1088,21 @@ impl Inside {
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
         }
-        self.parts.keep_up(&self.desk, "View", version, move |old, job| {
-            let (results, bench) = (engine.results("view"), engine.bench(job));
-            let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
-            match ahead {
-                Some(parts) => Ok(parts),
-                None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
-            }
-        });
+        // while it plays, shapes that only move are made ready in there too
+        let urgency = if self.look.plays {
+            Urgency::Hand
+        } else {
+            Urgency::Window
+        };
+        self.parts
+            .keep_up_at(urgency, &self.desk, "View", version, move |old, job| {
+                let (results, bench) = (engine.results("view"), engine.bench(job));
+                let ahead = short.and_then(|short| short.parts(old, shown, &results, &surfaces, &bench));
+                match ahead {
+                    Some(parts) => Ok(parts),
+                    None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
+                }
+            });
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
