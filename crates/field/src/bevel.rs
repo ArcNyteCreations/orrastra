@@ -82,6 +82,8 @@ pub struct BevelEnd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bevel {
+    /// Which of the edges its step was given, from 0. It says whose it is, not how it looks.
+    pub edge: usize,
     /// They face away from what is taken off or filled in.
     pub walls: [Wall; 2],
     pub flat: bool,

@@ -7,7 +7,7 @@ mod edges;
 
 use std::sync::Arc;
 
-use dice::Dice;
+use dice::{Dice, block};
 use edges::*;
 use orrastra_field::*;
 

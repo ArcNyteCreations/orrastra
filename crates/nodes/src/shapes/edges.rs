@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bevels and fillets on single edges that a person picked. Each edge is named by its two faces, so it goes along with them.
+//! Bevels on edges that a person picked. Each edge is named by its two faces, so it goes along with them.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::{
-    Bend, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, add, cross, dot, long, scale, sub, unit,
+    Bend, Bevels, Contour, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Twin, add, cross, dot, long,
+    scale, sub, unit,
 };
 use orrastra_scene::{Map, Value};
 
 use super::{P3, ZERO, list, shape, straight};
-use crate::{Call, Data};
+use crate::{Anchor, Call, Data};
 
 type P2 = [f64; 2];
 
@@ -25,6 +26,24 @@ struct Flat {
 pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
     let (mut cuts, mut fills) = (vec![], vec![]);
+    let edges = call.setting("edges").list().unwrap_or_default();
+    let edges = edges.iter().map(Anchor::read).collect::<Result<Vec<_>>>()?;
+    if !edges.is_empty() {
+        let want = Bevels {
+            size: call.number("size"),
+            flat: call.word("style") == "flat",
+            ratio: call.number("ratio"),
+            held: call.on("held"),
+        };
+        for made in Twin::new(&of)
+            .bevels(&edges.iter().map(Anchor::place).collect::<Vec<_>>(), want)
+            .all
+        {
+            let one = shape(call, ShapeKind::Bevel(Box::new(made.bevel)));
+            if made.outside { cuts.push(one) } else { fills.push(one) }
+        }
+    }
+    // those of scenes of the old app
     for (i, edit) in list(call.word("edits"))?.iter().enumerate() {
         let one = || -> Result<_> {
             let Value::Map(edit) = edit else {

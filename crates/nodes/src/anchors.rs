@@ -34,6 +34,11 @@ impl Anchor {
         (&self.object, &self.handle)
     }
 
+    /// As [`orrastra_field::Twin::bevels`] takes it.
+    pub fn place(&self) -> (&Handle, usize, [f64; 3]) {
+        (&self.handle, self.on, self.rest)
+    }
+
     /// Point, edge or face, as a file and a person have it.
     pub fn kind(&self) -> &'static str {
         let kind = KINDS.iter().find(|(kind, _)| *kind == self.handle.kind);

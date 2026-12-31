@@ -163,13 +163,16 @@ pub fn kinds() -> &'static [NodeKind] {
 static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(|| {
     // What the old app declares, written down in stage 0. A type moves out of it when Rust declares it.
     let table = include_str!("../../../tests/old-app/answers/node-types.jsonl");
-    // and the types that came after it
+    // and the types that came after it, or are declared anew
     let own = include_str!("own-types.jsonl");
-    let all: Vec<_> = table
-        .lines()
-        .chain(own.lines())
-        .map(|line| read(&Value::read(line).expect("our own file")).expect("our own file"))
-        .collect();
+    let read = |line| read(&Value::read(line).expect("our own file")).expect("our own file");
+    let mut all: Vec<_> = table.lines().map(read).collect();
+    for kind in own.lines().map(read) {
+        match all.iter_mut().find(|k| k.id == kind.id) {
+            Some(old) => *old = kind,
+            None => all.push(kind),
+        }
+    }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
 });

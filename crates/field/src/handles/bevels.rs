@@ -38,8 +38,6 @@ pub struct Bevels {
 /// One bevel, ready to be cut off or joined on.
 #[derive(Clone, Debug)]
 pub struct Beveled {
-    /// Which of the edges that were asked for.
-    pub edge: usize,
     /// An outside edge, which is cut off. The others are filled in.
     pub outside: bool,
     pub bevel: Bevel,
@@ -93,6 +91,18 @@ enum Across {
     Any(Side),
 }
 
+fn is_held(size: f64, asked: f64) -> bool {
+    size < 0.999 * asked
+}
+
+impl Bevel {
+    /// The smallest it is anywhere, when that is less than was asked for.
+    pub fn held_to(&self, asked: f64) -> Option<f64> {
+        let least = self.stops.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
+        is_held(least, asked).then_some(least)
+    }
+}
+
 impl Twin {
     /// The bevels for edges, each given by its name and a place on it as [`Twin::stands`] takes them.
     pub fn bevels(&self, edges: &[(&Handle, usize, P3)], want: Bevels) -> Made {
@@ -128,7 +138,7 @@ impl Twin {
             let asked = want.size;
             find.stops(piece, want);
             let least = piece.stops.iter().min_by(|a, b| a.size.total_cmp(&b.size));
-            if let Some(least) = least.filter(|s| s.size < 0.999 * asked) {
+            if let Some(least) = least.filter(|s| is_held(s.size, asked)) {
                 held[piece.edge] = true;
                 if made.least.is_none_or(|(_, size)| least.size < size) {
                     made.least = Some((least.at, least.size));
@@ -173,9 +183,9 @@ impl Twin {
                 ]
             });
             made.all.push(Beveled {
-                edge: piece.edge,
                 outside: piece.outside,
                 bevel: Bevel {
+                    edge: piece.edge,
                     walls: piece.walls,
                     flat: want.flat,
                     ratio: want.ratio,

@@ -142,6 +142,7 @@ impl Dice {
                 round,
             };
             return Bevel {
+                edge: 0,
                 walls: [Wall::plane(at, one), wall],
                 flat,
                 ratio,
@@ -177,6 +178,7 @@ impl Dice {
             size: size * by,
         });
         Bevel {
+            edge: 0,
             walls: [Wall::plane(at, one), Wall::plane(at, other)],
             flat,
             ratio,
