@@ -353,7 +353,7 @@ fn a_server_is_looked_at_once_the_person_says_so() {
 /// Files come from anywhere. This one ended the window while a screen reader listened.
 #[test]
 fn an_object_listed_twice_can_be_shown() {
-    let folder = Folder::new("odd");
+    let folder = Folder::new("twice");
     let mut s = at_home(&folder);
     let shot = folder.file("shot.orrastra");
     let text = r#"{"graph": {"nodes": {}, "links": [], "collections": {"set": {}},
