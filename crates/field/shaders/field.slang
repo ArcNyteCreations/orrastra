@@ -360,7 +360,7 @@ public struct Marched { public uint how; public float far; public uint step; };
 
 // Follows a ray like march, for a while: `looks` looks at most, and no new one once it worked out so many `solids`. The ray is `wide`
 // wide where it starts, and gets `cone` wider with each millimeter. Each look brings it on by a least length, so a march that goes on
-// often enough always ends. `SURE`: it looks twice whether the surface is there. The 3D view goes without that until the picture engine draws
+// often enough always ends. `SURE`: it looks twice whether the surface is there, and for thin walls. The 3D view goes without that until the picture engine draws
 // it: its program would be half as large again.
 public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, float begin, float most, float wide, float cone, uint looks_most, uint solids_most)
 {
@@ -410,7 +410,7 @@ public Marched march_some<let SURE : bool>(Field f, float3 from, float3 way, flo
                     float next = value(f, cell, from + way * (far + on), other).x;
                     if (abs(next) >= abs(v)) break;
                     // free here and free there, but not all the way between: that may be a thin wall, seen from far away
-                    if (next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
+                    if (SURE && next > 0.0 && on > (max(v, 0.0) + next) / cell.grows) break;
                     far += on;
                     step += on;
                     owner = other;
