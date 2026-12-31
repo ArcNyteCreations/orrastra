@@ -335,8 +335,11 @@ fn what_the_disk_has_is_enough() {
 fn a_whole_copy_alone_is_offered_and_never_cleaned_away() {
     let home = tempfile::tempdir().unwrap();
     let (desk, folder) = begun(home.path());
-    let scene = desk.now().scene.write();
     desk.break_off().unwrap();
+    // it can be from before the cube
+    let last = numbered(&folder, "copy-").pop().unwrap();
+    let scene = read_copy(&folder.join(format!("copy-{last}"))).unwrap().0;
+    let (objects, scene) = (scene.objects().len(), scene.write());
     let root = folder.parent().unwrap();
     for gone in [false, true] {
         for n in numbered(&folder, "journal-") {
@@ -348,7 +351,7 @@ fn a_whole_copy_alone_is_offered_and_never_cleaned_away() {
         }
         clean_older(root, Duration::ZERO);
         let all = list(root);
-        assert_eq!((all.len(), all[0].crashed, all[0].objects), (1, true, 1));
+        assert_eq!((all.len(), all[0].crashed, all[0].objects), (1, true, objects));
         let (back, _, _, short) = said(&folder).unwrap();
         assert_eq!(back, scene);
         assert!(short.unwrap().starts_with("Only a whole copy"));
