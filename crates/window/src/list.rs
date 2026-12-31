@@ -800,7 +800,8 @@ impl Inside {
                 .any(|((switch, ..), on)| *switch == "selectable" && on);
         // a long name is cut before the marks behind it, not under them
         let marks = 18.0 * (f32::from(note.is_some()) + f32::from(locked));
-        let room = rect(inner.x, inner.y, (inner.w - marks - 4.0).max(0.0), inner.h);
+        let gap = if marks > 0.0 { 4.0 } else { 0.0 };
+        let room = rect(inner.x, inner.y, (inner.w - marks - gap).max(0.0), inner.h);
         let w = ui.label(room, &label, face, t::BODY, color);
         let mut after = inner.x + w.min(room.w) + 4.0;
         if let Some(note) = note {

@@ -102,7 +102,8 @@ impl Shelf {
             let touched = held.metadata().and_then(|about| about.modified());
             touched.is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago >= young))
         };
-        held.is_ok_and(|held| is_old(&held) && held.try_lock().is_ok())
+        // the lock first: who clears sets the time and then lets go, so an old time read before could no longer hold
+        held.is_ok_and(|held| held.try_lock().is_ok() && is_old(&held))
     }
 
     fn lock_file(&self) -> io::Result<File> {
@@ -338,8 +339,10 @@ impl Shelf {
         if !self.0.folder.is_dir() {
             return Ok(());
         }
-        drop(held.take());
+        // from here to the end nobody may hold it for moments: the time on the file says that somebody is there
         let alone = self.lock_file()?;
+        let _ = alone.set_modified(SystemTime::now());
+        drop(held.take());
         // a process that simulated for us may need a moment to end
         let until = Instant::now() + Duration::from_secs(1);
         let is_held = loop {
@@ -358,7 +361,6 @@ impl Shelf {
             );
         }
         let did = self.clear(keep);
-        // between the two locks nobody holds it: the time on the file says that somebody is there
         let _ = alone.set_modified(SystemTime::now());
         drop(alone);
         *held = self.lock_file().ok().filter(|file| file.lock_shared().is_ok());
@@ -577,5 +579,34 @@ mod tests {
         drop(shelf);
         assert!(!Shelf::is_left(&folder, Duration::from_secs(60)));
         assert!(Shelf::is_left(&folder, Duration::ZERO));
+    }
+
+    #[test]
+    fn a_folder_is_never_left_behind_while_it_is_being_cleared() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("frames");
+        fs::create_dir(&folder).unwrap();
+        let shelf = Shelf::new(&folder);
+        shelf.look().unwrap();
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let another = scope.spawn(|| {
+                let mut taken = 0;
+                while !done.load(Ordering::Acquire) {
+                    taken += usize::from(Shelf::is_left(&folder, Duration::from_secs(60)));
+                    std::thread::yield_now();
+                }
+                taken
+            });
+            let until = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < until {
+                let long_ago = SystemTime::now() - Duration::from_secs(90_000);
+                shelf.lock_file().unwrap().set_modified(long_ago).unwrap();
+                shelf.clear_but(&[]).unwrap();
+            }
+            done.store(true, Ordering::Release);
+            assert_eq!(another.join().unwrap(), 0);
+        });
     }
 }
