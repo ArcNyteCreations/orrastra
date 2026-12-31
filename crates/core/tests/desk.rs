@@ -130,6 +130,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("give_material", args([("material", "Oak".into())])),
         ("remove_material", args([("material", "Oak".into())])),
         ("origin_to_geometry", args([])),
+        ("origin_to_side", args([("x", "HIGH".into())])),
         ("set_cursor", args([("location", [0.2, 0.0, 1.0].into())])),
         ("cursor_to_selected", args([])),
         ("cursor_to_active", args([])),
@@ -213,6 +214,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("clear_constraints", args([])),
         ("clear_keys", args([])),
         ("set_origins", args([("points", "0.1, 0, -0.2".into())])),
+        ("move_origin", by([0.0, 0.2, 0.0].into())),
+        ("rotate_origin", by([0.0, 30.0, 0.0].into())),
+        ("reset_origin", args([])),
+        ("origin_to_pivot", args([("pivot", [0.0, 0.0, 1.0].into())])),
         ("duplicate", args([])),
         ("duplicate_linked", args([])),
         ("make_single_user", args([])),
@@ -551,6 +556,25 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        // the box is given two steps, which change places, are done again and for another, and go
+        ("add_object", args([("type", "field_box".into())])),
+        ("rename", args([("label", "Other Plate".into())])),
+        (
+            "add_object",
+            args([("type", "field_box".into()), ("new", PLATE.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LIFT.into())]),
+        ),
+        (
+            "add_step",
+            args([("type", "field_transform".into()), ("new", LEAN.into())]),
+        ),
+        ("move_steps", with(nodes(&[LEAN]), &[("after", PLATE.into())])),
+        ("duplicate_steps", nodes(&[LEAN])),
+        ("copy_steps", with(nodes(&[LEAN]), &[("objects", "Other Plate".into())])),
+        ("delete_steps", nodes(&[LIFT])),
         ("duplicate_nodes", nodes(&[BOTH])),
         ("dissolve_nodes", nodes(&[TURN])),
     ]
@@ -576,7 +600,11 @@ const GROUP: &str = "~00000000000000000000070000";
 const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
-const RULER: &str = "~000000000000000000000b0000";
+const PLATE: &str = "~000000000000000000000b0000";
+const LIFT: &str = "~000000000000000000000c0000";
+const LEAN: &str = "~000000000000000000000d0000";
+const RULER: &str = "~000000000000000000000e0000";
+
 const END: &str = "~000000000000000000000a0000";
 
 const PIECE: &str =
@@ -689,6 +717,59 @@ fn every_change_can_be_written_down_and_taken_back() {
     );
 }
 
+/// An origin that is moved by hand goes where the hand went and turns as far as it turned, also in an object that is turned, sized
+/// unevenly and mirrored.
+#[test]
+fn an_origin_goes_where_the_hand_puts_it() {
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", args([]));
+    for (param, value) in [
+        ("location", [1.0, 2.0, 3.0]),
+        ("rotation", [20.0, 30.0, 40.0]),
+        ("scale", [2.0, -1.0, 0.5]),
+        ("origin_rotation", [0.0, 25.0, 10.0]),
+    ] {
+        let args = args([
+            ("object", "Cube".into()),
+            ("param", param.into()),
+            ("value", value.into()),
+        ]);
+        go(&mut edit, "set_object_param", args);
+    }
+    let cube = id(&edit.state, "Cube");
+    let stands = |edit: &Edit| {
+        let frame = places(&edit.state.scene, Time::first(&edit.state.scene))
+            .frame(&cube)
+            .unwrap();
+        (frame.at, frame.apart().unwrap().0)
+    };
+    let same = |a: (V3, orrastra_scene::Turn), b: (V3, orrastra_scene::Turn)| {
+        let turns = (0..3).all(|r| far(a.1[r], b.1[r]) < 1e-7);
+        assert!(far(a.0, b.0) < 1e-9 && turns, "{a:?} is not {b:?}");
+    };
+    let shape = corners(&edit.state, "Cube");
+    let (at, turn) = stands(&edit);
+    go(&mut edit, "move_origin", args([("by", [0.5, -1.0, 2.0].into())]));
+    let at = orrastra_scene::plus(at, [0.5, -1.0, 2.0]);
+    same(stands(&edit), (at, turn));
+    let by = turned([0.0, 0.0, 70.0]);
+    go(&mut edit, "rotate_origin", args([("by", [0.0, 0.0, 70.0].into())]));
+    let turn = orrastra_scene::after(&by, &turn);
+    same(stands(&edit), (at, turn));
+    // along its own axes, and turned to face a way with the point that lands held
+    let own = [("orientation", "LOCAL".into()), ("by", [0.0, 0.0, 1.0].into())];
+    go(&mut edit, "move_origin", args(own));
+    let at = orrastra_scene::plus(at, turn.map(|row| row[2]));
+    same(stands(&edit), (at, turn));
+    go(&mut edit, "move_origin", args([("facing", [0.0, -1.0, 0.0].into())]));
+    assert!(far(stands(&edit).1.map(|row| row[2]), [0.0, -1.0, 0.0]) < 1e-7);
+    assert!(same_place(&corners(&edit.state, "Cube"), &shape));
+    // the side is one of the shape's own, wherever that points now
+    let side = [("x", "HIGH".into()), ("y", "LOW".into()), ("z", "HIGH".into())];
+    go(&mut edit, "origin_to_side", args(side));
+    assert!(shape.iter().any(|corner| far(stands(&edit).0, *corner) < 1e-9));
+}
+
 /// The corners of a cube in the world, whatever steps its shape has.
 fn corners(state: &State, object: &str) -> Vec<V3> {
     let scene = &state.scene;
@@ -726,6 +807,27 @@ fn far(a: V3, b: V3) -> f64 {
 /// Whether both cubes fill the same space. A mirrored one may have its corners in another order.
 fn same_place(a: &[V3], b: &[V3]) -> bool {
     a.iter().all(|p| b.iter().any(|q| far(*p, *q) < 1e-8))
+}
+
+/// Uneven sizes bend right angles. The axes of the origin still turn as far as the hand turned them, on a plank too.
+#[test]
+fn an_origin_turns_as_far_as_asked_on_a_plank() {
+    for size in [[4.0, 1.0, 0.1], [1.0, -0.2, 1.0]] {
+        for (x, z) in [(15.0, 0.0), (45.0, 45.0), (60.0, 105.0), (75.0, 165.0)] {
+            let mut edit = Edit::new(State::default());
+            go(&mut edit, "add_cube", args([]));
+            go(&mut edit, "scale", args([("by", size.into())]));
+            let id = edit.state.picked[0].clone();
+            let own = |edit: &Edit| edit.object(&id).unwrap().transform().frame().apart().unwrap().0;
+            let was = own(&edit);
+            go(&mut edit, "rotate_origin", args([("by", [x, 0.0, z].into())]));
+            let (now, to) = (own(&edit), orrastra_scene::after(&turned([x, 0.0, z]), &was));
+            let off = (0..9)
+                .map(|i| (now[i / 3][i % 3] - to[i / 3][i % 3]).abs())
+                .fold(0.0, f64::max);
+            assert!(off < 1e-9, "{size:?} by {x}, {z}: {off:e} off");
+        }
+    }
 }
 
 /// The promise of Set Origin, Apply and parents: nothing moves on screen. Under everything that makes it hard: turned axes, uneven
@@ -780,12 +882,18 @@ fn origins_apply_and_parents_move_nothing() {
         ])
     };
     let at = |object: &str| args([("objects", object.into()), ("at", [1.0, 2.0, 3.0].into())]);
+    let by = |object: &str, by: V3| args([("objects", object.into()), ("by", by.into())]);
     let steps = [
         ("parent", under("Middle", "Top")),
         ("parent", under("Leaf", "Middle")),
         ("set_origin", at("Middle")),
         ("set_object_param", axes("Middle")), // under an uneven parent
         ("set_object_param", axes("Leaf")),
+        ("move_origin", by("Middle", [0.5, -1.0, 2.0])),
+        ("rotate_origin", by("Middle", [30.0, 0.0, -70.0])),
+        ("move_origin", by("Leaf", [0.0, 0.0, 1.0])),
+        ("origin_to_side", on("Middle,Leaf")),
+        ("reset_origin", on("Leaf")),
         ("to_deltas", on("Leaf")),
         ("origin_to_geometry", on("Middle")),
         ("apply_location", on("Middle")),

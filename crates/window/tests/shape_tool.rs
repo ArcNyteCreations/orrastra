@@ -4,7 +4,7 @@
 mod stage;
 
 use orrastra_core::SHAPE;
-use orrastra_ui::{Rect, rect};
+use orrastra_ui::{Event, Rect, Stroke, rect};
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -157,8 +157,13 @@ fn the_shape_tool_goes_by_keys_alone() {
     s.down.clear();
     s.step(vec![]);
     assert_eq!(s.window.look().tool, None);
-    // tapped, it stays
-    s.key("Tab");
+    // tapped, it stays, also when the next picture takes long
+    let tab = Stroke {
+        key: "Tab".into(),
+        ..Stroke::default()
+    };
+    s.step(vec![Event::Key(tab)]);
+    std::thread::sleep(std::time::Duration::from_millis(350));
     s.step(vec![]);
     assert_eq!(s.window.look().tool, Some(SHAPE));
     lit(&mut s, "Face on Cube");

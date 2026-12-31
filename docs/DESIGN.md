@@ -110,6 +110,9 @@ can show one node, each with its own place and origin.
   delta added to the location and coming over rotation and scale. `kept` is the parent's inverse from the moment of parenting. `slant` holds what a rotation and a scale can't, such as what is left after unparenting from an unevenly scaled parent; nearly always there is none. It sits
   inside the location, so the location is always where the origin stands. Numbers are 64-bit, in meters and degrees, and stay as they were typed, also past 360 degrees and in the rotation's own mode.
 - **An origin is set once and stays.** Set Origin changes origin and location (and, for turned axes, the rotation), never the shape, and only this object. What changes a parent's origin works the children's `kept` out anew. Nothing moves on screen.
+- **Origins alone** (`core/commands/origins.rs`): `move_origin` and `rotate_origin` are tools of their own. With *Only Origins* (`Look::only_origins`, *D*) the keys and arrows of Move and Rotate begin them. That is of the window, not of the scene, so no scene opens with it on.
+  They land on the held shapes too (`Among::Shapes`), since those stand still. Under uneven sizes no turn of the origin gives the wanted axes at once, so `seen_from` goes there in steps, to 1e-13.
+- **An origin on what is picked** is worked out in a job through the `Twin`, as `set_origins` then needs it. In a hole it is the middle of the wall that is left (`Twin::axis`), not of the drill. A click in the view (`Aim::Origin`) asks for `set_origin` with what was landed on.
 - **Center of mass and median** (`nodes/center.rs`) need the finished shape, so a job measures it and then asks for `set_origins`, the one step to undo. A shape is measured on a mesh of 160 cells along its longest side: on a cone the center is right to 0.2 mm in a meter. Every part weighs the same until materials come. A shape that doesn't close, has no points or goes on without end says so.
 - **Apply** takes rotation and scale into the shape: into the numbers of a plain solid, else as a step: Transform for a turn with an even scale, Stretch (`field_stretch`, a type of our own) for one that is uneven, mirrored or leaning (`slant`). The points of geometry can't lean yet, and it says so; with several objects it does all or none. On a shape that others show too it refuses unless
   *Own Copy* is on. Cut, Join and Geometry to Origin change a shared shape for all who show it, and say how many.
@@ -368,6 +371,15 @@ A simulation is a start, an end, and nodes between them that take what it was an
 - **With Auto off** the engine is not asked, and cards and view show how things were until *Update*.
 - **What expressions and settings look at follows.** Copies look at the copies; deleting a node says who will miss it.
 
+## The step list
+
+- **A step is a node, and nothing else is written down.** `core::Steps` reads the graph below an object's shape as a list: the steps one after the other along the wire that brings each what it changes (`main_wire`), first to last, and under a step what goes into it from beside, such as the cylinder that is cut out. So every scene of the old app opens in it, and the node editor, scripts and the list always agree.
+- **What a step hangs on is asked before anything moves** (`Steps::hang`): a face named in its settings (`{"shape": id, "face": …}`, wherever it stands in them), or a wire from a step before it. `Steps::goes_after` is the one rule for the hand and for `move_steps`: the list shows its answer while a step is still held, and never lets go of one where it can't go. Edges of zones stay where they are.
+- **Deleting** joins what is left, and takes along only what nothing else uses. What hung on the deleted step stays where it was, and the message says so.
+- **Copied to another object,** a step goes on the same face there: a face of the first Box becomes that of the other shape's first Box, counted from the start, because the end is where shapes differ. What stands at a place of its own keeps it from the origin; of what goes into the step from beside, that is where its last turn or stretch puts it. What finds no such face, or has no place to move, is said.
+- **With a list on screen, a step that is picked shows in the settings of its object,** before all else (`Inside::is_at_step`). Without one the node editor works as before: a node picked by itself shows by itself.
+- **From the view to the step:** a click on an object asks its solids in a job which of them made the face there (`find_step`), and the list marks that row and goes to it. It picks nothing, so a click in the view still means the object.
+
 ## When a result is "the same"
 
 As the old app's, for data and nodes. For pictures it is still open.
@@ -521,7 +533,7 @@ what a command touches while it is made (`scene::Touched`), so writing costs by 
 found from any other by going down and up its branches. A text of more than 64 KB goes into a file of its own, named by its sum.
 
 **When.** The scene's thread hands each step to the journal's thread and goes on. That one hands it to the system at once, so a crash of the app loses nothing, and has it forced to the disk
-once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. In a drag, every 0.7 seconds, so with the rest of the way no more than a second is lost, and only the last entry counts; one of more than 1 MB every ten seconds and when it is let go. Windows
+once a second, by a thread of its own, because a busy disk can take seconds for that and the next steps must not wait. No more than five seconds may be lost (the owner, December 31, 2026). After a power cut that holds for a disk that takes up to 2.4 seconds to force: when one takes over a second, the newest of a drag is written right before each forcing, so at most two forcings are missing. Mostly it is well under one: a drag is written every 0.7 seconds, and only the last entry counts. While Windows forces files to a busy disk it can hold up every other call to that disk, and the journal's thread waits with it: up to 2.4 seconds on GitHub's machines. A drag that writes more than 1 MB each time is written every 2.5 seconds, and when it is let go. Windows
 waits for the disk when it shuts down (`app/shutdown.rs`).
 
 **Whole copies.** After five minutes with changes, or when the journal is longer than the scene, a thread writes the whole scene, and the journal begins a new file once that copy is on the

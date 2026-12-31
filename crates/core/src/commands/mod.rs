@@ -32,6 +32,7 @@ mod scripts;
 mod select;
 mod settings;
 pub(crate) mod simulations;
+mod step_list;
 mod steps;
 mod tools;
 mod view;
@@ -48,6 +49,8 @@ pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
+pub(crate) use step_list::moved;
+pub(crate) use steps::is_shape;
 pub use steps::{Adding, adding};
 
 use std::collections::HashSet;
@@ -156,7 +159,7 @@ impl FromIterator<(Name, Value)> for Args {
 
 /// The inputs that name objects, nodes, collections and materials. A person writes names, everything inside goes by ids.
 pub(crate) const OBJECTS: [&str; 5] = ["objects", "among", "object", "to", "before"];
-pub(crate) const NODES: [&str; 4] = ["nodes", "node", "source", "target"];
+pub(crate) const NODES: [&str; 5] = ["nodes", "node", "source", "target", "after"];
 pub(crate) const COLLECTIONS: [&str; 5] = ["collections", "collection", "inside", "from", "above"];
 pub(crate) const MATERIALS: [&str; 1] = ["material"];
 
@@ -644,6 +647,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         collections::list(),
         hiding::list(),
         nodes::list(),
+        step_list::list(),
         steps::list(),
         frames::list(),
         groups::list(),

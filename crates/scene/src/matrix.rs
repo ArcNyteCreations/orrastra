@@ -57,6 +57,25 @@ pub fn unit(a: V3) -> Option<V3> {
     (long > 1e-12).then(|| a.map(|x| x / long))
 }
 
+/// Axes by columns that stand on something: Z is `z`, X as near to `x` as it can be, else to an axis of the world.
+pub fn standing(z: V3, x: Option<V3>) -> Option<Turn> {
+    let z = unit(z)?;
+    let flat = |v: V3| {
+        let off = dot(v, z);
+        unit(std::array::from_fn(|i| v[i] - z[i] * off)).filter(|_| off.abs() < 0.99)
+    };
+    let mut x = x
+        .and_then(unit)
+        .and_then(flat)
+        .or_else(|| STILL.into_iter().find_map(flat))?;
+    // the same way round however an edge was found: to the right rather than to the left
+    let most = (0..3).max_by(|a, b| x[*a].abs().total_cmp(&x[*b].abs()))?;
+    if x[most] < 0.0 {
+        x = x.map(|v| -v);
+    }
+    Some(flipped(&[x, across(z, x), z]))
+}
+
 /// The shortest turn from one way to another, both of length 1.
 pub fn onto(from: V3, to: V3) -> Turn {
     let half = unit(plus(from, to)).unwrap_or_else(|| {
