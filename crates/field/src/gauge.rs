@@ -535,7 +535,16 @@ impl Gauge {
                 ],
             },
             seams: match how {
-                Operation::Union => grown(round_both(a.seams, b.seams), Known { near, ..a }.room(pad)),
+                Operation::Union => {
+                    // it bulges only where both are within the size of the seam: a rivet on one side doesn't make all sides larger.
+                    // The boxes that surely hold them, for beside a bend the value grows slower than the distance
+                    let (all, past) = (round_both(a.seams, b.seams), Known { near, ..a });
+                    let [a, b] = [a.hold, b.hold].map(|one| grown(one, past.room(r)));
+                    match (0..3).all(|i| a[0][i].max(b[0][i]) <= a[1][i].min(b[1][i])) {
+                        true => round_both(all, common(common(a, b), grown(all, past.room(pad)))),
+                        false => all,
+                    }
+                }
                 Operation::Subtract => grown(a.seams, tongue),
                 Operation::Intersect if marks => grown(a.seams, tongue), // the second surface cuts nothing off
                 Operation::Intersect => common(a.seams, b.seams),

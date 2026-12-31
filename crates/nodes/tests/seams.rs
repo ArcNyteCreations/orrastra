@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Two boxes whose tops are level: a seam between them bulges past both. What bulged was cut off, and left a hole.
+//! A seam between two boxes whose tops are level bulges past both. What bulged was cut off, and left a hole.
 
 mod works;
 
@@ -33,5 +33,36 @@ fn a_seam_between_level_sides_leaves_no_hole() {
         sides.sort_unstable();
         let open = sides.iter().filter(|[a, b]| sides.binary_search(&[*b, *a]).is_err());
         assert_eq!(open.count(), 0, "{seam}: open sides");
+    }
+}
+
+/// A box round a shape that grew with every step took the cells away from what is in it: 300 rivets were hardly there any more.
+#[test]
+fn many_small_seams_leave_the_mesh_as_fine() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let faces = |seam: &str| {
+        let mut scene = Scene::new();
+        node(&mut scene, "0", "field_box", []);
+        for i in 1..=100 {
+            let at = [f64::from(i % 10) * 0.08 - 0.36, f64::from(i / 10) * 0.08 - 0.36, 0.5];
+            let rivet = format!("rivet {i}");
+            let settings = [("size", [0.02; 3].into()), ("center", at.into())];
+            node(&mut scene, &rivet, "field_box", settings);
+            let settings = [("seam", seam.into()), ("radius", 0.02.into())];
+            node(&mut scene, &i.to_string(), "field_boolean", settings);
+            wire(&mut scene, &format!("{}.field", i - 1), &format!("{i}.a"));
+            wire(&mut scene, &format!("{rivet}.field"), &format!("{i}.b"));
+        }
+        node(&mut scene, "mesh", "field_to_mesh", [("resolution", 64.0.into())]);
+        wire(&mut scene, "100.field", "mesh.field");
+        geometry(&works.work(&scene, ["mesh"]), "mesh")
+            .held_now()
+            .unwrap()
+            .faces()
+    };
+    let sharp = faces("sharp");
+    for seam in ["round", "stairs"] {
+        let made = faces(seam);
+        assert!(made * 10 > sharp * 8, "{seam}: {made} faces, {sharp} with sharp ones");
     }
 }
