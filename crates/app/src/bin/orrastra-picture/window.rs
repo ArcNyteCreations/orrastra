@@ -109,6 +109,8 @@ struct App {
     now: (Now, Instant),
     tally: Tally,
     report: String,
+    /// When it was last written.
+    written: Instant,
     /// When the pictures on their way were asked for.
     asked_at: VecDeque<Instant>,
 }
@@ -135,6 +137,7 @@ pub fn run(mut asked: Asked) -> Result<()> {
         now: (Now::Renders, Instant::now()),
         tally: Tally::default(),
         report: String::new(),
+        written: Instant::now(),
         asked_at: VecDeque::new(),
     };
     events.run_app(&mut app)?;
@@ -288,6 +291,11 @@ impl App {
                 self.eye[0] += 0.002;
                 self.order();
             }
+            // a long run that is ended early has told what it knew
+            if self.written.elapsed() > Duration::from_secs(60) && !name.is_empty() {
+                let so_far = self.tally.text(&format!("{name}, {:.0} s so far", since.as_secs_f32()));
+                self.write(&so_far)?;
+            }
             return Ok(());
         }
         let text = std::mem::take(&mut self.tally).text(&name);
@@ -314,9 +322,15 @@ impl App {
             }
             _ => {}
         }
+        self.write("")
+    }
+
+    /// The report as it is, with what is not over yet.
+    fn write(&mut self, so_far: &str) -> Result<()> {
+        self.written = Instant::now();
         let to = self.asked.measure.as_ref().context("only when measuring")?;
         let log = self.desk.performance().text();
-        std::fs::write(to, format!("{}\n{log}", self.report))
+        std::fs::write(to, format!("{}{so_far}\n{log}", self.report))
             .with_context(|| format!("{} can't be written", to.display()))
     }
 
